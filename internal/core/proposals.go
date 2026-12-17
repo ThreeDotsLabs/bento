@@ -704,11 +704,11 @@ func (a *applier) undoReject(c UndoReject) error {
 	}
 	switch {
 	case card.State != CardRejected:
-		return ValidationError{"only a discarded card can be taken back"}
+		return ValidationError{"only a discarded card can be restored"}
 	case card.ActedOn:
-		return ValidationError{"its agent has acted on the discard already: ask it again instead"}
+		return ValidationError{"the agent has already acted on the discard; ask it again instead"}
 	case !card.RejectUndoable(c.At):
-		return ValidationError{"it's too late to take the discard back: ask the agent again instead"}
+		return ValidationError{"it's too late to undo the discard; ask the agent again instead"}
 	}
 	told := card.Delivered && card.Caller != CallerStart && !IsShipCaller(card.Caller) && !card.Ask
 	if !told {

@@ -19,6 +19,7 @@ const (
 	PromptLate         = "UserPromptLate"
 	StatusLine         = "statusline"
 	Clipboard          = "clipboard"
+	Browser            = "browser"
 	Typed              = "typed"
 	Rewake             = "rewake"
 	Password           = "password"
@@ -28,7 +29,7 @@ var Claude = []string{SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, P
 
 var Codex = []string{SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Stop, SessionEnd, SubagentStart, SubagentStop, Interrupt}
 
-var Agent = union(Claude, Codex, []string{PromptLate, StatusLine, Clipboard, Typed, Rewake, Password})
+var Agent = union(Claude, Codex, []string{PromptLate, StatusLine, Clipboard, Browser, Typed, Rewake, Password})
 
 func Sent(event string) bool { return slices.Contains(Agent, event) }
 

@@ -80,9 +80,11 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 		ShellIntegrationDir:    filepath.Join(root, "shell-integration"),
 		ScratchDir:             filepath.Join(root, "scratches"),
 		LSPDir:                 filepath.Join(root, "lsp"),
+		LSPLogDir:              app.DefaultLSPLogDir(macFiles),
 		RemEnvConversationsDir: filepath.Join(root, "remote-environment-conversations"),
 		BuildsFile:             filepath.Join(root, "image-builds.json"),
 		GoodFilesDir:           filepath.Join(root, "space-files"),
+		LocalFilesDir:          filepath.Join(root, "space-local-files"),
 		NewWatcher: func(roots []string) (fswatch.Source, error) {
 			return fswatch.New(macFiles, roots, fswatch.Options{})
 		},
@@ -154,6 +156,7 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 	}
 	wd.MCPServers.LogDir = filepath.Join(root, "mcp-calls")
 	wd.MCPServers.ToolsFile = filepath.Join(root, "mcp-tools.json")
+	wd.Forges.HostKindsFile = filepath.Join(root, "host-kinds.json")
 	wd.MCPServers.LearnTools = true
 	wd.MCPServers.Browser = browser.Default
 	return wd

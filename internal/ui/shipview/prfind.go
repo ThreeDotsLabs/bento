@@ -18,7 +18,7 @@ type prFind struct {
 	key     string
 }
 
-func itemText(it prItem) (text string, prose []bool) {
+func itemText(it prItem, w forge.Words) (text string, prose []bool) {
 	var lines []string
 	add := func(s string, md bool) {
 		for _, l := range strings.Split(s, "\n") {
@@ -43,7 +43,7 @@ func itemText(it prItem) (text string, prose []bool) {
 			add(it.event.Actor, false)
 			body(it.event.Body)
 		} else {
-			add(eventText(*it.event), false)
+			add(eventTextIn(*it.event, w), false)
 		}
 	}
 	return strings.Join(lines, "\n"), prose

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 )
@@ -18,6 +20,7 @@ import (
 type KeptIndex struct {
 	fsys   files.FS
 	repo   git.Repo
+	dir    string
 	file   string
 	was    []byte
 	mode   fs.FileMode
@@ -31,12 +34,20 @@ func KeepIndex(fsys files.FS, ctx context.Context, r git.Repo) (*KeptIndex, erro
 	if err != nil {
 		return nil, err
 	}
-	k := &KeptIndex{fsys: fsys, repo: r, file: filepath.Join(p.GitDir, "index")}
-	st, err := fsys.Stat(k.file)
+	k := &KeptIndex{fsys: fsys, repo: r, dir: p.GitDir, file: "index"}
+	root, err := gitRoot(fsys, k.dir)
 	if err != nil {
 		return nil, err
 	}
-	if k.was, err = fsys.ReadFile(k.file); err != nil {
+	defer root.Close()
+	st, err := root.Lstat(k.file)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, &fs.PathError{Op: "open", Path: filepath.Join(k.dir, k.file), Err: fmt.Errorf("not a plain file: %w", files.ErrFenced)}
+	}
+	if k.was, err = files.ReadIn(root, k.file, maxIndex); err != nil {
 		return nil, err
 	}
 	k.mode, k.at = st.Mode().Perm(), st.ModTime()
@@ -59,21 +70,38 @@ func (k *KeptIndex) PutBack(ctx context.Context) (bool, error) {
 			return false, err
 		}
 	}
+	root, err := gitRoot(k.fsys, k.dir)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
 	lock := k.file + ".lock"
-	f, err := k.fsys.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, k.mode)
+	f, err := root.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, k.mode)
 	if err != nil {
 		return false, fmt.Errorf("the index is in use by another git: %w", err)
 	}
 	_, err = f.Write(k.was)
+	timed := err == nil && setTimes(f, k.at)
 	if err = errors.Join(err, f.Close()); err == nil {
-		err = k.fsys.Rename(lock, k.file)
+		err = root.Rename(lock, k.file)
 	}
 	if err != nil {
-		_ = k.fsys.Remove(lock)
+		_ = root.Remove(lock)
 		return false, err
 	}
-	_ = k.fsys.Chtimes(k.file, k.at, k.at)
+	if !timed {
+		_ = k.fsys.Chtimes(filepath.Join(k.dir, k.file), k.at, k.at)
+	}
 	return true, nil
+}
+
+func setTimes(f files.File, at time.Time) bool {
+	fd, ok := f.(interface{ Fd() uintptr })
+	if !ok {
+		return false
+	}
+	tv := unix.NsecToTimeval(at.UnixNano())
+	return unix.Futimes(int(fd.Fd()), []unix.Timeval{tv, tv}) == nil
 }
 
 func indexSum(ctx context.Context, r git.Repo) (string, error) {

@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -111,6 +112,18 @@ func FeedbackTooLong(title, body string) (bold, rest string) {
 		fmt.Sprintf(" GitHub takes no more in one issue. Cut %s, or add the long part as a file on GitHub after posting.", thousands(n-FeedbackBodyMax))
 }
 
+func FeedbackTextWith(text string, files []PostedFile) string {
+	var b strings.Builder
+	b.WriteString(strings.TrimRight(text, " \n"))
+	for _, f := range files {
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+		}
+		fmt.Fprintf(&b, "![%s](%s)", strings.TrimSuffix(f.Name, path.Ext(f.Name)), f.Name)
+	}
+	return b.String()
+}
+
 type FeedbackLink struct {
 	URL       string
 	Clipboard string
@@ -119,12 +132,27 @@ type FeedbackLink struct {
 const FeedbackNewIssueURL = "https://github.com/" + FeedbackRepo + "/issues/new"
 
 func FeedbackLinkOf(title, body string) FeedbackLink {
-	q := "?title=" + url.QueryEscape(title)
-	full := FeedbackNewIssueURL + q + "&body=" + url.QueryEscape(body)
-	if len(full) <= FeedbackLinkMax {
+	link := func(body string) string {
+		var q []string
+		if title != "" {
+			q = append(q, "title="+url.QueryEscape(title))
+		}
+		if body != "" {
+			q = append(q, "body="+url.QueryEscape(body))
+		}
+		if len(q) == 0 {
+			return FeedbackNewIssueURL
+		}
+		return FeedbackNewIssueURL + "?" + strings.Join(q, "&")
+	}
+	if full := link(body); len(feedbackLoginURL(full)) <= FeedbackLoginMax {
 		return FeedbackLink{URL: full}
 	}
-	return FeedbackLink{URL: FeedbackNewIssueURL + q, Clipboard: body}
+	return FeedbackLink{URL: link(""), Clipboard: body}
+}
+
+func feedbackLoginURL(link string) string {
+	return "https://github.com/login?return_to=" + url.QueryEscape(link)
 }
 
 func FeedbackIssuesURL(login string) string {

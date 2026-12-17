@@ -14,6 +14,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/widget"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -41,6 +42,29 @@ func (u *UI) openRecentTabs() {
 	u.CountUse(func(c *reportpb.Usage) { c.NavigationOpened.RecentTabs++ })
 	u.openPopup(popupState{recentPopup: recentPopup{recentAll: entries}, PopupList: uiview.PopupList{Kind: uiview.PopupRecent, Entries: entries, Selected: selected}})
 	u.popup.Query.SingleLine, u.popup.Query.Submit = true, true
+}
+
+func (u *UI) recentTabsOpen() bool { return u.popup.Kind == uiview.PopupRecent && !u.popup.places }
+
+func (u *UI) clickRecentTabs(gtx layout.Context) {
+	if u.recentTabsOpen() {
+		u.dismissPopup()
+		return
+	}
+	u.ShareClick(keymap.RecentTabs)
+	u.actionHow = analytics.Click
+	u.doAction(gtx, keymap.RecentTabs)
+}
+
+func (u *UI) recentButton(gtx layout.Context, c *kit.ActionClick) layout.Dimensions {
+	open := u.recentTabsOpen()
+	dims := u.ButtonTip(gtx, "btn:recent", "", c, keymap.RecentTabs, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
+		return u.IconButton(gtx, &c.Clickable, "btn:recent", u.icons.History, open, 28)
+	})
+	if u.KeysHeld {
+		u.HeldKey(gtx, "btn:recent", keymap.RecentTabs, dims.Size, kit.KeyOnCorner)
+	}
+	return dims
 }
 
 const recentPlaceholder = "Type to filter · title, space, worktree, path · Space first for a number"
@@ -230,10 +254,8 @@ func (u *UI) tabEntry(sp core.Space, wt core.Worktree, tab core.Tab) uiview.Swit
 		return e
 	}
 	titled, _ := tab.TitlePane()
-	t := uiview.TabTile{Agent: u.tabAgentKind(titled)}
-	if titled.AgentID == "" {
-		t.Busy = e.Shell == core.ShellMarkBusy
-	} else if u.state.RowFaint(u.state.AgentPtr(titled.ID)) {
+	t := u.tabTileOf(tab, titled, u.now)
+	if titled.AgentID != "" && u.state.RowFaint(u.state.AgentPtr(titled.ID)) {
 		e.NoAgent = true
 	}
 	e.Tile = &t
@@ -450,7 +472,7 @@ func (u *UI) recentViewEntry(r core.RecentTab, sp core.Space, wt core.Worktree) 
 		e.File = r.Path
 		shown, shownPR, shownBranch := wt.Changes.Selected, 0, false
 		switch {
-		case wt.PR.Branch.InDiff && wt.PR.Branch.Open:
+		case wt.PR.Branch.InDiff:
 			shown, shownBranch = wt.PR.Branch.Selected, true
 		case wt.PR.InDiff && wt.PR.Number > 0:
 			shown, shownPR = wt.PR.Selected, wt.PR.Number
@@ -461,10 +483,8 @@ func (u *UI) recentViewEntry(r core.RecentTab, sp core.Space, wt core.Worktree) 
 				u.sink.Push(core.OpenWorktree{ID: wt.ID})
 			}
 			if r.Branch {
-				if !wt.PR.Branch.Open {
-					u.sink.Push(core.OpenBranchReview{WorktreeID: wt.ID})
-				}
 				u.sink.Push(core.SelectBranchFile{WorktreeID: wt.ID, Path: r.Path, Open: true})
+				u.ShowToolWindow(uiview.TwBranch)
 				return
 			}
 			if r.PR == 0 {
@@ -531,7 +551,7 @@ func kindWord(k core.PaneKind) string {
 		return "performance"
 	}
 	if k == core.PaneGitHub {
-		return "GitHub"
+		return "code host"
 	}
 	return string(k)
 }
@@ -642,7 +662,7 @@ func (u *UI) layoutRecentTabs(gtx layout.Context) {
 		}
 		title, hint, footer := "Recent tabs", recentPlaceholder, p.recentFooter()
 		if p.places {
-			title, hint, footer = "Recent", windowview.PlacesPlaceholder, "type finds · "+p.recentNumberHint()+keymap.Spell(" opens · ↑↓ move · ↩ brings it back · Esc closes")
+			title, hint = "Recent", windowview.PlacesPlaceholder
 		}
 		if n > recentVisibleRows {
 			title += fmt.Sprintf(" · tab %d of %d", p.Selected+1, n)
@@ -680,9 +700,9 @@ func (u *UI) layoutRecentTabs(gtx layout.Context) {
 			}),
 			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				foot := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, footer)
-				foot.MaxLines = 2
-				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx, kit.LabelledBox("foot:recent", foot.Layout))
+				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.FootKeysOf(gtx, "recent", footer)
+				})
 			}),
 		)
 	})
@@ -732,6 +752,6 @@ func (u *UI) openRecentEntry(e uiview.SwitcherEntry) {
 	u.focusArea = uiview.AreaPane
 }
 
-func (p *popupState) recentFooter() string {
-	return "type filters · " + p.recentNumberHint() + keymap.Spell(" opens · ↑↓ move · ↩ opens · a closing tab comes back as it was, a closed one resumes · Esc closes")
+func (p *popupState) recentFooter() []kit.FootKey {
+	return []kit.FootKey{{ID: "digits", Keys: p.recentNumberHint(), Word: "Open"}}
 }

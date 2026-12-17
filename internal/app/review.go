@@ -2,14 +2,15 @@ package app
 
 import (
 	"fmt"
+	"io"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/files"
 )
 
 func (a *App) outboxWaits(pane core.ID) bool {
@@ -165,11 +166,7 @@ func (a *App) messageSource(agentID core.ID, item core.OutboxItem) (core.Message
 	a.background(func() {
 		texts := map[string][]string{}
 		for _, p := range paths {
-			name := filepath.Join(dir, filepath.FromSlash(p))
-			if st, err := a.Files.Stat(name); err != nil || st.Size() > maxMessageFile {
-				continue
-			}
-			if b, err := a.Files.ReadFile(name); err == nil {
+			if b, ok := readMessageFile(a.Files, dir, p); ok {
 				texts[p] = strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 			}
 		}
@@ -182,6 +179,22 @@ func (a *App) messageSource(agentID core.ID, item core.OutboxItem) (core.Message
 		})
 	})
 	return src, false
+}
+
+func readMessageFile(fsys files.FS, dir, p string) ([]byte, bool) {
+	f, err := files.OpenUnder(fsys, dir, p)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || st.Size() > maxMessageFile {
+		return nil, false
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxMessageFile+1))
+	if err != nil || len(b) > maxMessageFile {
+		return nil, false
+	}
+	return b, true
 }
 
 func agentName(ag core.Agent) string {

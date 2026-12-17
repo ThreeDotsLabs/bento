@@ -19,6 +19,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/settingsback"
@@ -133,7 +134,7 @@ func (a *App) lookAtMacSettings() {
 		if at, ok := a.back.seen.Mtime(file); ok && at.Equal(st.ModTime()) {
 			continue
 		}
-		data, err := a.Files.ReadFile(file)
+		data, err := files.ReadPlainFile(a.Files, file, maxMacSettings)
 		if err != nil {
 			continue
 		}
@@ -268,6 +269,8 @@ func (a *App) offerPlaceLocked(where string, pane core.ID, place string) {
 	}
 }
 
+const maxMacSettings = 16 << 20
+
 func (a *App) readMacBack(k backKind) (file string, data []byte, at time.Time, mode fs.FileMode, err error) {
 	file, err = a.macBackFile(k)
 	if err != nil {
@@ -276,7 +279,7 @@ func (a *App) readMacBack(k backKind) (file string, data []byte, at time.Time, m
 	if real, err := a.Files.EvalSymlinks(file); err == nil {
 		file = real
 	}
-	data, err = a.Files.ReadFile(file)
+	data, err = files.ReadPlainFile(a.Files, file, maxMacSettings)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", nil, time.Time{}, 0, fmt.Errorf("reading your %s: %w", k.name, err)
 	}
@@ -294,14 +297,34 @@ func (a *App) settingsFromFile(file string, k backKind) backSource {
 }
 
 func (a *App) readCopyFile(file string) (agentCopy, error) {
-	st, err := a.Files.Lstat(file)
+	r, rel, err := inOwn(a.Files, filepath.Dir(file))
+	if errors.Is(err, fs.ErrNotExist) {
+		return agentCopy{}, nil
+	}
+	if err != nil {
+		return agentCopy{}, err
+	}
+	defer r.Close()
+	name := filepath.Join(rel, filepath.Base(file))
+	st, err := r.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) || err == nil && !st.Mode().IsRegular() {
 		return agentCopy{}, nil
 	}
 	if err != nil {
 		return agentCopy{}, err
 	}
-	b, err := a.Files.ReadFile(file)
+	f, err := files.OpenPlain(r, name)
+	if errors.Is(err, files.ErrFenced) || errors.Is(err, files.ErrNotAFile) {
+		return agentCopy{}, nil
+	}
+	if err != nil {
+		return agentCopy{}, err
+	}
+	defer f.Close()
+	if st, err = f.Stat(); err != nil {
+		return agentCopy{}, err
+	}
+	b, err := files.ReadAllMax(f, file, maxClaudeJSON)
 	if err != nil {
 		return agentCopy{}, err
 	}

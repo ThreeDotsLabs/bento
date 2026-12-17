@@ -26,7 +26,7 @@ type revertBlocks struct {
 }
 
 func (v *DiffPane) revertable(u *CodeView) bool {
-	return v.Pr == 0 && !v.Branch && v.scope.All() && !u.State().Settings.ChangesStaged && v.doc == nil && !v.Diff.Binary
+	return v.ownChanges() && v.scope.All() && !u.State().Settings.ChangesStaged && v.doc == nil && !v.Diff.Binary
 }
 
 func (v *DiffPane) indexBlocks(d gitdiff.FileDiff) {

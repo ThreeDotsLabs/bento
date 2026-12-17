@@ -367,7 +367,7 @@ func (u *ShipView) ApprovalCardIn(gtx layout.Context, card core.ApprovalCard, la
 	}
 	look := card.Open()
 	if look {
-		w.Look, w.LookTicks = true, len(card.Items) > 1
+		w.Look, w.LookTicks = true, card.RowsTick()
 		w.lookKinds = w.lookKinds[:0]
 		for _, it := range card.Items {
 			w.lookKinds = append(w.lookKinds, asksheet.Row{Kind: core.ItemWord(it)})
@@ -378,9 +378,14 @@ func (u *ShipView) ApprovalCardIn(gtx layout.Context, card core.ApprovalCard, la
 	if kind == uiview.HomeColumn && card.Open() && card.Large {
 		if sheet, ok := u.LargeCard(); ok && sheet.ID == card.ID {
 			return asksheet.ResultFrame(u.Kit, gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.inSheetLine(gtx, card, id)
+				return u.inSheetLine(gtx, card, id, uiview.InSheetWords)
 			})
 		}
+	}
+	if kind == uiview.HomeColumn && card.Open() && u.FieldShows(card.ID) {
+		return asksheet.ResultFrame(u.Kit, gtx, func(gtx layout.Context) layout.Dimensions {
+			return u.inSheetLine(gtx, card, id, uiview.InFieldWords)
+		})
 	}
 	if kind == uiview.HomeColumn && card.Open() {
 		if shown, ok := u.ShownProposal(); ok && shown.ID == card.ID {
@@ -686,7 +691,7 @@ func (u *ShipView) CardFooter(gtx layout.Context, card core.ApprovalCard, w *Car
 		}
 	case card.State == core.CardRevising:
 		children = []layout.FlexChild{
-			note("The card waits for " + u.CardCallee(card) + "'s next proposal and shows what changed."),
+			note("Waiting for " + u.CardCallee(card) + "'s revised proposal."),
 			btn(&w.Reject, "reject", "Discard", false),
 		}
 	case card.State == core.CardDone:
@@ -930,15 +935,9 @@ func (u *ShipView) ApprovalRow(gtx layout.Context, card core.ApprovalCard, it co
 		if !card.Open() {
 			return layout.Dimensions{Size: image.Pt(gtx.Dp(size), gtx.Dp(size))}
 		}
-		return u.Ringed(gtx, &r.Tick, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
-			return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
-				room := gtx.Dp(size)
-				gtx.Constraints = layout.Exact(image.Pt(room, room))
-				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.CheckFace(gtx, u.Icons().Tick, !it.Off, r.Tick.Hovered(), false)
-				})
-			}))
-		})
+		tick := u.TickBox(&r.Tick, id+":tick", !it.Off)
+		tick.Room = size
+		return tick.Layout(gtx)
 	}
 	head := func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: 12, Right: 8, Top: 5, Bottom: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -1106,7 +1105,7 @@ func (u *ShipView) ApprovalRow(gtx layout.Context, card core.ApprovalCard, it co
 					layout.Rigid(text.Layout),
 					kit.Hspace(theme.PadSmall),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.LinkSized(gtx, &r.Settings, id+":mcp-settings", "Change in Tools and permissions", theme.TextSizeSmall)
+						return u.LinkSized(gtx, &r.Settings, id+":mcp-settings", "Change in MCP and permissions", theme.TextSizeSmall)
 					}),
 				)
 			})
@@ -1494,7 +1493,7 @@ func (u *ShipView) ApprovalBar(card core.ApprovalCard) uiview.SlotView {
 			if _, _, ok := u.ContinueOpenOf(it); ok {
 				u.CardDrawn(card.ID)
 				v.Note = it.Note
-				v.Actions = append([]uiview.StripAction{{Id: id + ":open-it", Label: "Show Tab", Tip: "Shows the tab it went on in", Do: func() { u.OpenContinued(it) }}}, v.Actions...)
+				v.Actions = append([]uiview.StripAction{{Id: id + ":open-it", Label: "Show Tab", Do: func() { u.OpenContinued(it) }}}, v.Actions...)
 				break
 			}
 		}
@@ -1556,7 +1555,7 @@ func (u *ShipView) LayoutApprovalSheet(gtx layout.Context) {
 	kit.Defer(gtx, macro.Stop())
 }
 
-func (u *ShipView) inSheetLine(gtx layout.Context, card core.ApprovalCard, id string) layout.Dimensions {
+func (u *ShipView) inSheetLine(gtx layout.Context, card core.ApprovalCard, id, where string) layout.Dimensions {
 	title, caution := u.SheetTitle(card, false)
 	words := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
@@ -1566,7 +1565,7 @@ func (u *ShipView) inSheetLine(gtx layout.Context, card core.ApprovalCard, id st
 				l.MaxLines = 1
 				return u.Area(id+":title", l.Layout)(gtx)
 			}),
-			layout.Rigid(u.Area(id+":where", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, " · "+uiview.InSheetWords).Layout)),
+			layout.Rigid(u.Area(id+":where", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, " · "+where).Layout)),
 		)
 	}
 	return u.Area(id+":in-sheet", func(gtx layout.Context) layout.Dimensions {
@@ -1607,6 +1606,11 @@ func (u *ShipView) OpenNotification(click string) {
 			u.PrNoticeGo(k)
 			return
 		}
+	}
+	if action == core.HoldToastAction {
+		u.Sink().Push(core.AnswerHoldFromToast{AgentID: core.ID(id)})
+		u.GoToAgent(core.ID(id))
+		return
 	}
 	if id == string(core.CallerConcierge) {
 		u.ShowConcierge()

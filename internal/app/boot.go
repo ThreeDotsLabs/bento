@@ -50,6 +50,7 @@ type bootQueue struct {
 	done       time.Time
 	queued     int
 	deferred   bool
+	shell      shownShell
 	pressure   string
 	pressureAt time.Time
 }
@@ -63,19 +64,28 @@ func (a *App) StartDeferred(ctx context.Context, now time.Time) {
 	a.noteKeptAtStart()
 	a.restoreKept()
 	a.renewalGate()
-	tracer := telemetry.Tracer(ctx, "bento/app")
-	_, before := tracer.Start(ctx, SpanBeforeAgents)
-	a.publishForges()
-	a.readGlabHosts()
-	a.readPlanSignIns()
-	a.LookForSandboxSignIn()
-	a.applyConnectionReuse()
-	a.listWorktreesLater()
-	a.afterWorktrees(now)
-	before.End()
-	if a.AgentsNext != nil {
-		a.AgentsNext()
+	if a.WindowMayOpen != nil {
+		a.WindowMayOpen()
 	}
+	tracer := telemetry.Tracer(ctx, "bento/app")
+	beforeCtx, before := tracer.Start(ctx, SpanBeforeAgents)
+	step := func(name string, f func()) {
+		_, s := tracer.Start(beforeCtx, name)
+		f()
+		s.End()
+	}
+	step("Code hosts", func() {
+		a.publishForges()
+		a.readGlabHosts()
+		a.readGHHosts()
+		a.loadDetectedHosts()
+	})
+	step("Plan sign-ins", a.readPlanSignIns)
+	step("Sandbox sign-in", a.LookForSandboxSignIn)
+	step("Connection reuse", a.applyConnectionReuse)
+	step("Worktree listings", a.listWorktreesLater)
+	a.afterWorktrees(now, step)
+	before.End()
 	_, span := tracer.Start(ctx, SpanAgents)
 	n := a.resumeAgents(now, func(paneID core.ID, _ string) {
 		a.boot.queue = append(a.boot.queue, paneID)
@@ -101,9 +111,47 @@ func (a *App) StartDeferred(ctx context.Context, now time.Time) {
 	a.lookOnDisk()
 	a.lookManagedMCP()
 	a.adoptShellEnv(ctx)
+	a.startShownShells(now)
 	span.SetAttributes(attribute.Int("agents", n), telemetry.Detail(fmt.Sprintf("%d queued", n)))
 	span.End()
 	a.remindMuted(now)
+}
+
+func (a *App) startShownShells(now time.Time) {
+	a.readLastTabGrid()
+	_, tab, ok := a.State.TabHomeOf(a.State.ShownTab())
+	if !ok {
+		return
+	}
+	var shells []core.ID
+	for i := range tab.Panes {
+		if p := &tab.Panes[i]; p.Kind == core.PaneShell && p.AgentID == "" {
+			shells = append(shells, p.ID)
+		}
+	}
+	for _, id := range shells {
+		if a.Terminal(id) != nil && a.boot.shell.pane == "" {
+			a.boot.shell = shownShell{pane: id, at: now}
+		}
+	}
+}
+
+type shownShell struct {
+	pane core.ID
+	at   time.Time
+}
+
+func (a *App) ShownShell() (started time.Time, drew, ok bool) {
+	sh := a.boot.shell
+	if sh.pane == "" {
+		return time.Time{}, false, false
+	}
+	s, in := a.sessions.lookup(sh.pane)
+	if !in {
+		return sh.at, false, true
+	}
+	t, _ := s.terminal().(interface{ Drew() bool })
+	return sh.at, t != nil && t.Drew(), true
 }
 
 func (a *App) FirstFrameDrawn() { a.boot.drawn = true }
@@ -145,12 +193,12 @@ func (a *App) makeStills(panes []core.ID) {
 	if a.NewEmulator == nil || len(panes) == 0 {
 		return
 	}
-	screens := make([]*term.Screen, len(panes))
-	sideBySide("reading agents' last screens", len(panes), func(i int) {
-		screens[i] = a.loadScreen(panes[i])
+	stills := make([]*term.Session, len(panes))
+	sideBySide("making agents' last screens", len(panes), func(i int) {
+		stills[i] = a.newStill(a.loadScreen(panes[i]))
 	})
 	for i, paneID := range panes {
-		a.makeStill(paneID, screens[i])
+		a.keepStill(paneID, stills[i])
 	}
 }
 
@@ -176,18 +224,29 @@ func sideBySide(what string, n int, each func(i int)) {
 }
 
 func (a *App) makeStill(paneID core.ID, sc *term.Screen) {
+	a.keepStill(paneID, a.newStill(sc))
+}
+
+func (a *App) newStill(sc *term.Screen) *term.Session {
 	cols, rows := 80, 24
 	if sc != nil {
 		cols, rows = sc.Cols, sc.Rows
 	}
 	emu, err := a.NewEmulator(cols, rows)
 	if err != nil {
+		return nil
+	}
+	return term.NewStill(emu, cols, rows, sc)
+}
+
+func (a *App) keepStill(paneID core.ID, st *term.Session) {
+	if st == nil {
 		return
 	}
 	if a.boot.stills == nil {
 		a.boot.stills = map[core.ID]*term.Session{}
 	}
-	a.boot.stills[paneID] = term.NewStill(emu, cols, rows, sc)
+	a.boot.stills[paneID] = st
 }
 
 func (a *App) sortQueue() {
@@ -304,22 +363,41 @@ func (a *App) startAfterRead(now time.Time, id core.ID) {
 		return
 	}
 	gen := a.stopGen[id]
-	fsys := a.Files
 	a.background(func() {
-		read := readSpaceAhead(fsys, sp)
+		read := a.readForStart(sp)
 		a.post(func() {
 			if _, _, _, ok := a.State.Pane(id); !ok || a.stopGen[id] != gen {
 				delete(a.boot.starting, id)
 				return
 			}
-			if a.boot.read == nil {
-				a.boot.read = map[core.ID]*spaceAhead{}
-			}
-			a.boot.read[id] = read
-			a.startAgent(a.now(), id, true)
-			delete(a.boot.read, id)
+			a.startWithRead(id, true, read)
 		})
 	})
+}
+
+func (a *App) readForStart(sp core.Space) *spaceAhead {
+	if sp.Path == "" {
+		return nil
+	}
+	read := readSpaceAhead(a.Files, sp, a.askGitLocal, a.localStore)
+	read.config = a.readConfigOf(sp.Path)
+	return read
+}
+
+func (a *App) startWithRead(id core.ID, resume bool, read *spaceAhead) {
+	if a.boot.read == nil {
+		a.boot.read = map[core.ID]*spaceAhead{}
+	}
+	a.boot.read[id] = read
+	a.startAgent(a.now(), id, resume)
+	delete(a.boot.read, id)
+}
+
+func (a *App) readAheadFor(pane core.ID, sp core.Space) *spaceAhead {
+	if !sp.SandboxFiled {
+		delete(a.boot.read, pane)
+	}
+	return a.boot.read[pane]
 }
 
 func (a *App) adoptShellEnv(ctx context.Context) {
@@ -375,7 +453,7 @@ func (a *App) nextToStart() (core.ID, bool) {
 }
 
 func (a *App) mayStartListed(wt core.Worktree) bool {
-	return a.boot.listing == 0 || a.boot.onDisk[wt.ID] || wt.RemEnv != ""
+	return a.boot.listing == 0 || a.boot.onDisk[wt.ID] || !a.State.WorktreePlace(wt).FoldersOnThisMac()
 }
 
 func (a *App) takeKeptOutOfLine() {
@@ -544,14 +622,46 @@ func (a *App) saveScreen(paneID core.ID, sc term.Screen) {
 		return
 	}
 	head := fmt.Sprintf("%s %d %d\n", screenHeader, sc.Cols, sc.Rows)
+	a.screens.mu.Lock()
+	defer a.screens.mu.Unlock()
+	a.screens.saved(paneID)
 	_ = a.Files.WriteFile(a.screenFile(paneID), append([]byte(head), sc.VT...), historyFileMode)
+}
+
+type keptScreens struct {
+	mu     sync.Mutex
+	writes map[core.ID]uint64
+}
+
+func (k *keptScreens) saved(pane core.ID) {
+	if k.writes == nil {
+		k.writes = map[core.ID]uint64{}
+	}
+	k.writes[pane]++
+}
+
+func (k *keptScreens) removeUnlessSaved(pane core.ID, seen uint64, remove func()) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.writes[pane] == seen {
+		remove()
+	}
+}
+
+func (k *keptScreens) seen(pane core.ID) uint64 {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.writes[pane]
 }
 
 func (a *App) forgetScreen(paneID core.ID) {
 	if a.HistoryDir == "" {
 		return
 	}
-	_ = a.Files.Remove(a.screenFile(paneID))
+	fsys, path, seen := a.Files, a.screenFile(paneID), a.screens.seen(paneID)
+	a.background(func() {
+		a.screens.removeUnlessSaved(paneID, seen, func() { _ = fsys.Remove(path) })
+	})
 }
 
 func (a *App) loadScreen(paneID core.ID) *term.Screen {
@@ -586,7 +696,25 @@ const bentosWordsMax = 600
 var escapes = regexp.MustCompile(`\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][0-9A-Za-z]|\x1b[=>78]`)
 
 func bentosWordsAlone(vt string) bool {
-	text := strings.Join(strings.Fields(escapes.ReplaceAllString(vt, " ")), " ")
+	var b strings.Builder
+	next := 2 * bentosWordsMax
+	for rest := vt; ; {
+		loc := escapes.FindStringIndex(rest)
+		if loc == nil {
+			b.WriteString(rest)
+			break
+		}
+		b.WriteString(rest[:loc[0]])
+		b.WriteByte(' ')
+		rest = rest[loc[1]:]
+		if b.Len() > next {
+			if len(strings.Join(strings.Fields(b.String()), " ")) > bentosWordsMax {
+				return false
+			}
+			next *= 2
+		}
+	}
+	text := strings.Join(strings.Fields(b.String()), " ")
 	if len(text) > bentosWordsMax {
 		return false
 	}

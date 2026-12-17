@@ -25,26 +25,26 @@ var rowOptions = map[string]sandbox.Option{
 }
 
 var containRows = map[string]string{
-	"sandbox.other-spaces.*": "Not available · with no sandbox that holds them apart, agents read your Mac as you do, so bento can't hide a space from them",
+	"sandbox.other-spaces.*": "Not available · without a sandbox, bento can't hide other spaces from agents",
 }
 
 var containRowsMac = map[string]string{
-	"sandbox.other-spaces.*": "Not available · in the Mac sandbox agents reach bento as you do, so bento can't hide a space from them; they read none of its files",
+	"sandbox.other-spaces.*": "Not available · the Mac sandbox can't hide spaces from agents; other spaces' files stay unreadable",
 }
 
 var vmRows = []string{"sandbox.vm.cpus", "sandbox.vm.memory-gb", "sandbox.vm.disk-gb", "sandbox.vm.stop-after-min"}
 
 var everywhereRows = map[string]string{
-	"sandbox.runs-in": "it is how agents run",
-	"sandbox.tools":   "bento's tools are given to agents however they run",
-	"sandbox.extras":  "the GPU is in each sandbox; the extras are the Mac sandbox's, said by its values",
+	"sandbox.runs-in": "chooses how agents run",
+	"sandbox.tools":   "bento's tools apply however agents run",
+	"sandbox.extras":  "GPU applies to sandboxes; WebKit and terminals apply to the Mac sandbox",
 }
 
 var notInRows = map[string]map[core.SandboxType]string{
 	"sandbox.built-inside": {core.SandboxMac: "Not available · " + sandbox.MacNoBuiltInside},
 	"sandbox.except": {
-		core.SandboxNone: "Not available · everything is reachable",
-		core.SandboxMac:  "Not available · the Mac sandbox can't filter by address: its network is open, or only bento, the localhost ports you list and HTTPS",
+		core.SandboxNone: "Not available · all addresses are already reachable without a sandbox",
+		core.SandboxMac:  "Not available · the Mac sandbox can't filter by address",
 	},
 }
 
@@ -79,7 +79,7 @@ func NotIn(key string) map[core.SandboxType]string {
 		if r.Key == k {
 			for _, t := range runsTypes {
 				if t != core.SandboxVM {
-					out[t] = "Not available · only a Private VM has a VM of its own"
+					out[t] = "Not available · Private VM only"
 				}
 			}
 			return out

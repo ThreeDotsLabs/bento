@@ -27,6 +27,10 @@ func (a *App) PasteAttachment(text string, then func(paths []string, clipboard b
 		return
 	}
 	dir := a.pastedFilesDir()
+	var rf resolvedForge
+	if sp, _, ok := a.spaceOfWorktree(a.State.ActiveWorktreeID); ok {
+		rf = a.forgeForSpace(sp.ID)
+	}
 	a.background(func() {
 		var paths, problems []string
 		list := pb.Files()
@@ -53,7 +57,7 @@ func (a *App) PasteAttachment(text string, then func(paths []string, clipboard b
 			if err != nil || info.IsDir() {
 				continue
 			}
-			if err := github.CheckAttachment(f, info.Size()); err != nil {
+			if err := rf.CheckAttachment(f, info.Size()); err != nil {
 				problems = append(problems, err.Error())
 				continue
 			}
@@ -82,10 +86,11 @@ func uploadPosted(a *App, c forge.API, repo forge.Repo, body string, files []cor
 	}
 	names := make([]string, 0, len(files))
 	urls := map[string]string{}
+	site := a.forgeFor(repo).Words().Site
 	for _, f := range files {
 		u, err := up.UploadAttachment(a.Files, ctx, id, f.Path)
 		if err != nil {
-			return body, fmt.Errorf("GitHub did not take %s: %w; nothing was posted", f.Name, err)
+			return body, fmt.Errorf("%s did not take %s: %w; nothing was posted", site, f.Name, err)
 		}
 		names, urls[f.Name] = append(names, f.Name), u
 	}

@@ -43,19 +43,13 @@ func (f *SpaceMCPForm) Load(st *core.State, sp core.Space) {
 	}
 	*f = SpaceMCPForm{Loaded: sp.ID, staged: cloneMCP(sp.MCP), rows: map[string]*spaceMCPRow{}, checked: map[string]bool{}}
 	f.Perms.Reset()
-	f.Perms.Who.Value = string(core.ThroughBento)
-	if f.staged.Through == core.ThroughAgent {
-		f.Perms.Who.Value = string(core.ThroughAgent)
-	}
+	f.Perms.Who.Value = string(f.staged.Through)
 }
 
 func (f *SpaceMCPForm) Reseed(sp core.Space) {
 	f.staged, f.edits, f.reviews = cloneMCP(sp.MCP), nil, nil
 	f.edited++
-	f.Perms.Who.Value = string(core.ThroughBento)
-	if f.staged.Through == core.ThroughAgent {
-		f.Perms.Who.Value = string(core.ThroughAgent)
-	}
+	f.Perms.Who.Value = string(f.staged.Through)
 }
 
 func (f *SpaceMCPForm) row(name string) *spaceMCPRow {
@@ -151,6 +145,9 @@ func (u *SettingsView) McpRowStatus(sp core.Space, x core.MCPServerUse) uiview.M
 	who, _ := u.SpaceAgent(sp)
 	switch mcp.Route(x.Route) {
 	case mcp.Off:
+		if mcp.Refused(x.Why) {
+			return uiview.McpStatus{Group: McpGroupOff, Words: "Off", Detail: x.Why, Ink: theme.TextDim}
+		}
 		decided, on := u.State().MCPConsented(sp.ID, "", x.Name, x.Hash)
 		var tasks []string
 		for _, c := range u.State().MCP.Consents {
@@ -213,7 +210,7 @@ func (u *SettingsView) McpRowStatus(sp core.Space, x core.MCPServerUse) uiview.M
 		return uiview.McpStatus{Group: McpGroupOn, Words: "Ready · " + words, Detail: on, Ink: theme.Text, How: how + "no key enters the sandbox; " + mcpHoldWords(sp, x)}
 	}
 	switch {
-	case mcpLocal(x.URL):
+	case mcpLocal(x.Source, x.URL):
 		return ready("its own sign-in")
 	case x.Sends != "":
 		return ready("sends " + x.Sends)
@@ -337,7 +334,7 @@ func (u *SettingsView) spaceMCPSearch() []search.SearchItem {
 	var out []search.SearchItem
 	for _, sp := range u.State().Spaces {
 		sp := sp
-		out = append(out, search.SearchItem{Kind: search.SearchAction, Id: "action:space-mcp:" + string(sp.ID), Title: sp.Name + " Tools and permissions", Detail: core.PermissionsPage(sp.Name) + ": what its agents may call and read, server by server",
+		out = append(out, search.SearchItem{Kind: search.SearchAction, Id: "action:space-mcp:" + string(sp.ID), Title: sp.Name + " MCP and permissions", Detail: core.PermissionsPage(sp.Name) + ": what its agents may call and read, server by server",
 			About: "mcp servers permissions tools off asks runs sign in keys github reads " + sp.Name, Runs: []func(){func() { u.OpenSpaceMCP(sp) }}})
 		plan, ok := u.McpPlan(sp.ID)
 		if !ok {
@@ -463,7 +460,7 @@ func (u *SettingsView) spaceMCPItems(f *SpaceMCPForm, sp core.Space, x mcp.Use, 
 			out = append(out, menus.MenuItem{Id: "space-mcp-key:" + x.Name, Label: "Change Key…", Action: func() { r.pasting = true }},
 				menus.MenuItem{Id: "space-mcp-sign-out:" + x.Name, Label: "Remove Key", Action: func() { u.McpSrc.SignOutMCPServer(x.URL) }})
 		default:
-			if mcpLocal(x.URL) {
+			if mcpLocal(x.Source, x.URL) {
 				break
 			}
 			run := u.SignInViewOf(x.URL, x.Name, u.Now())
@@ -514,13 +511,15 @@ func (u *SettingsView) spaceMCPItems(f *SpaceMCPForm, sp core.Space, x mcp.Use, 
 		}
 		cur := f.staged.Servers[x.Name]
 		out = append(out,
-			menus.MenuItem{Id: "space-mcp-agent:" + x.Name, Label: "The Agent Signs In Itself", Radio: true, Ticked: cur.Through == core.ThroughAgent, TickSlot: true,
-				Line: "from each agent's next start: it connects with /mcp, and claude asks before each call", Action: set(func(v *core.MCPServerSetting) { v.Through = core.ThroughAgent })},
+			menus.MenuItem{Id: "space-mcp-bento:" + x.Name, Label: "Through bento", Radio: true, Ticked: cur.Through == core.ThroughBento, TickSlot: true,
+				Line: "from each agent's next start: bento keeps its sign-in and holds its writes", Action: set(func(v *core.MCPServerSetting) { v.Through = core.ThroughBento })},
+			menus.MenuItem{Id: "space-mcp-agent:" + x.Name, Label: "Each Agent on Its Own", Radio: true, Ticked: cur.Through == core.ThroughAgent, TickSlot: true,
+				Line: "from each agent's next start: it signs in with /mcp and calls " + x.Name + " directly, and claude asks before each call", Action: set(func(v *core.MCPServerSetting) { v.Through = core.ThroughAgent })},
 			menus.MenuItem{Id: "space-mcp-default:" + x.Name, Label: "As the Space Says", Radio: true, Ticked: cur.Through == "", TickSlot: true,
-				Line: "who signs in is All servers' choice", Action: set(func(v *core.MCPServerSetting) { v.Through = "" })},
+				Line: "All servers' MCP servers choice, then This Mac's", Action: set(func(v *core.MCPServerSetting) { v.Through = "" })},
 		)
 	}
-	if x.Route == mcp.ThroughBento && x.Remote() && !mcpLocal(x.URL) {
+	if x.Route == mcp.ThroughBento && x.Remote() && !mcpLocal(x.Source, x.URL) {
 		entry := "settings:mcp-kept:" + HostOf(x.URL)
 		line := "its " + u.mcpKeptWord(x.URL) + " is kept once for every space that uses " + HostOf(x.URL)
 		out = append(out, menus.Separator(), menus.MenuItem{Id: "link:perms-sign-ins:" + x.Name, Label: "Settings › MCP Sign-ins…", Line: line, Action: func() {

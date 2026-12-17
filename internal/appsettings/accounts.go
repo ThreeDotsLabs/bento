@@ -26,10 +26,11 @@ func accountRows() []Row {
 
 func opencodeSignInBoxedRow() Row {
 	r := switchRow("opencode.sign_in_in_sandboxes", pageAccounts, "Use in sandboxes and on remote environments",
-		"Every OpenCode tab started in a sandbox (Docker or the Mac's) or on a remote environment, in every space, gets a copy of the sign-ins OpenCode keeps on this Mac (/login in its screen: OpenCode Go and Zen, GitHub Copilot…), kept in that sandbox's or host's own OpenCode data, until you turn this off and remove them there. Anthropic's and OpenAI's models still run on bento's accounts there. Off, OpenCode there has only bento's accounts and what was signed in there itself.",
+		"Copy this Mac's OpenCode /login sign-ins (Copilot, Go, Zen) into sandboxes and remote environments. Anthropic and OpenAI still use bento's accounts.",
 		NewTabs, onLooser,
 		func(st core.Settings) bool { return st.OpencodeSignInBoxed },
 		func(_ *core.State, on bool) core.Command { return core.SetOpencodeSignInBoxed{On: on} })
+	r.AgentHelp = "Copies stay in each sandbox or remote host's OpenCode data until turned off and removed there."
 	r.AlwaysAsks = true
 	return r
 }
@@ -38,8 +39,9 @@ const macAccountKey = core.MacAccountKeyPrefix + "*"
 
 func macAccountRow() Row {
 	return Row{Key: macAccountKey, Page: pageAccounts, Label: "Account of This Mac",
-		Help: "One of This Mac's accounts as a whole (mac_account.<name>): {for: claude | codex | your agent's command, kind: plan | api-key | gateway, key: {script | env | file: …, keep: minutes | until-quit}, gateway: {url, fable, opus, sonnet, haiku, model, models: [name | {model, context}]}} (a slot may be {model, context} too; fable to haiku are what Claude Code sends for each, models more of the gateway's, offered in /model and bento's Model menu, context their window), as a space's accounts: entry is written. A new name adds an account, an existing one changes it; its agents get it at their next request. A pasted token, a browser sign-in or a Claude plan (it names no key: it signs in with claude) is never a value: the user adds those in Settings › Accounts › Add Account….",
-		Type: Text, Effect: NewAgents, change: macAccountDirection, AlwaysAsks: true,
+		Help:      "An account on This Mac and how bento gets its key.",
+		AgentHelp: "Key is mac_account.<name>. Value format (same as space.yml accounts:): {for: claude | codex | <command>, kind: plan | api-key | gateway, key: {script | env | file: …, keep: <minutes> | until-quit}, gateway: {url, fable, opus, sonnet, haiku, model, models: [name | {model, context}]}}. Slots may also be {model, context}. New name adds; existing updates. Tokens, browser sign-ins, and Claude plans cannot be set here — users add them in Settings › Accounts › Add Account….",
+		Type:      Text, Effect: NewAgents, change: macAccountDirection, AlwaysAsks: true,
 		get: func(s *core.State, key string) string {
 			a, ok := macAccountNamed(s, name(macAccountKey, key), "")
 			if !ok || !fileWay(a.Way) {
@@ -204,9 +206,10 @@ func firstLine(s string) string {
 
 func defaultAccountRow() Row {
 	return Row{Key: defaultAccountKey, Page: pageAccounts, Label: "Use for New Agents",
-		Help:   "Which of This Mac's accounts new agents of a type start with (default_account.claude, default_account.codex, or a type of the user's own), in every space and tab that names none; agents running now keep theirs. OpenCode runs each provider's models on its own account: default_account.opencode.anthropic and default_account.opencode.openai are one of Claude Code's or Codex's API keys or gateways of that provider (never a plan), or \"" + core.OpencodeOwnSignInName + "\" for the providers OpenCode signed in itself.",
-		Type:   OneOf,
-		Effect: NewAgents, change: neutral, AlwaysAsks: true,
+		Help:      "Default account for new agents of this type.",
+		AgentHelp: "Key is default_account.claude, default_account.codex, or default_account.<command>; OpenCode uses default_account.opencode.anthropic or .openai (API key or gateway only, never a plan, or \"" + core.OpencodeOwnSignInName + "\"). Spaces that name their own account keep theirs.",
+		Type:      OneOf,
+		Effect:    NewAgents, change: neutral, AlwaysAsks: true,
 		CardLine: "Spaces that name their own account keep theirs.",
 		choices: func(s *core.State, key string) []Choice {
 			if prov, ok := opencodeProvider(key); ok {
@@ -305,8 +308,9 @@ func setProviderDefault(s *core.State, prov core.Provider, v string) (core.Comma
 
 func accountNameRow() Row {
 	return Row{Key: accountNameKey, Page: pageAccounts, Label: "Name",
-		Help: "An account's name on This Mac (account_name.<id>, by the account's id), as Settings › Accounts and list_accounts name it; a space's files pick an account by its name, so a rename always waits on the user's card, which names the spaces whose new agents it moves.",
-		Type: Text, Effect: NewAgents, change: neutral, AlwaysAsks: true,
+		Help:      "Spaces pick accounts by name, so renaming waits for approval.",
+		AgentHelp: "Key is account_name.<id> (from list_accounts). The approval card lists any spaces whose new agents move to another account.",
+		Type:      Text, Effect: NewAgents, change: neutral, AlwaysAsks: true,
 		get: func(s *core.State, key string) string {
 			a, _ := macAccount(s, key)
 			return a.Name
@@ -408,8 +412,9 @@ func andList(names []string) string {
 
 func offerRow() Row {
 	return Row{Key: offerKey, Page: pageAccounts, Label: "Offer in New Tab",
-		Help: "Whether New Agent Tab with… offers the agent when its program is on this Mac (new_tab.offer.claude, new_tab.offer.codex, or an agent type of the user's own by its command's word).",
-		Type: Switch, Effect: AtOnce, change: switchNeutral,
+		Help:      "Offer this agent in New Agent Tab with… when installed.",
+		AgentHelp: "Key is new_tab.offer.<command> (e.g. new_tab.offer.claude, new_tab.offer.codex).",
+		Type:      Switch, Effect: AtOnce, change: switchNeutral,
 		get: func(s *core.State, key string) string {
 			return strconv.FormatBool(s.AgentOffered(name(offerKey, key)))
 		},
@@ -512,9 +517,10 @@ func DefaultAccountWords(key, new string) string {
 
 func newSpaceAgentRow() Row {
 	return Row{Key: core.NewSpaceAgentKey, Page: pageAccounts, Label: core.NewSpaceAgentLabel,
-		Help:   "The agent new spaces start on, and the Concierge's next conversation when Settings › Concierge › Agent is Same as New Spaces: claude, codex, or an agent type of the user's own by its command's word. Empty: nobody chose, and the only agent on this Mac stands in. A space keeps its own agent (its agent.command).",
-		Type:   OneOf,
-		Effect: NewSpaces, change: neutral,
+		Help:      "Default agent for new spaces (and the Concierge when set to Same as New Spaces).",
+		AgentHelp: "Values: claude, codex, or custom command; empty uses the sole installed agent. Existing spaces keep their agent.command.",
+		Type:      OneOf,
+		Effect:    NewSpaces, change: neutral,
 		CardLine: "New spaces and the Concierge's next conversation start on it; a space keeps its own.",
 		choices: func(s *core.State, _ string) []Choice {
 			var out []Choice

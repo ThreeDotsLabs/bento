@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/hookevent"
 	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
@@ -36,7 +37,7 @@ func post(base, event string, in io.Reader) {
 func statusLine(base string, l statusline.Line, in io.Reader, out io.Writer) {
 	home, _ := os.UserHomeDir()
 	statusline.Run{
-		Line: l, Home: home, Shell: "/bin/sh", Stat: os.Stat, LookPath: exec.LookPath,
+		Line: l, Home: home, Shell: spawn.Shell("/bin/sh", os.Environ()), Stat: os.Stat, LookPath: exec.LookPath,
 		Report: func(body []byte, out io.Writer) {
 			toBento(func() error { return ensureForward(os.Getenv) }, func() {
 				postHook(base, "statusline", bytes.NewReader(body), out, false)

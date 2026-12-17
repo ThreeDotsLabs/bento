@@ -8,6 +8,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/windowview"
 )
@@ -43,7 +44,7 @@ func (u *UI) navFilters() []event.Filter {
 			key.Filter{Focus: &u.rootTag, Name: key.NameRightArrow, Required: key.ModShift},
 		)
 	}
-	if u.focusArea == uiview.AreaCommit || u.focusArea == uiview.AreaPulls || u.focusArea == uiview.AreaSpaces || u.focusArea == uiview.AreaAgents || u.focusArea == uiview.AreaOverview || u.focusArea == uiview.AreaFiles {
+	if u.focusArea == uiview.AreaCommit || shipview.InReview(u.focusArea) || u.focusArea == uiview.AreaSpaces || u.focusArea == uiview.AreaAgents || u.focusArea == uiview.AreaOverview || u.focusArea == uiview.AreaFiles {
 		filters = append(filters,
 			key.Filter{Focus: &u.rootTag, Name: key.NameUpArrow, Required: key.ModShift},
 			key.Filter{Focus: &u.rootTag, Name: key.NameDownArrow, Required: key.ModShift},
@@ -63,7 +64,7 @@ func (u *UI) navigate(e key.Event) bool {
 	switch u.focusArea {
 	case uiview.AreaCommit:
 		return u.NavigateCommit(e, !u.vimKey)
-	case uiview.AreaPulls:
+	case uiview.AreaPulls, uiview.AreaBranch:
 		return u.NavigatePulls(e, !u.vimKey)
 	case uiview.AreaFiles:
 		return u.navigateFiles(e)

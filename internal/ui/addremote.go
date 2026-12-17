@@ -6,7 +6,7 @@ import (
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -52,6 +52,22 @@ func (u *UI) addRemoteRead(sp core.Space) ([]core.SpaceRemote, bool) {
 	return u.remotes.SpaceRemotes(sp.Path)
 }
 
+func parseAddRemoteRepo(raw string) (forge.Repo, bool) {
+	raw = strings.TrimSpace(raw)
+	if r, err := forge.ParseRemoteRaw(raw); err == nil {
+		return r, true
+	}
+	if strings.ContainsAny(raw, " \t\n\r:") {
+		return forge.Repo{}, false
+	}
+	p := strings.TrimSuffix(strings.Trim(raw, "/"), ".git")
+	at := strings.LastIndexByte(p, '/')
+	if at <= 0 || at == len(p)-1 || strings.Contains(p, "//") {
+		return forge.Repo{}, false
+	}
+	return forge.Repo{Owner: p[:at], Name: p[at+1:]}, true
+}
+
 func (u *UI) addRemoteWhy(d *dialogState) (why, field string) {
 	sp, ok := u.addRemoteSpace(d)
 	if !ok {
@@ -64,17 +80,17 @@ func (u *UI) addRemoteWhy(d *dialogState) (why, field string) {
 	if text == "" {
 		return "type the repository: owner/name or its URL", ""
 	}
-	l, err := github.ParseLink(text)
-	if err != nil {
-		return "Not a GitHub repository: type owner/name or its https:// URL", "repo"
+	repo, ok := parseAddRemoteRepo(text)
+	if !ok {
+		return "Not a repository: type owner/name or its URL", "repo"
 	}
 	have, read := u.addRemoteRead(sp)
 	if !read {
 		return "reading " + sp.Name + "'s remotes", ""
 	}
 	for _, r := range have {
-		if r.Repo != "" && strings.EqualFold(r.Repo, l.Repo.String()) {
-			return r.Name + " already points at " + l.Repo.String() + ": no remote needed", "repo"
+		if r.Repo != "" && strings.EqualFold(r.Repo, repo.String()) {
+			return r.Name + " already points at " + repo.String() + ": no remote needed", "repo"
 		}
 	}
 	for _, r := range have {
@@ -140,10 +156,10 @@ func (u *UI) addRemoteBody(gtx layout.Context) layout.Dimensions {
 		layout.Rigid(u.Field("field:remote-name", "Name", &d.name, "upstream", false)),
 		under("add-remote:name-error", "name"),
 		kit.Vspace(8),
-		layout.Rigid(u.Field("field:remote-repo", "Repository", &d.path, "owner/name or https://github.com/owner/name", false)),
+		layout.Rigid(u.Field("field:remote-repo", "Repository", &d.path, "owner/name or repository URL", false)),
 		under("add-remote:repo-error", "repo"),
 		kit.Vspace(12),
-		dim("add-remote:note", "Adds a remote to "+sp.Name+"'s repository, as git remote add does: its git config changes, nothing is fetched."),
+		dim("add-remote:note", "Adds a remote to "+sp.Name+" (like git remote add): updates git config without fetching."),
 		kit.Vspace(4),
 		dim("add-remote:remotes", now),
 	)

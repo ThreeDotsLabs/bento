@@ -67,20 +67,25 @@ func outputAsRead(out string) (string, int) {
 }
 
 func (a *App) openOutputInTerminal(now time.Time, wtID core.ID, title, text string) {
-	f, err := a.Files.CreateTemp("", "bento-output-*.txt")
-	if err == nil {
-		_, err = f.WriteString(text)
-		if cerr := f.Close(); err == nil {
-			err = cerr
+	a.background(func() {
+		f, err := a.Files.CreateTemp("", "bento-output-*.txt")
+		if err == nil {
+			_, err = f.WriteString(text)
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
 		}
-	}
-	if err != nil {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not open the output in a tab", Body: "bento couldn't write it to a file of its own: " + said.Of(err) + "."}})
-		return
-	}
-	name := f.Name()
-	a.openTaskTab(now, core.NewTab{WorktreeID: wtID, Kind: core.PaneTask, Title: title, Command: "cat " + shellQuoteApp(name) + "; rm -f " + shellQuoteApp(name)},
-		func(time.Time, func()) {}, nil)
+		a.post(func() {
+			now := a.now()
+			if err != nil {
+				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not open the output in a tab", Body: "bento couldn't write it to a file of its own: " + said.Of(err) + "."}})
+				return
+			}
+			name := f.Name()
+			a.openTaskTab(now, core.NewTab{WorktreeID: wtID, Kind: core.PaneTask, Title: title, Command: "cat " + shellQuoteApp(name) + "; rm -f " + shellQuoteApp(name)},
+				func(time.Time, func()) {}, nil)
+		})
+	})
 }
 
 func sweepOutput(fsys files.FS, dir string) {

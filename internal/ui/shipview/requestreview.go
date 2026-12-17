@@ -33,7 +33,7 @@ func (u *ShipView) RequestReviewWhoLines(x *uiview.RowView) []uiview.MergeLine {
 		lines = append(lines, uiview.FactLine("who:"+login, "Asks", text+" → review requested"))
 	}
 	if len(lines) == 0 {
-		return []uiview.MergeLine{uiview.WarnLine("who", "Asks", "nobody: name a reviewer")}
+		return []uiview.MergeLine{uiview.WarnLine("who", "Asks", "no reviewer selected")}
 	}
 	return lines
 }
@@ -59,7 +59,7 @@ func (u *ShipView) RequestReviewLook(it core.ApprovalItem) (value, sub string) {
 		on += ", " + t
 	}
 	if len(logins) == 0 {
-		return "nobody on " + on, "name a reviewer: click to edit"
+		return "no reviewer on " + on, "Select a reviewer"
 	}
 	d, _ := u.requestReviewDetail(it)
 	var said []string
@@ -73,15 +73,6 @@ func (u *ShipView) RequestReviewLook(it core.ApprovalItem) (value, sub string) {
 		sub = strings.Join(said, ", ") + " · " + sub
 	}
 	return core.AndList(logins) + " on " + on, sub
-}
-
-func (u *ShipView) asWhomOnGitHub() string {
-	if u.Pulls() != nil {
-		if login := u.Pulls().GitHubAuth().Login; login != "" {
-			return login + " on GitHub"
-		}
-	}
-	return "you on GitHub"
 }
 
 func (u *ShipView) requestReviewDetail(it core.ApprovalItem) (forge.Detail, bool) {

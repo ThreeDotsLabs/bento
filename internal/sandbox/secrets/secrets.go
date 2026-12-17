@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
@@ -37,13 +38,76 @@ type Sources interface {
 	Command(ctx context.Context, dir, command string) (string, error)
 	Env(ctx context.Context, name string) (string, error)
 	Keychain(item string) (string, error)
-	File(path string) (string, error)
+	File(path string, keepOut []string) (string, error)
+}
+
+type WrittenError struct {
+	File, Folder, Space string
+}
+
+func (e *WrittenError) Error() string {
+	who := "the space's agents"
+	if e.Space != "" {
+		who = "agents in " + e.Space
+	}
+	return "Bento doesn't read " + e.File + ": " + who + " can write " + e.Folder + ", so the file could be anything they put there"
+}
+
+func Inside(folders []string, home, p string, real func(string) (string, error)) string {
+	if rest, ok := strings.CutPrefix(p, "~/"); ok {
+		if home == "" {
+			return ""
+		}
+		p = home + "/" + rest
+	}
+	p = path.Clean(p)
+	at := []string{p}
+	if real != nil {
+		if d, err := real(path.Dir(p)); err == nil {
+			at = append(at, path.Join(d, path.Base(p)))
+		}
+	}
+	for _, c := range folders {
+		if c == "" {
+			continue
+		}
+		dirs := []string{c}
+		if real != nil {
+			if d, err := real(c); err == nil {
+				dirs = append(dirs, d)
+			}
+		}
+		for _, d := range dirs {
+			for _, f := range at {
+				if core.PathWithin(d, f) {
+					return c
+				}
+			}
+		}
+	}
+	return ""
 }
 
 var ErrNotApproved = errors.New("not approved on this Mac: approve its exact text in Space Settings")
 
+type May struct {
+	Run    func(command string) bool
+	Read   func(s core.Secret) error
+	Agents Agents
+}
+
+type Agents struct {
+	Space   string
+	Sandbox core.Sandbox
+}
+
+var errNoRead = errors.New("nothing says it may be read")
+
 type Resolver struct {
 	Sources Sources
+	Home    string
+	Writes  func(space core.ID, dir string, sb core.Sandbox) []string
+	Real    func(string) (string, error)
 	Timeout time.Duration
 	Now     func() time.Time
 
@@ -100,7 +164,19 @@ func sourcesKey(s core.Secret) string {
 	return b.String()
 }
 
-func (r *Resolver) Resolve(ctx context.Context, space core.ID, dir string, s core.Secret, approved func(string) bool, fresh bool) (Value, sandbox.SecretStatus) {
+func (r *Resolver) Resolve(ctx context.Context, space core.ID, dir string, s core.Secret, may May, fresh bool) (Value, sandbox.SecretStatus) {
+	now := time.Now
+	if r.Now != nil {
+		now = r.Now
+	}
+	read := errNoRead
+	if may.Read != nil {
+		read = may.Read(s)
+	}
+	if read != nil {
+		return Value{}, sandbox.SecretStatus{At: now(), Err: fullStop(upperFirst(said.Of(read)))}
+	}
+	approved := may.Run
 	k := string(space) + "\x00" + s.Name
 	key := sourcesKey(s)
 	r.mu.Lock()
@@ -110,17 +186,13 @@ func (r *Resolver) Resolve(ctx context.Context, space core.ID, dir string, s cor
 	}
 	r.mu.Unlock()
 
-	now := time.Now
-	if r.Now != nil {
-		now = r.Now
-	}
 	timeout := r.Timeout
 	if timeout == 0 {
 		timeout = time.Minute
 	}
 	var errs []string
 	for _, src := range s.Sources {
-		v, err := r.one(ctx, dir, src, approved, timeout)
+		v, err := r.one(ctx, dir, r.writes(space, dir, may.Agents.Sandbox), may.Agents.Space, src, approved, timeout)
 		if err == nil && strings.TrimSpace(v) != "" {
 			st := sandbox.SecretStatus{Resolved: true, At: now(), From: describe(src)}
 			value := Value{strings.TrimRight(v, "\r\n")}
@@ -141,7 +213,24 @@ func (r *Resolver) Resolve(ctx context.Context, space core.ID, dir string, s cor
 	return Value{}, st
 }
 
-func (r *Resolver) one(ctx context.Context, dir string, src core.SecretSource, approved func(string) bool, timeout time.Duration) (string, error) {
+func (r *Resolver) writes(space core.ID, dir string, sb core.Sandbox) []string {
+	out := []string{dir}
+	if r.Writes != nil && dir != "" {
+		out = append(out, r.Writes(space, dir, sb)...)
+	}
+	return out
+}
+
+func Written(home, space, p, folder string) error {
+	if home != "" {
+		if rest, ok := strings.CutPrefix(folder, strings.TrimSuffix(home, "/")+"/"); ok {
+			folder = "~/" + rest
+		}
+	}
+	return &WrittenError{File: p, Folder: folder, Space: space}
+}
+
+func (r *Resolver) one(ctx context.Context, dir string, writes []string, space string, src core.SecretSource, approved func(string) bool, timeout time.Duration) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	switch src.Kind {
@@ -159,7 +248,15 @@ func (r *Resolver) one(ctx context.Context, dir string, src core.SecretSource, a
 	case core.SourceKeychain:
 		return r.Sources.Keychain(src.Value)
 	case core.SourceFile:
-		return r.Sources.File(src.Value)
+		if in := Inside(writes, r.Home, src.Value, r.Real); in != "" {
+			return "", Written(r.Home, space, src.Value, in)
+		}
+		v, err := r.Sources.File(src.Value, writes)
+		var in *files.InsideError
+		if errors.As(err, &in) {
+			return "", Written(r.Home, space, src.Value, in.Folder)
+		}
+		return v, err
 	}
 	return "", fmt.Errorf("unknown source %q", src.Kind)
 }
@@ -182,13 +279,18 @@ func describe(src core.SecretSource) string {
 
 func reason(src core.SecretSource, err error) string {
 	var waited waitedOut
+	var written *WrittenError
 	switch {
+	case errors.As(err, &written):
+		return fullStop(written.Error())
 	case errors.Is(err, ErrNotApproved):
 		return describe(src) + " is " + ErrNotApproved.Error() + "."
 	case errors.As(err, &waited):
 		return program(src) + " didn't finish in " + limitWords(waited.limit) + ". It may be waiting for you (Touch ID, a sign-in)."
 	case err == nil && src.Kind == core.SourceCommand:
 		return program(src) + " printed nothing."
+	case err == nil && src.Kind == core.SourceEnv:
+		return describe(src) + " is empty in your login shell. A variable without export isn't read: export it in ~/.zprofile."
 	case err == nil:
 		return describe(src) + " is empty."
 	}

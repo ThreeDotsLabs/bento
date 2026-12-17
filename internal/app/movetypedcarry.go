@@ -262,7 +262,7 @@ func (a *App) bringCarried(ctx context.Context, pane core.ID, c core.TypedCarry,
 	if !ok {
 		return false, errors.New("bento can't read where claude's conversations are on " + a.State.PlaceName(to.RemEnv))
 	}
-	b, err := a.Files.ReadFile(mac)
+	b, err := readTranscript(a.Files, mac)
 	if err != nil {
 		return false, err
 	}

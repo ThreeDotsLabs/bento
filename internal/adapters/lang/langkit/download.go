@@ -3,6 +3,7 @@ package langkit
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -11,7 +12,9 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/lang/server"
 )
@@ -28,6 +31,7 @@ const (
 type Asset struct {
 	URL    string
 	SHA256 string
+	SHA512 string
 	Size   int64
 	Format Format
 	File   string
@@ -60,6 +64,10 @@ func DownloadNote(a Asset, from string) string {
 }
 
 func Install(ctx context.Context, fsys files.FS, fetch Fetch, a Asset, dir string, progress func(string)) error {
+	return install(ctx, fsys, fetch, a, dir, progress, time.Now)
+}
+
+func install(ctx context.Context, fsys files.FS, fetch Fetch, a Asset, dir string, progress func(string), now func() time.Time) error {
 	if progress == nil {
 		progress = func(string) {}
 	}
@@ -71,7 +79,7 @@ func Install(ctx context.Context, fsys files.FS, fetch Fetch, a Asset, dir strin
 		return err
 	}
 	part := filepath.Join(parent, path.Base(a.URL)+".part")
-	if err := download(ctx, fsys, fetch, a, part, progress); err != nil {
+	if err := download(ctx, fsys, fetch, a, part, progress, now); err != nil {
 		_ = fsys.Remove(part)
 		return err
 	}
@@ -94,9 +102,9 @@ func Install(ctx context.Context, fsys files.FS, fetch Fetch, a Asset, dir strin
 	return fsys.Rename(staging, dir)
 }
 
-func download(ctx context.Context, fsys files.FS, fetch Fetch, a Asset, part string, progress func(string)) error {
-	total := MB(a.Size)
-	progress(fmt.Sprintf("downloading 0 of %d MB", total))
+func download(ctx context.Context, fsys files.FS, fetch Fetch, a Asset, part string, progress func(string), now func() time.Time) error {
+	w := &counter{progress: progress, size: a.Size, total: MB(a.Size), now: now}
+	w.say(0)
 	body, err := fetch(ctx, a.URL)
 	if err != nil {
 		return &server.DownloadError{Err: err}
@@ -106,8 +114,10 @@ func download(ctx context.Context, fsys files.FS, fetch Fetch, a Asset, part str
 	if err != nil {
 		return err
 	}
-	h := sha256.New()
-	w := &counter{progress: progress, total: total}
+	h, want := sha256.New(), a.SHA256
+	if a.SHA512 != "" {
+		h, want = sha512.New(), a.SHA512
+	}
 	_, err = io.Copy(io.MultiWriter(f, h, w), body)
 	if cerr := f.Close(); err == nil {
 		err = cerr
@@ -115,7 +125,7 @@ func download(ctx context.Context, fsys files.FS, fetch Fetch, a Asset, part str
 	if err != nil {
 		return &server.DownloadError{Err: err}
 	}
-	if got := hex.EncodeToString(h.Sum(nil)); !strings.EqualFold(got, a.SHA256) {
+	if got := hex.EncodeToString(h.Sum(nil)); want == "" || !strings.EqualFold(got, want) {
 		return server.ErrHashMismatch
 	}
 	return nil
@@ -123,16 +133,44 @@ func download(ctx context.Context, fsys files.FS, fetch Fetch, a Asset, part str
 
 type counter struct {
 	progress func(string)
+	size     int64
 	total    int64
+	now      func() time.Time
 	n        int64
 	said     int64
+	rate     core.CountRate
+	wait     core.StepWait
 }
 
 func (c *counter) Write(p []byte) (int, error) {
 	c.n += int64(len(p))
 	if mb := c.n >> 20; mb > c.said {
 		c.said = mb
-		c.progress(fmt.Sprintf("downloading %d of %d MB", min(mb, c.total), c.total))
+		c.say(mb)
 	}
 	return len(p), nil
+}
+
+func (c *counter) say(mb int64) {
+	now := c.now()
+	c.rate.Count(&c.wait, c.n, c.size, core.WaitBytes, now)
+	line := fmt.Sprintf("downloading %d of %d MB", min(mb, c.total), c.total)
+	if c.size == 0 {
+		line = fmt.Sprintf("downloading, %d MB so far", mb)
+	}
+	if c.wait.Rate > 0 {
+		line += " · " + speed(c.wait.Rate)
+		if left, ok := core.WaitLeft(c.wait, now); ok && left > 0 {
+			line += " · " + core.LeftWords(left)
+		}
+	}
+	c.progress(line)
+}
+
+func speed(perSecond float64) string {
+	mb := perSecond / (1 << 20)
+	if mb < 10 {
+		return fmt.Sprintf("%.1f MB/s", mb)
+	}
+	return fmt.Sprintf("%.0f MB/s", mb)
 }

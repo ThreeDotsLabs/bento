@@ -102,7 +102,7 @@ func untrackedOf(ctx context.Context, r git.Repo) ([]string, error) {
 type keptRefError struct{ err error }
 
 func (e keptRefError) Error() string {
-	return "bento couldn't keep the work as a ref, so nothing was reset: " + gitSaid("", e.err)
+	return "Bento couldn't keep the work as a ref, so nothing was reset: " + gitSaid("", e.err)
 }
 
 type changedError struct{ dst, ref string }

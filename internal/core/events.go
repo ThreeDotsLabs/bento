@@ -111,6 +111,7 @@ type PaneRestartRequested struct {
 	PaneID ID
 	Fresh  bool
 	Carry  *ConversationCarry
+	Retry  bool
 }
 
 type AgentAttached struct {

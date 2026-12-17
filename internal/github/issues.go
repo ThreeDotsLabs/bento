@@ -13,6 +13,9 @@ import (
 )
 
 func (c *Client) Issues(ctx context.Context, repo forge.Repo, state forge.IssueState) (forge.IssueList, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return forge.IssueList{}, err
+	}
 	var out struct {
 		Repository *struct {
 			Enabled bool `json:"hasIssuesEnabled"`
@@ -81,6 +84,9 @@ func (c *Client) Issues(ctx context.Context, repo forge.Repo, state forge.IssueS
 }
 
 func (c *Client) CreateIssue(ctx context.Context, repo forge.Repo, n forge.NewIssue) (int, string, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return 0, "", err
+	}
 	in := map[string]any{"title": n.Title}
 	if n.Body != "" {
 		in["body"] = n.Body
@@ -103,6 +109,9 @@ func (c *Client) CreateIssue(ctx context.Context, repo forge.Repo, n forge.NewIs
 }
 
 func (c *Client) SearchIssues(ctx context.Context, repo forge.Repo, words string, n int) (forge.IssueSearch, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return forge.IssueSearch{}, err
+	}
 	expr := forge.IssueSearchQuery(words)
 	if expr == "" {
 		return forge.IssueSearch{}, nil
@@ -142,6 +151,9 @@ func (c *Client) SearchIssues(ctx context.Context, repo forge.Repo, words string
 }
 
 func (c *Client) CloseIssue(ctx context.Context, repo forge.Repo, number int, reason forge.CloseReason, duplicateOf int) error {
+	if err := c.checkRepo(repo); err != nil {
+		return err
+	}
 	if reason == "" {
 		reason = forge.ClosedCompleted
 	}
@@ -181,10 +193,16 @@ func (c *Client) CloseIssue(ctx context.Context, repo forge.Repo, number int, re
 }
 
 func (c *Client) ReopenIssue(ctx context.Context, repo forge.Repo, number int) error {
+	if err := c.checkRepo(repo); err != nil {
+		return err
+	}
 	return c.patchIssue(ctx, repo, number, map[string]any{"state": "open"})
 }
 
 func (c *Client) EditIssue(ctx context.Context, repo forge.Repo, number int, title, body *string) error {
+	if err := c.checkRepo(repo); err != nil {
+		return err
+	}
 	in := map[string]any{}
 	if title != nil {
 		in["title"] = *title
@@ -199,6 +217,9 @@ func (c *Client) EditIssue(ctx context.Context, repo forge.Repo, number int, tit
 }
 
 func (c *Client) SetMilestone(ctx context.Context, repo forge.Repo, number, milestone int) error {
+	if err := c.checkRepo(repo); err != nil {
+		return err
+	}
 	var m any
 	if milestone > 0 {
 		m = milestone
@@ -212,6 +233,9 @@ func (c *Client) patchIssue(ctx context.Context, repo forge.Repo, number int, in
 }
 
 func (c *Client) AddLabels(ctx context.Context, repo forge.Repo, number int, labels []string) error {
+	if err := c.checkRepo(repo); err != nil {
+		return err
+	}
 	if len(labels) == 0 {
 		return nil
 	}
@@ -220,6 +244,9 @@ func (c *Client) AddLabels(ctx context.Context, repo forge.Repo, number int, lab
 }
 
 func (c *Client) RemoveLabels(ctx context.Context, repo forge.Repo, number int, labels []string) error {
+	if err := c.checkRepo(repo); err != nil {
+		return err
+	}
 	for _, l := range labels {
 		code, err := c.REST(ctx, http.MethodDelete, fmt.Sprintf("/repos/%s/%s/issues/%d/labels/%s", repo.Owner, repo.Name, number, url.PathEscape(l)), nil, nil)
 		if err != nil && code != http.StatusNotFound {
@@ -230,6 +257,9 @@ func (c *Client) RemoveLabels(ctx context.Context, repo forge.Repo, number int, 
 }
 
 func (c *Client) AddAssignees(ctx context.Context, repo forge.Repo, number int, logins []string) error {
+	if err := c.checkRepo(repo); err != nil {
+		return err
+	}
 	if len(logins) == 0 {
 		return nil
 	}
@@ -238,6 +268,9 @@ func (c *Client) AddAssignees(ctx context.Context, repo forge.Repo, number int, 
 }
 
 func (c *Client) RemoveAssignees(ctx context.Context, repo forge.Repo, number int, logins []string) error {
+	if err := c.checkRepo(repo); err != nil {
+		return err
+	}
 	if len(logins) == 0 {
 		return nil
 	}
@@ -246,6 +279,9 @@ func (c *Client) RemoveAssignees(ctx context.Context, repo forge.Repo, number in
 }
 
 func (c *Client) Labels(ctx context.Context, repo forge.Repo) ([]forge.Label, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return nil, err
+	}
 	var out []struct {
 		Name        string `json:"name"`
 		Color       string `json:"color"`
@@ -262,6 +298,9 @@ func (c *Client) Labels(ctx context.Context, repo forge.Repo) ([]forge.Label, er
 }
 
 func (c *Client) Assignable(ctx context.Context, repo forge.Repo) ([]string, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return nil, err
+	}
 	var out []struct {
 		Login string `json:"login"`
 	}
@@ -276,6 +315,9 @@ func (c *Client) Assignable(ctx context.Context, repo forge.Repo) ([]string, err
 }
 
 func (c *Client) Milestones(ctx context.Context, repo forge.Repo) ([]forge.Milestone, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return nil, err
+	}
 	var out []struct {
 		Number int        `json:"number"`
 		Title  string     `json:"title"`
@@ -296,6 +338,9 @@ func (c *Client) Milestones(ctx context.Context, repo forge.Repo) ([]forge.Miles
 }
 
 func (c *Client) Choices(ctx context.Context, repo forge.Repo) (forge.RepoChoices, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return forge.RepoChoices{}, err
+	}
 	var ch forge.RepoChoices
 	var err error
 	if ch.Labels, err = c.Labels(ctx, repo); err != nil {

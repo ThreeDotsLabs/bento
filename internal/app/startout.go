@@ -47,7 +47,7 @@ func (a *App) killStart(now time.Time, ag core.Agent) rowResult {
 	switch {
 	case p.StartedFrom == nil:
 		note += "; its worktree stays, other work is in it"
-	case wt.RemEnv != "" && strings.Contains(foot, "when it answers"):
+	case a.State.WorktreePlace(wt).StartIsItsServers() && strings.Contains(foot, "when it answers"):
 		note += "; its worktree is removed once " + a.State.PlaceName(wt.RemEnv) + " answers"
 	default:
 		note += "; its worktree is removed"

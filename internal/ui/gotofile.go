@@ -262,12 +262,13 @@ func (u *UI) layoutGotoFile(gtx layout.Context) {
 			}),
 			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				foot := keymap.Spell("↑↓ move · ↩ opens · ⌘↩ opens pinned · Esc closes")
+				foot := []kit.FootKey{{ID: "pinned", Keys: keymap.Spell("⌘↩"), Word: "Open Pinned"}}
 				if n > codeview.GotoFileRows {
-					foot = fmt.Sprintf("file %d of %d · ", p.Selected+1, n) + foot
+					foot = append([]kit.FootKey{kit.FootSays(fmt.Sprintf("file %d of %d", p.Selected+1, n))}, foot...)
 				}
-				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx,
-					u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, foot).Layout)
+				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.FootKeysOf(gtx, "goto-file", foot)
+				})
 			}),
 		)
 	})

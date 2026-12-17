@@ -17,8 +17,9 @@ func remEnvRows() []Row { return []Row{remEnvNoKeysRow()} }
 
 func remEnvNoKeysRow() Row {
 	return Row{Key: remEnvNoKeysKey, Page: pageRemEnvs, Label: "Keys and tokens",
-		Help: "A remote environment's switch Never send files that hold keys or tokens here (remote_environments.never_send_keys.<name>, by its name in list_remote_environments): on, a move or any other copy of a worktree's files to it leaves files that look like keys or tokens (.env, credentials, private keys) where they are and says so; files committed to git and the agent's sign-in still go.",
-		Type: Switch, Effect: AtOnce, change: onTighter,
+		Help:      "Skips files that look like keys or tokens (.env, credentials, private keys) when copying worktrees; git commits and agent sign-ins still go.",
+		AgentHelp: "Key is remote_environments.never_send_keys.<name> (from list_remote_environments).",
+		Type:      Switch, Effect: AtOnce, change: onTighter,
 		get: func(s *core.State, key string) string {
 			n := name(remEnvNoKeysKey, key)
 			if n == "*" {

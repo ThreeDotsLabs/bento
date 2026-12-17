@@ -24,24 +24,33 @@ type Pin struct {
 }
 
 func PinFiles(fsys files.FS, ctx context.Context, r git.Staging, dir string, paths []string) ([]Pin, error) {
+	root, err := fencedRoot(fsys, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
 	var pins []Pin
-	var regular, links, targets []string
+	var links, targets []string
 	for _, p := range paths {
-		st, err := fsys.Lstat(filepath.Join(dir, p))
+		st, err := root.Lstat(p)
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			pins = append(pins, Pin{Path: p, Gone: true})
 		case err != nil:
 			return nil, err
 		case st.Mode()&os.ModeSymlink != 0:
-			target, err := fsys.Readlink(filepath.Join(dir, p))
+			target, err := files.ReadlinkIn(root, p)
 			if err != nil {
 				return nil, err
 			}
 			links, targets = append(links, p), append(targets, target)
 		case st.IsDir():
 		default:
-			regular = append(regular, p)
+			pin, err := pinFile(ctx, r, root, p)
+			if err != nil {
+				return nil, err
+			}
+			pins = append(pins, pin)
 		}
 	}
 	if len(links) > 0 {
@@ -57,24 +66,29 @@ func PinFiles(fsys files.FS, ctx context.Context, r git.Staging, dir string, pat
 			pins = append(pins, Pin{Path: p, Blob: string(blobs[i]), Mode: ModeSymlink})
 		}
 	}
-	if len(regular) > 0 {
-		blobs, err := r.WriteFiles(ctx, regular...)
-		if err != nil {
-			return nil, err
-		}
-		if len(blobs) != len(regular) {
-			return nil, fmt.Errorf("git hash-object: %d blobs for %d files", len(blobs), len(regular))
-		}
-		for i, p := range regular {
-			mode := "100644"
-			if st, err := fsys.Stat(filepath.Join(dir, p)); err == nil && st.Mode()&0o111 != 0 {
-				mode = ModeExecutable
-			}
-			pins = append(pins, Pin{Path: p, Blob: string(blobs[i]), Mode: mode})
-		}
-	}
 	sort.Slice(pins, func(i, j int) bool { return pins[i].Path < pins[j].Path })
 	return pins, nil
+}
+
+func pinFile(ctx context.Context, r git.Staging, root files.Root, p string) (Pin, error) {
+	f, err := root.Open(p)
+	if err != nil {
+		return Pin{}, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return Pin{}, err
+	}
+	blob, err := r.WriteFrom(ctx, filepath.ToSlash(p), f)
+	if err != nil {
+		return Pin{}, err
+	}
+	mode := "100644"
+	if st.Mode()&0o111 != 0 {
+		mode = ModeExecutable
+	}
+	return Pin{Path: p, Blob: string(blob), Mode: mode}, nil
 }
 
 func PinHunks(ctx context.Context, r git.Repo, path string, hunks map[string]bool) (Pin, error) {
@@ -128,11 +142,17 @@ func hasHunk(d FileDiff, id string) bool {
 func DiskBlobs(fsys files.FS, ctx context.Context, r git.Changes, dir string, paths []string) (map[string]string, error) {
 	out := map[string]string{}
 	var regular []string
+	root, err := fencedRoot(fsys, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
 	for _, p := range paths {
-		st, err := fsys.Lstat(filepath.Join(dir, p))
+		st, err := root.Lstat(p)
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			out[p] = "gone"
+		case errors.Is(err, files.ErrFenced):
 		case err != nil:
 			return nil, err
 		case st.Mode().IsRegular():

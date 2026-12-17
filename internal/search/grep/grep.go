@@ -23,6 +23,7 @@ const (
 	MaxFiles         = 5_000
 	MaxMatches       = 10_000
 	MaxRegexFileSize = 8 << 20
+	MaxFileSize      = 256 << 20
 	sniff            = 8 << 10
 )
 
@@ -68,6 +69,7 @@ type Stats struct {
 	Files, Matches int
 	Scanned        int
 	TooLarge       int
+	LinksOut       int
 	Truncated      bool
 }
 
@@ -95,9 +97,15 @@ func Search(fsys files.FS, ctx context.Context, root string, paths []string, q Q
 		return Stats{}, fmt.Errorf("the file mask %q: %w", q.Mask, err)
 	}
 
+	dir, err := fsys.OpenRoot(root)
+	if err != nil {
+		return Stats{}, err
+	}
+	defer dir.Close()
+
 	work, stop := context.WithCancel(ctx)
 	defer stop()
-	var scanned, tooLarge atomic.Int64
+	var scanned, tooLarge, linksOut atomic.Int64
 	jobs := make(chan job, 64)
 	results := make(chan found, 64)
 
@@ -189,7 +197,7 @@ func Search(fsys files.FS, ctx context.Context, root string, paths []string, q Q
 		wg.Add(1)
 		crash.Go("searching files", func() {
 			defer wg.Done()
-			w := worker{fsys: fsys, ctx: work, root: root, m: m, overlay: overlay, scanned: &scanned, tooLarge: &tooLarge}
+			w := worker{dir: dir, ctx: work, m: m, overlay: overlay, scanned: &scanned, tooLarge: &tooLarge, linksOut: &linksOut}
 			for j := range jobs {
 				if work.Err() != nil {
 					return
@@ -212,7 +220,7 @@ func Search(fsys files.FS, ctx context.Context, root string, paths []string, q Q
 	c := collector{sink: sink, ctx: ctx, stop: stop}
 	stats := func() Stats {
 		s := c.stats
-		s.Scanned, s.TooLarge = int(scanned.Load()), int(tooLarge.Load())
+		s.Scanned, s.TooLarge, s.LinksOut = int(scanned.Load()), int(tooLarge.Load()), int(linksOut.Load())
 		return s
 	}
 	tick := time.NewTicker(flushEvery)
@@ -288,13 +296,12 @@ func (c *collector) flush(s Stats) {
 }
 
 type worker struct {
-	fsys              files.FS
-	ctx               context.Context
-	root              string
-	m                 *matcher
-	overlay           Overlay
-	scanned, tooLarge *atomic.Int64
-	buf, low          []byte
+	dir                         files.Root
+	ctx                         context.Context
+	m                           *matcher
+	overlay                     Overlay
+	scanned, tooLarge, linksOut *atomic.Int64
+	buf, low                    []byte
 }
 
 func (w *worker) search(j job) []Match {
@@ -315,16 +322,23 @@ func (w *worker) read(p string) ([]byte, bool) {
 		}
 		return []byte(text), true
 	}
-	f, err := w.fsys.Open(filepath.Join(w.root, filepath.FromSlash(p)))
+	name := filepath.Clean(filepath.FromSlash(p))
+	if !filepath.IsLocal(name) {
+		return nil, false
+	}
+	f, err := files.OpenPlain(w.dir, name)
 	if err != nil {
+		if files.LeadsOut(err) {
+			w.linksOut.Add(1)
+		}
 		return nil, false
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil {
 		return nil, false
 	}
-	if w.m.re != nil && info.Size() > MaxRegexFileSize {
+	if w.m.re != nil && info.Size() > MaxRegexFileSize || info.Size() > MaxFileSize {
 		w.tooLarge.Add(1)
 		return nil, false
 	}
@@ -338,8 +352,12 @@ func (w *worker) read(p string) ([]byte, bool) {
 		return nil, false
 	}
 	if got == n {
-		rest, err := io.ReadAll(f)
+		rest, err := io.ReadAll(io.LimitReader(f, MaxFileSize-int64(n)+1))
 		if err != nil {
+			return nil, false
+		}
+		if int64(n+len(rest)) > MaxFileSize {
+			w.tooLarge.Add(1)
 			return nil, false
 		}
 		return append(buf, rest...), true

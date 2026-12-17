@@ -16,7 +16,7 @@ func (u *Search) SetItems(sentence string) []SearchItem {
 	}
 	spaces, ok := u.SetSpaces(s.Space)
 	if !ok {
-		return []SearchItem{{Kind: SearchCommand, Id: "command:problem", Title: SetTitle(s, 0), Detail: "no space like “" + s.Space + "”", Sentence: sentence}}
+		return []SearchItem{{Kind: SearchCommand, Id: "command:problem", Title: SetTitle(s, 0), Detail: "no space matching “" + s.Space + "”", Sentence: sentence}}
 	}
 	var rows []SearchItem
 	var all []func()

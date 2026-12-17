@@ -76,7 +76,14 @@ func continuePlan(s continueSide, commits bool) []string {
 }
 
 func stepAhead(h, agent string) string {
-	return "Preparing " + h + " while " + agent + " finishes its turn"
+	return "Preparing " + h + whileItsTurn(agent)
+}
+
+func whileItsTurn(agent string) string {
+	if agent == "" {
+		return ""
+	}
+	return " while " + agent + " finishes its turn"
 }
 
 func moveStepWait(s continueSide, agent, name string) (what, who string) {
@@ -104,23 +111,37 @@ func moveStepWait(s continueSide, agent, name string) (what, who string) {
 		return agent + " is starting in " + s.to + " on " + there, thereWho
 	case stepAhead(s.toRemEnv, agent):
 		return aheadWait(s.toRemEnv, agent)
+	case stepAhead(s.toRemEnv, ""):
+		return aheadWait(s.toRemEnv, "")
 	}
-	if s.fromRemEnv != nil && name == stepBringAhead(s.fromRemEnv.remEnv.Name, agent) {
-		return bringWait(s.fromRemEnv.remEnv.Name, agent)
+	if s.fromRemEnv != nil {
+		switch from := s.fromRemEnv.remEnv.Name; name {
+		case stepBringAhead(from, agent):
+			return bringWait(from, agent)
+		case stepBringAhead(from, ""):
+			return bringWait(from, "")
+		}
 	}
 	return "", ""
 }
 
 func stepBringAhead(h, agent string) string {
-	return "Fetching from " + h + " while " + agent + " finishes its turn"
+	return "Fetching from " + h + whileItsTurn(agent)
 }
 
-func bringWait(h, _ string) (what, who string) {
-	return h + " sends This Mac what it can now, so the move is short once the turn ends", h
+func bringWait(h, agent string) (what, who string) {
+	return h + " sends This Mac what it can now" + soItIsShort(agent), h
 }
 
-func aheadWait(h, _ string) (what, who string) {
-	return "bento sends " + h + " what it can now, so the move is short once the turn ends", h
+func aheadWait(h, agent string) (what, who string) {
+	return "bento sends " + h + " what it can now" + soItIsShort(agent), h
+}
+
+func soItIsShort(agent string) string {
+	if agent == "" {
+		return ""
+	}
+	return ", so the move is short once the turn ends"
 }
 
 func moveStepsWords(steps []core.StartStep, now time.Time) []string {

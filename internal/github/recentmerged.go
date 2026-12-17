@@ -18,6 +18,9 @@ const recentMergedQuery = `query($owner:String!,$name:String!,$after:String){
 }`
 
 func (c *Client) RecentlyMerged(ctx context.Context, repo forge.Repo, since time.Time) ([]forge.PR, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return nil, err
+	}
 	var out []forge.PR
 	var after any
 	for page := 0; page < 4; page++ {

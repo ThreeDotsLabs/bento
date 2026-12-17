@@ -22,7 +22,7 @@ const (
 func (k HomeKind) Holds() bool { return k != HomeOverview && k != HomeOverviewShip }
 
 func ShowFirst(newer core.ApprovalCard) string {
-	return "Proposal " + strconv.Itoa(newer.Proposal) + " arrived: show it first"
+	return "Proposal " + strconv.Itoa(newer.Proposal) + " is available — show it first"
 }
 
 const ProposalGuard = 400 * time.Millisecond

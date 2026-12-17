@@ -356,8 +356,9 @@ func (a *App) pushWebLink(wtID core.ID) (label, url string) {
 	if !ok || !s.loaded || s.list.Err != "" || s.list.Repo.Name == "" {
 		return "", ""
 	}
-	w := a.repoWords(s.list.Repo)
-	other := a.otherHost(s.list.Repo.Host)
+	f := a.forgeFor(s.list.Repo)
+	w := f.Words()
+	other := f.isOther()
 	for _, pr := range s.list.PRs {
 		if pr.HeadRef == wt.Branch {
 			url := fmt.Sprintf("%s/pull/%d", s.list.Repo.URL(), pr.Number)

@@ -30,7 +30,7 @@ func (a *App) macImageAhead(ctx context.Context, s *sandboxStart) (bool, error) 
 	if err != nil {
 		return false, err
 	}
-	if len(sandbox.Ungranted(s.sb, s.sp, fp, s.settings)) > 0 {
+	if len(sandbox.Ungranted(s.sb, s.sp, fp, s.settings, sandboxAllowed(s.sp, s.settings))) > 0 {
 		return false, nil
 	}
 	quiet := func(func(*core.PaneSandbox)) {}

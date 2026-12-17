@@ -39,8 +39,9 @@ func remEnvTypedFiles(tools bool, port uint32, line statusline.Line) (settingsJS
 
 func remEnvTypedArgs(tools bool, port uint32, line statusline.Line) []string {
 	args, _ := remEnvConnectorsOff([]string{"--settings", agent.SandboxSettings(remenv.AgentServerPath, false, nil, nil, mcp.Answers{}, line)})
+	args = append(args, agent.StrictMCPFlag)
 	if tools {
-		args = append(remEnvToolArgs(port, true, nil), args...)
+		args = append(remEnvToolArgs(port, true, nil, nil), args...)
 	}
 	return args
 }

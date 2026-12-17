@@ -5,13 +5,13 @@ import "path/filepath"
 func VMTooWide(p string) string {
 	switch p = filepath.Clean(p); {
 	case p == "/":
-		return "the Private VM isn't given the whole Mac: name a folder inside it"
+		return "the Private VM can't mount the entire filesystem; choose a specific folder"
 	case p == "/Users":
-		return "the Private VM isn't given every user's home: name a folder inside yours"
+		return "the Private VM can't mount all user home directories; choose a folder inside yours"
 	case filepath.Dir(p) == "/Users":
-		return "the Private VM isn't given a whole home folder: name a folder inside it"
+		return "the Private VM can't mount an entire home folder; choose a subfolder"
 	case p == "/private" || p == "/var":
-		return "the Private VM isn't given the Mac's system folders: name a folder inside them"
+		return "the Private VM can't mount system folders; choose a specific subfolder"
 	}
 	return ""
 }

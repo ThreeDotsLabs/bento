@@ -10,7 +10,7 @@ const pageBeta = "Beta"
 
 var betaWords = map[core.BetaFeature]struct{ help, on, off string }{
 	core.BetaPrivateVM: {
-		help: "Private VM sandboxes, a space's agents in a virtual machine of its own with its own Docker; off, new spaces and sandbox pickers no longer offer it, and a space already in one keeps it.",
+		help: "Run agents in an isolated virtual machine with its own Docker. Turning off hides it from pickers; existing spaces keep it.",
 		on:   "A space's agents in a virtual machine of its own, with its own Docker.",
 		off:  "New spaces and pickers stop offering it; a space in one keeps it."},
 }

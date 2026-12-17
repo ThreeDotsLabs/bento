@@ -19,6 +19,8 @@ const (
 	ProofSignature
 )
 
+const NoAuthorProof = "no checksum file or signature published by the author (per aqua recipe)"
+
 func (p Proof) OnePress() bool { return p == ProofChecksum || p == ProofSignature }
 
 func (p Proof) String() string {
@@ -209,7 +211,7 @@ func newestEntry(top entry, overrides []entry) entry {
 
 func proofOf(c checks) RecipeProof {
 	if c.NoAsset != nil && *c.NoAsset {
-		return RecipeProof{Level: ProofNone, Why: "aqua's recipe has no file for its newest releases"}
+		return RecipeProof{Level: ProofNone, Why: "aqua recipe has no downloadable asset for its newest releases"}
 	}
 	var p RecipeProof
 	sign := func(t *toggle, what string) {
@@ -245,7 +247,7 @@ func proofOf(c checks) RecipeProof {
 	}
 	if p.Level == ProofUnknown {
 		p.Level = ProofNone
-		p.Why = "the author publishes no checksum file or signature for it (aqua's recipe)"
+		p.Why = NoAuthorProof
 	}
 	return p
 }

@@ -140,9 +140,9 @@ func updateHelperCommand(dir, build string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	case up.Handed:
-		fmt.Printf("Bento's daemon of %s handed over to %s\n", up.From, build)
+		fmt.Printf("Bento daemon (%s) handed over to %s\n", up.From, build)
 	case up.From == "":
-		fmt.Println("no daemon of another build runs there")
+		fmt.Println("no daemon from another build is running there")
 	}
 	return 0
 }

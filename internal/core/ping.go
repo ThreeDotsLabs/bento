@@ -61,6 +61,7 @@ type Ping struct {
 	Until              time.Time
 	Held               bool
 	Asks               bool
+	HoldAsks           bool `json:"holdAsks,omitempty"`
 	News               NewsKind
 	PR                 PRKey
 	Focus              string
@@ -283,5 +284,5 @@ func (s *State) viewedPing(p Ping, tabID ID, pr PRKey) bool {
 		return false
 	}
 	ag := s.agent(p.AgentID)
-	return ag != nil && ag.TabID == tabID
+	return ag != nil && ag.TabID == tabID && (!p.HoldAsks || !p.At.After(s.SeenSince))
 }

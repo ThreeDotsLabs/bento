@@ -112,6 +112,17 @@ func Refuse(w http.ResponseWriter, code int, kind, msg string) {
 	_, _ = w.Write(Refusal(kind, msg))
 }
 
+func StreamError(w http.ResponseWriter, body []byte, kind, msg string) {
+	body = bytes.TrimSpace(body)
+	if !json.Valid(body) || len(body) == 0 {
+		body = Refusal(kind, msg)
+	}
+	_, _ = w.Write([]byte("event: error\ndata: "))
+	_, _ = w.Write(body)
+	_, _ = w.Write([]byte("\n\n"))
+	_ = http.NewResponseController(w).Flush()
+}
+
 func ResponsesCall(method, path string) bool {
 	return method == http.MethodPost && (path == "/v1/responses" || path == "/v1/responses/compact") ||
 		method == http.MethodGet && path == "/v1/models"

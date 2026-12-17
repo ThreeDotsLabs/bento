@@ -431,23 +431,28 @@ func (a *App) engineTools(ctx context.Context, s *sandboxStart, eng sandbox.Engi
 			done := s.step("Tools: first use")
 			defer func() { done(err) }()
 			say(firstUseWords(lock, missing))
-			script, env := tools.Pinned.ContainerInstall(lock, missing, plat)
-			signIn, serr := a.signInEnv(ctx, s, lock, missing)
-			if serr != nil {
-				return "", nil, nil, serr
+			if terr := tools.CheckWritable(lock, missing); terr != nil {
+				return "", nil, nil, saidErr{terr}
 			}
-			env = append(env, signIn...)
-			code, out, err := eng.RunOnce(ctx, sandbox.OneShot{
-				Image: img, User: "0:0", Entrypoint: []string{"/bin/sh", "-c"}, Cmd: []string{script}, Env: env,
-				Mounts: []sandbox.Mount{{Kind: sandbox.Volume, Source: volume, Target: tools.StoreDir}},
-				Labels: labels,
-			})
-			installing := "bento couldn't " + couldntWords(lock, missing) + "."
-			switch {
-			case err != nil:
-				return "", nil, nil, failedThen(installing, sandboxSaidErr("docker", err))
-			case code != 0:
-				return "", nil, nil, failedThen(installing, tools.MiseFailed{Output: out, Err: exitStatus(code)})
+			for _, group := range tools.InstallGroups(lock, missing, nil) {
+				script, env := tools.Pinned.ContainerInstall(lock, group.Names, plat)
+				signIn, serr := a.signInEnv(ctx, s, lock, group.Names)
+				if serr != nil {
+					return "", nil, nil, serr
+				}
+				env = append(append(env, group.Env...), signIn...)
+				code, out, err := eng.RunOnce(ctx, sandbox.OneShot{
+					Image: img, User: "0:0", Entrypoint: []string{"/bin/sh", "-c"}, Cmd: []string{script}, Env: env,
+					Mounts: []sandbox.Mount{{Kind: sandbox.Volume, Source: volume, Target: tools.StoreDir}},
+					Labels: labels,
+				})
+				installing := "bento couldn't " + couldntWords(lock, missing) + "."
+				switch {
+				case err != nil:
+					return "", nil, nil, failedThen(installing, sandboxSaidErr("docker", err))
+				case code != 0:
+					return "", nil, nil, failedThen(installing, tools.MiseFailed{Output: out, Err: exitStatus(code)})
+				}
 			}
 			_ = began
 		}
@@ -501,6 +506,7 @@ func (a *App) macTools(ctx context.Context, s *sandboxStart, say func(string)) (
 		return nil, nil, "", differs[0]
 	}
 	var ask []core.GrantItem
+	var scripted []string
 	for _, n := range slices.Clone(missing) {
 		text := tools.InstallScriptAsk(n, lock[n])
 		if text == "" {
@@ -509,6 +515,7 @@ func (a *App) macTools(ctx context.Context, s *sandboxStart, say func(string)) (
 		st := s.settings
 		switch {
 		case st.Granted(core.GrantCommand, s.sp.ID, s.sp.Repo(), text), slices.Contains(st.Once, strings.TrimSpace(text)):
+			scripted = append(scripted, n)
 		case st.Refusal(s.sp.Repo(), core.ScriptSandbox, text).Never, slices.Contains(st.Skip, strings.TrimSpace(text)):
 			missing = slices.DeleteFunc(missing, func(m string) bool { return m == n })
 			delete(lock, n)
@@ -533,12 +540,17 @@ func (a *App) macTools(ctx context.Context, s *sandboxStart, say func(string)) (
 				if err != nil {
 					return err
 				}
-				signIn, err := a.signInEnv(ctx, s, lock, names)
-				if err != nil {
-					return err
+				for _, group := range tools.InstallGroups(lock, names, scripted) {
+					signIn, err := a.signInEnv(ctx, s, lock, group.Names)
+					if err != nil {
+						return err
+					}
+					m := tools.Mise{Bin: bin, Files: a.Files, Work: filepath.Join(a.sandboxCache(), "tools", "mise-work"), Env: append(slices.Clone(group.Env), signIn...), Run: a.runMise}
+					if err := m.Install(ctx, store, lock, group.Names, tools.MacArm64); err != nil {
+						return err
+					}
 				}
-				m := tools.Mise{Bin: bin, Files: a.Files, Work: filepath.Join(a.sandboxCache(), "tools", "mise-work"), Env: signIn, Run: a.runMise}
-				return m.Install(ctx, store, lock, names, tools.MacArm64)
+				return nil
 			}
 		}
 		if _, err := once(&a.sbx.flight, "mac-tools:"+installWords(lock, missing), func() (struct{}, error) {
@@ -666,6 +678,9 @@ func (a *App) signInEnv(ctx context.Context, s *sandboxStart, lock tools.Lock, n
 		var token string
 		switch e.Own.SignIn {
 		case core.SignInGitHub:
+			if u := tools.NotGitHub(e); u != "" {
+				return nil, saidErr{fmt.Errorf("%s signs in with your GitHub account, and its download %s isn't GitHub's. Bento sends that sign-in only to GitHub.", n, u)}
+			}
 			token = a.currentToken()
 			if token == "" {
 				return nil, saidErr{fmt.Errorf("%s signs in with your GitHub account, and bento isn't signed in to GitHub. Sign in in Settings › GitHub.", n)}
@@ -679,8 +694,7 @@ func (a *App) signInEnv(ctx context.Context, s *sandboxStart, lock tools.Lock, n
 			if sec.Delivery != core.DeliverTools {
 				return nil, saidErr{fmt.Errorf("%s signs in with %s, which agents get too. A tool's sign-in takes a secret for: tools only.", n, sec.Name)}
 			}
-			approved := func(cmd string) bool { return s.settings.Granted(core.GrantCommand, s.sp.ID, s.sp.Repo(), cmd) }
-			v, st := a.resolver().Resolve(ctx, s.sp.ID, expandPath(a.Files, s.sp.Path), sec, approved, false)
+			v, st := a.resolver().Resolve(ctx, s.sp.ID, expandPath(a.Files, s.sp.Path), sec, secretsMay(s.sp, s.settings), false)
 			if v.Empty() {
 				return nil, saidErr{fmt.Errorf("%s signs in with %s, which has no value. %s", n, sec.Name, fullStop(st.Err))}
 			}
@@ -796,6 +810,6 @@ func (a *App) undoMovedByItself(now time.Time, ch core.SettingsChange) error {
 	}
 	a.apply(now, core.AddNotice{Notice: core.Notice{Info: true, SpaceID: sp.ID, Until: now.Add(core.NetworkUndoFor),
 		Title: toolTitleOf(name) + " is back at " + prev.Version + " in " + sp.Name,
-		Body:  "From each agent's next start. It asks before each update again: " + ch.After + " is offered on its row."}})
+		Body:  "Applies from each agent's next start. Future updates will ask first; " + ch.After + " is offered on its row."}})
 	return nil
 }

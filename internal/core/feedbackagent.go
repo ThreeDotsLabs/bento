@@ -9,8 +9,11 @@ const (
 
 const FeedbackReviewOff = "Post or discard your own draft first"
 
+const FeedbackSignInFirst = "Sign in to GitHub first"
+
 type FeedbackToReview struct {
 	Title, Text string
+	Pictures    []PostedFile
 	By, In      string
 	Agent       AgentKind
 	Pane        ID

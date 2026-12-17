@@ -409,6 +409,10 @@ func (a *applier) applyScripts(cmd Command) error {
 		for i := range st.TrustedRepos {
 			st.TrustedRepos[i].Repo = move(st.TrustedRepos[i].Repo)
 		}
+		for i := range st.Records {
+			st.Records[i].Repo = move(st.Records[i].Repo)
+		}
+		st.Records = mergeRecords(st.Records)
 		st.Scripts = compactBy(st.Scripts, func(x ScriptConsent) string { return x.Repo + "\x00" + x.Hash })
 		st.Refused = compactBy(st.Refused, func(x ScriptRefusal) string { return x.Repo + "\x00" + x.Hash })
 		st.TrustedRepos = compactBy(st.TrustedRepos, func(x RepoTrust) string { return x.Repo })

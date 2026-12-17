@@ -1,0 +1,6 @@
+# Bento's updates, added by the bento package. To take them by hand
+# instead, add a line "Enabled: no".
+Types: deb
+URIs: https://bento.threedots.tech/apt
+Suites: ./
+Signed-By: /usr/share/keyrings/bento.asc

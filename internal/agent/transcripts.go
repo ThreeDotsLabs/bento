@@ -15,7 +15,7 @@ func TranscriptFiles(fsys files.FS, claudeDir, name string) []string {
 	var found []string
 	for _, e := range entries {
 		f := filepath.Join(projects, e.Name(), name)
-		if _, err := fsys.Lstat(f); err == nil {
+		if info, err := fsys.Lstat(f); err == nil && info.Mode().IsRegular() {
 			found = append(found, f)
 		}
 	}

@@ -7,13 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"path"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
@@ -233,7 +234,7 @@ func (a *App) alongTakes(changed, dirty []string, src, dst string) (take, differ
 			take = append(take, p)
 			continue
 		}
-		same, err := a.sameFileAt(path.Join(src, p), path.Join(dst, p))
+		same, err := a.sameFileAt(src, dst, p)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -244,9 +245,9 @@ func (a *App) alongTakes(changed, dirty []string, src, dst string) (take, differ
 	return take, differ, nil
 }
 
-func (a *App) sameFileAt(x, y string) (bool, error) {
-	bx, errX := a.Files.ReadFile(x)
-	by, errY := a.Files.ReadFile(y)
+func (a *App) sameFileAt(src, dst, rel string) (bool, error) {
+	bx, errX := files.ReadUnder(a.Files, src, rel, gitdiff.MaxShownFile)
+	by, errY := files.ReadUnder(a.Files, dst, rel, gitdiff.MaxShownFile)
 	switch {
 	case errors.Is(errX, fs.ErrNotExist) && errors.Is(errY, fs.ErrNotExist):
 		return true, nil

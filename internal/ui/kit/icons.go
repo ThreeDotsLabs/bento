@@ -111,6 +111,49 @@ func (u *Kit) GlyphButton(gtx layout.Context, c *widget.Clickable, id string, dr
 	})
 }
 
+func (u *Kit) WordIconButton(gtx layout.Context, c *widget.Clickable, id string, ic *widget.Icon, word string, active bool, size unit.Dp) layout.Dimensions {
+	return u.Ringed(gtx, c, ButtonRadius(gtx), func(gtx layout.Context) layout.Dimensions {
+		return c.Layout(gtx, Labelled(id, func(gtx layout.Context) layout.Dimensions {
+			held := !active && u.Held(c, id)
+			colour := theme.TextDim
+			if active {
+				colour = theme.Accent
+			}
+			gtx.Constraints.Min = image.Point{}
+			face := func(gtx layout.Context) layout.Dimensions {
+				m := op.Record(gtx.Ops)
+				dims := layout.Inset{Left: 6, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							s := gtx.Dp(theme.IconToolbar)
+							gtx.Constraints = layout.Exact(image.Pt(s, s))
+							return DrawIcon(gtx, ic, colour)
+						}),
+						Hspace(5),
+						layout.Rigid(LabelledBox(id+":word", u.Label(theme.FontUIMedium, theme.TextSizeSmall, colour, word).Layout)),
+					)
+				})
+				call := m.Stop()
+				h := max(gtx.Dp(size), dims.Size.Y)
+				off := op.Offset(image.Pt(0, (h-dims.Size.Y)/2)).Push(gtx.Ops)
+				call.Add(gtx.Ops)
+				off.Pop()
+				return layout.Dimensions{Size: image.Pt(dims.Size.X, h)}
+			}
+			return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				size := gtx.Constraints.Min
+				switch {
+				case active:
+					FillRoundRect(gtx, size, OnFill(), ButtonRadius(gtx))
+				case held || c.Hovered():
+					FillRoundRect(gtx, size, ToolFill(false, held), ButtonRadius(gtx))
+				}
+				return layout.Dimensions{Size: size}
+			}, face)
+		}))
+	})
+}
+
 func (u *Kit) RailButton(gtx layout.Context, c *widget.Clickable, id string, draw func(layout.Context, color.NRGBA) layout.Dimensions, lit bool) layout.Dimensions {
 	return u.Ringed(gtx, c, ButtonRadius(gtx), func(gtx layout.Context) layout.Dimensions {
 		return u.glyphFace(gtx, c, id, draw, lit, theme.RailButton, true)
@@ -200,7 +243,7 @@ type IconSet struct {
 	ThisMac                                                                        *widget.Icon
 	Page, Database, Plug                                                           *widget.Icon
 	Open                                                                           *widget.Icon
-	Megaphone                                                                      *widget.Icon
+	Feedback                                                                       *widget.Icon
 }
 
 func NewIconSet() IconSet {
@@ -306,7 +349,7 @@ func NewIconSet() IconSet {
 		SoundOff:   MustIcon(icons.AVVolumeOff),
 		Headphones: MustIcon(icons.HardwareHeadset),
 
-		Megaphone: MustIcon(MegaphoneIcon()),
+		Feedback: MustIcon(FeedbackIcon()),
 	}
 }
 
@@ -382,30 +425,20 @@ func shieldOffIcon() []byte {
 	return b
 }
 
-func MegaphoneIcon() []byte {
+func FeedbackIcon() []byte {
 	var e iconvg.Encoder
 	e.Reset(iconvg.Metadata{ViewBox: iconvg.Rectangle{Max: f32.Vec2{24, 24}}, Palette: iconvg.DefaultPalette})
-	e.StartPath(0, 2.5, 9.6)
-	e.AbsLineTo(6.6, 9.6)
-	e.AbsLineTo(13.6, 5.2)
-	e.AbsLineTo(13.6, 18.8)
-	e.AbsLineTo(6.6, 14.4)
-	e.AbsLineTo(2.5, 14.4)
-	e.ClosePathEndPath()
-	e.StartPath(0, 4.4, 14.4)
-	e.AbsLineTo(7.1, 14.4)
-	e.AbsLineTo(7.1, 19.4)
-	e.AbsLineTo(4.4, 19.4)
-	e.ClosePathEndPath()
-	for _, r := range [][2]float32{{2.8, 4.7}, {6.1, 8.0}} {
-		in, out := r[0], r[1]
-		const c, s = 0.766, 0.643
-		e.StartPath(0, 13.6+out*c, 12-out*s)
-		e.AbsArcTo(out, out, 0, false, true, 13.6+out*c, 12+out*s)
-		e.AbsLineTo(13.6+in*c, 12+in*s)
-		e.AbsArcTo(in, in, 0, false, false, 13.6+in*c, 12-in*s)
+	poly := func(pts ...[2]float32) {
+		e.StartPath(0, pts[0][0], pts[0][1])
+		for _, p := range pts[1:] {
+			e.AbsLineTo(p[0], p[1])
+		}
 		e.ClosePathEndPath()
 	}
+	poly([2]float32{2.5, 4}, [2]float32{21.5, 4}, [2]float32{21.5, 18.5}, [2]float32{14.5, 18.5}, [2]float32{12, 22}, [2]float32{9.5, 18.5}, [2]float32{2.5, 18.5})
+	poly([2]float32{4, 5.5}, [2]float32{4, 17}, [2]float32{10.3, 17}, [2]float32{12, 19.4}, [2]float32{13.7, 17}, [2]float32{20, 17}, [2]float32{20, 5.5})
+	poly([2]float32{11.25, 7.5}, [2]float32{12.75, 7.5}, [2]float32{12.75, 12.5}, [2]float32{11.25, 12.5})
+	poly([2]float32{11, 14}, [2]float32{13, 14}, [2]float32{13, 16}, [2]float32{11, 16})
 	b, err := e.Bytes()
 	if err != nil {
 		panic(err)

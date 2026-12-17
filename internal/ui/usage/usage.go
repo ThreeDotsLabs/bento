@@ -11,6 +11,7 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
@@ -28,8 +29,8 @@ const (
 )
 
 type UsageView struct {
-	clicks []widget.Clickable
-	tip    kit.Tooltip
+	click widget.Clickable
+	tip   kit.Tooltip
 }
 
 func UsageColour(level core.UsageLevel) color.NRGBA {
@@ -48,46 +49,23 @@ func (u *Usage) LayoutUsageView(v *UsageView, gtx layout.Context, narrow bool) l
 		return layout.Dimensions{}
 	}
 	acc, us, named := u.usageInView()
+	model := u.usageModel()
 	now := gtx.Now
 	limits := us.Visible(prefs, now)
-	for len(v.clicks) < len(limits)+1 {
-		v.clicks = append(v.clicks, widget.Clickable{})
+	if v.click.Clicked(gtx) {
+		u.OpenUsagePopup()
 	}
-	for i := range v.clicks {
-		if v.clicks[i].Clicked(gtx) {
-			u.OpenUsagePopup()
-		}
-	}
+	margin := layout.Inset{Left: theme.PadSmall, Right: theme.PadSmall, Top: 2, Bottom: 2}
+	out := image.Pt(gtx.Dp(theme.PadSmall), gtx.Dp(2))
+	off := op.Offset(out.Mul(-1)).Push(gtx.Ops)
 	dims := u.HoverArea(gtx, &v.tip, func(gtx layout.Context) layout.Dimensions {
-		if us.At.IsZero() {
-			text := u.usageProviderName() + " usage —"
-			if named {
-				text = acc.Name + " · " + u.State().AccountSummary(acc.ID, now)
-			}
-			return u.QuietControl(gtx, &v.clicks[0], "usage:none", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text).Layout)
-		}
-		children := make([]layout.FlexChild, 0, len(limits)*2+3)
-		if named {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.QuietControl(gtx, &v.clicks[len(limits)], "usage:account", u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, acc.Name).Layout)
-			}), kit.Hspace(10))
-		}
-		for i, lim := range limits {
-			if i > 0 {
-				children = append(children, kit.Hspace(12))
-			}
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.QuietControl(gtx, &v.clicks[i], "usage:"+lim.Key(), func(gtx layout.Context) layout.Dimensions {
-					return u.usageSegment(gtx, lim, prefs.Level(lim.Percent), narrow, now)
-				})
-			}))
-		}
-		if us.Stale(now) {
-			age := "· " + core.ReadingAge(us.At, now)
-			children = append(children, kit.Hspace(8), layout.Rigid(kit.Labelled("usage:stale", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, age).Layout)))
-		}
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+		return margin.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return u.usageButton(gtx, v, acc, us, named, limits, prefs, model, narrow)
+		})
 	})
+	off.Pop()
+	dims.Size = dims.Size.Sub(out.Mul(2))
+	dims.Baseline -= out.Y
 	if v.tip.Showing(now) && u.Modal() == "" {
 		u.TooltipBox(gtx, "tooltip:usage", dims.Size, kit.TipAbove, 320, func(gtx layout.Context) layout.Dimensions {
 			return u.usageTooltip(gtx, us, prefs)
@@ -96,9 +74,56 @@ func (u *Usage) LayoutUsageView(v *UsageView, gtx layout.Context, narrow bool) l
 	return dims
 }
 
+func (u *Usage) usageButton(gtx layout.Context, v *UsageView, acc core.Account, us core.UsageSnapshot, named bool, limits []core.UsageLimit, prefs core.UsagePrefs, model string, narrow bool) layout.Dimensions {
+	now := gtx.Now
+	if us.At.IsZero() {
+		text := u.usageProviderName() + " usage —"
+		if named {
+			text = acc.Name + " · " + u.State().AccountSummary(acc.ID, now)
+		}
+		return u.QuietControl(gtx, &v.click, "usage:none", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text).Layout)
+	}
+	children := make([]layout.FlexChild, 0, len(limits)*2+3)
+	if named {
+		children = append(children, layout.Rigid(kit.LabelledBox("usage:account", u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, acc.Name).Layout)), kit.Hspace(10))
+	}
+	for i, lim := range limits {
+		if i > 0 {
+			children = append(children, kit.Hspace(12))
+		}
+		children = append(children, layout.Rigid(kit.LabelledBox("usage:"+lim.Key(), func(gtx layout.Context) layout.Dimensions {
+			return u.usageSegment(gtx, lim, segmentLevel(prefs.Level(lim.Percent), lim, model), narrow, now)
+		})))
+	}
+	if us.Stale(now) {
+		age := "· " + core.ReadingAge(us.At, now)
+		children = append(children, kit.Hspace(8), layout.Rigid(kit.LabelledBox("usage:stale", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, age).Layout)))
+	}
+	return u.QuietControl(gtx, &v.click, "usage:meters", func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+	})
+}
+
+func (u *Usage) usageModel() string {
+	if u.FocusArea() == uiview.AreaConcierge {
+		return ""
+	}
+	ag, _ := u.State().AgentInView()
+	return ag.Model
+}
+
+func segmentLevel(level core.UsageLevel, lim core.UsageLimit, model string) core.UsageLevel {
+	if level == core.UsageLevelReached && model != "" && !lim.DrawnOnBy(model) {
+		return core.UsageLevelWarn
+	}
+	return level
+}
+
 func (u *Usage) usageSegment(gtx layout.Context, lim core.UsageLimit, level core.UsageLevel, narrow bool, now time.Time) layout.Dimensions {
 	if level == core.UsageLevelReached {
-		return u.Pill(gtx, theme.Danger, theme.TextOnAccent, lim.Label()+" limit · resets "+core.FormatReset(lim.ResetsAt, now))
+		return kit.Labelled("usage:reached:"+lim.Key(), func(gtx layout.Context) layout.Dimensions {
+			return u.Pill(gtx, theme.Danger, theme.TextOnAccent, lim.Label()+" limit · resets "+core.FormatReset(lim.ResetsAt, now))
+		})(gtx)
 	}
 	c := UsageColour(level)
 	children := []layout.FlexChild{
@@ -149,7 +174,7 @@ func (u *Usage) usageTooltip(gtx layout.Context, us core.UsageSnapshot, prefs co
 	if us.Plan != "" {
 		foot = append(foot, us.Plan)
 	}
-	foot = append(foot, core.ReadingAge(us.At, now), "click for details")
+	foot = append(foot, core.ReadingAge(us.At, now))
 	children = append(children, kit.Vspace(4), layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, strings.Join(foot, " · ")).Layout))
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
@@ -273,6 +298,10 @@ func (u *Usage) activateUsagePopup() {
 		u.answerMove(id)
 		return
 	}
+	if id == newAgentsEntry {
+		u.openNewAgents = true
+		return
+	}
 	u.ClosePopup()
 	switch id {
 	case "open-usage":
@@ -328,13 +357,13 @@ func (u *Usage) usagePopupBody(gtx layout.Context, acc core.Account, us core.Usa
 		kit.Vspace(4),
 	}
 	if us.At.IsZero() {
-		text := u.State().NoReadingWords(acc) + ": its agents' answers bring one."
+		text := u.State().NoReadingWords(acc) + " — updates when an agent responds."
 		if acc.ID == core.OpencodeOwnSignIn {
 			text = "Reading OpenCode Go usage…"
 		} else if acc.Agent == core.AgentCodex && acc.Kind == core.AccountPlan {
 			text = "Reading Codex usage…"
 		} else if !acc.SignsInItself() && !terminal {
-			text = u.State().AccountSummary(acc.ID, now) + ": its agents' status line reports its limits, or what they spent."
+			text = u.State().AccountSummary(acc.ID, now) + " — updates from agent responses."
 		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text)

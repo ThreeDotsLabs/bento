@@ -44,7 +44,11 @@ func ParseRemote(raw string) (forge.Repo, error) {
 	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
 		return forge.Repo{}, fmt.Errorf("remote %q has no owner/repo", raw)
 	}
-	return forge.Repo{Host: host, Owner: parts[len(parts)-2], Name: parts[len(parts)-1]}, nil
+	kind := forge.KindUnknown
+	if host == "github.com" {
+		kind = forge.KindGitHub
+	}
+	return forge.Repo{Kind: kind, Host: host, Owner: parts[len(parts)-2], Name: parts[len(parts)-1]}, nil
 }
 
 type Client struct {
@@ -75,6 +79,16 @@ func (c *Client) http() *http.Client {
 		return c.HTTP
 	}
 	return &http.Client{Timeout: 30 * time.Second}
+}
+
+func (c *Client) checkRepo(repo forge.Repo) error {
+	if repo.Kind != forge.KindUnknown && repo.Kind != forge.KindGitHub {
+		return fmt.Errorf("GitHub client refused %s repository %s", repo.Kind, repo.Host)
+	}
+	if repo.Host != "" && !strings.EqualFold(repo.Host, "github.com") {
+		return fmt.Errorf("GitHub client refused repository on %s", repo.Host)
+	}
+	return nil
 }
 
 func (c *Client) GraphQL(ctx context.Context, query string, vars map[string]any, out any) error {

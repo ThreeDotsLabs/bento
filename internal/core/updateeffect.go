@@ -14,11 +14,12 @@ type UpdateEffect struct {
 	AtOnce   bool
 	Panes    []RollingPane
 	Words    string
+	Without  string
 }
 
 func (s *State) UpdateEffectOf(place ID, from, to semver.Version, table []Change, handsOver bool) UpdateEffect {
 	e := UpdateEffect{Place: place, From: from, To: to, AtOnce: !handsOver || from.MajorBelow(to)}
-	by := laggingBy{now: to, from: from, table: table, all: e.AtOnce}
+	by := laggingBy{now: to, from: from, table: table, all: e.AtOnce, update: true}
 	var lacks []Change
 	s.eachPaneAt(place, func(p *Pane) {
 		if place == "" && p.HelperTerm == "" {
@@ -39,7 +40,15 @@ func (s *State) UpdateEffectOf(place ID, from, to semver.Version, table []Change
 		}
 	})
 	slices.SortStableFunc(lacks, func(x, y Change) int { return x.Version.Compare(y.Version) })
-	e.Words = ChangeWords(lacks)
+	var gives, takes []Change
+	for _, c := range lacks {
+		if c.Without != "" {
+			takes = append(takes, Change{Words: c.Without})
+			continue
+		}
+		gives = append(gives, c)
+	}
+	e.Words, e.Without = ChangeWords(gives), ChangeWords(takes)
 	return e
 }
 
@@ -80,14 +89,17 @@ func (e UpdateEffect) Sentence(lead, where string) string {
 		return lead + " keeps everything working."
 	}
 	n := len(e.Panes)
-	then := "restart one by one when idle"
+	then, starts := "restart one by one when idle", "start"
 	if n == 1 {
-		then = "restarts when idle"
+		then, starts = "restarts when idle", "starts"
 	}
-	if e.Words == "" {
-		return fmt.Sprintf("%s keeps everything working; then the %s %s %s.", lead, panesWords(e.Agents(), e.Shells(), false), where, then)
+	if e.Words != "" {
+		then += ", to get " + e.Words
 	}
-	return fmt.Sprintf("%s keeps everything working; then the %s %s %s, to get %s.", lead, panesWords(e.Agents(), e.Shells(), false), where, then, e.Words)
+	if e.Without != "" {
+		then += ", and " + starts + " without " + e.Without
+	}
+	return fmt.Sprintf("%s keeps everything working; then the %s %s %s.", lead, panesWords(e.Agents(), e.Shells(), false), where, then)
 }
 
 func RestartAllWords(where string, agents, shells int, ends []string) string {

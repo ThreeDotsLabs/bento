@@ -94,6 +94,8 @@ func (a *App) ReadFile(wt core.ID, path string) (text, version string, state cor
 	return "", "", core.FileLoading, ""
 }
 
+const maxEditorFile = 256 << 20
+
 func fileReadWhy(err error) string {
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
@@ -154,7 +156,7 @@ func (a *App) readFile(wt core.ID, path, known string) {
 			version = fileVersion(st)
 		default:
 			version = fileVersion(st)
-			b, rerr := a.Files.ReadFile(full)
+			b, rerr := files.ReadPlainFile(a.Files, full, maxEditorFile)
 			if rerr != nil {
 				state, msg = core.FileError, fileReadWhy(rerr)
 			} else {
@@ -342,6 +344,20 @@ func (a *App) recheckFiles(wt core.ID, paths []string) {
 	a.editor.mu.Unlock()
 	for _, t := range todo {
 		a.readFile(wt, t.path, t.version)
+	}
+}
+
+func (a *App) recheckOpen(paths []string) {
+	a.editor.mu.Lock()
+	var wts []core.ID
+	for key, f := range a.editor.entries {
+		if id, p, _ := strings.Cut(key, "\x00"); f.open > 0 && containsPath(paths, p) {
+			wts = append(wts, core.ID(id))
+		}
+	}
+	a.editor.mu.Unlock()
+	for _, wt := range wts {
+		a.recheckFiles(wt, paths)
 	}
 }
 
@@ -658,14 +674,48 @@ func (a *App) spaceFilesTouched(sp core.Space, changed map[core.ID][]string, res
 	if !touched {
 		return
 	}
-	now := a.clock()
-	if err := a.loadSpaceFile(now, sp.ID); err != nil {
-		if p := spacefile.ProblemOf(err); a.staleSaid[sp.ID] != p.String() {
-			a.sayStale(now, sp, p)
+	a.readTouchedSpace(sp.ID)
+}
+
+func (a *App) readTouchedSpace(id core.ID) {
+	if a.touchedReads == nil {
+		a.touchedReads = map[core.ID]bool{}
+	}
+	if again, reading := a.touchedReads[id]; reading {
+		if !again {
+			a.touchedReads[id] = true
 		}
 		return
 	}
-	delete(a.staleSaid, sp.ID)
+	sp, ok := a.State.Space(id)
+	if !ok || sp.Path == "" {
+		return
+	}
+	a.touchedReads[id] = false
+	fsys := a.Files
+	a.background(func() {
+		read := readSpaceAhead(fsys, sp, a.askGitLocal, a.localStore)
+		a.post(func() {
+			again := a.touchedReads[id]
+			delete(a.touchedReads, id)
+			if again {
+				a.readTouchedSpace(id)
+				return
+			}
+			sp, ok := a.State.Space(id)
+			if !ok {
+				return
+			}
+			now := a.clock()
+			if err := a.loadSpaceFileFrom(now, id, read); err != nil {
+				if p := spacefile.ProblemOf(err); a.staleSaid[id] != p.String() {
+					a.sayStale(now, sp, p)
+				}
+				return
+			}
+			delete(a.staleSaid, id)
+		})
+	})
 }
 
 func (a *App) watchEvents(spaceID core.ID, batch []fswatch.Event) {

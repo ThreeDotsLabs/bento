@@ -44,12 +44,12 @@ func remEnvToolsBase(port uint32) string {
 	return "http://127.0.0.1:" + strconv.FormatUint(uint64(port), 10)
 }
 
-func remEnvToolArgs(port uint32, tools bool, servers map[string]any) []string {
+func remEnvToolArgs(port uint32, tools bool, servers map[string]any, repo map[string]json.RawMessage) []string {
 	cfg := ""
 	if tools {
 		cfg = concierge.Config(remEnvToolsBase(port) + agent.RemEnvToolsPath)
 	}
-	cfg = withServers(cfg, servers)
+	cfg = agent.WithRepoServers(withServers(cfg, servers), repo)
 	if cfg == "" {
 		return nil
 	}

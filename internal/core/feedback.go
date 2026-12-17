@@ -11,7 +11,7 @@ const FeedbackRepo = "ThreeDotsLabs/bento"
 const (
 	FeedbackTitleMax = 256
 	FeedbackBodyMax  = 65536
-	FeedbackLinkMax  = 6000
+	FeedbackLoginMax = 6900
 )
 
 const FeedbackSaveAfter = 300 * time.Millisecond
@@ -122,20 +122,22 @@ type FeedbackCaret struct {
 }
 
 type FeedbackDraft struct {
-	Title   string        `json:"title,omitempty"`
-	Text    string        `json:"text,omitempty"`
-	Caret   FeedbackCaret `json:"caret,omitzero"`
-	Rows    []FeedbackRow `json:"rows,omitempty"`
-	Offered []FeedbackRow `json:"offered,omitempty"`
-	Place   FeedbackPlace `json:"place,omitzero"`
-	Began   time.Time     `json:"began,omitzero"`
-	Version string        `json:"version,omitempty"`
-	By      string        `json:"by,omitempty"`
-	In      string        `json:"in,omitempty"`
+	Title    string         `json:"title,omitempty"`
+	Text     string         `json:"text,omitempty"`
+	Caret    FeedbackCaret  `json:"caret,omitzero"`
+	Rows     []FeedbackRow  `json:"rows,omitempty"`
+	Offered  []FeedbackRow  `json:"offered,omitempty"`
+	Pictures []PostedFile   `json:"pictures,omitempty"`
+	Window   FeedbackWindow `json:"window,omitzero"`
+	Place    FeedbackPlace  `json:"place,omitzero"`
+	Began    time.Time      `json:"began,omitzero"`
+	Version  string         `json:"version,omitempty"`
+	By       string         `json:"by,omitempty"`
+	In       string         `json:"in,omitempty"`
 }
 
 func (d *FeedbackDraft) Waits() bool {
-	return d != nil && (strings.TrimSpace(d.Title) != "" || strings.TrimSpace(d.Text) != "")
+	return d != nil && (strings.TrimSpace(d.Title) != "" || strings.TrimSpace(d.Text) != "" || len(d.Pictures) > 0)
 }
 
 func (s *State) FeedbackWaits() bool { return s.Feedback.Waits() }
@@ -154,6 +156,9 @@ func (d *FeedbackDraft) Quoted() string {
 	t := strings.TrimSpace(d.Title)
 	if t == "" {
 		t, _, _ = strings.Cut(strings.TrimSpace(d.Text), "\n")
+	}
+	if t == "" && len(d.Pictures) > 0 {
+		t = d.Pictures[0].Name
 	}
 	if r := []rune(t); len(r) > 80 {
 		t = string(r[:79]) + "…"
@@ -192,6 +197,7 @@ type SetFeedbackDraft struct {
 	Caret       FeedbackCaret
 	Rows        []FeedbackRow
 	Offered     []FeedbackRow
+	Pictures    []PostedFile
 }
 
 type CloseFeedback struct{}
@@ -237,23 +243,36 @@ func (a *applier) applyFeedback(cmd Command) error {
 		a.emit(SettingsChanged{})
 		if c.Off && c.ByHand {
 			return a.apply(AddNotice{Notice: Notice{Kind: FeedbackIconKind, Info: true, Title: "Share Feedback hidden from the title bar",
-				Body: a.s.feedbackStillWords() + " Settings › General puts it back.", Until: a.now.Add(FeedbackUndoFor),
+				Body: a.s.feedbackStillWords() + " Re-enable it in Settings › General.", Until: a.now.Add(FeedbackUndoFor),
 				Actions: []NoticeAction{{Label: "Undo", Cmd: SetFeedbackIcon{Off: false}}}}})
 		}
 		return nil
 	case OpenFeedback:
 		a.openFeedback(c)
+		a.showFeedbackTab()
+	case FeedbackWindowTaken:
+		d := a.s.Feedback
+		if d == nil || d.Window.Ticked {
+			return nil
+		}
+		d.Window = FeedbackWindow{Path: c.Path, At: c.At}
+	case TickFeedbackWindow:
+		d := a.s.Feedback
+		if d == nil || d.Window.Path == "" {
+			return nil
+		}
+		d.Window.Ticked = c.On
 	case SetFeedbackDraft:
 		d := a.s.Feedback
 		if d == nil {
 			d = &FeedbackDraft{Began: a.now}
 			a.s.Feedback = d
 		}
-		if d.Title != c.Title || d.Text != c.Text || !slices.Equal(d.Rows, c.Rows) || !slices.Equal(d.Offered, c.Offered) {
+		if d.Title != c.Title || d.Text != c.Text || !slices.Equal(d.Rows, c.Rows) || !slices.Equal(d.Offered, c.Offered) || !slices.Equal(d.Pictures, c.Pictures) {
 			a.s.FeedbackRun.Secret = nil
 		}
 		d.Title, d.Text, d.Caret = c.Title, c.Text, c.Caret
-		d.Rows, d.Offered = slices.Clone(c.Rows), slices.Clone(c.Offered)
+		d.Rows, d.Offered, d.Pictures = slices.Clone(c.Rows), slices.Clone(c.Offered), slices.Clone(c.Pictures)
 	case CloseFeedback:
 		if a.s.Feedback == nil || a.s.Feedback.Waits() {
 			return nil
@@ -265,6 +284,9 @@ func (a *applier) applyFeedback(cmd Command) error {
 			return nil
 		}
 		a.s.Feedback, a.s.FeedbackUndo = nil, nil
+		if err := a.closeFeedbackTab(); err != nil {
+			return err
+		}
 		if !d.Waits() {
 			break
 		}
@@ -278,7 +300,7 @@ func (a *applier) applyFeedback(cmd Command) error {
 			return nil
 		}
 		if a.s.Feedback.Waits() {
-			return ValidationError{"a newer draft waits: post or discard it first"}
+			return ValidationError{"a newer draft exists; post or discard it first"}
 		}
 		a.s.FeedbackUndo = nil
 		a.dropFeedbackBalloon()
@@ -307,7 +329,7 @@ func (a *applier) openFeedback(c OpenFeedback) {
 	if r := c.Drafted; r != nil {
 		a.s.FeedbackReview = nil
 		if !d.Waits() {
-			a.s.Feedback = &FeedbackDraft{Title: r.Title, Text: r.Text, Caret: FeedbackCaret{InText: true, At: len([]rune(r.Text))}, Rows: rows, Place: c.Place,
+			a.s.Feedback = &FeedbackDraft{Title: r.Title, Text: r.Text, Caret: FeedbackCaret{InText: true, At: len([]rune(r.Text))}, Rows: rows, Pictures: slices.Clone(r.Pictures), Place: c.Place,
 				Began: a.now, Version: c.Facts.Release, By: r.By, In: r.In}
 			return
 		}
@@ -347,5 +369,5 @@ func (s *State) feedbackStillWords() string {
 }
 
 func (s *State) FeedbackIconLine() string {
-	return "The megaphone beside the bell. Off: " + s.feedbackStillWords()
+	return "The Feedback button beside the bell. Off: " + s.feedbackStillWords()
 }

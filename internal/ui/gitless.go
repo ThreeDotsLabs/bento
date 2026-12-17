@@ -24,7 +24,7 @@ var gitChords = map[keymap.Action]bool{
 	keymap.CommitAndPush: true, keymap.ShipStart: true,
 	keymap.ShipAsk: true, keymap.Push: true, keymap.RollbackSelected: true,
 	keymap.RefreshChanges: true, keymap.EditorAnnotate: true,
-	keymap.Commit: true, keymap.ToggleCommit: true, keymap.TogglePullRequests: true,
+	keymap.Commit: true, keymap.ToggleCommit: true, keymap.ToggleBranch: true, keymap.TogglePullRequests: true,
 	keymap.PRToDraft: true, keymap.PRReady: true, keymap.PRRerequestReview: true,
 	keymap.PRClose: true, keymap.PRReopen: true, keymap.PREdit: true,
 	keymap.PRRerunFailed: true, keymap.RunWorkflow: true,

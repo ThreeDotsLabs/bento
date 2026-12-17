@@ -12,9 +12,11 @@ type viewSwitches struct {
 	commitHideReviewed, commitHideGenerated, commitHideIdentical widget.Bool
 	prTree                                                       widget.Bool
 	prHideReviewed, prHideGenerated, prHideIdentical             widget.Bool
+	filesHideUnchanged                                           widget.Bool
 	agentsSort                                                   widget.Enum
 	agentsGrouped                                                widget.Bool
 	agentsHideIdle, agentsHideWorking                            widget.Bool
+	agentsHideAsleep, agentsHideIdleDay                          widget.Bool
 	keyTips                                                      widget.Bool
 	heldKeys                                                     widget.Bool
 	keysSymbols                                                  bool
@@ -27,9 +29,11 @@ func (v *viewSwitches) seed(s *core.State) {
 	v.commitHideReviewed.Value, v.commitHideGenerated.Value, v.commitHideIdentical.Value = ch.Reviewed, ch.Generated, ch.Identical
 	v.prTree.Value = st.PRTree
 	v.prHideReviewed.Value, v.prHideGenerated.Value, v.prHideIdentical.Value = pr.Reviewed, pr.Generated, pr.Identical
+	v.filesHideUnchanged.Value = st.FilesHideUnchanged
 	v.agentsSort.Value = string(agentsSortOf(s.Sidebar))
 	v.agentsGrouped.Value = s.Sidebar.AgentsGrouped
 	v.agentsHideIdle.Value, v.agentsHideWorking.Value = s.Sidebar.AgentsHideIdle, s.Sidebar.AgentsHideWorking
+	v.agentsHideAsleep.Value, v.agentsHideIdleDay.Value = s.Sidebar.AgentsHideAsleep, s.Sidebar.AgentsHideIdleDay
 	v.keyTips.Value = !st.KeyTipsOff
 	v.heldKeys.Value = !st.HeldKeysOff
 	v.keysSymbols = st.KeysAsSymbols
@@ -55,6 +59,7 @@ func (v *viewSwitches) treeCommands(st core.Settings) []core.Command {
 		{v.prHideReviewed.Value, pr.Reviewed, func(b bool) core.Command { return core.SetPRHideReviewed{On: b} }},
 		{v.prHideGenerated.Value, pr.Generated, func(b bool) core.Command { return core.SetPRHideGenerated{On: b} }},
 		{v.prHideIdentical.Value, pr.Identical, func(b bool) core.Command { return core.SetPRHideIdentical{On: b} }},
+		{v.filesHideUnchanged.Value, st.FilesHideUnchanged, func(b bool) core.Command { return core.SetFilesHideUnchanged{On: b} }},
 	} {
 		if c.on != c.was {
 			out = append(out, c.cmd(c.on))
@@ -73,6 +78,12 @@ func (v *viewSwitches) agentCommands(sb core.Sidebar) []core.Command {
 	}
 	if v.agentsHideIdle.Value != sb.AgentsHideIdle {
 		out = append(out, core.SetAgentsHideIdle{On: v.agentsHideIdle.Value})
+	}
+	if v.agentsHideAsleep.Value != sb.AgentsHideAsleep {
+		out = append(out, core.SetAgentsHideAsleep{On: v.agentsHideAsleep.Value})
+	}
+	if v.agentsHideIdleDay.Value != sb.AgentsHideIdleDay {
+		out = append(out, core.SetAgentsHideIdleDay{On: v.agentsHideIdleDay.Value})
 	}
 	if v.agentsHideWorking.Value != sb.AgentsHideWorking {
 		out = append(out, core.SetAgentsHideWorking{On: v.agentsHideWorking.Value})
@@ -97,6 +108,9 @@ func (u *SettingsView) treeRows(b *PageRows) {
 	row("pull_requests.hide_reviewed", "settings:pr-hide-reviewed", &v.prHideReviewed, "Hide reviewed files")
 	row("pull_requests.hide_generated", "settings:pr-hide-generated", &v.prHideGenerated, "Hide generated files")
 	row("pull_requests.hide_identical", "settings:pr-hide-identical", &v.prHideIdentical, "Hide identical files")
+	b.Group("windows-files", "Worktree window", nil)
+	b.Row(u.macRow("worktree.hide_unchanged", LookRow{ID: "settings:files-hide-unchanged", Label: "Hide unchanged files", Control: u.boolSwitch("settings:files-hide-unchanged", &v.filesHideUnchanged)}),
+		"The same switch as Hide Unchanged Files in the Worktree window's funnel: only files with uncommitted changes stay, new ones too.")
 }
 
 func (u *SettingsView) agentsPanelRows(b *PageRows) {
@@ -106,7 +120,9 @@ func (u *SettingsView) agentsPanelRows(b *PageRows) {
 		Control: u.enumTrack("settings:agents-sort", &v.agentsSort, []string{string(core.SortByRecent), string(core.SortBySpace)}, []string{"Recent activity", "Space order"})}),
 		"The same as the sort in the panel's funnel.")
 	b.Row(u.macRow("agents.grouped", LookRow{ID: "settings:agents-grouped", Label: "Group agents by space", Control: u.boolSwitch("settings:agents-grouped", &v.agentsGrouped)}), "")
-	const hidden = "The same as Hide Idle and Hide Working in the panel's funnel. An agent waiting for you, a result you haven't seen and an interrupted agent always show."
+	const hidden = "Same as the Hide switches in the panel's funnel. Agents waiting for you, with unread results, or interrupted stay visible."
 	b.Row(u.macRow("agents.hide_idle", LookRow{ID: "settings:agents-hide-idle", Label: "Hide idle agents", Control: u.boolSwitch("settings:agents-hide-idle", &v.agentsHideIdle)}), hidden)
+	b.Row(u.macRow("agents.hide_asleep", LookRow{ID: "settings:agents-hide-asleep", Label: "Hide asleep agents", Control: u.boolSwitch("settings:agents-hide-asleep", &v.agentsHideAsleep)}), hidden)
+	b.Row(u.macRow("agents.hide_idle_day", LookRow{ID: "settings:agents-hide-idle-day", Label: "Hide agents idle for over a day", Control: u.boolSwitch("settings:agents-hide-idle-day", &v.agentsHideIdleDay)}), hidden)
 	b.Row(u.macRow("agents.hide_working", LookRow{ID: "settings:agents-hide-working", Label: "Hide working agents", Control: u.boolSwitch("settings:agents-hide-working", &v.agentsHideWorking)}), hidden)
 }

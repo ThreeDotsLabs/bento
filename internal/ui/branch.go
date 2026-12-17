@@ -17,7 +17,7 @@ import (
 func (u *UI) SetBranchSource(s uiview.BranchSource) { u.branches = s }
 
 func (u *UI) BranchDiffActive(wt core.Worktree) bool {
-	return wt.PR.Branch.InDiff && wt.PR.Branch.Open && u.branches != nil
+	return wt.PR.Branch.InDiff && u.branches != nil
 }
 
 func (u *UI) TreeMark(wt core.Worktree, src uiview.FileSource, p, hash, content string) core.MarkState {
@@ -39,6 +39,10 @@ func (u *UI) TreeContent(wt core.Worktree, src uiview.FileSource, p string) stri
 	var ch gitdiff.Changes
 	ok := false
 	switch {
+	case src.Commit != "" && u.commits != nil:
+		var shown gitdiff.CommitShown
+		shown, ok, _ = u.commits.ShownCommit(wt.ID, src.Commit)
+		ch = shown.Changes
 	case src.Branch && u.branches != nil:
 		ch, ok = u.branches.BranchChanges(wt.ID)
 	case !src.Branch && u.pulls != nil:

@@ -6,6 +6,10 @@ set -eu
 version=$1 commit=$2
 cd /src
 export CGO_ENABLED=1 GOFLAGS=-buildvcs=false ZIG_GLOBAL_CACHE_DIR=/tmp/zig ZIG_LOCAL_CACHE_DIR=/tmp/zig
+# The modules downloaded are the ones go.sum names, byte for byte.
+go mod download && go mod verify
+# The licences of what bento is built with, beside it in each archive.
+CGO_ENABLED=0 go run ./cmd/notices -o /tmp/THIRD_PARTY_NOTICES.txt
 for arch in arm64 amd64; do
 	case $arch in
 	arm64) triple=aarch64-linux-gnu ;;
@@ -20,7 +24,8 @@ for arch in arm64 amd64; do
 		go build -trimpath -ldflags "-s -w -X main.appVersion=$version -X main.appCommit=$commit" -o "$out/bento" ./cmd/bento
 	glibc=$(readelf -W --dyn-syms "$out/bento" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
 	echo "bento-linux-$arch: needs $glibc"
-	tar -C "$out" -czf "/dist/bento-$version-linux-$arch.tar.gz" bento
+	cp /tmp/THIRD_PARTY_NOTICES.txt "$out/"
+	tar -C "$out" -czf "/dist/bento-$version-linux-$arch.tar.gz" bento THIRD_PARTY_NOTICES.txt
 	cp "/dist/bento-$version-linux-$arch.tar.gz" "/dist/bento-linux-$arch.tar.gz"
 done
 cd /dist && sha256sum "bento-$version-linux-arm64.tar.gz" "bento-$version-linux-amd64.tar.gz" bento-linux-arm64.tar.gz bento-linux-amd64.tar.gz >bento-linux-checksums.txt

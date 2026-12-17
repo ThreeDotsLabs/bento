@@ -105,7 +105,7 @@ func (u *UI) CommentCount(gtx layout.Context, id string, n int, c kit.Colour) la
 	}
 	sentence := kit.Plural(n, "comment", "comments") + " on it"
 	if c == theme.Batch {
-		sentence = kit.Plural(n, "note waits", "notes wait") + " in the batch, not sent yet"
+		sentence = kit.Plural(n, "unsent note", "unsent notes") + " in the batch"
 	}
 	return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return u.IconCount(gtx, id, u.icons.Comment, n, c, sentence)
@@ -218,11 +218,11 @@ func (u *UI) layoutBatchHelp(gtx layout.Context) {
 				kit.Vspace(theme.PadSmall),
 				step(1, "Hover a line number and click +, or select lines and press "+u.Hint(keymap.CommentOnLines)+"."),
 				step(2, keymap.Spell("Add to Batch (⌘↩). Repeat in any file of this worktree: uncommitted changes, the branch, a pull request.")),
-				step(3, "Send Batch to Agent… sends them as one message, with your instruction on top, to an agent you pick then, or a new one."),
+				step(3, "Send Batch to Agent… sends them as one message with your optional instruction to any agent."),
 				kit.Vspace(theme.Pad),
 				layout.Rigid(kit.Hline(theme.BorderLight)),
 				kit.Vspace(theme.PadSmall),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "The batch of this worktree is empty.").Layout),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "No batched comments in this worktree.").Layout),
 			)
 		})
 	})
@@ -339,7 +339,7 @@ func (u *UI) batchBalloon(gtx layout.Context, y int) {
 						}),
 						kit.Hspace(theme.Pad),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							l := u.Label(theme.FontUI, theme.TextSize, theme.Text, "Added to the batch. Keep commenting anywhere in this worktree, then send everything together with Send Batch to Agent…")
+							l := u.Label(theme.FontUI, theme.TextSize, theme.Text, "Added to the batch. Keep commenting anywhere in this worktree; Send Batch to Agent… sends them together.")
 							l.MaxLines = 0
 							return l.Layout(gtx)
 						}),
@@ -815,13 +815,7 @@ func (u *UI) sheetRow(gtx layout.Context, sh *sendSheet, t core.Thread, number i
 	return layout.Inset{Left: 16, Right: 16, Top: 7, Bottom: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				ic, c := u.icons.Unchecked, theme.TextFaint
-				if on {
-					ic, c = u.icons.Checked, theme.Accent
-				}
-				return r.tick.Layout(gtx, kit.Labelled("sheet-tick:"+id, func(gtx layout.Context) layout.Dimensions {
-					return kit.SmallIconColour(gtx, ic, 16, c)
-				}))
+				return u.TickBox(&r.tick, "sheet-tick:"+id, on).Layout(gtx)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Dp(22)

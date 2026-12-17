@@ -40,6 +40,11 @@ type PullSource interface {
 	CreatePRStoppable(worktreeID core.ID) bool
 	OpenURL(url string)
 	Host(worktreeID core.ID) forge.HostView
+	HostState(worktreeID core.ID) forge.HostState
+	CodeHosts() []forge.CodeHost
+	RetryHostProbe(host string)
+	ForgetCodeHost(host string)
+	GitLabAdd() forge.GitLabAdd
 	GitLabSignIns() []forge.HostSignIn
 	GitLabView() forge.HostView
 	SignInWithToken(address, token string)

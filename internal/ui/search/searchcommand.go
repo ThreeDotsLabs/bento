@@ -298,7 +298,7 @@ func (u *Search) SeveralItems(sentence string, parts []localcmd.Part) []SearchIt
 	it.Title, it.Detail = fmt.Sprintf("Run %d commands", len(parts)), AllOf(len(parts))
 	if bad {
 		it.Detail = ""
-		it.Id, it.Title = "command:not-run", "Not run: one of these is not something the box does"
+		it.Id, it.Title = "command:not-run", "Not run: one of these isn't supported here"
 		it.Steps, it.Runs = nil, nil
 	}
 	return []SearchItem{it}

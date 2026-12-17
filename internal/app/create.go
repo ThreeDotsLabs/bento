@@ -35,6 +35,8 @@ type createRun struct {
 	spaceName             string
 	remEnv                core.ID
 	sentFromMac           bool
+	failedAs              string
+	updateOn              core.ID
 	main                  core.ID
 	dir                   string
 	branch, base          string
@@ -103,6 +105,17 @@ func (r *createRun) stepName(kind string, state core.StepState) string {
 			return "Could not add the worktree"
 		}
 		return "Add the worktree"
+	case core.CreateStepCopy:
+		what := cmp.Or(r.spaceName, "the repository") + " from this Mac"
+		switch state {
+		case core.StepNow:
+			return "Copying " + what
+		case core.StepDone:
+			return "Copied " + what
+		case core.StepFailed:
+			return "Could not copy " + what
+		}
+		return "Copy " + what
 	case core.CreateStepHook:
 		switch state {
 		case core.StepNow:
@@ -203,6 +216,19 @@ func (r *createRun) begin(kind string, at time.Time) {
 		}
 	}
 	r.steps[i].State, r.steps[i].Start, r.steps[i].Name = core.StepNow, at, r.stepName(kind, core.StepNow)
+}
+
+func (r *createRun) copying(at time.Time) {
+	add := slices.IndexFunc(r.steps, func(s core.ProgressStep) bool { return s.Kind == core.CreateStepAdd })
+	if slices.ContainsFunc(r.steps, func(s core.ProgressStep) bool { return s.Kind == core.CreateStepCopy }) || add < 0 {
+		r.begin(core.CreateStepCopy, at)
+		return
+	}
+	if r.steps[add].State == core.StepNow {
+		r.steps[add].State, r.steps[add].Start, r.steps[add].Name = core.StepTodo, time.Time{}, r.stepName(core.CreateStepAdd, core.StepTodo)
+	}
+	r.steps = slices.Insert(r.steps, add, r.newStep(core.CreateStepCopy))
+	r.begin(core.CreateStepCopy, at)
 }
 
 func (r *createRun) end(at time.Time, failed bool, name string) {
@@ -326,12 +352,31 @@ func (a *App) requestCreate(now time.Time, ev core.WorktreeRequested) {
 	if !ok {
 		return
 	}
+	if a.createWaits(now, sp, ev.Branch) {
+		return
+	}
 	sc := worktreeScript(a.Files, sp, core.ScriptOnCreate)
 	actor := a.actor
 	a.withScript(now, sp, sc, "Creating "+ev.Branch, "", func(now time.Time, run bool) {
 		defer a.acting(actor)()
 		a.createWith(now, ev, run, sc.Text)
 	})
+}
+
+func (a *App) createWaits(now time.Time, sp core.Space, branch string) bool {
+	w := a.fileWaits(sp.ID)
+	if w == nil {
+		return false
+	}
+	if req, ok := a.State.FirstTab(sp.ID, branch); ok && req.Sheet {
+		a.startNotMade(now, req, w.Error()+": nothing starts in "+sp.Name+" until you answer.", core.StartFailure{Why: w.Error()}, false)
+		return true
+	}
+	a.apply(now, core.ForgetFirstTab{SpaceID: sp.ID, Branch: branch})
+	if !a.createFailedFor(sp.ID, branch, toolWaits{w}) {
+		a.apply(now, fileWaitsNotice(sp, "Could not create worktree "+branch, w))
+	}
+	return true
 }
 
 func (a *App) createWith(now time.Time, ev core.WorktreeRequested, runScript bool, asked string) {
@@ -347,7 +392,11 @@ func (a *App) createWith(now time.Time, ev core.WorktreeRequested, runScript boo
 	a.PerfEvent(now, "worktree created", ev.Branch)
 	settings.RunScript = runScript && settings.OnCreate == asked
 	if err != nil {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not create worktree " + ev.Branch, Body: settingsUnread(err), SpacePath: sp.Path}})
+		if req, ok := a.State.FirstTab(sp.ID, ev.Branch); ok && req.Sheet {
+			a.startNotMade(now, req, settingsUnread(err), core.StartFailure{Why: settingsUnreadWhy, Said: errWords(err)}, true)
+		} else {
+			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not create worktree " + ev.Branch, Body: settingsUnread(err), SpacePath: sp.Path}})
+		}
 		a.createFailed(cmp.Or(a.actor, analytics.Bento), ev.SpaceID, ev.Branch, analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Worktrees.CreateFailed.Other++ }))
 		return
 	}
@@ -627,8 +676,8 @@ func (a *App) createEnded(now time.Time, run *createRun, res worktree.CreateResu
 		if wt == "" {
 			a.setAsideHolds(&n, run.space, run.remEnv, run.branch, gitAnswer(res))
 		}
-		if wt == "" && run.giveBack(now, a) {
-			n.Body += a.wordsBackLine()
+		if wt == "" {
+			n.Body += a.giveBackStart(now, a.startOfRun(run), a.runFailure(now, run, res))
 		}
 		a.createDone(now, run, n)
 		a.createFailed(run.actor, run.space, run.branch, createdWhy(run.branch, wt != "", res))
@@ -776,20 +825,6 @@ func (a *App) taskTyped(now time.Time, cmd core.Command) {
 	}
 }
 
-func (r *createRun) giveBack(now time.Time, a *App) bool {
-	if r.prompt == "" || r.tab == core.PaneShell {
-		return false
-	}
-	text, images := r.prompt, r.images
-	if sp, ok := a.State.Space(r.space); ok {
-		if draft := strings.TrimSpace(sp.TaskDraft); draft != "" && draft != r.prompt {
-			text, images = core.JoinPrompts(text, images, draft, sp.TaskDraftImages)
-		}
-	}
-	a.apply(now, core.SetTaskDraft{SpaceID: r.space, Text: text, Images: images}, core.ForgetFirstTab{SpaceID: r.space, Branch: r.branch})
-	return true
-}
-
 func (a *App) inFront() (wt, tab core.ID) {
 	t, _ := a.State.ActiveTab()
 	return a.State.ActiveWorktreeID, t.ID
@@ -819,7 +854,8 @@ func (a *App) createDone(now time.Time, run *createRun, done core.Notice) {
 
 func (r *createRun) failed(res worktree.CreateResult, wt core.ID, place string) core.Notice {
 	r.mu.Lock()
-	r.end(time.Now(), true, "")
+	r.end(time.Now(), true, r.failedAs)
+	update := r.updateOn
 	if res.Output == "" && res.Err != nil {
 		r.output.WriteString(res.Err.Error() + "\n")
 	}
@@ -828,9 +864,13 @@ func (r *createRun) failed(res worktree.CreateResult, wt core.ID, place string) 
 	show := core.NoticeAction{Label: "Open Output in a Tab", Cmd: core.OpenOutputTab{WorktreeID: r.main, Name: "Create " + r.branch, Text: output}, Plain: true}
 	n := core.Notice{Title: "Could not create " + r.branch, Body: "Nothing was created.", Progress: &core.NoticeProgress{Opened: true}}
 	if wt == "" {
-		n.Retry, n.Actions = r.again(), []core.NoticeAction{show}
-		if r.sheet {
-			n.Actions = append(n.Actions, core.NoticeAction{Label: core.EditAndRetryLabel, Cmd: core.EditNewWorktree{SpaceID: r.space, Branch: r.branch}, Plain: true})
+		show.InDots = true
+		edit := core.NoticeAction{Label: core.EditAndRetryLabel, Cmd: core.EditNewWorktree{SpaceID: r.space, Branch: r.branch}}
+		n.Retry, n.RetryBeside, n.Actions = r.again(), true, []core.NoticeAction{edit, show}
+		if update != "" {
+			edit.Plain = true
+			n.RetryBeside = false
+			n.Actions = []core.NoticeAction{{Label: "Update Server", Cmd: core.UpdateRemEnv{ID: update}}, edit, show}
 		}
 		return n
 	}
@@ -1051,8 +1091,8 @@ func (a *App) createLeft(now time.Time, run *createRun, path string, look stoppe
 			left += "; its branch " + run.branch + " stays"
 		}
 	}
-	if !run.reopened && run.giveBack(now, a) {
-		n.Body += a.wordsBackLine()
+	if !run.reopened {
+		n.Body += a.giveBackStart(now, a.startOfRun(run), nil)
 	}
 	a.apply(now, core.ForgetFirstTab{SpaceID: run.space, Branch: run.branch})
 	if look.left() {
@@ -1167,6 +1207,9 @@ func (a *App) createInTask(now time.Time, ev core.CreateInTerminalRequested) {
 	if !ok {
 		return
 	}
+	if a.createWaits(now, sp, ev.Branch) {
+		return
+	}
 	sc := worktreeScript(a.Files, sp, core.ScriptOnCreate)
 	actor := a.actor
 	a.withScript(now, sp, sc, "Creating "+ev.Branch, "", func(now time.Time, run bool) {
@@ -1231,8 +1274,12 @@ func (a *App) createInTaskOpen(now time.Time, ev core.CreateInTerminalRequested,
 	})
 }
 
-func (a *App) wordsBackLine() string {
-	return " Your words are back in " + a.State.KeyOf(core.KeyNewTab) + " N."
+func (a *App) wordsBackLine(space core.ID) string {
+	line := " Your words are back in " + a.State.KeyOf(core.KeyNewTab) + " N"
+	if sp, ok := a.State.Space(space); ok && sp.Name != "" {
+		line += " in " + sp.Name
+	}
+	return line + "."
 }
 
 func (a *App) afterRestart(now time.Time) {
@@ -1258,7 +1305,7 @@ func (a *App) afterRestart(now time.Time) {
 
 func (a *App) notCreated(now time.Time, req core.NewWorktree) {
 	a.apply(now, core.AddNotice{Notice: core.Notice{Kind: core.CreateKind, SpaceID: req.SpaceID, Branch: req.Branch,
-		Title: req.Branch + " was not created", Body: "bento ended before its agent had your task." + a.wordsBackLine(), Retry: req}})
+		Title: req.Branch + " was not created", Body: "bento quit before starting the agent." + a.backLine(req), Retry: req}})
 }
 
 type cutLook struct {
@@ -1312,7 +1359,7 @@ func (a *App) sayCut(now time.Time, req core.NewWorktree, gaveBack, hook bool, l
 	place := a.State.PlaceName(req.RemEnv)
 	back := ""
 	if gaveBack {
-		back = a.wordsBackLine()
+		back = a.backLine(req)
 	}
 	n := core.Notice{Kind: core.CreateKind, SpaceID: req.SpaceID, Branch: req.Branch}
 	switch {

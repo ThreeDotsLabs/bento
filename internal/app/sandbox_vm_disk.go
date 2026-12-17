@@ -104,7 +104,7 @@ func (a *App) CleanVM(spaceID, paneID core.ID) {
 	if !ok {
 		return
 	}
-	s := &sandboxStart{sp: startSpace(sp), sb: sp.Sandbox, settings: a.State.Sandboxing, det: a.sbx.detection, detected: a.sbx.detected}
+	s := &sandboxStart{sp: startSpace(sp), sb: sp.Sandbox, settings: settingsSnapshot(a.State.Sandboxing), det: a.sbx.detection, detected: a.sbx.detected}
 	l, name := a.lima(s.det), a.vmName(spaceID)
 	a.vmAction(spaceID, "Cleaning up…", func(ctx context.Context) error {
 		eng, _, err := a.vmDocker(ctx, l.Socket(name))
@@ -159,7 +159,7 @@ func (a *App) RefreshVMDisk(spaceID core.ID) {
 	if !ok || !a.limaThere(a.sbx.detection) {
 		return
 	}
-	s := &sandboxStart{sp: startSpace(sp), sb: sp.Sandbox, settings: a.State.Sandboxing, det: a.sbx.detection, detected: a.sbx.detected}
+	s := &sandboxStart{sp: startSpace(sp), sb: sp.Sandbox, settings: settingsSnapshot(a.State.Sandboxing), det: a.sbx.detection, detected: a.sbx.detected}
 	sock := a.lima(s.det).Socket(a.vmName(spaceID))
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), diskCheckTimeout)

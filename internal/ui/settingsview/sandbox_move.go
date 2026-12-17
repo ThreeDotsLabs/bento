@@ -180,11 +180,11 @@ func (m MoveSpec) Sheet() uiview.ConfirmSpec {
 		c.Rows = append(c.Rows, uiview.ConfirmRow{Id: fmt.Sprintf("tab:%d", i), Kind: kind, Name: r.name, What: r.what, Prose: true})
 	}
 	if m.Stop {
-		c.Message = "Stopping the VM stops them too: an agent's turn is cut where it is. Nothing starts them again by itself; restarting a tab starts the VM again, and an agent resumes its session."
+		c.Message = "Stopping the VM also stops these tabs mid-turn. Restarting a tab starts the VM again and resumes agent sessions."
 		c.Action = "Stop the VM"
 		return c
 	}
-	why := fmt.Sprintf("%s is a machine of its own, and %s can't see into it. Restarting them there resumes the agents' sessions; a shell tab stops and waits with Try Again, so nothing it was running comes back unasked.", m.from.Name(), m.To.Name())
+	why := fmt.Sprintf("%s is separate from %s. Restarting resumes agent sessions; shell tabs stop and wait so nothing restarts automatically.", m.from.Name(), m.To.Name())
 	if m.why != "" {
 		why = m.why + " " + why
 	}

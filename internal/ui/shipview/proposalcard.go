@@ -289,15 +289,23 @@ func (u *ShipView) proposedSpaceOnCard(gtx layout.Context, card core.ApprovalCar
 	pick, _ := core.ParseUsePick(it.Param(core.UseParamPick))
 	folder := uiview.TildeUI(u.Home(), kit.CmpOr(it.Param(core.UseParamPath), pick.Folder))
 	title := "Add " + folder + " as a space"
-	source := ""
+	source, waits := "", ""
 	if pick.Clone {
 		title = "Clone " + it.Param(core.UseParamRepo) + " as a space"
 		source = "cloned into " + folder + " on Approve, not before"
+		waits = core.CloneWaitsWords
 	} else if f, ok := it.NewSpaceFactsOf(filepath.Clean(uiview.ExpandHomeUI(u.Home(), pick.Folder))); ok {
+		waits = f.WaitsWords()
 		source = core.FolderLine
 		if f.Create {
 			title = "Create " + folder + " and add it as a space"
 			source = core.FolderCreatedLine
+		}
+		if f.Inside != "" && !f.Git {
+			source = core.InsideRepoLine(uiview.TildeUI(u.Home(), f.Inside))
+			if f.Create {
+				source += " It " + core.FolderCreatedLine
+			}
 		}
 		if f.Git {
 			source = "Git repository"
@@ -335,6 +343,9 @@ func (u *ShipView) proposedSpaceOnCard(gtx layout.Context, card core.ApprovalCar
 	srcLines := []layout.FlexChild{line("name", "Name", name, theme.Text)}
 	if source != "" {
 		srcLines = append(srcLines, line("folder", "Folder", source, theme.TextDim))
+	}
+	if waits != "" {
+		srcLines = append(srcLines, line("file", "space.yml", waits, uiview.SbAmber()))
 	}
 	body = append(body, layout.Rigid(u.Area(x.SecID("source", ""), func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, srcLines...)
@@ -410,13 +421,7 @@ func (u *ShipView) proposedSpaceOnCard(gtx layout.Context, card core.ApprovalCar
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Ringed(gtx, &r.Tick, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
-							return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
-								return layout.UniformInset(1).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return u.CheckFace(gtx, u.Icons().Tick, !it.Off, r.Tick.Hovered(), false)
-								})
-							}))
-						})
+						return u.TickBox(&r.Tick, id+":tick", !it.Off).Layout(gtx)
 					}),
 					kit.Hspace(8),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {

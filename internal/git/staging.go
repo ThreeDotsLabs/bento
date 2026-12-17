@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -42,7 +43,7 @@ func (r *repo) Stage(ctx context.Context, sel []Staged) error {
 	}
 	if len(whole) > 0 {
 		sort.Strings(whole)
-		if _, err := r.read(ctx, append([]string{"--literal-pathspecs", "add", "-A", "--"}, whole...)...); err != nil {
+		if err := r.add(ctx, nil, "-A", whole); err != nil {
 			return err
 		}
 	}
@@ -73,8 +74,66 @@ func (r *repo) StageFiles(ctx context.Context, paths ...string) error {
 	if len(paths) == 0 {
 		return nil
 	}
-	_, err := r.read(ctx, append([]string{"--literal-pathspecs", "add", "-A", "--"}, paths...)...)
-	return err
+	return r.add(ctx, nil, "-A", paths)
+}
+
+func (r *repo) add(ctx context.Context, env []string, flag string, paths []string) error {
+	run := func(args ...string) error {
+		var err error
+		if env == nil {
+			_, err = r.read(ctx, args...)
+		} else {
+			_, err = r.input(ctx, nil, env, args...)
+		}
+		return err
+	}
+	links, err := r.gitlinks(ctx, env, paths)
+	if err != nil {
+		return err
+	}
+	if len(links) == 0 {
+		return run(append([]string{"--literal-pathspecs", "add", flag, "--"}, paths...)...)
+	}
+	var specs []string
+	for _, p := range paths {
+		if !slices.Contains(links, p) {
+			specs = append(specs, ":(literal)"+p)
+		}
+	}
+	if len(specs) > 0 {
+		for _, l := range links {
+			specs = append(specs, ":(exclude,literal)"+l)
+		}
+		if err := run(append([]string{"add", flag, "--"}, specs...)...); err != nil {
+			return err
+		}
+	}
+	if flag == "-N" {
+		return nil
+	}
+	return run(append([]string{"update-index", "--add", "--remove", "--"}, links...)...)
+}
+
+func (r *repo) gitlinks(ctx context.Context, env []string, paths []string) ([]string, error) {
+	args := append([]string{"--literal-pathspecs", "ls-files", "-s", "-z", "--"}, paths...)
+	var out string
+	var err error
+	if env == nil {
+		out, err = r.read(ctx, args...)
+	} else {
+		out, err = r.input(ctx, nil, env, args...)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var links []string
+	for _, e := range strings.Split(out, "\x00") {
+		info, path, ok := strings.Cut(e, "\t")
+		if ok && strings.HasPrefix(info, "160000 ") && !slices.Contains(links, path) {
+			links = append(links, path)
+		}
+	}
+	return links, nil
 }
 
 func (r *repo) Unstage(ctx context.Context, paths ...string) error {
@@ -113,8 +172,7 @@ func (r *repo) Track(ctx context.Context, paths ...string) error {
 	if len(paths) == 0 {
 		return nil
 	}
-	_, err := r.read(ctx, append([]string{"--literal-pathspecs", "add", "-N", "--"}, paths...)...)
-	return err
+	return r.add(ctx, nil, "-N", paths)
 }
 
 func (r *repo) Untrack(ctx context.Context, paths ...string) error {
@@ -175,6 +233,14 @@ func (r *repo) WriteFiles(ctx context.Context, paths ...string) ([]Oid, error) {
 	return oids, nil
 }
 
+func (r *repo) WriteFrom(ctx context.Context, path string, content io.Reader) (Oid, error) {
+	out, err := r.input(ctx, content, nil, "hash-object", "-w", "--path="+path, "--stdin")
+	if err != nil {
+		return "", err
+	}
+	return Oid(strings.TrimSpace(out)), nil
+}
+
 var commitHooks = []string{"pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"}
 
 func (r *repo) Commit(ctx context.Context, c CommitRequest) Op[Event, Oid] {
@@ -184,7 +250,11 @@ func (r *repo) Commit(ctx context.Context, c CommitRequest) Op[Event, Oid] {
 		o.Finish("", err)
 		return o
 	}
-	args := []string{"commit", "-F", "-"}
+	if r.committedAlready(ctx, c.Amend) {
+		o.Finish("", &gitError{kind: ErrNothingToCommit, err: ErrNothingToCommit})
+		return o
+	}
+	args := []string{"commit", "-F", "-", "--allow-empty"}
 	if c.Amend {
 		args = append(args, "--amend")
 	}
@@ -216,6 +286,30 @@ func (r *repo) Commit(ctx context.Context, c CommitRequest) Op[Event, Oid] {
 		}
 	})
 	return o
+}
+
+func (r *repo) committedAlready(ctx context.Context, amend bool) bool {
+	if _, err := r.read(ctx, "rev-parse", "-q", "--verify", "MERGE_HEAD"); err == nil {
+		return false
+	}
+	tree, err := r.read(ctx, "write-tree")
+	if err != nil {
+		return false
+	}
+	parent := "HEAD"
+	if amend {
+		if _, err := r.read(ctx, "rev-parse", "-q", "--verify", "HEAD^2"); err == nil {
+			return false
+		}
+		parent = "HEAD^"
+	}
+	was, err := r.read(ctx, "rev-parse", "-q", "--verify", parent+"^{tree}")
+	if err != nil {
+		if was, err = r.input(ctx, strings.NewReader(""), nil, "mktree"); err != nil {
+			return false
+		}
+	}
+	return strings.TrimSpace(tree) == strings.TrimSpace(was)
 }
 
 func (r *repo) isTheCommit(ctx context.Context, before, after Oid, message string) bool {
@@ -255,7 +349,7 @@ func (r *repo) Reword(ctx context.Context, messages map[Oid]string) (Oid, error)
 	if len(messages) == 0 {
 		return tip, nil
 	}
-	out, err := r.read(ctx, "log", "-n", "500", "--format=%x1e%H%x00%P%x00%T%x00%an%x00%ae%x00%aI%x00%B", string(tip), "--")
+	out, err := r.read(ctx, "log", "-n", "500", "--format=%x1e%H%x00%P%x00%T%x00%an%x00%ae%x00%aI%x00%B", "--end-of-options", string(tip), "--")
 	if err != nil {
 		return "", err
 	}
@@ -321,7 +415,7 @@ var notUptodate = regexp.MustCompile(`Entry '(.+?)' (?:not uptodate|would be ove
 
 func (r *repo) Reset(ctx context.Context, to Oid, mode ResetMode) error {
 	flag := map[ResetMode]string{Soft: "--soft", Mixed: "--mixed", Keep: "--keep", Hard: "--hard"}[mode]
-	_, err := r.read(ctx, "reset", "-q", flag, string(to), "--")
+	_, err := r.read(ctx, "reset", "-q", flag, "--end-of-options", string(to), "--")
 	if err == nil {
 		return nil
 	}
@@ -346,7 +440,7 @@ func (r *repo) SetHeadDetached(ctx context.Context, at Oid, reason string) error
 	if at == "" {
 		return errors.New("no commit to leave HEAD at")
 	}
-	_, err := r.read(ctx, "update-ref", "--no-deref", "-m", reason, "HEAD", string(at))
+	_, err := r.read(ctx, "update-ref", "--no-deref", "-m", reason, "--end-of-options", "HEAD", string(at))
 	return err
 }
 
@@ -363,17 +457,20 @@ func validBranchName(name string) bool {
 }
 
 func (r *repo) UpdateRef(ctx context.Context, ref Ref, to, from Oid, reason string) error {
+	if err := optionLike(string(ref)); err != nil {
+		return err
+	}
 	args := []string{"update-ref"}
 	if reason != "" {
 		args = append(args, "-m", reason)
 	}
 	if to == "" {
-		args = append(args, "-d", string(ref))
+		args = append(args, "-d", "--end-of-options", string(ref))
 		if from != "" {
 			args = append(args, string(from))
 		}
 	} else {
-		args = append(args, string(ref), string(to), string(from))
+		args = append(args, "--end-of-options", string(ref), string(to), string(from))
 	}
 	_, err := r.read(ctx, args...)
 	if err != nil && moved(err.Error()) {
@@ -414,7 +511,7 @@ func (r *repo) KeepFolder(ctx context.Context, message string) (Oid, Oid, error)
 	if _, err := r.input(ctx, nil, folder, "read-tree", head); err != nil {
 		return "", "", err
 	}
-	if _, err := r.input(ctx, nil, folder, "add", "--all", "--", ":/"); err != nil {
+	if err := r.add(ctx, folder, "-A", []string{"."}); err != nil {
 		return "", "", err
 	}
 	tree, err := r.input(ctx, nil, folder, "write-tree")

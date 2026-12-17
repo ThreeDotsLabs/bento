@@ -103,9 +103,7 @@ func (u *UI) remEnvStanding(s *remEnvSettings, st remenv.Standing) layout.Widget
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.TextTip(gtx, "btn:remenv-standing-close:"+id, "Close this line. bento says it again when this fails after it worked.", func(gtx layout.Context) layout.Dimensions {
-						return u.IconButton(gtx, c, "btn:remenv-standing-close:"+id, u.icons.Close, false, 16)
-					})
+					return u.IconButton(gtx, c, "btn:remenv-standing-close:"+id, u.icons.Close, false, 16)
 				})
 			}),
 		)
@@ -202,7 +200,7 @@ func (u *UI) RemEnvsRows(b *settingsview.PageRows) {
 	b.Group("remenvs-list", "", nil)
 	b.Gap(top)
 	for _, h := range hs {
-		b.Press(u.remEnvPressRow(h), "A remote environment added: its setup is a tab of its own; its page says its state, what you set there, what Bento put there and who can reach it.")
+		b.Press(u.remEnvPressRow(h), "Remote environment status, configuration, and access.")
 	}
 	b.OnPage(10, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = 0
@@ -211,7 +209,7 @@ func (u *UI) RemEnvsRows(b *settingsview.PageRows) {
 	b.Found("btn:add-remenv", "Add a Remote Environment", remEnvsAddHelp)
 }
 
-const remEnvsAddHelp = "Add a Remote Environment: one field typed as after ssh, the hosts of ~/.ssh/config under it; port, key and jump host unfold. ssh's questions come in bento's sheet."
+const remEnvsAddHelp = "Add a remote host by ssh address or ~/.ssh/config entry."
 
 func (u *UI) remEnvState(h core.RemEnv) core.RemEnvState {
 	return core.RemEnvStateOf(h, u.remEnvFacts(h))
@@ -471,9 +469,9 @@ func (u *UI) remEnvSettingsEvents(gtx layout.Context) {
 	}
 	if s.freeSpace.Clicked(gtx) {
 		dk := u.remEnvLiveOf(h).Disk
-		msg := "bento's images there that no agent uses go, and Docker's build cache: about " + remenv.GB(dk.Reclaimable) + ". The next agent's start builds what it needs again. Nothing of the account's own goes."
+		msg := "Removes unused bento images and Docker's build cache (about " + remenv.GB(dk.Reclaimable) + "); future starts rebuild as needed. Nothing of the account's own goes."
 		if h.Docker == remenv.AnswerMachine {
-			msg = "bento's images there that no agent uses go. The build cache stays: the machine's Docker shares it with every account on " + h.Name + ". The next agent's start builds what it needs again."
+			msg = "Removes unused bento images. The build cache stays: the machine's Docker shares it with every account on " + h.Name + ". Future starts rebuild as needed."
 		}
 		u.askRemEnv(remEnvAsk{Title: "Free up space on " + h.Name + "?",
 			Message: msg,
@@ -596,7 +594,7 @@ func takeBackOfAsk(h core.RemEnv, name string, do func()) remEnvAsk {
 	return remEnvAsk{Title: "Remove " + name + " from " + h.Name + "?",
 		Rows: []remEnvAskRow{
 			{Head: "What it removes", Text: "The keys and ChatGPT sign-ins it handed to bento's server on " + h.Name + ". Its agents there that run on them are refused their next request, and nothing of " + name + " is taken there again until a Mac of this account allows it again."},
-			{Head: "At OpenAI", Text: "Its ChatGPT sign-ins for " + h.Name + " are signed out. If OpenAI doesn't say it ended one, this page says so."},
+			{Head: "At OpenAI", Text: "Its ChatGPT sign-ins for " + h.Name + " are signed out. If OpenAI doesn't confirm a sign-out, this page says so."},
 			{Head: "What it keeps", Text: "A Claude plan signed in on " + h.Name + " stays signed in there: sign it out with Sign Out on its " + h.Name + " row in Settings › Accounts."},
 			{Head: "What it doesn't stop", Text: name + " still reaches " + h.Name + " as this account over ssh, and can allow itself again. To stop that, remove its key from ~/.ssh/authorized_keys there: Who can reach what, on this page, lists the keys. bento never edits authorized_keys."},
 		},
@@ -776,15 +774,15 @@ func (u *UI) remEnvPageRows(gtx layout.Context, b *settingsview.PageRows, h core
 		}
 		otherSum := live.Hello.Revision == c.Revision && live.Hello.SHA256 != "" && !c.Checks(live.Hello) && c.Missing == ""
 		if otherSum {
-			revLine = fmt.Sprintf("Not the revision %d this Mac carries: its program differs.", c.Revision)
+			revLine = fmt.Sprintf("Does not match this Mac's revision %d: the binary differs.", c.Revision)
 			control = besides(control, func(gtx layout.Context) layout.Dimensions {
 				return u.doingButton(gtx, live, &s.update, "btn:remenv-update", "Replace It…")
 			})
 		} else if c.Revision > rev && c.Missing == "" {
 			to := c.VersionOf().Words()
-			revLine = uiview.UpperFirst(core.VersionNamed(c.VersionOf())) + " came to this Mac with this bento."
+			revLine = uiview.UpperFirst(core.VersionNamed(c.VersionOf())) + " is bundled with this bento."
 			if c.Version != "" {
-				revLine = uiview.UpperFirst(core.VersionNamed(c.VersionOf())) + " came to this Mac with bento " + c.Version + "."
+				revLine = uiview.UpperFirst(core.VersionNamed(c.VersionOf())) + " is bundled with bento " + c.Version + "."
 			}
 			label := "Update to " + to + "…"
 			if h.UpdateWhenIdle {
@@ -956,7 +954,7 @@ func (u *UI) remEnvPageRows(gtx layout.Context, b *settingsview.PageRows, h core
 			l.Control = u.words(l.ID+":what", what)
 			b.Row(l, "What listens on "+h.Name+"'s addresses.")
 		}
-		b.Note("bento sees only " + h.Name + " itself. A firewall outside the machine may still block these.")
+		b.Note("Only checks " + h.Name + " itself; external firewalls may still block these.")
 		if started, own := u.remEnvAgentPortRows(gtx, h); len(started)+len(own) > 0 {
 			b.Group("remenv-agent-ports", "Started by agents", nil)
 			for _, ap := range started {
@@ -986,7 +984,7 @@ func (u *UI) remEnvPageRows(gtx layout.Context, b *settingsview.PageRows, h core
 	if h.Revision != 0 {
 		remove := settingsview.LookRow{ID: "remenv-page:remove-server", Label: "bento's server", Control: func(gtx layout.Context) layout.Dimensions {
 			return u.doingButton(gtx, live, &s.removeServer, "btn:remenv-remove-server", "Remove bento's Server…")
-		}, Line: "Deletes exactly what bento's server, above, lists there and ends the agents running there."}
+		}, Line: "Deletes bento's server files listed above and stops its running agents."}
 		facts := h.Facts
 		if facts.Server.InstallID == "" {
 			facts.Server.InstallID = h.InstallID
@@ -1003,7 +1001,7 @@ func (u *UI) remEnvPageRows(gtx layout.Context, b *settingsview.PageRows, h core
 	}
 	b.Row(settingsview.LookRow{ID: "remenv-page:remove-remenv", Label: "From Bento", Control: func(gtx layout.Context) layout.Dimensions {
 		return u.RowButton(gtx, &s.removeRemEnv, "btn:remenv-remove", RemoveRemEnvLabel)
-	}, Line: "Works without a connection; what bento put on " + h.Name + " stays there."}, "Remove "+h.Name+" from Bento.")
+	}, Line: "Works offline; everything bento installed on " + h.Name + " remains there."}, "Remove "+h.Name+" from bento.")
 }
 
 func (u *UI) RemEnvsFound(b *settingsview.PageRows) {
@@ -1711,7 +1709,7 @@ func (u *UI) startLeftRows(b *settingsview.PageRows, h core.RemEnv, s *remEnvSet
 			c = new(widget.Clickable)
 			s.startLeftRetry[wt.ID] = c
 		}
-		words, line := "goes when "+h.Name+" answers", "Its start was cancelled or moved; nothing in it was committed"
+		words, line := "goes when "+h.Name+" answers", "Start was cancelled or moved; nothing was committed"
 		control := u.words("remenv-page:start-left-words:"+id, words)
 		if f := wt.StartLeft.Failed; f != "" {
 			words, line = "not removed", f
@@ -1852,9 +1850,9 @@ func serverRemoveAsk(q core.ServerRemoveAsk, listed map[string]core.RemEnvConver
 	}
 	switch {
 	case q.Ended == 1:
-		ask.CancelNote = "Cancel leaves the server. The agent there was already ended: its tab offers Restart."
+		ask.CancelNote = "Cancel keeps the server. The agent there was already ended: its tab offers Restart."
 	case q.Ended > 1:
-		ask.CancelNote = fmt.Sprintf("Cancel leaves the server. The %d agents there were already ended: their tabs offer Restart.", q.Ended)
+		ask.CancelNote = fmt.Sprintf("Cancel keeps the server. The %d agents there were already ended: their tabs offer Restart.", q.Ended)
 	}
 	left := q.Left()
 	for i, c := range left {

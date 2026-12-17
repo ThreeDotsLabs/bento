@@ -92,7 +92,10 @@ func (v *TermPane) wakeBoxState(u *WindowView, gtx layout.Context, st *TermTag, 
 
 func comingUp(t uiview.Terminal, ag core.Agent, pane core.Pane) bool {
 	d, ok := t.(drawnTerminal)
-	if !ok || !d.Drew() || ag.Ready || ag.StartAsks != "" || startGivesWay(pane) {
+	if !ok || !d.Drew() || ag.StartAsks != "" || startGivesWay(pane) {
+		return false
+	}
+	if ag.Ready && !ag.WakeDraft.Handing && (ag.WakeDraft.Empty() || !ag.WakeDraftGoes()) {
 		return false
 	}
 	_, exited := t.ExitCode()

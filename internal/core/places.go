@@ -25,10 +25,12 @@ var placeKinds = map[PaneKind]placeKind{
 	PanePushed:    pushedPlace{},
 	PanePerf:      perfPlace{},
 	PaneUsage:     usagePlace{},
+	PaneFeedback:  feedbackPlace{},
 	PaneSandboxes: sandboxesPlace{},
 	PaneRemEnv:    remEnvPlace{},
 	PaneLogs:      logsPlace{},
 	PaneGitHub:    gitHubPlace{},
+	PaneCommit:    commitPlace{},
 }
 
 var notPlaces = map[PaneKind]string{
@@ -276,7 +278,7 @@ func (diffPlace) open(a *applier, _ *Space, wt *Worktree, p NavPlace) error {
 		return a.apply(SelectBranchFile{WorktreeID: wt.ID, Path: p.Path, Open: true})
 	case p.PR > 0:
 		if wt.PR.Number != p.PR {
-			if err := a.apply(OpenPR{WorktreeID: wt.ID, Number: p.PR, As: prAs(wt, p.PR), Quiet: true}); err != nil {
+			if err := a.apply(OpenPR{WorktreeID: wt.ID, Number: p.PR, As: TabPR, Quiet: true}); err != nil {
 				return err
 			}
 		}
@@ -300,7 +302,7 @@ func (prPlace) same(e, o RecentTab) bool {
 }
 
 func (prPlace) open(a *applier, _ *Space, wt *Worktree, p NavPlace) error {
-	return a.apply(OpenPR{WorktreeID: wt.ID, Number: p.PR, Title: p.Title, As: prAs(wt, p.PR)})
+	return a.apply(OpenPR{WorktreeID: wt.ID, Number: p.PR, Title: p.Title, As: TabPR})
 }
 
 type oneTab struct{ byTab }

@@ -6,6 +6,7 @@ const CreateKind = "create-worktree"
 
 const (
 	CreateStepFetch = "fetch"
+	CreateStepCopy  = "copy"
 	CreateStepAdd   = "add"
 	CreateStepHook  = "on-create"
 	CreateStepAgent = "agent"

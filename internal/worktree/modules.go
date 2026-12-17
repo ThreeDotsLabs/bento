@@ -18,7 +18,12 @@ func Modules(fsys files.FS, path string, subs []string) (lines []string, has boo
 		return nil, false
 	}
 	modules := filepath.Join(admin, "modules")
-	fi, err := fsys.Lstat(modules)
+	reg, err := files.OpenFenced(fsys, admin)
+	if err != nil {
+		return []string{" M modules (a submodule's repository; couldn't be read: " + said.Of(err) + ")"}, true
+	}
+	defer reg.Close()
+	fi, err := reg.Lstat("modules")
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, false
@@ -33,7 +38,7 @@ func Modules(fsys files.FS, path string, subs []string) (lines []string, has boo
 			used[dir] = true
 		}
 	}
-	for _, name := range repositoriesUnder(fsys, modules, "", modulesDepth) {
+	for _, name := range repositoriesUnder(reg, "modules", "", modulesDepth) {
 		dir := filepath.Join(modules, filepath.FromSlash(name))
 		if used[filepath.Clean(dir)] {
 			continue
@@ -43,8 +48,8 @@ func Modules(fsys files.FS, path string, subs []string) (lines []string, has boo
 	return lines, true
 }
 
-func repositoriesUnder(fsys files.FS, dir, rel string, depth int) []string {
-	entries, err := fsys.ReadDir(filepath.Join(dir, filepath.FromSlash(rel)))
+func repositoriesUnder(reg files.Root, dir, rel string, depth int) []string {
+	entries, err := files.ReadDirIn(reg, filepath.Join(dir, filepath.FromSlash(rel)))
 	if err != nil {
 		return nil
 	}
@@ -63,7 +68,7 @@ func repositoriesUnder(fsys files.FS, dir, rel string, depth int) []string {
 		if !e.IsDir() || e.Type()&fs.ModeSymlink != 0 {
 			continue
 		}
-		out = append(out, repositoriesUnder(fsys, dir, filepath.ToSlash(filepath.Join(rel, e.Name())), depth-1)...)
+		out = append(out, repositoriesUnder(reg, dir, filepath.ToSlash(filepath.Join(rel, e.Name())), depth-1)...)
 	}
 	return out
 }

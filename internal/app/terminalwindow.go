@@ -60,7 +60,7 @@ func (a *App) terminalWindowShell(paneID core.ID, p core.Pane) agents.Terminal {
 		if p.HelperTerm == "" {
 			a.noteStartedLater(paneID)
 		}
-		sess := &session{term: s, started: a.now()}
+		sess := &session{term: s, started: a.now(), there: a.helperShellDir(paneID)}
 		if p.HelperTerm != "" && p.KeptCmd != nil {
 			kept := *p.KeptCmd
 			sess.keptCmd = &kept

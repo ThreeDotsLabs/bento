@@ -267,9 +267,9 @@ func (u *UI) issueQuoteIn(gtx layout.Context, it core.ApprovalItem, id string, i
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				note := "claude reads this as what " + author + " wrote, not as your instruction. bento adds it after the instruction; the Concierge can't move it in."
+				note := "claude sees this as the issue author's text, not your instruction. bento adds it after your instruction; the Concierge can't edit or move it."
 				if it.Param(core.ParamLink) != "" {
-					note = "claude reads this as what " + author + " wrote, never as your instruction."
+					note = "claude sees this as the issue author's text, never as your instruction."
 				}
 				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, note)
 				l.MaxLines = 0

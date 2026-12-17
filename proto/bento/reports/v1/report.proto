@@ -1,0 +1,489 @@
+syntax = "proto3";
+
+package bento.reports.v1;
+
+import "bento/reports/v1/actions.proto";
+import "bento/reports/v1/language.proto";
+import "bento/reports/v1/settings.proto";
+import "bento/reports/v1/usage.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/ThreeDotsLabs/bento/internal/analytics/reportpb";
+
+// ReportService takes the reports bento sends when sharing analytics is on
+// (Settings › Analytics).
+service ReportService {
+  // SendReport keeps one report.
+  rpc SendReport(SendReportRequest) returns (SendReportResponse);
+}
+
+// SendReportRequest carries one report.
+message SendReportRequest {
+  Report report = 1;
+}
+
+// SendReportResponse says the report was kept.
+message SendReportResponse {}
+
+// Report is what bento counted since its previous report, and facts about
+// the machine. Every value is a number, a yes or no, a time, or a name
+// written in these files: no field can hold text (TestFormat_HasNoText).
+// Zero, false and empty messages are not sent.
+//
+// Fields 1 to 7 are the envelope, which every report has and the server
+// files a report by (TestFormat_EnvelopeIsFixed). Fields 8 to 19 the
+// server keeps as they are. Fields from 20 on hold counters: what happened
+// since the previous report of the launch, each a uint32 or a list of
+// (a name, a count), which the server lists one by one.
+message Report {
+  // InstallId is 16 random bytes from crypto/rand, made the first time
+  // sharing is on, deleted when it is turned off.
+  bytes install_id = 1;
+  // LaunchId is random, new at each launch.
+  fixed64 launch_id = 2;
+  // Part numbers this launch's reports: 1, 2, 3…
+  uint32 part = 3;
+  // SentAt is this computer's clock as the report was made.
+  google.protobuf.Timestamp sent_at = 4;
+  Trigger trigger = 5;
+  // BentoVersion is the version that made the report: the server reads
+  // each report with that version's format.
+  Version bento_version = 6;
+  OperatingSystem os = 7;
+
+  // Environment is in the first report of a launch and in the daily one.
+  Environment environment = 8;
+  // Onboarding is how long a new install took to its first working
+  // agent, sent once, in the report right after.
+  Onboarding onboarding = 9;
+  // BentoProblems are what went wrong in bento's own code.
+  BentoProblems bento_problems = 10;
+  // SettingsInUse is in the daily report.
+  SettingsInUse settings_in_use = 11;
+
+  // ByYou is what you did.
+  Usage by_you = 20;
+  // ByConcierge is what the Concierge did.
+  Usage by_concierge = 21;
+  // ByAgents is what agents in tabs did through bento's tools.
+  Usage by_agents = 22;
+  // ByBento is what nobody started: a fetch in the background, an idle
+  // agent put to sleep.
+  Usage by_bento = 23;
+  // Actions is how you reached bento's actions.
+  Actions actions = 24;
+  Timings timings = 25;
+  Languages languages = 26;
+}
+
+// Trigger is why a report was sent then.
+enum Trigger {
+  TRIGGER_UNSPECIFIED = 0;
+  // TRIGGER_DAILY comes a day after the previous daily report.
+  TRIGGER_DAILY = 1;
+  // TRIGGER_QUIT is bento quitting.
+  TRIGGER_QUIT = 2;
+  // TRIGGER_FAILURE comes half a minute after something failed.
+  TRIGGER_FAILURE = 3;
+  // TRIGGER_ONBOARDING_DONE comes when the install's first agent finished
+  // its first turn, with the demo's time and the time to that agent.
+  TRIGGER_ONBOARDING_DONE = 4;
+  // TRIGGER_UNEXPECTED_QUIT carries what a launch that ended without
+  // quitting (a crash, a force quit, the Mac going off) had counted, sent
+  // at the next start as that launch's next part.
+  TRIGGER_UNEXPECTED_QUIT = 5;
+}
+
+// Version is an exact version: bento's own.
+message Version {
+  uint32 major = 1;
+  uint32 minor = 2;
+  uint32 patch = 3;
+  // Local is a build from source, with no version: the server keeps its
+  // reports apart from a release's (as version "local"), unread.
+  bool local = 4;
+}
+
+// MajorMinor is a version without its patch: the system's, the agents'
+// and the language servers'.
+message MajorMinor {
+  uint32 major = 1;
+  uint32 minor = 2;
+}
+
+enum OperatingSystem {
+  OPERATING_SYSTEM_UNSPECIFIED = 0;
+  OPERATING_SYSTEM_MACOS = 1;
+  OPERATING_SYSTEM_LINUX = 2;
+  OPERATING_SYSTEM_WINDOWS = 3;
+}
+
+// Environment is the machine and bento's setup. What lasts comes rounded
+// down (the computer's sizes, the spaces), and versions without their
+// patch: together, exact lasting values would make a fingerprint. What
+// changes as you work (worktrees, agents open) goes as it is.
+message Environment {
+  Machine machine = 1;
+  // Linux is set on Linux only.
+  Linux linux = 2;
+  // Agents are the agent programs installed, with their versions.
+  repeated AgentProgram agents = 3;
+  // ContainerEngines are the ones bento found running on this computer.
+  repeated ContainerEngine container_engines = 4;
+  Tools tools = 5;
+  Setup setup = 6;
+}
+
+// Machine is the computer, its sizes rounded down.
+message Machine {
+  // OsVersion is 15.3 on a Mac, the kernel's 6.12 on Linux.
+  MajorMinor os_version = 1;
+  CpuArchitecture cpu_architecture = 2;
+  // MemoryGb is the memory in GB, rounded down to a power of two: 36 GB
+  // is 32.
+  uint32 memory_gb = 3;
+  // Cores are the CPU's cores, rounded down to a power of two: 18 is 16.
+  uint32 cores = 4;
+  // CpuSpeedMs is how long one core took to find the repeats in the same
+  // 1 MB of code-like text three times, the best of seven runs
+  // (analytics.CPUSpeed), in milliseconds rounded down to a step of the
+  // series 25·√2^k (… 18, 25, 35, 50, 71, 100, 141 …), steps about 40%
+  // apart: the same work, in bento's own code, on every computer, so it
+  // tells an M1 from an M5, or one Intel from another, without naming
+  // the chip.
+  uint32 cpu_speed_ms = 5;
+}
+
+// CpuArchitecture is the one bento was built for: a Mac's is always
+// ARM64 (Apple silicon).
+enum CpuArchitecture {
+  CPU_ARCHITECTURE_UNSPECIFIED = 0;
+  CPU_ARCHITECTURE_OTHER = 1;
+  CPU_ARCHITECTURE_ARM64 = 2;
+  CPU_ARCHITECTURE_X86_64 = 3;
+}
+
+// Linux is the distribution and the desktop, from /etc/os-release and the
+// session's variables.
+message Linux {
+  Distribution distribution = 1;
+  DisplayServer display_server = 2;
+  Desktop desktop = 3;
+}
+
+// Distribution is the family a distribution belongs to, from
+// /etc/os-release's ID, then ID_LIKE: Mint and Pop!_OS are Ubuntu, Rocky
+// and Alma Fedora, Manjaro Arch.
+enum Distribution {
+  DISTRIBUTION_UNSPECIFIED = 0;
+  DISTRIBUTION_OTHER = 1;
+  DISTRIBUTION_UBUNTU = 2;
+  DISTRIBUTION_DEBIAN = 3;
+  DISTRIBUTION_FEDORA = 4;
+  DISTRIBUTION_ARCH = 5;
+  DISTRIBUTION_NIXOS = 6;
+  DISTRIBUTION_OPENSUSE = 7;
+}
+
+enum DisplayServer {
+  DISPLAY_SERVER_UNSPECIFIED = 0;
+  DISPLAY_SERVER_WAYLAND = 1;
+  DISPLAY_SERVER_X11 = 2;
+}
+
+// Desktop is from XDG_CURRENT_DESKTOP.
+enum Desktop {
+  DESKTOP_UNSPECIFIED = 0;
+  DESKTOP_OTHER = 1;
+  DESKTOP_GNOME = 2;
+  DESKTOP_KDE = 3;
+  DESKTOP_HYPRLAND = 4;
+  DESKTOP_SWAY = 5;
+  DESKTOP_COSMIC = 6;
+  DESKTOP_XFCE = 7;
+  DESKTOP_CINNAMON = 8;
+}
+
+// AgentProgram is an agent program found on the PATH, with its version
+// without the patch: a patch a computer stays on for weeks is one few
+// others have, and would help single it out.
+message AgentProgram {
+  Agent agent = 1;
+  MajorMinor version = 2;
+}
+
+// Agent is an agent program; OTHER is one of the agent kinds you added in
+// Settings, never its name.
+enum Agent {
+  AGENT_UNSPECIFIED = 0;
+  AGENT_OTHER = 1;
+  AGENT_CLAUDE_CODE = 2;
+  AGENT_CODEX = 3;
+  AGENT_OPENCODE = 4;
+}
+
+// ContainerEngine is what answers the Docker API: OTHER is one bento
+// doesn't recognize (a remote environment, say).
+enum ContainerEngine {
+  CONTAINER_ENGINE_UNSPECIFIED = 0;
+  CONTAINER_ENGINE_OTHER = 1;
+  CONTAINER_ENGINE_ORBSTACK = 2;
+  CONTAINER_ENGINE_DOCKER_DESKTOP = 3;
+  CONTAINER_ENGINE_COLIMA = 4;
+  CONTAINER_ENGINE_RANCHER_DESKTOP = 5;
+  CONTAINER_ENGINE_LIMA = 6;
+  // CONTAINER_ENGINE_DOCKER_ENGINE is Docker's own engine, without Docker
+  // Desktop: Linux's usual one.
+  CONTAINER_ENGINE_DOCKER_ENGINE = 7;
+  CONTAINER_ENGINE_PODMAN = 8;
+}
+
+// Tools are the programs bento works with.
+message Tools {
+  bool github_cli_installed = 1;
+  bool gitlab_cli_installed = 2;
+  Shell shell = 3;
+  repeated LanguageServer language_servers = 4;
+}
+
+enum Shell {
+  SHELL_UNSPECIFIED = 0;
+  SHELL_OTHER = 1;
+  SHELL_ZSH = 2;
+  SHELL_BASH = 3;
+  SHELL_FISH = 4;
+  SHELL_NUSHELL = 5;
+}
+
+// LanguageServer is a language server bento looked for: whether and
+// where it found it, and its version.
+message LanguageServer {
+  LanguageServerName name = 1;
+  LanguageServerFound found = 2;
+  MajorMinor version = 3;
+}
+
+enum LanguageServerName {
+  LANGUAGE_SERVER_NAME_UNSPECIFIED = 0;
+  LANGUAGE_SERVER_NAME_OTHER = 1;
+  LANGUAGE_SERVER_NAME_GOPLS = 2;
+  LANGUAGE_SERVER_NAME_VTSLS = 3;
+  LANGUAGE_SERVER_NAME_RUST_ANALYZER = 4;
+  LANGUAGE_SERVER_NAME_TY = 5;
+  LANGUAGE_SERVER_NAME_CLANGD = 6;
+  LANGUAGE_SERVER_NAME_JDTLS = 7;
+  LANGUAGE_SERVER_NAME_KOTLIN_LSP = 8;
+  LANGUAGE_SERVER_NAME_CSHARP_LS = 9;
+  LANGUAGE_SERVER_NAME_PHPACTOR = 10;
+  LANGUAGE_SERVER_NAME_SOURCEKIT_LSP = 11;
+  LANGUAGE_SERVER_NAME_BASH_LANGUAGE_SERVER = 12;
+  LANGUAGE_SERVER_NAME_SQLS = 13;
+}
+
+enum LanguageServerFound {
+  LANGUAGE_SERVER_FOUND_UNSPECIFIED = 0;
+  // LANGUAGE_SERVER_FOUND_BENTOS_COPY is the copy bento installed.
+  LANGUAGE_SERVER_FOUND_BENTOS_COPY = 1;
+  // LANGUAGE_SERVER_FOUND_ON_YOUR_PATH is one on your PATH.
+  LANGUAGE_SERVER_FOUND_ON_YOUR_PATH = 2;
+  LANGUAGE_SERVER_FOUND_TOO_OLD = 3;
+  LANGUAGE_SERVER_FOUND_NOT_FOUND = 4;
+  // LANGUAGE_SERVER_FOUND_NEEDS_TOOLCHAIN is gopls without go, or a
+  // server without what it runs on.
+  LANGUAGE_SERVER_FOUND_NEEDS_TOOLCHAIN = 5;
+}
+
+// Setup is how much of bento is set up, and which kinds.
+message Setup {
+  // Spaces are rounded down to a power of two (7 is 4): they last for
+  // weeks.
+  uint32 spaces = 1;
+  // Worktrees and AgentsOpen go as they are: they change as you work.
+  uint32 worktrees = 2;
+  uint32 agents_open = 3;
+  // AgentAccounts are the kinds of agent account set up in Settings ›
+  // Accounts, each with where bento gets its key: never which account.
+  repeated AgentAccount agent_accounts = 4;
+  // AgentsUseComputersSignIn is no account being a default: agents run
+  // with the sign-in the computer's own agent program has.
+  bool agents_use_computers_sign_in = 5;
+  // RemoteEnvironments are the remote environments added (a Beta), rounded down to a power
+  // of two as spaces are: never a name, an address or their numbers.
+  uint32 remote_environments = 6;
+  // RemoteEnvironmentClasses are the remote environments by their class beside this Mac, by cores
+  // and memory, each rounded down to a power of two.
+  RemoteEnvironmentClasses remote_environment_classes = 7;
+}
+
+// RemoteEnvironmentClasses are remote environments by how they compare with this Mac: both
+// cores and memory at least a quarter more is stronger, both a quarter
+// less weaker, anything else alike. Never a remote environment's own numbers.
+message RemoteEnvironmentClasses {
+  uint32 weaker = 1;
+  uint32 alike = 2;
+  uint32 stronger = 3;
+}
+
+// AgentAccount is a kind of agent account and where its key comes from.
+message AgentAccount {
+  AgentAccountKind kind = 1;
+  AgentAccountKeyFrom key_from = 2;
+}
+
+enum AgentAccountKind {
+  AGENT_ACCOUNT_KIND_UNSPECIFIED = 0;
+  AGENT_ACCOUNT_KIND_OTHER = 1;
+  // AGENT_ACCOUNT_KIND_PLAN is a subscription (Claude Pro or Max, ChatGPT).
+  AGENT_ACCOUNT_KIND_PLAN = 2;
+  AGENT_ACCOUNT_KIND_API_KEY = 3;
+  // AGENT_ACCOUNT_KIND_GATEWAY is a gateway's address with its key.
+  AGENT_ACCOUNT_KIND_GATEWAY = 4;
+}
+
+enum AgentAccountKeyFrom {
+  AGENT_ACCOUNT_KEY_FROM_UNSPECIFIED = 0;
+  AGENT_ACCOUNT_KEY_FROM_OTHER = 1;
+  AGENT_ACCOUNT_KEY_FROM_BROWSER_SIGN_IN = 2;
+  AGENT_ACCOUNT_KEY_FROM_TERMINAL_SIGN_IN = 3;
+  AGENT_ACCOUNT_KEY_FROM_PASTED = 4;
+  AGENT_ACCOUNT_KEY_FROM_SHELL_VARIABLE = 5;
+  AGENT_ACCOUNT_KEY_FROM_SCRIPT = 6;
+  AGENT_ACCOUNT_KEY_FROM_FILE = 7;
+}
+
+// Onboarding is how long a new install took to its first working agent:
+// the first turn an agent in a tab finished, the Concierge never. Each
+// time is known once per install, ever, and sent in the report right
+// after the first (TRIGGER_ONBOARDING_DONE). What came after (a commit, a merge,
+// coming back) the server reads from the counts and the reports' times.
+message Onboarding {
+  // DemoSeconds is how long the first launch's demo ran, to its end or to
+  // Skip; unset when it had none. Exact: it happens once, nothing lasting
+  // to single a computer out by.
+  optional uint32 demo_seconds = 1;
+  // SecondsToFirstWorkingAgent is from the first launch to the first
+  // working agent, the demo's time left out; unset until there is one.
+  optional uint32 seconds_to_first_working_agent = 2;
+}
+
+// BentoSourceLine is a place in bento's own source code, never in
+// yours. File is FNV-1a (32 bits) of the file's path in bento's
+// repository: that of "internal/app/accounts_keys.go" is 3467641342, so
+// anyone can check which file it is (TestSourceFiles_NumbersAreUnique).
+message BentoSourceLine {
+  fixed32 file = 1;
+  uint32 line = 2;
+}
+
+// BentoProblems are what went wrong in bento's own code.
+message BentoProblems {
+  // UnnamedFailures are where each failure bento has no name for was
+  // counted.
+  repeated BentoSourceLine unnamed_failures = 1;
+  // Crashes are the previous run's crash, sent at the next start.
+  repeated Crash crashes = 2;
+  // Bugs are "can't happen" checks that happened, and how often.
+  repeated Bug bugs = 3;
+}
+
+message Crash {
+  CrashKind kind = 1;
+  // Stack is the top 16 frames in bento's own code; frames in Go or in
+  // libraries are left out.
+  repeated BentoSourceLine stack = 2;
+}
+
+enum CrashKind {
+  CRASH_KIND_UNSPECIFIED = 0;
+  CRASH_KIND_PANIC = 1;
+  CRASH_KIND_FATAL_ERROR = 2;
+  CRASH_KIND_SIGNAL = 3;
+  CRASH_KIND_OUT_OF_MEMORY = 4;
+}
+
+message Bug {
+  BentoSourceLine at = 1;
+  uint32 times = 2;
+}
+
+// Timings are how long things took, each in buckets.
+message Timings {
+  // AppStart is from launch to the window drawn.
+  Spread app_start = 1;
+  // AppReady is from launch to the spaces and tabs back as they were.
+  Spread app_ready = 2;
+  // AgentStart is from a tab opening to its agent ready.
+  Spread agent_start = 3;
+  // AgentWake is an asleep agent back to ready.
+  Spread agent_wake = 4;
+  Spread sandbox_start_docker = 5;
+  Spread sandbox_start_vm = 6;
+  Spread sandbox_start_mac = 7;
+  // WindowFroze is the window not answering, by how long.
+  Spread window_froze = 8;
+  // WorktreeCreate is from asking for a worktree to its checkout made,
+  // its setup script run, before its agent starts (agent_start).
+  Spread worktree_create = 9;
+  // Clone is a space's repository cloned, from the start to its end.
+  Spread clone = 10;
+  // LanguageServerInstall is bento's install of a language server that
+  // worked, from Install (or Update) to its end.
+  Spread language_server_install = 11;
+  // AgentSleptBeforeWoken is how long an asleep agent slept before
+  // something woke it: many short sleeps say idle agents sleep too soon,
+  // or too few are kept awake (Settings › General, Sleep After).
+  Spread agent_slept_before_woken = 12;
+  // SandboxStoppedUntilRunning is from a start that stopped to the tab's
+  // next start that ran: how long a stopped start costs.
+  Spread sandbox_stopped_until_running = 13;
+  // AgentStartOnRemoteEnvironment is an agent's start in a remote environment, from its tab
+  // starting to the remote environment's server running it: Claude Code sent there and
+  // bento's image built there the first time, apart from agent_start.
+  Spread agent_start_on_remote_environment = 14;
+  // AgentMoveToRemoteEnvironment, AgentMoveToMac and AgentMoveRemoteEnvironmentToRemoteEnvironment are an agent
+  // going on in a worktree on another machine, by route, from the ask
+  // to it working there: remote environment to remote environment goes through this Mac, and these
+  // say whether a direct way is worth building.
+  Spread agent_move_to_remote_environment = 15;
+  Spread agent_move_to_mac = 16;
+  Spread agent_move_remote_environment_to_remote_environment = 17;
+  // WorktreeCreateOnRemoteEnvironment is worktree_create for a worktree in a remote
+  // remote environment, apart from this Mac's.
+  Spread worktree_create_on_remote_environment = 18;
+  // AgentStoppedMovingTo… is how long a moved agent was stopped, by
+  // route as agent_move_… is: from its turn's end (the stop) to its
+  // agent there taking typing, once a move.
+  Spread agent_stopped_moving_to_remote_environment = 19;
+  Spread agent_stopped_moving_to_mac = 20;
+  Spread agent_stopped_moving_remote_environment_to_remote_environment = 21;
+}
+
+// Spread is how many times something took how long.
+message Spread {
+  uint32 under_one_second = 1;
+  uint32 one_to_three_seconds = 2;
+  uint32 three_to_ten_seconds = 3;
+  uint32 ten_to_thirty_seconds = 4;
+  uint32 thirty_seconds_to_two_minutes = 5;
+  uint32 over_two_minutes = 6;
+}
+
+// Languages are which languages the files people work on are in, among
+// the most used ones. A file's language comes from its name alone,
+// through Linguist's extensions and file names; a file in any other
+// language, or with a name Linguist doesn't know, is LANGUAGE_OTHER, never
+// the name itself. A file counts once a launch in each list.
+message Languages {
+  // Edited are files changed by hand: in the editor, the Diff tab, a ship
+  // card.
+  repeated LanguageFiles edited = 1;
+  // Committed are files in commits made through bento.
+  repeated LanguageFiles committed = 2;
+  // Reviewed are files marked reviewed.
+  repeated LanguageFiles reviewed = 3;
+}
+
+message LanguageFiles {
+  Language language = 1;
+  uint32 files = 2;
+}

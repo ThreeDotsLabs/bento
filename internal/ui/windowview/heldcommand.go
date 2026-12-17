@@ -29,11 +29,18 @@ type heldState struct {
 	hasFile             bool
 }
 
-func heldAsk(space, command, why string) asksheet.Ask {
-	a := asksheet.Ask{ID: "held-command", Title: space + "'s agent command wants to run on your Mac, as you", Caution: true,
+func heldAsk(space, command, why, from, in string) asksheet.Ask {
+	if from == "" {
+		from = spacefile.Project.Rel() + " › agent.command"
+	}
+	where := "on your Mac, as you"
+	if in != "" {
+		where = in
+	}
+	a := asksheet.Ask{ID: "held-command", Title: space + "'s agent command wants to run " + where, Caution: true,
 		Rows: []asksheet.Row{
 			{ID: "runs", Kind: "Runs", Value: command, Mono: true},
-			{ID: "from", Kind: "From", Value: spacefile.Project.Rel() + " › agent.command", Mono: true},
+			{ID: "from", Kind: "From", Value: from, Mono: true},
 			{ID: "for", Kind: "For", Value: "claude in this tab: nothing has run"},
 		}}
 	if why != "" {
@@ -42,9 +49,13 @@ func heldAsk(space, command, why string) asksheet.Ask {
 	return a
 }
 
-func heldOnceItems(st *heldState, space string) []menus.MenuItem {
+func heldOnceItems(st *heldState, space, in string) []menus.MenuItem {
+	where := "as you, on your Mac"
+	if in != "" {
+		where = in
+	}
 	return []menus.MenuItem{{Id: "held-always", Label: "Always Allow in " + space, Caution: true,
-		Line:   "Every agent tab in " + space + " runs this exact text as you, on your Mac, until you revoke it in Settings › " + space + " › Runs on your Mac. A changed text asks again.",
+		Line:   "Every agent tab in " + space + " runs this exact text " + where + ", until you revoke it in Settings › " + space + " › Runs on your Mac. A changed text asks again.",
 		Action: func() { st.picked, st.hasPicked = core.RunAlways, true }}}
 }
 

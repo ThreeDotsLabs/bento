@@ -1,6 +1,8 @@
 package app
 
 import (
+	"errors"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"time"
@@ -8,6 +10,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/agents"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 )
 
@@ -40,7 +43,10 @@ func (a *App) tickStartQuestions(now time.Time) {
 		}
 		s.startAskNext, s.startAskOut, s.startAskRead = now.Add(startAskEvery), out, true
 		if what := agent.StartQuestion(t.Text(false)); what != ag.StartAsks {
-			s.startAskedMCP = s.startAskedMCP || agent.StartQuestionOfMCP(what)
+			if !s.startAskedMCP && agent.StartQuestionOfMCP(what) {
+				s.startAskedMCP = true
+				a.noteMCPBefore(id)
+			}
 			a.apply(now, core.AgentStartAsks{AgentID: ag.ID, What: what})
 		}
 	}
@@ -91,22 +97,79 @@ func printedSoFar(t agents.Terminal) (uint64, bool) {
 	return out, true
 }
 
+type mcpAnswersFile struct {
+	data []byte
+	ok   bool
+}
+
+const maxSettingsLocal = 1 << 20
+
+func mcpAnswersOf(fsys files.FS, dir string) mcpAnswersFile {
+	r, err := files.OpenFenced(fsys, filepath.Join(dir, ".claude"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return mcpAnswersFile{ok: true}
+	}
+	if err != nil {
+		return mcpAnswersFile{}
+	}
+	defer r.Close()
+	b, err := files.ReadIn(r, "settings.local.json", maxSettingsLocal)
+	if errors.Is(err, fs.ErrNotExist) {
+		return mcpAnswersFile{ok: true}
+	}
+	if err != nil {
+		return mcpAnswersFile{}
+	}
+	return mcpAnswersFile{data: b, ok: true}
+}
+
+func mcpAnswerDirs(sp core.Space, wt core.Worktree) []string {
+	return []string{wt.Path, sp.Path}
+}
+
+func (a *App) noteMCPBefore(pane core.ID) {
+	sp, wt, _, ok := a.State.Pane(pane)
+	if !ok {
+		return
+	}
+	a.background(func() {
+		before := map[string]mcpAnswersFile{}
+		for _, dir := range mcpAnswerDirs(sp, wt) {
+			before[dir] = mcpAnswersOf(a.Files, dir)
+		}
+		a.post(func() {
+			if s := a.sessions.get(pane); s != nil {
+				s.mcpBefore = before
+			}
+		})
+	})
+}
+
 func (a *App) keepMCPAnswer(pane core.ID) {
 	sp, wt, _, ok := a.State.Pane(pane)
 	if !ok {
 		return
 	}
+	var before map[string]mcpAnswersFile
+	if s := a.sessions.get(pane); s != nil {
+		before, s.mcpBefore = s.mcpBefore, nil
+	}
+	if before == nil {
+		return
+	}
 	consents := slices.Clone(a.State.MCP.Consents)
 	a.background(func() {
-		servers := mcp.ParseMCPJSON(readMCPJSON(a.Files, wt.Path, wt.Path))
+		servers := mcp.ParseMCPJSONFiles(readMCPJSON(a.Files, wt.Path, "", "").mcp)
 		var use, never []mcp.Server
-		for _, dir := range []string{wt.Path, sp.Path} {
-			local, err := a.Files.ReadFile(filepath.Join(dir, ".claude", "settings.local.json"))
-			if err != nil {
+		for _, dir := range mcpAnswerDirs(sp, wt) {
+			was, now := before[dir], mcpAnswersOf(a.Files, dir)
+			if !was.ok || !now.ok || now.data == nil {
 				continue
 			}
-			u, n := mcp.ClaudeAnswered(local, servers)
-			use, never = append(use, u...), append(never, n...)
+			u, n := mcp.ClaudeAnswered(now.data, servers)
+			wu, wn := mcp.ClaudeAnswered(was.data, servers)
+			use = append(use, newServers(u, wu)...)
+			never = append(never, newServers(n, wn)...)
 		}
 		if len(use)+len(never) == 0 {
 			return
@@ -135,4 +198,14 @@ func (a *App) keepMCPAnswer(pane core.ID) {
 			}
 		})
 	})
+}
+
+func newServers(now, was []mcp.Server) []mcp.Server {
+	var out []mcp.Server
+	for _, s := range now {
+		if !slices.ContainsFunc(was, func(w mcp.Server) bool { return w.Name == s.Name }) {
+			out = append(out, s)
+		}
+	}
+	return out
 }

@@ -7,7 +7,6 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -103,7 +102,11 @@ func (v *CommitView) shipStepTag(r *changeRow, in shipTreeIn, it core.ApprovalIt
 	case it.RemoteMoved() != "":
 		v.shipSet(r).who, v.shipSet(r).warn = it.Step.Target.Remote+" moved", true
 	case it.PRNow != "":
-		happened, _, _ := strings.Cut(it.PRNow, " on GitHub")
+		happened := it.PRNow
+		if in.site != "" {
+			happened, _, _ = strings.Cut(happened, " on "+in.site)
+		}
+		happened, _, _ = strings.Cut(happened, " on GitHub")
 		v.shipSet(r).who, v.shipSet(r).warn = happened, true
 	case card.Proposal > 1 && len(it.Was) > 0 && !it.StepSeen():
 		v.shipSet(r).who = "changed"
@@ -111,7 +114,7 @@ func (v *CommitView) shipStepTag(r *changeRow, in shipTreeIn, it core.ApprovalIt
 	r.count = "on this Mac"
 	if s := it.LeavesApp(); s != "" {
 		r.count = s
-		if s == "posts to "+forge.GitHubWords.Site && in.site != "" {
+		if in.site != "" && it.Kind.LeavesApp() == "posts to code host" {
 			r.count = "posts to " + in.site
 		}
 	}

@@ -111,7 +111,7 @@ func startAnalytics(ctx context.Context, statePath string, a *app.App, view *ui.
 		}
 	}
 	rec.Start(context.WithoutCancel(ctx))
-	countPreviousCrash(rec)
+	crash.Go("counting the last run's crash", func() { countPreviousCrash(rec) })
 	bg := context.WithoutCancel(ctx)
 	time.AfterFunc(factsAfter, func() {
 		crash.Guard("reading the launch's facts", func() {

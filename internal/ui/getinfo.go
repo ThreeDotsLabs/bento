@@ -1140,7 +1140,9 @@ func (u *UI) infoFooter(gtx layout.Context, c *infoPanel, sp core.Space, wt core
 				if !sandboxed && !onRemEnv {
 					return layout.Dimensions{}
 				}
-				return u.Button(gtx, &c.shell, "newtab:sandbox-shell", "Shell in This Sandbox", false)
+				return layout.Inset{Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.Button(gtx, &c.shell, "newtab:sandbox-shell", "Shell in This Sandbox", false)
+				})
 			}),
 			layout.Flexed(1, u.FootRoom("info")),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {

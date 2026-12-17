@@ -34,6 +34,7 @@ var linkKindWords = map[core.LinkKind]string{
 	core.LinkPath:   "path",
 	core.LinkRemEnv: "address",
 	core.LinkImage:  "image",
+	core.LinkCommit: "commit",
 }
 
 func (a *App) TermClicked(c core.TermClick) {
@@ -56,9 +57,16 @@ func (a *App) noteOpen(ev core.OpenLinkRequested, step, target string) {
 }
 
 func (a *App) openTargetNoted(ev core.OpenLinkRequested, target string) {
-	if err := a.OpenTarget(target); err != nil {
-		a.noteOpen(ev, "open failed: "+err.Error(), target)
-		return
-	}
-	a.noteOpen(ev, "opened", target)
+	a.openBehind(target, func(step string) { a.noteOpen(ev, step, target) })
+}
+
+func (a *App) openBehind(target string, said func(step string)) {
+	open := a.OpenTarget
+	a.background(func() {
+		step := "opened"
+		if err := open(target); err != nil {
+			step = "open failed: " + err.Error()
+		}
+		a.post(func() { said(step) })
+	})
 }

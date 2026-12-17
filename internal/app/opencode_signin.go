@@ -67,11 +67,7 @@ func (a *App) tickOpencodeSignIns(now time.Time) {
 }
 
 func (a *App) opencodeBoxed(paneID core.ID) bool {
-	if !a.State.OpencodePane(paneID) {
-		return false
-	}
-	_, wt, _, ok := a.State.Pane(paneID)
-	return ok && (wt.RemEnv != "" || a.State.RunsSandboxed(paneID))
+	return a.State.OpencodePane(paneID) && a.State.OpencodeBoxed(paneID)
 }
 
 func (a *App) opencodeMacLaunch() agent.Launch {

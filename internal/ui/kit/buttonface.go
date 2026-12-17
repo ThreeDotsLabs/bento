@@ -217,10 +217,12 @@ func ToolFill(on, held bool) color.NRGBA {
 }
 
 func (u *Kit) LinkWith(gtx layout.Context, c *widget.Clickable, id, text string, size unit.Sp, ink, hover, pressed color.NRGBA) layout.Dimensions {
+	gtx.Constraints.Min = image.Point{}
 	dims := c.Layout(gtx, LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
 		held, over := u.Held(c, id), c.Hovered()
 		colour := StateFill(ink, hover, pressed, held, over)
 		dims := u.Label(theme.FontUI, size, colour, text).Layout(gtx)
+		LinkCursor(gtx.Ops)
 		if held || over {
 			y := dims.Size.Y - dims.Baseline + gtx.Dp(2)
 			paint.FillShape(gtx.Ops, colour, clip.Rect{Min: image.Pt(0, y), Max: image.Pt(dims.Size.X, y+1)}.Op())

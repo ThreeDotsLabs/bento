@@ -2,6 +2,7 @@ package core
 
 const (
 	KeyNewTab         = "tab.new"
+	KeyNewWorktree    = "worktree.new"
 	KeyCloseTab       = "tab.close"
 	KeyTerminalWindow = "tw.terminalWindow"
 	KeyTerminalPaste  = "term.paste"
@@ -10,6 +11,7 @@ const (
 
 var keysWritten = map[string]string{
 	KeyNewTab:         "⌘T",
+	KeyNewWorktree:    "⌘N",
 	KeyCloseTab:       "⌘W",
 	KeyTerminalWindow: "⌘7",
 	KeyTerminalPaste:  "⌘V",

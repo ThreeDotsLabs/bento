@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"path/filepath"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -12,6 +11,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
 )
+
+const maxGitattributes = 1 << 20
 
 type reviewSetup struct {
 	cfg      review.Config
@@ -44,7 +45,7 @@ func (setup reviewSetup) withSpace(fsys files.FS, root string) reviewSetup {
 	}
 	for _, p := range sc.Review.Patterns {
 		from := review.FromProject
-		if p.Layer == spaceconfig.LayerLocal {
+		if !p.Team() {
 			from = review.FromLocal
 		}
 		setup.own = append(setup.own, review.Pattern{Glob: p.Glob, Is: review.Is(p.Is), From: from})
@@ -89,13 +90,13 @@ func (in *rankInput) rank(s reviewSetup) review.Insights {
 }
 
 func loadGitattributes(fsys files.FS, ctx context.Context, r git.Changes, dir string) []review.Pattern {
-	files, err := gitdiff.TrackedFiles(ctx, r, gitdiff.GitattributesPathspecs...)
+	tracked, err := gitdiff.TrackedFiles(ctx, r, gitdiff.GitattributesPathspecs...)
 	if err != nil {
 		return nil
 	}
 	var patterns []review.Pattern
-	for _, f := range files {
-		b, err := fsys.ReadFile(filepath.Join(dir, filepath.FromSlash(f)))
+	for _, f := range tracked {
+		b, err := files.ReadUnder(fsys, dir, f, maxGitattributes)
 		if err != nil {
 			continue
 		}
@@ -111,7 +112,7 @@ func worktreeInput(fsys files.FS, ctx context.Context, r git.Repo, dir string, c
 	in.whitespace, _ = gitdiff.WhitespaceOnly(ctx, r, files)
 	for _, f := range files {
 		if f.Kind != gitdiff.Deleted {
-			if h := review.GeneratedHeader(fsys, filepath.Join(dir, filepath.FromSlash(f.Path))); h != "" {
+			if h := review.GeneratedHeader(fsys, dir, f.Path); h != "" {
 				in.headers[f.Path] = h
 			}
 		}

@@ -293,7 +293,7 @@ func SwitchPreset(sb core.Sandbox, to core.SandboxType) (core.Sandbox, Switch) {
 	if to == core.SandboxNone {
 		sw.Dropped = PresetChanges(sb)
 		for i := range sw.Dropped {
-			sw.Dropped[i].Why = "no sandbox holds it"
+			sw.Dropped[i].Why = "not used without a sandbox"
 		}
 		next.OtherSpaces = sb.OtherSpaces
 		return next, sw
@@ -331,12 +331,12 @@ func dropWhy(p presetPart, to core.SandboxType) string {
 		return PresetOf(to).Name() + " doesn't offer it"
 	}
 	if p.label == "The Private VM's size" {
-		return "only the Private VM has one"
+		return "only applies to the Private VM"
 	}
 	if c := Availability(to, p.opt); c.Avail != Works {
 		return c.Text
 	}
-	return PresetOf(to).Name() + " has no use for it"
+	return "not used by " + PresetOf(to).Name()
 }
 
 func NetworkShort(m core.NetworkMode) string {

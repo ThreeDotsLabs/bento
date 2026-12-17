@@ -50,7 +50,7 @@ type RemEnvServerRemoval struct {
 
 func (r RemEnvServerRemoval) Words() string {
 	if len(r.Done) == 0 {
-		return "it had done nothing yet"
+		return "nothing was done yet"
 	}
 	return strings.Join(r.Done, ", ")
 }
@@ -64,15 +64,15 @@ func CutServerRemovalLine(name string, r RemEnvServerRemoval) string {
 }
 
 func ServerAskCutNotice(id ID, place string, r RemEnvServerRemoval) Notice {
-	body := "It stopped at its question about " + pluralWord(r.Asked, "conversation", "conversations") + " bento couldn't copy to This Mac, and nothing was removed: bento's server and " +
+	body := "It stopped while waiting for your answer about " + pluralWord(r.Asked, "conversation", "conversations") + " bento couldn't copy to This Mac. Nothing was removed, so bento's server and " +
 		map[bool]string{true: "that conversation", false: "those conversations"}[r.Asked == 1] + " are still on " + place + "."
 	switch {
 	case r.Ended == 1:
-		body += " The agent there was ended before it asked: its tab offers Restart."
+		body += " The agent there was stopped first; use Restart on its tab."
 	case r.Ended > 1:
-		body += " The " + fmt.Sprint(r.Ended) + " agents there were ended before it asked: their tabs offer Restart."
+		body += " The " + fmt.Sprint(r.Ended) + " agents there were stopped first; use Restart on their tabs."
 	}
-	body += " Remove bento's Server… copies again and asks again."
+	body += " Run Remove bento's Server… again to retry."
 	return Notice{Title: "bento quit while Remove bento's Server waited for your answer on " + place, Body: body,
 		Kind: ServerAskCutKind, RemEnvID: id, Open: AskRemoveRemEnvServer{ID: id}, OpenLabel: "Remove bento's Server…"}
 }
@@ -250,7 +250,7 @@ func (s *State) RemEnvPlaceWhy(h RemEnv, space ID, now time.Time) string {
 		return why
 	}
 	if h.Setup.State != SetupDone || h.Revision == 0 {
-		return "isn't set up yet: its tab has Set Up"
+		return "isn't set up yet (open its tab to run Set Up)"
 	}
 	if h.Revision < RemEnvAgentsSince {
 		return "needs a newer server: " + h.updateWay()
@@ -289,13 +289,13 @@ func (h RemEnv) NotYet() string {
 		}
 	}
 	if !done[RemEnvStepServer] && h.Revision == 0 && h.Facts.Server.Newest() == 0 {
-		return "agents can't start here yet: bento's server isn't there"
+		return "agents can't start here yet: bento's server isn't installed"
 	}
 	if !done[RemEnvStepDocker] && !h.dockerThere() {
 		return "agents can't start here yet: no Docker"
 	}
 	if !done[RemEnvStepSandbox] {
-		return "agents can't start here yet: no sandbox tried"
+		return "agents can't start here yet: sandbox hasn't been tested"
 	}
 	return "agents can't start here yet: not set up"
 }
@@ -648,7 +648,7 @@ func (a *applier) applyRemEnvs(cmd Command) error {
 		}
 		for _, h := range a.s.Settings.RemEnvs {
 			if h.Name == name {
-				return ValidationError{name + " is added already"}
+				return ValidationError{name + " is already added"}
 			}
 		}
 		h := RemEnv{ID: a.s.newID("remenv"), Name: name, Target: c.Target, Added: c.At, InstallID: c.InstallID, Facts: c.Facts, Looked: c.At, Device: NewDeviceID()}
@@ -990,9 +990,9 @@ func (a *applier) applyRemEnvs(cmd Command) error {
 		copyWaits := p.ContinueNext != nil && p.ContinueNext.Starting && p.ContinueNext.Waits != ""
 		switch {
 		case cancel && !p.Starting.Active() && !copyWaits:
-			return ValidationError{"nothing starts there"}
+			return ValidationError{"nothing is starting there"}
 		case !cancel && p.Starting.Waits == "" && !copyWaits:
-			return ValidationError{"its start waits for no remote environment"}
+			return ValidationError{"this start isn't waiting on a remote environment"}
 		}
 		a.emit(RemEnvStartAsked{PaneID: id, Cancel: cancel})
 		return nil
@@ -1157,7 +1157,7 @@ func RemEnvUpdateSaid(h RemEnv, u RemEnvUpdate) (said, ends string) {
 	}
 	said = upperFirst(fmt.Sprintf("%s, %s.", VersionNamed(to), how))
 	if u.OtherBuild != "" {
-		said = fmt.Sprintf("Another build of %s, the one that runs there: %s, its program not the same.", VersionNamed(to), how)
+		said = fmt.Sprintf("Another build of %s (%s). The binary differs from what's running there.", VersionNamed(to), how)
 	}
 	sentence := u.Effect.Sentence("Update Now", "there")
 	if !u.Effect.AtOnce {

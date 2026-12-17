@@ -1065,19 +1065,9 @@ func (v *CommitView) layoutRow(u *ShipView, gtx layout.Context, wt core.Worktree
 					children = append(children,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							v.rowButton(u, st, &st.tick, "Include in Commit")
-							return u.Ringed(gtx, &st.tick, kit.ButtonRadius(gtx)/2, func(gtx layout.Context) layout.Dimensions {
-								return st.tick.Layout(gtx, kit.Labelled("change-tick:"+id, func(gtx layout.Context) layout.Dimensions {
-									tick := u.Icons().Tick
-									if r.partial {
-										tick = u.Icons().Minus
-									}
-									room := gtx.Dp(16)
-									gtx.Constraints = layout.Exact(image.Pt(room, room))
-									return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return u.CheckFace(gtx, tick, r.partial || r.ticked, st.tick.Hovered(), false)
-									})
-								}))
-							})
+							tick := u.TickBox(&st.tick, "change-tick:"+id, r.ticked && !r.partial)
+							tick.Some = r.partial
+							return tick.Layout(gtx)
 						}),
 						kit.Hspace(theme.PadSmall),
 					)
@@ -1585,6 +1575,10 @@ func RowTint(k review.Kind) kit.Colour {
 func (u *ShipView) FileKind(wt core.Worktree, src uiview.FileSource, path string) review.Kind {
 	var ins review.Insights
 	switch {
+	case src.Commit != "":
+		if u.Commits() != nil {
+			ins, _ = u.Commits().CommitInsights(wt.ID, src.Commit)
+		}
 	case src.Branch && u.Branches() != nil:
 		ins, _ = u.Branches().BranchInsights(wt.ID)
 	case src.Number > 0 && u.Pulls() != nil:

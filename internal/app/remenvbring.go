@@ -58,7 +58,7 @@ func (a *App) BringHostToMacAndRemove(id core.ID, withWorktrees bool) {
 		}
 		if len(failed) > 0 {
 			a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: h.Name + " stays in bento",
-				Body: plural(len(failed), "agent", "agents") + " couldn't come to this Mac, so " + h.Name + " wasn't removed. " + strings.Join(failed, "; ")}})
+				Body: plural(len(failed), "agent", "agents") + " couldn't move to this Mac, so " + h.Name + " wasn't removed. " + strings.Join(failed, "; ")}})
 			return
 		}
 		a.RemoveRemEnvWith(id, withWorktrees)

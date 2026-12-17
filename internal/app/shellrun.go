@@ -16,6 +16,10 @@ func (a *App) followShellRun(now time.Time, id core.ID, s *session, argv []strin
 			s.running, s.runArgv = false, nil
 			a.apply(now, core.ShellRunning{PaneID: id})
 			a.shellRunEnded(now, id, s, ran, since)
+			return
+		}
+		if p, ok := a.anyPane(id); ok && !p.Running.None() && a.frontSaid(id, s) {
+			a.apply(now, core.ShellRunning{PaneID: id})
 		}
 		return
 	}
@@ -28,14 +32,17 @@ func (a *App) followShellRun(now time.Time, id core.ID, s *session, argv []strin
 	case s.running && !slices.Equal(s.runArgv, argv):
 		s.runArgv, s.runSince, s.runPiped = argv, now, false
 	case !s.running:
-		_, _, p, ok := a.State.Pane(id)
-		if !ok || p.Running.None() || !slices.Equal(p.Running.Argv, argv) {
+		p, ok := a.anyPane(id)
+		if !ok || p.Running.None() {
 			return
 		}
-		s.running, s.runArgv, s.runSince, s.runPiped = true, argv, p.Running.At, p.Running.Piped
+		s.running, s.runArgv, s.runSince, s.runPiped = true, argv, now, false
+		if slices.Equal(p.Running.Argv, argv) {
+			s.runSince, s.runPiped = p.Running.At, p.Running.Piped
+		}
 	}
 	if !s.runPiped && now.Sub(s.runSince) < pipeWindow {
 		s.runPiped = s.term.ForegroundPiped()
 	}
-	a.apply(now, core.ShellRunning{PaneID: id, Argv: argv, Piped: s.runPiped})
+	a.apply(now, core.ShellRunning{PaneID: id, Argv: argv, Piped: s.runPiped, FullScreen: s.term.Modes().AltScreen})
 }

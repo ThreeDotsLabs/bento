@@ -322,9 +322,9 @@ func (u *UI) moveBody(gtx layout.Context) layout.Dimensions {
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.Y = 0
-			text := fmt.Sprintf("The uncommitted changes of the ticked files leave %s and continue in a worktree of their own.", wt.DisplayName())
+			text := fmt.Sprintf("Move selected uncommitted changes from %s to a new worktree.", wt.DisplayName())
 			if f.into {
-				text = fmt.Sprintf("The uncommitted changes of the ticked files leave %s and arrive, uncommitted, in the worktree you pick.", wt.DisplayName())
+				text = fmt.Sprintf("Move selected uncommitted changes from %s into another worktree.", wt.DisplayName())
 			}
 			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, text)
 			return layout.Inset{Bottom: 10}.Layout(gtx, l.Layout)
@@ -566,20 +566,13 @@ func (u *UI) moveRowLayout(gtx layout.Context, f *moveForm, r mcRow, lit bool) l
 				}),
 				kit.Hspace(theme.PadSmall),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					ic, c := u.icons.Unchecked, theme.TextFaint
-					switch {
-					case some:
-						ic, c = u.icons.Mixed, theme.Accent
-					case all:
-						ic, c = u.icons.Checked, theme.Accent
-					}
 					state := map[bool]string{true: "on", false: "off"}[all]
 					if some {
 						state = "some"
 					}
-					return st.tick.Layout(gtx, kit.Labelled("move-tick:"+r.id+":"+state, func(gtx layout.Context) layout.Dimensions {
-						return kit.SmallIconColour(gtx, ic, 16, c)
-					}))
+					tick := u.TickBox(&st.tick, "move-tick:"+r.id+":"+state, all)
+					tick.Some = some
+					return tick.Layout(gtx)
 				}),
 				kit.Hspace(theme.PadSmall),
 			}

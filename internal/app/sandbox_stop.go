@@ -422,6 +422,19 @@ func (a *App) checkSpaceSettings(ctx context.Context, caller concierge.Caller, r
 		tried = append(tried, name)
 	}
 	out := map[string]any{"changed": "Nothing was changed."}
+	var file map[string]any
+	waits := false
+	if lerr := a.onLoop(ctx, func() {
+		if now, ok := a.State.Space(sp.ID); ok {
+			file = a.repoFileOut(now)
+		}
+		waits = a.fileWaits(sp.ID) != nil
+	}); lerr != nil {
+		return nil, lerr
+	}
+	if file != nil {
+		out["space_yml"] = file
+	}
 	if notes := sp.AccountNotes(); len(notes) > 0 {
 		out["accounts"] = notes
 	}
@@ -496,6 +509,9 @@ func (a *App) checkSpaceSettings(ctx context.Context, caller concierge.Caller, r
 		return out, nil
 	}
 	out["would_start"] = "yes: with this, " + sp.Name + "'s agents start"
+	if waits {
+		out["would_start"] = "not now: with this its tools would do, but " + sp.Name + "'s space.yml waits for the user: no agent starts until they answer (space_yml)"
+	}
 	return out, nil
 }
 

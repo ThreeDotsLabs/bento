@@ -53,7 +53,7 @@ func (a *App) movedForwardFailed(pane core.ID, f core.PortForward) {
 
 func (a *App) movedForwardBalloon(now time.Time, pane core.ID, port int, address string, macPort int) {
 	r := a.forwardRow(pane, port)
-	why := "bento couldn't open it on This Mac and got no reason. Try Again opens it once more"
+	why := "Couldn't open the port on this Mac (unknown error)"
 	if r.Cant != nil {
 		why = forward.CantWords(*r.Cant, a.forwardHolderWords(r))
 	}

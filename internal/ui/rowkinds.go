@@ -7,9 +7,7 @@ import (
 	"gioui.org/unit"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
-	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
@@ -138,15 +136,7 @@ func (u *UI) startOnCard(gtx layout.Context, card core.ApprovalCard, it core.App
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: side, Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					ic, c := u.icons.Checked, theme.Accent
-					if it.Off {
-						ic, c = u.icons.Unchecked, theme.TextFaint
-					}
-					return u.Ringed(gtx, &r.Tick, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
-						return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
-							return kit.SmallIconColour(gtx, ic, 16, c)
-						}))
-					})
+					return u.TickBox(&r.Tick, id+":tick", !it.Off).Layout(gtx)
 				})
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

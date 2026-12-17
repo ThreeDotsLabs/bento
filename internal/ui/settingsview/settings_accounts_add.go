@@ -46,12 +46,12 @@ func kindName(k core.AccountKind, agent core.AgentKind) (string, string) {
 		}
 		return "An API key", "Pay for what you use, billed in Anthropic's Console."
 	case core.AccountGateway:
-		return "A gateway", "OpenRouter, LiteLLM or your company's: one key, a bill of its own."
+		return "A gateway", "OpenRouter, LiteLLM, or a custom gateway using a single key."
 	}
 	if agent.Name() == string(core.AgentCodex) {
-		return "A ChatGPT plan", "Plus, Pro, Business. Limits by the 5 hours and by the week."
+		return "A ChatGPT plan", "Plus, Pro, or Business, with 5-hour and weekly usage limits."
 	}
-	return "A Claude plan", "Pro, Max, Team or Enterprise. Limits by the 5 hours and by the week. claude signs in where it runs: on this Mac now, in sandboxes and remote environments when you first use them."
+	return "A Claude plan", "Pro, Max, Team, or Enterprise, with 5-hour and weekly usage limits. claude signs in where it runs: on this Mac now, and in sandboxes or remote environments on first use."
 }
 
 func (u *SettingsView) startAddAccount() {
@@ -234,7 +234,7 @@ func modelNote(m core.GatewayModel, codex bool) (note string, amber bool) {
 	case strings.HasPrefix(m.ID, "openrouter/"):
 		return "the gateway picks the model", false
 	case strings.HasPrefix(m.ID, "~anthropic/"):
-		return "follows the newest, no /fast", false
+		return "tracks latest; no /fast", false
 	}
 	return "", false
 }

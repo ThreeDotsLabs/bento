@@ -1,17 +1,17 @@
 package remenv
 
 import (
-	"regexp"
 	"strings"
-	"unicode"
 	"unicode/utf8"
+
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 func RemEnvWords(s string, max, lines int) string {
 	if !utf8.ValidString(s) {
 		s = strings.ToValidUTF8(s, "�")
 	}
-	s = escapes.ReplaceAllString(s, "")
+	s = said.Escapes.ReplaceAllString(s, "")
 	var b strings.Builder
 	blank := 0
 	n := 0
@@ -30,7 +30,7 @@ func RemEnvWords(s string, max, lines int) string {
 			}
 		case r == '\t':
 			blank = 0
-		case unicode.IsControl(r) || bidiControl(r):
+		case said.Unseen(r):
 			continue
 		default:
 			blank = 0
@@ -43,18 +43,8 @@ func RemEnvWords(s string, max, lines int) string {
 	return b.String()
 }
 
-var escapes = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)?|\x1b[@-Z\\-_]|\x9b[0-?]*[ -/]*[@-~]`)
-
 func Line(s string, max int) string {
 	return strings.Join(strings.Fields(RemEnvWords(s, max, 0)), " ")
-}
-
-func bidiControl(r rune) bool {
-	switch {
-	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
-		return true
-	}
-	return r == 0x200E || r == 0x200F || r == 0x061C
 }
 
 func CleanPrompt(p string) string { return RemEnvWords(p, 1024, 8) }

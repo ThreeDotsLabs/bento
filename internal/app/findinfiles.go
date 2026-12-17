@@ -183,11 +183,12 @@ func (a *App) searchWorktree(run *searchRun, wt core.ID, root string, paths []st
 				run.err = err.Error()
 			}
 			n := run.noteOf(wt)
-			n.Missing, n.Ignored, n.TooLarge = missing, ignoredDirs, stats.TooLarge
+			n.Missing, n.Ignored, n.TooLarge, n.LinksOut = missing, ignoredDirs, stats.TooLarge, stats.LinksOut
 			run.stats.Files += stats.Files
 			run.stats.Matches += stats.Matches
 			run.stats.Scanned += stats.Scanned
 			run.stats.TooLarge += stats.TooLarge
+			run.stats.LinksOut += stats.LinksOut
 			run.stats.Truncated = run.stats.Truncated || stats.Truncated
 		})
 	})

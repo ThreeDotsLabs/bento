@@ -132,6 +132,7 @@ type DiffPane struct {
 	Path         string
 	Pr           int
 	Branch       bool
+	Commit       string
 
 	Unified                 bool
 	builtUnified            bool
@@ -247,8 +248,8 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 	}
 	v.src = src
 	sel, pr, branch, scope := src.Path, src.Pr, src.Branch, src.Scope
-	if pr != v.Pr || branch != v.Branch {
-		v.Pr, v.Branch = pr, branch
+	if pr != v.Pr || branch != v.Branch || src.Commit != v.Commit {
+		v.Pr, v.Branch, v.Commit = pr, branch, src.Commit
 		v.key = ""
 	}
 	if !core.SelectedFile(sel) {
@@ -266,6 +267,10 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 		v.scope, v.key = scope, ""
 	}
 	switch {
+	case v.Commit != "":
+		if u.Commits() != nil {
+			d, loaded = u.Commits().CommitDiff(wt.ID, v.Commit, sel)
+		}
 	case !scope.All() && u.History() != nil:
 		d, loaded = u.History().ScopeDiff(wt.ID, pr, scope, sel)
 	case branch:
@@ -332,7 +337,7 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 	if loaded {
 		v.HandleFolds(gtx)
 		if u.Texts != nil {
-			v.Text, v.TextOK = u.Texts.DiffText(wt.ID, pr, branch, scope, sel, hunkKey(d))
+			v.Text, v.TextOK = u.Texts.DiffText(wt.ID, pr, branch, v.textScope(), sel, hunkKey(d))
 		}
 		if v.ed().rowsOK {
 			v.Text, v.TextOK = v.ed().lines, true
@@ -352,7 +357,7 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 			d = v.Diff
 			v.ed().rowsOK = false
 			if u.Texts != nil {
-				v.Text, v.TextOK = u.Texts.DiffText(wt.ID, pr, branch, scope, sel, hunkKey(d))
+				v.Text, v.TextOK = u.Texts.DiffText(wt.ID, pr, branch, v.textScope(), sel, hunkKey(d))
 			}
 		}
 		v.Diff = d
@@ -424,10 +429,10 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 				switch {
 				case !loaded:
 					return u.LoadingHint(gtx, "Reading diff…", u.readLoad(wt.ID, "git is reading", "the diff", "load/diff"))
-				case v.drawsSVG(u, sel):
+				case v.Commit == "" && v.drawsSVG(u, sel):
 					v.readWhole(u, gtx, wt)
 					return v.layoutImages(u, gtx, wt, sel, v.fileHash(u, wt, sel))
-				case d.Binary && u.Images != nil && diffimage.Is(sel):
+				case d.Binary && u.Images != nil && diffimage.Is(sel) && v.Commit == "":
 					v.readWhole(u, gtx, wt)
 					return v.layoutImages(u, gtx, wt, sel, v.fileHash(u, wt, sel))
 				case d.Binary:
@@ -513,10 +518,28 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 	return v.layoutBeside(u, gtx, pane, content)
 }
 
+func (v *DiffPane) textScope() core.CommitScope {
+	if v.Commit != "" {
+		return core.CommitScopeOf(v.Commit, false)
+	}
+	return v.scope
+}
+
+func (v *DiffPane) FileSource() uiview.FileSource {
+	if v.Commit != "" {
+		return uiview.FileSource{Commit: v.Commit}
+	}
+	return uiview.FileSource{Number: v.Pr, Branch: v.Branch}
+}
+
+func (v *DiffPane) ownChanges() bool { return v.Pr == 0 && !v.Branch && v.Commit == "" }
+
 func (v *DiffPane) contextKey() core.ThreadContext {
 	switch {
 	case v.doc != nil:
 		return core.ThreadContext{Kind: core.ContextFile}
+	case v.Commit != "":
+		return core.ThreadContext{Kind: core.ContextCommit, Commit: v.Commit}
 	case v.Branch:
 		return core.ThreadContext{Kind: core.ContextBranch}
 	case v.Pr > 0:
@@ -620,6 +643,8 @@ func (u *CodeView) toggleReviewed(v *DiffPane, wt core.Worktree) {
 		if v.src.Ship.Reviewed != nil {
 			v.src.Ship.Reviewed(wt)
 		}
+	case v.Commit != "":
+		u.MarkCommitFileReviewed(wt)
 	case v.Pr > 0 || v.Branch:
 		u.MarkSelectedTreeReviewed(wt)
 	default:
@@ -752,8 +777,8 @@ func (v *DiffPane) toolbar(u *CodeView, wt core.Worktree, sel string, d gitdiff.
 					}),
 					kit.Hspace(theme.Pad),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						src := uiview.FileSource{Number: v.Pr, Branch: v.Branch}
-						if v.src.Ship != nil || !u.HasScopeCombo(wt, src) {
+						src := v.FileSource()
+						if v.src.Ship != nil || v.Commit != "" || !u.HasScopeCombo(wt, src) {
 							return layout.Dimensions{}
 						}
 						det := forge.Detail{}
@@ -795,7 +820,7 @@ func (v *DiffPane) toolbar(u *CodeView, wt core.Worktree, sel string, d gitdiff.
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						kind := u.FileKind(wt, uiview.FileSource{Number: v.Pr, Branch: v.Branch}, sel)
+						kind := u.FileKind(wt, v.FileSource(), sel)
 						label, ok := uiview.QuietKindLabel(kind)
 						if !ok {
 							return layout.Dimensions{}
@@ -1034,7 +1059,8 @@ func (v *DiffPane) LineMenuItems(u *CodeView, wt core.Worktree, sel string) []me
 	items = append(items, menus.MenuItem{Id: "diff-annotate", Label: "Annotate with Git Blame", Of: keymap.EditorAnnotate, Local: true, Ticked: v.blame.on,
 		Disabled: !v.canBlame(u, wt, sel), Action: func() { v.toggleBlame(u) }})
 	switch {
-	case v.Pr == 0 && !v.Branch:
+	case v.Commit != "":
+	case v.ownChanges():
 		items = append(items, menus.Separator(), u.MoveFilesItem("diff-move-to-worktree", wt, []string{sel}), u.MoveIntoFilesItem("diff-move-into-worktree", wt, []string{sel}), onMac(menus.MenuItem{Id: "diff-delete-file", Label: "Delete File", Danger: true, Action: func() {
 			u.DeleteCommitFiles(wt, []gitdiff.File{{Path: sel}})
 		}}, u.State().RemEnvFileWhy(core.FileOpDelete, wt.ID, wt.ID)))
@@ -1094,7 +1120,7 @@ func (u *CodeView) reviewedFace(gtx layout.Context, c *widget.Clickable, id stri
 }
 
 func (v *DiffPane) viewKey(wt core.ID, sel string) string {
-	return fmt.Sprintf("%s\x00%d\x00%v\x00%s\x00%v\x00%s", wt, v.Pr, v.Branch, sel, v.Unified, v.scope.Range())
+	return fmt.Sprintf("%s\x00%d\x00%v%s\x00%s\x00%v\x00%s", wt, v.Pr, v.Branch, v.Commit, sel, v.Unified, v.scope.Range())
 }
 
 func (v *DiffPane) buildKey(wt core.ID, sel string, d gitdiff.FileDiff) string {
@@ -1120,7 +1146,7 @@ func (v *DiffPane) Build(wt core.ID, sel string, d gitdiff.FileDiff) {
 		return
 	}
 	sameView := strings.HasPrefix(v.key, view+"\x00")
-	sameFile := strings.HasPrefix(v.key, fmt.Sprintf("%s\x00%d\x00%v\x00%s\x00", wt, v.Pr, v.Branch, sel))
+	sameFile := strings.HasPrefix(v.key, fmt.Sprintf("%s\x00%d\x00%v%s\x00%s\x00", wt, v.Pr, v.Branch, v.Commit, sel))
 	if !sameFile {
 		v.reveal = nil
 	}
@@ -1281,6 +1307,9 @@ func (v *DiffPane) fileHash(u *CodeView, wt core.Worktree, sel string) string {
 	if s := v.src.Ship; s != nil {
 		return s.F.Content
 	}
+	if v.Commit != "" {
+		return u.TreeHashes(wt, v.FileSource())[sel]
+	}
 	if src, _, ok := u.TreeSourceFor(wt); ok && (v.Pr > 0 || v.Branch) {
 		return u.TreeHashes(wt, src)[sel]
 	}
@@ -1290,6 +1319,10 @@ func (v *DiffPane) fileHash(u *CodeView, wt core.Worktree, sel string) string {
 func (v *DiffPane) fileMark(u *CodeView, wt core.Worktree, sel string) core.MarkState {
 	if s := v.src.Ship; s != nil {
 		return s.File.Mark
+	}
+	if v.Commit != "" {
+		src := v.FileSource()
+		return u.TreeMark(wt, src, sel, u.TreeHashes(wt, src)[sel], u.diffContent(wt, v, sel))
 	}
 	if src, _, ok := u.TreeSourceFor(wt); ok && (v.Pr > 0 || v.Branch) {
 		return u.TreeMark(wt, src, sel, u.TreeHashes(wt, src)[sel], u.diffContent(wt, v, sel))
@@ -1777,7 +1810,7 @@ func (v *DiffPane) drawSide(u *CodeView, gtx layout.Context, wt core.Worktree, s
 			})
 		}
 	}
-	if right && r.first && v.Pr == 0 && !v.Branch && !v.NoTicks && !u.State().Settings.ChangesStaged && r.hunk < len(v.hunkTicks) && r.hunk < len(v.Diff.Hunks) {
+	if right && r.first && v.ownChanges() && !v.NoTicks && !u.State().Settings.ChangesStaged && r.hunk < len(v.hunkTicks) && r.hunk < len(v.Diff.Hunks) {
 		hk := v.Diff.Hunks[r.hunk]
 		c := &v.hunkTicks[r.hunk]
 		on := wt.Changes.HunkTicked(sel, hk.ID)
@@ -1788,13 +1821,9 @@ func (v *DiffPane) drawSide(u *CodeView, gtx layout.Context, wt core.Worktree, s
 		cgtx.Constraints = layout.Exact(image.Pt(gutterW, v.CellH))
 		st := op.Offset(image.Pt(lineNoW, 0)).Push(gtx.Ops)
 		c.Layout(cgtx, kit.Labelled("hunk-tick:"+fmt.Sprint(r.hunk), func(gtx layout.Context) layout.Dimensions {
-			ic, colour := u.Icons().Unchecked, theme.TextFaint
-			if on {
-				ic, colour = u.Icons().Checked, theme.Accent
-			}
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.Ringed(gtx, c, kit.ButtonRadius(gtx)/2, func(gtx layout.Context) layout.Dimensions {
-					return kit.SmallIconColour(gtx, ic, theme.HunkCheckbox+2, colour)
+				return u.Ringed(gtx, c, gtx.Dp(4), func(gtx layout.Context) layout.Dimensions {
+					return u.CheckFace(gtx, u.Icons().Tick, on, c.Hovered(), false)
 				})
 			})
 		}))

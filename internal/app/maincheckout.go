@@ -34,7 +34,7 @@ func (a *App) clearGitLock(c sandboxContainer) {
 		_, wt, _, _ := a.State.Pane(c.pane)
 		a.apply(a.now(), core.AddNotice{Notice: core.Notice{WorktreeID: wt.ID, Info: true,
 			Title: GitLockRemoved,
-			Body:  "An agent's sandbox stopped in the middle of a git command in the main checkout and left it; no git was using it.",
+			Body:  "An agent's sandbox stopped mid-command in the main checkout and left .git/index.lock behind. No git process was using it.",
 			Until: a.now().Add(refusedFor)}})
 	})
 }

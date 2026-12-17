@@ -94,7 +94,7 @@ func toolsLock(raw string, names []string, p tools.Platform) (lock tools.Lock, s
 			return nil, nil, fmt.Errorf("%s: %w", n, err)
 		}
 		if tools.FromNpm(n, e) {
-			if err := checkGraph(e.Graph); err != nil {
+			if err := tools.CheckGraph(e.Graph); err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", n, err)
 			}
 			lock[n] = e
@@ -318,6 +318,10 @@ func withToolsPath(env []string) []string {
 	extra = strings.Join(dirs, ":")
 	for i, kv := range out {
 		if p, ok := strings.CutPrefix(kv, "PATH="); ok {
+			if rest, ok := strings.CutPrefix(p, remenv.ShimDir+":"); ok {
+				out[i] = "PATH=" + remenv.ShimDir + ":" + extra + ":" + rest
+				return out
+			}
 			out[i] = "PATH=" + extra + ":" + p
 			return out
 		}

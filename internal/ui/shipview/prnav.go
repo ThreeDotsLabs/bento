@@ -1,11 +1,9 @@
 package shipview
 
 import (
-	"fmt"
 	"strings"
 
 	"gioui.org/layout"
-	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -27,21 +25,6 @@ func conversationCount(d forge.Detail) int {
 	return n
 }
 
-const (
-	navConversation = iota
-	navFiles
-)
-
-func (u *ShipView) prNavPair(gtx layout.Context, id string, conversation, files *widget.Clickable, d forge.Detail, filesN int, on int) layout.Dimensions {
-	conv := fmt.Sprintf("Conversation %d", conversationCount(d))
-	fl := "Files"
-	if filesN > 0 {
-		fl = fmt.Sprintf("Files %d", filesN)
-	}
-	tips := prNavTips(d, filesN)
-	return u.SegmentedTips(gtx, kit.ButtonSmall, id, []*widget.Clickable{conversation, files}, []string{conv, fl}, []string{"conversation", "files"}, []string{tips[0], tips[3]}, on)
-}
-
 func prNavTips(d forge.Detail, files int) []string {
 	tips := []string{
 		kit.Plural(conversationCount(d), "review thread, comment or review with words", "review threads, comments and reviews with words"),
@@ -56,11 +39,7 @@ func prNavTips(d forge.Detail, files int) []string {
 }
 
 func (u *ShipView) openConversation(wt core.Worktree, number int, title string) {
-	as := core.TabBranch
-	if wt.PR.Tab == core.TabPR && wt.PR.Other == number {
-		as = core.TabPR
-	}
-	u.Sink().Push(core.OpenPR{WorktreeID: wt.ID, Number: number, Title: title, As: as})
+	u.Sink().Push(core.OpenPR{WorktreeID: wt.ID, Number: number, Title: title, As: core.TabPR})
 }
 
 func (u *ShipView) showPRFiles(gtx layout.Context, wt core.Worktree) {

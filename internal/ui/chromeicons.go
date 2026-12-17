@@ -26,7 +26,7 @@ func registerChromeIcons(ic *kit.IconSet) {
 		}
 		return vectorGlyph{segs: segs, box: 256}.iconVG()
 	}
-	own := map[*widget.Icon]string{ic.Speed: "gauge", ic.Database: "database", ic.Megaphone: "megaphone"}
+	own := map[*widget.Icon]string{ic.Speed: "gauge", ic.Database: "database", ic.Feedback: "feedback"}
 	kit.IconReplacement = func(icon *widget.Icon) []byte {
 		name, ok := own[icon]
 		if !ok {

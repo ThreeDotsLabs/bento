@@ -15,12 +15,17 @@ var agentEnvNames = []string{
 	"CLAUDE_CONFIG_DIR", "CODEX_HOME",
 	"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy",
 	"NODE_USE_ENV_PROXY", "NODE_EXTRA_CA_CERTS",
-	"CLAUDE_CODE_OAUTH_TOKEN", "CODEX_API_KEY",
+	"CLAUDE_CODE_OAUTH_TOKEN", "CODEX_API_KEY", "OPENAI_API_KEY",
+	"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
 	"BENTO_KEY_KIND", "BENTO_ANTHROPIC_OPENED", "BENTO_CODEX_KEY", "BENTO_TOOLS_PATH",
 	"PATH",
 }
 
-var agentEnvPrefixes = []string{"ANTHROPIC_", "OPENAI_", "BENTO_MODEL_", "LD_"}
+var agentEnvPrefixes = []string{"BENTO_MODEL_"}
+
+func AgentEnvNames() []string {
+	return append(append([]string(nil), agentEnvNames...), agentEnvPrefixes...)
+}
 
 var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 

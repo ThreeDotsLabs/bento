@@ -17,6 +17,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/adapters/boxports"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/gpuprobe"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/launchnote"
@@ -30,6 +31,8 @@ func main() {
 	switch name {
 	case "xclip", "xsel", "wl-paste", "wl-copy", "pbpaste", "pbcopy":
 		os.Exit(clipboard(name, args))
+	case mcp.BrowserShim:
+		os.Exit(openPage(os.Getenv("BENTO_HOOK_URL"), args, os.Stderr))
 	}
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: bento-agent agent|shell|typed-agent|hook <event>|statusline|key|whoami|prepare|firewall|opencode-control|version")

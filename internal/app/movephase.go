@@ -69,7 +69,7 @@ func (a *App) flushSynced() func() error {
 }
 
 func (a *App) flushSyncedPaced() func() error {
-	next := a.savedAt.Add(min(SaveShare*a.saveCost, SaveMaxWait))
+	next := a.savedAt.Add(a.savePace())
 	now := a.now()
 	if a.savedAt.IsZero() || !now.Before(next) {
 		return a.flushSyncedNow()

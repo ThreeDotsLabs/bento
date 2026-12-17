@@ -205,7 +205,7 @@ func macSandbox(ctx context.Context, o Options) Mac {
 	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
 	if err := exec.CommandContext(ctx, o.SandboxExec, "-p", "(version 1)(allow default)", "/usr/bin/true").Run(); err != nil {
-		return Mac{Detail: "bento runs inside a sandbox itself, and sandboxes can't be nested"}
+		return Mac{Detail: "bento is already running inside a sandbox, and sandboxes can't be nested"}
 	}
 	return Mac{Available: true, Detail: "built into macOS"}
 }
@@ -213,19 +213,27 @@ func macSandbox(ctx context.Context, o Options) Mac {
 type candidate struct{ name, endpoint string }
 
 func candidates(o Options) []candidate {
-	var out []candidate
-	if h := o.Getenv("DOCKER_HOST"); h != "" {
-		out = append(out, candidate{"", h})
-	}
-	if h := contextHost(o.Files, o.Home); h != "" {
-		out = append(out, candidate{"", h})
-	}
 	known := []candidate{
 		{"OrbStack", filepath.Join(o.Home, ".orbstack/run/docker.sock")},
 		{"Docker Desktop", filepath.Join(o.Home, ".docker/run/docker.sock")},
 		{"Colima", filepath.Join(o.Home, ".colima/default/docker.sock")},
 		{"Colima", filepath.Join(o.Home, ".colima/docker.sock")},
 		{"Rancher Desktop", filepath.Join(o.Home, ".rd/docker.sock")},
+	}
+	nameAt := func(endpoint string) string {
+		for _, k := range known {
+			if endpoint == "unix://"+k.endpoint {
+				return k.name
+			}
+		}
+		return ""
+	}
+	var out []candidate
+	if h := o.Getenv("DOCKER_HOST"); h != "" {
+		out = append(out, candidate{nameAt(h), h})
+	}
+	if h := contextHost(o.Files, o.Home); h != "" {
+		out = append(out, candidate{nameAt(h), h})
 	}
 	for _, s := range o.System {
 		known = append(known, candidate{"", s})

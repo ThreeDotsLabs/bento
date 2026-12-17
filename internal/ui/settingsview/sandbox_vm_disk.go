@@ -165,11 +165,11 @@ func (u *SettingsView) vmDiskFix(gtx layout.Context, f *uiview.DiskFix, sp core.
 			}
 		}
 	}
-	stops := "Stops this space's VM, grows the disk, starts it again and tries this start again."
+	stops := "Stops this space's VM, grows the disk, starts it again, and retries starting."
 	if others > 0 {
-		stops = fmt.Sprintf("Stops this space's VM (its %d other %s stop too and resume after), grows the disk, starts it again and tries this start again.", others, kit.Plural(others, "tab", "tabs"))
+		stops = fmt.Sprintf("Stops this space's VM (%d other %s will stop and resume afterward), grows the disk, starts it again, and retries starting.", others, kit.Plural(others, "tab", "tabs"))
 	}
-	child(u.Para("vm-grow-note", theme.TextDim, stops+" The file on your Mac takes only what is written; a disk can grow, never shrink. Disk under This space's VM, in Space Settings › Sandbox, is set to the same."))
+	child(u.Para("vm-grow-note", theme.TextDim, stops+" The disk file only allocates what is written and can grow but never shrink. Updating this also updates Disk in Space Settings › Sandbox."))
 	if f.Err != "" {
 		child(u.Para("vm-grow-problem", SbRed(), f.Err))
 	}
@@ -192,7 +192,7 @@ func (u *SettingsView) vmDiskFix(gtx layout.Context, f *uiview.DiskFix, sp core.
 				}),
 			)
 		})
-		child(u.Para("vm-clean-note", theme.TextDim, "Removes what nothing uses: stopped containers, images and volumes no container uses, the build cache. Doesn't stop the VM; running containers stay."))
+		child(u.Para("vm-clean-note", theme.TextDim, "Removes unused stopped containers, unused images and volumes, and the build cache. Running containers stay active without stopping the VM."))
 	}
 	return []layout.FlexChild{kit.Vspace(12), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return u.Box(gtx, theme.BorderLight, theme.Surface, func(gtx layout.Context) layout.Dimensions {
@@ -237,7 +237,7 @@ func (u *SettingsView) cleanupConfirm(id string, d sandbox.VMDisk, read bool, ok
 			line("Build cache", s.BuildCache.Reclaimable)
 			rows = append(rows, kit.Vspace(4), layout.Rigid(u.Label(theme.FontUI, size, theme.Text, "Frees about "+gb(s.Reclaimable())).Layout), kit.Vspace(4))
 			if s.Containers.Active > 0 {
-				rows = append(rows, u.Para(id+"-running", theme.TextDim, fmt.Sprintf("%d %s still run, with what they use: bento doesn't stop them, as it can't know whether one is still in use.", s.Containers.Active, kit.Plural(int(s.Containers.Active), "container", "containers"))), kit.Vspace(6))
+				rows = append(rows, u.Para(id+"-running", theme.TextDim, fmt.Sprintf("%d running %s left untouched.", s.Containers.Active, kit.Plural(int(s.Containers.Active), "container", "containers"))), kit.Vspace(6))
 			}
 		}
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {

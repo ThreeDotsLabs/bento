@@ -76,7 +76,7 @@ func (u *UI) noticeLine(gtx layout.Context, n core.Notice, b *shipview.NoticeBut
 	id := string(n.ID)
 	undo := undoOf(n)
 	r := asksheet.Result{ID: "notice:" + id, What: n.Title, Line: lineOf(n)}
-	r.Megaphone = u.noticeMegaphone(n)
+	r.FeedbackAbout = u.noticeFeedbackAbout(n)
 	if p := n.Progress; p != nil && !p.Running && !p.Started.IsZero() && n.Kind != core.PushKind {
 		r.Took = func(gtx layout.Context) layout.Dimensions { return u.noticeTotal(gtx, n, b) }
 	}
@@ -181,12 +181,20 @@ func (u *UI) settingsLabel(n core.Notice) string {
 		return ""
 	}
 	switch n.Kind {
-	case core.TeamNoticeKind:
-		return "Show"
+	case core.TeamNoticeKind, core.FilesWaitNoticeKind:
+		return "Show…"
 	case core.ReviewNoticeKind:
 		return "Edit Pattern…"
 	}
+	if u.fileWaitsFor(n) {
+		return core.WayReview
+	}
 	return "Space Settings…"
+}
+
+func (u *UI) fileWaitsFor(n core.Notice) bool {
+	sp, ok := u.noticeSpace(n)
+	return ok && n.Kind == core.CreateKind && u.state.StartStops(sp.ID) != nil
 }
 
 func openLabel(n core.Notice) string {
@@ -275,6 +283,10 @@ func (u *UI) noticeAction(n core.Notice, a core.NoticeAction) {
 			u.LangSrc.InstallServer(ls.LangID)
 		case core.LangServerRestart:
 			u.LangSrc.RestartServer(ls.WorktreeID, ls.Path)
+		case core.LangServerFix:
+			u.LangSrc.GetRuntime(ls.WorktreeID, ls.Path)
+		case core.LangServerShowLog:
+			u.ShowServerLog(ls.WorktreeID, u.LangSrc.LangStatus(ls.WorktreeID, ls.Path))
 		}
 		return
 	}
@@ -339,7 +351,7 @@ func (u *UI) noticeOpen(n core.Notice) {
 func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, yes, no int) {
 	id := string(n.ID)
 	a = asksheet.Ask{ID: "notice:" + id, Title: n.Title, Reason: n.Reason, By: n.ReasonBy, ReasonMono: n.ReasonBy != "", Close: true}
-	a.Megaphone = u.noticeMegaphone(n)
+	a.FeedbackAbout = u.noticeFeedbackAbout(n)
 	body, foot := noticeFoot(n)
 	if a.Reason == "" {
 		a.Fact = strings.TrimSpace(body + "\n" + foot)
@@ -370,7 +382,8 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 		a.Rows = append(a.Rows, asksheet.Row{ID: "r" + itoa(i), Kind: r.Kind, KindLost: r.Lost, Value: r.Value, Mono: r.Mono})
 	}
 	if rollingKeeps(n) {
-		a.Rows = append(a.Rows, u.rollingRows(n)...)
+		a.Words = u.rollingHead(n, a.ID)
+		a.Rows = append(a.Rows, u.rollingRows(n, a.ID)...)
 	}
 	if p := n.Progress; p != nil && p.Failed() {
 		for i, s := range p.Steps {
@@ -427,6 +440,8 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 		a.Yes = asksheet.Button{Label: "Retry", Kind: kit.ButtonPrimary}
 	case n.Open != nil:
 		a.Yes = asksheet.Button{Label: openLabel(n), Kind: kit.ButtonPrimary}
+	case core.OpensOverview(n.Kind) && u.settingsLabel(n) != "":
+		a.Yes = asksheet.Button{Label: u.settingsLabel(n), Kind: kit.ButtonPrimary}
 	}
 	if !n.NoNotNow {
 		a.No = asksheet.Button{Label: "Not Now"}
@@ -437,8 +452,14 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 	if no >= 0 {
 		a.No = asksheet.Button{Label: n.Actions[no].Label}
 	}
+	if retryBeside(n, yes, no) {
+		a.No = asksheet.Button{Label: "Try Again"}
+	}
 	if n.Remind != nil {
 		a.Later, a.LaterItems = remindButton()
+	}
+	if rollingKeeps(n) {
+		a.LaterOnNo, a.LaterItems = true, hideRemindItems()
 	}
 	if why := u.offerOff(n); why != "" && yes >= 0 {
 		a.Yes.Off = why
@@ -471,7 +492,7 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 	if len(a.More) > 0 {
 		a.More = append([]asksheet.Item{{ID: n.Actions[yes].Label, Label: n.Actions[yes].Label}}, a.More...)
 	}
-	if n.Retry != nil && yes >= 0 {
+	if n.Retry != nil && yes >= 0 && !retryBeside(n, yes, no) {
 		a.Dots = append(a.Dots, asksheet.Item{ID: "retry", Label: "Retry"})
 	}
 	if n.Open != nil && (yes >= 0 || n.Retry != nil) {
@@ -481,7 +502,7 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 		}
 		a.Dots = append(a.Dots, asksheet.Item{ID: "open", Label: label})
 	}
-	if label := u.settingsLabel(n); label != "" {
+	if label := u.settingsLabel(n); label != "" && a.Yes.Label != label {
 		a.Dots = append(a.Dots, asksheet.Item{ID: "settings", Label: label})
 	}
 	if p := n.Progress; p != nil && p.Output != "" {
@@ -494,13 +515,16 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 			a.Dots = append(a.Dots, asksheet.Item{ID: "open-output", Label: "Open Output in a Tab"})
 		}
 	}
-	if no >= 0 && !n.NoNotNow && n.Actions[no].Label != "Not Now" {
+	if (no >= 0 && n.Actions[no].Label != "Not Now" || retryBeside(n, yes, no)) && !n.NoNotNow {
 		a.Dots = append(a.Dots, asksheet.Item{ID: "not-now", Label: "Not Now"})
 	}
 	return a, yes, no
 }
 
 func (u *UI) noticeSheet(gtx layout.Context, n core.Notice, b *shipview.NoticeButtons) layout.Dimensions {
+	if rollingKeeps(n) {
+		u.rollingRowPresses(gtx, n)
+	}
 	a, yes, no := u.sheetOf(n, b)
 	u.noticeSheetKeys(gtx, n, b, &a)
 	guarded := b.Guarded(&u.ShipView, gtx, n)
@@ -518,11 +542,17 @@ func (u *UI) noticeSheet(gtx layout.Context, n core.Notice, b *shipview.NoticeBu
 			u.sink.Push(n.Retry)
 		case n.Open != nil:
 			u.noticeOpen(n)
+		case core.OpensOverview(n.Kind):
+			u.noticeDots(n, b, "settings")
 		}
 	case asksheet.PressNo:
-		if no >= 0 {
+		switch {
+		case retryBeside(n, yes, no):
+			u.sink.Push(core.DismissNotice{ID: n.ID})
+			u.sink.Push(n.Retry)
+		case no >= 0:
 			u.noticeAction(n, n.Actions[no])
-		} else {
+		default:
 			u.noticeNotNow(n)
 		}
 	case asksheet.PressOther:
@@ -537,6 +567,10 @@ func (u *UI) noticeSheet(gtx layout.Context, n core.Notice, b *shipview.NoticeBu
 		u.noticeDots(n, b, press.ID)
 	}
 	return dims
+}
+
+func retryBeside(n core.Notice, yes, no int) bool {
+	return n.RetryBeside && n.Retry != nil && yes >= 0 && no < 0
 }
 
 func besideOf(n core.Notice) int {
@@ -595,9 +629,13 @@ func (u *UI) noticeSettings(n core.Notice) {
 	switch n.Kind {
 	case core.ReviewNoticeKind:
 		u.OpenSpaceSettingsOn(sp, uiview.SpaceTabReview)
-	case core.TeamNoticeKind:
+	case core.TeamNoticeKind, core.FilesWaitNoticeKind:
 		u.OpenSpaceSettingsOn(sp, uiview.SpaceTabOverview)
 	default:
+		if u.fileWaitsFor(n) {
+			u.OpenSpaceSettingsOn(sp, uiview.SpaceTabOverview)
+			return
+		}
 		u.OpenSpaceSettings(sp)
 	}
 }
@@ -667,6 +705,9 @@ func noticeLookWidth(gtx layout.Context, n core.Notice, own int) int {
 	}
 	if besideAndPrimary(n) {
 		return max(own, gtx.Dp(windowview.NoticeWideWidth))
+	}
+	if rollingKeeps(n) {
+		return max(own, gtx.Dp(windowview.NoticeWidestWidth))
 	}
 	switch lookOf(n) {
 	case lookBalloon:
@@ -801,7 +842,7 @@ func signsIn(cmd core.Command) bool {
 	return false
 }
 
-func (u *UI) noticeMegaphone(n core.Notice) layout.Widget {
+func (u *UI) noticeFeedbackAbout(n core.Notice) layout.Widget {
 	if n.Failure == nil || !n.Failure.Kind.Bentos() {
 		return nil
 	}

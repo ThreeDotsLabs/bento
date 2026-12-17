@@ -709,7 +709,7 @@ func (a *App) budgetLets(ch budgetChange, who, old, value string, now time.Time)
 		lets += ", in place of " + old
 	}
 	if len(ch.keys) == 1 && appsettings.LeavesPaceRule(s, ch.keys[0], ch.old[0], ch.value[0]) {
-		lets += ", however fast: with a budget of its own it is held at that, and no longer by the rules on pace"
+		lets += "; its own budget replaces the rules on pace"
 	}
 	if ch.owner.Kind == core.BudgetOfAgent {
 		if p, lim, account, ok := s.AgentPart(ch.owner.ID, now); ok {

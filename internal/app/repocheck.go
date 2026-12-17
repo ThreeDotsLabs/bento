@@ -2,8 +2,8 @@ package app
 
 import (
 	"context"
-	"os"
 
+	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/repocheck"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/caches"
 )
@@ -16,14 +16,20 @@ func (a *App) RepoFiles(root string) repocheck.Files {
 }
 
 func (a *App) repoFiles(dir string) repocheck.Files {
+	r, err := a.Files.OpenRoot(dir)
+	if err != nil {
+		return repocheck.Files{}
+	}
+	defer r.Close()
+	fsys := files.PlainFS(r)
 	look := a.repoLookup(context.Background())
 	if look == nil {
-		return repocheck.Read(os.DirFS(dir))
+		return repocheck.Read(fsys)
 	}
-	r := repocheck.Repo{Look: look}
-	r.Tracked, r.Marked = a.trackedOf(context.Background(), dir)
+	rr := repocheck.Repo{Look: look}
+	rr.Tracked, rr.Marked = a.trackedOf(context.Background(), dir)
 	if file, err := a.RepoSandbox(dir); err == nil && file.HasSandbox {
-		r.Dockerfile = file.Sandbox.Image.Dockerfile
+		rr.Dockerfile = file.Sandbox.Image.Dockerfile
 	}
-	return repocheck.ReadRepo(os.DirFS(dir), r)
+	return repocheck.ReadRepo(fsys, rr)
 }

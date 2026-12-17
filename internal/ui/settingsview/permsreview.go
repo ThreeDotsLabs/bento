@@ -41,7 +41,7 @@ func (f *SpaceMCPForm) ReviewOf(id string) *PermsReview {
 }
 
 func waitsForWord(x mcp.Use) bool {
-	return x.Route == mcp.Off && x.Source == mcp.FromProject
+	return x.Route == mcp.Off && x.Source == mcp.FromProject && !mcp.Refused(x.Why)
 }
 
 func (f *SpaceMCPForm) reviewCommands(sp core.Space) []core.Command {
@@ -101,7 +101,7 @@ func BesideWords(s uiview.PermServer) (line, head string) {
 }
 
 func PlanUseOf(x core.MCPServerUse) mcp.Use {
-	s := mcp.Server{Name: x.Name, URL: x.URL, Source: mcp.FromProject}
+	s := mcp.Server{Name: x.Name, URL: x.URL, Source: mcp.FromProject, File: x.File}
 	if x.URL != "" {
 		s.Transport = mcp.HTTP
 	} else if fields := strings.Fields(x.Command); len(fields) > 0 {

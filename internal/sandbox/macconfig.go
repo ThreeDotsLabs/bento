@@ -1,6 +1,9 @@
 package sandbox
 
-import "github.com/ThreeDotsLabs/bento/internal/statusline"
+import (
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/statusline"
+)
 
 type MacConfig struct {
 	ClaudeSkills, AgentsSkills, CodexSkills SkillNames
@@ -10,7 +13,10 @@ type MacConfig struct {
 	StatusLine                              statusline.Facts
 	Home                                    string
 	Copy                                    CopyLine
+	SkillLinks                              []core.SkillLink
 }
+
+const SkillsChooseLabel = "Choose Links…"
 
 type CopyLine struct {
 	Filled, Recorded bool

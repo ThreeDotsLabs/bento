@@ -1,0 +1,1296 @@
+syntax = "proto3";
+
+package bento.reports.v1;
+
+
+option go_package = "github.com/ThreeDotsLabs/bento/internal/analytics/reportpb";
+
+// Each counter below is how many times something happened since the
+// previous report of the launch. A message nobody's counters touched is
+// not sent. A failure counter names why it failed where bento knows; a
+// "failed" without a why is any other error, the place where bento
+// decided it in BentoProblems.unnamed_failures.
+
+// Usage is what one actor did, by area.
+message Usage {
+  AppUsage app = 1; // bento itself
+  AgentAccountsUsage agent_accounts = 2; // agents' accounts and signing in
+  CodeHostSignInUsage code_host_sign_in = 3; // signing in to GitHub and GitLab
+  NewSpaceUsage new_space = 4; // the New Space sheet: the first-run path
+  SpacesUsage spaces = 5; // spaces, the rest
+  AgentsUsage agents = 6; // agents: the core
+  SandboxesUsage sandboxes = 7; // sandboxes
+  WorktreesUsage worktrees = 8; // worktrees
+  ShippingUsage shipping = 9; // commit, push, ship
+  ApprovalsUsage approvals = 10; // approval cards and permission asks
+  ConciergeUsage concierge = 11; // the Concierge
+  CodeHostUsage code_host = 12; // pull requests, issues, CI and comments on GitHub or GitLab
+  ReviewUsage review = 13; // review
+  OverviewUsage overview = 14; // the Overview
+  NavigationUsage navigation_opened = 15; // what you opened to find your way
+  TabsUsage tabs = 16; // tabs, panes, tool windows
+  DiffsUsage diffs = 17; // diffs
+  EditorUsage editor = 18; // the editor and file trees
+  SettingsUsage settings = 19; // Settings
+  NotificationsUsage notifications = 20; // notifications
+  ToolReadsUsage tool_reads = 21; // what agents and the Concierge read through bento's tools
+  DemoUsage demo = 22; // the demo
+  ToolFailuresUsage tool_failures = 23; // agents' and the Concierge's calls of bento's tools that failed, by tool
+  RemoteEnvironmentsUsage remote_environments = 24; // remote environments (a Beta)
+  KeepRunningUsage keep_running = 25; // agents kept running when bento quits (a Beta)
+  StarAskUsage star_ask = 26; // the ask for a star on bento's repository: how it was answered, never by whom
+}
+
+// AppUsage is bento itself. Launches, and launches after an update or a
+// crash, are the launch reports themselves (launch_id, bento_version,
+// BentoProblems.crashes), and so is a quit (TRIGGER_QUIT).
+message AppUsage {
+  AppUpdate update = 2;
+  AppFeedback feedback = 3; // Share Feedback: never a word of a report
+}
+
+// AppFeedback is Share Feedback: the widget opened, a report posted to
+// GitHub. Counts only; nothing of what was written.
+message AppFeedback {
+  uint32 opened = 1;
+  uint32 posted = 2;
+}
+
+message AppUpdate {
+  uint32 installed = 1;
+  uint32 failed = 2; // any error: where it was decided goes in BentoProblems.unnamed_failures
+}
+
+// AgentAccountsUsage is the agents' accounts in Settings › Accounts.
+message AgentAccountsUsage {
+  // TestButtonPressed is an account's Test button, and what it found.
+  AccountTestResults test_button_pressed = 1;
+  AccountsSignIn sign_in = 2;
+  AccountsAgentMoved agent_moved_to_other_account = 3;
+  uint32 accounts_added = 4;
+  uint32 accounts_edited = 5;
+  uint32 accounts_removed = 6;
+  AccountsBudget budget = 7;
+  // DefaultAccountChanged is the account new agents start on, picked
+  // anew, by where; ConciergeAccountChanged the Concierge's.
+  AccountChosenFrom default_account_changed = 8;
+  ConciergeAccountChosenFrom concierge_account_changed = 9;
+}
+
+// ConciergeAccountChosenFrom is where the Concierge's account was picked.
+message ConciergeAccountChosenFrom {
+  uint32 usage_popup = 1; // a radio of the status bar's usage popup, the Concierge in view
+  uint32 settings = 2; // Settings › Concierge
+  uint32 other = 3;
+}
+
+// AccountChosenFrom is where an account was picked.
+message AccountChosenFrom {
+  uint32 usage_popup = 1; // a radio of the status bar's usage popup
+  uint32 search = 2; // Search or Find Action: Use … for New Agents
+  uint32 settings = 3; // Settings, by hand or a row an agent proposed
+  uint32 balloon = 4; // a balloon's Use … for New Agents, Use … Again, Undo
+  uint32 other = 5;
+}
+
+message AccountTestResults {
+  uint32 passed = 1;
+  AccountTestFailed failed = 2; // by why
+}
+
+message AccountTestFailed {
+  uint32 sign_in_expired = 1;
+  uint32 sign_in_missing = 2;
+  uint32 sign_in_unreadable = 3;
+  uint32 bento_sign_in_missing = 4;
+  uint32 variable_empty = 5;
+  uint32 script_waits_for_input = 6;
+  uint32 script_printed_nothing = 7;
+  uint32 provider_refused = 8;
+  uint32 provider_unreachable = 9;
+  uint32 other = 10;
+}
+
+message AccountsSignIn {
+  AccountsSignInSignedIn signed_in_from = 1; // by where it started
+  uint32 cancelled = 2;
+  AccountsSignInFailed failed = 3; // by error
+}
+
+message AccountsSignInSignedIn {
+  uint32 settings_accounts = 1;
+  uint32 failure_balloon = 2;
+  uint32 new_space_sheet = 3;
+  uint32 concierge_error = 4;
+  uint32 login_in_concierge = 5;
+  uint32 login_in_agent_tab = 6;
+  uint32 start_screen = 7;
+}
+
+message AccountsSignInFailed {
+  uint32 agent_not_installed = 1;
+  uint32 keychain_denied = 2;
+  uint32 other_account_signed_in = 3;
+  uint32 timed_out = 4;
+  uint32 concierge_cant_sign_in = 5;
+  uint32 other = 6;
+}
+
+// AccountsAgentMoved counts an agent once it runs on the other account
+// (at once, or restarted when its turn ended), by where the move was
+// asked; one called off before it ran is not counted. MovedBack is the
+// move taken back from its balloon (Undo, Go Back to …), per agent.
+message AccountsAgentMoved {
+  AccountMovedFrom moved_from = 1;
+  uint32 failed = 2; // any error: where it was decided goes in BentoProblems.unnamed_failures
+  uint32 moved_back = 3;
+}
+
+// AccountMovedFrom is where a move to another account was asked.
+message AccountMovedFrom {
+  uint32 usage_popup = 1; // a radio of the status bar's usage popup (Move to Account… opens it)
+  uint32 move_them = 2; // the usage popup's or a balloon's Move Them to / Restart Them on
+  uint32 search = 3; // Search or Find Action: Move This Agent to
+  uint32 tool = 4; // move_to_account, an agent's or the Concierge's
+  uint32 other = 5;
+}
+
+message AccountsBudget {
+  uint32 set = 1;
+  uint32 ended = 2;
+}
+
+message CodeHostSignInUsage {
+  GitHostsSignedIn signed_in = 1; // by host
+  GitHostsSignInFailed sign_in_failed = 2; // by error
+}
+
+message GitHostsSignedIn {
+  uint32 github = 1;
+  uint32 gitlab = 2;
+}
+
+message GitHostsSignInFailed {
+  uint32 denied_in_browser = 1;
+  uint32 code_expired = 2;
+  uint32 glab_failed = 3;
+  uint32 token_refused = 4;
+  uint32 timed_out = 5;
+  uint32 other = 6;
+}
+
+message NewSpaceUsage {
+  NewSpaceOpened opened_from = 1; // by where it was opened
+  NewSpaceAdded added = 2;
+  NewSpaceAddFailed add_failed = 3; // by error
+  NewSpaceCancelledWhileShowing cancelled_while_showing = 4; // by the red line it showed when it closed
+  NewSpaceClone clone = 5;
+  NewSpaceInsideRepository inside_repository = 6; // a folder typed inside a git repository
+}
+
+// NewSpaceInsideRepository is New Space's box for a folder inside a git
+// repository (a monorepo's service): how often it shows, which way people
+// go, and how many folder spaces are made inside a repository anyway.
+message NewSpaceInsideRepository {
+  uint32 sheets_shown = 1; // New Space sheets that showed it, once each
+  uint32 used_root = 2; // Use <the repository> pressed
+  uint32 kept_folder = 3; // Keep … as a Folder Space pressed
+  uint32 added_as_folder_space = 4; // created as a folder space inside a repository
+}
+
+message NewSpaceOpened {
+  uint32 app_menu = 1;
+  uint32 spaces_window = 2;
+  uint32 start_screen = 3;
+}
+
+message NewSpaceAdded {
+  NewSpaceAddedSource source = 1; // from a folder or a link
+  NewSpaceAddedSandbox sandbox = 2; // where its agents run
+}
+
+message NewSpaceAddedSource {
+  uint32 folder = 1;
+  uint32 link = 2;
+}
+
+message NewSpaceAddedSandbox {
+  uint32 none = 1;
+  uint32 mac_sandbox = 2;
+  uint32 docker = 3;
+  uint32 vm = 4;
+}
+
+// NewSpaceAddFailed is why adding a space failed; a clone's failure is in
+// clone.failed.
+message NewSpaceAddFailed {
+  uint32 folder_missing = 1;
+  uint32 is_a_file = 2;
+  uint32 sandbox_network_unset = 3;
+  uint32 other = 4;
+}
+
+message NewSpaceCancelledWhileShowing {
+  uint32 no_problem = 1;
+  uint32 account_problem = 2;
+  uint32 sandbox_problem = 3;
+  uint32 folder_problem = 4;
+  uint32 clone_problem = 5;
+}
+
+message NewSpaceClone {
+  uint32 ok = 1;
+  NewSpaceCloneFailed failed = 2; // by error
+}
+
+message NewSpaceCloneFailed {
+  uint32 host_not_found = 1;
+  uint32 repository_not_found = 2;
+  uint32 sign_in_refused = 3;
+  uint32 disk_full = 4;
+  uint32 folder_exists = 5;
+  uint32 other = 6;
+}
+
+message SpacesUsage {
+  SpacesGitRemote git_remote = 1;
+  uint32 selected = 2;
+  uint32 renamed = 3;
+  uint32 closed = 4;
+  uint32 settings_opened = 5;
+  uint32 settings_file_changed = 6;
+  // RowsDragged is a row of the Spaces window dragged to a new place, by
+  // what it was, counted on the drop; Move Up and Move Down are actions.
+  SpacesRowsDragged rows_dragged = 7;
+}
+
+message SpacesRowsDragged {
+  uint32 space = 1;
+  uint32 worktree = 2;
+}
+
+message SpacesGitRemote {
+  uint32 add_failed = 1; // any error: where it was decided goes in BentoProblems.unnamed_failures
+  uint32 added = 2;
+}
+
+message AgentsUsage {
+  AgentsStarted started = 1; // by program and by sandbox
+  AgentsStartFailed start_failed = 2; // by error
+  AgentsRestart restart = 3;
+  AgentsPutToSleep put_to_sleep = 4; // by why
+  uint32 woke_up = 5;
+  uint32 closed = 6;
+  uint32 interrupted = 7;
+  uint32 renamed = 8;
+  uint32 info_opened = 9;
+  uint32 prompts_sent = 10;
+  uint32 next_that_needs_you = 11;
+  uint32 turns_finished = 12; // an agent went from working to waiting: how much work agents do
+  uint32 notified_you = 13;
+}
+
+message AgentsStarted {
+  AgentsStartedAgent agent = 1; // which agent program
+  AgentsStartedSandbox sandbox = 2; // where its agents run
+  // OnRemoteEnvironment is an agent started in a remote environment (a Beta), beside its
+  // program and its sandbox (always docker there): where it runs, never
+  // which remote environment.
+  uint32 on_remote_environment = 3;
+}
+
+message AgentsStartedAgent {
+  uint32 claude_code = 1;
+  uint32 codex = 2;
+  uint32 other_agent = 3;
+  uint32 opencode = 4;
+}
+
+message AgentsStartedSandbox {
+  uint32 none = 1;
+  uint32 mac_sandbox = 2;
+  uint32 docker = 3;
+  uint32 vm = 4;
+}
+
+message AgentsStartFailed {
+  uint32 not_installed = 1;
+  uint32 not_in_sandbox = 2;
+  uint32 account_cant_be_used = 3;
+  uint32 sandbox_didnt_start = 4;
+  uint32 other = 5;
+  // RemoteEnvironmentUnreachable is an agent's start in a remote environment whose server
+  // bento couldn't reach.
+  uint32 remote_environment_unreachable = 6;
+}
+
+message AgentsRestart {
+  uint32 ok = 1;
+  uint32 failed = 2; // any error: where it was decided goes in BentoProblems.unnamed_failures
+}
+
+message AgentsPutToSleep {
+  uint32 asked = 1;
+  uint32 idle = 2;
+  uint32 short_of_memory = 3;
+}
+
+message SandboxesUsage {
+  SandboxesStartFailed start_failed = 1; // by error
+  SandboxesStarted started = 2; // by sandbox kind
+  SandboxesBlocked blocked = 3; // by what
+  uint32 container_engine_app_opened = 4;
+  SandboxesStartStopped start_stopped = 5; // a start that stopped: where, what was to blame, what was done next
+}
+
+// SandboxesStartStopped says how often a start stops at each step, how
+// often one of the space's own settings is to blame, and what people do
+// from the stopped start's screen.
+message SandboxesStartStopped {
+  SandboxesStoppedAtStep at_step = 1;
+  SandboxesStoppedCause cause = 2;
+  SandboxesStoppedThen then = 3;
+}
+
+message SandboxesStoppedAtStep {
+  uint32 vm = 1;
+  uint32 worktree = 2;
+  uint32 approvals = 3;
+  uint32 image = 4;
+  uint32 packages = 5;
+  uint32 tools = 6;
+  uint32 services = 7;
+  uint32 agent_program = 8; // Claude Code or Codex for Linux
+  uint32 volumes = 9;
+  uint32 container = 10;
+  uint32 mac_sandbox_rules = 11;
+  uint32 another_step = 12;
+}
+
+message SandboxesStoppedCause {
+  uint32 space_setting = 1; // a setting of the space: a tool, a version
+  uint32 this_mac = 2; // an engine not running, a full disk
+  uint32 network = 3;
+  uint32 not_told_apart = 4;
+}
+
+message SandboxesStoppedThen {
+  uint32 fixed_from_its_screen = 1; // a fix's button
+  uint32 fix_failed = 2;
+  uint32 fix_undone = 3;
+  uint32 tried_again = 4;
+  uint32 settings_opened = 5;
+  uint32 concierge_asked = 6;
+  uint32 started_without_sandbox = 7;
+  uint32 setting_fixed_elsewhere = 8; // Settings, a card, a pull: the tab went again by itself
+  uint32 tab_closed = 9;
+}
+
+message SandboxesStartFailed {
+  uint32 engine_not_running = 1;
+  uint32 engine_too_old = 2;
+  uint32 engine_denied = 3;
+  uint32 no_container_engine = 4;
+  uint32 lima_not_installed = 5;
+  uint32 vm_disk_full = 6;
+  uint32 claude_code_version_unknown = 7;
+  uint32 image_user_failed = 8;
+  uint32 container_create_failed = 9;
+  uint32 bento_helper_died = 10;
+  uint32 other = 11;
+}
+
+message SandboxesStarted {
+  uint32 mac_sandbox = 1;
+  uint32 docker = 2;
+  uint32 vm = 3;
+}
+
+message SandboxesBlocked {
+  uint32 address = 1;
+  uint32 command = 2;
+  uint32 memory_ran_out = 3;
+}
+
+message WorktreesUsage {
+  WorktreesCreateFailed create_failed = 1; // by error
+  WorktreesWorkFromLink work_from_link = 2;
+  WorktreesChangesMoved changes_moved = 3;
+  WorktreesRemoved removed = 4;
+  WorktreesUpdateFailed update_from_main_failed = 5; // by error
+  WorktreesMainFetchFailed main_fetch_failed = 6; // by error
+  WorktreesBranchPull branch_pull = 7;
+  WorktreesCreated created_from = 8; // by where
+  WorktreesUpdatedFromMain updated_from_main = 9; // by way
+  uint32 link_opened_in_bento = 10;
+  WorktreesRun run_command = 11;
+  // NewWorktreeSheetLeft is the new worktree sheet (⌘N, ⌘T N) closed
+  // without starting, beside created_from.new_worktree_sheet.
+  uint32 new_worktree_sheet_left = 12;
+  // The base's own checkout fast-forwarded to a worktree's branch (Fast-
+  // Forward main to ‹branch›, update_worktree's fast_forward_base); its
+  // failures count in update_from_main_failed.
+  uint32 base_fast_forwarded = 13;
+}
+
+message WorktreesCreateFailed {
+  uint32 branch_exists = 1;
+  uint32 base_missing = 2;
+  uint32 disk_full = 3;
+  uint32 other = 4;
+}
+
+message WorktreesWorkFromLink {
+  uint32 started = 1;
+  uint32 failed = 2; // any error: where it was decided goes in BentoProblems.unnamed_failures
+}
+
+message WorktreesChangesMoved {
+  uint32 ok = 1;
+  uint32 failed = 2; // any error: where it was decided goes in BentoProblems.unnamed_failures
+}
+
+message WorktreesRemoved {
+  uint32 ok = 1;
+  uint32 set_to_when_merged = 2;
+  uint32 failed = 3; // any error: where it was decided goes in BentoProblems.unnamed_failures
+}
+
+message WorktreesUpdateFailed {
+  uint32 conflicts = 1;
+  uint32 not_fast_forward = 2;
+  uint32 uncommitted_changes = 3;
+  uint32 other = 4;
+}
+
+message WorktreesMainFetchFailed {
+  uint32 origin_unreachable = 1;
+  uint32 sign_in_refused = 2;
+  uint32 other = 3;
+}
+
+message WorktreesBranchPull {
+  uint32 ok = 1;
+  uint32 failed = 2; // any error: where it was decided goes in BentoProblems.unnamed_failures
+}
+
+message WorktreesCreated {
+  uint32 new_worktree_sheet = 1; // Start in the new worktree sheet (⌘N, ⌘T N)
+  uint32 spaces_window = 2;
+  uint32 tool_call = 3; // through bento's tools: by_agents or by_concierge say whose
+}
+
+message WorktreesUpdatedFromMain {
+  uint32 merge = 1;
+  uint32 rebase = 2;
+  uint32 fast_forward = 3;
+  uint32 merge_with_agent = 4;
+}
+
+message WorktreesRun {
+  uint32 started = 1;
+  uint32 stopped = 2;
+}
+
+message ShippingUsage {
+  ShippingCommitted committed_from = 1; // by where
+  ShippingCommitFailed commit_failed = 2; // by error
+  uint32 pushed = 3;
+  ShippingPushFailed push_failed = 4; // by error
+  ShippingCommitsRewritten commits_rewritten = 5;
+  ShippingRolledBack changes_rolled_back = 6;
+  ShippingFiles commit_window_files = 7;
+  ShippingShip ship = 8;
+}
+
+message ShippingCommitted {
+  uint32 commit_window = 1;
+  uint32 ship_card = 2;
+  uint32 approval_card = 3;
+}
+
+message ShippingCommitFailed {
+  uint32 no_message = 1;
+  uint32 files_changed_since = 2;
+  uint32 hook_refused = 3;
+  uint32 signing_failed = 4;
+  uint32 other = 5;
+}
+
+message ShippingPushFailed {
+  uint32 branch_moved_on_origin = 1;
+  uint32 lease_stale = 2;
+  uint32 protected_branch = 3;
+  uint32 secret_found = 4;
+  uint32 pre_push_hook_refused = 5;
+  uint32 sign_in_refused = 6;
+  uint32 already_pushing = 7;
+  uint32 other = 8;
+}
+
+message ShippingCommitsRewritten {
+  uint32 ok = 1;
+  uint32 failed = 2; // any error: where it was decided goes in BentoProblems.unnamed_failures
+}
+
+message ShippingRolledBack {
+  uint32 ok = 1;
+  uint32 failed = 2; // any error: where it was decided goes in BentoProblems.unnamed_failures
+}
+
+message ShippingFiles {
+  uint32 added_to_git = 1;
+  uint32 ignored = 2;
+  uint32 kept_on_disk = 3;
+  uint32 deleted = 4;
+}
+
+message ShippingShip {
+  uint32 opened = 1;
+  uint32 agent_asked = 2;
+  uint32 notes_sent_to_agent = 3;
+  uint32 commit_reworded = 4;
+  uint32 commit_undone = 5;
+}
+
+message ApprovalsUsage {
+  ApprovalsPermissions permissions = 1;
+  ApprovalsCards cards = 2;
+  ApprovalsProposed card_rows_proposed = 3;
+  ApprovalsRequested agent_requested = 4;
+  uint32 review_rules_changed = 5;
+}
+
+message ApprovalsPermissions {
+  ApprovalsPermissionsAllowed allowed = 1; // by what was asked
+  ApprovalsPermissionsDenied denied = 2; // by what was asked
+  uint32 taken_back = 3;
+}
+
+message ApprovalsPermissionsAllowed {
+  uint32 bento_tool = 1;
+  uint32 other_mcp_tool = 2;
+  uint32 folder = 3;
+  uint32 script = 4;
+  uint32 new_mcp_server = 5;
+  // git_command was the ask for a git write a sandbox kept read-only,
+  // gone since agents' git writes where it commits.
+  reserved 6;
+  reserved "git_command";
+}
+
+message ApprovalsPermissionsDenied {
+  uint32 bento_tool = 1;
+  uint32 other_mcp_tool = 2;
+  uint32 folder = 3;
+  uint32 script = 4;
+  uint32 new_mcp_server = 5;
+  uint32 never_again = 7;
+  // git_command: as in ApprovalsPermissionsAllowed.
+  reserved 6;
+  reserved "git_command";
+}
+
+message ApprovalsCards {
+  uint32 proposed = 1;
+  uint32 approved = 2;
+  uint32 declined = 3;
+  uint32 withdrawn = 4;
+  uint32 reviewed_in_settings = 5;
+}
+
+message ApprovalsProposed {
+  uint32 permission_rule = 1;
+  uint32 sandbox_tools = 2;
+  uint32 settings_change = 3;
+}
+
+message ApprovalsRequested {
+  uint32 mcp_server = 1;
+  uint32 folder_read = 2;
+}
+
+message ConciergeUsage {
+  ConciergeOpened opened_from = 1; // by where it was opened
+  uint32 messages_sent = 2;
+}
+
+message ConciergeOpened {
+  uint32 tool_window = 1;
+  uint32 ask_concierge = 2;
+  uint32 set_up_with_concierge = 3;
+  uint32 start_screen = 4;
+}
+
+message CodeHostUsage {
+  CodeHostPullRequests pull_requests = 1;
+  CodeHostCi ci = 2;
+  CodeHostIssues issues = 3;
+  CodeHostComments comments = 4;
+  CodeHostErrors errors = 5; // what GitHub or GitLab answered, for every write above
+}
+
+message CodeHostPullRequests {
+  CodeHostPullRequestsCreated created = 1;
+  CodeHostPullRequestsMerged merged = 2;
+  CodeHostPullRequestsClosed closed = 3;
+  CodeHostPullRequestsReopened reopened = 4;
+  CodeHostPullRequestsEdited edited = 5;
+  CodeHostPullRequestsMarkedReady marked_ready = 6;
+  CodeHostPullRequestsConvertedToDraft converted_to_draft = 7;
+  CodeHostPullRequestsReviewRerequested review_rerequested = 8;
+  uint32 sent_to_agent = 9;
+  uint32 conversation_opened = 10;
+  uint32 opened_on_web = 11;
+}
+
+message CodeHostPullRequestsCreated {
+  uint32 ok = 1;
+  uint32 failed = 2; // the failure, any error; why, once for all of GitHub and GitLab, in CodeHostErrors
+}
+
+message CodeHostPullRequestsMerged {
+  uint32 ok = 1;
+  uint32 failed = 2; // the failure, any error; why, once for all of GitHub and GitLab, in CodeHostErrors
+}
+
+message CodeHostPullRequestsClosed {
+  uint32 ok = 1;
+  uint32 failed = 2; // the failure, any error; why, once for all of GitHub and GitLab, in CodeHostErrors
+}
+
+message CodeHostPullRequestsReopened {
+  uint32 ok = 1;
+  uint32 failed = 2; // the failure, any error; why, once for all of GitHub and GitLab, in CodeHostErrors
+}
+
+message CodeHostPullRequestsEdited {
+  uint32 ok = 1;
+  uint32 failed = 2; // the failure, any error; why, once for all of GitHub and GitLab, in CodeHostErrors
+}
+
+message CodeHostPullRequestsMarkedReady {
+  uint32 ok = 1;
+  uint32 failed = 2; // the failure, any error; why, once for all of GitHub and GitLab, in CodeHostErrors
+}
+
+message CodeHostPullRequestsConvertedToDraft {
+  uint32 ok = 1;
+  uint32 failed = 2; // the failure, any error; why, once for all of GitHub and GitLab, in CodeHostErrors
+}
+
+message CodeHostPullRequestsReviewRerequested {
+  uint32 ok = 1;
+  uint32 failed = 2; // the failure, any error; why, once for all of GitHub and GitLab, in CodeHostErrors
+}
+
+message CodeHostCi {
+  CodeHostCiFailedJobsRerun failed_jobs_rerun = 1;
+  CodeHostCiWorkflowRun workflow_run = 2;
+}
+
+message CodeHostCiFailedJobsRerun {
+  uint32 ok = 1;
+  uint32 failed = 2; // the failure, any error; why, once for all of GitHub and GitLab, in CodeHostErrors
+}
+
+message CodeHostCiWorkflowRun {
+  uint32 ok = 1;
+  uint32 failed = 2; // the failure, any error; why, once for all of GitHub and GitLab, in CodeHostErrors
+}
+
+message CodeHostIssues {
+  CodeHostIssuesCreated created = 1;
+  CodeHostIssuesClosed closed = 2;
+  CodeHostIssuesReopened reopened = 3;
+  CodeHostIssuesEdited edited = 4;
+}
+
+message CodeHostIssuesCreated {
+  uint32 ok = 1;
+  uint32 failed = 2; // the failure, any error; why, once for all of GitHub and GitLab, in CodeHostErrors
+}
+
+message CodeHostIssuesClosed {
+  uint32 ok = 1;
+  uint32 failed = 2; // the failure, any error; why, once for all of GitHub and GitLab, in CodeHostErrors
+}
+
+message CodeHostIssuesReopened {
+  uint32 ok = 1;
+  uint32 failed = 2; // the failure, any error; why, once for all of GitHub and GitLab, in CodeHostErrors
+}
+
+message CodeHostIssuesEdited {
+  uint32 ok = 1;
+  uint32 failed = 2; // the failure, any error; why, once for all of GitHub and GitLab, in CodeHostErrors
+}
+
+message CodeHostComments {
+  uint32 comments_added = 1;
+  uint32 failed = 2; // the failure, any error; why, once for all of GitHub and GitLab, in CodeHostErrors
+}
+
+message CodeHostErrors {
+  uint32 signed_out_of_host = 1;
+  uint32 token_rejected = 2;
+  uint32 sso_blocked = 3;
+  uint32 not_allowed = 4;
+  uint32 not_found_or_deleted = 5;
+  uint32 changed_on_host = 6;
+  uint32 rate_limited = 7;
+  uint32 remote_environment_unreachable = 8;
+  uint32 other = 9;
+}
+
+message ReviewUsage {
+  uint32 file_marked_reviewed = 1;
+  uint32 comment_batch_sent = 2;
+  uint32 comment_batch_discarded = 3;
+}
+
+// OverviewUsage counts what an action's count doesn't say: a way in
+// that is no action (a tile's click, a balloon's), or an action that
+// both opens and closes (opened). Resume All has only its action.
+message OverviewUsage {
+  uint32 opened = 1;
+  uint32 card_opened = 2;
+  uint32 card_marked_done = 3;
+  uint32 card_tab_opened = 4;
+}
+
+// NavigationUsage counts what opens also without its action: the title
+// bar's search field, the bell, a status-bar item, a link. Find Action
+// and the Switcher open only by their actions, which count them.
+message NavigationUsage {
+  uint32 search_everywhere = 1;
+  uint32 recent_tabs = 2;
+  uint32 cpu_use = 3;
+  uint32 sandboxes_page = 4;
+  uint32 usage_tab = 5;
+  uint32 notification_list = 6;
+}
+
+message TabsUsage {
+  TabsOpened opened = 1; // by kind
+  uint32 closed = 2;
+  uint32 reopened = 3;
+  uint32 undone_from_balloon = 4;
+  uint32 pane_split = 5;
+  TabsToolWindowShown tool_window_shown = 6; // by window
+  // ToolWindowMovedTo is a tool window put in another dock, dragged by
+  // its strip icon or by its menu's Move To, by the dock it went to.
+  TabsToolWindowMovedTo tool_window_moved_to = 7;
+}
+
+message TabsToolWindowMovedTo {
+  uint32 left_top = 1;
+  uint32 left_bottom = 2;
+  uint32 right_top = 3;
+  uint32 right_bottom = 4;
+  uint32 bottom_left = 5;
+  uint32 bottom_right = 6;
+}
+
+message TabsOpened {
+  uint32 shell = 1;
+  uint32 editor = 2;
+  uint32 pull_request = 3;
+  uint32 issue = 4;
+  uint32 sandbox = 5;
+}
+
+message TabsToolWindowShown {
+  uint32 agents = 1;
+  uint32 commit = 2;
+  uint32 compose = 3;
+  uint32 concierge = 4;
+  uint32 worktree = 5;
+  uint32 pull_requests = 6;
+  uint32 spaces = 7;
+  uint32 terminal = 8; // Shell Tab of This Worktree (⌥F12), named Terminal before the window came
+  uint32 terminal_window = 9; // the Terminal tool window
+  uint32 find_window = 10; // the Find tool window (find-in-files)
+}
+
+message DiffsUsage {
+  uint32 opened = 1;
+  uint32 commits_compared = 2;
+  uint32 agent_beside = 4;
+}
+
+message EditorUsage {
+  EditorFileOpened file_opened_from = 1; // by where from
+  uint32 scratch_file_created = 2;
+  uint32 went_to_symbol = 4;
+  uint32 went_to_declaration = 5;
+  uint32 went_to_implementation = 6;
+  uint32 usages_found = 7;
+  uint32 blame_shown = 8;
+  uint32 markdown_view_switched = 10;
+  uint32 file_created_in_tree = 11;
+  EditorFilesEdited files_edited = 12; // by where, and by kind: each split adds up to the files edited
+  EditorLanguageServers language_servers = 13; // installing the servers for ⌘B
+}
+
+// EditorLanguageServers is bento's own install of a language server:
+// asked from ⌘B's strip, Settings › Editor or a tool, and how the strip's
+// offer was answered.
+message EditorLanguageServers {
+  uint32 installed = 1; // where none of bento's was
+  uint32 updated = 2; // over an older one of bento's, to the version pinned
+  EditorLanguageServerInstallFailed install_failed = 3; // by why
+  uint32 not_now = 4; // the strip's Not Now
+  uint32 kept_older = 5; // Keep, on an older server than the one pinned
+}
+
+message EditorLanguageServerInstallFailed {
+  uint32 download_failed = 1;
+  uint32 not_the_file_pinned = 2; // its SHA-256 differs
+  uint32 other = 3;
+}
+
+message EditorFileOpened {
+  uint32 go_to_file = 1;
+  uint32 file_tree = 2;
+  uint32 link = 3;
+  uint32 search_result = 4;
+  uint32 diff = 5;
+}
+
+message EditorFilesEdited {
+  EditorFilesEditedIn in = 1; // where you typed
+  EditorFilesEditedKind kind = 2; // what kind of file
+}
+
+message EditorFilesEditedIn {
+  uint32 editor = 1; // a file you changed in bento's editor: once a launch however much you typed; never which
+  uint32 diff_tab = 2; // a file you changed typing in the Diff tab: once a launch however much you typed; never which
+  uint32 ship_card = 3; // a file you changed typing in a ship card's diff, before approving: once a launch however much you typed; never which
+}
+
+message EditorFilesEditedKind {
+  uint32 code = 1; // the same files, by kind: source code
+  uint32 markdown = 2; // the same files, by kind: Markdown
+  uint32 other = 3; // the same files, by kind: anything else
+}
+
+message SettingsUsage {
+  SettingsOpened page_opened = 1; // by page
+  uint32 changed = 2;
+  uint32 shortcut_changed = 3;
+}
+
+message SettingsOpened {
+  uint32 general = 1;
+  uint32 notifications = 2;
+  uint32 keymap = 3;
+  uint32 terminal = 4;
+  uint32 editor = 5;
+  uint32 diff = 6;
+  uint32 review = 7;
+  uint32 pull_requests = 8;
+  uint32 worktrees = 9;
+  uint32 accounts = 10;
+  uint32 sandboxing = 11;
+  uint32 github = 12;
+  uint32 search = 13;
+  uint32 usage = 14;
+  uint32 beta = 15;
+  uint32 debug = 16;
+  uint32 concierge = 17;
+  uint32 permissions = 18;
+  uint32 mcp_sign_ins = 19;
+  uint32 history = 20;
+  uint32 analytics = 21;
+  uint32 spaces = 22;
+  uint32 gitlab = 23;
+  uint32 agents = 24;
+}
+
+message NotificationsUsage {
+  uint32 muted = 1;
+  uint32 all_dismissed = 2;
+  uint32 cut_words_shown = 3; // a balloon's Show All, under words cut after eight lines
+}
+
+message ToolReadsUsage {
+  uint32 agent_list = 1;
+  uint32 agent_details = 2;
+  uint32 approval_card = 3;
+  uint32 worktree_changes = 4;
+  uint32 cpu_use = 5;
+  uint32 settings_history = 6;
+  uint32 issue = 7;
+  uint32 pull_request = 8;
+  uint32 sandboxes = 9;
+  uint32 settings = 10;
+  uint32 review_rules = 11;
+  uint32 space_settings_file = 12;
+  uint32 sandbox_tool_source = 13;
+  uint32 token_usage = 14;
+  uint32 account_list = 15;
+  uint32 permission_list = 16;
+  uint32 mcp_server_list = 17;
+  uint32 pull_request_list = 18;
+  uint32 space_list = 19;
+  uint32 sandbox_tool_suggestions = 20;
+  uint32 worktree_list = 21;
+  uint32 project_file = 22;
+  uint32 project_files_searched = 23;
+  uint32 shell_output = 24;
+  uint32 terminal_screen = 25;
+  uint32 sandbox_tools_searched = 26;
+  uint32 repository_looked_up = 27;
+  uint32 folder_checked = 28;
+  uint32 mac_checked = 29;
+  uint32 space_settings_checked = 30;
+  uint32 remote_environment_list = 31; // list_remote_environments (remote environments, a Beta)
+  uint32 ports_listed = 32; // list_ports: a sandbox's ports (host-ports)
+  uint32 daemon = 33; // get_daemon: Bento's daemon as Settings › Agents says it (helper-visibility D11)
+  uint32 docs_searched = 34; // search_docs: bento's docs built into it
+  uint32 docs_page = 35; // read_docs: a page or a section of them
+  uint32 docs_listed = 36; // list_docs: their pages
+  uint32 language_server_log = 37; // read_language_server_log: what a language server said
+  uint32 problems = 38; // get_problems: the errors and warnings in the code
+}
+
+// ToolFailuresUsage is the calls of bento's tools that answered an error:
+// a field per tool, named as the tool, then the refusals bento names,
+// each counted instead of its tool. A call the agent or the person
+// stopped (Esc, its tab closed, bento quitting) is no failure.
+message ToolFailuresUsage {
+  uint32 read_project_file = 1;
+  uint32 search_project_files = 2;
+  uint32 list_spaces = 3;
+  uint32 list_worktrees = 4;
+  uint32 list_agents = 5;
+  uint32 get_agent = 6;
+  uint32 get_changes = 7;
+  uint32 list_pull_requests = 8;
+  uint32 get_pull_request = 9;
+  uint32 get_issue = 10;
+  uint32 find_repository = 11;
+  uint32 list_mcp_servers = 12;
+  uint32 propose_permission = 13;
+  uint32 request_mcp_server = 14;
+  uint32 get_space_config = 15;
+  uint32 get_space_file = 16;
+  uint32 focus = 17;
+  uint32 arrange = 18;
+  uint32 notify = 19;
+  uint32 read_terminal = 20;
+  uint32 read_shell_output = 21;
+  uint32 choose_space = 22;
+  uint32 add_space = 23;
+  uint32 start_work = 24;
+  uint32 add_remote = 25;
+  uint32 create_worktrees = 26;
+  uint32 send_prompts = 27;
+  uint32 send_pull_request = 28;
+  uint32 set_review_rules = 29;
+  uint32 set_space_file = 30;
+  uint32 rename = 31;
+  uint32 close_tabs = 32;
+  uint32 open_tabs = 33;
+  uint32 interrupt_agents = 34;
+  uint32 sleep_agents = 35;
+  uint32 close_spaces = 36;
+  uint32 restore = 37;
+  uint32 run_on_mac = 38;
+  uint32 mark = 39;
+  uint32 comment = 40;
+  uint32 move_changes = 41;
+  uint32 remove_worktrees = 42;
+  uint32 kill_agents = 43;
+  uint32 restart_agents = 44;
+  uint32 list_accounts = 45;
+  uint32 move_to_account = 46;
+  uint32 merge_pull_request = 47;
+  uint32 request_review = 48;
+  uint32 commit = 49;
+  uint32 push = 50;
+  uint32 open_pr = 51;
+  uint32 rollback = 52;
+  uint32 track_files = 53;
+  uint32 update_worktree = 54;
+  uint32 rewrite_commits = 55;
+  uint32 update_pull_request = 56;
+  uint32 update_issue = 57;
+  uint32 open_issue = 58;
+  uint32 run_ci = 59;
+  uint32 get_card = 60;
+  uint32 request_approval = 61;
+  uint32 withdraw_card = 62;
+  uint32 get_settings = 63;
+  uint32 request_folder_read = 64;
+  uint32 check_mac = 65;
+  uint32 propose_settings = 66;
+  uint32 check_folder = 67;
+  uint32 propose_space = 68;
+  uint32 get_history = 69;
+  uint32 list_grants = 70;
+  uint32 revoke_grant = 71;
+  uint32 get_cpu_use = 72;
+  uint32 get_sandboxes = 73;
+  uint32 search_tools = 74;
+  uint32 get_tool_source = 75;
+  uint32 list_tool_suggestions = 76;
+  uint32 propose_tools = 77;
+  uint32 check_space_settings = 78;
+  uint32 get_usage = 79;
+  uint32 set_budget = 80;
+  uint32 caller_runs_no_agent = 81; // any tool: its caller holds a token and runs no agent (a shell, a task)
+  uint32 sandbox_not_on_this_system = 82; // propose_space, get_settings: runs the Mac sandbox off macOS
+  uint32 sandbox_not_running = 83; // propose_space: runs Docker or Private VM while it doesn't run
+  uint32 list_remote_environments = 84; // remote environments (a Beta)
+  uint32 add_remote_environment = 85; // remote environments (a Beta)
+  uint32 remove_remote_environment = 86; // remote environments (a Beta)
+  uint32 update_remote_environment = 87; // remote environments (a Beta): the update of its server
+  uint32 set_remote_environment_folder = 88; // remote environments (a Beta): the change of its folder for source code
+  uint32 apply_team_changes = 89;
+  uint32 move_agent = 90; // remote environments (a Beta): an agent moved to another place
+  uint32 list_ports = 91; // a sandbox's ports (host-ports)
+  uint32 forward_port = 92; // a sandbox's port forwarded to the Mac, asked
+  uint32 stop_forwarding = 93; // a sandbox's port's forward stopped
+  uint32 remove_remote_environment_server = 94; // remote environments (a Beta): the removal of its server (failed-move 15.4)
+  uint32 star_bento = 95; // a star on ThreeDotsLabs/bento, asked by the user (github-star G7 a)
+  uint32 get_daemon = 96; // Bento's daemon read (helper-visibility D11)
+  uint32 search_docs = 97; // bento's docs searched
+  uint32 read_docs = 98; // a page of bento's docs read
+  uint32 list_docs = 99; // bento's docs' pages listed
+  uint32 share_feedback = 100; // a report for bento's makers, posted as an issue (share-feedback)
+  uint32 read_language_server_log = 101; // a language server's log read
+  uint32 get_problems = 102; // the problems in the code listed
+}
+
+// DemoUsage is the demo: how its first window was answered, how far a run
+// went and what was pressed in it.
+message DemoUsage {
+  uint32 first_window_skipped = 1; // Skip on the first launch's window; its Watch is started.first_window
+  DemoStarted started = 2;
+  DemoEnded ended = 3;
+  uint32 paused = 4;
+  uint32 taken_over = 5; // Take Over: you drove the demo's window
+  uint32 next_scene = 6;
+  uint32 previous_scene = 7;
+  DemoSound sound = 8;
+  // FurthestScene is the furthest scene each run reached, one number a
+  // run, by the scene's number in this version's journey (1 is the first
+  // window): the version's storyboard says which scene a number is.
+  // Skipping ahead is next_scene.
+  repeated uint32 furthest_scene = 9;
+  uint32 started_muted = 10; // a run started with the sound off
+}
+
+// DemoStarted is where a run started.
+message DemoStarted {
+  uint32 first_window = 1;
+  uint32 help_menu = 2; // Help › Watch the Demo
+  uint32 again_after_quit = 3; // the first window again, after bento quit mid-demo
+}
+
+// DemoEnded is how a run ended.
+message DemoEnded {
+  uint32 finished = 1;
+  uint32 exited = 2; // Exit Demo or Esc
+  uint32 quit = 3; // bento quit during the run
+}
+
+// DemoSound is the demo's sound turned off or on during a run.
+message DemoSound {
+  uint32 turned_off = 1;
+  uint32 turned_on = 2;
+}
+
+
+// RemoteEnvironmentsUsage is remote environments (Beta "Remote environments"): what was done with
+// them and how it ended, never which remote environment. Where an agent runs is
+// AgentsStarted.on_remote_environment; how many remote environments and their class beside this Mac,
+// Setup.remote_environments and Setup.remote_environment_classes.
+message RemoteEnvironmentsUsage {
+  RemoteEnvironmentsAdded remote_environments_added = 1; // Add a Remote Environment's Connect, or add_remote_environment on a card
+  RemoteEnvironmentsSetUp set_up = 2; // a remote environment's setup: done, or the step it failed or was stopped at
+  uint32 remote_environments_removed = 3; // Remove This Remote Environment from bento, by hand or remove_remote_environment
+  RemoteEnvironmentsServerUpdated server_updated = 4; // a remote environment's server updated to this Mac's
+  // LinkDropped is a remote environment's link going down while bento used it, once a
+  // drop, however many of its terminals saw it.
+  uint32 link_dropped = 5;
+  RemoteEnvironmentsAgentMoved agent_moved = 6; // an agent gone on on another machine, by route
+  RemoteEnvironmentsWorktreeCreated worktree_created = 7; // a worktree made in a remote environment, by where its repository came from
+  RemoteEnvironmentsKeyKinds key_handed_over = 8; // an account's key handed over to a remote environment, by kind of account
+  RemoteEnvironmentsKeyKinds key_taken_back = 9; // taken back, by kind of account
+  // MovesBegun is a move of an agent asked while a turn it takes is
+  // under way, by the sheet's answer (move_agent's when): a move with no
+  // turn under way has no such choice and is not among them.
+  RemoteEnvironmentsMovesBegun moves_begun = 10;
+  // StopAndMovePressed is Stop ‹agent› and Move on a move's toast (or
+  // move_agent's on such a move): the agent didn't stop at Move Now's
+  // Esc, and its program is ended for the move. Its Try Again is not
+  // another.
+  uint32 stop_and_move_pressed = 11;
+  // MovesCancelled is a move's Cancel before its files left, once a
+  // move: its toast's, its bar's, its menu's or move_agent's; an Undo It
+  // of a move a quit cut is moves_cut's.
+  uint32 moves_cancelled = 12;
+  // MovesCut is an agent's move a quit cut, by how the next start ended
+  // it, once a cut: one that waits is not counted again when it ends
+  // later, at a later start or on its balloon's button.
+  RemoteEnvironmentsMovesCut moves_cut = 13;
+  // TypedAgentsMoved is an agent typed in a shell tab that went with its
+  // worktree, its conversation carried to the tab there: one per tab.
+  uint32 typed_agents_moved = 14;
+  // ShellPrograms is what ran in the shell tabs a move took, one per tab.
+  RemoteEnvironmentsMovedShellPrograms shell_programs = 15;
+  // MovesByIgnoredFiles is a move that began, by its pick for the files
+  // git ignores in the worktree it leaves (the sheet's All · None ·
+  // Choose, move_agent's ignored): a move with none to pick is not
+  // among them.
+  RemoteEnvironmentsMovesByIgnoredFiles moves_by_ignored_files = 16;
+  // MovesToldToGoNow is a move asked with Move When Its Turn Ends that
+  // was then told to go now while it waited (the waiting bar's Move Now,
+  // or move_agent's when now on it), once a move: a second press, or
+  // one after the turn ended, is not another.
+  uint32 moves_told_to_go_now = 17;
+}
+
+// RemoteEnvironmentsMovesByIgnoredFiles is a move's pick for the files
+// git ignores: all of them, none, or each chosen.
+message RemoteEnvironmentsMovesByIgnoredFiles {
+  uint32 all = 1;
+  uint32 none = 2;
+  uint32 choose = 3;
+}
+
+// RemoteEnvironmentsMovedShellPrograms is the programs (not agents) that
+// ran in shell tabs a move took, ended by it: ended, and of those the
+// ones its sheet or move_agent asked to start again there.
+message RemoteEnvironmentsMovedShellPrograms {
+  uint32 ended = 1;
+  uint32 asked_to_start_again = 2;
+}
+
+// RemoteEnvironmentsMovesCut is how a start ended a move a quit cut:
+// finished at its target, undone (nothing had left, or nothing ran
+// there), or waits (its place didn't answer, or couldn't say).
+message RemoteEnvironmentsMovesCut {
+  uint32 finished = 1;
+  uint32 undone = 2;
+  uint32 waits = 3;
+}
+
+// RemoteEnvironmentsMovesBegun is a move asked with Move Now (the turns
+// under way stopped) or with Move When Its Turn Ends.
+message RemoteEnvironmentsMovesBegun {
+  uint32 move_now = 1;
+  uint32 when_turn_ends = 2;
+}
+
+message RemoteEnvironmentsAdded {
+  uint32 ok = 1;
+  uint32 failed = 2; // any error: where it was decided goes in BentoProblems.unnamed_failures
+}
+
+// RemoteEnvironmentsSetUp is a remote environment's setup run: each run ends done, failed at a
+// step, or stopped at one (Stop, Not Now, the remote environment removed).
+message RemoteEnvironmentsSetUp {
+  uint32 done = 1;
+  RemoteEnvironmentsSetupStep failed_at = 2;
+  RemoteEnvironmentsSetupStep stopped_at = 3;
+}
+
+// RemoteEnvironmentsSetupStep is a step of a remote environment's setup, as its plan numbers them.
+message RemoteEnvironmentsSetupStep {
+  uint32 server = 1; // 1, bento's server in the account's home
+  uint32 docker = 2; // 2, Docker
+  uint32 sandbox = 3; // 3, a sandbox tried
+  uint32 sign_in = 4; // 4, the sign-in for the remote environment
+}
+
+message RemoteEnvironmentsServerUpdated {
+  uint32 ok = 1;
+  uint32 failed = 2;
+  uint32 refused_agent_starting = 3; // refused: an agent was starting there
+}
+
+// RemoteEnvironmentsAgentMoved is an agent that went on in a worktree on another
+// machine, by route: remote environment to remote environment goes through this Mac.
+message RemoteEnvironmentsAgentMoved {
+  uint32 mac_to_remote_environment = 1;
+  uint32 remote_environment_to_mac = 2;
+  uint32 remote_environment_to_remote_environment_through_mac = 3;
+  uint32 failed = 4; // any route; a cancel is no failure
+}
+
+// RemoteEnvironmentsWorktreeCreated is where a remote environment's worktree's repository came
+// from: the host cloned its origin, or this Mac sent it, the host not
+// reaching the origin.
+message RemoteEnvironmentsWorktreeCreated {
+  uint32 cloned_there = 1;
+  uint32 repository_sent_from_mac = 2;
+}
+
+// RemoteEnvironmentsKeyKinds are the kinds of account whose key goes to a remote environment.
+message RemoteEnvironmentsKeyKinds {
+  uint32 api_key = 1;
+  uint32 gateway = 2;
+  uint32 chatgpt_sign_in = 3;
+}
+
+// KeepRunningUsage is bento's helper keeping this Mac's agents and
+// shell tabs running when bento quits (Beta "Keep agents running when
+// bento quits"): how many, never which.
+message KeepRunningUsage {
+  uint32 quits_with_programs_kept = 1; // a quit that left agents or shell tabs running in the helper
+  uint32 agents_kept_at_quit = 2; // how many agents, every such quit together
+  uint32 shell_tabs_kept_at_quit = 3; // how many shell tabs, the same
+  uint32 agents_found_again = 4; // an agent the helper kept, attached again as bento started
+  KeepRunningAgentsGone agents_gone = 5; // an agent the helper no longer had
+  KeepRunningHelperUpdated helper_updated = 6; // a helper of another build met at a start
+  KeepRunningUpdateAnswered update_answered = 7; // the balloon of a helper that can't hand over
+  KeepRunningQuitAndEnd quit_and_end_agents = 8; // Quit and End Agents
+  KeepRunningSignInsRenewed sign_ins_renewed_while_closed = 9; // renewed by the helper, taken by bento at its start
+  // UsageReadingsDropped is a start that found readings the helper
+  // dropped over its bound while bento was closed: a limit set by guess.
+  uint32 usage_readings_dropped = 10;
+}
+
+message KeepRunningAgentsGone {
+  uint32 lost = 1; // the helper stopped or crashed
+  uint32 ended_from_menu_bar = 2; // End All Agents on the helper's mark while bento was closed
+}
+
+message KeepRunningHelperUpdated {
+  uint32 handed_over = 1; // in place: what it kept runs on
+  uint32 replaced = 2; // it kept nothing of this bento's: ended and started anew
+  uint32 cant_hand_over = 3; // it keeps agents: the balloon asks
+  uint32 failed = 4;
+}
+
+message KeepRunningUpdateAnswered {
+  uint32 when_idle = 1;
+  uint32 end_agents_and_update = 2;
+}
+
+message KeepRunningQuitAndEnd {
+  uint32 ok = 1;
+  uint32 failed = 2; // the helper didn't end them all: bento stays open
+}
+
+message KeepRunningSignInsRenewed {
+  uint32 claude = 1;
+  uint32 chatgpt = 2;
+  uint32 not_kept = 3; // renewed there, but bento couldn't keep it: the account signs in again
+}
+
+// StarAskUsage is the ask for a star on ThreeDotsLabs/bento (github-star
+// G8 a): counts only, no GitHub account.
+message StarAskUsage {
+  uint32 shown = 1; // the balloon came, by itself or from Help or Settings
+  uint32 starred = 2; // Star, written with the token
+  uint32 opened = 3; // the page opened in the browser: Open on GitHub, no sign-in, a token that can't star
+  uint32 already = 4; // Already Starred
+  uint32 later = 5; // Not Now, or the balloon's ×
+  uint32 no = 6; // No Thanks
+  uint32 undone = 7; // the star's Undo
+}

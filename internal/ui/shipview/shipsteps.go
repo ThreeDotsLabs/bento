@@ -225,13 +225,9 @@ func (u *ShipView) shipTick(gtx layout.Context, c *ShipCtx, it core.ApprovalItem
 	if !c.Card.Open() || it.Kind == core.KindMergeOn {
 		return layout.Dimensions{Size: image.Pt(gtx.Dp(size), gtx.Dp(size))}
 	}
-	return u.Ringed(gtx, &r.Tick, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
-		return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
-			return layout.UniformInset(1).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.CheckFace(gtx, u.Icons().Tick, !it.Off, r.Tick.Hovered(), false)
-			})
-		}))
-	})
+	tick := u.TickBox(&r.Tick, id+":tick", !it.Off)
+	tick.Room = size
+	return tick.Layout(gtx)
 }
 
 type stepWords struct{ title, pre, target, detail string }

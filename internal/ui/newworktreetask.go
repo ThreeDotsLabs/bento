@@ -158,6 +158,8 @@ type taskField struct {
 	cont                                                                *continueField
 	handOver                                                            *core.HandOverRow
 	cancelled                                                           *startCancelled
+	proposal                                                            *taskProposal
+	given                                                               taskBack
 }
 
 func (u *UI) newWorktreeEntry(sp core.Space, name string) uiview.SwitcherEntry {
@@ -327,7 +329,7 @@ func (u *UI) taskProblem(f *taskField) string {
 	if p := f.branchProblem(); p != "" {
 		return p
 	}
-	if note, block, _ := u.taskBranchNote(f); block {
+	if note, block, _ := u.taskBranchNote(f); block && !u.proposalInPlace(f) {
 		return note
 	}
 	if p := f.taskModelProblem(); p != "" {
@@ -335,6 +337,9 @@ func (u *UI) taskProblem(f *taskField) string {
 	}
 	if _, why := u.taskSignInProblem(f); why != "" {
 		return SignInRefusedWhy
+	}
+	if stop, ok := u.taskKnownStop(f); ok {
+		return stop.Words
 	}
 	if p := u.taskPlaceProblem(f); p != "" {
 		return p
@@ -346,6 +351,10 @@ func (u *UI) taskProblem(f *taskField) string {
 }
 
 func (u *UI) keepTaskDraft(f *taskField) {
+	if f.proposal != nil {
+		u.closeProposal(f)
+		return
+	}
 	if f.cont != nil {
 		u.keepContinueDraft(f)
 		return
@@ -354,6 +363,7 @@ func (u *UI) keepTaskDraft(f *taskField) {
 	if f.started {
 		return
 	}
+	u.keepStartBack(f)
 	text, images := f.text.Text(), f.images.images
 	if sp, ok := u.state.Space(f.space); ok {
 		text, images = draftBeside(f, sp, text, images)
@@ -364,6 +374,16 @@ func (u *UI) keepTaskDraft(f *taskField) {
 }
 
 func (u *UI) startTask(f *taskField, open bool) {
+	if u.sheetGuarded(f) {
+		return
+	}
+	if f.proposal != nil {
+		if f.proposal.gone || u.taskProblem(f) != "" {
+			return
+		}
+		u.startProposal(f, open)
+		return
+	}
 	if f.cont != nil {
 		u.startContinue(f, open)
 		return
@@ -380,6 +400,7 @@ func (u *UI) startTask(f *taskField, open bool) {
 	f.started = true
 	cmd.Sheet = true
 	u.forgetCancelledStart(f)
+	u.forgetStartBack(f)
 	u.CountUse(func(c *reportpb.Usage) { c.Worktrees.CreatedFrom.NewWorktreeSheet++ })
 	if sp, ok := u.state.Space(f.space); ok && f.draft != "" && strings.TrimSpace(sp.TaskDraft) == strings.TrimSpace(f.draft) {
 		u.sink.Push(core.SetTaskDraft{SpaceID: f.space})
@@ -601,6 +622,7 @@ func (u *UI) taskKeys(gtx layout.Context, f *taskField) bool {
 			u.sink.Push(core.SetTaskDraft{SpaceID: f.space})
 			f.draft = ""
 		}
+		u.forgetStartBack(f)
 	}
 	return false
 }
@@ -661,18 +683,27 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 	if f.cont == nil {
 		stops = u.taskProblem(f)
 	}
-	crumb, back := "", p.taskHasRows()
+	if f.proposal != nil {
+		title, place = u.proposalTitle(f, name), proposalPlace(f)
+		if _, _, _, ok := u.proposalRow(f); !ok {
+			f.proposal.gone = true
+			problem, problemRed = f.proposal.who+" withdrew this start", false
+		} else if u.proposalInPlace(f) && goTo {
+			problem, problemRed, goTo = "Opens in "+strings.TrimSpace(f.branch.Text())+"'s worktree, which is there already", false, false
+		}
+	}
+	crumb, back := "", p.taskHasRows() && f.proposal == nil
 	switch {
 	case back && at.Card:
 		crumb = sp.Name + " / " + at.Wt.DisplayName()
 	case back:
 		crumb = "‹ New tab"
 	}
-	esc, notWords := "Close, Keeps Your Words", f.focus != taskFocusText
+	esc, notWords := "Close", f.focus != taskFocusText
 	if back {
-		esc = "Back, Keeps Your Words"
+		esc = "Back"
 	}
-	escKey := kit.FootKey{ID: "esc", Keys: keymap.KeyWord(key.NameEscape), Word: esc, Short: strings.SplitN(esc, ",", 2)[0], Press: true}
+	escKey := kit.FootKey{ID: "esc", Keys: keymap.KeyWord(key.NameEscape), Word: esc, Press: true}
 	keys := u.taskChipFoot(f, name, escKey)
 	if keys == nil {
 		keys = []kit.FootKey{
@@ -749,6 +780,7 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 						return u.taskEffortSwitch(gtx, f)
 					})
 				}),
+				layout.Rigid(u.taskFailedBox(f)),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Top: asksheet.Gap, Bottom: asksheet.Gap}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						size := image.Pt(gtx.Constraints.Max.X, max(1, gtx.Dp(1)))
@@ -773,6 +805,7 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.taskAccountLine(f)(gtx)
 				}),
+				layout.Rigid(u.proposalSteps(f)),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if f.cont == nil {
 						return layout.Dimensions{}
@@ -797,8 +830,9 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 						)
 					})
 				}),
+				layout.Rigid(u.taskKnownStopLine(f)),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if problem == "" {
+					if stop, ok := u.taskKnownStop(f); problem == "" || ok && problem == stop.Words {
 						return layout.Dimensions{}
 					}
 					ink, id := theme.Danger, "task-problem:red"
@@ -869,7 +903,7 @@ func (u *UI) taskHead(gtx layout.Context, f *taskField, crumb, title, place stri
 const taskCloseOut unit.Dp = 6
 
 func (u *UI) taskFoot(gtx layout.Context, f *taskField, keys []kit.FootKey, word string, empty bool, stops string) layout.Dimensions {
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.End}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			room := gtx.Constraints.Max.X
 			gtx.Constraints.Min.X = 0
@@ -880,6 +914,9 @@ func (u *UI) taskFoot(gtx layout.Context, f *taskField, keys []kit.FootKey, word
 		}),
 		kit.Hspace(theme.Pad),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if f.proposal != nil {
+				return u.proposalButtons(gtx, f, stops)
+			}
 			if empty && f.cont == nil {
 				return u.taskButton(gtx, &f.start, "btn:task-open-claude", "Open "+word, keymap.Spell("↩"), true, stops)
 			}
@@ -889,7 +926,7 @@ func (u *UI) taskFoot(gtx layout.Context, f *taskField, keys []kit.FootKey, word
 				}),
 				kit.Hspace(theme.Pad),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.taskButton(gtx, &f.start, "btn:task-start", "Start in Background", keymap.Spell("↩"), true, stops)
+					return u.taskButton(gtx, &f.start, "btn:task-start", u.startLabel(f), keymap.Spell("↩"), true, stops)
 				}),
 			)
 		}),
@@ -910,7 +947,7 @@ func (u *UI) taskButton(gtx layout.Context, c *widget.Clickable, id, label, chor
 func (u *UI) taskBranchLine(f *taskField) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		state, _ := u.taskBranch(f)
-		picks := f.cont == nil && state != branchExists
+		picks := f.cont == nil && state != branchExists && !u.proposalInPlace(f)
 		name := func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(taskFieldBranchWidth))
 			focused := gtx.Source.Focused(&f.branch)

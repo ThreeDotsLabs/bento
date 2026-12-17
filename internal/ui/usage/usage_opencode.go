@@ -18,10 +18,9 @@ func (u *Usage) opencodeAccountRows(ag core.Agent) []AccountRow {
 			order = append(order, p)
 		}
 	}
-	sandboxed := u.State().RunsSandboxed(ag.PaneID)
-	_, wt, _, _ := u.State().Pane(ag.PaneID)
-	onRemEnv := wt.RemEnv != ""
-	sandboxed = sandboxed || onRemEnv
+	sandboxed := u.State().OpencodeBoxed(ag.PaneID)
+	pl, _ := u.State().PlaceOfPane(ag.PaneID)
+	onRemEnv := pl.ReachedThroughItsServer()
 	var rows []AccountRow
 	for _, p := range order {
 		cur, _, hasCur := u.State().ProviderAccountFor(ag.PaneID, p)
@@ -43,7 +42,7 @@ func (u *Usage) opencodeAccountRows(ag core.Agent) []AccountRow {
 			switch {
 			case r.Current:
 				r.Off = true
-			case hasCur && !onRemEnv:
+			case hasCur && pl.SwapsAccountsMidTurn():
 				r.Hint = "Move here · next request"
 			default:
 				r.Hint, r.Restart = "Move here · its conversation resumes", true

@@ -20,7 +20,7 @@ import (
 
 const (
 	BrewCask    = "threedotslabs/tap/bento"
-	BrewCaskURL = "https://raw.githubusercontent.com/ThreeDotsLabs/homebrew-tap/main/Casks/bento.rb"
+	BrewCaskURL = "https://bento.threedots.tech/brew/bento.rb"
 )
 
 const brewCheckEvery = 30 * time.Minute
@@ -31,6 +31,7 @@ type Brew struct {
 	Wake            func()
 	Fetch           func(ctx context.Context, url string) ([]byte, error)
 	Brew            func(ctx context.Context, args ...string) ([]byte, error)
+	Force           bool
 
 	fsys      files.FS
 	mu        sync.Mutex
@@ -153,7 +154,7 @@ func (b *Brew) refresh(ctx context.Context) {
 	b.mu.Lock()
 	b.latest = latest
 	b.mu.Unlock()
-	b.set(func(s *Status) { s.Available = newer })
+	b.set(func(s *Status) { s.Available = newer || b.Force })
 }
 
 func (b *Brew) Run(ctx context.Context) {
@@ -212,7 +213,11 @@ func (b *Brew) upgrade(ctx context.Context) error {
 			leave("bento stopped on an error of its own")
 		}
 	}()
-	out, err = b.Brew(ctx, "upgrade", "--cask", b.Cask)
+	verb := "upgrade"
+	if b.Force {
+		verb = "reinstall"
+	}
+	out, err = b.Brew(ctx, verb, "--cask", b.Cask)
 	left = true
 	if err != nil {
 		f := &Failed{Sentence: "Homebrew didn't install the new bento.", Program: "brew", Output: kept(string(out)), Err: err}
@@ -224,7 +229,7 @@ func (b *Brew) upgrade(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !newerVersion(installed, b.Version) {
+	if !newerVersion(installed, b.Version) && !b.Force {
 		b.mu.Lock()
 		latest := b.latest
 		b.mu.Unlock()

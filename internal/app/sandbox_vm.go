@@ -380,10 +380,11 @@ func (a *App) vmBase(s *sandboxStart) (need, spare []vm.Mount) {
 	if h, err := a.Files.UserHomeDir(); err == nil {
 		add(filepath.Join(h, ".agents", "skills"), s.sb.Skills == core.SkillsWrite)
 		if s.sb.Skills == core.SkillsWrite {
-			for _, f := range skillsFolders(a.Files, s.agentKind(), claudeHome, a.terminalCodexHome(), h) {
+			folders, _ := a.skillHoldFor(s.sp, s.sb, s.settings).hold(skillsFolders(a.Files, s.agentKind(), claudeHome, a.terminalCodexHome(), h))
+			for _, f := range folders {
 				add(f.Source, true)
 				for _, l := range f.Links {
-					add(l.Source, true)
+					add(l.Source, !l.ReadOnly)
 				}
 			}
 		}
@@ -407,8 +408,7 @@ func (a *App) vmStillOurs(sp core.Space, had []vm.Mount) []vm.Mount {
 		}
 	}
 	return slices.DeleteFunc(slices.Clone(had), func(m vm.Mount) bool {
-		_, _, remote := remenv.SplitRemEnvPath(m.Path)
-		return remote || removed[m.Path]
+		return remenv.IsHostsPath(m.Path) || removed[m.Path]
 	})
 }
 
@@ -417,7 +417,7 @@ func (a *App) vmSpareWorktrees(s *sandboxStart) []vm.Mount {
 	for i := len(s.sp.Worktrees) - 1; i >= 0; i-- {
 		wt := s.sp.Worktrees[i]
 		p := filepath.Clean(expandPath(a.Files, wt.Path))
-		if wt.RemEnv != "" || p == filepath.Clean(expandPath(a.Files, s.worktree)) {
+		if !a.State.WorktreePlace(wt).FoldersOnThisMac() || p == filepath.Clean(expandPath(a.Files, s.worktree)) {
 			continue
 		}
 		if _, err := a.Files.Stat(p); err != nil {

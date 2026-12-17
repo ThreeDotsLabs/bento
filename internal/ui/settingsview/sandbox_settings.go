@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -222,20 +223,66 @@ func (u *SettingsView) macConfig(f *SandboxForm) (sandbox.MacConfig, bool) {
 	return src.MacConfig()
 }
 
-func skillsConfirm() *sandboxConfirm {
+func skillsConfirm(cfg sandbox.MacConfig, known bool) *sandboxConfirm {
+	links := slices.Clone(cfg.SkillLinks)
 	return &sandboxConfirm{
 		id:    "sandbox-skills-ask",
 		title: "Let agents in %s change the skills in your home folder?",
 		rows: []confirmRow{
 			{kind: "Reaches", value: "Claude Code's ~/.claude/skills and where its links lead, Codex's ~/.agents/skills and ~/.codex/skills: they can change, add and delete skills there"},
+			skillLinksRow(cfg, known),
 			{kind: "Gets", value: "Claude Code and Codex on your Mac use what they change"},
 			{kind: "Keeps", value: "the rest of ~/.claude and ~/.codex as Home config says"},
 			{kind: "Until", value: consentUntil},
 		},
 		button: "Let Them Change Skills",
 		grant:  core.GrantSkills, value: string(core.SkillsWrite),
-		apply: func(f *SandboxForm) { f.Sb.Skills = core.SkillsWrite },
+		apply: func(f *SandboxForm) {
+			f.Sb.Skills = core.SkillsWrite
+			if known {
+				f.takeSkillLinks(links)
+			}
+		},
 	}
+}
+
+func skillLinksConfirm(cfg sandbox.MacConfig, known bool) *sandboxConfirm {
+	links := slices.Clone(cfg.SkillLinks)
+	return &sandboxConfirm{
+		id:    "sandbox-skill-links-ask",
+		title: "Let agents in %s read where these skills links lead?",
+		rows: []confirmRow{
+			skillLinksRow(cfg, known),
+			{kind: "Until", value: "you choose again here, or Skills write is revoked"},
+		},
+		button: "Bring These Links",
+		apply: func(f *SandboxForm) {
+			if known {
+				f.takeSkillLinks(links)
+			}
+		},
+	}
+}
+
+func skillLinksRow(cfg sandbox.MacConfig, known bool) confirmRow {
+	if !known {
+		return confirmRow{kind: "Links", value: "not read yet: none out of the skills folders until you choose them under Skills"}
+	}
+	if len(cfg.SkillLinks) == 0 {
+		return confirmRow{kind: "Links", value: "none lead out of the skills folders now; one made later is left out"}
+	}
+	var names []string
+	for _, l := range cfg.SkillLinks {
+		names = append(names, tildeIn(cfg.Home, l.Path)+" → "+tildeIn(cfg.Home, l.To))
+	}
+	return confirmRow{kind: "Links", value: strings.Join(names, "; ") + ": read-only. One made later, or led elsewhere, is left out"}
+}
+
+func tildeIn(home, p string) string {
+	if rest, ok := strings.CutPrefix(p, home+"/"); ok && home != "" {
+		return "~/" + rest
+	}
+	return p
 }
 
 func GitRowHelp(level core.GitLevel) string {
@@ -391,6 +438,9 @@ func (u *SettingsView) optionEffect(f *SandboxForm, o sandbox.Option) (effect, s
 		}
 		return strings.Join(names, ", "), "", hasMacCache(sb)
 	case sandbox.OptNetwork:
+		if sb.Network == core.NetUnset && !sb.Type.Containers() {
+			return "None chosen: as Open", "agents reach services on your Mac and local network", false
+		}
 		if sb.Network == core.NetUnset {
 			return "Not chosen: choose one to start agents", "", true
 		}
@@ -458,11 +508,11 @@ func (u *SettingsView) optionEffect(f *SandboxForm, o sandbox.Option) (effect, s
 		}
 		words, from := core.SandboxAgentCommand(sb, command)
 		if from == core.CommandFromSandboxing {
-			return words, "sandbox.agent in the space's file, over the Agent tab's Command: change it there.", true
+			return words, "sandbox.agent in the space's file overrides the Agent tab's Command.", true
 		}
-		sub := "The Agent tab's Command, one for every agent tab. The selected agent in the version on your Mac."
+		sub := "From the Agent tab's Command, using the version on your Mac."
 		if sb.Image.OwnClaude {
-			sub = "The Agent tab's Command, one for every agent tab. The image's own agent."
+			sub = "From the Agent tab's Command, using the image's built-in agent."
 		}
 		return kit.CmpOr(words, "claude"), sub, false
 	case sandbox.OptSetup:
@@ -499,7 +549,7 @@ func (u *SettingsView) optionEffect(f *SandboxForm, o sandbox.Option) (effect, s
 		return u.gpuEffect(sb)
 	case sandbox.OptSudo:
 		if sb.AllowSudo {
-			return "Allowed: root inside the container", "Install packages and change system files; never your Mac or other containers. A tab gets it when it starts again.", true
+			return "Allowed: root inside the container", "Install packages and edit system files in this container only (never your Mac or other containers). Applies on next start.", true
 		}
 		return "Not allowed: the agent is never root", "", false
 	}
@@ -780,7 +830,7 @@ func dockerChoice(t core.SandboxType) string {
 
 func dockerChoiceWhy(t core.SandboxType) string {
 	if t == core.SandboxVM {
-		return "docker, compose and tests that start containers work, against the VM's Docker: they see everything in the VM, past the git and .bento rules, never your Mac. Asks first."
+		return "docker, compose, and container tests use the VM's Docker daemon; they can see everything in the VM regardless of git and .bento rules, never your Mac. Asks first."
 	}
-	return "The agent controls your engine: any folder on your Mac. Asks first."
+	return "Gives the agent access to your Docker socket and any folder on your Mac. Asks first."
 }

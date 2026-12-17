@@ -232,6 +232,10 @@ func (a *App) ringDue(now time.Time, ev notify.Event) {
 		what = "Needs your input"
 	}
 	r.ping = core.Ping{ID: ag.ID, AgentID: ag.ID, Kind: core.PingInput, Title: title, Where: where, What: what, Detail: detail}
+	if ev.Kind != notify.Done && a.State.WaitKindOf(&ag) == core.WaitHold {
+		r.ping.HoldAsks = true
+		a.holdRang(ag)
+	}
 	if ev.Kind == notify.Done {
 		r.ping.Kind, r.ping.What, r.ping.Detail = core.PingDone, "Finished", ""
 	}

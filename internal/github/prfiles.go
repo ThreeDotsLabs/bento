@@ -10,6 +10,9 @@ import (
 const prFilesPages = 30
 
 func (c *Client) PRFiles(ctx context.Context, repo forge.Repo, number int) ([]forge.PRFile, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return nil, err
+	}
 	var out []forge.PRFile
 	for page := 1; page <= prFilesPages; page++ {
 		var got []struct {

@@ -19,6 +19,7 @@ const (
 	placeAgents        keyPlace = "agents"
 	placeCommit        keyPlace = "commit"
 	placePulls         keyPlace = "pulls"
+	placeBranch        keyPlace = "branch"
 	placeFiles         keyPlace = "files"
 	placeCompose       keyPlace = "compose"
 	placeFind          keyPlace = "find"
@@ -61,13 +62,13 @@ var areaPlaces = map[uiview.FocusArea]keyPlace{
 	uiview.AreaAgents:    placeAgents,
 	uiview.AreaCommit:    placeCommit,
 	uiview.AreaPulls:     placePulls,
+	uiview.AreaBranch:    placeBranch,
 	uiview.AreaConcierge: placeConcierge,
 	uiview.AreaFind:      placeFind,
 	uiview.AreaFiles:     placeFiles,
 	uiview.AreaCompose:   placeCompose,
 	uiview.AreaOverview:  placeOverview,
 	uiview.AreaTerminal:  placeTerminal,
-	uiview.AreaFeedback:  placeOver,
 }
 
 type placeSpec struct {
@@ -145,6 +146,7 @@ var (
 			return list != "" && len(u.RowButtonNames(list)) > 0
 		}}
 	agentsTyped = lineEntry{id: "filter", typed: true, word: "to write to the agent", name: "Write to the Agent",
+		vimWord: "Filter", vimName: "Filter the List",
 		lit:   (*UI).typesIntoAgent,
 		press: func(u *UI, _ layout.Context, _ key.Name) { u.listIntoPane() }}
 	agentsFilter = lineEntry{id: "find", action: keymap.FilterAgents, word: "Filter", name: "Filter the List"}
@@ -182,7 +184,14 @@ var keyPlaces = map[keyPlace]placeSpec{
 		rowButton("Its Buttons", "Onto the Row's Tick and Its Reviewed Eye"),
 		entryFilter, entryMenu, entryResize, entryNarrower, entryWider, entryTab, entryBack,
 	}},
-	placePulls: {title: toolTitle(uiview.TwPulls), entries: []lineEntry{
+	placeBranch: {title: toolTitle(uiview.TwBranch), entries: []lineEntry{
+		entryMove, entryOpen,
+		fold(func(u *UI) bool { return u.PullsHeaderOn() }),
+		{id: "filter", typed: true, word: "to search", name: "Search the Files", lit: func(u *UI) bool { return u.Br.TreeShown() }},
+		rowButton("Its Button", "Onto the Row's Button: a File's or Folder's Reviewed Eye"),
+		entryMenu, entryResize, entryNarrower, entryWider, entryTab, entryBack,
+	}},
+	placePulls: {title: func(u *UI) string { return u.windowTitle(uiview.TwPulls) }, entries: []lineEntry{
 		entryMove, entryOpen,
 		fold(func(u *UI) bool { return u.PullsHeaderOn() }),
 		{id: "filter", typed: true, word: "to search", name: "Search the List", lit: func(u *UI) bool {
@@ -263,6 +272,13 @@ var keyPlaces = map[keyPlace]placeSpec{
 	panePlace(core.PaneSandboxes): {none: noneButtons},
 	panePlace(core.PaneRemEnv):    {none: noneButtons},
 	panePlace(core.PaneGitHub):    {none: noneButtons},
+	panePlace(core.PaneCommit): {title: (*UI).paneTitle, entries: []lineEntry{
+		entryScroll, entryPage,
+		{id: "next-change", action: keymap.NextChange, word: "Next Change", name: "Next Change"},
+		{id: "next-file", action: keymap.NextFile, word: "Next File", name: "Next File"},
+		{id: "comment", action: keymap.CommentOnLines, word: "Comment", name: "Comment on Lines…"},
+		entryTabMenu, entryTab, entryPaneBack,
+	}},
 
 	panePlace(core.PaneDiff): {title: (*UI).paneTitle, entries: []lineEntry{
 		entryScroll, entryPage,
@@ -284,10 +300,11 @@ var keyPlaces = map[keyPlace]placeSpec{
 		{id: "comment", action: keymap.CommentOnLines, word: "Comment", name: "Comment on Lines…"},
 		entryTabMenu, entryTab, entryPaneBack,
 	}},
-	panePlace(core.PanePR):    {title: (*UI).paneTitle, entries: []lineEntry{entryScroll, entryPage, entryTabMenu, entryTab, entryPaneBack}},
-	panePlace(core.PaneUsage): {title: (*UI).paneTitle, entries: []lineEntry{entryScroll, entryPage, entryTabMenu, entryTab, entryPaneBack}},
-	panePlace(core.PanePerf):  {title: (*UI).paneTitle, entries: []lineEntry{entryScroll, entryPage, entryTabMenu, entryTab, entryPaneBack}},
-	panePlace(core.PaneShip):  {title: (*UI).paneTitle, entries: []lineEntry{entryScroll, entryPage, entryTabMenu, entryTab, entryPaneBack}},
+	panePlace(core.PanePR):       {title: (*UI).paneTitle, entries: []lineEntry{entryScroll, entryPage, entryTabMenu, entryTab, entryPaneBack}},
+	panePlace(core.PaneUsage):    {title: (*UI).paneTitle, entries: []lineEntry{entryScroll, entryPage, entryTabMenu, entryTab, entryPaneBack}},
+	panePlace(core.PaneFeedback): {title: (*UI).paneTitle, entries: []lineEntry{entryTabMenu, entryTab, entryPaneBack}},
+	panePlace(core.PanePerf):     {title: (*UI).paneTitle, entries: []lineEntry{entryScroll, entryPage, entryTabMenu, entryTab, entryPaneBack}},
+	panePlace(core.PaneShip):     {title: (*UI).paneTitle, entries: []lineEntry{entryScroll, entryPage, entryTabMenu, entryTab, entryPaneBack}},
 }
 
 func (u *UI) keyPlaceNow(gtx layout.Context) keyPlace {
@@ -342,6 +359,8 @@ func (u *UI) panePlaceNow() keyPlace {
 			return placeDiffMd
 		case v.ReadingTyping():
 			return placeDiffTyped
+		case tab.Kind() == core.PaneCommit:
+			return panePlace(core.PaneCommit)
 		}
 		return panePlace(core.PaneDiff)
 	}

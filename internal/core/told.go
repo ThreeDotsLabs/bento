@@ -14,6 +14,7 @@ func (s *State) ToldAgent(n Notice) (w WorkingAgent, st Status, ok bool) {
 }
 
 func (s *State) NoticeAsShown(n Notice) Notice {
+	n = s.updateFollows(n)
 	if n.Told == "" {
 		return n
 	}

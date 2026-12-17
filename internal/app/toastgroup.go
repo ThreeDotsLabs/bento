@@ -254,6 +254,20 @@ func (a *App) ToastClicked(now time.Time, click string) string {
 	return s.click
 }
 
+func (a *App) withdrawToastOf(click string) {
+	w, ok := a.Toaster.(notify.Withdrawer)
+	if !ok {
+		return
+	}
+	w.Withdraw(click)
+	for id, s := range a.toasts.shows {
+		if s.one && s.click == click {
+			a.toasts.forget(id)
+			w.Withdraw(id)
+		}
+	}
+}
+
 func (t *toasts) remember(id string, s bannerShows) {
 	if t.shows == nil {
 		t.shows = map[string]bannerShows{}

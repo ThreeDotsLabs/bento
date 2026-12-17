@@ -15,7 +15,7 @@ import (
 const ScriptKeyPrefix = "mac.scripts."
 
 func Proposable(key string) bool {
-	return key == core.AgentToolsKey || key == core.NewWorktreesOnKey || key == "mac.github-reads" || key == core.ForwardRulesKey || strings.HasPrefix(key, ScriptKeyPrefix)
+	return key == core.AgentToolsKey || key == core.NewWorktreesOnKey || key == core.RepoTrustKey || key == "mac.github-reads" || key == core.ForwardRulesKey || strings.HasPrefix(key, ScriptKeyPrefix)
 }
 
 func scriptOf(scripts []core.Script, key string) (core.Script, bool) {
@@ -44,6 +44,14 @@ func MacText(st *core.State, sp core.Space, scripts []core.Script, key string) (
 		return core.ThisMac, true
 	case key == "mac.github-reads":
 		return GitHubReadsText(sp.GitHub), true
+	case key == core.RepoTrustKey:
+		if sp.Path == "" {
+			return "", false
+		}
+		if st.RepoTrustOf(sp.ID).Trusted {
+			return core.RepoTrustTrusted, true
+		}
+		return core.RepoTrustRestricted, true
 	case key == core.ForwardRulesKey:
 		return core.ForwardRulesText(sp.AlwaysForward), true
 	case strings.HasPrefix(key, ScriptKeyPrefix):
@@ -80,6 +88,16 @@ func MacCommand(st *core.State, sp core.Space, scripts []core.Script, key, text 
 			return nil, fmt.Errorf("no remote environment named %q: list_remote_environments lists them; %q is the Mac", text, core.ThisMac)
 		}
 		return core.SetSpaceNewWorktreesOn{SpaceID: sp.ID, RemEnv: h.ID}, nil
+	case key == core.RepoTrustKey:
+		if sp.Path == "" {
+			return nil, fmt.Errorf("%s has no folder: there is no repository's file to trust", sp.Name)
+		}
+		switch text {
+		case core.RepoTrustTrusted, core.RepoTrustRestricted:
+		default:
+			return nil, fmt.Errorf("%s takes %s or %s, not %q", key, core.RepoTrustRestricted, core.RepoTrustTrusted, text)
+		}
+		return core.SetRepoTrust{SpaceID: sp.ID, Trusted: text == core.RepoTrustTrusted, Asker: core.TrustByCard, Via: core.TrustViaCard}, nil
 	case key == "mac.github-reads":
 		rows, err := ParseGitHubReads(text)
 		if err != nil {
@@ -276,6 +294,13 @@ func macValueLabel(key, text string) (string, bool) {
 	switch {
 	case key == "mac.github-reads":
 		return githubReadsWords(text), true
+	case key == core.RepoTrustKey:
+		switch strings.TrimSpace(text) {
+		case core.RepoTrustTrusted:
+			return "Trusted", true
+		case core.RepoTrustRestricted:
+			return "Restricted", true
+		}
 	case key == core.ForwardRulesKey:
 		return forwardRulesWords(text), true
 	case strings.HasPrefix(key, ScriptKeyPrefix):

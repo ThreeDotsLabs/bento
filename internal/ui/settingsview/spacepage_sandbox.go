@@ -419,19 +419,21 @@ func (u *SettingsView) sandboxFoot(p *SpacePage) {
 	p.InGroup(func(gtx layout.Context) layout.Dimensions { return u.scriptsLine(gtx, d) }, "mac.script-consent")
 }
 
+const macNoNetwork = "None chosen: agents reach services on your Mac and local network, as with Open."
+
 func networkLine(t core.SandboxType, m core.NetworkMode) string {
 	switch m {
 	case core.NetNoLocal:
-		return "The internet and bento; your Mac and your network only as Let through lists them."
+		return "Internet and bento; your Mac and local network only as listed in Let through."
 	case core.NetOpen:
-		return "Agents reach services on your Mac and on your network."
+		return "Agents reach services on your Mac and local network."
 	case core.NetHost:
 		if t == core.SandboxVM {
-			return "The VM's ports are on your Mac's localhost; agents reach your Mac and your network."
+			return "VM ports bind to your Mac's localhost; agents reach your Mac and local network."
 		}
-		return "Agents are on your Mac's network: every port on it and on your network, as your Mac sees them."
+		return "Agents share your Mac's network: all ports on your Mac and local network are reachable."
 	case core.NetListed:
-		return "bento, the ports you list and HTTPS to anywhere; every other port is closed."
+		return "bento, listed ports, and HTTPS anywhere; all other ports are blocked."
 	}
 	return sandbox.NetworkName(m) + "."
 }
@@ -487,7 +489,7 @@ func (u *SettingsView) sandboxOptionRow(gtx layout.Context, p *SpacePage, o sand
 			p.Row(uiview.SetRow{Key: "sandbox.allow-sudo", Label: "Root (sudo)", GreyW: u.availability(o, cell)})
 		default:
 			p.Row(uiview.SetRow{Key: "sandbox.allow-sudo", Label: "Root (sudo)", Caution: f.Sb.AllowSudo,
-				Help: "Every agent and shell in " + space + " is root inside its own container, never on your Mac or in other containers; what it installs goes with the container.",
+				Help: "Every agent and shell in " + space + " runs as root inside its own container, never on your Mac or in other containers. Installed packages stay inside that container.",
 				Control: func(gtx layout.Context) layout.Dimensions {
 					return u.switchOf(gtx, "checkbox:sandbox-sudo", f.Sb.AllowSudo, func(v bool) { f.Sb.AllowSudo = v })
 				}})
@@ -547,9 +549,13 @@ func (u *SettingsView) sandboxOptionRow(gtx layout.Context, p *SpacePage, o sand
 					f.Sb.Skills = m
 					return
 				}
-				f.Confirm = skillsConfirm()
+				cfg, known := u.macConfig(f)
+				f.Confirm = skillsConfirm(cfg, known)
 			})
 		}})
+		if f.Sb.Skills == core.SkillsWrite && grey == "" {
+			u.skillLinksRow(gtx, p, f)
+		}
 	case sandbox.OptGPU:
 		if grey != "" {
 			p.Row(uiview.SetRow{Key: "sandbox.extras", Id: "sandbox.gpu", Label: "GPU", GreyW: u.availability(o, cell)})
@@ -557,11 +563,11 @@ func (u *SettingsView) sandboxOptionRow(gtx layout.Context, p *SpacePage, o sand
 		}
 		space := u.spaceWords(f)
 		effect, sub, amber := u.gpuEffect(f.Sb)
-		box := "Use the engine host's GPU"
-		gives := "Every agent and shell in " + space + " gets the engine host's GPU devices, nothing else of it."
+		box := "Use the Docker engine's GPU"
+		gives := "Every agent and shell in " + space + " can use the Docker engine's GPU devices, and nothing else."
 		if f.Sb.Type == core.SandboxMac {
 			box = "Use the GPU (Metal), for tests that draw"
-			gives = "Every agent and shell in " + space + " draws with your Mac's GPU through Metal, nothing else of your Mac."
+			gives = "Every agent and shell in " + space + " can use your Mac's GPU via Metal, and nothing else."
 		}
 		help := gives
 		switch {
@@ -595,9 +601,9 @@ func (u *SettingsView) sandboxOptionRow(gtx layout.Context, p *SpacePage, o sand
 				on = append(on, x.words)
 			}
 		}
-		help := "WebKit, for tests that render in a web view; new terminals, for tests and tools that open one."
+		help := "WebKit for tests that render a web view; new terminals for tests and tools that open one."
 		if len(on) > 0 {
-			help = "Every agent in " + u.spaceWords(f) + " gets " + joinAnd(on) + ", past the Mac sandbox's default."
+			help = "Allows every agent in " + u.spaceWords(f) + " to use " + joinAnd(on) + ", beyond the Mac sandbox's default."
 		}
 		p.Row(uiview.SetRow{Key: "sandbox.extras", Id: "sandbox.extras", Label: "Extras", Help: help, Caution: len(on) > 0, Control: func(gtx layout.Context) layout.Dimensions {
 			extra := func(id, x, words string) layout.FlexChild {
@@ -808,13 +814,13 @@ func (u *SettingsView) applyInline(f *SandboxForm, o sandbox.Option) {
 func dockerHelp(sb core.Sandbox) string {
 	switch {
 	case sb.Docker == core.DockerSocket && sb.Type == core.SandboxVM:
-		return "Containers it starts see everything in this VM, past the git and .bento rules; never your Mac."
+		return "Containers started inside can access everything in this VM, bypassing git and .bento rules, never your Mac."
 	case sb.Docker == core.DockerSocket:
-		return "The agent controls your engine, which can mount any folder on your Mac: the same as no sandbox for what it does with Docker."
+		return "Agents control your Docker engine, which can mount any folder on your Mac—equivalent to no sandbox for Docker actions."
 	case sb.Type == core.SandboxVM:
-		return "None: the VM's own Docker is one choice away; it never reaches your Mac's."
+		return "Docker isn't available inside; the VM's own Docker is available one option over and never reaches your Mac."
 	}
-	return "None: docker isn't there for the agent; compose stays on your Mac."
+	return "Docker isn't available inside the sandbox; compose stays on your Mac."
 }
 
 func (u *SettingsView) networkRow(gtx layout.Context, p *SpacePage, grey string) {
@@ -832,8 +838,13 @@ func (u *SettingsView) networkRow(gtx layout.Context, p *SpacePage, grey string)
 		}
 	}
 	help := "Not chosen: choose one to start agents."
-	if on >= 0 {
+	switch {
+	case on >= 0:
 		help = networkLine(f.Sb.Type, words[on].Mode)
+	case !f.Sb.Type.Containers():
+		help = macNoNetwork
+	case f.NetworkHeld():
+		help = "Not chosen: Runs in " + uiview.PresetName(f.Sb.Type) + " isn't saved until you choose one."
 	}
 	if on >= 0 {
 		help += remEnvNetworkWords(u.State(), p.Sp, f.Sb)
@@ -955,8 +966,8 @@ func (u *SettingsView) alwaysForwardRow(p *SpacePage, f *SandboxForm) {
 }
 
 func AlwaysForwardNote(space string) string {
-	return "Forwarded by itself when the port starts to listen, in every agent's sandbox in " + space +
-		", on this Mac, to the same number on localhost. Any program on this Mac reaches it there; no other device does."
+	return "Automatically forwards listening ports from agent sandboxes in " + space +
+		" to the same localhost port on this Mac. Only programs on this Mac can reach them."
 }
 
 func (u *SettingsView) forwardRuleLine(gtx layout.Context, id string, port int, name, kept string, drop *widget.Clickable, dropID string) layout.Dimensions {
@@ -1122,15 +1133,15 @@ func memoryLine(l core.SandboxLimits, totalMB int, engine string) string {
 	switch {
 	case totalMB > 0 && l.MemoryPct == 0 && l.MemoryMB > totalMB:
 		who := kit.CmpOr(engine, "the engine")
-		return strings.ToUpper(who[:1]) + who[1:] + " has " + gbWords(totalMB) + ": each agent gets at most that; past it, its container is stopped."
+		return strings.ToUpper(who[:1]) + who[1:] + " has " + gbWords(totalMB) + ": each agent gets up to that limit before its container stops."
 	case totalMB > 0 && l.MemoryPct > 0:
-		return "For each agent, " + gbWords(totalMB*l.MemoryPct/100) + has + "; past it, its container is stopped."
+		return "Up to " + gbWords(totalMB*l.MemoryPct/100) + has + " per agent before its container stops."
 	case totalMB > 0:
-		return fmt.Sprintf("For each agent, %d%%", memMB(l, totalMB)*100/totalMB) + has + "; past it, its container is stopped."
+		return fmt.Sprintf("Up to %d%%", memMB(l, totalMB)*100/totalMB) + has + " per agent before its container stops."
 	case l.MemoryPct > 0:
-		return "For each agent, of what the engine has; past it, its container is stopped."
+		return "Up to this share of the engine's memory per agent before its container stops."
 	}
-	return "For each agent; past it, its container is stopped."
+	return "Per agent; exceeding this stops the container."
 }
 
 func memMB(l core.SandboxLimits, totalMB int) int {
@@ -1364,27 +1375,27 @@ func remEnvNetworkWords(s *core.State, sp core.Space, sb core.Sandbox) string {
 	if len(all) == 1 {
 		own = all[0] + "'s own addresses"
 	}
-	hostIs := "Docker's own network, nothing held: the internet and whatever that network reaches, never " + own + "."
+	hostIs := "Docker's own network (the internet and whatever that network reaches, excluding " + own + ")."
 	if sb.Network == core.NetHost {
-		return " On " + strings.Join(all, " and ") + ", Host is " + hostIs
+		return " On " + strings.Join(all, " and ") + ", Host uses " + hostIs
 	}
 	if !sb.NoNetworkOnRemEnv() {
-		return " On " + strings.Join(all, " and ") + " its agents use Docker's own network there, never the machine's addresses. Host there is " + hostIs
+		return " On " + strings.Join(all, " and ") + ", agents use Docker's own network rather than the machine's addresses. Host uses " + hostIs
 	}
 	out := ""
 	if len(held) > 0 {
 		on := strings.Join(held, " and ")
 		if sb.Network == core.NetListed {
-			out += " On " + on + ": HTTPS to the internet alone; a program there that doesn't go through a proxy reaches nothing."
+			out += " On " + on + ": HTTPS to the internet only; programs that don't use a proxy reach nothing."
 		} else {
-			out += " On " + on + " the same: the internet and what Let through lists, nothing of " + on + "'s own network; a program there that doesn't go through a proxy reaches nothing."
+			out += " On " + on + ": the internet and Let through entries only, excluding " + on + "'s own network; programs that don't use a proxy reach nothing."
 		}
 	}
 	if len(old) > 0 {
-		out += " On " + strings.Join(old, " and ") + fmt.Sprintf(" its agents run with no network at all: needs bento's server %d on %s; the model still answers.", core.RemEnvNetworkSince, strings.Join(old, " and "))
+		out += " On " + strings.Join(old, " and ") + fmt.Sprintf(", agents run without network access (requires bento's server %d on %s; the model still responds).", core.RemEnvNetworkSince, strings.Join(old, " and "))
 	}
 	if out != "" {
-		out += " Host there is " + hostIs
+		out += " Host uses " + hostIs
 	}
 	return out
 }
@@ -1399,4 +1410,36 @@ func cpuLimitRemEnv(s *core.State, sp core.Space, l core.SandboxLimits) (core.Re
 		}
 	}
 	return core.RemEnv{}, false
+}
+
+func (u *SettingsView) skillLinksRow(gtx layout.Context, p *SpacePage, f *SandboxForm) {
+	cfg, known := u.macConfig(f)
+	if f.chooseLinks.Clicked(gtx) {
+		f.Confirm = skillLinksConfirm(cfg, known)
+	}
+	links, chosen := u.State().Sandboxing.SkillLinksOf(f.spaceID)
+	if f.takeLinks {
+		links, chosen = f.skillLinks, true
+	}
+	help := SkillLinksWords(links, chosen, cfg.Home)
+	if !chosen && !f.takeLinks && u.State().Sandboxing.SkillLinksFromAStart(f.spaceID) {
+		help = "None out of the skills folders: the ones an earlier Bento took at a start aren't kept. Choose them again."
+	}
+	p.Row(uiview.SetRow{Id: "sandbox.skill-links", Label: "Links", Indent: true, NoTag: true,
+		Help: help, Caution: !chosen,
+		Control: u.smallButton(&f.chooseLinks, "sandbox-skill-links", sandbox.SkillsChooseLabel)})
+}
+
+func SkillLinksWords(links []core.SkillLink, chosen bool, home string) string {
+	switch {
+	case !chosen:
+		return "None out of the skills folders until you choose them: agents read only what is inside the skills folders."
+	case len(links) == 0:
+		return "None out of the skills folders. A link made later is left out."
+	}
+	var names []string
+	for _, l := range links {
+		names = append(names, tildeIn(home, l.Path)+" → "+tildeIn(home, l.To))
+	}
+	return "Read-only where they lead: " + strings.Join(names, "; ") + ". A link made later, or led elsewhere, is left out."
 }

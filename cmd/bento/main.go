@@ -72,6 +72,9 @@ import (
 )
 
 func main() {
+	if err := leaveAppImage(); err != nil {
+		log.Print(err)
+	}
 	if os.Getenv(sshremenv.AskpassSocketEnv) != "" && os.Getenv(sshremenv.AskpassTokenEnv) != "" {
 		os.Exit(sshremenv.AskpassMain(os.Args[1:], os.Getenv, os.Stdout))
 	}
@@ -129,7 +132,8 @@ func main() {
 	}
 	statePath := flag.String("state", "", "path of the JSON state file (default: ~/.config/bento/state.json)")
 	flag.BoolVar(&printStartup, "print-startup", false, "print the startup timeline to stdout once the window is ready")
-	flag.BoolVar(&profiling, "profile", false, "record a CPU profile every 10 minutes, each followed by a heap snapshot, into "+osdirs.LogShown("profiles")+" (a build from source takes the heap snapshots without it); on macOS Go's CPU profiler can end bento, go.dev/issue/52672")
+	flag.BoolVar(&profiling, "profile", false, "record a CPU profile every 10 minutes, each followed by a heap snapshot, into "+osdirs.LogShown("profiles")+" (a build from source records both without it); on macOS Go's CPU profiler can end bento, go.dev/issue/52672")
+	flag.BoolVar(&forceUpdate, "force-update", false, "offer the latest release even when this build is that version, to try the update itself (a release build)")
 	flag.Parse()
 	if play != nil && play.cpuProfile != "" {
 		f, err := macFiles.Create(play.cpuProfile)
@@ -216,14 +220,14 @@ func relaunch() error {
 			return nil
 		}
 	}
-	return syscall.Exec(exe, append([]string{exe}, os.Args[1:]...), handInstanceOver(macFiles.Environ(), claimLine))
+	return syscall.Exec(exe, append([]string{exe}, os.Args[1:]...), handInstanceOver(restartEnv(macFiles.Environ(), exe), claimLine))
 }
 
 var printStartup bool
 
 var profiling bool
 
-func snapshotHeapByDefault(sourceDir string) bool {
+func profileByDefault(sourceDir string) bool {
 	return sourceDir != ""
 }
 
@@ -235,12 +239,12 @@ const (
 )
 
 type boot struct {
-	done       chan struct{}
-	app        *app.App
-	view       *ui.UI
-	err        error
-	fonts      chan *theme.Theme
-	agentsNext chan struct{}
+	done          chan struct{}
+	app           *app.App
+	view          *ui.UI
+	err           error
+	fonts         chan *theme.Theme
+	windowMayOpen chan struct{}
 }
 
 const windowHold = 250 * time.Millisecond
@@ -282,8 +286,10 @@ func run(statePath string) error {
 		var raiser perf.Raiser
 		crash.Go("running bento's threads ahead of other programs'", func() { raiser.Keep(perfCtx, 0) })
 	}
-	profiler := perf.Profiler{Files: macFiles, Dir: perf.DefaultProfileDir(macFiles), Every: 10 * time.Minute, Keep: 36, CPU: profiling}
-	if profiling || snapshotHeapByDefault(sourceDir) {
+	launchProfiled := make(chan struct{})
+	endLaunchProfile := sync.OnceFunc(func() { time.AfterFunc(time.Second, func() { close(launchProfiled) }) })
+	profiler := perf.Profiler{Files: macFiles, Dir: perf.DefaultProfileDir(macFiles), Every: 10 * time.Minute, Keep: 36, CPU: profiling || profileByDefault(sourceDir), Launch: launchProfiled}
+	if profiler.CPU {
 		crash.Go("recording profiles", func() {
 			if err := profiler.Run(perfCtx); err != nil {
 				log.Printf("recording profiles: %v", err)
@@ -330,7 +336,7 @@ func run(statePath string) error {
 	if appVersion != "" {
 		crash.Go("registering with the desktop", func() {
 			if exe, err := os.Executable(); err == nil {
-				_ = desktop.register(exe)
+				_ = desktop.register(cmp.Or(appImage, exe))
 			}
 		})
 	}
@@ -393,20 +399,22 @@ func run(statePath string) error {
 	w.Option(opts...)
 
 	sink := &ui.Sink{}
-	b := &boot{done: make(chan struct{}), fonts: make(chan *theme.Theme, 1), agentsNext: make(chan struct{})}
-	agentsNext := sync.OnceFunc(func() { close(b.agentsNext) })
+	b := &boot{done: make(chan struct{}), fonts: make(chan *theme.Theme, 1), windowMayOpen: make(chan struct{})}
+	windowMayOpen := sync.OnceFunc(func() { close(b.windowMayOpen) })
 	crash.Go("starting bento", func() {
 		defer close(b.done)
 		if !crash.Guard("starting bento", func() {
-			b.app, b.view, b.err = load(ctx, rec, w, hooks, sink, statePath, st, state, clicks, b.fonts, agentsNext)
+			b.app, b.view, b.err = load(ctx, rec, w, hooks, sink, statePath, st, state, clicks, b.fonts, windowMayOpen)
 		}) {
 			b.err = fmt.Errorf("bento couldn't start; the details are in %s", crash.Default.Path())
 		}
 		if b.err == nil && perf.Supported {
+			_, perfSpan := rec.Start(ctx, "Performance sampler", "")
+			defer perfSpan.End()
 			b.app.Perf = sampler
 			sampler.SetTerminals(b.app)
 			b.view.SetPerf(sampler)
-			if profiling {
+			if profiler.CPU {
 				b.view.SetProfileDir(profiler.Dir)
 			}
 			if mins := b.app.State.Settings.Perf.Keep; mins > 0 {
@@ -512,7 +520,7 @@ func run(statePath string) error {
 	_, held := rec.Start(ctx, "Holding the window", "")
 	select {
 	case <-b.done:
-	case <-b.agentsNext:
+	case <-b.windowMayOpen:
 	case <-time.After(time.Until(launched.Add(windowHold))):
 	}
 	held.End()
@@ -555,6 +563,7 @@ func run(statePath string) error {
 		ev := w.Event()
 		mainProbe.Busy()
 		if v, ok := titlebar.ViewOf(ev); ok {
+			_, viewSpan := rec.Start(ctx, "Window's view", "")
 			nativeView = v
 			ctrltab.Install(v)
 			pinch.Watch(v, w.Invalidate)
@@ -641,6 +650,7 @@ func run(statePath string) error {
 				w.Invalidate()
 			})
 			titlebar.Unify(nativeView, theme.Surface, mode == theme.Dark, zoomedTitleBar(zoom))
+			viewSpan.End()
 		}
 		switch e := ev.(type) {
 		case gioapp.DestroyEvent:
@@ -687,11 +697,13 @@ func run(statePath string) error {
 				scrollpace.Focus(time.Now(), e.Config.Focused)
 			}
 			focused = e.Config.Focused
+			launchLog.focused(time.Now(), focused)
 			if view != nil {
 				view.SetWindowFocused(focused)
 			}
 			w.Invalidate()
 		case gioapp.FrameEvent:
+			frameBegan := time.Now()
 			if window != nil {
 				window.End()
 				window = nil
@@ -704,6 +716,7 @@ func run(statePath string) error {
 					if b.err != nil {
 						return b.err
 					}
+					_, setUp := rec.Start(ctx, "Setting up the window", "")
 					ready, a, view = true, b.app, b.view
 					a.Quit = func() { crash.Go("quitting", quit) }
 					fonts := newDemoFonts()
@@ -723,14 +736,26 @@ func run(statePath string) error {
 						view.SetUpdates(updates.source)
 						restartUpdated := func() {
 							updatedExecutable = filepath.Join(updates.bundle, "Contents", "MacOS", "bento")
+							if updates.executable != "" {
+								updatedExecutable = updates.executable
+							}
 							restart()
 						}
 						view.SetUpdateRestart(restartUpdated)
-						ready := readyMacVersionOf(filepath.Join(updates.bundle, "Contents", "MacOS", "bento"), a.Files.Stat, readyMacVersion)
+						readyBinary := filepath.Join(updates.bundle, "Contents", "MacOS", "bento")
+						if updates.executable != "" {
+							readyBinary = updates.executable
+						}
+						ready := readyMacVersionOf(readyBinary, a.Files.Stat, readyMacVersion)
 						view.SetUpdateReadyVersion(ready)
 						a.Updates, a.RestartUpdated, a.ReadyMacVersion = updates.source, restartUpdated, ready
-						if brew, ok := updates.source.(*selfupdate.Brew); ok {
-							brew.HoldQuit(a.HoldQuitWhileBrewInstalls)
+						switch u := updates.source.(type) {
+						case *selfupdate.Brew:
+							u.HoldQuit(a.HoldQuitWhileBrewInstalls)
+						case *selfupdate.AppZip:
+							u.HoldQuit(a.HoldQuitWhileAppSwaps)
+						case *selfupdate.Package:
+							u.TypeWith(a.TypeUpdate)
 						}
 					}
 					a.RestartBento = restart
@@ -748,6 +773,7 @@ func run(statePath string) error {
 					if !focused {
 						a.SetWindowFocused(time.Now(), false)
 					}
+					setUp.End()
 					frameCtx, firstFrame = rec.Start(ctx, phaseFirstFrame, "")
 					if play != nil {
 						win.First = true
@@ -762,6 +788,7 @@ func run(statePath string) error {
 					paint.Fill(gtx.Ops, theme.Bg)
 					gtx.Execute(op.InvalidateCmd{})
 					e.Frame(gtx.Ops)
+					launchLog.bootFrame(frameBegan, time.Now())
 					if tracer != nil {
 						tracer.frame(frameInfo{at: time.Now(), size: e.Size, scale: e.Metric.PxPerDp, booting: true}, gtx.Ops)
 					}
@@ -778,7 +805,8 @@ func run(statePath string) error {
 			now := time.Now()
 			meters.FrameStart(now)
 			scrollpace.FrameStart(now)
-			typepace.FrameStart(now)
+			keysPane, keysOut := a.KeysOutput()
+			typepace.FrameStart(now, typepace.Target{Pane: string(keysPane), Out: keysOut})
 			if restartAsked.Swap(false) {
 				crash.Guard("restarting to update", view.RestartToUpdate)
 			}
@@ -878,10 +906,12 @@ func run(statePath string) error {
 				view.CountMenuBar(keymap.StarBento, false)
 				view.StarBento()
 			}
+			fontsNow := false
 			select {
 			case full := <-b.fonts:
 				view.SetShaper(full.Shaper)
 				launchLog.Fonts = launchLog.ms(now)
+				fontsNow = true
 			default:
 			}
 			if watchAsked.Swap(false) {
@@ -928,6 +958,7 @@ func run(statePath string) error {
 				appmenu.SetSetUp(why)
 			}
 			gate.needs.Store(view.LeaveNeedsAnswer())
+			a.SetQuitWaiting(view.QuitWaiting())
 			titlebar.SetDragRegions(view.TitleDragRegions())
 			afterStart := time.Now()
 			part("After the layout")
@@ -951,12 +982,17 @@ func run(statePath string) error {
 			part("Drawing on the GPU")
 			e.Frame(gtx.Ops)
 			submitTook := time.Since(submitStart)
+			if view.TakeFeedbackWindow() {
+				part("Picturing the window")
+				a.KeepFeedbackWindow(windowPicture(gtx.Ops, e.Size))
+			}
 			part("")
+			gioapp.SetPaced(win.Playing())
 			if tracer != nil || play != nil {
 				tr := win.Trace()
 				if tracer != nil {
 					n := drops.count()
-					tracer.frame(frameInfo{at: now, size: e.Size, scale: e.Metric.PxPerDp, dropped: n != dropsSeen, panics: panics, trace: tr, work: time.Since(now), layout: layTook, after: afterTook, submit: submitTook}, gtx.Ops)
+					tracer.frame(frameInfo{at: now, size: e.Size, scale: e.Metric.PxPerDp, dropped: n != dropsSeen, panics: panics, trace: tr, work: time.Since(now), layout: layTook, after: afterTook, submit: submitTook, times: w.FrameTimes()}, gtx.Ops)
 					dropsSeen = n
 				}
 				if play != nil && play.nextAfter > 0 {
@@ -989,6 +1025,9 @@ func run(statePath string) error {
 				Display: fmt.Sprintf("%s %d×%d", display.Current(), e.Size.X, e.Size.Y),
 			})
 			typepace.FrameEnd(end)
+			if !launchLog.written {
+				launchLog.frame(now, end, fontsNow)
+			}
 			if atOnce := !a.State.Settings.Perf.ScrollOnTick; atOnce != scrollAtOnce {
 				scrollAtOnce = atOnce
 				scrollpace.SetAtOnce(atOnce)
@@ -1042,29 +1081,45 @@ func run(statePath string) error {
 					fmt.Print(rec.Snapshot().Text())
 				}
 				launchLog.FirstFrame = launchLog.ms(end)
+				launchLog.Screen = view.Screen()
+				endLaunchProfile()
 				a.Analytics.Took(end.Sub(launchLog.start), func(t *reportpb.Timings) *reportpb.Spread { return t.AppStart })
 				launchLog.Queued = a.QueuedAgents()
 				a.FirstFrameDrawn()
 				w.Invalidate()
 			}
-			if at, ok := a.AgentsStarted(); ok && !launchLog.written {
-				launchLog.Agents, launchLog.written = launchLog.ms(at), true
+			if at, ok := a.AgentsStarted(); ok && !launchLog.agentsIn {
+				launchLog.Agents, launchLog.agentsIn = launchLog.ms(at), true
 				a.Analytics.Took(at.Sub(launchLog.start), func(t *reportpb.Timings) *reportpb.Spread { return t.AppReady })
 				launchLog.Steps = launchSteps(rec.Snapshot(), launchLog)
-				crash.Go("writing the launch log", (*launchLog).save)
+			}
+			if !launchLog.written {
+				if at, drew, ok := a.ShownShell(); ok {
+					launchLog.Shell = launchLog.ms(at)
+					if drew && launchLog.Prompt == 0 {
+						launchLog.Prompt = launchLog.ms(end)
+					}
+				}
+				if t, ok := typepace.First(); ok {
+					launchLog.typed(t)
+				}
+				if launchLog.done(end) {
+					launchLog.written = true
+					crash.Go("writing the launch log", (*launchLog).save)
+				}
 			}
 		}
 	}
 }
 
-func load(ctx context.Context, rec *telemetry.Recorder, w *gioapp.Window, hooks *agent.Receiver, sink *ui.Sink, statePath string, st store.Store, state *core.State, clicks chan<- string, fonts chan<- *theme.Theme, agentsNext func()) (*app.App, *ui.UI, error) {
+func load(ctx context.Context, rec *telemetry.Recorder, w *gioapp.Window, hooks *agent.Receiver, sink *ui.Sink, statePath string, st store.Store, state *core.State, clicks chan<- string, fonts chan<- *theme.Theme, windowMayOpen func()) (*app.App, *ui.UI, error) {
 	world := realWorld(statePath, w, clicks)
 	remEnvsCfg, ssh := remEnvsWorld()
 	world.RemEnvs = remEnvsCfg
 	world.Forwards = app.ForwardsConfig{Mac: macports.Mac{}}
 	a := app.NewFrom(st, state, hooks, world)
 	ssh.Asker = a
-	a.AgentsNext = agentsNext
+	a.WindowMayOpen = windowMayOpen
 	a.Agents = agentrun.New(func() agentrun.Config {
 		return agentrun.Config{Start: a.StartTerminal, OnOutput: a.OnOutput, ExtraEnv: a.ExtraEnv}
 	})
@@ -1107,8 +1162,12 @@ func load(ctx context.Context, rec *telemetry.Recorder, w *gioapp.Window, hooks 
 	if err != nil {
 		return nil, nil, err
 	}
+	_, counts := rec.Start(ctx, "Analytics", "")
 	startAnalytics(ctx, statePath, a, view)
+	counts.End()
+	_, tally := rec.Start(ctx, "Key tally", "")
 	startKeyTally(statePath, a, view)
+	tally.End()
 	return a, view, nil
 }
 

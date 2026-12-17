@@ -206,5 +206,13 @@ func (u *CodeView) postFileOp(img image.Image) paint.ImageOp {
 }
 
 func (u *CodeView) openPostFile(f PostFileView) {
-	u.Sink().Push(core.OpenFile{WorktreeID: f.WT, Path: f.Path, Pin: true, Scratch: filepath.IsAbs(f.Path)})
+	wt := f.WT
+	if wt == "" {
+		wt = u.State().ActiveWorktreeID
+	}
+	if wt == "" {
+		u.Sink().Push(core.ShowInFinder{Paths: []string{f.Path}})
+		return
+	}
+	u.Sink().Push(core.OpenFile{WorktreeID: wt, Path: f.Path, Pin: true, Scratch: filepath.IsAbs(f.Path)})
 }

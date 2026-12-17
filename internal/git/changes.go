@@ -65,7 +65,7 @@ func (r *repo) Status(ctx context.Context, opt StatusOptions) (Status, error) {
 		done := r.readTogether(st.Files, counts)
 		for _, i := range counts {
 			if f := &st.Files[i]; !done[i] {
-				f.Added, f.Binary = countLines(r.fsys, r.abs(f.Path))
+				f.Added, f.Binary = countLines(r.fsys, r.top, f.Path)
 			}
 		}
 	}
@@ -198,12 +198,15 @@ func diskMode(fsys files.FS, path string) Mode {
 	return 0o100644
 }
 
-func countLines(fsys files.FS, path string) (int, bool) {
-	f, err := fsys.Open(path)
+func countLines(fsys files.FS, top, name string) (int, bool) {
+	f, err := files.OpenUnder(fsys, top, name)
 	if err != nil {
 		return 0, false
 	}
 	defer f.Close()
+	if st, err := f.Stat(); err == nil && st.Size() > bigFileThreshold {
+		return 0, true
+	}
 	buf := readBufs.Get().(*[]byte)
 	defer readBufs.Put(buf)
 	n, read, last := 0, 0, byte('\n')
@@ -221,12 +224,17 @@ func countLines(fsys files.FS, path string) (int, bool) {
 		if err != nil {
 			break
 		}
+		if read > bigFileThreshold {
+			return 0, true
+		}
 	}
 	if read > 0 && last != '\n' {
 		n++
 	}
 	return n, false
 }
+
+const bigFileThreshold = 512 << 20
 
 var readBufs = sync.Pool{New: func() any { b := make([]byte, 64<<10); return &b }}
 
@@ -314,11 +322,11 @@ func diffSides(from, to Rev) (args []string, staged, unstaged bool, err error) {
 	}
 	switch {
 	case from.Kind == RevCommit && to.Kind == RevCommit:
-		return []string{string(from.Oid), string(to.Oid)}, false, false, nil
+		return []string{"--end-of-options", string(from.Oid), string(to.Oid)}, false, false, nil
 	case from.Kind == RevCommit && to.Kind == RevIndex:
-		return []string{"--cached", string(from.Oid)}, true, false, nil
+		return []string{"--cached", "--end-of-options", string(from.Oid)}, true, false, nil
 	case from.Kind == RevCommit && to.Kind == RevWorktree:
-		return []string{string(from.Oid)}, false, false, nil
+		return []string{"--end-of-options", string(from.Oid)}, false, false, nil
 	case from.Kind == RevIndex && to.Kind == RevWorktree:
 		return nil, false, true, nil
 	}
@@ -629,7 +637,7 @@ func (r *repo) Blobs(ctx context.Context, at Rev, paths ...string) (map[string]B
 		if at.Oid == "" {
 			return nil, fmt.Errorf("blobs of no commit: %w", ErrNotFound)
 		}
-		out, err := r.read(ctx, append([]string{"--literal-pathspecs", "ls-tree", "-z", "-l", "--full-tree", string(at.Oid), "--"}, paths...)...)
+		out, err := r.read(ctx, append([]string{"--literal-pathspecs", "ls-tree", "-z", "-l", "--full-tree", "--end-of-options", string(at.Oid), "--"}, paths...)...)
 		if err != nil {
 			return nil, err
 		}
@@ -838,7 +846,7 @@ func (r *repo) Tracked(ctx context.Context, pathspecs ...string) ([]string, erro
 }
 
 func (r *repo) Names(ctx context.Context, from, to Oid, filter string) ([]string, error) {
-	out, err := r.read(ctx, "diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", "--diff-filter="+filter, string(from), string(to), "--")
+	out, err := r.read(ctx, "diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", "--diff-filter="+filter, "--end-of-options", string(from), string(to), "--")
 	if err != nil {
 		return nil, err
 	}
@@ -846,7 +854,7 @@ func (r *repo) Names(ctx context.Context, from, to Oid, filter string) ([]string
 }
 
 func (r *repo) AddedIn(ctx context.Context, base, head Oid) ([]string, error) {
-	out, err := r.read(ctx, "log", "--no-renames", "--no-ext-diff", "--diff-filter=A", "--name-only", "--format=", "-z", string(base)+".."+string(head), "--")
+	out, err := r.read(ctx, "log", "--no-renames", "--no-ext-diff", "--diff-filter=A", "--name-only", "--format=", "-z", "--end-of-options", string(base)+".."+string(head), "--")
 	if err != nil {
 		return nil, err
 	}
@@ -888,7 +896,7 @@ func (r *repo) IgnoredAt(ctx context.Context, at Oid, paths ...string) ([]string
 	trees := map[string]bool{}
 	for rest := folders; len(rest) > 0; {
 		n := min(len(rest), ignoredAtChunk)
-		out, err := r.read(ctx, append([]string{"--literal-pathspecs", "ls-tree", "-z", "-d", "--name-only", string(at), "--"}, rest[:n]...)...)
+		out, err := r.read(ctx, append([]string{"--literal-pathspecs", "ls-tree", "-z", "-d", "--name-only", "--end-of-options", string(at), "--"}, rest[:n]...)...)
 		if err != nil {
 			return nil, err
 		}

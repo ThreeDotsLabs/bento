@@ -244,16 +244,29 @@ func EdgeOver() color.NRGBA { return theme.Mix(theme.TextFaint, theme.Text, 0.5)
 const MarkSize unit.Dp = 16
 
 func (u *Kit) CheckFace(gtx layout.Context, tick *widget.Icon, on, over, disabled bool) layout.Dimensions {
+	return u.checkFace(gtx, tick, on, false, over, disabled)
+}
+
+func (u *Kit) checkFace(gtx layout.Context, tick *widget.Icon, on, some, over, disabled bool) layout.Dimensions {
 	d := gtx.Dp(MarkSize)
 	r := (d*4 + 7) / 14
 	size := image.Pt(d, d)
 	switch {
-	case on:
+	case on || some:
 		fill := theme.Accent
 		if disabled {
 			fill = theme.Mix(theme.Accent, theme.Popup, 0.5)
 		}
 		FillRoundRect(gtx, size, fill, r)
+		if some && !on {
+			k := float32(d) / 14
+			var p clip.Path
+			p.Begin(gtx.Ops)
+			p.MoveTo(f32.Pt(3.8*k, 7*k))
+			p.LineTo(f32.Pt(10.2*k, 7*k))
+			paint.FillShape(gtx.Ops, theme.TextOnAccent, clip.Stroke{Path: p.End(), Width: 1.6 * k}.Op())
+			break
+		}
 		if tick == nil {
 			k := float32(d) / 14
 			var p clip.Path

@@ -63,11 +63,13 @@ func (w PermWords) Line() string {
 	return out + ", " + w.Until + "."
 }
 
+const PermissionsPageName = "MCP and permissions"
+
 func PermissionsPage(space string) string {
 	if space == "" {
 		return "Settings › Permissions"
 	}
-	return "Settings › " + space + " › Tools and permissions"
+	return "Settings › " + space + " › " + PermissionsPageName
 }
 
 func RunsOnMacPage(space string) string {

@@ -59,7 +59,7 @@ func linuxProgramStep(sb core.Sandbox, kind string, agentKind core.AgentKind) st
 }
 
 func (a *App) stepsFor(s *sandboxStart) []core.StartStep {
-	ungranted := len(sandbox.Ungranted(s.sb, s.sp, "", core.SandboxSettings{})) > 0
+	ungranted := len(sandbox.Ungranted(s.sb, s.sp, "", core.SandboxSettings{}, nil)) > 0
 	names := startStepNames(s.sb, s.kind, s.agentKind(), ungranted)
 	var starts []perf.StartTrace
 	if st := a.perfStore(); st != nil {
@@ -263,7 +263,14 @@ func (a *App) startContext(pane core.ID) context.Context {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.sbx.cancels[pane] = cancel
+	ctx = withFlightTag(ctx, string(pane))
 	return perf.WithCallBy(ctx, perf.CallBy{Start: true})
+}
+
+func (a *App) retryShared(now time.Time, pane core.ID) {
+	for _, other := range a.sbx.flight.abandon(string(pane)) {
+		a.apply(now, core.RestartPane{PaneID: core.ID(other)})
+	}
 }
 
 func (a *App) endStartContext(pane core.ID) {

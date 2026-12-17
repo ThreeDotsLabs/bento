@@ -16,7 +16,6 @@ import (
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -272,10 +271,10 @@ func (u *CPU) goToCPURow(r cpuRow) {
 
 func (u *CPU) cpuPanelBody(gtx layout.Context, load perf.MacLoad, rows []cpuRow, openPerf, more *widget.Clickable) layout.Dimensions {
 	used := macPercent(load.OfMacNow()) + " · " + coresOf(load.CPU, load.Cores)
-	head, sub := "The Mac: "+used, "none of it is short of cores now"
+	head, sub := "The Mac: "+used, "plenty of free CPU"
 	if load.Busy {
 		head = "The Mac is busy: " + used
-		sub = "for " + sinceText(load.Since, gtx.Now) + " · the window may answer late while it lasts"
+		sub = "for " + sinceText(load.Since, gtx.Now) + " · the UI may feel sluggish"
 	}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -315,7 +314,7 @@ func (u *CPU) cpuPanelBody(gtx layout.Context, load perf.MacLoad, rows []cpuRow,
 	rest := max(load.CPU-load.Terminals-load.Engine-load.Bento, 0)
 	children = append(children,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.cpuPlainRow(gtx, "cpu-panel:rest", "Everything else on the Mac", "not bento's: Activity Monitor names it", load.Share(rest))
+			return u.cpuPlainRow(gtx, "cpu-panel:rest", "Everything else on the Mac", "other apps (see Activity Monitor)", load.Share(rest))
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 6}.Layout(gtx, kit.Hline(theme.BorderLight))
@@ -326,8 +325,6 @@ func (u *CPU) cpuPanelBody(gtx layout.Context, load perf.MacLoad, rows []cpuRow,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return u.Link(gtx, openPerf, "cpu-panel:open-performance", "Open Performance")
 					}),
-					layout.Flexed(1, layout.Spacer{}.Layout),
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("↑↓ ↩ go to it · Esc closes")).Layout),
 				)
 			})
 		}),

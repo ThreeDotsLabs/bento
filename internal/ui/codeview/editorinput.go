@@ -48,7 +48,7 @@ func (v *EditorPane) handleInput(u *CodeView, gtx layout.Context, st *EditorStat
 			break
 		}
 		if sendsHintAway(ev) {
-			st.hint = nil
+			st.hint, st.probe.on = nil, false
 		}
 		switch e := ev.(type) {
 		case key.FocusEvent:
@@ -357,6 +357,10 @@ func (v *EditorPane) RunAction(u *CodeView, gtx layout.Context, st *EditorState,
 		v.navigate(u, st, lang.References, st.Caret(), true)
 	case keymap.EditorGotoSymbol:
 		u.openSymbols()
+	case keymap.ServerLog:
+		u.ShowServerLog(st.Wt, u.LangStatus(st))
+	case keymap.CodeProblems:
+		u.ShowCodeProblems(st)
 	case keymap.EditorToggleVim:
 		u.vimToggle()
 	case keymap.EditorVimKeys:
@@ -1264,6 +1268,7 @@ func (v *EditorPane) toggleComment(u *CodeView, st *EditorState, now time.Time) 
 func (v *EditorPane) undo(st *EditorState) {
 	if sels, ok := st.Buf.Undo(); ok {
 		st.Spans, st.spansVer = nil, 0
+		st.spansGen++
 		st.HlAgain = true
 		if len(sels) > 0 {
 			st.setSelections(clampSelections(sels, st.Buf))
@@ -1274,6 +1279,7 @@ func (v *EditorPane) undo(st *EditorState) {
 func (v *EditorPane) redo(st *EditorState) {
 	if sels, ok := st.Buf.Redo(); ok {
 		st.Spans, st.spansVer = nil, 0
+		st.spansGen++
 		st.HlAgain = true
 		if len(sels) > 0 {
 			st.setSelections(clampSelections(sels, st.Buf))
@@ -1477,7 +1483,9 @@ func (v *EditorPane) handlePointer(u *CodeView, gtx layout.Context, st *EditorSt
 	switch e.Kind {
 	case pointer.Move, pointer.Enter:
 		st.plusMoved(e.Position.Round())
+		st.pointerMoved(e.Position.Round(), gtx.Now)
 	case pointer.Leave:
+		st.probe.on = false
 		st.plus.over = false
 	case pointer.Scroll:
 		st.ScrollY = max(0, st.ScrollY+int(e.Scroll.Y))

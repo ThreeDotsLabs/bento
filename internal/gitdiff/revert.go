@@ -78,7 +78,7 @@ func Revert(fsys files.FS, ctx context.Context, r git.Repo, dir, path string, bl
 	patch := revertPatch(d, chosen)
 	full := filepath.Join(dir, d.Path)
 	if _, err := fsys.Stat(full); errors.Is(err, fs.ErrNotExist) {
-		if err := fsys.WriteFile(full, nil, 0o644); err != nil {
+		if err := writeIn(fsys, dir, d.Path, nil, 0o644); err != nil {
 			return err
 		}
 	}
@@ -123,25 +123,47 @@ func (s FileSnap) left(b []byte) bool {
 	return false
 }
 
-func onDisk(fsys files.FS, full string) (data []byte, mode os.FileMode, link, ok bool) {
-	st, err := fsys.Lstat(full)
+func onDisk(fsys files.FS, dir, path string) (data []byte, mode os.FileMode, link, ok bool) {
+	data, mode, link, ok, _ = onDiskFenced(fsys, dir, path)
+	return data, mode, link, ok
+}
+
+func onDiskFenced(fsys files.FS, dir, path string) (data []byte, mode os.FileMode, link, ok bool, fenced error) {
+	root, err := fencedRoot(fsys, dir)
 	if err != nil {
-		return nil, 0, false, false
+		return nil, 0, false, false, nil
 	}
-	switch {
-	case st.Mode()&os.ModeSymlink != 0:
-		to, err := fsys.Readlink(full)
-		return []byte(to), 0, true, err == nil
-	case st.Mode().IsRegular():
-		b, err := fsys.ReadFile(full)
-		return b, st.Mode().Perm(), false, err == nil
+	defer root.Close()
+	name := filepath.FromSlash(path)
+	st, err := root.Lstat(name)
+	if errors.Is(err, files.ErrFenced) {
+		return nil, 0, false, false, err
 	}
-	return nil, 0, false, false
+	if err != nil {
+		return nil, 0, false, false, nil
+	}
+	if st.Mode()&os.ModeSymlink != 0 {
+		to, err := files.ReadlinkIn(root, name)
+		return []byte(to), 0, true, err == nil, nil
+	}
+	f, err := root.Open(name)
+	if errors.Is(err, files.ErrFenced) && st.Mode().IsRegular() {
+		return nil, 0, false, false, err
+	}
+	if err != nil {
+		return nil, 0, false, false, nil
+	}
+	defer f.Close()
+	if st, err = f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return nil, 0, false, false, nil
+	}
+	b, err := files.ReadAllMax(f, name, MaxShownFile)
+	return b, st.Mode().Perm(), false, err == nil, nil
 }
 
 func SnapBefore(fsys files.FS, dir, path string) FileSnap {
 	s := FileSnap{Path: path, Mode: 0o644}
-	if b, mode, link, ok := onDisk(fsys, filepath.Join(dir, filepath.FromSlash(path))); ok {
+	if b, mode, link, ok := onDisk(fsys, dir, path); ok {
 		s.Before, s.Link, s.Existed = b, link, true
 		if !link {
 			s.Mode = mode
@@ -151,7 +173,7 @@ func SnapBefore(fsys files.FS, dir, path string) FileSnap {
 }
 
 func (s *FileSnap) SnapAfter(fsys files.FS, dir string) {
-	s.After, _, s.AfterLink, _ = onDisk(fsys, filepath.Join(dir, filepath.FromSlash(s.Path)))
+	s.After, _, s.AfterLink, _ = onDisk(fsys, dir, s.Path)
 }
 
 func (s FileSnap) asLeft(cur []byte, link bool) bool {
@@ -161,14 +183,38 @@ func (s FileSnap) asLeft(cur []byte, link bool) bool {
 	return s.left(cur)
 }
 
-func (s FileSnap) write(fsys files.FS, full string) error {
+func (s FileSnap) write(fsys files.FS, dir string) error {
 	if s.Link {
-		return fsys.Symlink(string(s.Before), full)
+		r, err := fencedRoot(fsys, dir)
+		if err != nil {
+			return err
+		}
+		defer r.Close()
+		return r.Symlink(string(s.Before), filepath.FromSlash(s.Path))
 	}
-	if err := fsys.WriteFile(full, s.Before, s.Mode); err != nil {
+	return writeIn(fsys, dir, s.Path, s.Before, s.Mode)
+}
+
+func writeIn(fsys files.FS, dir, rel string, data []byte, mode os.FileMode) error {
+	r, err := fencedRoot(fsys, dir)
+	if err != nil {
 		return err
 	}
-	return fsys.Chmod(full, s.Mode)
+	defer r.Close()
+	name := filepath.FromSlash(rel)
+	if info, err := r.Lstat(name); err == nil && !info.Mode().IsRegular() {
+		return &fs.PathError{Op: "open", Path: filepath.Join(dir, name), Err: fmt.Errorf("not a plain file: %w", files.ErrFenced)}
+	}
+	return files.Replace(r, name, data, mode)
+}
+
+func removeIn(fsys files.FS, dir, rel string) error {
+	r, err := fencedRoot(fsys, dir)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	return r.Remove(filepath.FromSlash(rel))
 }
 
 type RolledBack struct {
@@ -305,7 +351,7 @@ func (s FileSnap) putBackIfGone(fsys files.FS, dir string) error {
 	if _, err := fsys.Lstat(full); !s.Existed || !errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if err := s.write(fsys, full); err != nil {
+	if err := s.write(fsys, dir); err != nil {
 		return fmt.Errorf("%s could not be written back: %w", s.Path, err)
 	}
 	return nil
@@ -341,23 +387,25 @@ func UndoRollback(fsys files.FS, ctx context.Context, r git.Repo, dir string, rb
 }
 
 func (s FileSnap) Restore(fsys files.FS, dir string) (changed bool, err error) {
-	full, err := git.JoinInside(dir, s.Path)
-	if err != nil {
+	if _, err := git.JoinInside(dir, s.Path); err != nil {
 		return false, err
 	}
-	cur, _, link, ok := onDisk(fsys, full)
+	cur, _, link, ok, fenced := onDiskFenced(fsys, dir, s.Path)
+	if fenced != nil {
+		return false, fenced
+	}
 	if !ok || !s.asLeft(cur, link) {
 		return true, nil
 	}
 	if !s.Existed {
-		return false, fsys.Remove(full)
+		return false, removeIn(fsys, dir, s.Path)
 	}
 	if link || s.Link {
-		if err := fsys.Remove(full); err != nil {
+		if err := removeIn(fsys, dir, s.Path); err != nil {
 			return false, err
 		}
 	}
-	return false, s.write(fsys, full)
+	return false, s.write(fsys, dir)
 }
 
 func revertPatch(d FileDiff, chosen map[string]map[int]bool) string {

@@ -109,15 +109,15 @@ var table = map[Option]map[core.SandboxType]Cell{
 	},
 	OptHome: {
 		core.SandboxNone:   na("the agent uses your real ~/.claude, writable"),
-		core.SandboxMac:    works("a folder of the space's own; ~/.claude's CLAUDE.md and the rest read-only; settings as a safe subset"),
-		core.SandboxDocker: works("mounted read-only and live; settings as a safe subset"),
-		core.SandboxVM:     works("mounted read-only and live, as in Docker"),
+		core.SandboxMac:    works("a per-space folder; ~/.claude's CLAUDE.md and other files read-only; settings limited to a safe subset"),
+		core.SandboxDocker: works("mounted read-only and live; settings limited to a safe subset"),
+		core.SandboxVM:     works("mounted read-only and live (as in Docker)"),
 	},
 	OptSkills: {
 		core.SandboxNone:   na("the agent uses your skills as they are, writable"),
-		core.SandboxMac:    works("read-only, off or writable, by file rules; where their links lead too"),
-		core.SandboxDocker: works("mounted read-only, off or writable; where their links lead too"),
-		core.SandboxVM:     works("mounted read-only, off or writable, as in Docker"),
+		core.SandboxMac:    works("read-only, off, or writable via file rules (including symlink targets)"),
+		core.SandboxDocker: works("mounted read-only, off, or writable (including symlink targets)"),
+		core.SandboxVM:     works("mounted read-only, off, or writable (as in Docker)"),
 	},
 	OptCaches: {
 		core.SandboxNone:   na("tools use your Mac's own caches"),
@@ -133,7 +133,7 @@ var table = map[Option]map[core.SandboxType]Cell{
 	},
 	OptSecrets: {
 		core.SandboxNone:   na("it has your whole environment and Keychain"),
-		core.SandboxMac:    works("Keychain denied; a secret in a variable is readable by your other programs, one in a file not by other sandboxes"),
+		core.SandboxMac:    works("Keychain denied; env-var secrets are readable by your other processes, file secrets are not readable by other sandboxes"),
 		core.SandboxDocker: safe("nothing enters unless listed"),
 		core.SandboxVM:     safe("nothing enters unless listed"),
 	},
@@ -141,7 +141,7 @@ var table = map[Option]map[core.SandboxType]Cell{
 		core.SandboxNone:   na("the agent uses your Docker, as you"),
 		core.SandboxMac:    na("the socket is your whole Mac; Docker through bento comes later"),
 		core.SandboxDocker: works("none, or your Docker's socket after a confirmation"),
-		core.SandboxVM:     safe("its own Docker, apart from the Mac's"),
+		core.SandboxVM:     safe("its own Docker daemon, separate from your Mac's"),
 	},
 	OptTools: {
 		core.SandboxNone:   na("tokens are readable on your Mac, so agents reach all spaces"),
@@ -152,14 +152,14 @@ var table = map[Option]map[core.SandboxType]Cell{
 	OptPorts: {
 		core.SandboxNone:   na("servers listen on your Mac directly"),
 		core.SandboxMac:    na("servers listen on your Mac directly"),
-		core.SandboxDocker: works("forwarded to the same number on this Mac's localhost when they listen"),
-		core.SandboxVM:     works("forwarded to the same number on this Mac's localhost, as in Docker"),
+		core.SandboxDocker: works("forwarded to the same localhost port on this Mac when listening"),
+		core.SandboxVM:     works("forwarded to the same localhost port on this Mac (as in Docker)"),
 	},
 	OptLimits: {
 		core.SandboxNone:   na("no boundary to apply them to"),
 		core.SandboxMac:    na("macOS has no per-process limits"),
 		core.SandboxDocker: works("memory and CPU per agent"),
-		core.SandboxVM:     works("memory and CPU per agent, within the VM's ceilings"),
+		core.SandboxVM:     works("memory and CPU per agent, within the VM's limits"),
 	},
 	OptImage: {
 		core.SandboxNone:   na("runs your Mac's own tools"),
@@ -182,8 +182,8 @@ var table = map[Option]map[core.SandboxType]Cell{
 	OptSudo: {
 		core.SandboxNone:   na("agents run as you on your Mac"),
 		core.SandboxMac:    na("agents run as you on your Mac; the Mac sandbox has no root to give"),
-		core.SandboxDocker: works("root inside the container after you allow it; never your Mac's"),
-		core.SandboxVM:     safe("already root inside its container: the VM holds only this space's folders"),
+		core.SandboxDocker: works("root inside the container after you allow it; never on your Mac"),
+		core.SandboxVM:     safe("already root inside its container (the VM only has this space's folders)"),
 	},
 	OptGPU: {
 		core.SandboxNone:   na("agents use your Mac's GPU as you do"),
@@ -194,8 +194,8 @@ var table = map[Option]map[core.SandboxType]Cell{
 	OptExtras: {
 		core.SandboxNone:   na("nothing is blocked"),
 		core.SandboxMac:    works("WebKit and new terminals, for tests that need them"),
-		core.SandboxDocker: na("WebKit and new terminals are the Mac sandbox's"),
-		core.SandboxVM:     na("WebKit and new terminals are the Mac sandbox's"),
+		core.SandboxDocker: na("WebKit and new terminals are only available in the Mac sandbox"),
+		core.SandboxVM:     na("WebKit and new terminals are only available in the Mac sandbox"),
 	},
 }
 

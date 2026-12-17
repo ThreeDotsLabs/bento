@@ -109,6 +109,7 @@ type TermTag struct {
 	hoverCell            image.Point
 	hoverCmd             bool
 	hoverLooked          bool
+	hoverLookedCmd       bool
 	hoverText            string
 	hoverMiss            string
 	lastPos              f32.Point
@@ -261,6 +262,9 @@ func (v *TermPane) Layout(u *WindowView, gtx layout.Context, pane core.Pane, t u
 		event.Op(gtx.Ops, tag)
 		kit.SemanticArea(gtx, "term:"+string(pane.ID))
 		gtx.Constraints = layout.Exact(size)
+		if pane.StartErrorWaits && !held {
+			return v.fileWaitsCard(u, gtx, st, pane)
+		}
 		if pane.DidntStart() {
 			return u.DidntStartCard(gtx, pane, uiview.DidntStartCard{Retry: &st.restart, Fix: &st.fix, Close: &st.closeTab, FixLabel: startFixLabel(pane),
 				Feedback: func(gtx layout.Context) layout.Dimensions {
@@ -550,7 +554,7 @@ func ExitSays(pane core.Pane, code int) (what string, failed bool) {
 	}
 	switch {
 	case pane.Kind == core.PaneLogs:
-		return "The logs ended: nothing of it is running", false
+		return "Logs ended: no containers running", false
 	case code == term.NeverRan:
 		if why := shortWhy(cmp.Or(pane.Sandbox.Problem, pane.StartError)); why != "" {
 			return prog + " didn't start: " + why, true
@@ -663,6 +667,11 @@ func (v *TermPane) startErrorInput(u *WindowView, gtx layout.Context, st *TermTa
 		}
 	}
 	ending := pane.StopLeft != nil && !pane.StopLeft.Silent
+	if retry && pane.StartErrorWaits {
+		if sp, _, _, ok := u.State().Pane(pane.ID); ok && u.State().StartStops(sp.ID) != nil {
+			retry = false
+		}
+	}
 	if retry && !HelperWaits(u.State(), pane) && !uiview.JoinEnded(pane) && !ending {
 		u.Sink().Push(core.RestartPane{PaneID: pane.ID, Stopped: pane.StartErrorStopped || pane.StopLeft != nil})
 	}
@@ -673,6 +682,8 @@ func (v *TermPane) startErrorInput(u *WindowView, gtx layout.Context, st *TermTa
 		sp, _, _, ok := u.State().Pane(pane.ID)
 		switch {
 		case !ok:
+		case pane.StartErrorWaits:
+			u.OpenSpaceSettingsOn(sp, uiview.SpaceTabOverview)
 		case pane.StartErrorConversation:
 			u.Sink().Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Fresh: true})
 		case pane.StartErrorFile != "":
@@ -704,7 +715,7 @@ func (v *TermPane) startErrorBar(u *WindowView, gtx layout.Context, st *TermTag,
 		retry = keymap.Spell("Start It Again  ↩")
 	}
 	ending := pane.StopLeft != nil && !pane.StopLeft.Silent
-	if pane.StopLeft != nil || pane.StartErrorStopped {
+	if pane.StopLeft != nil || pane.StartErrorStopped || pane.StartErrorWaits {
 		said = pane.StartError
 	}
 	why := u.Said(theme.TextSize, theme.TextDim, said, "start-error-said:"+string(pane.ID), startErrorLines)
@@ -768,6 +779,8 @@ func (v *TermPane) startErrorBar(u *WindowView, gtx layout.Context, st *TermTag,
 
 func startFixLabel(pane core.Pane) string {
 	switch {
+	case pane.StartErrorWaits:
+		return "Show…"
 	case pane.StartErrorConversation:
 		return "New Conversation"
 	case pane.StartErrorFile != "":
@@ -892,6 +905,12 @@ func (v *TermPane) linkMenu(u *WindowView, gtx layout.Context, st *TermTag, pane
 				extra = []menus.MenuItem{u.ShellHereItem(wt, t.Path), finder}
 			}
 		}
+	case core.LinkCommit:
+		open, copyLabel = "Show Commit", "Copy SHA"
+		run = func() { v.openCommitLink(u, pane.ID, link) }
+		if c, ok := u.CommitLink(pane.ID, link); ok {
+			copied = c.OID
+		}
 	case core.LinkRemEnv:
 		copyLabel = "Copy Address"
 	case core.LinkImage:
@@ -900,7 +919,11 @@ func (v *TermPane) linkMenu(u *WindowView, gtx layout.Context, st *TermTag, pane
 			u.Sink().Push(core.OpenLink{PaneID: pane.ID, Target: link, Kind: core.LinkImage, System: true})
 		}}}
 	}
-	items := []menus.MenuItem{{Id: "term-link-open", Label: open, Hint: keymap.Spell("⌘Click"), Action: run}}
+	openID := "term-link-open"
+	if kind == core.LinkCommit {
+		openID = "term-link-commit"
+	}
+	items := []menus.MenuItem{{Id: openID, Label: open, Hint: keymap.Spell("⌘Click"), Action: run}}
 	if ref, ok := core.IssueRefOf(link); ok && kind != core.LinkPath {
 		items = append([]menus.MenuItem{
 			{Id: "term-link-start", Label: "Start Work on This…", Hint: ref, Action: func() { u.StartWorkFrom(link) }},
@@ -1159,7 +1182,7 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 			if u.RingKey(gtx, v.paneOf(st), e) {
 				continue
 			}
-			if e.Name == key.NameCommand {
+			if linkModifierKey(e.Name) {
 				v.refreshHover(u, st, t, e.State == key.Press, inset)
 			}
 			if e.Name == key.NameAlt {
@@ -1407,6 +1430,8 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 							u.OpenCreatePR(wt)
 						case st.linkKind == core.LinkPath:
 							v.openPathLink(u, st, pane, st.link, st.linkCells, st.linkAlt)
+						case st.linkKind == core.LinkCommit:
+							v.openCommitLink(u, pane, st.link)
 						default:
 							u.Sink().Push(core.OpenLink{PaneID: pane, Target: st.link, Kind: st.linkKind, System: st.linkAlt && !pull})
 						}
@@ -1494,7 +1519,7 @@ func (v *TermPane) sizeGrid(u *WindowView, gtx layout.Context, st *TermTag, t ui
 		st.last, st.cols, st.rows, st.metricsSet = t, 0, 0, false
 	}
 	if cols != st.cols || rows != st.rows {
-		if next := st.resizedAt.Add(resizeEvery); u.SplitDragging() && st.cols > 0 && gtx.Now.Before(next) {
+		if now, next := resizeDue(st.resizedAt, st.cols > 0, gtx.Now); !now {
 			u.WakeAt(next)
 		} else {
 			st.cols, st.rows, st.resizedAt = cols, rows, gtx.Now
@@ -1519,6 +1544,14 @@ func (v *TermPane) GridOf(pane core.ID) (cols, rows int) {
 }
 
 const resizeEvery = 50 * time.Millisecond
+
+func resizeDue(last time.Time, sized bool, now time.Time) (due bool, next time.Time) {
+	next = last.Add(resizeEvery)
+	if sized && now.Before(next) {
+		return false, next
+	}
+	return true, next
+}
 
 const copyGrace = 2 * time.Second
 
@@ -1593,6 +1626,9 @@ func (v *TermPane) linkAt(u *WindowView, st *TermTag, t uiview.Terminal, col, ro
 		}
 	}
 	if !ok {
+		if h, _, ok := v.hashLink(u, st, snap, col, row); ok {
+			return h.Text, core.LinkCommit, h, true
+		}
 		if l, ok = v.word(u, snap, col, row); !ok {
 			return "", 0, term.Link{}, false
 		}
@@ -1634,6 +1670,28 @@ func (v *TermPane) imageToken(u *WindowView, st *TermTag, snap term.Snapshot, co
 	return l, img, ok
 }
 
+func (v *TermPane) hashLink(u *WindowView, st *TermTag, snap term.Snapshot, col, row int) (term.Link, core.OpenCommit, bool) {
+	l, ok := term.FindHash(snap, col, row)
+	if !ok {
+		return term.Link{}, core.OpenCommit{}, false
+	}
+	c, ok := u.CommitLink(v.paneOf(st), l.Text)
+	return l, c, ok
+}
+
+func (v *TermPane) openCommitLink(u *WindowView, pane core.ID, hash string) {
+	if c, ok := u.CommitLink(pane, hash); ok {
+		u.Sink().Push(c)
+	}
+}
+
+func linkModifierKey(n key.Name) bool {
+	if keymap.Shortcut() == key.ModCommand {
+		return n == key.NameCommand
+	}
+	return n == key.NameCtrl
+}
+
 func (v *TermPane) OverLink(frame uint64) bool {
 	for _, st := range v.Tags {
 		if st.HoverOn && st.drawnAt+1 >= frame {
@@ -1660,9 +1718,10 @@ func (v *TermPane) findHover(u *WindowView, st *TermTag, t uiview.Terminal, cmd 
 	}
 	col, row := v.cellAt(st, st.lastPos, inset)
 	cell := image.Pt(col, row)
-	if st.hoverLooked && cell == st.hoverCell && !st.HoverOn {
+	if st.hoverLooked && cell == st.hoverCell && !st.HoverOn && cmd == st.hoverLookedCmd {
 		return
 	}
+	st.hoverLookedCmd = cmd
 	same := st.HoverOn && st.Hover.Contains(col, row)
 	st.hoverCell, st.hoverLooked = cell, true
 	st.HoverOn = false
@@ -1694,6 +1753,14 @@ func (v *TermPane) findHover(u *WindowView, st *TermTag, t uiview.Terminal, cmd 
 		}
 	}
 	if !ok {
+		if cmd {
+			if h, c, ok := v.hashLink(u, st, snap, col, row); ok {
+				st.Hover, st.HoverOn = h, true
+				st.hoverText, st.hoverTarget = "", strings.TrimSpace(c.Short+" "+c.Subject)
+				st.hoverFound = core.LinkTargets{}
+				return
+			}
+		}
 		if l, ok = v.word(u, snap, col, row); !ok {
 			return
 		}
@@ -2230,7 +2297,7 @@ func (v *TermPane) heldCommand(u *WindowView, gtx layout.Context, st *TermTag, p
 		u.Sink().Push(core.OpenFile{WorktreeID: wt.ID, Path: h.file, Pin: true})
 	}
 	files := core.CommandFiles(pane.HeldCommand)
-	a := heldAsk(sp.Name, pane.HeldCommand, sp.UnseenWhy)
+	a := heldAsk(sp.Name, pane.HeldCommand, sp.UnseenWhy, pane.HeldFrom, pane.HeldIn)
 	foot := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -2250,7 +2317,7 @@ func (v *TermPane) heldCommand(u *WindowView, gtx layout.Context, st *TermTag, p
 			}),
 			kit.Hspace(theme.Pad),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.plainSplit(gtx, &h.once, &h.onceMore, &h.onceMenu, "btn:held-once:"+id, "Run Once", heldOnceItems(h, sp.Name))
+				return u.plainSplit(gtx, &h.once, &h.onceMore, &h.onceMenu, "btn:held-once:"+id, "Run Once", heldOnceItems(h, sp.Name, pane.HeldIn))
 			}),
 		)
 	}

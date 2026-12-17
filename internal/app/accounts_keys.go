@@ -18,6 +18,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
+	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 )
 
 type TerminalSignIn struct {
@@ -37,7 +38,9 @@ type KeySources interface {
 type keyBinding struct {
 	account core.Account
 	dir     string
+	agents  secrets.Agents
 	allowed bool
+	refused error
 	proxy   bool
 	net     tunnelRule
 	passive bool
@@ -108,7 +111,7 @@ func keyScript(fsys files.FS, sp core.Space, acc core.Account) (core.Script, boo
 			return sc, true
 		}
 	}
-	return core.Script{Kind: core.ScriptAccountKey, Name: acc.Name, Key: "accounts." + acc.Name, Text: acc.Value}, true
+	return core.Script{Kind: core.ScriptAccountKey, Name: acc.Name, Key: spacefile.JoinPath("accounts", acc.Name), Text: acc.Value}, true
 }
 
 func (a *App) keyScriptAllowed(paneID core.ID, sp core.Space, acc core.Account) bool {
@@ -186,6 +189,36 @@ func (a *App) rebindAccounts() {
 			b.account = acc
 			bs[p] = b
 			delete(a.keys.cache, acc.ID)
+		}
+	}
+}
+
+func (a *App) liftRefusals() {
+	a.keys.mu.Lock()
+	defer a.keys.mu.Unlock()
+	lift := func(b keyBinding) (keyBinding, bool) {
+		if b.refused == nil {
+			return b, false
+		}
+		acc, ok := a.State.Account(b.account.ID)
+		if !ok || a.accountRefused(acc) != nil {
+			return b, false
+		}
+		b.refused = nil
+		return b, true
+	}
+	for id, b := range a.keys.panes {
+		if b, ok := lift(b); ok {
+			a.keys.panes[id] = b
+			delete(a.keys.cache, b.account.ID)
+		}
+	}
+	for _, bs := range a.keys.providers {
+		for p, b := range bs {
+			if b, ok := lift(b); ok {
+				bs[p] = b
+				delete(a.keys.cache, b.account.ID)
+			}
 		}
 	}
 }
@@ -276,6 +309,9 @@ var errNoScript = errors.New("its key script waits for your answer: Run Once or 
 
 func (a *App) fetchKey(ctx context.Context, b keyBinding) (secrets.Value, error) {
 	acc := b.account
+	if b.refused != nil {
+		return secrets.Value{}, b.refused
+	}
 	src := a.keySources()
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
@@ -298,10 +334,21 @@ func (a *App) fetchKey(ctx context.Context, b keyBinding) (secrets.Value, error)
 	case core.WayEnv:
 		raw, err = src.Env(ctx, acc.Value)
 		if err == nil && strings.TrimSpace(raw) == "" {
-			err = analytics.WrapFailure(fmt.Errorf("$%s is empty in your login shell (a line in ~/.zshrc alone isn't read there: use ~/.zprofile)", acc.Value), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.VariableEmpty++ })
+			err = analytics.WrapFailure(fmt.Errorf("$%s is empty in your login shell (a variable without export isn't read, nor one only ~/.zshrc sets: export it in ~/.zprofile)", acc.Value), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.VariableEmpty++ })
 		}
 	case core.WayFile:
-		raw, err = src.File(acc.Value)
+		var keep []string
+		home, _ := a.Files.UserHomeDir()
+		if acc.Project() {
+			keep = append([]string{b.dir}, a.agentWrites(acc.SpaceID, b.dir, b.agents.Sandbox)...)
+			if in := secrets.Inside(keep, home, acc.Value, a.Files.EvalSymlinks); in != "" {
+				return secrets.Value{}, secrets.Written(home, b.agents.Space, acc.Value, in)
+			}
+		}
+		raw, err = src.File(acc.Value, keep)
+		if in := (*files.InsideError)(nil); errors.As(err, &in) {
+			return secrets.Value{}, secrets.Written(home, b.agents.Space, acc.Value, in.Folder)
+		}
 	case core.WayScript:
 		if len(acc.Sources) > 0 {
 			return a.legacyKey(ctx, b)
@@ -382,8 +429,9 @@ func (a *App) legacyKey(ctx context.Context, b keyBinding) (secrets.Value, error
 	sec := core.Secret{Name: b.account.KeyVariable(), Sources: b.account.Sources}
 	approved := func(string) bool { return b.allowed }
 	src := &keptSources{Sources: a.keySources()}
-	r := &secrets.Resolver{Sources: src}
-	v, st := r.Resolve(ctx, b.account.SpaceID, b.dir, sec, approved, true)
+	home, _ := a.Files.UserHomeDir()
+	r := &secrets.Resolver{Sources: src, Home: home, Writes: a.agentWrites, Real: a.Files.EvalSymlinks}
+	v, st := r.Resolve(ctx, b.account.SpaceID, b.dir, sec, secrets.May{Run: approved, Read: func(core.Secret) error { return b.refused }, Agents: b.agents}, true)
 	if v.Empty() {
 		return v, outputErr{text: cmp.Or(said.Why(st.Err), "its key didn't come"), out: core.KeepOutput(src.output())}
 	}
@@ -504,7 +552,7 @@ func (a *App) bindAccount(paneID core.ID, kind core.AgentKind, sp core.Space, ac
 		a.unbindKey(paneID)
 		return k
 	}
-	a.bindKey(paneID, keyBinding{account: acc, dir: expandPath(a.Files, sp.Path), allowed: a.keyScriptAllowed(paneID, sp, acc), proxy: proxied,
+	a.bindKey(paneID, keyBinding{account: acc, dir: expandPath(a.Files, sp.Path), agents: spaceAgents(sp), allowed: a.keyScriptAllowed(paneID, sp, acc), refused: a.accountRefused(acc), proxy: proxied,
 		passive: proxied && bindsPassively(acc, kind, place)})
 	return k
 }
@@ -549,7 +597,7 @@ func (a *App) claudeKeyFor(acc core.Account, kind core.AgentKind, onMac bool, pl
 			g := acc.Gateway
 			k.Models = &g
 		}
-		k.Env = append(a.proxyEnv(acc), kvEnv(acc.Gets)...)
+		k.Env = core.StartEnv(nil, acc.Gets, a.proxyEnv(acc))
 		k.CAPath = a.agentCA().CertPath()
 		k.Ask = acc.Kind == core.AccountAPIKey
 		k.KeepMinutes = -1
@@ -574,22 +622,22 @@ func (a *App) claudeKeyFor(acc core.Account, kind core.AgentKind, onMac bool, pl
 func (a *App) ownSignInKey(acc core.Account) agent.AccountKey {
 	return agent.AccountKey{
 		Proxy: true, SignsInItself: true, KeepMinutes: -1, CAPath: a.agentCA().CertPath(),
-		Env:   append([]string{"CLAUDE_ENABLE_STREAM_WATCHDOG=0"}, kvEnv(acc.Gets)...),
+		Env:   core.StartEnv(nil, acc.Gets, []string{"CLAUDE_ENABLE_STREAM_WATCHDOG=0"}),
 		Clear: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL"},
 	}
 }
 
 func accountEnv(acc core.Account) []string {
-	var env []string
+	var own []string
 	if acc.Kind == core.AccountGateway && acc.Agent.Name() == string(core.AgentClaude) {
-		env = append(env, "ANTHROPIC_BASE_URL="+acc.Gateway.URL)
+		own = append(own, "ANTHROPIC_BASE_URL="+acc.Gateway.URL)
 		for _, m := range [][2]string{{"ANTHROPIC_DEFAULT_OPUS_MODEL", acc.Gateway.Opus}, {"ANTHROPIC_DEFAULT_SONNET_MODEL", acc.Gateway.Sonnet}, {"ANTHROPIC_DEFAULT_HAIKU_MODEL", acc.Gateway.Haiku}} {
 			if m[1] != "" {
-				env = append(env, m[0]+"="+m[1])
+				own = append(own, m[0]+"="+m[1])
 			}
 		}
 	}
-	return append(env, kvEnv(acc.Gets)...)
+	return core.StartEnv(nil, acc.Gets, own)
 }
 
 func kvEnv(kvs []core.KeyValue) []string {

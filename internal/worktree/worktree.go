@@ -22,6 +22,7 @@ type Repo struct {
 	Root   string
 	Branch string
 	Git    bool
+	Inside string
 }
 
 var (
@@ -53,7 +54,8 @@ func (t Tool) Inspect(path string) (Repo, error) {
 	info, err := t.Files.Stat(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return Repo{}, ErrMissing
+		inside, _ := RepoAbove(t.Files, filepath.Clean(path))
+		return Repo{Inside: inside}, ErrMissing
 	case err != nil:
 		return Repo{}, err
 	case !info.IsDir():
@@ -61,18 +63,42 @@ func (t Tool) Inspect(path string) (Repo, error) {
 	}
 	folder := filepath.Clean(path)
 	if !GitAt(t.Files, folder) {
-		return Repo{Root: folder}, nil
+		inside, _ := RepoAbove(t.Files, folder)
+		return Repo{Root: folder, Inside: inside}, nil
 	}
 	r := t.repo(folder)
 	top, ok := topOf(t.Files, r, folder)
 	if !ok {
-		return Repo{Root: folder}, nil
+		inside, _ := RepoAbove(t.Files, folder)
+		return Repo{Root: folder, Inside: inside}, nil
 	}
 	branch := "HEAD"
 	if h, err := r.Head(context.Background()); err == nil && h.Branch != "" {
 		branch = h.Branch
 	}
 	return Repo{Root: top, Branch: branch, Git: true}, nil
+}
+
+func RepoAbove(fsys files.FS, dir string) (string, bool) {
+	home, _ := fsys.UserHomeDir()
+	if home != "" {
+		home = filepath.Clean(home)
+	}
+	for p := filepath.Dir(filepath.Clean(dir)); ; p = filepath.Dir(p) {
+		if p == home {
+			return "", false
+		}
+		_, err := fsys.Lstat(filepath.Join(p, ".git"))
+		switch {
+		case err == nil:
+			return p, true
+		case !errors.Is(err, fs.ErrNotExist):
+			return "", false
+		}
+		if filepath.Dir(p) == p {
+			return "", false
+		}
+	}
 }
 
 func GitAt(fsys files.FS, dir string) bool {

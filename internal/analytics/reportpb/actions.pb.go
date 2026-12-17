@@ -1071,6 +1071,7 @@ type ToolWindowsActions struct {
 	ComposeToolWindow    *ActionUse             `protobuf:"bytes,4,opt,name=compose_tool_window,json=composeToolWindow,proto3" json:"compose_tool_window,omitempty"`
 	TerminalToolWindow   *ActionUse             `protobuf:"bytes,9,opt,name=terminal_tool_window,json=terminalToolWindow,proto3" json:"terminal_tool_window,omitempty"`
 	FindToolWindow       *ActionUse             `protobuf:"bytes,10,opt,name=find_tool_window,json=findToolWindow,proto3" json:"find_tool_window,omitempty"`
+	BranchToolWindow     *ActionUse             `protobuf:"bytes,14,opt,name=branch_tool_window,json=branchToolWindow,proto3" json:"branch_tool_window,omitempty"`
 	Terminal             *ActionUse             `protobuf:"bytes,5,opt,name=terminal,proto3" json:"terminal,omitempty"`
 	FocusActivePane      *ActionUse             `protobuf:"bytes,6,opt,name=focus_active_pane,json=focusActivePane,proto3" json:"focus_active_pane,omitempty"`
 	HideActiveToolWindow *ActionUse             `protobuf:"bytes,7,opt,name=hide_active_tool_window,json=hideActiveToolWindow,proto3" json:"hide_active_tool_window,omitempty"`
@@ -1149,6 +1150,13 @@ func (x *ToolWindowsActions) GetTerminalToolWindow() *ActionUse {
 func (x *ToolWindowsActions) GetFindToolWindow() *ActionUse {
 	if x != nil {
 		return x.FindToolWindow
+	}
+	return nil
+}
+
+func (x *ToolWindowsActions) GetBranchToolWindow() *ActionUse {
+	if x != nil {
+		return x.BranchToolWindow
 	}
 	return nil
 }
@@ -1286,6 +1294,7 @@ type NavigationActions struct {
 	KeyboardShortcutsWithTheSecondKey *ActionUse             `protobuf:"bytes,27,opt,name=keyboard_shortcuts_with_the_second_key,json=keyboardShortcutsWithTheSecondKey,proto3" json:"keyboard_shortcuts_with_the_second_key,omitempty"`
 	Ports                             *ActionUse             `protobuf:"bytes,20,opt,name=ports,proto3" json:"ports,omitempty"`
 	ShareFeedback                     *ActionUse             `protobuf:"bytes,28,opt,name=share_feedback,json=shareFeedback,proto3" json:"share_feedback,omitempty"`
+	WriteFeedbackOnGithub             *ActionUse             `protobuf:"bytes,30,opt,name=write_feedback_on_github,json=writeFeedbackOnGithub,proto3" json:"write_feedback_on_github,omitempty"`
 	Settings                          *ActionUse             `protobuf:"bytes,14,opt,name=settings,proto3" json:"settings,omitempty"`
 	CycleAppearance                   *ActionUse             `protobuf:"bytes,15,opt,name=cycle_appearance,json=cycleAppearance,proto3" json:"cycle_appearance,omitempty"`
 	SecureKeyboardEntry               *ActionUse             `protobuf:"bytes,21,opt,name=secure_keyboard_entry,json=secureKeyboardEntry,proto3" json:"secure_keyboard_entry,omitempty"`
@@ -1481,6 +1490,13 @@ func (x *NavigationActions) GetPorts() *ActionUse {
 func (x *NavigationActions) GetShareFeedback() *ActionUse {
 	if x != nil {
 		return x.ShareFeedback
+	}
+	return nil
+}
+
+func (x *NavigationActions) GetWriteFeedbackOnGithub() *ActionUse {
+	if x != nil {
+		return x.WriteFeedbackOnGithub
 	}
 	return nil
 }
@@ -3060,6 +3076,8 @@ type EditorActions struct {
 	SoftWrapLines                 *ActionUse             `protobuf:"bytes,36,opt,name=soft_wrap_lines,json=softWrapLines,proto3" json:"soft_wrap_lines,omitempty"`
 	ToggleRenderedMarkdown        *ActionUse             `protobuf:"bytes,37,opt,name=toggle_rendered_markdown,json=toggleRenderedMarkdown,proto3" json:"toggle_rendered_markdown,omitempty"`
 	ToggleVimMotions              *ActionUse             `protobuf:"bytes,38,opt,name=toggle_vim_motions,json=toggleVimMotions,proto3" json:"toggle_vim_motions,omitempty"`
+	ShowLanguageServerLog         *ActionUse             `protobuf:"bytes,41,opt,name=show_language_server_log,json=showLanguageServerLog,proto3" json:"show_language_server_log,omitempty"`
+	ShowProblemsInCode            *ActionUse             `protobuf:"bytes,42,opt,name=show_problems_in_code,json=showProblemsInCode,proto3" json:"show_problems_in_code,omitempty"`
 	ShowVimKeys                   *ActionUse             `protobuf:"bytes,39,opt,name=show_vim_keys,json=showVimKeys,proto3" json:"show_vim_keys,omitempty"`
 	KeepTabOpen                   *ActionUse             `protobuf:"bytes,40,opt,name=keep_tab_open,json=keepTabOpen,proto3" json:"keep_tab_open,omitempty"`
 	unknownFields                 protoimpl.UnknownFields
@@ -3361,6 +3379,20 @@ func (x *EditorActions) GetToggleVimMotions() *ActionUse {
 	return nil
 }
 
+func (x *EditorActions) GetShowLanguageServerLog() *ActionUse {
+	if x != nil {
+		return x.ShowLanguageServerLog
+	}
+	return nil
+}
+
+func (x *EditorActions) GetShowProblemsInCode() *ActionUse {
+	if x != nil {
+		return x.ShowProblemsInCode
+	}
+	return nil
+}
+
 func (x *EditorActions) GetShowVimKeys() *ActionUse {
 	if x != nil {
 		return x.ShowVimKeys
@@ -3559,7 +3591,7 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\x1bmove_agent_to_another_place\x18\x12 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x17moveAgentToAnotherPlace\x12@\n" +
 	"\rfilter_agents\x18\x0e \x01(\v2\x1b.bento.reports.v1.ActionUseR\ffilterAgents\x12J\n" +
 	"\x13next_that_needs_you\x18\x0f \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10nextThatNeedsYou\x12R\n" +
-	"\x17previous_that_needs_you\x18\x10 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x14previousThatNeedsYou\"\xbd\a\n" +
+	"\x17previous_that_needs_you\x18\x10 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x14previousThatNeedsYou\"\x88\b\n" +
 	"\x12ToolWindowsActions\x12I\n" +
 	"\x12spaces_tool_window\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10spacesToolWindow\x12I\n" +
 	"\x12agents_tool_window\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10agentsToolWindow\x12M\n" +
@@ -3567,7 +3599,8 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\x13compose_tool_window\x18\x04 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x11composeToolWindow\x12M\n" +
 	"\x14terminal_tool_window\x18\t \x01(\v2\x1b.bento.reports.v1.ActionUseR\x12terminalToolWindow\x12E\n" +
 	"\x10find_tool_window\x18\n" +
-	" \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0efindToolWindow\x127\n" +
+	" \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0efindToolWindow\x12I\n" +
+	"\x12branch_tool_window\x18\x0e \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10branchToolWindow\x127\n" +
 	"\bterminal\x18\x05 \x01(\v2\x1b.bento.reports.v1.ActionUseR\bterminal\x12G\n" +
 	"\x11focus_active_pane\x18\x06 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0ffocusActivePane\x12R\n" +
 	"\x17hide_active_tool_window\x18\a \x01(\v2\x1b.bento.reports.v1.ActionUseR\x14hideActiveToolWindow\x12N\n" +
@@ -3579,7 +3612,7 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\n" +
 	"open_usage\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\topenUsage\x12H\n" +
 	"\x12budget_for_a_while\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0fbudgetForAWhile\x12V\n" +
-	"\x1aend_the_budget_for_a_while\x18\x03 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x15endTheBudgetForAWhile\"\x86\x10\n" +
+	"\x1aend_the_budget_for_a_while\x18\x03 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x15endTheBudgetForAWhile\"\xdc\x10\n" +
 	"\x11NavigationActions\x12/\n" +
 	"\x04back\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x04back\x125\n" +
 	"\aforward\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\aforward\x127\n" +
@@ -3607,7 +3640,8 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\x12keyboard_shortcuts\x18\x12 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x11keyboardShortcuts\x12n\n" +
 	"&keyboard_shortcuts_with_the_second_key\x18\x1b \x01(\v2\x1b.bento.reports.v1.ActionUseR!keyboardShortcutsWithTheSecondKey\x121\n" +
 	"\x05ports\x18\x14 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x05ports\x12B\n" +
-	"\x0eshare_feedback\x18\x1c \x01(\v2\x1b.bento.reports.v1.ActionUseR\rshareFeedback\x127\n" +
+	"\x0eshare_feedback\x18\x1c \x01(\v2\x1b.bento.reports.v1.ActionUseR\rshareFeedback\x12T\n" +
+	"\x18write_feedback_on_github\x18\x1e \x01(\v2\x1b.bento.reports.v1.ActionUseR\x15writeFeedbackOnGithub\x127\n" +
 	"\bsettings\x18\x0e \x01(\v2\x1b.bento.reports.v1.ActionUseR\bsettings\x12F\n" +
 	"\x10cycle_appearance\x18\x0f \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0fcycleAppearance\x12O\n" +
 	"\x15secure_keyboard_entry\x18\x15 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x13secureKeyboardEntry\x12U\n" +
@@ -3785,7 +3819,7 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\x15concierge_tool_window\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x13conciergeToolWindow\x12G\n" +
 	"\x11ask_the_concierge\x18\x05 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0faskTheConcierge\x12Z\n" +
 	"\x1breview_proposal_in_settings\x18\x03 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x18reviewProposalInSettings\x12`\n" +
-	"\x1fset_up_bento_with_the_concierge\x18\x04 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x1asetUpBentoWithTheConciergeJ\x04\b\x02\x10\x03R\rask_concierge\"\xa4\x16\n" +
+	"\x1fset_up_bento_with_the_concierge\x18\x04 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x1asetUpBentoWithTheConciergeJ\x04\b\x02\x10\x03R\rask_concierge\"\xca\x17\n" +
 	"\rEditorActions\x129\n" +
 	"\n" +
 	"go_to_file\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\bgoToFile\x12?\n" +
@@ -3832,7 +3866,9 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\x0freset_font_size\x18# \x01(\v2\x1b.bento.reports.v1.ActionUseR\rresetFontSize\x12C\n" +
 	"\x0fsoft_wrap_lines\x18$ \x01(\v2\x1b.bento.reports.v1.ActionUseR\rsoftWrapLines\x12U\n" +
 	"\x18toggle_rendered_markdown\x18% \x01(\v2\x1b.bento.reports.v1.ActionUseR\x16toggleRenderedMarkdown\x12I\n" +
-	"\x12toggle_vim_motions\x18& \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10toggleVimMotions\x12?\n" +
+	"\x12toggle_vim_motions\x18& \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10toggleVimMotions\x12T\n" +
+	"\x18show_language_server_log\x18) \x01(\v2\x1b.bento.reports.v1.ActionUseR\x15showLanguageServerLog\x12N\n" +
+	"\x15show_problems_in_code\x18* \x01(\v2\x1b.bento.reports.v1.ActionUseR\x12showProblemsInCode\x12?\n" +
 	"\rshow_vim_keys\x18' \x01(\v2\x1b.bento.reports.v1.ActionUseR\vshowVimKeys\x12?\n" +
 	"\rkeep_tab_open\x18( \x01(\v2\x1b.bento.reports.v1.ActionUseR\vkeepTabOpen\"N\n" +
 	"\x0fMarkdownActions\x12;\n" +
@@ -4200,10 +4236,14 @@ var file_bento_reports_v1_actions_proto_depIdxs = []int32{
 	1,
 	1,
 	1,
-	321,
-	321,
-	321,
-	321,
+	1,
+	1,
+	1,
+	1,
+	325,
+	325,
+	325,
+	325,
 	0,
 }
 

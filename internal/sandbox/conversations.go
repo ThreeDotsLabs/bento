@@ -31,40 +31,49 @@ type Cwd struct {
 	Exists bool
 }
 
-func FolderOwner(spaces []SpaceFolders, folder string, cwds func() []Cwd) int {
-	all := func(s SpaceFolders) []string {
-		return slices.Concat(s.Mains, s.Worktrees, s.Removed)
-	}
+type FolderOwners struct {
+	byName     map[string]int
+	cut, mains []ownedPrefix
+}
+
+type ownedPrefix struct {
+	prefix, path string
+	space        int
+}
+
+func NewFolderOwners(spaces []SpaceFolders) FolderOwners {
+	o := FolderOwners{byName: map[string]int{}}
 	for i, s := range spaces {
-		for _, p := range all(s) {
-			if ProjectDirName(p) == folder {
-				return i
+		for _, p := range slices.Concat(s.Mains, s.Worktrees, s.Removed) {
+			name := ProjectDirName(p)
+			if _, ok := o.byName[name]; !ok {
+				o.byName[name] = i
+			}
+			if len(name) > maxProjectDirName {
+				o.cut = append(o.cut, ownedPrefix{name[:maxProjectDirName] + "-", p, i})
 			}
 		}
-	}
-	for i, s := range spaces {
-		for _, p := range all(s) {
-			if d := dashed(p); len(d) > maxProjectDirName && strings.HasPrefix(folder, d[:maxProjectDirName]+"-") {
-				return i
-			}
-		}
-	}
-	type byName struct {
-		space int
-		main  string
-		n     int
-	}
-	var named []byName
-	for i, s := range spaces {
 		for _, m := range s.Mains {
-			p := dashed(m)
-			if len(p) > maxProjectDirName {
-				p = p[:maxProjectDirName]
-			}
-			p += "-"
-			if strings.HasPrefix(folder, p) {
-				named = append(named, byName{i, m, len(p)})
-			}
+			name := dashed(m)
+			o.mains = append(o.mains, ownedPrefix{name[:min(len(name), maxProjectDirName)] + "-", m, i})
+		}
+	}
+	return o
+}
+
+func (o FolderOwners) Of(folder string, cwds func() []Cwd) int {
+	if i, ok := o.byName[folder]; ok {
+		return i
+	}
+	for _, c := range o.cut {
+		if strings.HasPrefix(folder, c.prefix) {
+			return c.space
+		}
+	}
+	var named []ownedPrefix
+	for _, m := range o.mains {
+		if strings.HasPrefix(folder, m.prefix) {
+			named = append(named, m)
 		}
 	}
 	if len(named) == 0 {
@@ -74,10 +83,10 @@ func FolderOwner(spaces []SpaceFolders, folder string, cwds func() []Cwd) int {
 	if len(began) == 0 {
 		return -1
 	}
-	sort.SliceStable(named, func(a, b int) bool { return named[a].n > named[b].n })
-	for _, c := range named {
-		if !slices.ContainsFunc(began, func(cwd Cwd) bool { return !mainHolds(c.main, cwd) }) {
-			return c.space
+	sort.SliceStable(named, func(a, b int) bool { return len(named[a].prefix) > len(named[b].prefix) })
+	for _, m := range named {
+		if !slices.ContainsFunc(began, func(cwd Cwd) bool { return !mainHolds(m.path, cwd) }) {
+			return m.space
 		}
 	}
 	return -1

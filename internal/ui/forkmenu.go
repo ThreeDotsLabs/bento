@@ -31,7 +31,7 @@ func (u *UI) ForkMenuItem(pane core.ID) menus.MenuItem {
 func (u *UI) forkKey() {
 	ag, _, ok := u.ActiveAgent()
 	if !ok {
-		u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "Fork Conversation", Body: "No agent in view: open an agent's tab first"}})
+		u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "Fork Conversation", Body: NoAgentInView}})
 		return
 	}
 	item := u.ForkMenuItem(ag.PaneID)

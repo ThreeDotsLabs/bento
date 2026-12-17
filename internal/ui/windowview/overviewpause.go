@@ -180,7 +180,7 @@ func (d *ovDeckView) endPause(u *WindowView, v *OverviewView) {
 	p := d.pause
 	d.pause = ovPause{}
 	id := p.id
-	d.gone = id
+	d.gone, d.goneHeard = id, false
 	if p.held != "" {
 		d.sentHeld = OvSentHeld{Id: id, Name: p.held, Last: u.Now()}
 	}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/lang"
+	"github.com/ThreeDotsLabs/bento/internal/lang/server"
 	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
@@ -138,6 +139,9 @@ func (u *UI) SettingsLangStatus(wt core.ID, path string) lang.Status {
 func (u *UI) InstallLangServer(langID string) { u.LangSrc.InstallServer(langID) }
 
 func (u *UI) CheckLangServer(langID string) { u.LangSrc.CheckServer(langID) }
+
+func (u *UI) LangDownloads() []lang.Download      { return u.LangSrc.LangRuntimes() }
+func (u *UI) RemoveLangDownload(r server.Runtime) { u.LangSrc.RemoveRuntime(r) }
 
 var toolSections = []rowSection{
 	{name: "source", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine { return settingsview.ToolSourceLines(x) }},

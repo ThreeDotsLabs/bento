@@ -57,13 +57,13 @@ func (u *SettingsView) analyticsRows(b *PageRows) {
 		share.Grey = offBy + " is set where bento started: nothing is counted or sent while it is."
 	}
 	share = u.macRow("analytics.share", share)
-	share.Line = strings.TrimSpace(share.Line + "\n" + "How often you use each part of bento, and where it fails. It goes to Three Dots Labs, who make bento. It's fully anonymous: every value is a number, and nothing in it can tell us who you are.")
+	share.Line = strings.TrimSpace(share.Line + "\n" + "Anonymous counts of feature usage and errors sent to Three Dots Labs. Only numbers, nothing that identifies you.")
 	b.Row(share, "")
 	b.Row(LookRow{ID: "settings:analytics-why", Label: "Why we ask",
-		Says: "Nobody likes it when the tool they use every day changes the thing they reach for most. These counts tell us what you actually use, so we improve it rather than move it or take it away, and where bento lets you down (a sign-in that won't go through, a sandbox that won't start), so we fix that first."}, "")
+		Says: "Counts show which features you use and where setups fail (such as sign-in or sandbox errors)."}, "")
 	ask := LookRow{ID: "settings:analytics-no-track", Label: "Ask agents not to track", Control: u.boolSwitch("settings:analytics-no-track", &s.askNotToTrack)}
 	ask = u.macRow("analytics.ask_not_to_track", ask)
-	ask.Line = strings.TrimSpace(ask.Line + "\n" + "Sets DO_NOT_TRACK=1 for the agents and terminals bento starts from now on, tells Codex analytics.enabled=false, and asks Copilot, Kiro, Qwen, Aider and Goose by their own variables. Claude Code then also turns off its feature flags: /\u2060ship, /\u2060steward, /\u2060restart, claude import and skills synced from claude.ai stop working there. Cursor, Amp, Gemini, droid and Cline can't be asked this way: turn their telemetry off in their own settings.")
+	ask.Line = strings.TrimSpace(ask.Line + "\n" + "Sets DO_NOT_TRACK=1 and agent telemetry opt-outs for new sessions (disables Claude Code feature flags like /\u2060ship, /\u2060steward, /\u2060restart, and synced skills). Tools like Cursor and Gemini must be disabled in their own settings.")
 	b.Row(ask, "")
 
 	b.StressedGroup("transparency", "Transparency", nil)
@@ -79,35 +79,35 @@ func (u *SettingsView) analyticsRows(b *PageRows) {
 
 	b.Group("holds", "Everything a report can hold", nil)
 	b.Row(LookRow{ID: "settings:analytics-anonymous", Label: "Anonymous",
-		Says: oswords.Say("Nothing in a report can identify you: no names, paths or text, and what lasts (the Mac's sizes, versions) is rounded. The rows below say how, field by field.")}, "")
+		Says: oswords.Say("No names, paths, or text. Persistent facts about this Mac (sizes, versions) are rounded. Each field is explained below.")}, "")
 	openFormat := func() { u.Sink().Push(core.OpenURL{URL: reportFormatURL}) }
 	b.Row(LookRow{ID: "settings:analytics-format", Label: "The format", Control: clickTo(&v.format, openFormat, u.smallButton(&v.format, "settings:analytics-format", "Open the Report Format…")),
-		Says: oswords.Say("Counts in 26 areas (agents, sign-in, sandboxes, shipping…), the facts about this Mac (its environment), how long a new install took to its first working agent, bento's own crashes and how long things take to start: these fields and no others.")}, "")
+		Says: oswords.Say("Counts across 26 areas (agents, sign-in, sandboxes, shipping…), basic facts about this Mac, time to first working agent on a new install, bento's own crashes, and startup times. Nothing else.")}, "")
 	b.Row(LookRow{ID: "settings:analytics-numbers", Label: "Only numbers",
-		Says: "Every value is a number: a count, a size, a time, a version, or a number standing for a name in bento's public list (2 is Linux). No field can hold text; a test in bento fails if one is added."}, "")
+		Says: "Every value is a number (counts, sizes, durations, versions, or numeric IDs like 2 for Linux). No field can hold text."}, "")
 	b.Row(LookRow{ID: "settings:analytics-actions", Label: "How you reach things",
-		Says: "For each of bento's actions, how often you ran it by its shortcut, from a menu, from Find Action or with a click. Never which keys you type or on what text: only that an action of bento's ran, and how. Copying, pasting and scrolling are not counted at all."}, "")
+		Says: "Which bento actions you use (shortcut, menu, Find Action, or click). Never typed text; copying, pasting, and scrolling aren't counted."}, "")
 	b.Row(LookRow{ID: "settings:analytics-languages", Label: "Languages",
-		Says: "How many files you edit, commit or review in each of the most used languages (Go, TypeScript, Markdown…), told from the file's name by GitHub's public list of languages. Every other file counts as other: its language, name or extension is never sent."}, "")
+		Says: "File counts by common language (Go, TypeScript, Markdown…) inferred from file names. Unlisted languages count as other; no file names or extensions are sent."}, "")
 	b.Row(LookRow{ID: "settings:analytics-fingerprint", Label: "Not a fingerprint",
-		Says: oswords.Say("Nothing that makes your Mac recognisable on its own: memory, cores, the CPU's speed and how many spaces you have go rounded down, the system's and the agents' versions without the patch, and of your settings only the ones that change how bento works, never fonts, sizes, colours, paths or names.")}, "")
+		Says: oswords.Say("Nothing that uniquely identifies your Mac: memory, CPU cores, CPU speed, and space counts are rounded down; OS and agent versions omit patch numbers. Only behaviour-changing settings are included, never fonts, sizes, colours, paths, or names.")}, "")
 	b.Row(LookRow{ID: "settings:analytics-code", Label: "bento's own code",
-		Says: "When bento itself crashes or fails in a way it has no name for, it says where in its own source code: a file number and a line. The number is made from the file's path in bento's public repository (internal/app/sandbox_start.go is 2727410017), so you can check it; it can never point to a file of yours."}, "")
+		Says: "Unexpected crashes report a bento source-file hash and line number (for example, internal/app/sandbox_start.go is 2727410017), never paths to your files."}, "")
 	b.Row(LookRow{ID: "settings:analytics-star", Label: "The star ask",
-		Says: "How the ask for a star on bento's repository was answered: shown, Star, Already Starred, Not Now, No Thanks, the page opened, Undo, as counts. Never which GitHub account; bento never reads whether you starred."}, "")
+		Says: "Counts how the GitHub star prompt was answered (Shown, Star, Already Starred, Not Now, No Thanks, Undo). Never records your GitHub account or star status."}, "")
 	b.Row(LookRow{ID: "settings:analytics-never", Label: "Never counted",
 		Says: "What you type, copy, paste or scroll; names, paths, prompts and code."}, "")
 
 	b.Group("where", "Where it goes", nil)
 	b.Row(LookRow{ID: "settings:analytics-id", Label: "The random id", Control: u.installID(rec.ID()),
-		Line: oswords.Say("Made from random numbers on this Mac and from nothing else: not your accounts, not Claude's or Codex's sign-in files, not the Mac's name or serial number. We have no way to identify you from it; it only tells us that two reports came from the same bento. Turning sharing off deletes it.")}, cmpOr(rec.ID(), noID))
+		Line: oswords.Say("Random, made on this Mac. No account or machine identifiers. Groups reports from this install; deleted when sharing is off.")}, cmpOr(rec.ID(), noID))
 	b.Row(LookRow{ID: "settings:analytics-address", Label: "IP address",
-		Says: "We keep only the country: our servers never see your IP. Cloudflare, in front of them, sees it as it sees every website's visitors, to stop floods of requests, and passes on only the country."}, "")
+		Says: "Bento's servers store only your country; Cloudflare forwards just the country for rate limiting."}, "")
 	openServer := func() { u.Sink().Push(core.OpenURL{URL: reportServerURL}) }
-	b.Row(LookRow{ID: "settings:analytics-server", Label: "Our server", Control: clickTo(&v.server, openServer, u.smallButton(&v.server, "settings:analytics-server", "Open the Server's Code…")),
-		Says: "Its code is in bento's repository next to the app's: what it keeps and what it drops, line by line."}, "")
+	b.Row(LookRow{ID: "settings:analytics-server", Label: "The server", Control: clickTo(&v.server, openServer, u.smallButton(&v.server, "settings:analytics-server", "Open the Server's Code…")),
+		Says: "The server code is in bento's repository."}, "")
 	b.Row(LookRow{ID: "settings:analytics-when", Label: "When",
-		Says: "When you quit, once a day, after something fails, and when your first agent finishes its first turn. If bento crashed or was force-quit, what it had counted goes at the next start. Each says when it was sent, to the second. Nothing else travels with it: no account, token or cookie. DO_NOT_TRACK=1 where bento starts turns sharing off; turning it off changes nothing else in bento."}, "")
+		Says: "Sent on quit, daily, after an error, when your first agent finishes its first turn, or at the next start after bento crashed or was force-quit. No account, token, or cookie is sent. Start bento with DO_NOT_TRACK=1 to turn sharing off."}, "")
 	dir := u.AnalyticsDir()
 	reveal := func() { u.Sink().Push(core.OpenLink{Target: dir, Kind: core.LinkURL}) }
 	folder := oswords.Say("Show in Finder")
@@ -198,7 +198,7 @@ func countedLine(rec *analytics.Recorder) string {
 	if reports > 0 {
 		next = "what's new goes in the next one"
 	}
-	return fmt.Sprintf("%s · %s: when you quit, once a day, or after something fails · %d bytes so far", from, next, proto.Size(rec.Counts()))
+	return fmt.Sprintf("%s · %s: when you quit, once a day, or after an error · %d bytes so far", from, next, proto.Size(rec.Counts()))
 }
 
 func sentLine(m analytics.Made) string {
@@ -223,7 +223,7 @@ func triggerWords(t reportpb.Trigger) string {
 	case reportpb.Trigger_TRIGGER_QUIT:
 		return "when bento quit"
 	case reportpb.Trigger_TRIGGER_FAILURE:
-		return "after something failed"
+		return "after an error"
 	case reportpb.Trigger_TRIGGER_ONBOARDING_DONE:
 		return "when your first agent finished its first turn"
 	case reportpb.Trigger_TRIGGER_UNEXPECTED_QUIT:

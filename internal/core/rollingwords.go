@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,8 +11,6 @@ import (
 )
 
 const RollingNoticeKind = "rolling-restart"
-
-const RollingDoneFor = 10 * time.Second
 
 const RollingMark = "· restarts when idle"
 
@@ -34,34 +33,295 @@ func (w RollingWords) For() string {
 }
 
 func (w RollingWords) Title() string {
-	return "Restarting on " + w.S.placeName(w.View.Place) + " for " + w.For()
+	return RollingTitle(w.S, w.View) + " restart when idle"
 }
 
-func (w RollingWords) Body() string {
-	if w.View.Words == "" {
-		return fmt.Sprintf("What ran there can't go on under %s, so each restarts. %d of %d done.", w.For(), len(w.View.Done), w.total())
+func RollingTitle(s *State, v RollingView) string {
+	agents, shells := v.counts(s)
+	who := "Agents"
+	switch {
+	case agents == 0 && shells > 0:
+		who = "Shells"
+	case agents > 0 && shells > 0:
+		who = "Agents and shells"
 	}
-	return fmt.Sprintf("Each restarts when it is idle, to get %s. %d of %d done.", w.View.Words, len(w.View.Done), w.total())
+	return who + " on " + s.placeName(v.Place)
+}
+
+func (v RollingView) counts(s *State) (agents, shells int) {
+	for _, p := range v.Waiting {
+		if p.Agent {
+			agents++
+		} else {
+			shells++
+		}
+	}
+	for _, d := range v.Done {
+		if pane := s.spacePane(d.PaneID); pane != nil && pane.Kind == PaneShell && s.agentByPane(d.PaneID) == nil {
+			shells++
+		} else {
+			agents++
+		}
+	}
+	return agents, shells
+}
+
+func (w RollingWords) Head() string {
+	what := "bento's server's update"
+	switch {
+	case w.View.MCP:
+		what = "the change to MCP servers"
+	case w.View.Place == "" && w.App != "":
+		what = "the update to bento " + w.App
+	case w.View.Place == "":
+		what = "bento's update"
+	}
+	s := "for " + what + " at " + clockOf(w.View.StartedAt)
+	gets, without := w.View.Gets, w.View.Without
+	if gets == "" && without == "" {
+		gets = w.View.Words
+	}
+	switch {
+	case gets == "" && without == "":
+		return s + ": what ran there can't go on under it"
+	case gets != "" && without != "":
+		return s + ", to get " + gets + " and go without " + without
+	case without != "":
+		return s + ", to go without " + without
+	}
+	return s + ", to get " + gets
 }
 
 func (w RollingWords) total() int { return len(w.View.Done) + len(w.View.Waiting) }
 
-func (w RollingWords) DoneTitle() string {
-	return "Everything on " + w.S.placeName(w.View.Place) + " restarted for " + w.For()
+func (w RollingWords) StatusLine() string {
+	return fmt.Sprintf("Restarting %d of %d on %s", len(w.View.Done), w.total(), w.S.placeName(w.View.Place))
 }
 
-func (w RollingWords) DoneBody() string {
-	n := len(w.View.Done)
-	var last time.Time
-	for _, d := range w.View.Done {
-		if d.At.After(last) {
-			last = d.At
+func (w RollingWords) Follows(named bool) string {
+	n := fmt.Sprint(w.total())
+	if named {
+		agents, shells := w.View.counts(w.S)
+		n = rollCount(agents, "agent") + " and " + rollCount(shells, "shell")
+		switch {
+		case shells == 0:
+			n = rollCount(agents, "agent")
+		case agents == 0:
+			n = rollCount(shells, "shell")
 		}
 	}
-	if w.View.Words == "" {
-		return fmt.Sprintf("%d of %d restarted, the last at %s. Each runs under %s now.", n, n, clockOf(last), w.For())
+	s := n + " restart when idle"
+	if w.total() == 1 {
+		s = n + " restarts when idle"
 	}
-	return fmt.Sprintf("%d of %d restarted, the last at %s. Each has %s now.", n, n, clockOf(last), w.View.Words)
+	switch gets := cmp.Or(w.View.Gets, w.View.Words); {
+	case w.View.Gets == "" && w.View.Without != "":
+	case gets != "":
+		s += " to get " + gets
+	}
+	return s
+}
+
+type RollingFigure struct {
+	N     int
+	Label string
+	Amber bool
+}
+
+func (w RollingWords) Figures() []RollingFigure {
+	if w.total() <= 1 {
+		return nil
+	}
+	var waiting, cant, didnt int
+	for _, p := range w.View.Waiting {
+		switch {
+		case p.Waits == RollCant:
+			cant++
+		case p.Waits == RollDidntStart:
+			didnt++
+		case w.S.RollHolds(p):
+			waiting++
+		}
+	}
+	out := make([]RollingFigure, 0, 4)
+	for _, f := range []RollingFigure{{len(w.View.Done), "Restarted", false}, {waiting, "Waiting", false}, {cant, "Can't restart", true}, {didnt, "Didn't start", true}} {
+		if f.N > 0 {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+type RollingGroup struct {
+	Key                  string
+	NeedsYou, DidntStart bool
+	Title, Line          string
+	PaneIDs              []ID
+	Way                  RollCantWhy
+}
+
+var waitOrder = []string{"answer", "unsent", "turn", "loop", "work", "program", "reach", "major", "now"}
+
+func (w RollingWords) Groups() []RollingGroup {
+	var cants, didnts []RollingGroup
+	waits := map[string]*RollingGroup{}
+	for _, p := range w.View.Waiting {
+		switch {
+		case p.Waits == RollCant:
+			i := slices.IndexFunc(cants, func(g RollingGroup) bool { return g.Key == "cant:"+p.Cant.Key })
+			if i < 0 {
+				cants = append(cants, RollingGroup{Key: "cant:" + p.Cant.Key, NeedsYou: true, Way: p.Cant})
+				i = len(cants) - 1
+			}
+			cants[i].PaneIDs = append(cants[i].PaneIDs, p.PaneID)
+		case p.Waits == RollDidntStart:
+			didnts = append(didnts, RollingGroup{Key: "didnt:" + string(p.PaneID), NeedsYou: true, DidntStart: true,
+				Title: w.Who(p.PaneID), Line: "Didn't start", PaneIDs: []ID{p.PaneID},
+				Way: RollCantWhy{Way: RollWayTab, Label: "Open Its Tab", Pane: p.PaneID}})
+		case w.S.RollHolds(p):
+			k := waitKey(p)
+			g, ok := waits[k]
+			if !ok {
+				g = &RollingGroup{Key: k}
+				waits[k] = g
+			}
+			g.PaneIDs = append(g.PaneIDs, p.PaneID)
+		}
+	}
+	for i := range cants {
+		g := &cants[i]
+		old := w.keepsRunning(len(g.PaneIDs))
+		if len(g.PaneIDs) == 1 {
+			g.Title = w.Who(g.PaneIDs[0]) + " can't restart"
+		} else {
+			g.Title = w.many(g.PaneIDs) + " can't restart"
+		}
+		g.Line = g.Way.Why + ". " + old
+	}
+	out := append(cants, didnts...)
+	for _, k := range waitOrder {
+		if g, ok := waits[k]; ok {
+			w.waitWords(g)
+			out = append(out, *g)
+		}
+	}
+	return out
+}
+
+func (w RollingWords) keepsRunning(n int) string {
+	what := "the old version"
+	switch {
+	case w.View.MCP:
+		what = "as they started"
+	case strings.HasPrefix(w.View.Version.Words(), "revision"):
+		what = "the old revision"
+	}
+	if n == 1 {
+		return "It keeps running " + strings.Replace(what, "they", "it", 1) + "."
+	}
+	return "They keep running " + what + "."
+}
+
+func (w RollingWords) answers(place ID) string {
+	if place == "" {
+		return "bento's daemon"
+	}
+	return w.S.placeName(place)
+}
+
+func waitKey(p RollingPane) string {
+	switch {
+	case p.Major:
+		return "major"
+	case p.Waits == RollWaitsAnswer:
+		return "answer"
+	case p.Waits == RollWaitsUnsent:
+		return "unsent"
+	case p.Waits == RollWaitsTurn:
+		return "turn"
+	case p.Waits == RollWaitsWork && p.Work == ScheduledWork:
+		return "loop"
+	case p.Waits == RollWaitsWork:
+		return "work"
+	case p.Waits == RollWaitsProgram:
+		return "program"
+	case p.Waits == RollWaitsReach:
+		return "reach"
+	}
+	return "now"
+}
+
+func (w RollingWords) waitWords(g *RollingGroup) {
+	if len(g.PaneIDs) == 1 {
+		for _, p := range w.View.Waiting {
+			if p.PaneID == g.PaneIDs[0] {
+				g.Title, g.Line = w.Who(p.PaneID), w.RowState(p)
+			}
+		}
+		return
+	}
+	many := w.many(g.PaneIDs)
+	switch g.Key {
+	case "answer":
+		g.Title = many + " wait for your answer"
+	case "unsent":
+		g.Title = many + " wait for you to send what you typed"
+	case "turn":
+		g.Title = many + " at their turn's end"
+		var first time.Time
+		for _, id := range g.PaneIDs {
+			if ag, ok := w.S.AgentForPane(id); ok && !ag.TurnAt.IsZero() && (first.IsZero() || ag.TurnAt.Before(first)) {
+				first = ag.TurnAt
+			}
+		}
+		if !first.IsZero() {
+			g.Line = "the longest " + minutesWords(w.Now.Sub(first))
+		}
+	case "loop":
+		g.Title = many + " wait for their /loop or cron"
+	case "work":
+		g.Title = many + " wait for their work in the background"
+	case "program":
+		g.Title = many + " wait for what runs in them to end"
+	case "reach":
+		g.Title = many + " wait for " + w.answers(w.View.Place) + " to answer"
+	case "major":
+		g.Title = many + " wait for everything there to restart"
+	default:
+		g.Title = many + " restart now"
+	}
+}
+
+func (w RollingWords) many(panes []ID) string {
+	agents, shells := 0, 0
+	space, one := "", true
+	for _, id := range panes {
+		if w.S.agentByPane(id) != nil {
+			agents++
+		} else {
+			shells++
+		}
+		at, ok := w.S.idxPane(id)
+		switch {
+		case !ok:
+		case space == "":
+			space = w.S.Spaces[at.sp].Name
+		case space != w.S.Spaces[at.sp].Name:
+			one = false
+		}
+	}
+	noun := "tabs"
+	switch {
+	case shells == 0:
+		noun = "agents"
+	case agents == 0:
+		noun = "shells"
+	}
+	s := fmt.Sprintf("%d %s", len(panes), noun)
+	if one && space != "" {
+		s += " in " + space
+	}
+	return s
 }
 
 func (w RollingWords) Bar(p RollingPane) string {
@@ -81,6 +341,10 @@ func (w RollingWords) BarNote(p RollingPane) string {
 
 func RollWaitWords(p RollingPane) string {
 	switch {
+	case p.Waits == RollCant:
+		return p.Cant.Until
+	case p.Waits == RollDidntStart:
+		return "its start goes through"
 	case p.Major:
 		return "everything there restarts"
 	case p.Waits == RollWaitsTurn:
@@ -105,13 +369,7 @@ func RollWaitWords(p RollingPane) string {
 	return "it is idle"
 }
 
-func (w RollingWords) Who(pane ID) string {
-	name := "shell"
-	if ag, ok := w.S.AgentForPane(pane); ok && ag.Name != "" {
-		name = ag.Name
-	}
-	return name + " in " + w.where(pane)
-}
+func (w RollingWords) Who(pane ID) string { return w.S.rollWho(pane) }
 
 func (w RollingWords) where(pane ID) string {
 	sp, wt, _, ok := w.S.Pane(pane)
@@ -121,29 +379,12 @@ func (w RollingWords) where(pane ID) string {
 	return sp.Name + " / " + wt.DisplayName()
 }
 
-type RollingRow struct {
-	PaneID ID
-	Done   bool
-	Who    string
-	State  string
-}
-
-func (w RollingWords) Rows() []RollingRow {
-	out := make([]RollingRow, 0, w.total())
-	for _, d := range w.View.Done {
-		if _, _, _, ok := w.S.Pane(d.PaneID); !ok {
-			continue
-		}
-		out = append(out, RollingRow{PaneID: d.PaneID, Done: true, Who: w.Who(d.PaneID), State: "restarted " + clockOf(d.At)})
-	}
-	for _, p := range w.View.Waiting {
-		out = append(out, RollingRow{PaneID: p.PaneID, Who: w.Who(p.PaneID), State: w.rowState(p)})
-	}
-	return out
-}
-
-func (w RollingWords) rowState(p RollingPane) string {
+func (w RollingWords) RowState(p RollingPane) string {
 	switch {
+	case p.Waits == RollCant:
+		return "can't restart: " + p.Cant.Why
+	case p.Waits == RollDidntStart:
+		return "Didn't start"
 	case p.Major:
 		return "waits for everything there to restart"
 	case p.Waits == RollWaitsTurn:
@@ -159,13 +400,15 @@ func (w RollingWords) rowState(p RollingPane) string {
 	case p.Waits == RollWaitsProgram:
 		return "a program runs · waits"
 	case p.Waits == RollWaitsStart:
-		return "starting · waits"
+		return "starting again"
+	case p.Waits == RollWaitsWork && p.Work == ScheduledWork:
+		return "waits for its /loop or cron"
 	case p.Waits == RollWaitsWork:
 		return p.Work + " · waits"
 	case p.Waits == RollWaitsUnsent:
 		return "waits for you to send what you typed"
 	case p.Waits == RollWaitsReach:
-		return "can't be reached · waits"
+		return "waits for " + w.answers(w.S.placeOfPane(p.PaneID)) + " to answer"
 	}
 	return "waits until it is idle"
 }
@@ -206,6 +449,10 @@ func (w RollingWords) Force(only ID) string {
 func (w RollingWords) forceSentence(p RollingPane) string {
 	who := w.Who(p.PaneID)
 	switch {
+	case p.Waits == RollCant:
+		return who + " can't restart: " + p.Cant.Why + ". It keeps running."
+	case p.Waits == RollDidntStart:
+		return who + " didn't start after its restart: its tab has Try Again."
 	case p.Waits == RollWaitsAnswer:
 		return who + " waits for your answer: it restarts once you answer."
 	case p.Waits == RollWaitsStart:
@@ -268,40 +515,52 @@ func clockOf(t time.Time) string { return t.Local().Format("15:04") }
 
 func (a *applier) syncRollingNotices() {
 	changed := false
-	for _, r := range a.s.Rolling {
+	for k := range a.s.Rolling {
+		r := &a.s.Rolling[k]
 		i := slices.IndexFunc(a.s.Notices, func(n Notice) bool { return n.Kind == RollingNoticeKind && n.RemEnvID == r.Place })
-		title := "Restarting on " + a.s.placeName(r.Place)
-		if r.Place != "" {
-			title += " for " + r.Version.String()
-		}
-		switch {
-		case len(r.Waiting) > 0 && (i < 0 || a.s.Notices[i].Info || a.s.Notices[i].Title != title):
-			n := Notice{Kind: RollingNoticeKind, RemEnvID: r.Place, Title: title, NoNotNow: true,
-				Actions: []NoticeAction{
-					{Label: "Hide", Cmd: SetNoticeHidden{Hidden: true}, Plain: true},
-					{Label: "Force Now…", Cmd: AskForceRolling{Place: r.Place}},
-				},
-				Remind: &Reminder{Kind: RemindRolling, Subject: r.Place, To: r.Version.String()}}
-			if _, put := a.s.ReminderOf(RemindRolling, r.Place); put {
-				n.Hidden = true
+		if len(r.Waiting) == 0 {
+			if i >= 0 {
+				a.s.Notices = slices.Delete(a.s.Notices, i, i+1)
+				changed = true
 			}
-			if i < 0 {
-				n.ID = a.s.newID("notice")
-				a.s.Notices = append(a.s.Notices, n)
-			} else {
-				n.ID = a.s.Notices[i].ID
-				a.s.Notices[i] = n
+			continue
+		}
+		v := a.s.rollingView(*r)
+		title := RollingTitle(a.s, v) + " restart when idle"
+		remind := &Reminder{Kind: RemindRolling, Subject: r.Place, To: r.Version.String()}
+		if i < 0 {
+			a.s.Notices = append(a.s.Notices, Notice{ID: a.s.newID("notice"), Kind: RollingNoticeKind, RemEnvID: r.Place, Hidden: true})
+			i = len(a.s.Notices) - 1
+			changed = true
+		}
+		n := &a.s.Notices[i]
+		if n.Title != title || n.Info || n.Remind == nil || *n.Remind != *remind {
+			n.Title, n.Info, n.NoNotNow, n.Remind, n.Until = title, false, true, remind, time.Time{}
+			n.Actions = []NoticeAction{
+				{Label: "Hide", Cmd: SetNoticeHidden{Hidden: true}, Plain: true},
+				{Label: RestartNowLabel, Cmd: AskForceRolling{Place: r.Place}},
 			}
 			changed = true
-		case len(r.Waiting) == 0 && i >= 0 && !a.s.Notices[i].Info:
-			n := &a.s.Notices[i]
-			if len(r.Done) == 0 {
-				a.s.Notices = slices.Delete(a.s.Notices, i, i+1)
-			} else {
-				n.Info, n.Hidden, n.Actions, n.NoNotNow, n.Remind, n.WasDue = true, false, nil, false, nil, time.Time{}
-				n.Title = "Everything on " + a.s.placeName(r.Place) + " restarted"
-				n.Until = a.now.Add(RollingDoneFor)
+		}
+		tell := false
+		for _, p := range v.Waiting {
+			if !p.NeedsYou() {
+				continue
 			}
+			key := ID("cant:" + string(p.PaneID))
+			if p.Waits == RollDidntStart {
+				key = ID("didnt:" + string(p.PaneID))
+			}
+			if !slices.Contains(r.Told, key) {
+				r.Told = append(r.Told, key)
+				tell = true
+			}
+		}
+		if !r.EndTold && rollLeft(v) {
+			r.EndTold, tell = true, true
+		}
+		if _, put := a.s.ReminderOf(RemindRolling, r.Place); tell && n.Hidden && !put {
+			n.Hidden = false
 			changed = true
 		}
 	}
@@ -312,6 +571,19 @@ func (a *applier) syncRollingNotices() {
 	if changed || len(a.s.Notices) != before {
 		a.emit(NoticesChanged{})
 	}
+}
+
+const RestartNowLabel = "Restart Now…"
+
+func rollLeft(v RollingView) bool {
+	need := false
+	for _, p := range v.Waiting {
+		if !p.left() {
+			return false
+		}
+		need = need || !p.Major
+	}
+	return need
 }
 
 func (w RollingWords) Tool(p RollingPane) string {
@@ -343,4 +615,29 @@ func (w RollingWords) ToolRow() string {
 		s += " · " + RemindsWords(r.Due, w.Now)
 	}
 	return s
+}
+
+func (s *State) updateFollows(n Notice) Notice {
+	p := n.Progress
+	if n.Kind != RemEnvUpdateKind || n.RemEnvID == "" || p == nil || p.Running || p.Failed() || n.Body == "" {
+		return n
+	}
+	v, ok := s.RollingAt(n.RemEnvID)
+	if !ok || v.Finished() || v.Version != s.PlaceVersionNow(n.RemEnvID) || v.StartedAt.Before(p.Started) {
+		return n
+	}
+	w := RollingWords{S: s, View: v}
+	if body, ok := strings.CutSuffix(n.Body, " kept working."); ok {
+		n.Body = body + " kept working; " + w.Follows(false) + "."
+		return n
+	}
+	n.Body += " " + w.Follows(true) + "."
+	return n
+}
+
+func rollCount(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }

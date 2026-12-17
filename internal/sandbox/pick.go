@@ -86,8 +86,8 @@ func NetworkRefused(sb core.Sandbox) string {
 			has = append(has, t.Name())
 		}
 	}
-	s := "The " + sb.Type.Name() + " can't do the network “" + NetworkName(sb.Network) + "”: the agent would run with the network open. " +
-		"Its choices are " + strings.Join(names, " and ") + ": pick one in the space's Settings › Sandbox › Network"
+	s := sb.Type.Name() + " doesn't support the “" + NetworkName(sb.Network) + "” network mode (the agent would run with open network access). " +
+		"Choose " + strings.Join(names, " or ") + " in Space Settings › Sandbox › Network"
 	if len(has) > 0 {
 		s += ", or run the space in " + strings.Join(has, " or ")
 	}

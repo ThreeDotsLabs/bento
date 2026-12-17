@@ -12,9 +12,14 @@ type RollingRestart struct {
 	Place      ID             `json:"place,omitempty"`
 	Version    semver.Version `json:"version"`
 	Words      string         `json:"words,omitempty"`
+	Gets       string         `json:"gets,omitempty"`
+	Without    string         `json:"without,omitempty"`
+	MCP        bool           `json:"mcp,omitempty"`
 	StartedAt  time.Time      `json:"startedAt"`
 	Waiting    []ID           `json:"waiting,omitempty"`
 	Done       []RollingDone  `json:"done,omitempty"`
+	Told       []ID           `json:"told,omitempty"`
+	EndTold    bool           `json:"endTold,omitempty"`
 	Restarting []ID           `json:"restarting,omitempty"`
 	AllAsked   bool           `json:"allAsked,omitempty"`
 }
@@ -35,7 +40,30 @@ const (
 	RollWaitsWork
 	RollWaitsUnsent
 	RollWaitsReach
+	RollCant
+	RollDidntStart
 )
+
+type RollWay uint8
+
+const (
+	RollWayNone RollWay = iota
+	RollWayReview
+	RollWayChoose
+	RollWayStartEngine
+	RollWayOutput
+	RollWayTab
+)
+
+type RollCantWhy struct {
+	Key        string
+	Why, Until string
+	Way        RollWay
+	Label      string
+	Space      ID
+	Pane       ID
+	Engine     string
+}
 
 type RollingPane struct {
 	PaneID  ID
@@ -46,11 +74,22 @@ type RollingPane struct {
 	Work    string
 	Words   string
 	Major   bool
+	Cant    RollCantWhy
 }
 
 func (p RollingPane) ForceSkips() bool {
 	switch p.Waits {
-	case RollWaitsAnswer, RollWaitsUnsent, RollWaitsStart, RollWaitsReach:
+	case RollWaitsAnswer, RollWaitsUnsent, RollWaitsStart, RollWaitsReach, RollCant, RollDidntStart:
+		return true
+	}
+	return false
+}
+
+func (p RollingPane) NeedsYou() bool { return p.Waits == RollCant || p.Waits == RollDidntStart }
+
+func (p RollingPane) left() bool {
+	switch {
+	case p.NeedsYou(), p.Waits == RollWaitsAnswer, p.Waits == RollWaitsUnsent, p.Major:
 		return true
 	}
 	return false
@@ -60,10 +99,26 @@ func (p RollingPane) ForceCuts() bool {
 	return p.Waits == RollWaitsTurn || p.Waits == RollWaitsProgram || p.Waits == RollWaitsWork
 }
 
+func (s *State) RollHolds(p RollingPane) bool {
+	switch p.Waits {
+	case RollsNow:
+		return p.Major
+	case RollWaitsStart:
+		return false
+	case RollWaitsProgram:
+		pane := s.pane(p.PaneID)
+		return p.Program != "" || pane != nil && pane.Front.Unknown
+	}
+	return true
+}
+
 type RollingView struct {
 	Place     ID
 	Version   semver.Version
 	Words     string
+	Gets      string
+	Without   string
+	MCP       bool
 	StartedAt time.Time
 	Waiting   []RollingPane
 	Done      []RollingDone
@@ -97,8 +152,9 @@ type SetShellFront struct {
 }
 
 type ShellFront struct {
-	Seen bool
-	Line string
+	Seen    bool
+	Line    string
+	Unknown bool
 }
 
 type RestartLaggingNow struct{ Place ID }
@@ -190,7 +246,7 @@ func (s *State) Lagging(place ID) []RollingPane {
 }
 
 func (s *State) rollingView(r RollingRestart) RollingView {
-	v := RollingView{Place: r.Place, Version: r.Version, Words: r.Words, StartedAt: r.StartedAt, Done: slices.Clone(r.Done)}
+	v := RollingView{Place: r.Place, Version: r.Version, Words: r.Words, Gets: r.Gets, Without: r.Without, MCP: r.MCP, StartedAt: r.StartedAt, Done: slices.Clone(r.Done)}
 	now := s.PlaceVersionNow(r.Place)
 	for _, id := range r.Waiting {
 		p := s.pane(id)
@@ -228,6 +284,7 @@ type laggingBy struct {
 	now, from semver.Version
 	table     []Change
 	all       bool
+	update    bool
 }
 
 func (s *State) paneLagsBy(p *Pane, place ID, by laggingBy) (RollingPane, bool) {
@@ -257,6 +314,9 @@ func (s *State) paneLagsBy(p *Pane, place ID, by laggingBy) (RollingPane, bool) 
 		}
 	}
 	rp.Waits, rp.Program, rp.Work = s.rollWait(p, ag, rp.Agent)
+	if rp.Waits == RollCant {
+		rp.Cant, _ = s.rollCant(p, place)
+	}
 	return rp, true
 }
 
@@ -294,7 +354,7 @@ func (s *State) paneLacks(p *Pane, ag *Agent, place ID, by laggingBy) (lacks []C
 		}
 	}
 	slices.SortStableFunc(lacks, func(x, y Change) int { return x.Version.Compare(y.Version) })
-	if len(p.MCPLacks) > 0 && ag != nil {
+	if len(p.MCPLacks) > 0 && ag != nil && !by.update {
 		lags = true
 		lacks = append(lacks, mcpLacks(p)...)
 	}
@@ -319,11 +379,31 @@ func (s *State) startedInContainer(p *Pane, at PlaceVersion) bool {
 }
 
 func (s *State) rollWait(p *Pane, ag *Agent, agent bool) (wait RollWait, program, work string) {
+	restarting := s.rollRestarting(p.ID)
 	switch {
 	case s.paneUnreached(p):
 		return RollWaitsReach, "", ""
-	case s.rollRestarting(p.ID) || p.StartUnderway() || p.EngineWait != "" || p.ContinueNext != nil:
+	case restarting && rollStartFailed(p):
+		return RollDidntStart, "", ""
+	case restarting || p.StartUnderway() || p.ContinueNext != nil:
 		return RollWaitsStart, "", ""
+	case p.EngineWait != "" && !s.engineDown(p.EngineWait):
+		return RollWaitsStart, "", ""
+	case p.EngineWait != "":
+		return RollCant, "", ""
+	}
+	wait, program, work = s.rollIdle(p, ag, agent)
+	if wait != RollsNow {
+		return wait, program, work
+	}
+	if _, cant := s.rollCant(p, s.placeOfPane(p.ID)); cant {
+		return RollCant, "", ""
+	}
+	return RollsNow, "", ""
+}
+
+func (s *State) rollIdle(p *Pane, ag *Agent, agent bool) (wait RollWait, program, work string) {
+	switch {
 	case !agent:
 		if prog, known := shellFront(p); !known || prog != "" {
 			return RollWaitsProgram, prog, ""
@@ -411,13 +491,13 @@ func (a *applier) applyRolling(cmd Command) error {
 		a.rollNow(r, false, c.PaneID)
 		return nil
 	case AskForceRolling:
-		return ValidationError{"a Force Now is confirmed in the view"}
+		return ValidationError{"a Restart Now is confirmed in the view"}
 	case SetShellFront:
 		p := a.s.pane(c.PaneID)
 		if p == nil || p.Kind != PaneShell {
 			return nil
 		}
-		front := ShellFront{Seen: !c.Unknown}
+		front := ShellFront{Seen: !c.Unknown, Unknown: c.Unknown}
 		if len(c.Argv) > 0 && !c.Unknown {
 			front.Line = ShellRun{Argv: c.Argv}.Line()
 		}
@@ -491,8 +571,15 @@ func (a *applier) rollLagging(place ID, from semver.Version) {
 		}
 		if r.Words == "" {
 			r.Words = ChangeWords(lacks)
+			r.Gets, r.Without = changeGets(lacks)
+			r.MCP = mcpOnly(lacks)
 		} else if grew {
-			r.Words = ChangeWords(append([]Change{{Words: r.Words}}, slices.DeleteFunc(lacks, func(c Change) bool { return strings.Contains(r.Words, c.Words) })...))
+			joins := slices.DeleteFunc(lacks, func(c Change) bool { return strings.Contains(r.Words, c.Words) })
+			r.Words = ChangeWords(append([]Change{{Words: r.Words}}, joins...))
+			gets, without := changeGets(joins)
+			r.Gets = ChangeWords([]Change{{Words: r.Gets}, {Words: gets}})
+			r.Without = joinWords(slices.DeleteFunc([]string{r.Without, without}, func(w string) bool { return w == "" }))
+			r.MCP = r.MCP && mcpOnly(joins)
 		}
 		if grew {
 			a.emit(RollingChanged{place})
@@ -507,8 +594,28 @@ func (a *applier) rollLagging(place ID, from semver.Version) {
 		}
 		return
 	}
-	a.s.Rolling = append(a.s.Rolling, RollingRestart{Place: place, Version: now, Words: ChangeWords(lacks), StartedAt: a.now, Waiting: waiting})
+	gets, without := changeGets(lacks)
+	a.s.Rolling = append(a.s.Rolling, RollingRestart{Place: place, Version: now, Words: ChangeWords(lacks), Gets: gets, Without: without,
+		MCP: mcpOnly(lacks), StartedAt: a.now, Waiting: waiting})
 	a.emit(RollingChanged{place})
+}
+
+func changeGets(changes []Change) (gets, without string) {
+	var g []Change
+	var w []string
+	for _, c := range changes {
+		switch {
+		case c.Without == "":
+			g = append(g, c)
+		case !slices.Contains(w, c.Without):
+			w = append(w, c.Without)
+		}
+	}
+	return ChangeWords(g), joinWords(w)
+}
+
+func mcpOnly(changes []Change) bool {
+	return len(changes) > 0 && !slices.ContainsFunc(changes, func(c Change) bool { return !c.Version.IsZero() })
 }
 
 func (a *applier) settleRolling() {
@@ -603,7 +710,7 @@ func (a *applier) rollPane(p *Pane, rp RollingPane, cut bool) bool {
 	case p.Kind == PaneAgent:
 		a.restartNow(p, ag, PendingRestart{})
 		if cut {
-			a.interrupt(ag, "a restart for its place's update was forced mid-turn (Force Now)")
+			a.interrupt(ag, "a restart for its place's update was forced mid-turn (Restart Now)")
 			a.resumeInterrupted(ag.ID)
 		}
 	case rp.Typed:
@@ -637,6 +744,6 @@ func (a *applier) resumeTypedAttached(p *Pane, ag *Agent) {
 		return
 	}
 	p.ResumeTyped = false
-	a.interrupt(ag, "a restart for its place's update was forced mid-turn (Force Now)")
+	a.interrupt(ag, "a restart for its place's update was forced mid-turn (Restart Now)")
 	a.resumeInterrupted(ag.ID)
 }

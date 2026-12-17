@@ -52,8 +52,8 @@ const (
 	startCant           = "run commands, edit your files or change what it may do. It reads a folder only once you allow it."
 	startSetUpLabel     = "Set Up Everything with the Concierge"
 	startSetUpLine      = `Opens it and sends "` + core.SetUpMessage + `"`
-	startGoOnLabel      = "Go On with the Concierge"
-	startGoOnLine       = "Opens the conversation you started. Sends nothing."
+	startGoOnLabel      = "Continue with the Concierge"
+	startGoOnLine       = ""
 	startHandTitle      = "Do it yourself"
 	startConciergeTitle = "Ask the Concierge"
 	startHandLine       = "Add your project as a space, then take a look at Settings."

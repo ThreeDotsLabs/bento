@@ -512,9 +512,7 @@ func (u *SettingsView) conciergeHints(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Flexed(1, u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "What can the Concierge do?").Layout),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.Tipped(gtx, "tooltip:btn:concierge-hints-close", "Close", func(gtx layout.Context) layout.Dimensions {
-								return u.IconButton(gtx, &v.closeHints, "btn:concierge-hints-close", u.Icons().Close, false, 22)
-							})
+							return u.IconButton(gtx, &v.closeHints, "btn:concierge-hints-close", u.Icons().Close, false, 22)
 						}),
 					)
 				}),

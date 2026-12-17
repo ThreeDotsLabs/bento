@@ -126,11 +126,11 @@ func (w fromWords) tip(f core.UsageFrom, src core.UsageSource) string {
 }
 
 func elsewhereWhy(agent core.AgentKind) string {
-	what := "Use that neither bento's agents nor this Mac's transcripts explain: chats, or Claude Code on another computer."
+	what := "Usage outside bento and this Mac's transcripts (such as web chats or Claude Code on another computer)."
 	if agent == core.AgentCodex {
-		what = "Codex that neither bento's agents nor this Mac's sessions explain: the Codex app, cloud tasks, another computer."
+		what = "Codex usage outside bento and this Mac's sessions (such as the Codex app, cloud tasks, or another computer)."
 	}
-	return what + "\nWhile bento's agents ran in the same hour, it is counted in their parts: bento can't tell it apart."
+	return what + "\nWhen bento agents ran in the same hour, their usage includes it."
 }
 
 func joinLines(lines ...string) string {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/paste"
@@ -86,7 +87,11 @@ func (t *terminal) awaitOutput(wake chan struct{}, mark uint64, d time.Duration)
 	}
 }
 
-var keysSlow = time.Second
+var keysSlow = func() *atomic.Int64 {
+	var v atomic.Int64
+	v.Store(int64(time.Second))
+	return &v
+}()
 
 func (t *terminal) typeKeys(s *Server, keys []byte) error {
 	start := time.Now()
@@ -94,11 +99,24 @@ func (t *terminal) typeKeys(s *Server, keys []byte) error {
 	locked := time.Now()
 	_, err := t.pty.Write(keys)
 	t.typing.Unlock()
-	if took := time.Since(start); took > keysSlow && s.Log != nil {
+	if err == nil && !onlyReplies(keys) {
+		t.keysOut.CompareAndSwap(0, time.Now().UnixNano())
+	}
+	if took := time.Since(start); took > time.Duration(keysSlow.Load()) && s.Log != nil {
 		s.Log.Printf("terminal %s: %d bytes of keys took %s: %s waiting for an item being typed there, %s for its program to read them",
 			t.id, len(keys), took.Round(time.Millisecond), locked.Sub(start).Round(time.Millisecond), time.Since(locked).Round(time.Millisecond))
 	}
 	return err
+}
+
+func (t *terminal) answered(s *Server, now time.Time) {
+	at := t.keysOut.Swap(0)
+	if at == 0 || s.Log == nil {
+		return
+	}
+	if wait := now.Sub(time.Unix(0, at)); wait > time.Duration(keysSlow.Load()) {
+		s.Log.Printf("terminal %s: its program answered keys after %s", t.id, wait.Round(time.Millisecond))
+	}
 }
 
 func (x terminalService) Type(_ context.Context, r *remenvv1.TypeRequest) (*remenvv1.TypeReply, error) {

@@ -62,10 +62,10 @@ var (
 		{core.KindCloseTab, "close_tabs", "tabs, by agent or tab"},
 	}
 	alwaysKinds = []struct{ name, what, why string }{
-		{"comment", "posts to GitHub as you, where it cannot be taken back", "it posts as you"},
+		{"comment", "posts to the code host as you, where it cannot be taken back", "it posts as you"},
 		{"remove_worktrees", "removes checkouts and their agents, with Undo; an agent at Read proposes only its own worktree and the ones it made from it, never the main checkout", "it removes checkouts"},
 		{"kill_agents", "stops agents and closes their tabs", "it stops agents"},
-		{"merge_pull_request", "merges on GitHub, or disables auto-merge", "it merges on GitHub"},
+		{"merge_pull_request", "merges on the code host, or disables auto-merge", "it merges on the code host"},
 	}
 	configureKinds = []struct{ name, what, why string }{
 		{"propose_space", "a new space, from a folder or a git link; nothing is made before you approve", "nothing is made before you approve"},
@@ -78,7 +78,7 @@ var (
 		{"Settings › Concierge", "the Concierge would widen its own reach"},
 		{"Rules for every agent in every space", "yours, in Settings › Permissions; a space's own go through propose_permission"},
 		{"Secrets' values", "you paste them on the card; the Concierge names the key only"},
-		{"Accounts, GitHub and MCP sign-ins", "credentials: yours, by hand"},
+		{"Accounts, code-host and MCP sign-ins", "credentials: yours, by hand"},
 	}
 )
 
@@ -294,7 +294,7 @@ func (u *SettingsView) conciergeRows(b *PageRows) {
 	risky := s.risky()
 
 	b.Group("guard", "", nil)
-	b.OnPage(0, u.Area("settings:concierge-lead", u.NoteColour("Only you change this page: no tool of an agent or of the Concierge reaches it.", theme.TextDim)))
+	b.OnPage(0, u.Area("settings:concierge-lead", u.NoteColour("Only you can change this page; neither agents nor the Concierge can access it.", theme.TextDim)))
 
 	b.Group("agents", core.AgentsGroupLabel, nil)
 	agentIDs := []string{"settings:concierge-agents:none", "settings:concierge-agents:read", "settings:concierge-agents:ask"}
@@ -309,15 +309,15 @@ func (u *SettingsView) conciergeRows(b *PageRows) {
 	b.Group("launch", "The Concierge", nil)
 	runs, known := u.State().ConciergeRunsWith(s.staged())
 	kind := runs.AgentKind()
-	version := kind.Display() + " " + kit.CmpOr(status.version, "not checked yet: the Concierge's window checks it")
+	version := kind.Display() + " " + kit.CmpOr(status.version, "not checked yet (checked when Concierge opens)")
 	if !known {
-		kind, version = core.AgentClaude, "Nobody picked the agent you use yet: Settings › Accounts › "+core.NewSpaceAgentLabel+"."
+		kind, version = core.AgentClaude, "No default agent selected yet in Settings › Accounts › "+core.NewSpaceAgentLabel+"."
 	}
 	b.Row(LookRow{ID: "settings:concierge-provider", Label: "Agent", Control: u.conciergeAgentPicker(s), LineW: u.Area("settings:concierge-version", u.NoteColour(version, theme.TextDim))}, "How bento starts the Concierge: the Agent for New Spaces, or one of its own.")
 	account := LookRow{ID: "settings:concierge-account", Label: "Account", Control: u.conciergeAccountPicker(s, kind)}
 	placeholder := kind.Name()
 	if !known {
-		account.Control, account.Grey, placeholder = nil, "An account of the agent it runs: pick that agent first.", ""
+		account.Control, account.Grey, placeholder = nil, "Select an agent first.", ""
 	}
 	b.Row(account,
 		"The selected account pays for the Concierge through bento's proxy. Default follows this agent type when a conversation starts; running conversations keep their account until you switch it.")
@@ -331,7 +331,7 @@ func (u *SettingsView) conciergeRows(b *PageRows) {
 	other := LookRow{ID: "settings:concierge-tools", Label: "Other tools", Control: field("settings:concierge-tools", &s.tools, "none", 300), Line: toolsNote}
 	if len(risky) > 0 {
 		other.Caution = true
-		other.LineW = u.Area("settings:concierge-risky", u.NoteColour("With "+strings.Join(risky, ", ")+", the Concierge acts without asking you, and a pull request comment could ask it to.", theme.TextDim))
+		other.LineW = u.Area("settings:concierge-risky", u.NoteColour("Allows the Concierge to run "+strings.Join(risky, ", ")+" without asking, even in response to a pull request comment.", theme.TextDim))
 	}
 	b.Row(other, toolsNote)
 	args := LookRow{ID: "settings:concierge-args", Label: "Extra arguments", Control: field("settings:concierge-args", &s.args, argsHint, 300)}
@@ -580,7 +580,7 @@ func (u *SettingsView) conciergeLevelRows(b *PageRows, s *conciergeSettings, kin
 		wider := ""
 		if s.allow[k.kind] {
 			on = 1
-			wider = "The Concierge does it without a card (" + k.what + "), from now until you set it back here; each comes with Undo."
+			wider = "The Concierge acts without a card (" + k.what + ") until you change this setting; each action has Undo."
 		}
 		ids := [2]string{"settings:concierge-allow:" + string(k.kind) + ":ask", "settings:concierge-allow:" + string(k.kind) + ":allow"}
 		level(LookRow{ID: "settings:concierge-tool:" + k.name, Label: k.name, Mono: true, Caution: wider != "", Line: wider, Control: func(gtx layout.Context) layout.Dimensions {
@@ -627,7 +627,7 @@ func (u *SettingsView) conciergeLevelRows(b *PageRows, s *conciergeSettings, kin
 	}
 	if !any {
 		b.InGroup(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 9, Bottom: 9, Left: lookRowPadX, Right: lookRowPadX}.Layout(gtx, u.Area("settings:concierge-no-grant", u.NoteColour("Nothing now. Approve, and Allow Until You Quit bento, in a card's arrow, is listed here with Revoke.", theme.TextDim)))
+			return layout.Inset{Top: 9, Bottom: 9, Left: lookRowPadX, Right: lookRowPadX}.Layout(gtx, u.Area("settings:concierge-no-grant", u.NoteColour("Nothing now. Grants from Approve and Allow Until You Quit bento in a card's menu appear here with Revoke.", theme.TextDim)))
 		})
 	}
 }
@@ -674,8 +674,8 @@ func (u *SettingsView) conciergeBlocked(gtx layout.Context, s *conciergeSettings
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
-const AskFirstMeans = "Allow: a change that loosens nothing and stays with you (text size, a tighter network) is made without a card, with Undo after. Ask: it comes on a card like any other change. What loosens, a team change, a new space and where a space's agents run always ask."
+const AskFirstMeans = "Allow: changes that loosen nothing and stay yours (text size, a tighter network) apply immediately, with Undo. Ask: they wait on a card. Loosening changes, team changes, new spaces, and where agents run always ask."
 
 const CommandsLine = "Ask: a shell line the Concierge writes waits on its card and runs on your Mac, as you, outside every sandbox, only when you press Run; until you choose Off"
 
-const CommandsMeans = "Ask: the Concierge can put a shell line it writes on its card; it runs on your Mac, as you, outside every sandbox, once, only when you press Run, from now until you choose Off here. Off: it gives you the command to run yourself. Never without a card."
+const CommandsMeans = "Ask: the Concierge proposes shell commands on a card. Pressing Run executes the command once on your Mac as you (unsandboxed), until you switch to Off. Off: it only shows the command for you to run."

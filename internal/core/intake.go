@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -68,7 +69,33 @@ type NewSpaceFacts struct {
 	ForProject bool    `json:"forProject,omitempty"`
 	Command    string  `json:"command"`
 	Create     bool    `json:"create,omitempty"`
+	Waits      int     `json:"waits,omitempty"`
+	Inside     string  `json:"inside,omitempty"`
 }
+
+func (f NewSpaceFacts) WaitsWords() string {
+	if f.Waits == 0 {
+		return ""
+	}
+	return FileWaitsWords(f.Waits)
+}
+
+func FileWaitsWords(n int) string {
+	what := strconv.Itoa(n) + " settings reach"
+	if n == 1 {
+		what = "1 setting reaches"
+	}
+	return what + " your Mac. No agent starts until you answer."
+}
+
+func FileInUseWords(n int) string {
+	if n == 1 {
+		return "1 setting reaches your Mac. It stays in use until you answer."
+	}
+	return strconv.Itoa(n) + " settings reach your Mac. They stay in use until you answer."
+}
+
+const CloneWaitsWords = "read after the clone: what reaches your Mac waits for your answer"
 
 func (i ApprovalItem) NewSpaceFactsOf(folder string) (NewSpaceFacts, bool) {
 	var f NewSpaceFacts

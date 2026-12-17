@@ -153,6 +153,8 @@ func (a *App) moveStopProcess(now time.Time, pane core.ID) {
 			}
 			if err == nil {
 				a.logWaitingMove(pane, "its program ended: "+place+" said so")
+			} else {
+				a.logWaitingMoveErr(pane, "ending its program: "+place+" didn't say it ended", errors.New(stopWhy(err)))
 			}
 			a.apply(a.now(), core.MoveStopEnded{PaneID: pane, Move: move, Why: stopWhy(err)})
 		})
@@ -350,7 +352,7 @@ func (a *App) moveTargetName(pane core.ID) string {
 }
 
 func StoppedForMoveWords(agent, to string) string {
-	return agent + " was stopped to move it to " + to + ", and the move didn't happen. Start It Again starts it here with this conversation."
+	return agent + " was stopped for a move to " + to + ", which didn't complete. Your conversation is intact."
 }
 
 func StoppedForMoveBalloon(agent, from string) string {

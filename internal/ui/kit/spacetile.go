@@ -3,6 +3,7 @@ package kit
 import (
 	"image"
 	"image/color"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -184,7 +185,10 @@ func SpaceTileLettersIn(name string, shared map[string]bool) string {
 	if len(words) > 1 {
 		out = append(out, []rune(words[1])[0])
 	}
-	return strings.ToUpper(string(out))
+	for i, r := range out {
+		out[i] = unicode.ToUpper(r)
+	}
+	return string(out)
 }
 
 type spaceNames struct {
@@ -251,6 +255,30 @@ func (u *Kit) SpaceTile(gtx layout.Context, name string) layout.Dimensions {
 
 const spaceTileGlow = 6
 
+var tileGlows sync.Map
+
+func spaceTileGlowOp(side int) paint.ImageOp {
+	if v, ok := tileGlows.Load(side); ok {
+		return v.(paint.ImageOp)
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, side, side))
+	cx, rx, ry := float64(side)/2, 0.84*float64(side), 0.49*float64(side)
+	for y := range side {
+		for x := range side {
+			d := math.Hypot((float64(x)+0.5-cx)/rx, (float64(y)+0.5)/ry)
+			if d >= 1 {
+				continue
+			}
+			n := min(int((1-d)*spaceTileGlow)+1, spaceTileGlow)
+			a := 1 - math.Pow(1-7.0/255, float64(n))
+			img.SetNRGBA(x, y, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: uint8(a*255 + 0.5)})
+		}
+	}
+	op := paint.NewImageOp(img)
+	tileGlows.Store(side, op)
+	return op
+}
+
 func (u *Kit) SpaceTileAt(gtx layout.Context, name string, sideDp unit.Dp) layout.Dimensions {
 	return u.SpaceTileLook(gtx, name, sideDp, u.spaceNames.look[name])
 }
@@ -270,13 +298,9 @@ func (u *Kit) SpaceTileLook(gtx layout.Context, name string, sideDp unit.Dp, loo
 		Stop2: f32.Pt(0, float32(side)), Color2: base,
 	}.Add(gtx.Ops)
 	paint.PaintOp{}.Add(gtx.Ops)
-	for i := range spaceTileGlow {
-		k := 1 - float32(i)/spaceTileGlow
-		rx, ry := 0.84*float32(side)*k, 0.49*float32(side)*k
-		cx := float32(side) / 2
-		glow := clip.Ellipse{Min: image.Pt(int(cx-rx), int(-ry)), Max: image.Pt(int(cx+rx+0.5), int(ry+0.5))}
-		paint.FillShape(gtx.Ops, color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 7}, glow.Op(gtx.Ops))
-	}
+	glow := spaceTileGlowOp(side)
+	glow.Add(gtx.Ops)
+	paint.PaintOp{}.Add(gtx.Ops)
 	edge := max(1, gtx.Dp(0.75))
 	paint.FillShape(gtx.Ops, color.NRGBA{A: 0x38}, clip.Rect{Min: image.Pt(0, side-edge), Max: sz}.Op())
 	tile.Pop()

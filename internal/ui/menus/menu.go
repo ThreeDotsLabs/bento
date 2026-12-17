@@ -1,11 +1,13 @@
 package menus
 
 import (
+	"gioui.org/gesture"
 	"image"
 	"image/color"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gioui.org/font"
 	"gioui.org/io/event"
@@ -58,6 +60,7 @@ type MenuItem struct {
 	Danger     bool
 	Action     func()
 	Of         keymap.Action
+	NoHint     bool
 	Local      bool
 	Sub        []MenuItem
 	Ticked     bool
@@ -74,6 +77,7 @@ type MenuItem struct {
 	numberSlot bool
 	Line       string
 	Caution    bool
+	Grants     bool
 	Stays      bool
 	Aside      layout.Widget
 	Faint      bool
@@ -114,6 +118,7 @@ func NumberRows(items []MenuItem) []MenuItem {
 }
 
 type Menu struct {
+	Over        gesture.Hover
 	Corner      unit.Dp
 	AboutShape  func(gtx layout.Context, size image.Point) (image.Rectangle, int)
 	TriggerLit  bool
@@ -534,6 +539,7 @@ func (m *Menu) keep(pos, size image.Point) image.Point {
 }
 
 func (m *Menu) rows(gtx layout.Context, u *Menus, build func() []MenuItem) []MenuItem {
+	m.dropBlanks()
 	items := build()
 	u.hintsOf(items)
 	m.items = items
@@ -706,7 +712,7 @@ func (m *Menu) run(u *Menus, it MenuItem) {
 
 func (u *Menus) hintsOf(items []MenuItem) {
 	for i := range items {
-		if items[i].Hint == "" && len(items[i].HintRuns) == 0 && items[i].Of != "" {
+		if items[i].Hint == "" && len(items[i].HintRuns) == 0 && items[i].Of != "" && !items[i].NoHint {
 			items[i].Hint = u.KeyOf(items[i].Of)
 		}
 		u.hintsOf(items[i].Sub)
@@ -723,6 +729,16 @@ func (m *Menu) field() *menuField {
 		return nil
 	}
 	return &menuField{ed: &m.filter, hint: m.FilterHint}
+}
+
+func (m *Menu) dropBlanks() {
+	if m.FilterHint == "" || !strings.Contains(m.filter.Text(), " ") {
+		return
+	}
+	text := strings.ReplaceAll(m.filter.Text(), " ", "")
+	m.filter.SetText(text)
+	n := utf8.RuneCountInString(text)
+	m.filter.SetCaret(n, n)
 }
 
 func (m *Menu) FilterText() string { return strings.TrimSpace(m.filter.Text()) }
@@ -744,6 +760,7 @@ func (m *Menu) filterKeys(gtx layout.Context) {
 			key.Filter{Focus: &m.filter, Name: key.NameUpArrow},
 			key.Filter{Focus: &m.filter, Name: key.NameDownArrow},
 			key.Filter{Focus: &m.filter, Name: key.NameReturn},
+			key.Filter{Focus: &m.filter, Name: key.NameSpace},
 		)
 		if !ok {
 			break
@@ -757,7 +774,7 @@ func (m *Menu) filterKeys(gtx layout.Context) {
 			m.Move(-1)
 		case key.NameDownArrow:
 			m.Move(+1)
-		case key.NameReturn:
+		case key.NameReturn, key.NameSpace:
 			m.Confirm()
 		}
 	}
@@ -1286,7 +1303,7 @@ func (u *Menus) menuRowWithLine(it MenuItem, ink kit.Colour, highlighted bool) l
 					label.MaxLines = 2
 					line := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, it.Line)
 					line.MaxLines = 3
-					if it.Disabled || it.Caution {
+					if it.Disabled || it.Caution || it.Grants {
 						line.MaxLines = 0
 					}
 					spread := 0

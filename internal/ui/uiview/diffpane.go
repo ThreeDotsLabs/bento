@@ -7,5 +7,6 @@ type DiffSrc struct {
 	Pr     int
 	Branch bool
 	Scope  core.CommitScope
+	Commit string
 	Ship   *DiffShip
 }

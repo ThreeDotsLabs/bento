@@ -49,14 +49,14 @@ type AtOnceRecord struct {
 func (r AtOnceRecord) Words() (what, line string) {
 	if r.Undone {
 		if r.Many {
-			return r.What + ", undone.", "They are back as they were; History keeps both."
+			return r.What + ", undone.", "Restored to previous values; both changes are in History."
 		}
-		return r.What + ", undone.", "It is back as it was; History keeps both."
+		return r.What + ", undone.", "Restored to previous value; both changes are in History."
 	}
 	if r.Many {
-		return r.What + ", at once.", "The Undo is over; History keeps them."
+		return r.What + ", at once.", "Undo expired; changes are recorded in History."
 	}
-	return r.What + ", at once.", "The Undo is over; History keeps it."
+	return r.What + ", at once.", "Undo expired; change is recorded in History."
 }
 
 func (r AtOnceRecord) History() OpenSettingsHistory {
@@ -83,7 +83,7 @@ func (a *applier) applyAtOnce(cmd Command) error {
 				return ValidationError{"that change is no longer in History"}
 			}
 			if why := ch.UndoWhy(); why != "" {
-				return ValidationError{"Undo can't take " + ch.Label + " back: " + why}
+				return ValidationError{"Can't undo " + ch.Label + ": " + why}
 			}
 		}
 		for _, id := range c.IDs {
@@ -204,7 +204,7 @@ func (s *State) atOnceNotice(run *AtOnceRun) (Notice, AtOnceRecord) {
 	case len(rows) == 1 && len(run.TookBack) == 0:
 		n.Title = "The Concierge changed " + lines[0]
 		rec.What = lines[0]
-		said := []string{landedWords(rows[0].last) + " It loosens nothing, so it didn't ask."}
+		said := []string{landedWords(rows[0].last) + " Applied automatically because it doesn't loosen permissions."}
 		blocks = append(said, blocks...)
 	case len(rows) == 0 && len(run.TookBack) == 1:
 		t := run.TookBack[0]
@@ -226,10 +226,10 @@ func (s *State) atOnceNotice(run *AtOnceRun) (Notice, AtOnceRecord) {
 		rec.What, rec.Many = upperFirst(strings.Join(did, " and ")), true
 		shown := lines
 		if more := len(lines) - AtOnceLines; more > 0 {
-			shown = append(slices.Clone(lines[:AtOnceLines]), fmt.Sprintf("and %d more: History lists them", more))
+			shown = append(slices.Clone(lines[:AtOnceLines]), fmt.Sprintf("and %d more in History", more))
 		}
 		if len(run.TookBack) > 0 {
-			blocks = append(blocks, "What was taken back holds from its next call: a call running now finishes.")
+			blocks = append(blocks, "Revoked grants apply from the next call; any call already running finishes.")
 		}
 		blocks = append(shown, blocks...)
 	}

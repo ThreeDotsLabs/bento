@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=bento
+Comment=Runs many coding agents for you
+Exec=/usr/bin/bento
+Icon=bento
+Terminal=false
+Categories=Development;
+StartupWMClass=bento

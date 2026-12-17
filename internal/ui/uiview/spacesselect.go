@@ -29,6 +29,7 @@ type ConfirmRow struct {
 	Warn       bool
 	Kind       string
 	Lost       bool
+	KindAccent bool
 	Lines      []string
 	LineIds    []string
 	Prose      bool

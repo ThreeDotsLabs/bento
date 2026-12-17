@@ -34,19 +34,19 @@ import (
 )
 
 type SpacesView struct {
-	List                   widget.List
-	newSpace               kit.ActionClick
-	expandAll, collapseAll kit.ActionClick
-	newSpaceRow            kit.ActionClick
-	emptyMenu              menus.Menu
-	filter                 spacesFilterView
-	rowsLen                int
-	followed               listFollow
-	kinds                  core.WorktreeKinds
-	nestWt                 []*core.Worktree
-	nestDepth              []int8
-	undo                   spacesUndo
-	drag                   spacesDrag
+	List                           widget.List
+	newSpace                       kit.ActionClick
+	expandAll, collapseAll, locate kit.ActionClick
+	newSpaceRow                    kit.ActionClick
+	emptyMenu                      menus.Menu
+	filter                         spacesFilterView
+	rowsLen                        int
+	followed                       listFollow
+	kinds                          core.WorktreeKinds
+	nestWt                         []*core.Worktree
+	nestDepth                      []int8
+	undo                           spacesUndo
+	drag                           spacesDrag
 }
 
 func (v *SpacesView) Rows(u *WindowView) []uiview.TreeRow {
@@ -355,6 +355,11 @@ func (v *SpacesView) layoutSpaceRow(u *WindowView, gtx layout.Context, r uiview.
 		}
 		u.Overview.FromSpaces(u, r.Space, nil)
 	case selectNow:
+		if pressed && u.PressCount(gtx, "space:"+string(sp.ID))%2 == 0 {
+			u.Sink().Push(core.ToggleSpaceCollapsed{ID: sp.ID})
+			u.FocusToolWindow(gtx, uiview.TwSpaces)
+			break
+		}
 		if sp.ID != u.State().ActiveSpaceID {
 			for i, s := range u.State().Spaces {
 				if s.ID == sp.ID && i < len(keymap.SelectSpaceActions) {
@@ -396,6 +401,22 @@ func (v *SpacesView) layoutSpaceRow(u *WindowView, gtx layout.Context, r uiview.
 								return u.RenameEditor(gtx, "rename:"+string(sp.ID))
 							}
 							name := u.Label(theme.FontUIBold, theme.TextSize, kit.RowWords(gtx), sp.Name)
+							if !filtering && SpaceFileWaits(sp) {
+								mark := gtx.Dp(kit.CautionSizeSmall)*9/8 + gtx.Dp(5)
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										gtx.Constraints.Max.X = max(gtx.Constraints.Max.X-mark, 0)
+										name.MaxLines = 1
+										return name.Layout(gtx)
+									}),
+									kit.Hspace(5),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return u.TextTip(gtx, "tooltip:space-waits:"+sp.Name, sp.Name+"'s space.yml waits for you", func(gtx layout.Context) layout.Dimensions {
+											return u.Caution(gtx, "space-waits:"+sp.Name, kit.CautionSizeSmall)
+										})
+									}),
+								)
+							}
 							if !filtering {
 								return name.Layout(gtx)
 							}
@@ -431,12 +452,14 @@ func (v *SpacesView) layoutSpaceRow(u *WindowView, gtx layout.Context, r uiview.
 							if !sp.Collapsed || filtering {
 								return layout.Dimensions{}
 							}
-							text, sentence := u.SpaceRollupWords(sp)
-							if text == "" {
+							roll := u.SpaceRollupOf(sp)
+							if !roll.Shown() {
 								return layout.Dimensions{}
 							}
 							return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return u.TextTip(gtx, "fresh:rollup:"+sp.Name, sentence, u.Area("fresh:rollup:"+sp.Name, u.Label(theme.FontUI, theme.TextSizeNote, kit.RowInk(gtx, theme.TextDim), text).Layout))
+								return u.TextTip(gtx, "fresh:rollup:"+sp.Name, roll.Sentence, u.Area("fresh:rollup:"+sp.Name, func(gtx layout.Context) layout.Dimensions {
+									return u.SpaceRollupMarks(gtx, sp.Name, roll)
+								}))
 							})
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -454,7 +477,11 @@ func (v *SpacesView) layoutSpaceRow(u *WindowView, gtx layout.Context, r uiview.
 						kit.Hspace(theme.PadSmall),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return u.RingedFold(gtx, &st.Extra, kit.Labelled("space-toggle:"+sp.Name, func(gtx layout.Context) layout.Dimensions {
-								return uiview.SmallIcon(gtx, chevron, theme.IconChevron)
+								ink := theme.TextDim
+								if st.Extra.Hovered() {
+									ink = kit.InkOver(ink)
+								}
+								return kit.SmallIconColour(gtx, chevron, theme.IconChevron, ink)
 							}))
 						}),
 					)
@@ -501,9 +528,8 @@ func worktreeRemEnvMark(u *WindowView, gtx layout.Context, r uiview.TreeRow) lay
 	case notReached:
 		words, ink, label = core.ReachRowHover(h.Name, f, u.Now()), theme.Danger, label+":not-reached"
 	case u.RemEnvRowFailed(*wt) != "":
-		return layout.Inset{Right: theme.PadSmall}.Layout(gtx, kit.LabelledBox(label+":failed", func(gtx layout.Context) layout.Dimensions {
-			return kit.StruckIconColour(gtx, u.Icons().Server, theme.IconInline, theme.Danger)
-		}))
+		words, ink, label = u.RemEnvRowFailed(*wt), theme.Danger, label+":failed"
+		notReached = true
 	case busy != "":
 		words, ink, label = words+"\n"+busy, theme.Caution, label+":busy"
 	}
@@ -565,6 +591,9 @@ func (v *SpacesView) layoutWorktreeRow(u *WindowView, gtx layout.Context, r uivi
 	st := u.Row(wt.ID)
 	_, clicked := st.Click.Update(gtx)
 	mods, pressed := u.PressedNow(gtx, &st.Click)
+	if pressed && u.OnRowMark(gtx, &st.dirtyMark.Tip, &st.freshMark.Tip, &st.pr.Tip, &st.pr.WantTip) {
+		pressed, clicked = false, false
+	}
 	if pressed || clicked {
 		u.ReleaseNested()
 	}
@@ -579,6 +608,10 @@ func (v *SpacesView) layoutWorktreeRow(u *WindowView, gtx layout.Context, r uivi
 				break
 			}
 			u.Overview.FromSpaces(u, r.Space, wt)
+		case pressed && u.PressCount(gtx, "worktree:"+string(wt.ID))%2 == 0:
+			u.ToggleFiles(wt.ID)
+			u.SpacesSelWorktree = true
+			u.SpacesSelFile = ""
 		default:
 			u.Sink().Push(core.OpenWorktree{ID: wt.ID})
 			u.SpacesSelWorktree = true
@@ -622,7 +655,7 @@ func (v *SpacesView) layoutWorktreeRow(u *WindowView, gtx layout.Context, r uivi
 	share := u.State().WeeklyShare(core.UsageByWorktree, wt.ID, u.Now()).Percent
 	u.RowFold(&st.files)
 	cursor := selected && !u.SpacesSel.Active(uiview.SpacesSelOwner) && u.FocusArea() == uiview.AreaSpaces
-	if c, name := u.PrBadgeButton(wt, &st.prSuggest, &st.prOpen, cursor); c != nil {
+	if c, name := u.PrBadgeButton(wt, &st.pr, cursor); c != nil {
 		u.ListRowButton(SpacesList, c, name, cursor)
 	}
 	st.Menu.Width = worktreeMenuWidth
@@ -723,11 +756,6 @@ func (v *SpacesView) layoutWorktreeRow(u *WindowView, gtx layout.Context, r uivi
 							return dims
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.Arriving(gtx, LateKey{LateDirty, wt.ID}, func(gtx layout.Context) layout.Dimensions {
-								return u.DirtyBadge(gtx, r.Space.Name, *wt)
-							})
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return u.WorktreeCPUMark(gtx, &st.cpuMark, r.Space.Name, wt)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -735,12 +763,23 @@ func (v *SpacesView) layoutWorktreeRow(u *WindowView, gtx layout.Context, r uivi
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return u.Arriving(gtx, LateKey{latePR, wt.ID}, func(gtx layout.Context) layout.Dimensions {
-								return u.PrBadge(gtx, r.Space.Name, *wt, &st.prSuggest, &st.prOpen)
+								return u.PrBadge(gtx, r.Space.Name, *wt, &st.pr)
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return u.Arriving(gtx, LateKey{LateDirty, wt.ID}, func(gtx layout.Context) layout.Dimensions {
+								d, ok := u.DirtyCardShown(wt.ID)
+								return u.pinnedMark(gtx, &st.dirtyMark, "dirty:"+r.Space.Name+"/"+wt.Branch, ok && d.Err == "", func(gtx layout.Context) layout.Dimensions {
+									return u.DirtyBadge(gtx, r.Space.Name, *wt)
+								})
 							})
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return u.Arriving(gtx, LateKey{lateFresh, wt.ID}, func(gtx layout.Context) layout.Dimensions {
-								return u.FreshBadge(gtx, r.Space.Name, *wt)
+								_, ok := u.FreshnessOf(wt.ID)
+								return u.pinnedMark(gtx, &st.freshMark, "fresh:"+r.Space.Name+"/"+wt.Branch, ok, func(gtx layout.Context) layout.Dimensions {
+									return u.FreshBadge(gtx, r.Space.Name, *wt)
+								})
 							})
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -750,11 +789,14 @@ func (v *SpacesView) layoutWorktreeRow(u *WindowView, gtx layout.Context, r uivi
 							if !shares || share < core.UsageShareNotable {
 								return layout.Dimensions{}
 							}
-							return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.ShareLabel("usage:worktree-share:"+r.Space.Name+"/"+wt.Branch, share))
+							id := "usage:worktree-share:" + r.Space.Name + "/" + wt.Branch
+							return u.RowMark(gtx, nil, &st.shareTip, id, func(gtx layout.Context) layout.Dimensions {
+								return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.ShareLabel(id, share))
+							})
 						}),
 						kit.Hspace(theme.PadSmall),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.FilesChevron(gtx, &st.files, *r.Space, *wt)
+							return u.FilesChevron(gtx, &st.files, *r.Space, *wt, selected || multi || st.Click.Hovered())
 						}),
 					)
 				})
@@ -783,25 +825,17 @@ func (v *SpacesView) layoutWorktreeRow(u *WindowView, gtx layout.Context, r uivi
 		dirty, hasDirty := u.DirtyCardShown(wt.ID)
 		hasShare := shares && share >= core.UsageShareNotable
 		keyed := cursor && u.Modal() == ""
-		if !hasShare && !hasPR && !hasWant && !hasFresh && !hasDirty && !keyed {
-			dims := row(gtx)
-			u.WorktreeCPUTip(gtx, &st.cpuMark, r.Space.Name, wt, dims.Size)
-			return dims
-		}
-		u.KeyRowTip(&st.Tip, keyed)
-		dims := u.HoverArea(gtx, &st.Tip, row)
+		dims := u.KeyRowArea(gtx, &st.Tip, keyed, row)
 		u.WorktreeCPUTip(gtx, &st.cpuMark, r.Space.Name, wt, dims.Size)
-		if !st.Tip.Showing(gtx.Now) || st.partTip(gtx.Now) || u.Modal() != "" {
+		defer v.markCards(u, gtx, st, *r.Space, *wt, hasDirty, dirty, hasFresh, fresh, hasShare, dims.Size)
+		if !st.Tip.RingShowing(gtx.Now) || u.Modal() != "" {
 			return dims
 		}
 		var parts []layout.Widget
-		var cpuBox layout.Widget
-		if st.Tip.RingShowing(gtx.Now) {
-			if words := worktreeMarksWords(u, r, gtx.Now); len(words) > 0 {
-				parts = append(parts, func(gtx layout.Context) layout.Dimensions { return u.TooltipLines(gtx, words) })
-			}
-			cpuBox = u.WorktreeCPUBox(wt)
+		if words := worktreeMarksWords(u, r, gtx.Now); len(words) > 0 {
+			parts = append(parts, func(gtx layout.Context) layout.Dimensions { return u.TooltipLines(gtx, words) })
 		}
+		cpuBox := u.WorktreeCPUBox(wt)
 		if hasDirty {
 			parts = append(parts, func(gtx layout.Context) layout.Dimensions { return u.DirtyCard(gtx, *r.Space, *wt, dirty, &st.dirty) })
 		}
@@ -836,12 +870,7 @@ func (v *SpacesView) layoutWorktreeRow(u *WindowView, gtx layout.Context, r uivi
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		}
-		tipID := "tooltip:worktree:" + string(wt.ID)
-		if hasFresh || hasDirty {
-			u.StickyTooltipBox(gtx, &st.Tip, tipID, dims.Size, kit.TipRight, 340, content)
-		} else {
-			u.TooltipBox(gtx, tipID, dims.Size, kit.TipRight, 320, content)
-		}
+		u.TooltipBox(gtx, "tooltip:worktree:"+string(wt.ID), dims.Size, kit.TipRight, 340, content)
 		return dims
 	}, func() []menus.MenuItem {
 		if u.SpacesSel.Has(uiview.SpacesSelOwner, string(wt.ID)) {
@@ -880,36 +909,36 @@ func (u *WindowView) LoadingHint(gtx layout.Context, s string, load kit.Load) la
 }
 
 type AgentsView struct {
-	List                      widget.List
-	sort                      widget.Clickable
-	sortMenu                  menus.Menu
-	sortTip                   kit.Tooltip
-	search                    kit.ActionClick
-	match                     agentMatcher
-	expandAll, collapseAll    kit.ActionClick
-	Ask                       *search.AgentAsk
-	askClear                  widget.Clickable
-	order                     []core.ID
-	orderSort                 core.AgentSort
-	holdUntil                 time.Time
-	keyAt                     time.Time
-	run                       arrowRun
-	orderMemo                 agentOrderMemo
-	said                      agentSaidLines
-	hover                     uiview.HoverState
-	shares                    agentShares
-	resumeAll                 widget.Clickable
-	resumeAllTip              kit.Tooltip
-	markAllIdle               widget.Clickable
-	helperTry                 widget.Clickable
-	helperEnd                 widget.Clickable
-	helperMenu                menus.Menu
-	engines                   map[string]*engineLineState
-	revealPane                core.ID
-	followed                  listFollow
-	head, headTab, revealHead core.ID
-	hide                      agentsHide
-	showHidden                widget.Clickable
+	List                           widget.List
+	sort                           widget.Clickable
+	sortMenu                       menus.Menu
+	sortTip                        kit.Tooltip
+	search                         kit.ActionClick
+	match                          agentMatcher
+	expandAll, collapseAll, locate kit.ActionClick
+	Ask                            *search.AgentAsk
+	askClear                       widget.Clickable
+	order                          []core.ID
+	orderSort                      core.AgentSort
+	holdUntil                      time.Time
+	keyAt                          time.Time
+	run                            arrowRun
+	orderMemo                      agentOrderMemo
+	said                           agentSaidLines
+	hover                          uiview.HoverState
+	shares                         agentShares
+	resumeAll                      widget.Clickable
+	resumeAllTip                   kit.Tooltip
+	markAllIdle                    widget.Clickable
+	helperTry                      widget.Clickable
+	helperEnd                      widget.Clickable
+	helperMenu                     menus.Menu
+	engines                        map[string]*engineLineState
+	revealPane                     core.ID
+	followed                       listFollow
+	head, headTab, revealHead      core.ID
+	hide                           agentsHide
+	showHidden                     widget.Clickable
 }
 
 type agentRow struct {
@@ -1122,7 +1151,7 @@ func (v *AgentsView) sortButton(u *WindowView, gtx layout.Context) layout.Dimens
 			menus.Separator(),
 		}...), v.hideItems(u)...)
 	}
-	lit := sb.AgentsHideIdle || sb.AgentsHideWorking
+	lit := sb.HidesAny()
 	return v.sortMenu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
 		dims := u.HoverArea(gtx, &v.sortTip, func(gtx layout.Context) layout.Dimensions {
 			return u.IconButton(gtx, &v.sort, "agents:sort", u.Icons().Filter, lit || v.sortMenu.Area.Active(), 24)
@@ -1272,6 +1301,7 @@ type agentLinesOf struct {
 	share         float64
 	said          agentSaid
 	rename        bool
+	hovered       bool
 	wrapTitle     func(layout.Widget) layout.Widget
 	before, after layout.Widget
 }
@@ -1364,7 +1394,7 @@ func asleepZzColour() color.NRGBA {
 }
 
 func AsleepTip(ag core.Agent, now time.Time) string {
-	return "Asleep since " + ClockTime(ag.AsleepAt, now) + " to free memory. A key you type or a prompt sent to it wakes it."
+	return "Asleep since " + ClockTime(ag.AsleepAt, now) + " to free memory; type or send a prompt to wake it."
 }
 
 func (d *agentLinesDraw) title(u *WindowView, gtx layout.Context) layout.Dimensions {
@@ -1386,6 +1416,9 @@ func (d *agentLinesDraw) title(u *WindowView, gtx layout.Context) layout.Dimensi
 			reserve := 0
 			if u.State().MayBeDone(ag) {
 				reserve = min(gtx.Constraints.Max.X*2/3, u.rowTextWidth(gtx, theme.FontUI, theme.TextSizeNote, MayBeDoneWord)+gtx.Dp(3*theme.Pad+4))
+			}
+			if reserve == 0 {
+				reserve = u.branchReserve(gtx, a.r, a.hovered)
 			}
 			d.cut = u.rowTextWidth(gtx, font, theme.TextSize, d.name) > gtx.Constraints.Max.X-reserve
 			name := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1452,7 +1485,7 @@ func (u *WindowView) agentRowView(gtx layout.Context, r agentRow, h agentRowHome
 	}
 	shares := u.State().Settings.UsagePrefs().Shares
 	share := h.share
-	lines := u.agentLinesFor(agentLinesOf{r: r, st: st, space: space, share: share, said: h.said, rename: true})
+	lines := u.agentLinesFor(agentLinesOf{r: r, st: st, space: space, share: share, said: h.said, rename: true, hovered: st.Click.Hovered()})
 	under := lines.under
 	height := theme.RowHeight
 	if under != nil {
@@ -1537,6 +1570,17 @@ func AgentTitleLook(shown core.Status) (font.Font, color.NRGBA) {
 func AgentPlaceInk() color.NRGBA { return theme.TextFaint }
 
 const AgentPlaceCut unit.Dp = 72
+
+func (u *WindowView) branchReserve(gtx layout.Context, r agentRow, hovered bool) int {
+	if r.branch == "" || r.Space != nil && r.Space.NoGit {
+		return 0
+	}
+	w := u.placeWidth(gtx, r.branch)
+	if !hovered {
+		w = min(w, gtx.Dp(AgentPlaceCut))
+	}
+	return min(gtx.Constraints.Max.X*2/3, w+gtx.Dp(3*theme.Pad))
+}
 
 const AgentSpaceCut unit.Dp = 44
 
@@ -1624,7 +1668,12 @@ func (u *WindowView) agentPlace(gtx layout.Context, r agentRow, space, id string
 	return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: 2 * theme.Pad, Right: theme.Pad}.Layout(gtx, kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
 			branch := func(gtx layout.Context) layout.Dimensions {
-				return uiview.DrawMarked(gtx, u.Label(theme.FontUI, theme.TextSizeNote, ink, r.branch), r.marks.Branch())
+				text, marks := r.branch, r.marks.Branch()
+				if branchW > gtx.Constraints.Max.X {
+					keep := endCut(r.branch, gtx.Constraints.Max.X, func(s string) int { return u.placeWidth(gtx, s) })
+					text, marks = endCutText(r.branch, keep), cutMarks(marks, len(r.branch), keep)
+				}
+				return uiview.DrawMarked(gtx, u.Label(theme.FontUI, theme.TextSizeNote, ink, text), marks)
 			}
 			if !fit.space {
 				return branch(gtx)
@@ -1655,6 +1704,7 @@ func (u *WindowView) agentPlace(gtx layout.Context, r agentRow, space, id string
 
 func (u *WindowView) agentAge(gtx layout.Context, st *RowState, ag core.Agent, shown core.Status, col unit.Dp) layout.Dimensions {
 	gtx.Constraints.Min.X = gtx.Dp(col)
+	gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(col+agentDialRoom))
 	if !showsAge(ag) {
 		return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
 	}
@@ -2081,7 +2131,7 @@ func (v *AgentsView) interruptedLine(u *WindowView, gtx layout.Context) layout.D
 				return layout.Dimensions{}
 			}
 			return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.Tipped(gtx, "tooltip:agents-mark-all-idle", "Leaves them at their prompt, their turn unfinished", func(gtx layout.Context) layout.Dimensions {
+				return u.Tipped(gtx, "tooltip:agents-mark-all-idle", "Keep agents at their prompt without ending their turn", func(gtx layout.Context) layout.Dimensions {
 					return u.SmallButton(gtx, &v.markAllIdle, "agents:mark-all-idle", "Mark All as Idle", false)
 				})
 			})
@@ -2134,8 +2184,8 @@ type RowState struct {
 	Click                                   widget.Clickable
 	Extra                                   widget.Clickable
 	files                                   widget.Clickable
-	prSuggest                               widget.Clickable
-	prOpen                                  widget.Clickable
+	pr                                      uiview.PRMarks
+	dirtyMark, freshMark                    RowMark
 	pushTip                                 kit.Tooltip
 	stayedTip                               kit.Tooltip
 	Menu                                    menus.Menu
@@ -2244,4 +2294,8 @@ func (u *WindowView) mergeWaitWords(gtx layout.Context, w core.MergeRemoval, nam
 		short = "after #" + strconv.Itoa(w.PR)
 	}
 	return short, width(short)
+}
+
+func SpaceFileWaits(sp core.Space) bool {
+	return sp.Path != "" && len(sp.Team.Asking()) > 0
 }

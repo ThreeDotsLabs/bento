@@ -86,6 +86,7 @@ type Repo interface {
 type Facts interface {
 	Head(ctx context.Context) (Head, error)
 	Resolve(ctx context.Context, refs ...Ref) (map[Ref]Oid, error)
+	CommitsByPrefix(ctx context.Context, prefix string) ([]Oid, error)
 	Refs(ctx context.Context, prefixes ...string) ([]RefInfo, error)
 	Compare(ctx context.Context, a, b Oid) (Comparison, error)
 	MergeBase(ctx context.Context, a, b Oid) (Oid, error)
@@ -306,6 +307,7 @@ type LogQuery struct {
 	CherryPickFrom Oid
 	FirstParent    bool
 	NoMerges       bool
+	MergesOnly     bool
 	Paths          []string
 	Since          time.Time
 	Limit          int
@@ -344,6 +346,7 @@ type Staging interface {
 	Move(ctx context.Context, from, to string) error
 	Write(ctx context.Context, data ...[]byte) ([]Oid, error)
 	WriteFiles(ctx context.Context, paths ...string) ([]Oid, error)
+	WriteFrom(ctx context.Context, path string, content io.Reader) (Oid, error)
 	Commit(ctx context.Context, c CommitRequest) Op[Event, Oid]
 	Reword(ctx context.Context, messages map[Oid]string) (Oid, error)
 	Reset(ctx context.Context, to Oid, mode ResetMode) error
@@ -500,6 +503,7 @@ var (
 	ErrDiskFull        = errors.New("no space left on the disk")
 	ErrLocked          = errors.New("another git holds the index")
 	ErrNoRemerge       = errors.New("git has no --remerge-diff (git 2.36 or newer has)")
+	ErrOptionLike      = errors.New("a name can't start with -")
 	ErrNoReplay        = errors.New("git can't rebase in memory (git 2.44 or newer can)")
 )
 

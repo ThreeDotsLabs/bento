@@ -135,8 +135,7 @@ func (u *UI) lookMenuValue(gtx layout.Context, m *menus.Menu, id string, words l
 	trigger := func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Max.X = width
 		return u.Area(id, func(gtx layout.Context) layout.Dimensions {
-			pointer.CursorPointer.Add(gtx.Ops)
-			return words(gtx)
+			return kit.ValueFace(gtx, &m.Over, m.IsOpen(), words)
 		})(gtx)
 	}
 	return m.LayoutLazy(u.MenusOf(), gtx, trigger, build)
@@ -200,9 +199,15 @@ func useLook(u *UI, x *uiview.RowView) lookParts {
 	case pick.Folder != "":
 		if runs := u.useRuns(it); len(runs) > 0 {
 			detail = joinDot(detail, runs[0].Text)
+			for _, l := range runs[1:] {
+				if l.Id == "file" {
+					detail = joinDot(detail, l.Text)
+				}
+			}
 		}
 	case pick.Clone:
 		detail = joinDot(detail, "its scripts ask before they first run on your Mac")
+		detail = joinDot(detail, "space.yml "+core.CloneWaitsWords)
 	}
 	if pick, _ := core.ParseUsePick(it.Param(core.UseParamPick)); pick.Clone || pick.Folder != "" {
 		if seen := u.state.NewSpaceSeenBy(useNewName(it)); seen != "" {
@@ -243,6 +248,11 @@ func (u *UI) spaceLook(it core.ApprovalItem) lookParts {
 		how, p.caution = "No sandbox: its agents read your whole home folder", true
 	}
 	p.sub = joinDot(how, it.Param(core.UseParamAccount))
+	if pick.Clone {
+		p.sub = joinDot(p.sub, "space.yml "+core.CloneWaitsWords)
+	} else if f, ok := it.NewSpaceFactsIn(); ok && f.WaitsWords() != "" {
+		p.sub = joinDot(p.sub, f.WaitsWords())
+	}
 	return p
 }
 
@@ -365,7 +375,7 @@ func worktreeLook(u *UI, x *uiview.RowView) lookParts {
 	from = strings.TrimSuffix(from, " ()")
 	p := lookParts{value: it.Param("branch"), mono: monoValue(it.Param("branch")), aside: from}
 	agent := u.worktreeAgentLine(card, it)
-	p.sub, p.caution = agent.Text, u.state.RowMarked(it)
+	p.sub, p.caution = joinDot(startModelWords(it), agent.Text), u.state.RowMarked(it)
 	switch {
 	case core.Continues(it):
 		w := u.continueWords(card, it)
@@ -551,6 +561,18 @@ func (u *UI) worktreeFields(gtx layout.Context, card core.ApprovalCard, it core.
 			}))
 		}
 	}
+	if card.Open() && proposesStart(it) {
+		c := u.proposalOpenClick(it.ID)
+		if c.Clicked(gtx) {
+			u.openProposalAt(card, it)
+		}
+		form = append(form, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = 0
+				return u.Button(gtx, c, id+":open-field", "Open in New Worktree…", false)
+			})
+		}))
+	}
 	if hasString(it.Editable, "mode") && card.Open() {
 		form = append(form, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			on := 0
@@ -717,15 +739,18 @@ func (u *UI) lookPushes(gtx layout.Context, card core.ApprovalCard, row core.App
 	}
 	opens := func(gtx layout.Context) layout.Dimensions {
 		return fold.Details.Layout(gtx, u.Area(id+":details", func(gtx layout.Context) layout.Dimensions {
-			pointer.CursorPointer.Add(gtx.Ops)
 			mark := "›"
 			if fold.Open {
 				mark = "⌄"
 			}
+			markInk := theme.TextDim
+			if fold.Details.Hovered() {
+				markInk = theme.Text
+			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 				layout.Flexed(1, u.Area(id+":work-sentence", u.lookProse(words, theme.Text))),
 				kit.Hspace(6),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, mark).Layout),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, markInk, mark).Layout),
 			)
 		}))
 	}
@@ -789,15 +814,23 @@ func (u *UI) pushesOpened(gtx layout.Context, card core.ApprovalCard, row core.A
 func (u *UI) startLookRows(gtx layout.Context, card core.ApprovalCard, row, use core.ApprovalItem, hasUse bool, wr *uiview.ApprovalRow, s *shipview.StartSheetState, id string, inline bool) []asksheet.Row {
 	rows := s.Rows[:0]
 	if s.SignIn.Clicked(gtx) {
-		u.StartLogin()
+		if uiview.OnGitHub(u.startRowHost(row).Words) {
+			u.StartLogin()
+		} else {
+			u.OpenGitLabSignIn(uiview.LinkHost(row.Param(core.ParamLink)))
+		}
 	}
 	if note := row.Param(core.ParamSignedIn); note != "" {
 		rows = append(rows, asksheet.Row{ID: "issue", Kind: "Issue", Value: note})
 	}
 	if signedOut(row) {
+		signInLabel := core.GitHubSignInLabel
+		if !uiview.OnGitHub(u.startRowHost(row).Words) {
+			signInLabel = uiview.GitLabTokenLabel
+		}
 		rows = append(rows, asksheet.Row{ID: "issue", Kind: "Issue", Caution: true,
 			Value: "unknown: bento can't read it, so its author and text are unknown; " + uiview.StartAgentName(card, row) + " gets the link only",
-			Sub:   core.GitHubSignInLabel, SubClick: &s.SignIn})
+			Sub:   signInLabel, SubClick: &s.SignIn})
 	}
 	if hasUse && !inline {
 		rows = append(rows, u.startWorkInRow(gtx, card, use, s, id))

@@ -34,7 +34,7 @@ func (u *ShipView) MergeWaitMark(gtx layout.Context, space string, wt core.Workt
 }
 
 func MergeWaitTip(w core.MergeRemoval) string {
-	return "Goes when " + w.WaitWords() + ", as " + mergeWaitAsker(w) + " asked: only if nothing would be lost then, with Undo. Keep It in its menu calls this off."
+	return "Removes when " + w.WaitWords() + ", requested by " + mergeWaitAsker(w) + " (only if clean, with Undo). Use Keep It to cancel."
 }
 
 func (u *ShipView) RemoveWhenMergedItem(sp core.Space, wt core.Worktree) menus.MenuItem {

@@ -12,6 +12,9 @@ import (
 const mergedBatch = 50
 
 func (c *Client) MergedPRs(ctx context.Context, repo forge.Repo, branches []string) (map[string]forge.MergedPR, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return nil, err
+	}
 	out := map[string]forge.MergedPR{}
 	for i := 0; i < len(branches); i += mergedBatch {
 		batch := branches[i:min(i+mergedBatch, len(branches))]

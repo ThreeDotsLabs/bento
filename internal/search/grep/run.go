@@ -15,8 +15,9 @@ type Note struct {
 	Failed           string
 	Missing, Ignored []string
 	TooLarge         int
+	LinksOut         int
 }
 
 func (n Note) Quiet() bool {
-	return !n.Waiting && n.Failed == "" && len(n.Missing) == 0 && len(n.Ignored) == 0 && n.TooLarge == 0
+	return !n.Waiting && n.Failed == "" && len(n.Missing) == 0 && len(n.Ignored) == 0 && n.TooLarge == 0 && n.LinksOut == 0
 }

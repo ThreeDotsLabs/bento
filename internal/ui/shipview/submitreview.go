@@ -168,7 +168,12 @@ func (u *ShipView) LayoutSubmitReview(gtx layout.Context) {
 	width := 440
 	right := max(gtx.Dp(theme.Pad), u.WinSize.X-r.anchor.X-gtx.Dp(60))
 	inset := layout.Inset{Top: unit.Dp(float32(r.anchor.Y+gtx.Dp(18)) / gtx.Metric.PxPerDp), Right: unit.Dp(float32(right) / gtx.Metric.PxPerDp)}
-	u.OverlayAt(gtx, layout.NE, inset, width, uiview.PopupIDs[uiview.PopupSubmitReview], func(gtx layout.Context) layout.Dimensions {
+	side := layout.NE
+	if r.anchor.Y > u.WinSize.Y/2 {
+		inset.Top, inset.Bottom = 0, unit.Dp(float32(u.WinSize.Y-r.anchor.Y+gtx.Dp(18))/gtx.Metric.PxPerDp)
+		side = layout.SE
+	}
+	u.OverlayAt(gtx, side, inset, width, uiview.PopupIDs[uiview.PopupSubmitReview], func(gtx layout.Context) layout.Dimensions {
 		return layout.UniformInset(theme.Pad*2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			children := []layout.FlexChild{
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -229,7 +234,7 @@ func (u *ShipView) LayoutSubmitReview(gtx layout.Context) {
 							kit.Hspace(theme.Pad),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								if r.disabled {
-									return u.DisabledButton(gtx, "btn:submit-review-ok", keymap.Spell("Submit review ⌘↩"), "Write a summary first: "+w.Site+" takes Comment and Request changes only with words or pending comments")
+									return u.DisabledButton(gtx, "btn:submit-review-ok", keymap.Spell("Submit review ⌘↩"), "Write a summary first — "+w.Site+" requires a summary or inline comments for Comment and Request changes")
 								}
 								return u.BusyButton(gtx, &r.submit, "btn:submit-review-ok", keymap.Spell("Submit review ⌘↩"), true, running)
 							}),

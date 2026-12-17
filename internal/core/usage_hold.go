@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -41,15 +42,16 @@ const (
 )
 
 type UsageHold struct {
-	Reasons []HoldReason `json:"reasons,omitempty"`
-	Since   time.Time    `json:"since"`
-	Phase   HoldPhase    `json:"phase"`
-	Broke   time.Time    `json:"broke,omitzero"`
-	Kept    bool         `json:"kept,omitempty"`
-	Line    string       `json:"line,omitempty"`
-	Was     []HoldReason `json:"was,omitempty"`
-	Freed   time.Time    `json:"freed,omitzero"`
-	FreedBy HoldFreedBy  `json:"freedBy,omitempty"`
+	Reasons    []HoldReason `json:"reasons,omitempty"`
+	Since      time.Time    `json:"since"`
+	Phase      HoldPhase    `json:"phase"`
+	Broke      time.Time    `json:"broke,omitzero"`
+	Kept       bool         `json:"kept,omitempty"`
+	WaitsSince time.Time    `json:"waitsSince,omitzero"`
+	Line       string       `json:"line,omitempty"`
+	Was        []HoldReason `json:"was,omitempty"`
+	Freed      time.Time    `json:"freed,omitzero"`
+	FreedBy    HoldFreedBy  `json:"freedBy,omitempty"`
 }
 
 type HoldFreedBy string
@@ -70,6 +72,9 @@ type UsageSaid struct {
 	NearBudgetWeek time.Time               `json:"nearBudgetWeek,omitzero"`
 	Told           map[UsageRuleID]bool    `json:"told,omitempty"`
 	Near           map[UsageRuleID]float64 `json:"near,omitempty"`
+	SentAt         time.Time               `json:"sentAt,omitzero"`
+	SentMayUse     float64                 `json:"sentMayUse,omitempty"`
+	SentBudget     int                     `json:"sentBudget,omitempty"`
 }
 
 func (ag *Agent) said() *UsageSaid {
@@ -106,6 +111,29 @@ func (h *UsageHold) Asks() bool {
 	return h.Holds() && !h.ByYou() && (h.Phase == HoldWaits || h.Phase == HoldEnded)
 }
 
+const HoldWaitFor = 10 * time.Minute
+
+func (h *UsageHold) WaitsUntil() time.Time {
+	if !h.Holds() || h.ByYou() || h.Phase != HoldWaits || h.WaitsSince.IsZero() {
+		return time.Time{}
+	}
+	return h.WaitsSince.Add(HoldWaitFor)
+}
+
+func (h *UsageHold) EndSentence() string {
+	if h.ByYou() {
+		return ""
+	}
+	return HeldEndSentence(h.Sentence())
+}
+
+func HeldEndSentence(sentence string) string {
+	if sentence == "" {
+		return ""
+	}
+	return fmt.Sprintf("bento held this request for %d min ", int(HoldWaitFor/time.Minute)) + strings.TrimPrefix(sentence, "bento: held ")
+}
+
 func (h *UsageHold) Sentence() string {
 	if !h.Holds() {
 		return ""
@@ -139,10 +167,17 @@ func (r HoldReason) how() string {
 }
 
 type UsageHoldChanged struct {
-	AgentID  ID
-	PaneID   ID
-	Wait     bool
-	Sentence string
+	AgentID     ID
+	PaneID      ID
+	Wait        bool
+	Sentence    string
+	WaitsUntil  time.Time
+	EndSentence string
+}
+
+func holdEvent(ag *Agent) UsageHoldChanged {
+	return UsageHoldChanged{AgentID: ag.ID, PaneID: ag.PaneID, Wait: ag.Hold.Holds(), Sentence: ag.Hold.Sentence(),
+		WaitsUntil: ag.Hold.WaitsUntil(), EndSentence: ag.Hold.EndSentence()}
 }
 
 func (UsageHoldChanged) isEvent() {}
@@ -169,6 +204,15 @@ func (UsageTold) isEvent() {}
 func (a *applier) tell(kind UsageToldKind, account ID, agents []ID, n Notice) {
 	_ = a.apply(AddNotice{Notice: n})
 	a.emit(UsageTold{Kind: kind, AccountID: account, AgentIDs: agents, Title: n.Title, Body: n.Body})
+}
+
+func (s *State) HoldWait(paneID ID) (until time.Time, sentence string) {
+	ag := s.agentByPane(paneID)
+	if ag == nil {
+		return time.Time{}, ""
+	}
+	ev := holdEvent(ag)
+	return ev.WaitsUntil, ev.EndSentence
 }
 
 func (s *State) HoldsRequests(paneID ID) (sentence string, yes bool) {
@@ -231,5 +275,5 @@ func (a *applier) settleHold(ag *Agent, reasons []HoldReason, by HoldFreedBy, no
 	if ag.Hold != nil && ag.Hold.Phase == phase && slices.Equal(ag.Hold.Reasons, was) {
 		return
 	}
-	a.emit(UsageHoldChanged{AgentID: ag.ID, PaneID: ag.PaneID, Wait: ag.Hold.Holds(), Sentence: ag.Hold.Sentence()})
+	a.emit(holdEvent(ag))
 }

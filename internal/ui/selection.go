@@ -19,8 +19,8 @@ func (u *UI) clearMultiSelection() bool {
 	switch u.focusArea {
 	case uiview.AreaCommit:
 		return u.Commit.Sel.Clear()
-	case uiview.AreaPulls:
-		return u.Prs.Sel.Clear()
+	case uiview.AreaPulls, uiview.AreaBranch:
+		return u.Review().Sel.Clear()
 	case uiview.AreaSpaces:
 		had := u.SpacesSel.Active(uiview.SpacesSelOwner)
 		u.DropSpacesSelection()

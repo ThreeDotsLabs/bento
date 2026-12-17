@@ -218,6 +218,8 @@ func (v *EditorPane) draw(u *CodeView, gtx layout.Context, st *EditorState, wt c
 	f := u.EditorFont(gtx, false)
 	textX := st.GutterW - st.ScrollX
 	arrows := v.arrows(u, st)
+	v.readProblems(u, st)
+	v.marksWidth = gtx.Dp(gutterIcon) + gtx.Dp(textInset)
 	branch := st.BranchMarks
 	allSpans := v.semanticSpans(u, st)
 	inlineLine := v.inlineBlameLine(u, st)
@@ -318,8 +320,21 @@ func (v *EditorPane) draw(u *CodeView, gtx layout.Context, st *EditorState, wt c
 			kit.SemanticArea(gtx, fmt.Sprintf("editor:branch-mark:%d", line+1))
 			bm.Pop()
 		}
-		if a, ok := arrows[line]; ok {
+		a, marked := arrows[line]
+		if marked {
 			v.drawArrow(gtx, st, a, numRight+gtx.Dp(gutterPad), y)
+		}
+		if list := st.problems[line]; len(list) > 0 {
+			v.drawProblemMark(gtx, list, line, numRight+gtx.Dp(gutterPad), y, marked)
+			for i := len(list) - 1; i >= 0; i-- {
+				from, to := problemCols(list[i], runes)
+				eachCols(from, to, to > len(runes), func(r image.Rectangle, _, _ int) {
+					if r.Max.X > edge && r.Min.X < size.X {
+						r.Min.X = max(r.Min.X, edge)
+						drawWave(gtx, r, ProblemColour(list[i].Severity))
+					}
+				})
+			}
 		}
 		var spans []highlight.Span
 		if line < len(allSpans) {
@@ -397,6 +412,7 @@ func (v *EditorPane) draw(u *CodeView, gtx layout.Context, st *EditorState, wt c
 	v.drawFindMarks(gtx, st, size)
 	v.layoutVimHints(u, gtx, st, size)
 	v.drawHint(u, gtx, st, size)
+	v.drawProblemWords(u, gtx, st, size)
 }
 
 func (v *EditorPane) DrawBlockCursor(u *CodeView, gtx layout.Context, st *EditorState, f fontFont, p buffer.Pos, spans []highlight.Span, textX, x, y, minX, maxX int) {

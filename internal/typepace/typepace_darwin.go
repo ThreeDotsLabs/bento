@@ -46,6 +46,7 @@ import "C"
 import (
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/crash"
@@ -59,6 +60,7 @@ const keepLines = 20000
 
 var (
 	recorder = Recorder{Done: func(t Typing) {
+		first.CompareAndSwap(nil, &t)
 		select {
 		case lines <- line(t):
 		default:
@@ -66,7 +68,15 @@ var (
 	}}
 	lines   = make(chan string, 64)
 	writing sync.Once
+	first   atomic.Pointer[Typing]
 )
+
+func First() (Typing, bool) {
+	if t := first.Load(); t != nil {
+		return *t, true
+	}
+	return Typing{}, false
+}
 
 func Watch(fsys files.FS, view uintptr) {
 	if view == 0 {
@@ -95,8 +105,8 @@ func Output() {
 
 func SetQuiet(on bool) { recorder.SetQuiet(on) }
 
-func FrameStart(now time.Time) { recorder.FrameStart(now) }
-func FrameEnd(now time.Time)   { recorder.FrameEnd(now) }
+func FrameStart(now time.Time, to Target) { recorder.FrameStart(now, to) }
+func FrameEnd(now time.Time)              { recorder.FrameEnd(now) }
 
 func logPath(fsys files.FS) string {
 	home, err := fsys.UserHomeDir()

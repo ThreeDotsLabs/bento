@@ -6,10 +6,25 @@ import (
 )
 
 const (
-	ParamPRSite  = "pr_site"
-	ParamPRWord  = "pr_word"
-	ParamRefMark = "ref_mark"
+	ParamPRSite    = "pr_site"
+	ParamPRWord    = "pr_word"
+	ParamRefMark   = "ref_mark"
+	ParamForgeKind = "forge_kind"
 )
+
+func ForgeKindIn(params map[string]string) ForgeKind {
+	k := ForgeKind(params[ParamForgeKind])
+	if k.Valid() {
+		return k
+	}
+	return ForgeUnknown
+}
+
+func PutForgeKind(params map[string]string, k ForgeKind) {
+	if k.Known() && k.Valid() {
+		params[ParamForgeKind] = string(k)
+	}
+}
 
 type PRWords struct {
 	Site string `json:"site,omitempty"`

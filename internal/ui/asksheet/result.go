@@ -27,27 +27,27 @@ const DrainFrame = time.Second / 60
 func UndoChord(k *kit.Kit) string { return k.KeyHere(keymap.UndoClose) }
 
 type Result struct {
-	ID         string
-	UndoID     string
-	Mark       ResultMark
-	What, Line string
-	LineWords  layout.Widget
-	Next       []Action
-	Undo       bool
-	UndoFor    string
-	Drains     bool
-	Left       float32
-	DrainFor   time.Duration
-	Dots       []Item
-	Megaphone  layout.Widget
-	Small      bool
-	Rows       []string
-	Close      layout.Widget
-	Took       layout.Widget
-	Lit        string
-	UndoKey    string
-	KeysFaint  bool
-	LitOver    bool
+	ID            string
+	UndoID        string
+	Mark          ResultMark
+	What, Line    string
+	LineWords     layout.Widget
+	Next          []Action
+	Undo          bool
+	UndoFor       string
+	Drains        bool
+	Left          float32
+	DrainFor      time.Duration
+	Dots          []Item
+	FeedbackAbout layout.Widget
+	Small         bool
+	Rows          []string
+	Close         layout.Widget
+	Took          layout.Widget
+	Lit           string
+	UndoKey       string
+	KeysFaint     bool
+	LitOver       bool
 }
 
 type ResultMark uint8
@@ -155,9 +155,9 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 				}, func() []menus.MenuItem { return menuItems(r.Dots, func(id string) { s.picked = id }) })
 			}))
 		}
-		if r.Megaphone != nil {
+		if r.FeedbackAbout != nil {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 2}.Layout(gtx, r.Megaphone)
+				return layout.Inset{Left: 2}.Layout(gtx, r.FeedbackAbout)
 			}))
 		}
 		for i := range r.Next {

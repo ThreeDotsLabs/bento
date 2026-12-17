@@ -14,9 +14,13 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/detect"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
+	"github.com/ThreeDotsLabs/bento/internal/spacefile"
+	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
 )
 
@@ -27,7 +31,7 @@ type newSpaceSeen struct {
 }
 
 func (a *App) newSpaceSeen() newSpaceSeen {
-	return newSpaceSeen{settings: a.State.Sandboxing, det: a.sbx.detection, detected: a.sbx.detected}
+	return newSpaceSeen{settings: settingsSnapshot(a.State.Sandboxing), det: a.sbx.detection, detected: a.sbx.detected}
 }
 
 func (a *App) readNewSpaceFacts(ctx context.Context, typed, dir string, seen newSpaceSeen) (core.NewSpaceFacts, error) {
@@ -35,7 +39,7 @@ func (a *App) readNewSpaceFacts(ctx context.Context, typed, dir string, seen new
 	missing := errors.Is(err, worktree.ErrMissing)
 	switch {
 	case missing:
-		repo = worktree.Repo{Root: dir}
+		repo = worktree.Repo{Root: dir, Inside: repo.Inside}
 	case errors.Is(err, worktree.ErrNotFolder):
 		return core.NewSpaceFacts{}, folderIsFile(typed)
 	case err != nil:
@@ -45,7 +49,7 @@ func (a *App) readNewSpaceFacts(ctx context.Context, typed, dir string, seen new
 	if !seen.detected && seen.settings.DefaultType != core.SandboxNone {
 		det = a.sandboxDetect()(ctx)
 	}
-	f := core.NewSpaceFacts{Folder: dir, Root: repo.Root, Branch: repo.Branch, Git: repo.Git, Create: missing}
+	f := core.NewSpaceFacts{Folder: dir, Root: repo.Root, Branch: repo.Branch, Git: repo.Git, Create: missing, Inside: repo.Inside}
 	f.Sandbox = sandbox.NewSpaceSandbox(seen.settings, func(t core.SandboxType) bool {
 		return det.Runs(t, seen.settings.Engine)
 	})
@@ -60,7 +64,22 @@ func (a *App) readNewSpaceFacts(ctx context.Context, typed, dir string, seen new
 	if cfg, err := filedConfig(a.Files, repo.Root); !missing && err == nil {
 		f.Command = cmp.Or(cfg.Agent.Command, f.Command)
 	}
+	if !missing && repo.Git {
+		f.Waits = waitsAtAdd(a.Files, repo.Root, seen.settings)
+	}
 	return f, nil
+}
+
+func waitsAtAdd(fsys files.FS, root string, st core.SandboxSettings) int {
+	b, err := spacefile.ReadIn(fsys, root, filepath.Join(root, spacefile.Project.Rel()))
+	if err != nil {
+		return 0
+	}
+	repo := core.RepoKey(root)
+	return len(spacesettings.WaitsAtAdd(b, spacesettings.Judge{Record: st.Record(repo), Script: func(kind core.ScriptKind, text string) bool {
+		_, ok := st.Allows(repo, kind, text)
+		return ok
+	}}))
 }
 
 func (a *App) addSpace(ctx context.Context, caller concierge.Caller, t concierge.Tool, raw json.RawMessage) (any, error) {
@@ -76,6 +95,11 @@ func (a *App) addSpace(ctx context.Context, caller concierge.Caller, t concierge
 		return nil, errors.New("path is the folder to add, as ~/notes/journal")
 	}
 	dir := filepath.Clean(expandPath(a.Files, typed))
+	if _, contained, err := a.containedOffLoop(ctx, caller); err != nil {
+		return nil, err
+	} else if contained {
+		return nil, errOwnSpaceOnly
+	}
 	var seen newSpaceSeen
 	if err := a.onLoop(ctx, func() { seen = a.newSpaceSeen() }); err != nil {
 		return nil, err
@@ -87,10 +111,12 @@ func (a *App) addSpace(ctx context.Context, caller concierge.Caller, t concierge
 	facts, _ := json.Marshal(f)
 	var out any
 	var refused error
+	var name string
 	if err := a.onLoop(ctx, func() {
+		name = a.freeSpaceName(cmp.Or(strings.TrimSpace(args.Name), filepath.Base(dir)), "")
 		p := map[string]string{
 			core.UseParamPick: "folder:" + typed, core.UseParamPath: typed,
-			core.UseParamName: a.freeSpaceName(cmp.Or(strings.TrimSpace(args.Name), filepath.Base(dir)), ""), useParamNameFor: typed,
+			core.UseParamName: name, useParamNameFor: typed,
 			core.UseParamNewSpace: string(facts),
 		}
 		if f.Create {
@@ -108,6 +134,13 @@ func (a *App) addSpace(ctx context.Context, caller concierge.Caller, t concierge
 	}
 	if refused != nil {
 		return nil, refused
+	}
+	if words, ok := out.(string); ok && f.Waits > 0 {
+		out = words + "\nOnce added, its space.yml waits for the user: " + oswords.Say(f.WaitsWords()) + " They answer in Settings › " + name + " › Overview; you can propose it with apply_team_changes."
+	}
+	if words, ok := out.(string); ok && f.Inside != "" {
+		rel, _ := filepath.Rel(f.Inside, dir)
+		out = words + "\n" + typed + " is inside the git repository " + f.Inside + ": as its own space it gets no worktrees, commits or pull requests, and its agents share the folder. To work there with git, propose add_space with path " + f.Inside + " instead, then its Working directory (agent.dir) as " + rel + " with propose_settings, so its agents start in " + rel + "."
 	}
 	return out, nil
 }

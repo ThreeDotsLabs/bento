@@ -16,7 +16,7 @@ var SpacePageOrder = [...]struct {
 	{SpaceTabOverview, "overview", "Overview"},
 	{SpaceTabAgent, "agent", "Agent"},
 	{SpaceTabSandbox, "sandbox", "Sandbox"},
-	{SpaceTabMCP, "permissions", "Tools and permissions"},
+	{SpaceTabMCP, "permissions", core.PermissionsPageName},
 	{SpaceTabWorktrees, "worktrees", "Worktrees"},
 	{SpaceTabReview, "review", "Review"},
 	{SpaceTabGitHub, "github", "GitHub"},

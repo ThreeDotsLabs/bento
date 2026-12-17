@@ -543,10 +543,13 @@ func (a *App) continueReadTarget(run *continueRun) {
 				run.head, run.dirty, run.known = head, dirty, true
 				a.markMadeFor(run, run.target, head)
 			}
-			a.continueWait(a.now(), run)
 			if !run.existing && !run.ended {
-				a.sendAhead(run, wt)
+				if step := a.sendAhead(run, wt); step != "" {
+					run.ask.pc.Readying = true
+					a.whenAheadEnds(run, step)
+				}
 			}
+			a.continueWait(a.now(), run)
 		})
 	})
 }
@@ -1466,7 +1469,7 @@ func (a *App) prepareContinue(s continueSide) (continuePrep, error) {
 			return out, err
 		}
 	}
-	m, err := copyChanges(ctx, a, s, files, &wrote)
+	m, err := copyChanges(ctx, a, s, files, &wrote, steps)
 	if err != nil {
 		var own gitdiff.OwnChangesError
 		if errors.As(err, &own) {
@@ -1485,7 +1488,13 @@ func (a *App) prepareContinue(s continueSide) (continuePrep, error) {
 
 const markedEvery = time.Second
 
-func copyChanges(ctx context.Context, a *App, s continueSide, files []string, wrote *[]gitdiff.Wrote) (gitdiff.Move, error) {
+const filesSaidEvery = 200 * time.Millisecond
+
+func filesThere(there, n int) string {
+	return strconv.Itoa(there) + " of " + plural(n, "file", "files")
+}
+
+func copyChanges(ctx context.Context, a *App, s continueSide, files []string, wrote *[]gitdiff.Wrote, steps moveSteps) (gitdiff.Move, error) {
 	if s.moveID == "" {
 		m, err := gitdiff.CopyChanges(a.Files, ctx, a.realAt(s.src), a.realAt(s.dst), s.src, s.dst, files, false)
 		if err == nil && s.record != nil {
@@ -1493,10 +1502,15 @@ func copyChanges(ctx context.Context, a *App, s continueSide, files []string, wr
 		}
 		return m, err
 	}
-	var placed func(gitdiff.Wrote) error
-	if s.record != nil {
-		var saved time.Time
-		placed = func(w gitdiff.Wrote) error {
+	var saved, said time.Time
+	there := 0
+	placed := func(w gitdiff.Wrote) error {
+		there = min(there+1, len(files))
+		if time.Since(said) >= filesSaidEvery {
+			said = time.Now()
+			steps.stepSent(stepFiles, filesThere(there, len(files)), int64(there), int64(len(files)))
+		}
+		if s.record != nil {
 			*wrote = gitdiff.Placed(*wrote, w)
 			if time.Since(saved) < markedEvery {
 				return nil
@@ -1504,6 +1518,7 @@ func copyChanges(ctx context.Context, a *App, s continueSide, files []string, wr
 			saved = time.Now()
 			return s.record(ctx, *wrote)
 		}
+		return nil
 	}
 	return gitdiff.CopyChangesMarked(a.Files, ctx, a.realAt(s.src), a.realAt(s.dst), s.src, s.dst, files, false, s.moveID, placed)
 }
@@ -2158,9 +2173,6 @@ func continueWaits(s *core.State, card core.ApprovalCard) bool {
 func (a *App) continueWords(card core.ApprovalCard) string {
 	pc, _ := a.State.ContinueWaitsOn(card)
 	a.apply(a.now(), core.CallerAway{CardID: card.ID})
-	if pc.Fork {
-		return "approved: a fork of you opens in a new tab right after yours once this turn of yours ends. End your turn now, with no other tool call: nothing starts until it ends, and nothing waits on the user. Then a copy of you starts there, a fork of this whole conversation as the turn leaves it, and you stay here with the user. How its start went comes to you as a message."
-	}
 	with := ""
 	if len(pc.Files) > 0 {
 		with = ", with " + strings.Join(pc.Files, ", ") + " moved there from your worktree"

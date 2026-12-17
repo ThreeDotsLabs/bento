@@ -27,3 +27,10 @@ func (u *WindowView) UpdateRow(sp core.Space, wt core.Worktree) core.UpdateRow {
 func SandboxCommits(sb core.Sandbox) bool {
 	return !sb.On() || sb.Git == core.GitCommit
 }
+
+type SpaceRollup struct {
+	Merged, Behind bool
+	Sentence       string
+}
+
+func (r SpaceRollup) Shown() bool { return r.Merged || r.Behind }

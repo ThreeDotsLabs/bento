@@ -132,8 +132,7 @@ func (a *App) checkOutgoing(wtID core.ID, out gitdiff.Outgoing, dir, check strin
 	a.background(func() {
 		ctx := context.Background()
 		if !kept {
-			v, err := a.checkerAt(check).RebaseCheck(ctx, git.RebaseCheck{Onto: git.Oid(out.RemoteHead), Upstream: git.Oid(out.RemoteHead), Tip: git.Oid(out.Head)})
-			verdict = checkVerdict(out.RemoteHead, v.Conflicts, err)
+			verdict = a.checkOnto(ctx, check, out.RemoteHead, out.Head)
 		}
 		dirty := trackedChanges(ctx, a.gitAt(dir), nil)
 		a.post(func() {
@@ -158,13 +157,12 @@ func (a *App) rejectedCheck(ctx context.Context, dir string, r git.Facts, sha st
 	if len(incoming) == 0 || remote == "" || sha == "" {
 		return nil
 	}
-	v, err := a.checkerAt(dir).RebaseCheck(ctx, git.RebaseCheck{Onto: git.Oid(remote), Upstream: git.Oid(remote), Tip: git.Oid(sha)})
-	return checkVerdict(remote, v.Conflicts, err)
+	return a.checkOnto(ctx, dir, remote, sha)
 }
 
 func (a *App) pushFixConflicts(wtID core.ID, upstream string) core.NoticeAction {
 	a.fresh.mu.Lock()
 	kept := a.fresh.wt(wtID).f
 	a.fresh.mu.Unlock()
-	return core.NoticeAction{Label: "Fix Conflicts with " + a.agentWord(wtID) + "…", Cmd: core.AskMergeWithAgent{WorktreeID: wtID, Rebase: true, Ref: core.PushPin(kept, upstream)}}
+	return core.NoticeAction{Label: "Fix Conflicts with " + a.agentWord(wtID) + "…", Cmd: core.AskMergeWithAgent{WorktreeID: wtID, Rebase: !kept.OwnMerges, Ref: core.PushPin(kept, upstream)}}
 }

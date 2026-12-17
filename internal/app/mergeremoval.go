@@ -159,7 +159,7 @@ func (a *App) closedPRCheck(sp core.Space, id core.ID, n int) {
 		words := a.spaceWords(sp.ID)
 		a.apply(a.now(), core.AddNotice{Notice: core.Notice{WorktreeID: id,
 			Title: words.Ref(n) + " was closed without merging: " + wt.DisplayName() + " stays",
-			Body:  byWords(wt.RemoveOnMerge.By) + " asked to remove it once " + words.Ref(n) + " merged. Keep it, or remove it now (with Undo).",
+			Body:  byWords(wt.RemoveOnMerge.By) + " asked to remove it once " + words.Ref(n) + " merged.",
 			Actions: []core.NoticeAction{{Label: "Keep It", Cmd: core.KeepWorktree{ID: id, User: true}, Plain: true},
 				{Label: "Remove…", Cmd: core.AskRemove{Ask: core.RemoveAsk{WorktreeID: id, DeleteBranch: wt.RemoveOnMerge.DeleteBranch, BranchSet: true}}}}}})
 	})

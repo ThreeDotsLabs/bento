@@ -59,10 +59,11 @@ func footReturn(word string) footEntry {
 }
 
 const (
-	footNoFoot  = "a list or a field and nothing under it: there is no foot to say them in, and a line of keys would be a row the sheet grows by"
-	footEnds    = "it shows what is being stopped and ends by itself: no key does anything in it"
-	footInPlace = "a field in place of the name it renames: no foot; Return and Esc are the field's, as in any field"
-	footTaken   = "its foot's one line is taken by what the foot has to say, and its buttons carry their keys"
+	footNoFoot    = "a list or a field and nothing under it: there is no foot to say them in, and a line of keys would be a row the sheet grows by"
+	footEnds      = "it shows what is being stopped and ends by itself: no key does anything in it"
+	footInPlace   = "a field in place of the name it renames: no foot; Return and Esc are the field's, as in any field"
+	footTaken     = "its foot's one line is taken by what the foot has to say, and its buttons carry their keys"
+	footOnButtons = "its buttons carry their keys (the main button's, the platform's chord and Esc): a line would say Cancel twice"
 )
 
 var footPlaces = map[string]footSpec{
@@ -77,9 +78,7 @@ var footPlaces = map[string]footSpec{
 	"confirm-native": {dialogs: []uiview.DialogKind{uiview.DialogConfirm}, entries: []footEntry{
 		footTab, footSpace, footEsc("Cancel"),
 	}},
-	"confirm": {dialogs: []uiview.DialogKind{uiview.DialogConfirm, uiview.DialogSandboxMove}, entries: []footEntry{
-		footTab, footSpace, footEsc("Cancel"),
-	}},
+	"confirm":    {dialogs: []uiview.DialogKind{uiview.DialogConfirm, uiview.DialogSandboxMove}, none: footOnButtons},
 	"create-pr":  {dialogs: []uiview.DialogKind{uiview.DialogCreatePR}, own: "prFooterNote"},
 	"pr-exists":  {dialogs: []uiview.DialogKind{uiview.DialogCreatePR}, entries: []footEntry{footTab, footSpace, footEsc("Close")}},
 	"github":     {dialogs: []uiview.DialogKind{uiview.DialogGitHubLogin}, entries: []footEntry{footTab, footSpace, footEsc("Cancel")}},
@@ -106,6 +105,7 @@ var footPlaces = map[string]footSpec{
 	"remenv-ssh":   {modal: "remote environment", entries: []footEntry{footTab, footEsc("Cancel")}},
 	"remenv-ask":   {modal: "remote environment", own: "layoutRemEnvAsk"},
 	"remenv-add":   {modal: "remote environment", own: "layoutAddRemEnv"},
+	"capture":      {modal: "dialog", own: "captureBody"},
 	"secret":       {modal: "dialog", entries: []footEntry{footTab, footSpace, footEsc("Back to Secrets")}},
 	"stopping":     {modal: "stopping", none: footEnds},
 	"quit-wait":    {modal: "quit-wait", entries: []footEntry{{id: "esc", keys: []key.Name{key.NameEscape}, wordOf: dontQuitLabel, press: (*UI).Escape}}},
@@ -173,7 +173,27 @@ func (u *UI) footOf(place string) []kit.FootKey {
 			}
 		}
 	}
-	return u.footInGroup(out)
+	escFixed := false
+	for _, e := range spec.entries {
+		if e.id == "esc" {
+			escFixed = e.wordOf == nil && e.alsoAction == ""
+		}
+	}
+	return slices.DeleteFunc(u.footInGroup(out), func(k kit.FootKey) bool { return footGuessable(k, escFixed) })
+}
+
+func footGuessable(k kit.FootKey, escFixed bool) bool {
+	switch k.ID {
+	case "tab":
+		return k.Word == "Next"
+	case "space":
+		return k.Word == "Press"
+	case "return":
+		return true
+	case "esc":
+		return escFixed && (k.Word == "Cancel" || k.Word == "Close")
+	}
+	return false
 }
 
 func (u *UI) footInGroup(keys []kit.FootKey) []kit.FootKey {

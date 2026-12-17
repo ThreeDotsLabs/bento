@@ -222,6 +222,16 @@ func appChanges(s *core.State, was, now map[string]string) []core.SettingsChange
 			keys = append(keys, k)
 		}
 	}
+	for k, v := range was {
+		if _, ok := now[k]; ok {
+			continue
+		}
+		if cleared, ok := appsettings.Cleared(s, k); ok && cleared != v {
+			now = maps.Clone(now)
+			now[k] = cleared
+			keys = append(keys, k)
+		}
+	}
 	if slices.Contains(keys, "keymap.preset") {
 		keys = slices.DeleteFunc(keys, func(k string) bool { return strings.HasPrefix(k, "keymap.shortcuts.") })
 	}

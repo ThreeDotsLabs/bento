@@ -19,7 +19,7 @@ func (u *SettingsView) McpWaiting(pane core.Pane) []core.MCPServerUse {
 	}
 	var out []core.MCPServerUse
 	for _, x := range pane.MCP {
-		if mcp.Route(x.Route) != mcp.Off {
+		if mcp.Route(x.Route) != mcp.Off || mcp.Refused(x.Why) {
 			continue
 		}
 		if decided, _ := u.State().MCPConsented(sp.ID, wt.ID, x.Name, x.Hash); decided {
@@ -86,7 +86,7 @@ func (u *SettingsView) McpNewBar(pane core.Pane, ag core.Agent) uiview.SlotView 
 		aside[i] = core.MCPServerRef{Name: w.Name, Hash: w.Hash}
 	}
 	v.Actions = []uiview.StripAction{
-		{Id: "btn:mcp-new-not-now:" + x.Name, Label: "Not Now", Tip: "Nothing in " + sp.Name + " asks again about these definitions until an agent asks for one; agents don't get them meanwhile. They wait in " + sp.Name + " › Tools and permissions in Settings.", Do: func() {
+		{Id: "btn:mcp-new-not-now:" + x.Name, Label: "Not Now", Tip: "Nothing in " + sp.Name + " asks again about these definitions until an agent asks for one; agents don't get them meanwhile. They wait in " + sp.Name + " › MCP and permissions in Settings.", Do: func() {
 			u.Sink().Push(core.PutMCPServersAside{SpaceID: sp.ID, Servers: aside, At: time.Now()})
 		}},
 		{Id: "btn:mcp-new-review:" + x.Name, Label: "Review…", Primary: true, Do: func() { u.ReviewServer(pane.ID, "") }},
@@ -108,7 +108,7 @@ func (u *SettingsView) mcpReady(pane core.Pane) []core.MCPServerUse {
 	}
 	var out []core.MCPServerUse
 	for _, x := range pane.MCP {
-		if mcp.Route(x.Route) != mcp.Off {
+		if mcp.Route(x.Route) != mcp.Off || mcp.Refused(x.Why) {
 			continue
 		}
 		if decided, use := u.State().MCPConsented(sp.ID, wt.ID, x.Name, x.Hash); !decided || !use {

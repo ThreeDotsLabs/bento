@@ -159,7 +159,8 @@ func appTargets() []target {
 		sw("notifications.pull_requests.after_merge_pass", n(l("after merge", "pass")), l("checks", "notify", "pr", "all"), true),
 		sw("notifications.pull_requests.after_push", n(l("checks", "after push")), l("notify", "push", "main"), true),
 		sw("notifications.pull_requests.review_requests", n(l("review request")), l("pr", "notify", "review"), true),
-		ch("pull_requests.badge", n(l("pr", "badge")), l("badge", "worktree"), c("slim", "slim"), c("numbers", "numbers", "full")),
+		{key: "pull_requests.show_numbers", kind: vSwitch, need: n(l("pr", "numbers"), l("pr", "badge")), also: l("badge", "worktree"),
+			on: l("show", "full"), off: l("hide", "slim")},
 		{key: "pull_requests.suggest", kind: vChoice, need: n(l("suggest", "pr"), l("suggest", "push")), also: l("open", "push", "pr", "new"),
 			choices: []choice{c("balloon", "balloon"), c("mark", "mark")}, offValue: "off"},
 

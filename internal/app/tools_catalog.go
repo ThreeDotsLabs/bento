@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"maps"
 	"net/http"
 	"os"
 	"path"
@@ -29,6 +30,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/perf"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/catalog"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/provenance"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/release"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/sigstore"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/toolread"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
@@ -510,6 +513,9 @@ func (a *App) OwnAddress(addr string) toolread.OwnAddressRead {
 	v, pending, err := a.catRead("address\x00"+addr, catTTL, func(ctx context.Context) (any, error) {
 		l := a.lookup()
 		out := toolread.OwnAddressRead{Platforms: map[tools.Platform]toolread.OwnCandidate{}}
+		if why := spacefile.HTTPSProblem(addr); why != "" {
+			return nil, errors.New("the address " + why)
+		}
 		code, _, err := l.Hop.Hop(ctx, addr)
 		if err != nil {
 			return nil, err
@@ -563,10 +569,12 @@ func (a *App) OwnFiles(req toolread.OwnFilesRequest) toolread.OwnFilesRead {
 	key := "files\x00" + string(b)
 	var on tryOn
 	var root string
+	read := func(core.Secret) error { return nil }
 	if !a.catKnown(key, catTTL) {
 		on = a.tryOnOf(req.Space)
 		if sp, ok := a.State.Space(req.Space); ok {
 			root = expandPath(a.Files, sp.Path)
+			read = a.sheetSecretRead(sp)
 		}
 	}
 	v, pending, err := a.catRead(key, catTTL, func(ctx context.Context) (any, error) {
@@ -574,7 +582,7 @@ func (a *App) OwnFiles(req toolread.OwnFilesRequest) toolread.OwnFilesRead {
 		if err := a.Files.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
-		hdr, err := a.signInHeader(ctx, req, root)
+		hdr, err := a.signInHeader(ctx, req, root, read)
 		if err != nil {
 			return nil, err
 		}
@@ -684,12 +692,7 @@ func download(ctx context.Context, u string, f io.Writer, hdr http.Header) (stri
 		if to != from && !(from == "github.com" && strings.HasSuffix(to, ".githubusercontent.com")) {
 			return fmt.Errorf("the download redirects to %s, another host: bento stops there", to)
 		}
-		if to != from {
-			for k := range hdr {
-				req.Header.Del(k)
-			}
-		}
-		return nil
+		return release.KeepSignIn(slices.Collect(maps.Keys(hdr)))(req, via)
 	}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -951,13 +954,18 @@ func (a *App) ownNewer(ctx context.Context, lock tools.Lock, now time.Time) tool
 	return lock
 }
 
-func (a *App) signInHeader(ctx context.Context, req toolread.OwnFilesRequest, dir string) (http.Header, error) {
+func (a *App) signInHeader(ctx context.Context, req toolread.OwnFilesRequest, dir string, read func(core.Secret) error) (http.Header, error) {
 	if req.Own.SignIn == "" {
 		return nil, nil
 	}
 	var token string
 	switch req.Own.SignIn {
 	case core.SignInGitHub:
+		for _, p := range slices.Sorted(maps.Keys(req.URLs)) {
+			if u := req.URLs[p]; !release.GitHubHost(u) {
+				return nil, saidErr{fmt.Errorf("It signs in with your GitHub account, and its download %s isn't GitHub's. Bento sends that sign-in only to GitHub.", u)}
+			}
+		}
 		token = a.currentToken()
 		if token == "" {
 			return nil, saidErr{errors.New("It signs in with your GitHub account, and bento isn't signed in to GitHub. Sign in in Settings › GitHub.")}
@@ -971,7 +979,7 @@ func (a *App) signInHeader(ctx context.Context, req toolread.OwnFilesRequest, di
 			return nil, saidErr{fmt.Errorf("%s reaches the agents too. A download's sign-in takes a secret for bento's downloads only.", sec.Name)}
 		}
 		approved := func(cmd string) bool { return slices.Contains(req.Approved, cmd) }
-		v, st := a.resolver().Resolve(ctx, req.Space, dir, *sec, approved, true)
+		v, st := a.resolver().Resolve(ctx, req.Space, dir, *sec, secrets.May{Run: approved, Read: read}, true)
 		if v.Empty() {
 			return nil, saidErr{fmt.Errorf("The secret %s has no value. %s", sec.Name, fullStop(st.Err))}
 		}

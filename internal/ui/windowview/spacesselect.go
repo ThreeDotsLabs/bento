@@ -155,10 +155,14 @@ func (u *WindowView) spacesSelHeader(gtx layout.Context) layout.Widget {
 		return nil
 	}
 	text := fmt.Sprintf("· %d selected", len(s.Rows))
-	sentence := kit.Plural(len(s.Rows), "worktree", "worktrees") + " selected: Esc or the cross ends the selection"
+	sentence := kit.Plural(len(s.Rows), "worktree", "worktrees") + " selected (Esc to clear)"
 	return func(gtx layout.Context) layout.Dimensions {
+		gap := gtx.Dp(theme.PadSmall)
+		cross := gtx.Dp(18)
+		textMax := max(0, gtx.Constraints.Max.X-gap-cross)
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, textMax)
 				return u.TextTip(gtx, "spaces:selected", sentence, kit.LabelledBox("spaces:selected", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text).Layout))
 			}),
 			kit.Hspace(theme.PadSmall),

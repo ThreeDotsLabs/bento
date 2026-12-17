@@ -53,7 +53,7 @@ func (a *App) startRemEnvOwnType(now time.Time, paneID core.ID, wt core.Worktree
 	envIn := agentStartEnvIn{kind: sandbox.KindAgent, agent: kind, pane: paneID, session: p.SessionID, sb: sp.Sandbox,
 		noTrack: a.State.Settings.AskNotToTrack}
 	if acc, _, ok := a.State.AccountFor(paneID, kind); ok {
-		envIn.gets = acc.Gets
+		envIn.gets = acc.AgentGets()
 	}
 	settings := a.startSettings(paneID)
 	plain := had == ""

@@ -16,6 +16,8 @@ import (
 
 var ErrUnreadable = errors.New("bento can't read who is signed in")
 
+var ErrOtherName = errors.New("claude named another account than the one signed in")
+
 type Reader struct {
 	Program func() string
 	Environ func() []string
@@ -96,6 +98,7 @@ type status struct {
 	OrgID            string `json:"orgId"`
 	OrgName          string `json:"orgName"`
 	SubscriptionType string `json:"subscriptionType"`
+	StoredOrg        string `json:"storedLoginOrganizationUuid"`
 }
 
 const claudeAI = "claude.ai"
@@ -110,6 +113,9 @@ func Parse(out []byte) (core.SignInReading, error) {
 	}
 	if !*s.LoggedIn || s.AuthMethod != claudeAI {
 		return core.SignInReading{}, nil
+	}
+	if s.StoredOrg != "" && s.OrgID != "" && s.StoredOrg != s.OrgID {
+		return core.SignInReading{}, fmt.Errorf("%w: %s's organisation is %s, the session's %s", ErrOtherName, s.Email, s.OrgID, s.StoredOrg)
 	}
 	return core.SignInReading{SignedIn: true, Email: s.Email, OrgID: s.OrgID, OrgName: s.OrgName, Subscription: s.SubscriptionType}, nil
 }

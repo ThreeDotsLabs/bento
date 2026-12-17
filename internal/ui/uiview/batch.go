@@ -15,5 +15,6 @@ type BatchWidgets struct {
 	Cursor                               core.ID
 	Here                                 map[core.ID]*HereWidgets
 	Dismissed                            map[core.ID]string
-	CommitRow, PullsRow                  widget.Clickable
+	CommitRow, PullsRow, BranchRow       widget.Clickable
+	CommitTabRow                         widget.Clickable
 }

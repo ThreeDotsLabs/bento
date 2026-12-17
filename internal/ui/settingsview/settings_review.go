@@ -341,10 +341,10 @@ func (u *SettingsView) reviewRows(b *PageRows) {
 		groupRow.Line = "The plain directory tree; the rules below still apply in place."
 	}
 	b.Row(u.macRow("review.group", groupRow),
-		"How the Commit and Pull Requests windows list what changed: never, always, or above a number of files. The Importance / Path switch in each window still works; this is where a window starts.")
+		"Initial grouping in the Commit and Pull Requests windows. You can still toggle Importance / Path in each window.")
 	fold := LookRow{ID: "settings:review-fold", Label: "Fold files that need no review", Control: u.boolSwitch("settings:review-fold", &s.fold)}
 	if !s.fold.Value {
-		fold.Line = "Off: they stay where they are, dimmed and tagged."
+		fold.Line = "When off, these files stay in place, dimmed and tagged."
 	}
 	b.Row(u.macRow("review.fold", fold), "")
 	b.Row(u.macRow("review.count_folded_reviewed", LookRow{ID: "settings:review-counted", Label: "Count folded files as reviewed", Control: u.boolSwitch("settings:review-counted", &s.counted)}), "")
@@ -353,7 +353,7 @@ func (u *SettingsView) reviewRows(b *PageRows) {
 	b.OnPage(0, u.LevelLegend("settings:review-legend", [][2]string{{"Fold", "into No review needed"}, {"Lower", "minus points"}, {"Off", "the rule is ignored"}}, ""))
 	for _, rule := range review.Rules {
 		b.InGroup(func(gtx layout.Context) layout.Dimensions { return u.reviewRuleView(gtx, rule) })
-		b.found("settings:review-rule:"+string(rule)+":fold", rule.Label(), rule.Matches()+". Each rule can fold a file away, lower its score, or do nothing. The reason is always on the file's hover. Fold: into \"No review needed\", or under the first file for identical changes. Lower: stays in the tiers with minus points. Off: the rule is ignored.")
+		b.found("settings:review-rule:"+string(rule)+":fold", rule.Label(), rule.Matches()+". Fold moves matching files to \"No review needed\" (or under the first identical change); Lower subtracts points from their score; Off ignores the rule.")
 	}
 	space := "this space"
 	if sp, ok := u.State().Space(u.State().ActiveSpaceID); ok {

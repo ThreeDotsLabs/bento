@@ -60,6 +60,9 @@ const (
 )
 
 func (c *Client) ChecksOf(ctx context.Context, repo forge.Repo, numbers []int) (map[int]forge.ChecksSummary, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return nil, err
+	}
 	read, err := c.ChecksListOf(ctx, repo, numbers)
 	if err != nil {
 		return nil, err
@@ -72,6 +75,9 @@ func (c *Client) ChecksOf(ctx context.Context, repo forge.Repo, numbers []int) (
 }
 
 func (c *Client) ChecksListOf(ctx context.Context, repo forge.Repo, numbers []int) (map[int][]forge.Check, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return nil, err
+	}
 	read := map[int][]forge.Check{}
 	todo := map[int]string{}
 	for _, n := range numbers {

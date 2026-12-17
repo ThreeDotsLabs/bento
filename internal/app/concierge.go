@@ -21,6 +21,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/docs"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
@@ -228,7 +229,10 @@ const toolInstructions = toolsLead +
 	"GitHub reads: the GitHub server's tools; GitLab's: get_pull_request, list_pull_requests, send_pull_request for job logs; gh and glab in a sandbox have no sign-in. " +
 	"Code-host writes are bento's, each a step of your card as the user: update_pull_request, open_issue, update_issue, run_ci, comment, request_review, merge_pull_request; repo (its link) for a repository with no space. " +
 	"A change in another of the user's spaces is made by an agent there: create_worktrees with that space. " +
+	docsInstructions + " " +
 	askInstructions
+
+const docsInstructions = "About bento itself (how it works, a setting, a message it showed): search_docs, then read_docs."
 
 func toldBeforeAPrompt(c concierge.Caller, access core.AgentAccess, hostOS, hostArch string) string {
 	return oswords.Say(joinNonEmpty(" ", promptNote(c.ID, access, c.Sandbox), environmentLine(c, hostOS, hostArch), shipLine(c)))
@@ -1366,6 +1370,7 @@ var toolFailed = map[string]func(*reportpb.Usage){
 	"update_issue":                     func(u *reportpb.Usage) { u.ToolFailures.UpdateIssue++ },
 	"open_issue":                       func(u *reportpb.Usage) { u.ToolFailures.OpenIssue++ },
 	"star_bento":                       func(u *reportpb.Usage) { u.ToolFailures.StarBento++ },
+	"share_feedback":                   func(u *reportpb.Usage) { u.ToolFailures.ShareFeedback++ },
 	"run_ci":                           func(u *reportpb.Usage) { u.ToolFailures.RunCi++ },
 	"get_card":                         func(u *reportpb.Usage) { u.ToolFailures.GetCard++ },
 	"request_approval":                 func(u *reportpb.Usage) { u.ToolFailures.RequestApproval++ },
@@ -1380,8 +1385,13 @@ var toolFailed = map[string]func(*reportpb.Usage){
 	"get_history":                      func(u *reportpb.Usage) { u.ToolFailures.GetHistory++ },
 	"list_grants":                      func(u *reportpb.Usage) { u.ToolFailures.ListGrants++ },
 	"revoke_grant":                     func(u *reportpb.Usage) { u.ToolFailures.RevokeGrant++ },
+	"get_problems":                     func(u *reportpb.Usage) { u.ToolFailures.GetProblems++ },
+	"read_language_server_log":         func(u *reportpb.Usage) { u.ToolFailures.ReadLanguageServerLog++ },
 	"get_cpu_use":                      func(u *reportpb.Usage) { u.ToolFailures.GetCpuUse++ },
 	"get_daemon":                       func(u *reportpb.Usage) { u.ToolFailures.GetDaemon++ },
+	"search_docs":                      func(u *reportpb.Usage) { u.ToolFailures.SearchDocs++ },
+	"read_docs":                        func(u *reportpb.Usage) { u.ToolFailures.ReadDocs++ },
+	"list_docs":                        func(u *reportpb.Usage) { u.ToolFailures.ListDocs++ },
 	"get_sandboxes":                    func(u *reportpb.Usage) { u.ToolFailures.GetSandboxes++ },
 	"search_tools":                     func(u *reportpb.Usage) { u.ToolFailures.SearchTools++ },
 	"get_tool_source":                  func(u *reportpb.Usage) { u.ToolFailures.GetToolSource++ },
@@ -1403,8 +1413,13 @@ var toolCounts = map[string]func(*reportpb.Usage){
 	"get_agent":                func(u *reportpb.Usage) { u.ToolReads.AgentDetails++ },
 	"get_card":                 func(u *reportpb.Usage) { u.ToolReads.ApprovalCard++ },
 	"get_changes":              func(u *reportpb.Usage) { u.ToolReads.WorktreeChanges++ },
+	"get_problems":             func(u *reportpb.Usage) { u.ToolReads.Problems++ },
+	"read_language_server_log": func(u *reportpb.Usage) { u.ToolReads.LanguageServerLog++ },
 	"get_cpu_use":              func(u *reportpb.Usage) { u.ToolReads.CpuUse++ },
 	"get_daemon":               func(u *reportpb.Usage) { u.ToolReads.Daemon++ },
+	"search_docs":              func(u *reportpb.Usage) { u.ToolReads.DocsSearched++ },
+	"read_docs":                func(u *reportpb.Usage) { u.ToolReads.DocsPage++ },
+	"list_docs":                func(u *reportpb.Usage) { u.ToolReads.DocsListed++ },
 	"get_history":              func(u *reportpb.Usage) { u.ToolReads.SettingsHistory++ },
 	"get_issue":                func(u *reportpb.Usage) { u.ToolReads.Issue++ },
 	"get_pull_request":         func(u *reportpb.Usage) { u.ToolReads.PullRequest++ },
@@ -1478,6 +1493,12 @@ func (a *App) runTool(ctx context.Context, caller concierge.Caller, tool string,
 		return readsNext(caller, out), err
 	}
 	switch tool {
+	case "search_docs", "read_docs", "list_docs":
+		lib, err := docs.Bento()
+		if err != nil {
+			return nil, err
+		}
+		return docsTool(lib, tool, args)
 	case "add_space":
 		return a.addSpace(ctx, caller, t, args)
 	case "read_project_file", "search_project_files":
@@ -1526,6 +1547,11 @@ func (a *App) runTool(ctx context.Context, caller concierge.Caller, tool string,
 		if args, err = a.readStayedItems(ctx, caller.ID, args); err != nil {
 			return nil, err
 		}
+	case "open_tabs":
+		var err error
+		if args, err = a.readOpenTabItems(ctx, caller, args); err != nil {
+			return nil, err
+		}
 	case "request_review":
 		var err error
 		if args, err = a.readOutsideItems(ctx, args); err != nil {
@@ -1543,9 +1569,9 @@ func (a *App) runTool(ctx context.Context, caller concierge.Caller, tool string,
 		}
 		return a.listRemEnvs(ctx, caller)
 	case "get_issue":
-		return a.getIssue(ctx, args)
+		return a.getIssue(ctx, caller, args)
 	case "find_repository":
-		return a.findRepository(ctx, args)
+		return a.findRepository(ctx, caller, args)
 	case "choose_space":
 		return a.chooseSpace(ctx, caller, args)
 	case "create_worktrees":

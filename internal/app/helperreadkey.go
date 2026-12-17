@@ -9,16 +9,18 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/helper"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
 )
 
 type keySource struct {
-	Account core.Account `json:"account"`
-	Dir     string       `json:"dir,omitempty"`
-	Allowed bool         `json:"allowed,omitempty"`
+	Account core.Account   `json:"account"`
+	Dir     string         `json:"dir,omitempty"`
+	Allowed bool           `json:"allowed,omitempty"`
+	Agents  secrets.Agents `json:"agents,omitzero"`
 }
 
 func keySourceOf(b keyBinding) []byte {
-	out, err := json.Marshal(keySource{Account: b.account, Dir: b.dir, Allowed: b.allowed})
+	out, err := json.Marshal(keySource{Account: b.account, Dir: b.dir, Allowed: b.allowed, Agents: b.agents})
 	if err != nil {
 		return nil
 	}
@@ -41,7 +43,7 @@ func (a *App) readKeyAgain(ctx context.Context, source []byte) (helper.KeptKey, 
 	if s.Account.Kind == core.AccountPlan && s.Account.Way == core.WayBrowser && s.Account.BrowserSignIn() {
 		return helper.KeptKey{}, errors.New("a sign-in Bento's daemon renews is never read again here")
 	}
-	key, si, err := a.proxyKey(ctx, keyBinding{account: s.Account, dir: s.Dir, allowed: s.Allowed, proxy: true}, true)
+	key, si, err := a.proxyKey(ctx, keyBinding{account: s.Account, dir: s.Dir, allowed: s.Allowed, agents: s.Agents, proxy: true}, true)
 	if err != nil {
 		return helper.KeptKey{}, err
 	}

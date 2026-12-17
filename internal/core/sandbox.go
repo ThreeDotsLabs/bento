@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -212,6 +213,8 @@ func (s Secret) InSandbox() bool {
 	return s.Delivery != DeliverServices && s.Delivery != DeliverTools
 }
 
+func (s Secret) LeftOut() bool { return s.InSandbox() && EnvClassOf(s.Name) == EnvBentoSets }
+
 type SecretSourceKind string
 
 const (
@@ -220,6 +223,16 @@ const (
 	SourceKeychain SecretSourceKind = "keychain"
 	SourceFile     SecretSourceKind = "file"
 )
+
+func SecretItem(space, name string) string { return space + "." + name }
+
+func SecretItemSpace(item string) (space string, ok bool) {
+	i := strings.LastIndexByte(item, '.')
+	if i <= 0 || !variableName(item[i+1:]) {
+		return "", false
+	}
+	return item[:i], true
+}
 
 type SecretSource struct {
 	Kind  SecretSourceKind `json:"kind"`
@@ -558,9 +571,12 @@ type SandboxSettings struct {
 	DefaultType  SandboxType         `json:"defaultType,omitempty"`
 	UsualNetwork NetworkMode         `json:"usualNetwork,omitempty"`
 	Grants       []Grant             `json:"grants,omitempty"`
+	SkillLinks   []SkillLinksSeen    `json:"skillLinks,omitempty"`
 	Scripts      []ScriptConsent     `json:"scripts,omitempty"`
 	Refused      []ScriptRefusal     `json:"refusedScripts,omitempty"`
 	TrustedRepos []RepoTrust         `json:"trustedRepos,omitempty"`
+	Records      []RepoRecord        `json:"records,omitempty"`
+	RecordsSince time.Time           `json:"recordsSince,omitzero"`
 	Once         []string            `json:"-"`
 	Skip         []string            `json:"-"`
 	Trusted      []ID                `json:"trusted,omitempty"`
@@ -925,12 +941,14 @@ type SetSpaceSandbox struct {
 type LoosenSpaceNetwork struct {
 	SpaceID ID
 	Allow   string
+	Note    string
 }
 
 type UndoLoosenNetwork struct {
 	SpaceID ID
 	Allow   string
 	Was     NetworkMode
+	Note    string
 }
 
 const (
@@ -939,6 +957,8 @@ const (
 )
 
 const TabExceptionNote = "allowed from the tab"
+
+const MCPOnItsOwnNote = "for MCP servers on their own"
 
 type SetSandboxDefaults struct {
 	DefaultType  SandboxType
@@ -953,6 +973,77 @@ type GrantSandbox struct {
 	SpaceID ID
 	Value   string
 	At      time.Time
+}
+
+type SkillLink struct {
+	Path string `json:"path"`
+	To   string `json:"to"`
+	ID   string `json:"id,omitempty"`
+}
+
+func (l SkillLink) Same(o SkillLink) bool { return l.Path == o.Path && l.To == o.To }
+
+func listed(list []SkillLink, l SkillLink) (SkillLink, bool) {
+	for _, e := range list {
+		if e.Same(l) {
+			return e, true
+		}
+	}
+	return SkillLink{}, false
+}
+
+type SkillLinksSeen struct {
+	SpaceID ID          `json:"spaceId"`
+	At      time.Time   `json:"at"`
+	Links   []SkillLink `json:"links,omitempty"`
+}
+
+type TakeSkillLinks struct {
+	SpaceID ID
+	At      time.Time
+	Links   []SkillLink
+}
+
+func (s SandboxSettings) SkillLinksOf(spaceID ID) ([]SkillLink, bool) {
+	for _, r := range s.SkillLinks {
+		if r.SpaceID == spaceID {
+			if r.fromAStart() {
+				return nil, false
+			}
+			return r.Links, true
+		}
+	}
+	return nil, false
+}
+
+func (s SandboxSettings) SkillLinksFromAStart(spaceID ID) bool {
+	for _, r := range s.SkillLinks {
+		if r.SpaceID == spaceID {
+			return r.fromAStart()
+		}
+	}
+	return false
+}
+
+func (r SkillLinksSeen) fromAStart() bool {
+	return slices.ContainsFunc(r.Links, func(l SkillLink) bool { return l.ID == "" })
+}
+
+func (s SandboxSettings) SkillLinksKept(spaceID ID, links []SkillLink) (kept []SkillLink, chosen bool) {
+	own, ok := s.SkillLinksOf(spaceID)
+	if !ok {
+		return nil, false
+	}
+	for _, l := range links {
+		if e, ok := listed(own, l); ok {
+			kept = append(kept, e)
+		}
+	}
+	return kept, true
+}
+
+func (st *SandboxSettings) forgetSkillLinks(spaceID ID) {
+	st.SkillLinks = slices.DeleteFunc(slices.Clone(st.SkillLinks), func(r SkillLinksSeen) bool { return r.SpaceID == spaceID })
 }
 
 type RevokeSandboxGrant struct {
@@ -1011,6 +1102,7 @@ func (SetSandboxDefaults) isCommand()     {}
 func (ForgetSandboxSource) isCommand()    {}
 func (GrantSandbox) isCommand()           {}
 func (RevokeSandboxGrant) isCommand()     {}
+func (TakeSkillLinks) isCommand()         {}
 func (SetPaneSandbox) isCommand()         {}
 func (StartUnsandboxedOnce) isCommand()   {}
 func (CancelSandboxStart) isCommand()     {}
@@ -1049,7 +1141,8 @@ func (a *applier) applySandbox(cmd Command) error {
 		}
 		was := sp.Sandbox
 		next, title := was, ""
-		undo := UndoLoosenNetwork{SpaceID: sp.ID, Allow: c.Allow}
+		note := cmp.Or(c.Note, TabExceptionNote)
+		undo := UndoLoosenNetwork{SpaceID: sp.ID, Allow: c.Allow, Note: c.Note}
 		switch {
 		case c.Allow == "" && was.Network == NetOpen,
 			c.Allow != "" && slices.ContainsFunc(was.Except, func(e NetException) bool { return e.Address == c.Allow }):
@@ -1058,7 +1151,7 @@ func (a *applier) applySandbox(cmd Command) error {
 			next.Network, undo.Was = NetOpen, was.Network
 			title = sp.Name + "'s network is now Open"
 		default:
-			next.Except = append(slices.Clone(was.Except), NetException{Address: c.Allow, Note: TabExceptionNote})
+			next.Except = append(slices.Clone(was.Except), NetException{Address: c.Allow, Note: note})
 			title = sp.Name + "'s network now lets " + c.Allow + " through"
 		}
 		if err := checkSandbox(next); err != nil {
@@ -1084,7 +1177,7 @@ func (a *applier) applySandbox(cmd Command) error {
 		switch {
 		case c.Allow != "":
 			next.Except = slices.DeleteFunc(slices.Clone(was.Except), func(e NetException) bool {
-				return e.Address == c.Allow && e.Note == TabExceptionNote
+				return e.Address == c.Allow && e.Note == cmp.Or(c.Note, TabExceptionNote)
 			})
 			if len(next.Except) == len(was.Except) {
 				return nil
@@ -1154,8 +1247,19 @@ func (a *applier) applySandbox(cmd Command) error {
 		a.made(macChange(*sp, SandboxGrantKey(c.Kind), "Sandbox › allowed: "+string(c.Kind)+" "+c.Value, "", "allowed"))
 		a.emit(SandboxSettingsChanged{})
 		return nil
+	case TakeSkillLinks:
+		st := &a.s.Sandboxing
+		if a.s.space(c.SpaceID) == nil {
+			return NotFoundError{"space", c.SpaceID}
+		}
+		st.SkillLinks = append(slices.DeleteFunc(slices.Clone(st.SkillLinks), func(r SkillLinksSeen) bool { return r.SpaceID == c.SpaceID }), SkillLinksSeen{SpaceID: c.SpaceID, At: c.At, Links: slices.Clone(c.Links)})
+		a.emit(SandboxSettingsChanged{})
+		return nil
 	case RevokeSandboxGrant:
 		st := &a.s.Sandboxing
+		if c.Kind == GrantSkills {
+			st.forgetSkillLinks(c.SpaceID)
+		}
 		if c.Value != "" {
 			return a.revokeSandboxValue(c)
 		}

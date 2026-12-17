@@ -92,6 +92,11 @@ func (u *SettingsView) stagedChanges() []stagedChange {
 	if s.feedbackIcon.Value == st.FeedbackIconOff {
 		add(uiview.PageGeneral, core.SetFeedbackIcon{Off: !s.feedbackIcon.Value})
 	}
+	for _, t := range s.sidebar {
+		if t.on != st.InSidebar(t.key) {
+			add(uiview.PageGeneral, core.SetSidebarWindow{Window: t.key, Off: !t.on})
+		}
+	}
 	if s.fixedShell.Value != st.FixedShellTitles || s.fixedAgent.Value != st.FixedAgentTitles {
 		var pages []uiview.SettingsPage
 		if s.fixedAgent.Value != st.FixedAgentTitles {

@@ -176,6 +176,9 @@ func (a *App) requestMCPServer(now time.Time, caller core.ID, raw json.RawMessag
 		if mcp.Route(u.Route) != mcp.Off {
 			return name + " is " + mcpGoes(u) + " already.", nil
 		}
+		if mcp.Refused(u.Why) {
+			return nil, errors.New(name + " is off for good: " + u.Why + ".")
+		}
 		switch state := a.mcpOffState(caller, sp, wt, u); state {
 		case mcpAfterRestart:
 			return "The user approved " + name + ": it is available after a restart, which they start.", nil

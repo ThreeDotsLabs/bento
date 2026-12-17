@@ -161,9 +161,11 @@ func finishRecord(ctx context.Context, fsys files.FS, r git.Real, at func(string
 		for _, e := range kept {
 			rest.Marked = append(rest.Marked, e.Branch)
 		}
-		return end, len(end.Finished) > 0, fsys.WriteFile(rec.Path, []byte(rest.Text()), 0o644)
+		return end, len(end.Finished) > 0, inRecords(fsys, rec.Path, func(root files.Root, name string) error {
+			return files.Replace(root, name, []byte(rest.Text()), 0o644)
+		})
 	}
-	if err := fsys.Remove(rec.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := inRecords(fsys, rec.Path, func(root files.Root, name string) error { return root.Remove(name) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return end, false, err
 	}
 	return end, true, nil
@@ -223,22 +225,33 @@ func bisecting(ctx context.Context, fsys files.FS, w git.Real) bool {
 }
 
 func takeStackLock(fsys files.FS, path string, alive StackLockAlive) (func(), error) {
+	root, err := gitRoot(fsys, filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	name := filepath.Base(path)
 	mine := strconv.Itoa(os.Getpid())
 	if start, ok := stackStartOf(os.Getpid()); ok {
 		mine += " " + strconv.FormatInt(start, 10)
 	}
 	mine += " " + time.Now().Format("15:04") + "\n"
 	take := func() error {
-		prep := path + "." + strconv.Itoa(os.Getpid()) + ".new"
-		if err := fsys.WriteFile(prep, []byte(mine), 0o644); err != nil {
-			return err
+		if l, ok := root.(files.Linker); ok {
+			prep := name + "." + strconv.Itoa(os.Getpid()) + ".new"
+			_ = root.Remove(prep)
+			f, err := root.OpenFile(prep, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+			if err != nil {
+				return err
+			}
+			_, err = f.WriteString(mine)
+			if err = errors.Join(err, f.Close()); err != nil {
+				_ = root.Remove(prep)
+				return err
+			}
+			defer func() { _ = root.Remove(prep) }()
+			return l.Link(prep, name)
 		}
-		defer func() { _ = fsys.Remove(prep) }()
-		err := fsys.Link(prep, path)
-		if err == nil || errors.Is(err, fs.ErrExist) {
-			return err
-		}
-		f, err := fsys.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if err != nil {
 			return err
 		}
@@ -248,32 +261,51 @@ func takeStackLock(fsys files.FS, path string, alive StackLockAlive) (func(), er
 		}
 		return err
 	}
-	release := func() {
-		if b, err := fsys.ReadFile(path); err == nil && string(b) == mine {
-			_ = fsys.Remove(path)
-		}
+	read := func() (string, error) {
+		b, err := files.ReadIn(root, name, maxRecord)
+		return string(b), err
 	}
-	err := take()
+	release := func() {
+		if b, err := read(); err == nil && b == mine {
+			_ = root.Remove(name)
+		}
+		root.Close()
+	}
+	err = take()
 	if err == nil {
 		return release, nil
 	}
 	if !errors.Is(err, fs.ErrExist) {
+		root.Close()
 		return nil, err
 	}
-	held, err := fsys.ReadFile(path)
-	if err != nil || stackLockLives(fsys, path, string(held), alive) {
+	held, err := read()
+	if err != nil || stackLockLives(fsys, path, held, alive) {
+		root.Close()
 		return nil, errStackRunning
 	}
-	if again, err := fsys.ReadFile(path); err != nil || string(again) != string(held) {
+	if again, err := read(); err != nil || again != held {
+		root.Close()
 		return nil, errStackRunning
 	}
-	if err := fsys.Remove(path); err != nil {
+	if err := root.Remove(name); err != nil {
+		root.Close()
 		return nil, errStackRunning
 	}
 	if err := take(); err != nil {
+		root.Close()
 		return nil, errStackRunning
 	}
 	return release, nil
+}
+
+func inRecords(fsys files.FS, path string, do func(root files.Root, name string) error) error {
+	root, err := gitRoot(fsys, filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return do(root, filepath.Base(path))
 }
 
 func StackRunsHere(ctx context.Context, fsys files.FS, r git.Facts, alive StackLockAlive) bool {
@@ -282,7 +314,7 @@ func StackRunsHere(ctx context.Context, fsys files.FS, r git.Facts, alive StackL
 		return false
 	}
 	path := filepath.Join(p.CommonDir, StackRecordsDir, StackLockName)
-	held, err := fsys.ReadFile(path)
+	held, err := files.ReadPlainFile(fsys, path, 1<<20)
 	return err == nil && stackLockLives(fsys, path, string(held), alive)
 }
 

@@ -71,7 +71,7 @@ func RunClone(fsys files.FS, ctx context.Context, c CloneRun) CloneResult {
 	if len(lenders) > 0 {
 		args = append(args, "--dissociate")
 	}
-	args = append(args, c.URL, c.Dir)
+	args = append(args, "--end-of-options", c.URL, c.Dir)
 	var made os.FileInfo
 	switch err := fsys.Mkdir(c.Dir, 0o755); {
 	case err == nil:

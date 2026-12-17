@@ -144,16 +144,16 @@ func (a *applier) applyUsageRules(cmd Command) error {
 
 func (a *applier) setUsageRule(id UsageRuleID, r UsageRule) error {
 	if !slices.Contains(UsageRuleIDs, id) {
-		return ValidationError{fmt.Sprintf("there is no rule on pace %q", id)}
+		return ValidationError{fmt.Sprintf("unknown pace rule %q", id)}
 	}
 	if r.Percent < 1 || r.Percent > 100 {
-		return ValidationError{"A rule on pace is between 1 and 100% of a week."}
+		return ValidationError{"Pace rule must be between 1% and 100% of a week."}
 	}
 	if r.Hours < 1 || r.Hours > UsageRuleMaxHours {
-		return ValidationError{fmt.Sprintf("A rule on pace looks back 1 to %d hours.", UsageRuleMaxHours)}
+		return ValidationError{fmt.Sprintf("Pace rule window must be between 1 and %d hours.", UsageRuleMaxHours)}
 	}
 	if !slices.Contains([]UsageRuleAction{UsageRuleTell, UsageRuleHold, UsageRuleOff}, r.Action) {
-		return ValidationError{fmt.Sprintf("a rule on pace tells, holds or is off, not %q", r.Action)}
+		return ValidationError{fmt.Sprintf("pace rule action must be tell, hold, or off, not %q", r.Action)}
 	}
 	if a.s.Settings.UsageRule(id) == r {
 		return nil
@@ -234,7 +234,7 @@ func (a *applier) allowPaceMore(c AllowPaceMore) error {
 		return NotFoundError{"agent", c.AgentID}
 	}
 	if !slices.Contains(UsageRuleIDs, c.Rule) {
-		return ValidationError{fmt.Sprintf("there is no rule on pace %q", c.Rule)}
+		return ValidationError{fmt.Sprintf("unknown pace rule %q", c.Rule)}
 	}
 	rule := a.s.Settings.UsageRule(c.Rule)
 	more := paceMore(rule)
@@ -314,11 +314,11 @@ func (a *applier) holdAgents(c HoldAgents) error {
 	a.judge(&judgeRun{now: a.now, hold: func(ag *Agent) bool { return slices.Contains(c.AgentIDs, ag.ID) }})
 	n := Notice{Kind: UsageBudgetNotice, Info: true, Until: a.now.Add(BudgetUndoFor),
 		Title:   names[0] + " is held by you",
-		Body:    "Its next request waits until you let it go on.",
+		Body:    "Its next request will wait until you resume it.",
 		Actions: []NoticeAction{{Label: "Undo", Cmd: LetGoOn{AgentIDs: slices.Clone(c.AgentIDs)}}}}
 	if len(names) > 1 {
 		n.Title = fmt.Sprintf("%d agents are held by you", len(names))
-		n.Body = namesUpTo(names, 4) + ". Their next requests wait until you let them go on."
+		n.Body = namesUpTo(names, 4) + ". Their next requests will wait until you resume them."
 	}
 	return a.apply(AddNotice{Notice: n})
 }
@@ -384,18 +384,32 @@ func (a *applier) warnNearPace(j *agentJudge, id UsageRuleID, rule UsageRule, us
 	}
 	n := Notice{Kind: UsageWarnNotice, AccountID: j.account, PaneIDs: []ID{j.ag.PaneID},
 		Title: fmt.Sprintf("%s has used %s of this week %s", a.s.agentTitle(j.ag), wholePercent(used), withinWords(rule.Hours)),
-		Body: where + ". At " + at + " bento holds it.\n" +
-			"Don't Hold at This Pace: bento then only tells you, for every agent, until you change it in " + usageSettingsPage + ".",
+		Body:  where + ". At " + at + " bento holds it.",
 		Actions: []NoticeAction{
-			{Label: "Hold It", Cmd: HoldAgents{AgentIDs: []ID{j.ag.ID}}},
-			{Label: dontHoldLabel, Cmd: DontHoldAtPace{Rule: id, AgentID: j.ag.ID}, Plain: true},
+			{Label: holdThisAgent, Cmd: HoldAgents{AgentIDs: []ID{j.ag.ID}}, Line: holdThisAgentLine},
+			{Label: onlyTellLabel(rule), Cmd: DontHoldAtPace{Rule: id, AgentID: j.ag.ID}, Plain: true, Line: ruleLastsLine},
 			{Label: "Set Its Budget…", Cmd: OpenBudgetSheet{AgentID: j.ag.ID}, Plain: true},
 			{Label: "Not Now", Cmd: NotNow{}, Quiet: true},
 		}}
 	a.tell(UsageToldNearPace, j.account, []ID{j.ag.ID}, n)
 }
 
-const dontHoldLabel = "Don't Hold at This Pace"
+const (
+	holdThisAgent     = "Hold This Agent"
+	holdThisAgentLine = "It waits before its next request until you let it go."
+	ruleLastsLine     = "Every agent on every account, from now on, until you change it in " + usageSettingsPage + "."
+)
+
+func (r UsageRule) atWords() string {
+	if r.Hours == 1 {
+		return "at " + partOfWeek(r.Percent) + " an Hour"
+	}
+	return fmt.Sprintf("at %s in %d Hours", partOfWeek(r.Percent), r.Hours)
+}
+
+func alwaysHoldLabel(r UsageRule) string { return "Always Hold " + r.atWords() }
+
+func onlyTellLabel(r UsageRule) string { return "Only Tell Me " + r.atWords() }
 
 type paceCrossed struct {
 	rule    UsageRuleID
@@ -459,7 +473,7 @@ func (a *applier) paceNotice(id UsageRuleID, account ID, agents []ID, now time.T
 			n.PaneIDs = append(n.PaneIDs, ag.PaneID)
 		}
 	}
-	holdAtPace := NoticeAction{Label: "Hold Agents at This Pace", Cmd: HoldAtPace{Rule: id}, Plain: true}
+	holdAtPace := NoticeAction{Label: alwaysHoldLabel(rule), Cmd: HoldAtPace{Rule: id}, Plain: true, Line: ruleLastsLine}
 	notNow := NoticeAction{Label: "Not Now", Cmd: NotNow{}, Quiet: true}
 	if len(live) != 1 {
 		n.Title = fmt.Sprintf("%d agents each used %s of the week %s", len(live), partOfWeek(rule.Percent), withinWords(rule.Hours))
@@ -489,11 +503,9 @@ func (a *applier) paceNotice(id UsageRuleID, account ID, agents []ID, now time.T
 		}
 	}
 	n.Title = fmt.Sprintf("%s used %s of the week %s", names[0], partOfWeek(rule.Percent), lastWords(rule.Hours))
-	n.Body = a.s.agentPlace(ag) + ", on " + a.s.accountName(account) + ". " + forecast + budget + "\n" +
-		"Hold It: this agent waits before its next request until you let it go. Hold Agents at This Pace: from now on any agent that " +
-		rule.Words() + " is held and asks you; " + usageSettingsPage + " takes it back."
+	n.Body = a.s.agentPlace(ag) + ", on " + a.s.accountName(account) + ". " + forecast + budget
 	n.Actions = []NoticeAction{
-		{Label: "Hold It", Cmd: HoldAgents{AgentIDs: live}},
+		{Label: holdThisAgent, Cmd: HoldAgents{AgentIDs: live}, Line: holdThisAgentLine},
 		holdAtPace,
 		{Label: "Set Its Budget…", Cmd: OpenBudgetSheet{AgentID: ag.ID}, Plain: true},
 		notNow,

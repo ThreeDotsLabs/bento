@@ -56,8 +56,9 @@ func whileTighter(_ Row, old, new string) Direction {
 func whileRows() []Row {
 	return []Row{
 		{Key: whileKey, Page: pageUsage, Label: "A budget for a while",
-			Help: "What all agents together may use of a week on each account until a time, counted from when it starts: \"10% until 2026-11-15T08:00:00+01:00\" starts one, empty ends the one that runs. One at a time; reached on an account, every agent on it is held and one ask waits for the user.",
-			Type: Text, Effect: AtOnce, change: whileTighter,
+			Help:      "Shared usage cap across all agents on an account until a set time.",
+			AgentHelp: "Format: \"10% until 2026-11-15T08:00:00+01:00\" to start, empty to end. One active at a time; when reached, all agents on that account pause and ask once.",
+			Type:      Text, Effect: AtOnce, change: whileTighter,
 			get: func(s *core.State, _ string) string {
 				if s.While == nil {
 					return ""
@@ -81,9 +82,9 @@ func whileLets(old, new string, looser bool) Lets {
 	percent, until, none, err := ParseWhile(new)
 	switch {
 	case err != nil || none:
-		return say("every agent", "goes on, the ones the budget for a while holds too: nothing holds all agents together until a new one starts", "budgets and the rules on pace still hold")
+		return say("every agent", "resumes without the temporary shared budget (including agents it had paused)", "budgets and the rules on pace still hold")
 	case looser:
-		return say("every agent", fmt.Sprintf("goes on under a new budget for a while, %d%% of a week until %s, counted from now, in place of %s", percent, until.Format("Mon 15:04"), old), "budgets and the rules on pace still hold")
+		return say("every agent", fmt.Sprintf("continues under the new shared budget (%d%% of a week until %s, replacing %s)", percent, until.Format("Mon 15:04"), old), "budgets and the rules on pace still hold")
 	}
-	return say("bento", fmt.Sprintf("holds every agent of an account once all agents together used %d%% of a week on it, until %s, and asks you once for all of them", percent, until.Format("Mon 15:04")), "")
+	return say("bento", fmt.Sprintf("holds all agents on an account once they use %d%% of a week together until %s, and asks once for all", percent, until.Format("Mon 15:04")), "")
 }

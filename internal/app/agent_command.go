@@ -68,20 +68,33 @@ func (a *App) readAgentCommand(key string, space core.ID, kind core.AgentKind, s
 	if !ok {
 		return
 	}
-	in, err := a.commandIn(sp, kind, staged)
-	if err != nil {
-		store([]core.CommandLine{{Text: "—", Why: errLine(err), Setting: core.CommandFromAgents}})
-		return
-	}
 	if v.reading == nil {
 		v.reading = map[string]bool{}
 	}
 	v.reading[key] = true
 	a.background(func() {
-		lines := a.previewCommand(in)
+		read := a.readConfigOf(sp.Path)
 		a.post(func() {
-			delete(v.reading, key)
-			store(lines)
+			sp, ok := a.State.Space(space)
+			if !ok {
+				delete(v.reading, key)
+				return
+			}
+			var in commandIn
+			var err error
+			a.withConfigAhead(sp.Path, read, func() { in, err = a.commandIn(sp, kind, staged) })
+			if err != nil {
+				delete(v.reading, key)
+				store([]core.CommandLine{{Text: "—", Why: errLine(err), Setting: core.CommandFromAgents}})
+				return
+			}
+			a.background(func() {
+				lines := a.previewCommand(in)
+				a.post(func() {
+					delete(v.reading, key)
+					store(lines)
+				})
+			})
 		})
 	})
 }
@@ -89,7 +102,7 @@ func (a *App) readAgentCommand(key string, space core.ID, kind core.AgentKind, s
 func agentSecrets(sb core.Sandbox) []string {
 	var out []string
 	for _, sec := range sb.Secrets {
-		if sec.InSandbox() && sec.Group != core.SecretSignIn && sec.Name != "CLAUDE_CODE_OAUTH_TOKEN" {
+		if sec.InSandbox() && !sec.LeftOut() && sec.Group != core.SecretSignIn && sec.Name != "CLAUDE_CODE_OAUTH_TOKEN" {
 			out = append(out, sec.Name)
 		}
 	}

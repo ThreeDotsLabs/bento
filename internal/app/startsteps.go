@@ -141,7 +141,7 @@ func (a *App) keptAttachStep(paneID core.ID) (string, bool) {
 	if _, live := a.sessions.lookup(paneID); live {
 		return "", false
 	}
-	if wt.RemEnv != "" {
+	if a.State.WorktreePlace(wt).ServerKeepsItsPrograms() {
 		ag, _ := a.State.AgentForPane(paneID)
 		if p.RemEnvTerm == "" || p.JoinedFrom != "" || ag.Asleep {
 			return "", false
@@ -158,6 +158,9 @@ func (a *App) beginStartWith(now time.Time, paneID core.ID, resume bool, plan []
 	st, ok := a.startOf(paneID)
 	if !ok {
 		return
+	}
+	if a.paneStartError(paneID) != "" {
+		a.apply(now, core.SetPaneStart{PaneID: paneID, At: now})
 	}
 	goesOn := st.Active()
 	switch {

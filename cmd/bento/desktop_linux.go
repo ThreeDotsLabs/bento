@@ -63,7 +63,7 @@ func (linuxDesktop) notificationSettings() (*exec.Cmd, error) {
 }
 
 func (linuxDesktop) localNetworkSettings() (*exec.Cmd, error) {
-	return nil, errors.New("only macOS keeps apps off the local network")
+	return nil, errors.New("Local Network permissions are only on macOS")
 }
 
 func (linuxDesktop) containerGateways() []string {
@@ -152,7 +152,10 @@ func (linuxDesktop) register(exe string) error {
 	}
 	data := cmp.Or(os.Getenv("XDG_DATA_HOME"), filepath.Join(home, ".local", "share"))
 	entry := filepath.Join(data, "applications", "bento.desktop")
-	body := "[Desktop Entry]\nType=Application\nName=bento\nComment=Runs many coding agents for you\nExec=" + exe + "\nIcon=bento\nTerminal=false\nCategories=Development;\nStartupWMClass=bento\n"
+	if bentoPackage(exe, os.ReadFile) != "" {
+		return removeOldEntry(entry, exe)
+	}
+	body := desktopEntry(exe)
 	if b, err := os.ReadFile(entry); err == nil && string(b) == body {
 		return nil
 	}
@@ -169,3 +172,35 @@ func (linuxDesktop) register(exe string) error {
 }
 
 func (linuxDesktop) fileManager() string { return "File Manager" }
+
+func desktopEntry(exe string) string {
+	return "[Desktop Entry]\nType=Application\nName=bento\nComment=Runs many coding agents for you\nExec=" + desktopExec(exe) + "\nIcon=bento\nTerminal=false\nCategories=Development;\nStartupWMClass=bento\n"
+}
+
+func desktopExec(path string) string {
+	path = strings.ReplaceAll(path, "%", "%%")
+	if !strings.ContainsAny(path, " \t\"'\\><~|&;$*?#()`") {
+		return path
+	}
+	return `"` + strings.NewReplacer(`\`, `\\\\`, `"`, `\\"`, "`", "\\\\`", `$`, `\\$`).Replace(path) + `"`
+}
+
+func removeOldEntry(entry, exe string) error {
+	b, err := os.ReadFile(entry)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for line := range strings.Lines(string(b)) {
+		old, ok := strings.CutPrefix(strings.TrimSpace(line), "Exec=")
+		if !ok {
+			continue
+		}
+		if _, err := os.Stat(old); old == exe || errors.Is(err, os.ErrNotExist) {
+			return os.Remove(entry)
+		}
+	}
+	return nil
+}

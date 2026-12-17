@@ -610,7 +610,7 @@ func (u *UI) markCommandRow(gtx layout.Context, f *markForm) layout.Dimensions {
 				)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "What made these files, run from the worktree's root: kept with the pattern, so a ship that carries them can run it again and compare.")
+				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Run from the worktree root to regenerate these files; saved with the pattern for Ship.")
 				l.MaxLines = 2
 				return layout.Inset{Top: 4}.Layout(gtx, kit.LabelledBox("mark:command-hint", l.Layout))
 			}),
@@ -657,7 +657,7 @@ func (u *UI) markChoiceRow(gtx layout.Context, f *markForm, i int) layout.Dimens
 				)
 			})
 		case c.custom:
-			return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "type a glob, the preview follows").Layout(gtx)
+			return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Type a glob pattern").Layout(gtx)
 		}
 		text := c.sub
 		font := theme.FontUI
@@ -1030,13 +1030,13 @@ func (u *UI) markEffect(f *markForm) string {
 		case stays:
 			return "This file stays generated, so pick \"Only this file\" to review it."
 		case c.op == core.ReviewDisablePattern:
-			return "The pattern stays in Space Settings › Review, switched off; it can be switched on there."
+			return "The pattern is kept, disabled, in Space Settings › Review."
 		case c.op == core.ReviewRemovePattern && c.project:
 			return "The pattern is removed from .bento/space.yml, which is committed."
 		case c.op == core.ReviewRemovePattern:
 			return "The pattern is removed from .bento/space.local.yml."
 		}
-		return "An exception keeps every rule away from the file; Space Settings lists it as \"Always review\"."
+		return "Adds an \"Always review\" exception in Space Settings."
 	}
 	set := f.cfg.Rule(f.target())
 	n := p.hereChanging

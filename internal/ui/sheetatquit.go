@@ -12,9 +12,12 @@ func (u *UI) SheetAtQuit() core.KeepSheetAtQuit {
 	if f == nil || f.cont != nil || f.started || u.popup.Kind != uiview.PopupNewTab {
 		return core.KeepSheetAtQuit{}
 	}
-	s := &core.SheetAtQuit{Request: u.taskRequest(f), Draft: f.draft, Again: f.again, Edited: f.edited}
+	s := &core.SheetAtQuit{Request: u.taskRequest(f), Draft: f.draft, Again: f.again, Edited: f.edited, Back: f.given.on}
 	if f.cancelled != nil {
 		s.Cancelled = f.cancelled.foot
+	}
+	if p := f.proposal; p != nil && !p.gone && p.at < len(p.rows) {
+		s.ProposalCard, s.ProposalRow = p.card, p.rows[p.at]
 	}
 	return core.KeepSheetAtQuit{Sheet: s}
 }
@@ -43,7 +46,10 @@ func (u *UI) openSheetAtQuit(s *core.SheetAtQuit) {
 	if !ok || sp.NoGit || len(sp.Worktrees) == 0 {
 		return
 	}
-	u.openNewWorktree(r.SpaceID)
+	if u.openProposalAtQuit(s, sp) {
+		return
+	}
+	u.openSheetOf(r.SpaceID, "")
 	f := u.popup.task
 	if f == nil {
 		return
@@ -54,7 +60,7 @@ func (u *UI) openSheetAtQuit(s *core.SheetAtQuit) {
 		}
 	}
 	u.fillFromStart(f, sp, r)
-	f.draft, f.again, f.edited = s.Draft, s.Again, s.Edited
+	f.draft, f.again, f.edited, f.given.on = s.Draft, s.Again, s.Edited, s.Back
 	if r.Existing || r.FromDefault {
 		f.base.SetText(f.baseDefault)
 	}

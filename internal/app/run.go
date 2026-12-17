@@ -17,9 +17,14 @@ func (a *App) startRun(now time.Time, paneID core.ID) {
 	if !ok || p.Kind != core.PaneRun {
 		return
 	}
+	if w := a.fileWaits(sp.ID); w != nil {
+		a.apply(now, core.SetPaneStart{PaneID: paneID, Error: "Not run: " + w.Error() + ".", Waits: true, At: now})
+		return
+	}
 	sc := worktreeScript(a.Files, sp, core.ScriptRun)
 	if strings.TrimSpace(sc.Text) != strings.TrimSpace(p.Command) {
-		sc = core.Script{Kind: core.ScriptRun, Key: "run", Text: p.Command, Mine: sc.Text == "" || sc.Mine}
+		cmd := strings.TrimSpace(p.Command)
+		sc = core.Script{Kind: core.ScriptRun, Key: "run", Text: p.Command, Mine: sp.RunMine && sp.Run == cmd}
 	}
 	a.withScript(now, sp, sc, "Run in "+wt.DisplayName(), wt.ID, func(now time.Time, run bool) {
 		if !run {

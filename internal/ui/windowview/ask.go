@@ -579,8 +579,18 @@ func (u *WindowView) askInSheet(pane core.ID, front askItem) bool {
 	if !ok {
 		return false
 	}
+	if u.ProposalCard == card.ID {
+		return true
+	}
+	if u.ProposalComes(card) {
+		return true
+	}
 	sheet, ok := u.LargeCard()
 	return ok && sheet.ID == card.ID
+}
+
+func (u *WindowView) AskFrontCard(w *PaneAsks) (core.ApprovalCard, bool) {
+	return u.itemCard(w.frontItem())
 }
 
 func (u *WindowView) itemCard(it askItem) (core.ApprovalCard, bool) {
@@ -992,6 +1002,11 @@ func (u *WindowView) AskRowView(gtx layout.Context, pane core.Pane, w *PaneAsks,
 		w.judgeable = w.byHand
 		if u.askInSheet(pane.ID, front) {
 			v.Note, v.NoteInk = kit.LowerFirst(uiview.InSheetWords), theme.TextDim
+			if card, ok := u.itemCard(front); ok && card.ID == u.ProposalCard {
+				v.Note = kit.LowerFirst(uiview.InFieldWords)
+			} else if ok && u.ProposalComes(card) {
+				v.Note = kit.LowerFirst(uiview.FieldComingWords)
+			}
 			v.Actions, v.Unfold, v.Press = nil, nil, nil
 			return v
 		}
@@ -1181,6 +1196,7 @@ const (
 	DidntStart     = "didn't start"
 	NotAttached    = "not attached"
 	WaitsForSignIn = "waits for you"
+	FileWaitsWord  = WaitsForSignIn
 )
 
 func neverRanWord(pane *core.Pane) string {
@@ -1192,6 +1208,8 @@ func neverRanWord(pane *core.Pane) string {
 		return StopLeftWord(*pane)
 	case uiview.NotAttached(*pane):
 		return NotAttached
+	case pane.StartErrorWaits:
+		return FileWaitsWord
 	case uiview.StartStopped(*pane):
 		return DidntStart
 	case pane.Sandbox.Phase == core.PhasePreparing, pane.Sandbox.Phase == core.PhaseBuilding, pane.Sandbox.Phase == core.PhaseNeedsGrant:
@@ -1442,7 +1460,7 @@ func (u *WindowView) askUnfold(gtx layout.Context, w *PaneAsks) {
 
 func (u *WindowView) remEnvCopyAction(pane core.Pane, text string) uiview.StripAction {
 	return uiview.StripAction{Id: "btn:remenv-copy:" + string(pane.ID), Label: "Copy",
-		Tip: "Puts what claude copied on this Mac's clipboard", Do: func() {
+		Do: func() {
 			u.SetPendingCopy(text)
 			u.DropRemEnvCopy(pane.ID)
 		}}

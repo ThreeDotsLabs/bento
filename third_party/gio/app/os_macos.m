@@ -19,7 +19,59 @@ __attribute__ ((visibility ("hidden"))) CALayer *gio_layerFactory(BOOL presentWi
 @property BOOL presentWithTrans;
 @end
 
+// gio_fitShadow takes the window's shadow away while the window or its
+// shadow reaches another display, and gives it back when it doesn't
+// (bento, gio_shadowFallsElsewhere).
+void gio_fitShadow(CFTypeRef windowRef) {
+	@autoreleasepool {
+		NSWindow *window = (__bridge NSWindow *)windowRef;
+		NSArray<NSScreen *> *screens = [NSScreen screens];
+		enum { maxScreens = 16 };
+		CGFloat frames[maxScreens * 4];
+		int n = 0;
+		for (NSScreen *s in screens) {
+			if (n == maxScreens) {
+				break;
+			}
+			NSRect f = s.frame;
+			frames[4*n] = NSMinX(f);
+			frames[4*n+1] = NSMinY(f);
+			frames[4*n+2] = NSMaxX(f);
+			frames[4*n+3] = NSMaxY(f);
+			n++;
+		}
+		NSRect w = window.frame;
+		BOOL shadow = !gio_shadowFallsElsewhere(NSMinX(w), NSMinY(w), NSMaxX(w), NSMaxY(w), frames, n);
+		if (window.hasShadow != shadow) {
+			window.hasShadow = shadow;
+		}
+	}
+}
+
 @implementation GioWindowDelegate
+- (instancetype)init {
+	self = [super init];
+	if (self) {
+		[[NSNotificationCenter defaultCenter] addObserver:self
+												 selector:@selector(screensDidChange:)
+													 name:NSApplicationDidChangeScreenParametersNotification
+												   object:nil];
+	}
+	return self;
+}
+- (void)screensDidChange:(NSNotification *)notification {
+	for (NSWindow *window in [NSApp windows]) {
+		if (window.delegate == self) {
+			gio_fitShadow((__bridge CFTypeRef)window);
+		}
+	}
+}
+- (void)windowDidMove:(NSNotification *)notification {
+	gio_fitShadow((__bridge CFTypeRef)[notification object]);
+}
+- (void)windowDidResize:(NSNotification *)notification {
+	gio_fitShadow((__bridge CFTypeRef)[notification object]);
+}
 - (void)windowWillMiniaturize:(NSNotification *)notification {
 	NSWindow *window = (NSWindow *)[notification object];
   GioView *view = (GioView *)window.contentView;
@@ -45,6 +97,7 @@ __attribute__ ((visibility ("hidden"))) CALayer *gio_layerFactory(BOOL presentWi
 	CGDirectDisplayID dispID = [[[window screen] deviceDescription][@"NSScreenNumber"] unsignedIntValue];
   GioView *view = (GioView *)window.contentView;
 	gio_onChangeScreen(view.handle, dispID);
+	gio_fitShadow((__bridge CFTypeRef)window);
 }
 - (void)windowDidBecomeKey:(NSNotification *)notification {
 	NSWindow *window = (NSWindow *)[notification object];
@@ -265,7 +318,25 @@ static void handleMouse(GioView *view, NSEvent *event, int typ, CGFloat dx, CGFl
 // keep a single global reference instead.
 static GioWindowDelegate *globalWindowDel;
 
+// bento: when the display link says its frame will be shown, and the
+// display's refresh, both in host seconds (CACurrentMediaTime).
+#include <stdatomic.h>
+#include <mach/mach_time.h>
+static _Atomic double gio_linkOutput;
+static _Atomic double gio_linkPeriod;
+
+double gio_linkOutputTime(void) { return atomic_load(&gio_linkOutput); }
+double gio_linkRefresh(void) { return atomic_load(&gio_linkPeriod); }
+
 static CVReturn displayLinkCallback(CVDisplayLinkRef dl, const CVTimeStamp *inNow, const CVTimeStamp *inOutputTime, CVOptionFlags flagsIn, CVOptionFlags *flagsOut, void *handle) {
+	static mach_timebase_info_data_t tb;
+	if (tb.denom == 0) {
+		mach_timebase_info(&tb);
+	}
+	atomic_store(&gio_linkOutput, (double)inOutputTime->hostTime * tb.numer / tb.denom / 1e9);
+	if (inOutputTime->videoTimeScale > 0) {
+		atomic_store(&gio_linkPeriod, (double)inOutputTime->videoRefreshPeriod / inOutputTime->videoTimeScale);
+	}
 	gio_onFrameCallback(dl);
 	return kCVReturnSuccess;
 }

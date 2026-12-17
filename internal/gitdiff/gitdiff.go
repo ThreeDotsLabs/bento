@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -264,40 +262,32 @@ func Untrack(ctx context.Context, r git.Staging, paths []string) error {
 }
 
 func Ignore(fsys files.FS, ctx context.Context, r git.Facts, path string) error {
+	line, err := git.IgnorePattern(path)
+	if err != nil {
+		return err
+	}
 	p, err := r.Paths(ctx)
 	if err != nil {
 		return err
 	}
-	return appendIgnore(fsys, filepath.Join(p.Top, ".gitignore"), path)
+	root, err := fencedRoot(fsys, p.Top)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return git.AppendIgnore(root, ".gitignore", "/"+line)
 }
 
 func Exclude(fsys files.FS, ctx context.Context, r git.Facts, path string) error {
+	line, err := git.IgnorePattern(path)
+	if err != nil {
+		return err
+	}
 	p, err := r.Paths(ctx)
 	if err != nil {
 		return err
 	}
-	if err := fsys.MkdirAll(filepath.Dir(p.InfoExclude), 0o755); err != nil {
-		return err
-	}
-	return appendIgnore(fsys, p.InfoExclude, "/"+path)
-}
-
-func appendIgnore(fsys files.FS, file, path string) error {
-	existing, err := fsys.ReadFile(file)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	for _, l := range strings.Split(string(existing), "\n") {
-		if strings.TrimSpace(l) == path {
-			return nil
-		}
-	}
-	content := string(existing)
-	if content != "" && !strings.HasSuffix(content, "\n") {
-		content += "\n"
-	}
-	content += path + "\n"
-	return fsys.WriteFile(file, []byte(content), 0o644)
+	return git.Exclude(fsys, p, "/"+line)
 }
 
 func join(args []string) string {
@@ -319,8 +309,20 @@ type PathHistory struct {
 }
 
 func History(ctx context.Context, r git.Repo, since time.Time) (map[string]PathHistory, error) {
-	day := time.Date(since.Year(), since.Month(), since.Day(), 0, 0, 0, 0, since.Location())
 	head, headErr := Head(ctx, r)
+	return history(ctx, r, head, headErr, since)
+}
+
+func HistoryAt(ctx context.Context, r git.Repo, head string, since time.Time) (map[string]PathHistory, error) {
+	var headErr error
+	if head == "" {
+		headErr = fmt.Errorf("HEAD: %w", git.ErrNoCommits)
+	}
+	return history(ctx, r, head, headErr, since)
+}
+
+func history(ctx context.Context, r git.Repo, head string, headErr error, since time.Time) (map[string]PathHistory, error) {
+	day := time.Date(since.Year(), since.Month(), since.Day(), 0, 0, 0, 0, since.Location())
 	key := head + " " + day.Format("2006-01-02")
 	if headErr == nil {
 		if hist, ok := histories.get(key); ok {
@@ -418,15 +420,15 @@ func DiffHashes(fsys files.FS, ctx context.Context, r git.Changes, dir string, c
 		if f.Kind != Untracked {
 			continue
 		}
-		if h := hashFile(fsys, filepath.Join(dir, f.Path)); h != "" {
+		if h := hashFile(fsys, dir, f.Path); h != "" {
 			hashes[f.Path] = h
 		}
 	}
 	return hashes, nil
 }
 
-func hashFile(fsys files.FS, path string) string {
-	f, err := fsys.Open(path)
+func hashFile(fsys files.FS, dir, rel string) string {
+	f, err := files.OpenUnder(fsys, dir, rel)
 	if err != nil {
 		return ""
 	}
@@ -434,7 +436,7 @@ func hashFile(fsys files.FS, path string) string {
 	buf := readBufs.Get().(*[]byte)
 	defer readBufs.Put(buf)
 	sum := sha1.New()
-	if _, err := io.CopyBuffer(sum, struct{ io.Reader }{f}, *buf); err != nil {
+	if n, err := io.CopyBuffer(sum, io.LimitReader(f, MaxShownFile+1), *buf); err != nil || n > MaxShownFile {
 		return ""
 	}
 	return hex.EncodeToString(sum.Sum(nil))[:16]

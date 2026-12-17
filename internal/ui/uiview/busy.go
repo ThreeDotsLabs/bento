@@ -6,7 +6,6 @@ import (
 
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
 
 type Actions interface {
@@ -51,7 +50,7 @@ func (r *ActionRun) StartAt(u RunHost, now time.Time, cmd core.Command) {
 
 func (r *ActionRun) Site() string {
 	if r.site == "" {
-		return forge.GitHubWords.Site
+		return GitHubSite
 	}
 	return r.site
 }

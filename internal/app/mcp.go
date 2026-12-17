@@ -39,14 +39,15 @@ type MCPConfig struct {
 }
 
 type mcpRuntime struct {
-	once  sync.Once
-	made  atomic.Bool
-	proxy *mcp.Proxy
-	auth  *mcp.AgentAuth
-	creds *mcp.Credentials
-	tools *mcp.Tools
-	log   *mcp.Log
-	oauth *mcp.OAuth
+	once     sync.Once
+	made     atomic.Bool
+	proxy    *mcp.Proxy
+	auth     *mcp.AgentAuth
+	creds    *mcp.Credentials
+	tools    *mcp.Tools
+	log      *mcp.Log
+	oauth    *mcp.OAuth
+	confined confinedClients
 
 	mu          sync.Mutex
 	panes       map[core.ID]*paneMCP
@@ -108,6 +109,7 @@ type paneMCP struct {
 	space, worktree core.ID
 	main            string
 	secrets         []core.Secret
+	gate            *secretGate
 	settings        core.MCPSettings
 	targets         map[string]mcp.Target
 	urls            map[string]string
@@ -132,7 +134,7 @@ func (a *App) mcpRT() *mcpRuntime {
 		r.oauth = &mcp.OAuth{HTTP: client}
 		r.creds = &mcp.Credentials{Store: store, Expand: a.mcpExpand, Command: a.mcpKeyCommand, OAuth: r.oauth}
 		r.log = &mcp.Log{Files: a.Files, Dir: a.MCPServers.LogDir}
-		r.proxy = &mcp.Proxy{Creds: r.creds, Holder: mcpHolder{a}, Tools: r.tools, HTTP: client, Every: a.MCPServers.ProgressEvery, Log: func(t mcp.Target, e mcp.Entry) {
+		r.proxy = &mcp.Proxy{Creds: r.creds, Holder: mcpHolder{a}, Tools: r.tools, HTTP: client, ClientFor: a.mcpClientFor, Every: a.MCPServers.ProgressEvery, Log: func(t mcp.Target, e mcp.Entry) {
 			_ = r.log.Append(t.Worktree, e)
 		}}
 		r.creds.OnRefused = func(url string, k mcp.KeyRefused) { a.post(func() { a.keyRefused(url, k) }) }
@@ -155,7 +157,7 @@ func (a *App) mcpRT() *mcpRuntime {
 
 func (a *App) keyRefused(url string, k mcp.KeyRefused) {
 	a.forgetMCPCredential(url)
-	a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: k.Error(), Body: k.Server + "'s calls fail until its key is changed: Change Key… in Settings › MCP Sign-ins, or on its space's Tools and permissions."}})
+	a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: k.Error(), Body: k.Server + "'s calls fail until its key is changed: Change Key… in Settings › MCP Sign-ins, or on its space's MCP and permissions."}})
 }
 
 func (a *App) noteReach(url string, r mcp.Reach) {
@@ -297,8 +299,7 @@ func (a *App) mcpExpand(ctx context.Context, t mcp.Target, name string) (string,
 			if sec.Name != name {
 				continue
 			}
-			approved := func(string) bool { return true }
-			v, st := a.resolver().Resolve(ctx, p.space, p.main, sec, approved, false)
+			v, st := a.resolver().Resolve(ctx, p.space, p.main, sec, p.gate.may(), false)
 			if v.Empty() {
 				return "", fmt.Errorf("The secret %s couldn't be read. %s", name, st.Err)
 			}
@@ -439,6 +440,7 @@ type mcpStart struct {
 	wtPath                        string
 	config                        string
 	sandboxed, ownConfig, managed bool
+	macLocalhost                  bool
 	settings                      core.MCPSettings
 	consents                      []core.MCPConsent
 	github                        bool
@@ -447,6 +449,7 @@ type mcpStart struct {
 	noHandshake                   bool
 	main                          string
 	secrets                       []core.Secret
+	gate                          *secretGate
 }
 
 type mcpStarted struct {
@@ -473,9 +476,10 @@ func (a *App) mcpStartFor(pane core.ID, sp core.Space, wt core.Worktree, kind co
 	return mcpStart{
 		pane: pane, space: sp.ID, worktree: wt.ID, kind: kind, dir: dir, wtPath: expandHome(a.Files, wt.Path),
 		config: config, sandboxed: sandboxed, ownConfig: ownConfig, managed: kind == core.AgentClaude && a.managedMCPOn(),
-		settings: sp.MCP, consents: slices.Clone(a.State.MCP.Consents),
+		settings: sp.MCP.OnMac(a.State.Settings.MCP), consents: slices.Clone(a.State.MCP.Consents),
 		github: a.currentToken() != "" && a.State.Settings.Concierge.Agents != core.AgentsNone,
 		main:   expandPath(a.Files, sp.Path), secrets: slices.Clone(sp.Sandbox.Secrets),
+		gate: newSecretGate(sp, a.State.Sandboxing),
 	}
 }
 
@@ -491,14 +495,14 @@ func (a *App) planUses(st mcpStart) []mcp.Use {
 	config := a.startConfig(st)
 	servers := slices.Clone(st.effective)
 	if st.effective == nil {
-		servers = kind.Servers(readMCPJSON(a.Files, st.dir, st.rootOn(a.Files)), config, st.dir)
+		servers = kind.Servers(readMCPJSON(a.Files, st.dir, "", "").mcp, config, st.dir)
 	}
 	if st.github {
 		servers = append(servers, a.githubServer())
 	}
 	book := a.permBook()
 	uses := mcp.Plan(servers, mcp.Facts{
-		Sandboxed: st.sandboxed, OwnConfig: st.ownConfig, Managed: st.managed, Settings: st.settings,
+		Sandboxed: st.sandboxed, OwnConfig: st.ownConfig, Managed: st.managed, MacLocalhost: st.macLocalhost, Settings: st.settings,
 		Consented: func(s mcp.Server) bool {
 			_, use := core.ConsentOf(st.consents, st.space, st.worktree, s.Name, s.Hash())
 			return use
@@ -577,8 +581,9 @@ func (a *App) mcpPlanned(st mcpStart, uses []mcp.Use) (mcpStarted, *paneMCP) {
 	out := mcpStarted{uses: uses, swapped: mcp.Swapped(uses)}
 	if st.kind == core.AgentClaude {
 		out.repo = mcp.RepoAnswers(uses, st.decided)
+		a.repoPlugins(&out.repo, readMCPJSON(a.Files, st.dir, st.rootOn(a.Files), a.UserSettings))
 	}
-	p := &paneMCP{space: st.space, worktree: st.worktree, main: st.main, secrets: st.secrets, settings: st.settings, targets: map[string]mcp.Target{}, urls: map[string]string{}, asked: map[string]string{}, yours: map[string]bool{}}
+	p := &paneMCP{space: st.space, worktree: st.worktree, main: st.main, secrets: st.secrets, gate: st.gate, settings: st.settings, targets: map[string]mcp.Target{}, urls: map[string]string{}, asked: map[string]string{}, yours: map[string]bool{}}
 	if kind.Asks() && st.base != "" {
 		book := a.permBook()
 		connectors := a.connectorsFor(st)
@@ -625,12 +630,20 @@ func (a *App) mcpPlanned(st mcpStart, uses []mcp.Use) (mcpStarted, *paneMCP) {
 		proxied[u.Name] = st.base + agent.MCPProxyPath + u.Name
 	}
 	out.servers = kind.Config(proxied)
+	for name, e := range agent.DirectConfig(st.kind, mcp.Direct(uses)) {
+		if _, taken := out.servers[name]; !taken {
+			if out.servers == nil {
+				out.servers = map[string]any{}
+			}
+			out.servers[name] = e
+		}
+	}
 	return out, p
 }
 
 func useShown(u mcp.Use) core.MCPServerUse {
 	return core.MCPServerUse{Name: u.Name, Hash: u.Hash(), Host: u.Host(), Source: string(u.Source), Route: string(u.Route), Hold: string(u.Hold), Why: u.Why,
-		URL: u.URL, Command: u.CommandLine(), Sends: u.Sends()}
+		URL: u.URL, Command: u.CommandLine(), Sends: u.Sends(), File: u.File}
 }
 
 func (a *App) startMCP(l *agent.Launch, pane core.ID, sp core.Space, wt core.Worktree, kind core.AgentKind, dir string) {
@@ -688,7 +701,7 @@ func (a *App) secretServersWithoutSandbox(l *agent.Launch, st *mcpStart) {
 		gh := a.githubServer()
 		targets[gh.Name] = mcp.Target{Caller: string(st.pane), Worktree: string(st.worktree), Space: string(st.space), Server: gh, GitHub: true}
 	}
-	a.registerMCP(st.pane, &paneMCP{space: st.space, worktree: st.worktree, main: st.main, secrets: st.secrets, settings: st.settings, targets: targets})
+	a.registerMCP(st.pane, &paneMCP{space: st.space, worktree: st.worktree, main: st.main, secrets: st.secrets, gate: st.gate, settings: st.settings, targets: targets})
 }
 
 func (a *App) repoAnswersWithoutSandbox(l agent.Launch, st mcpStart) mcp.Answers {
@@ -698,7 +711,7 @@ func (a *App) repoAnswersWithoutSandbox(l agent.Launch, st mcpStart) mcp.Answers
 		if t.Server.Source != mcp.FromProject {
 			continue
 		}
-		out.Enabled = slices.DeleteFunc(out.Enabled, func(n string) bool { return n == name })
+		delete(out.Servers, name)
 		if !slices.Contains(out.Disabled, name) {
 			out.Disabled = append(out.Disabled, name)
 		}
@@ -708,11 +721,12 @@ func (a *App) repoAnswersWithoutSandbox(l agent.Launch, st mcpStart) mcp.Answers
 }
 
 func (a *App) spaceRepoAnswers(st mcpStart) mcp.Answers {
-	servers := agent.MCPKindOf(core.AgentClaude).Servers(readMCPJSON(a.Files, st.dir, st.rootOn(a.Files)), nil, st.dir)
-	if len(servers) == 0 {
-		return mcp.Answers{}
-	}
-	return mcp.RepoAnswers(mcp.Plan(servers, mcp.Facts{OwnConfig: true, Settings: st.settings}), st.decided)
+	read := readMCPJSON(a.Files, st.dir, st.rootOn(a.Files), a.UserSettings)
+	servers := agent.MCPKindOf(core.AgentClaude).Servers(read.mcp, nil, st.dir)
+	consented := func(s mcp.Server) bool { _, use := st.decided(s); return use }
+	out := mcp.RepoAnswers(mcp.Plan(servers, mcp.Facts{OwnConfig: true, Settings: st.settings, Consented: consented}), st.decided)
+	a.repoPlugins(&out, read)
+	return out
 }
 
 func (a *App) secretServers(l agent.Launch, st mcpStart) (map[string]string, map[string]mcp.Target) {
@@ -722,7 +736,7 @@ func (a *App) secretServers(l agent.Launch, st mcpStart) (map[string]string, map
 	kind := agent.MCPKindOf(st.kind)
 	var servers []mcp.Server
 	if st.kind == core.AgentClaude && len(st.secrets) > 0 {
-		servers = kind.Servers(readMCPJSON(a.Files, st.dir, st.rootOn(a.Files)), nil, st.dir)
+		servers = kind.Servers(readMCPJSON(a.Files, st.dir, "", "").mcp, nil, st.dir)
 	}
 	for _, s := range a.ownAppServers(st.kind, st.config, st.dir) {
 		if !slices.ContainsFunc(servers, func(o mcp.Server) bool { return o.Name == s.Name }) {
@@ -778,7 +792,7 @@ func (st mcpStart) hasSecret(name string) bool {
 func (a *App) registerOwnMCP(st *mcpStart, managed bool) {
 	if st.github && (!managed || st.kind != core.AgentClaude) && st.base != "" {
 		gh := a.githubServer()
-		a.registerMCP(st.pane, &paneMCP{space: st.space, worktree: st.worktree, main: st.main, secrets: st.secrets, settings: st.settings, targets: map[string]mcp.Target{
+		a.registerMCP(st.pane, &paneMCP{space: st.space, worktree: st.worktree, main: st.main, secrets: st.secrets, gate: st.gate, settings: st.settings, targets: map[string]mcp.Target{
 			gh.Name: {Caller: string(st.pane), Worktree: string(st.worktree), Space: string(st.space), Server: gh, GitHub: true},
 		}})
 		return
@@ -824,6 +838,11 @@ func (a *App) learnAskedTools(st mcpStart, uses []mcp.Use) {
 	for _, u := range uses {
 		if u.Hold != mcp.HeldByAsk || !u.Remote() {
 			continue
+		}
+		if u.Source == mcp.FromProject {
+			if _, use := core.ConsentOf(st.consents, st.space, st.worktree, u.Name, u.Hash()); !use {
+				continue
+			}
 		}
 		r.mu.Lock()
 		done := r.learned[u.URL]
@@ -873,16 +892,24 @@ func (a *App) saveMCPTools(r *mcpRuntime, path string) {
 	_ = spacefile.WriteAtomic(a.Files, path, b)
 }
 
-func readMCPJSON(fsys files.FS, dir, root string) []byte {
-	for d := dir; d != "" && d != "/" && d != "."; d = filepath.Dir(d) {
-		if b, err := fsys.ReadFile(filepath.Join(d, ".mcp.json")); err == nil {
-			return b
-		}
-		if d == root || !strings.HasPrefix(d, root) {
-			break
-		}
+type claudeFiles struct {
+	mcp, settings []mcp.File
+	user          []byte
+}
+
+func readMCPJSON(fsys files.FS, dir, root, userSettings string) claudeFiles {
+	out := claudeFiles{mcp: agent.ReadMCPJSON(fsys, dir)}
+	if root != "" {
+		out.settings = agent.RepoSettingsFiles(fsys, dir, root)
 	}
-	return nil
+	if userSettings != "" {
+		out.user, _ = files.ReadPlainFile(fsys, userSettings, 1<<20)
+	}
+	return out
+}
+
+func (a *App) repoPlugins(repo *mcp.Answers, f claudeFiles) {
+	repo.Plugins, repo.NoRepoSettings = mcp.RepoPlugins(f.settings, f.user)
 }
 
 func withServers(base string, servers map[string]any) string {
@@ -1803,6 +1830,12 @@ func (a *App) handleMCP(now time.Time, e core.Event) {
 		a.saveSpaceRules(ev)
 	case core.SpaceMCPChanged:
 		a.syncMCPRules()
+	case core.BrowserOpened:
+		a.openBrowserWay(ev.Ask)
+	case core.BrowserChanged:
+		a.closeGoneBrowserWays()
+	case core.MacMCPChanged:
+		a.replanForMacSwitch()
 	case core.WorktreeRemoved:
 		log := a.mcpRT().log
 		id := string(ev.ID)

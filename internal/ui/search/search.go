@@ -26,6 +26,7 @@ const (
 	SearchAsk
 	SearchLink
 	SearchSetting
+	SearchCommit
 )
 
 type SearchItem struct {
@@ -49,6 +50,12 @@ type SearchItem struct {
 	Whole    bool
 	About    string
 	Partial  bool
+	Covers   keymap.Action
+	InView   bool
+	Of       keymap.Action
+	Ticked   bool
+	Off      bool
+	Why      string
 }
 
 func (u *Search) SearchIndex() []SearchItem {
@@ -98,7 +105,7 @@ func (u *Search) SearchIndex() []SearchItem {
 			it.Title = uiview.SpaceSettingsName(sp) + "…"
 		}
 		if why := u.ActionWhy(info.ID); why != "" {
-			it.Detail = why
+			it.Detail, it.Off, it.Why = why, true, why
 		}
 		if info.ID == keymap.SetUpWithConcierge {
 			if why := u.SetUpWhy(); why != "" {
@@ -286,6 +293,7 @@ func Destructive(title string) bool {
 var TakesAway = map[string]bool{
 	"delete": true, "remove": true, "close": true, "kill": true, "discard": true, "rollback": true,
 	"revert": true, "reset": true, "drop": true, "force": true, "clear": true, "stop": true,
+	"undo": true, "down": true,
 }
 
 var SameWords = map[string][]string{

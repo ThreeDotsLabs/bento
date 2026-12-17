@@ -38,7 +38,7 @@ func BranchBase(ctx context.Context, r git.Facts, base string) (BranchPoint, err
 		}
 	}
 	if best.Ref == "" {
-		return BranchPoint{}, fmt.Errorf("no branch %s to compare with", base)
+		return BranchPoint{}, fmt.Errorf("%s isn't in this repository", base)
 	}
 	best.Head = string(head)
 	return best, nil

@@ -45,7 +45,7 @@ type tryOn struct {
 
 func (a *App) tryOnOf(spaceID core.ID) tryOn {
 	sp, _ := a.State.Space(spaceID)
-	return tryOn{start: &sandboxStart{sp: startSpace(sp), sb: sp.Sandbox, settings: a.State.Sandboxing, det: a.sbx.detection, detected: a.sbx.detected}}
+	return tryOn{start: &sandboxStart{sp: startSpace(sp), sb: sp.Sandbox, settings: settingsSnapshot(a.State.Sandboxing), det: a.sbx.detection, detected: a.sbx.detected}}
 }
 
 func (a *App) tryTool(ctx context.Context, on tryOn, req toolread.OwnFilesRequest, file, name string, out *toolread.OwnFilesRead) {

@@ -114,6 +114,9 @@ func (a *App) handStillInScope(sc toolScope, it core.ApprovalItem) error {
 		if it.Param(core.TabParamWhat) == core.TabRecent {
 			return nil
 		}
+		if w := it.Param(core.TabParamWhat); w == core.TabCommit || w == core.TabShow {
+			return a.showStillThere(sc, it)
+		}
 		if it.Param(core.TabParamWhat) == core.TabRemEnvConversation {
 			sp, _, ok := a.worktreeOf(core.ID(it.Param(remEnvConvParamWorktree)))
 			if _, there := a.State.RemEnv(core.ID(it.Param(core.TabParamRemEnv))); !there || !ok || !sc.allows(sp.ID) {
@@ -199,7 +202,7 @@ func (a *App) interruptNotSent(pane core.ID) string {
 			why = "its server didn't answer in 5s"
 		}
 		a.post(func() {
-			if a.State.MoveNowStateOf(pane, a.now()) != core.MoveNowNone {
+			if st := a.State.MoveNowStateOf(pane, a.now()); st != core.MoveNowNone && st != core.MoveNowHeld {
 				a.apply(a.now(), core.MoveEscNotSent{PaneID: pane, Why: why})
 			}
 		})
@@ -346,8 +349,14 @@ func (a *App) openTabRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 	if what == core.TabRemEnvConversation {
 		return a.remEnvConversationRow(sc, row, p)
 	}
+	if what == core.TabCommit {
+		return a.commitTabRow(sc, row, p)
+	}
+	if what == core.TabShow {
+		return a.showRow(sc, row, p)
+	}
 	if what != core.TabShell && what != core.TabAgent {
-		return row, fmt.Errorf("what is %s, %s, %s, %s or %s, not %q", core.TabShell, core.TabAgent, core.TabRecent, core.TabRemEnvAgent, core.TabRemEnvConversation, what)
+		return row, fmt.Errorf("what is %s, %s, %s, %s, %s, %s or %s, not %q", core.TabShell, core.TabAgent, core.TabRecent, core.TabRemEnvAgent, core.TabRemEnvConversation, core.TabCommit, core.TabShow, what)
 	}
 	if p[core.TabParamFork] != "" {
 		if what != core.TabAgent {
@@ -368,7 +377,7 @@ func (a *App) openTabRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 	p[core.TabParamWorktree] = string(wt.ID)
 	place := sp.Name + " / " + wt.DisplayName()
 	if what == core.TabShell {
-		for _, k := range []string{core.TabParamAgent, core.TabParamSandbox} {
+		for _, k := range []string{core.TabParamAgent, core.TabParamSandbox, "model", "effort", "prompt"} {
 			if p[k] != "" {
 				return row, fmt.Errorf("%s is for an agent tab, not a shell", k)
 			}
@@ -410,6 +419,7 @@ func (a *App) openTabRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 		word = ""
 	}
 	name := a.State.AgentTypeName(ownKind)
+	_, builtIn := core.ModelsOf(ownKind)
 	if word != "" {
 		found, _ := a.InstalledAgents()
 		i := slices.IndexFunc(found, func(f core.FoundAgent) bool { return f.Word == word && f.Installed() })
@@ -423,6 +433,10 @@ func (a *App) openTabRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 			return row, fmt.Errorf("agent %q isn't one this Mac offers (New Agent Tab with… lists %s)", word, strings.Join(words, ", "))
 		}
 		name = found[i].Name
+		builtIn = found[i].BuiltIn
+	}
+	if err := checkTabModel(p, name, builtIn); err != nil {
+		return row, err
 	}
 	p[core.TabParamAgent] = word
 	picked := sp.Sandbox
@@ -459,12 +473,31 @@ func (a *App) openTabRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 	}
 	p[core.HandParamWhere] = place + " · " + name + " " + runs + " · a new conversation"
 	row.Title, row.Verb = "Open "+name+beside+" in "+wt.DisplayName(), "Open Agent"
+	row.Editable = []string{"model", "effort", core.TabParamAgent, core.TabParamSandbox, "prompt"}
 	core.UnmarkLooserSandbox(p)
 	if sandbox.Rank(picked) < sandbox.Rank(sp.Sandbox) {
 		core.MarkLooserSandbox(p, sp.Name, sp.Sandbox.Type, picked.Type, core.LooserUntilTabCloses)
 		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactOverwrite, Warn: true, Text: "Runs " + sandboxWords(picked.Type) + ", less isolated than " + sp.Name + "'s " + sp.Sandbox.Type.Name() + ": this tab only, until it is restarted in its sandbox"})
 	}
 	return row, nil
+}
+
+func checkTabModel(p map[string]string, name string, takesModel bool) error {
+	model := strings.TrimSpace(p["model"])
+	p["model"] = model
+	if err := core.CheckEffort(p["effort"]); err != nil {
+		return err
+	}
+	if model == "" {
+		return nil
+	}
+	if err := core.CheckModel(model); err != nil {
+		return err
+	}
+	if !takesModel {
+		return fmt.Errorf("bento passes no model to %s: its own settings pick it; leave model out", name)
+	}
+	return nil
 }
 
 func sandboxWords(t core.SandboxType) string {
@@ -534,6 +567,14 @@ func (a *App) executeOpenTab(sc toolScope, now time.Time, it core.ApprovalItem, 
 		a.executeRemEnvConversationTab(it, done)
 		return
 	}
+	if p[core.TabParamWhat] == core.TabCommit {
+		a.executeCommitTab(now, it, done)
+		return
+	}
+	if p[core.TabParamWhat] == core.TabShow {
+		a.executeShow(now, it, done)
+		return
+	}
 	if isTerminalHome(p[core.TabParamWorktree]) {
 		a.executeTerminalTab(now, it, done)
 		return
@@ -556,7 +597,7 @@ func (a *App) executeOpenTab(sc toolScope, now time.Time, it core.ApprovalItem, 
 		}
 		cmd = c
 	default:
-		c := core.NewTab{WorktreeID: wtID, Kind: core.PaneAgent, Agent: p[core.TabParamAgent], Background: p["open"] != "true"}
+		c := core.NewTab{WorktreeID: wtID, Kind: core.PaneAgent, Agent: p[core.TabParamAgent], Model: p["model"], Effort: p["effort"], Prompt: p["prompt"], Background: p["open"] != "true"}
 		if key := p[core.TabParamSandbox]; key != "" {
 			t, _ := core.SandboxTypeByKey(key)
 			c.Sandbox = &t

@@ -103,7 +103,7 @@ func (a *App) helperAllowances() []remenv.Allowance {
 			continue
 		}
 		c := a.State.RemEnvAllowance(ag.ID, a.now())
-		al := remenv.Allowance{TerminalID: p.HelperTerm, Held: c.Held, Sentence: c.Sentence, Limitless: c.Limitless, Left: math.Round(c.Left), AtLimit: c.AtLimit}
+		al := remenv.Allowance{TerminalID: p.HelperTerm, Held: c.Held, Sentence: c.Sentence, Limitless: c.Limitless, Left: math.Round(c.Left), AtLimit: c.AtLimit, Ended: c.Ended}
 		if al.Limitless && a.budgetHolds(p.ID) {
 			al = remenv.Allowance{TerminalID: p.HelperTerm, Held: true, Sentence: helperUnweighed}
 		}

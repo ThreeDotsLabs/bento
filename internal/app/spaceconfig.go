@@ -143,9 +143,16 @@ var goodFiles = []string{spacefile.Project.Rel(), spacefile.Mine.Rel(), filepath
 func goodTexts(fsys files.FS, dir string) string {
 	var b strings.Builder
 	for _, rel := range goodFiles {
-		t, err := fsys.ReadFile(filepath.Join(dir, rel))
-		if err != nil {
-			t = nil
+		path := filepath.Join(dir, rel)
+		if rel == spacefile.Mine.Rel() {
+			path = spacefile.LayerPath(fsys, dir, spacefile.Mine)
+		}
+		var t []byte
+		if path != "" {
+			t, _ = spacefile.ReadIn(fsys, dir, path)
+		}
+		if rel == spacefile.Project.Rel() {
+			t, _ = spacefile.InUseText(dir, t)
 		}
 		b.WriteString(rel)
 		b.WriteByte(0)
@@ -159,7 +166,13 @@ func writeGoodTexts(fsys files.FS, kept, dir string) error {
 	tmp := kept + ".new"
 	_ = fsys.RemoveAll(tmp)
 	for _, rel := range goodFiles {
-		b, err := fsys.ReadFile(filepath.Join(dir, rel))
+		path := filepath.Join(dir, rel)
+		if rel == spacefile.Mine.Rel() {
+			if path = spacefile.LayerPath(fsys, dir, spacefile.Mine); path == "" {
+				continue
+			}
+		}
+		b, err := spacefile.ReadIn(fsys, dir, path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -167,11 +180,7 @@ func writeGoodTexts(fsys files.FS, kept, dir string) error {
 			return err
 		}
 		if rel == spacefile.Project.Rel() {
-			if held := spacefile.Held(dir); len(held) > 0 {
-				if b, err = spacefile.HoldText(b, held); err != nil {
-					return err
-				}
-			}
+			b, _ = spacefile.InUseText(dir, b)
 		}
 		if err := fsys.MkdirAll(filepath.Join(tmp, filepath.Dir(rel)), 0o700); err != nil {
 			return err
@@ -213,10 +222,16 @@ func filedConfig(fsys files.FS, dir string) (spaceconfig.Config, error) {
 	if err != nil {
 		return cfg, err
 	}
+	if cfg.CommandFrom != spaceconfig.LayerDefault {
+		cfg.OlderCommand, cfg.OlderFrom = cfg.Agent.Command, cfg.CommandFrom
+	}
 	if f, ferr := spacefile.Read(fsys, dir); ferr != nil {
 		return cfg, &spaceconfig.FileError{Path: fileErrorPath(ferr), Msg: fileErrorMsg(ferr)}
 	} else if f.Found {
 		fileConfig(&cfg, f)
+		if strings.TrimSpace(f.Agent.Command) != "" {
+			cfg.OlderCommand, cfg.OlderFrom = "", spaceconfig.LayerDefault
+		}
 	}
 	return cfg, nil
 }
@@ -241,22 +256,72 @@ func fileErrorMsg(err error) string {
 }
 
 func (a *App) agentConfig(sp core.Space) (spaceconfig.Agent, error) {
-	cfg, err := a.SpaceConfig(sp.Path)
+	cfg, err := a.runConfig(sp)
 	if err != nil {
-		dir := expandPath(a.Files, sp.Path)
-		good, ok := a.goodConfig(dir)
-		if !ok {
-			return cfg.Agent, err
-		}
-		cfg = good
-		if o, ok := a.configOverride(dir); ok {
-			overlay(&cfg, o)
-		}
+		return cfg.Agent, err
 	}
 	if sp.LegacyAgentCommand != "" {
 		overlay(&cfg, spaceconfig.Agent{Command: sp.LegacyAgentCommand})
 	}
 	return cfg.Agent, nil
+}
+
+func (a *App) runConfig(sp core.Space) (spaceconfig.Config, error) {
+	cfg, err := a.SpaceConfig(sp.Path)
+	if err == nil {
+		return cfg, nil
+	}
+	dir := expandPath(a.Files, sp.Path)
+	good, ok := a.goodConfig(dir)
+	if !ok {
+		return cfg, err
+	}
+	if o, ok := a.configOverride(dir); ok {
+		overlay(&good, o)
+	}
+	return good, nil
+}
+
+func (a *App) tomlCommand(sp core.Space) string {
+	if sp.Path == "" || sp.LegacyAgentCommand != "" {
+		return ""
+	}
+	cfg, err := a.runConfig(sp)
+	if err != nil {
+		return ""
+	}
+	cmd := strings.TrimSpace(cfg.OlderCommand)
+	if cmd == "" || core.BuiltInAgentWord(cmd) || strings.TrimSpace(cfg.Agent.Command) != cmd {
+		return ""
+	}
+	return cmd
+}
+
+func tomlScript(cmd string) core.Script {
+	return core.Script{Kind: core.ScriptAgent, Key: "agent.command", Text: cmd}
+}
+
+func (a *App) tomlCommandFrom(sp core.Space) string {
+	file := spaceconfig.SharedFile
+	if cfg, err := a.runConfig(sp); err == nil && cfg.OlderFrom == spaceconfig.LayerLocal {
+		file = spaceconfig.LocalFile
+	}
+	return filepath.Join(spaceconfig.Dir, file) + " › [agent] command"
+}
+
+func (a *App) heldCommandIn(sp core.Space, p core.Pane, contained bool) string {
+	_, wt, _, _ := a.State.Pane(p.ID)
+	if a.State.WorktreePlace(wt).SandboxIsAContainer() {
+		name := string(wt.RemEnv)
+		if h, ok := a.State.RemEnv(wt.RemEnv); ok {
+			name = h.Name
+		}
+		return "on " + name + ", in a container"
+	}
+	if sb := a.paneSandbox(sp, p); contained || sb.On() {
+		return "in " + sp.Name + "'s sandbox (" + sb.Type.Name() + ")"
+	}
+	return ""
 }
 
 func overlay(cfg *spaceconfig.Config, o spaceconfig.Agent) {
@@ -563,4 +628,4 @@ func bentosOwn(path string) bool {
 	return besideTemp.MatchString(filepath.Base(path))
 }
 
-var besideTemp = regexp.MustCompile(`^\..+\.(bento-save-)?\d+$`)
+var besideTemp = regexp.MustCompile(`^\..+\.((bento-save-)?\d+|bento-[0-9a-f]{16})$`)

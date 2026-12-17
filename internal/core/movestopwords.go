@@ -24,6 +24,10 @@ func MoveStopSays(place, agent, why string) string {
 	return MoveOwnerSilentWords(place, agent)
 }
 
+func MoveStopFailedFoot(place, agent string) string {
+	return "Nothing moved. " + agent + " may still run " + RunsOn(place) + ". Try Again asks " + place + " to end it once more, then the move goes on."
+}
+
 func (a *applier) closedStopSays(m *WorktreeMove, p *Pane, why string) {
 	agent := cmpOr(m.Agent.Name, string(AgentClaude))
 	place := HelperPlace

@@ -67,6 +67,11 @@ func CopyIgnoredBut(ctx context.Context, fsys files.FS, src, dst string, paths [
 		if !InsideRel(p) {
 			return errors.New(p + " is not inside the worktree")
 		}
+		if link, err := behindLink(fsys, src, p); err != nil {
+			return err
+		} else if link != "" {
+			return BehindLinkError{Path: link}
+		}
 		from := filepath.Join(src, p)
 		err := fsys.WalkDir(from, func(at string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -78,6 +83,12 @@ func CopyIgnoredBut(ctx context.Context, fsys files.FS, src, dst string, paths [
 			rel, err := filepath.Rel(src, at)
 			if err != nil {
 				return err
+			}
+			if InSettings(rel) {
+				if d.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
 			}
 			if skip != nil && skip(rel) {
 				if d.IsDir() {
@@ -96,19 +107,23 @@ func CopyIgnoredBut(ctx context.Context, fsys files.FS, src, dst string, paths [
 				return BehindLinkError{Path: link}
 			}
 			if d.IsDir() {
-				return fsys.MkdirAll(to, 0o755)
+				r, err := fencedRoot(fsys, dst)
+				if err != nil {
+					return err
+				}
+				defer r.Close()
+				return r.MkdirAll(rel, 0o755)
 			}
 			if _, err := fsys.Lstat(to); err == nil {
 				return nil
 			} else if !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
-			if err := copyFileCtx(ctx, fsys, at, to, id); err != nil {
+			if err := copyFileCtx(ctx, fsys, src, dst, rel, id); err != nil {
 				if errors.Is(err, fs.ErrExist) {
 					return err
 				}
-				half := filepath.Join(dst, Beside(rel, id))
-				if rerr := fsys.Remove(half); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+				if rerr := removeInside(fsys, dst, Beside(rel, id)); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
 					return CopyCut{Rel: Beside(rel, id), Err: err}
 				}
 				return err
@@ -163,45 +178,48 @@ type writerOnly struct{ w io.Writer }
 
 func (w writerOnly) Write(b []byte) (int, error) { return w.w.Write(b) }
 
-func copyFileCtx(ctx context.Context, fsys files.FS, from, to, id string) error {
-	info, err := fsys.Lstat(from)
+func copyFileCtx(ctx context.Context, fsys files.FS, src, dst, rel, id string) error {
+	if link, err := behindLink(fsys, src, rel); err != nil {
+		return err
+	} else if link != "" {
+		return BehindLinkError{Path: link}
+	}
+	info, err := fsys.Lstat(filepath.Join(src, rel))
 	if err != nil {
 		return err
 	}
 	if !info.Mode().IsRegular() {
-		return copyFile(fsys, from, to, id)
+		return copyFile(fsys, src, dst, rel, id)
 	}
-	if err := fsys.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+	out, err := openTarget(fsys, dst, rel)
+	if err != nil {
 		return err
 	}
-	in, err := fsys.Open(from)
+	defer out.Close()
+	in, err := openIn(fsys, src, rel)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	half := besideOf(to, id)
-	out, err := fsys.OpenFile(half, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	half := Beside(rel, id)
+	w, err := out.OpenFile(half, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
 	if err != nil {
 		return err
 	}
-	if _, err := io.CopyBuffer(writerOnly{out}, ctxReader{ctx: ctx, r: in}, make([]byte, copyPiece)); err != nil {
-		out.Close()
+	if _, err := io.CopyBuffer(writerOnly{w}, ctxReader{ctx: ctx, r: in}, make([]byte, copyPiece)); err != nil {
+		w.Close()
 		return err
 	}
-	if err := out.Close(); err != nil {
+	if err := w.Close(); err != nil {
 		return err
 	}
-	return renameWhole(fsys, half, to)
+	return renameWhole(out, dst, half, rel)
 }
 
 const besideMark = ".bento-move-"
 
 func Beside(rel, id string) string {
 	return filepath.Join(filepath.Dir(rel), besideName(filepath.Base(rel), id))
-}
-
-func besideOf(to, id string) string {
-	return filepath.Join(filepath.Dir(to), besideName(filepath.Base(to), id))
 }
 
 const nameLimit = 255
@@ -214,14 +232,14 @@ func besideName(name, id string) string {
 	return besideMark[:len(besideMark)-1] + "-" + id + "-" + hex.EncodeToString(sum[:8])
 }
 
-func renameWhole(fsys files.FS, half, to string) error {
-	if _, err := fsys.Lstat(to); err == nil {
-		_ = fsys.Remove(half)
-		return fmt.Errorf("%s: %w", to, fs.ErrExist)
+func renameWhole(r files.Root, dir, half, rel string) error {
+	if _, err := r.Lstat(rel); err == nil {
+		_ = r.Remove(half)
+		return fmt.Errorf("%s: %w", filepath.Join(dir, rel), fs.ErrExist)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return fsys.Rename(half, to)
+	return r.Rename(half, rel)
 }
 
 func RemoveHalves(fsys files.FS, dst, id string, paths []string) []string {

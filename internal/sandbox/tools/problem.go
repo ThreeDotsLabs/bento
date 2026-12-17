@@ -79,11 +79,11 @@ func NeedsOf(lock Lock) map[string]Problem {
 				if pick.LTS == NoLTS {
 					nd.Use = "latest"
 				}
-				out[name] = Problem{Kind: NeedsTool, Need: nd, Text: name + " needs " + pick.Title + ": its command " + n.For + " runs on it, and the space's tools have none"}
+				out[name] = Problem{Kind: NeedsTool, Need: nd, Text: name + " needs " + pick.Title + " (its command " + n.For + " requires it, and this space doesn't have " + pick.Title + ")"}
 			case n.Range != "":
 				if in, known := Satisfies(have.Version, n.Range); known && !in {
 					nd.Have, nd.Use = have.Version, LowestAbove(have.Version, n.Range)
-					out[name] = Problem{Kind: NeedsTool, Need: nd, Text: name + " asks for " + pick.Title + " " + n.Range + ", and the space's tools have " + pick.Title + " " + have.Version}
+					out[name] = Problem{Kind: NeedsTool, Need: nd, Text: name + " requires " + pick.Title + " " + n.Range + ", but this space has " + pick.Title + " " + have.Version}
 				}
 			}
 			if _, bad := out[name]; bad {

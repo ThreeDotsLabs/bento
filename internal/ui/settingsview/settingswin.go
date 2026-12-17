@@ -36,6 +36,7 @@ type settingsWin struct {
 	spaceTips          map[core.ID]*kit.Tooltip
 	pageBtns           [len(uiview.SpacePageOrder)]widget.Clickable
 	newSpace           widget.Clickable
+	navList            widget.List
 	navSel             int
 	navPad             int
 	navItems           []navItem
@@ -47,6 +48,8 @@ type settingsWin struct {
 	undoBtn            widget.Clickable
 	Balloon            uiview.SettingsBalloon
 	undoLine           asksheet.ResultLine
+	HandsAt            time.Time
+	Hands              int
 	ShownAt            image.Rectangle
 	FootH              int
 	nextWhat           string
@@ -75,16 +78,56 @@ func (u *SettingsView) SettingsWrong() string {
 		return u.Settings.problemCount()
 	case uiview.DialogSpaceSettings:
 		sp, _ := u.State().Space(d.Target())
-		switch {
-		case !d.Agent().valid():
-			return sp.Name + " › Agent: " + d.Agent().dirErr
-		case !d.Sandbox().Ready():
-			return sp.Name + " › Sandbox: " + d.Sandbox().Sb.Type.Name() + " needs a network"
-		case u.toolsWrong() != "":
-			return sp.Name + " › Image and tools: " + u.toolsWrong()
+		if h, ok := u.spaceHeld(d); ok {
+			return h.place(sp.Name) + ": " + strings.TrimSuffix(h.why, ".")
 		}
 	}
 	return ""
+}
+
+func (u *SettingsView) SettingsLeftOut() string {
+	d := u.ShownDialog()
+	why := u.SettingsWrong()
+	if why == "" {
+		return ""
+	}
+	out := why + ". Nothing of it was applied."
+	if d.Kind() == uiview.DialogSpaceSettings {
+		sp, _ := u.State().Space(d.Target())
+		if h, ok := u.spaceHeld(d); ok {
+			out = h.place(sp.Name) + ": " + h.what + " wasn't saved. " + strings.TrimSuffix(uiview.Capitalise(h.why), ".") + "."
+		}
+	}
+	if len(u.Settings.Win.Steps) > 0 {
+		out += " Your other changes were saved."
+	}
+	return out
+}
+
+type heldValue struct {
+	tab       uiview.SpaceTab
+	what, why string
+}
+
+func (h heldValue) place(space string) string {
+	return space + " › " + uiview.SpaceTabName(h.tab)
+}
+
+func (u *SettingsView) spaceHeld(d SettingsDialog) (heldValue, bool) {
+	if f := d.Agent(); f.DirHeld() {
+		return heldValue{tab: uiview.SpaceTabAgent, what: "Starts in " + f.Values().Dir, why: f.dirErr}, true
+	}
+	if f := d.Sandbox(); f.NetworkHeld() {
+		return heldValue{tab: uiview.SpaceTabSandbox, what: "Runs in " + uiview.PresetName(f.Sb.Type), why: f.Sb.Type.Name() + " needs a network"}, true
+	}
+	if title, typed, why := u.toolHeld(d.Target()); why != "" {
+		what := title + "'s version"
+		if typed != "" {
+			what = title + " " + typed
+		}
+		return heldValue{tab: uiview.SpaceTabImage, what: what, why: title + ": " + why}, true
+	}
+	return heldValue{}, false
 }
 
 type SettingsWhere struct {
@@ -119,6 +162,7 @@ type settingsStep struct {
 	writes         []core.WriteSpaceSetting
 	undo           []core.Command
 	changed        core.ID
+	then           func()
 	undone         string
 	before         map[string]string
 	spBefore       *spacesettings.Space
@@ -288,16 +332,15 @@ func (u *SettingsView) settingsHeld() bool {
 	if !SettingsWindow(d.Kind()) || d.Kind() == uiview.DialogSpaceSettings && InSheetOf(d) {
 		return false
 	}
-	if _, ok := u.settingsPending(); ok {
-		return false
-	}
 	if d.Kind() == uiview.DialogSpaceSettings {
-		if !u.spaceFormsChanged(d) {
+		if _, held := u.spaceHeld(d); !held {
 			return false
 		}
 		d.SetUnsaved(true)
+		return true
 	}
-	return true
+	_, ok := u.settingsPending()
+	return !ok
 }
 
 func (u *SettingsView) settingsPending() ([]core.Command, bool) {
@@ -317,7 +360,7 @@ func (u *SettingsView) settingsPending() ([]core.Command, bool) {
 		}
 		return out, true
 	case uiview.DialogSpaceSettings:
-		if InSheetOf(d) || !d.Sandbox().Ready() || !d.Agent().valid() {
+		if InSheetOf(d) {
 			return nil, false
 		}
 		return u.spaceFormCommands(d), true
@@ -416,6 +459,11 @@ func withoutAt(c core.Command) any {
 }
 
 func (u *SettingsView) TypingInSettings(gtx layout.Context) bool {
+	if at, _, _ := gtx.Source.Focus(); at != nil {
+		if ed, ok := at.(*widget.Editor); ok && ed != &u.Settings.Find.Ed {
+			return true
+		}
+	}
 	for ed := range u.Editors() {
 		if ed != &u.Settings.Find.Ed && gtx.Source.Focused(ed) {
 			return true
@@ -474,6 +522,7 @@ func (u *SettingsView) FlushSettings() {
 		u.ForgetSpaceRead(d.Target())
 	}
 	ap.Sent = cmds
+	u.Settings.Win.HandsAt = u.Now()
 	if ap.Undoing {
 		ap.Undoing = false
 		return
@@ -549,9 +598,12 @@ func (u *SettingsView) undoSettings() {
 	}
 	st := w.Steps[n-1]
 	w.Steps = w.Steps[:n-1]
-	if len(st.undo) > 0 {
+	if len(st.undo) > 0 || st.then != nil {
 		for _, c := range st.undo {
 			u.Sink().Push(c)
+		}
+		if st.then != nil {
+			st.then()
 		}
 		if st.changed != "" && u.AccountsSrc() != nil {
 			u.AccountsSrc().AccountChanged(st.changed)
@@ -810,6 +862,9 @@ func (u *SettingsView) spaceFormsChanged(d SettingsDialog) bool {
 		return false
 	}
 	FollowSaveForOf(d)
+	if _, held := u.spaceHeld(d); held {
+		return true
+	}
 	return d.Agent().changed() || d.Agent().AccountChanged() || len(d.Review().commands(sp.ID)) > 0 ||
 		len(d.Sandbox().commands(sp.ID)) > 0 || len(d.Worktrees().commands(sp.Path)) > 0 ||
 		len(d.MCP().commands(u.State(), sp, d.SaveFor().Project)) > 0 || len(d.GitHub().commands(sp.ID)) > 0 ||
@@ -817,14 +872,7 @@ func (u *SettingsView) spaceFormsChanged(d SettingsDialog) bool {
 }
 
 func (u *SettingsView) saveSpaceForms(d SettingsDialog, stay bool) bool {
-	f := d.Agent()
 	FollowSaveForOf(d)
-	if !d.Sandbox().Ready() {
-		return false
-	}
-	if !f.valid() {
-		return false
-	}
 	sp, ok := u.State().Space(d.Target())
 	if !ok {
 		return true
@@ -840,14 +888,19 @@ func (u *SettingsView) saveSpaceForms(d SettingsDialog, stay bool) bool {
 	if !d.IsDraft() {
 		d.MCP().saved()
 	}
-	deepCopy(d.Sandbox().Sb, &d.Sandbox().Loaded)
-	d.Sandbox().grants = nil
+	if !d.Sandbox().NetworkHeld() {
+		deepCopy(d.Sandbox().Sb, &d.Sandbox().Loaded)
+		d.Sandbox().grants = nil
+		d.Sandbox().skillLinks, d.Sandbox().takeLinks = nil, false
+	}
 	d.Agent().settle()
 	d.Review().settle()
 	d.Worktrees().Loaded = d.Worktrees().value()
 	d.GitHub().loaded = cloneGrantRows(d.GitHub().rows)
 	d.SetAgentToolsWas(d.AgentTools().Value)
-	d.SetUnsaved(false)
+	if _, held := u.spaceHeld(d); !held {
+		d.SetUnsaved(false)
+	}
 	return true
 }
 

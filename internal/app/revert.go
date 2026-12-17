@@ -13,6 +13,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 )
@@ -164,17 +165,22 @@ func (a *App) rollbackThen(ev core.ChangesActionRequested, then func(error)) {
 		}
 		back, err := gitdiff.Rollback(a.Files, context.Background(), a.gitAt(dir), dir, ev.Paths)
 		var trashed []core.TrashedFile
-		if err == nil && ev.DeleteUntracked {
-			for _, p := range back.Left {
-				var to, full string
-				if full, err = git.JoinInside(dir, p); err != nil {
-					break
+		if err == nil && ev.DeleteUntracked && len(back.Left) > 0 {
+			var r files.Root
+			if r, err = treeRoot(a.Files, dir); err == nil {
+				for _, p := range back.Left {
+					var to, full string
+					if full, err = git.JoinInside(dir, p); err != nil {
+						break
+					}
+					rel, _ := filepath.Rel(dir, full)
+					if to, err = trashHeld(tr, r, dir, rel); err != nil {
+						err = fmt.Errorf("%s: %w", p, err)
+						break
+					}
+					trashed = append(trashed, core.TrashedFile{Path: p, Trashed: to})
 				}
-				if to, err = tr.Trash(full); err != nil {
-					err = fmt.Errorf("%s: %w", p, err)
-					break
-				}
-				trashed = append(trashed, core.TrashedFile{Path: p, Trashed: to})
+				r.Close()
 			}
 		}
 		a.post(func() {

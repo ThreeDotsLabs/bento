@@ -9,7 +9,7 @@ agents can run: no sandbox, the Mac sandbox, Docker, a Private VM, or a remote
 environment.
 
 The main thing to know is that without a sandbox, an agent runs as you and
-can do anything you can do in a terminal. A sandbox is what actually separates
+can do anything you can do in a terminal. A sandbox is what separates
 the agent from the rest of your machine. Approval cards, permissions, and
 prompts show you what an agent is asking to do, but without a sandbox, nothing
 stops it from doing those things on its own.
@@ -54,7 +54,7 @@ Isolation** tests common escape paths from the space's sandbox.
 What Bento leaves to you:
 - An agent without a sandbox runs as your user. It can read your keys directly
   and push using your own git setup. Approval cards still show up there, but
-  they cannot actually stop the agent.
+  they cannot stop the agent.
 - Everything inside one sandbox runs as the same user. A setup script or
   package there can read any secrets you gave the agent and use its model key.
 
@@ -195,4 +195,4 @@ What Bento leaves to you:
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
-Last reviewed against commit 8b9fe02a4, 16 December 2026.
+Last reviewed against bento 0.2.0.

@@ -12,6 +12,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/restart"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -76,6 +77,8 @@ func (u *WindowView) CardAsks(card core.ApprovalCard, now time.Time) bool {
 	return false
 }
 
+const browserAskKey = "browser:"
+
 func (u *WindowView) collectOtherAsks(pane core.Pane, ag core.Agent, hasAgent bool, urg [uiview.SlotKinds]int8, now time.Time, out []askItem) []askItem {
 	if hasAgent {
 		for i := range u.State().Approvals {
@@ -94,6 +97,11 @@ func (u *WindowView) collectOtherAsks(pane core.Pane, ag core.Agent, hasAgent bo
 				continue
 			}
 			out = append(out, askItem{key: "sign-in:" + w.URL, Kind: uiview.SlotSignIn, at: w.At, group: 1})
+		}
+		for _, b := range u.State().MCP.Browsers {
+			if b.Caller == pane.ID {
+				out = append(out, askItem{key: browserAskKey + string(b.ID), Kind: uiview.SlotSignIn, at: b.At, group: 1})
+			}
 		}
 		if urg[uiview.SlotMCPNew] > 0 {
 			out = append(out, askItem{key: "mcp-new", Kind: uiview.SlotMCPNew, group: 2})
@@ -157,6 +165,11 @@ func (u *WindowView) askViewOf(gtx layout.Context, pane core.Pane, ag core.Agent
 		card, _ := u.itemCard(it)
 		v = u.ApprovalAskView(gtx, card, where)
 	case uiview.SlotSignIn:
+		if id, ok := strings.CutPrefix(it.key, browserAskKey); ok {
+			b, _ := u.State().BrowserAskOf(core.ID(id))
+			v = u.BrowserBarOf(pane, ag, where, b)
+			break
+		}
 		w, _ := u.SignInOf(pane.ID)
 		for _, x := range u.State().MCP.SignIns {
 			if x.Caller == pane.ID && "sign-in:"+x.URL == it.key {
@@ -831,6 +844,20 @@ func (u *WindowView) signInSheet(v *uiview.SlotView, ag core.Agent, w core.MCPSi
 			a.Label = "Copy Sign-In Link"
 		}
 	}
+	var cancel, dots []menus.MenuItem
+	if v.Menu != nil {
+		for _, m := range v.Menu() {
+			if strings.HasPrefix(m.Id, "mcp-bar-cancel-sign-in:") {
+				cancel = append(cancel, m)
+			} else {
+				dots = append(dots, m)
+			}
+		}
+		v.Menu = nil
+		if len(dots) > 0 {
+			v.Menu = func() []menus.MenuItem { return dots }
+		}
+	}
 	if !v.Loading {
 		call := who + "'s call waits"
 		if w.CallGone {
@@ -857,11 +884,8 @@ func (u *WindowView) signInSheet(v *uiview.SlotView, ag core.Agent, w core.MCPSi
 			keep = append(keep, a)
 		}
 	}
-	if v.Menu != nil {
-		for _, m := range v.Menu() {
-			keep = append(keep, uiview.StripAction{Id: m.Id, Label: "Cancel", Keeps: true, Do: m.Action})
-		}
-		v.Menu = nil
+	for _, m := range cancel {
+		keep = append(keep, uiview.StripAction{Id: m.Id, Label: "Cancel", Keeps: true, Do: m.Action})
 	}
 	v.Actions = keep
 }

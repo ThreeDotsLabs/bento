@@ -2,14 +2,17 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"sync/atomic"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
 
@@ -40,8 +43,11 @@ func (a *App) seedVMVolumes(ctx context.Context, s *sandboxStart, vmEng sandbox.
 		if v.Owned {
 			continue
 		}
-		mark := filepath.Join(a.vmShare(s.sp.ID), "seeded", v.Name)
-		if _, err := a.Files.Stat(mark); err == nil {
+		share := a.vmShare(s.sp.ID)
+		if done, err := seeded(a.Files, share, v.Name); err != nil || done {
+			if err != nil {
+				return err
+			}
 			continue
 		}
 		if mac == nil {
@@ -58,14 +64,51 @@ func (a *App) seedVMVolumes(ctx context.Context, s *sandboxStart, vmEng sandbox.
 				return fmt.Errorf("copying %s from your Mac's Docker into the VM: %w", v.Name, err)
 			}
 		}
-		if err := a.Files.MkdirAll(filepath.Dir(mark), 0o755); err != nil {
-			return err
-		}
-		if err := a.Files.WriteFile(mark, []byte(a.now().Format(time.RFC3339)+"\n"), 0o644); err != nil {
+		if err := markSeeded(a.Files, share, v.Name, a.now()); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func seeded(fsys files.FS, share, volume string) (bool, error) {
+	if err := plainName(share, volume); err != nil {
+		return false, err
+	}
+	r, err := files.OpenFenced(fsys, share)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer r.Close()
+	_, err = r.Lstat(filepath.Join("seeded", volume))
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	}
+	return false, err
+}
+
+func markSeeded(fsys files.FS, share, volume string, at time.Time) error {
+	if err := plainName(share, volume); err != nil {
+		return err
+	}
+	if err := fsys.MkdirAll(share, 0o755); err != nil {
+		return err
+	}
+	r, err := files.OpenFenced(fsys, share)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	if err := r.MkdirAll("seeded", 0o755); err != nil {
+		return err
+	}
+	return files.Replace(r, filepath.Join("seeded", volume), []byte(at.Format(time.RFC3339)+"\n"), 0o644)
 }
 
 func copyVolume(ctx context.Context, from, to sandbox.Engine, volume, vmImage string, update func(func(*core.PaneSandbox))) error {

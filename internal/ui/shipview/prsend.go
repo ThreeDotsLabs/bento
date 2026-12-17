@@ -416,7 +416,7 @@ func (u *ShipView) PrSendBody(gtx layout.Context, wt core.Worktree, ps *uiview.P
 		add(0, line)
 	}
 	if f.WhyUnread != "" || f.Unnamed && f.Unread != "" {
-		add(0, func(gtx layout.Context) layout.Dimensions { return u.prSendUnread(gtx, ps, f) })
+		add(0, func(gtx layout.Context) layout.Dimensions { return u.prSendUnread(gtx, wt.ID, ps, f) })
 	}
 	headed, postsHeaded := false, false
 	for i := range ps.Items {
@@ -643,7 +643,7 @@ func (u *ShipView) prSendSince(gtx layout.Context, wt core.ID, ps *uiview.PrSend
 	return func(gtx layout.Context) layout.Dimensions {
 		words := number + " has a new commit; checks run again"
 		if ps.Refill {
-			words = number + " has a new commit; reading it from GitHub"
+			words = number + " has a new commit; reading it from " + u.WordsOf(wt).Site
 		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -663,10 +663,10 @@ func (u *ShipView) prSendSince(gtx layout.Context, wt core.ID, ps *uiview.PrSend
 	}
 }
 
-func (u *ShipView) prSendUnread(gtx layout.Context, ps *uiview.PrSend, f prsend.Facts) layout.Dimensions {
+func (u *ShipView) prSendUnread(gtx layout.Context, wt core.ID, ps *uiview.PrSend, f prsend.Facts) layout.Dimensions {
 	signIn := ps.Link("sign-in")
 	if signIn.Clicked(gtx) {
-		u.StartLogin()
+		u.StartSignIn(wt)
 	}
 	why := f.WhyUnread + " · names only"
 	if f.WhyUnread == "" {
@@ -683,7 +683,7 @@ func (u *ShipView) prSendUnread(gtx layout.Context, ps *uiview.PrSend, f prsend.
 				return layout.Dimensions{}
 			}
 			return layout.Inset{Left: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.LinkSized(gtx, signIn, "pr-send:sign-in", core.GitHubSignInLabel, theme.TextSizeSmall)
+				return u.LinkSized(gtx, signIn, "pr-send:sign-in", u.signInLabel(wt), theme.TextSizeSmall)
 			})
 		}),
 	)

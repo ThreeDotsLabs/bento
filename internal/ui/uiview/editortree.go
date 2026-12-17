@@ -39,6 +39,7 @@ type FileRow struct {
 	Ignored      bool
 	ForcedOpen   bool
 	Marks        []int
+	OwnFold      bool
 	Filter, Foot bool
 }
 

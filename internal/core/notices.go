@@ -11,7 +11,13 @@ func sameNotice(a, b Notice) bool {
 const RemEnvSetupKind = "remote-environment-setup"
 
 func replacesNotice(a, b Notice) bool {
-	return b.Kind == RemEnvSetupKind && a.Kind == b.Kind && a.RemEnvID == b.RemEnvID
+	switch b.Kind {
+	case RemEnvSetupKind:
+		return a.Kind == b.Kind && a.RemEnvID == b.RemEnvID
+	case TeamNoticeKind:
+		return a.Kind == b.Kind && b.SpaceID != "" && a.SpaceID == b.SpaceID
+	}
+	return false
 }
 
 func OnlyNotices(cmd Command) bool {

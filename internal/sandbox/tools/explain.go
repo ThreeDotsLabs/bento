@@ -39,12 +39,12 @@ func Explain(t Tool, spec string, listed []string) Reading {
 	}
 	switch s.Kind {
 	case Latest:
-		r.Line = "The newest release · offers any newer one on Update, " + strconv.Itoa(major(rel[0])+1) + " too"
+		r.Line = "Newest release · offers any newer release on Update, including " + strconv.Itoa(major(rel[0])+1)
 		if pre := newerPre(listed, rel[0], t.Prefix); pre != "" {
-			r.Note = "skips pre-releases: " + pre + " is listed, not taken"
+			r.Note = "skips pre-releases (" + pre + " is listed, not selected)"
 		}
 	case LTSSpec:
-		r.Line = "The newest long-term support · offers the next LTS line on Update when " + t.Title + " names one"
+		r.Line = "Newest LTS release · offers the next LTS line on Update when " + t.Title + " publishes one"
 	case Major:
 		n := count(rel, s.Text)
 		r.Line = same + "Offers newer " + s.Text + ".x on Update (" + nextPatch(r.Today) + ", " + nextMinor(r.Today) + "…) · never " + nextOf(s.Text) + " · " + releasesWord(n) + " in " + s.Text + " so far"
@@ -54,7 +54,7 @@ func Explain(t Tool, spec string, listed []string) Reading {
 			r.Note = t.Title + " released only " + r.Today + " in " + s.Text + ": this stays " + r.Today + "."
 		}
 	case Exact:
-		r.Line = "Exactly " + r.Today + " · never moves"
+		r.Line = "Pinned to " + r.Today + " · won't change automatically"
 		if n := newestIn(rel, strconv.Itoa(major(r.Today))); n != "" && Compare(n, r.Today) > 0 {
 			r.Note = n + " shows as \"available\" only; nothing changes until you press Update."
 		}
@@ -89,7 +89,7 @@ func chips(t Tool, listed, rel []string, today string) []Chip {
 
 func missing(t Tool, s Spec, rel []string) (string, string) {
 	if s.Kind == LTSSpec {
-		return t.Title + " has no LTS: write latest or a version.", ""
+		return t.Title + " has no LTS releases; enter latest or a version.", ""
 	}
 	if len(rel) == 0 {
 		return t.Title + " lists no releases.", ""

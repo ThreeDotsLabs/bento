@@ -29,6 +29,7 @@ type Change struct {
 	For     ChangeFor      `json:"for"`
 	Outside bool           `json:"outside,omitempty"`
 	Words   string         `json:"words"`
+	Without string         `json:"without,omitempty"`
 }
 
 var RemEnvChanges = []Change{

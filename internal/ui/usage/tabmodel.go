@@ -382,7 +382,7 @@ func tileOf(s *core.State, a core.Account, now time.Time) tileModel {
 			t.Unit = "this month"
 		}
 		t.Foot, t.FootInk = "billed per token: "+core.BudgetWhyPerToken, inkDim
-		parts := []string{"It has no weekly window, so there is no part of one to show, forecast or budget.", t.Big + " " + t.Unit + "."}
+		parts := []string{"No weekly limit window to chart, forecast, or budget.", t.Big + " " + t.Unit + "."}
 		for _, words := range []string{DayWords(s, m.Today.On(now)), m.TokenWords()} {
 			if words != "" {
 				parts = append(parts, words+".")
@@ -402,7 +402,7 @@ func tileOf(s *core.State, a core.Account, now time.Time) tileModel {
 		return t
 	}
 	if !ok {
-		t.Big, t.Unit, t.Foot, t.FootInk = "—", "not read yet", "its agents' answers read it", inkDim
+		t.Big, t.Unit, t.Foot, t.FootInk = "—", "not read yet", "updates when an agent responds", inkDim
 		if a.SignsInItself() {
 			t.Unit, t.Foot = "", s.NoReadingWords(a)
 		}

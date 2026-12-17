@@ -32,6 +32,9 @@ type Tooltip struct {
 	AimRow   int
 	AimAt    time.Time
 	ring     ringTip
+	Pinned   bool
+	pinAt    time.Time
+	pinTag   int
 }
 
 func (t *Tooltip) Follow(gtx layout.Context, shown, under int, same bool) int {
@@ -55,11 +58,15 @@ func (t *Tooltip) Showing(now time.Time) bool {
 }
 
 func (t *Tooltip) pointerShowing(now time.Time) bool {
+	if t.Pinned {
+		return true
+	}
 	grace := t.Sticky && !t.LeftAt.IsZero() && now.Sub(t.LeftAt) < TooltipGrace
 	return (t.Hovering || t.InBox || grace) && !now.Before(t.Since.Add(TooltipDelay))
 }
 
 func (u *Kit) HoverArea(gtx layout.Context, t *Tooltip, w layout.Widget) layout.Dimensions {
+	pressed, here := u.pinPressed(gtx, t), false
 	for {
 		ev, ok := gtx.Event(pointer.Filter{Target: &t.Tag, Kinds: pointer.Enter | pointer.Leave | pointer.Move | pointer.Press | pointer.Cancel})
 		if !ok {
@@ -91,9 +98,14 @@ func (u *Kit) HoverArea(gtx layout.Context, t *Tooltip, w layout.Widget) layout.
 			}
 		default:
 			t.Hovering, t.LeftAt = false, time.Time{}
+			here = here || e.Kind == pointer.Press
 		}
 	}
-	if u.Away {
+	if pressed && !here && !t.InBox {
+		u.unpin(t)
+		t.dismiss()
+	}
+	if u.Away && !t.Pinned {
 		t.Hovering, t.InBox, t.LeftAt = false, false, time.Time{}
 	}
 	macro := op.Record(gtx.Ops)
@@ -108,7 +120,12 @@ func (u *Kit) HoverArea(gtx layout.Context, t *Tooltip, w layout.Widget) layout.
 	}
 	if t.Hovering && t.pointerShowing(gtx.Now) && u.StickyTip != nil && u.StickyTip != t {
 		u.StickyTip.LeftAt, u.StickyTip.InBox = time.Time{}, false
+		u.unpin(u.StickyTip)
 		u.StickyTip = nil
+	}
+	u.hoverTip = nil
+	if t.pointerShowing(gtx.Now) {
+		u.hoverTip = t
 	}
 	return dims
 }
@@ -135,6 +152,11 @@ func (u *Kit) TooltipBox(gtx layout.Context, id string, anchor image.Point, plac
 	}
 	byRing, byRow := u.ringTipNow, u.ringTipRow
 	u.ringTipNow = nil
+	byPointer := u.hoverTip
+	u.hoverTip = nil
+	if byRing == nil && byPointer != nil && !u.pointerTakes(gtx, byPointer) {
+		return
+	}
 	if byRing == nil {
 		u.TipWarmUntil = gtx.Now.Add(TooltipWarm)
 	}
@@ -229,6 +251,9 @@ func KeepInWindow(off, origin, size, anchor image.Point, place TooltipPlace, win
 func (u *Kit) StickyTooltipBox(gtx layout.Context, t *Tooltip, id string, anchor image.Point, place TooltipPlace, width unit.Dp, content layout.Widget) {
 	t.Sticky = true
 	u.StickyTip = t
+	if t.pointerShowing(gtx.Now) {
+		u.hoverTip = t
+	}
 	for {
 		ev, ok := gtx.Event(pointer.Filter{Target: &t.Box, Kinds: pointer.Enter | pointer.Leave | pointer.Move | pointer.Cancel})
 		if !ok {
@@ -256,4 +281,5 @@ func (u *Kit) StickyTooltipBox(gtx layout.Context, t *Tooltip, id string, anchor
 		area.Pop()
 		return dims
 	})
+	u.pinListen(gtx, t)
 }

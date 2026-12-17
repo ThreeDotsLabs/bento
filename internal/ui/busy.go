@@ -16,7 +16,6 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -44,11 +43,7 @@ func (u *UI) RunSite(cmd core.Command) string {
 	if wt != "" {
 		return u.WordsOf(wt).Site
 	}
-	rest, ok := strings.CutPrefix(link, "https://")
-	if host, _, _ := strings.Cut(rest, "/"); ok && host != "github.com" && u.pulls != nil {
-		return u.pulls.GitLabView().Words.Site
-	}
-	return forge.GitHubWords.Site
+	return uiview.HostOfLink(u.pulls, link).Words.Site
 }
 
 func (u *UI) Busy(key string) bool {

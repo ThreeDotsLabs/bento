@@ -612,11 +612,15 @@ const (
 	loopRounded = 0.42
 )
 
+func loopRadius(w, h float64, s float32) float64 {
+	return max(0, min(loopRounded*h, loopCorner*float64(max(s, 1)), w/2))
+}
+
 func loop(ops *op.Ops, b loopBox, s float32, seed uint32, drawn float64, buf *loopBuf) clip.PathSpec {
 	d := roll(seed*13 + 900)
 	k := float64(max(s, 1))
 	l, t, r, bt := float64(b.min.X), float64(b.min.Y), float64(b.max.X), float64(b.max.Y)
-	rad := min(loopRounded*(bt-t), loopCorner*k, (r-l)/2)
+	rad := loopRadius(r-l, bt-t, s)
 	across, down := (r-l)-2*rad, (bt-t)-2*rad
 	arc := math.Pi * rad / 2
 	whole := 2*across + 2*down + 4*arc

@@ -22,6 +22,8 @@ var _ forge.Provider = Provider{}
 
 var _ forge.API = (*Client)(nil)
 
+func (Provider) Kind() forge.Kind { return forge.KindGitLab }
+
 func (Provider) Name() string { return "GitLab" }
 
 func (p Provider) Serves(host string) bool {
@@ -63,7 +65,7 @@ func repoOf(host, fullPath string) (forge.Repo, bool) {
 	if host == "" || at <= 0 || at == len(fullPath)-1 || strings.Contains(fullPath, "//") {
 		return forge.Repo{}, false
 	}
-	return forge.Repo{Host: host, Owner: fullPath[:at], Name: fullPath[at+1:]}, true
+	return forge.Repo{Kind: forge.KindGitLab, Host: host, Owner: fullPath[:at], Name: fullPath[at+1:]}, true
 }
 
 func (Provider) ParseLink(raw string) (forge.Link, error) {
@@ -126,5 +128,12 @@ func (Provider) View() forge.HostView {
 		forge.CanUpdateByMerge: "GitLab can only rebase a merge request's branch",
 		forge.CanPickMethod:    "GitLab merges as the project is set: Settings › Merge requests on GitLab",
 	}
-	return forge.HostView{Words: Words, Lacks: lacks}
+	return forge.HostView{Kind: forge.KindGitLab, Words: Words, Lacks: lacks}
 }
+
+func (Provider) Limits() forge.Limits {
+	return forge.Limits{CheckAttachment: CheckAttachment}
+}
+
+func (Provider) SettingsPage() string { return "Settings › GitLab" }
+func (Provider) SignInLabel() string  { return "Sign In to GitLab…" }

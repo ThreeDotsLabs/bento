@@ -130,13 +130,13 @@ func otherSpacesGreyWhy(name string, sb core.Sandbox) string {
 	case sb.Type == core.SandboxMac:
 		where = "In the Mac sandbox they reach bento as you do"
 	case sb.Docker == core.DockerSocket:
-		where = "With your Docker engine's socket they can reach any folder of your Mac"
+		where = "With your Docker socket mounted, agents can reach any folder on your Mac"
 	}
 	where += ", so bento can't hide a space from them"
 	if sb.Type == core.SandboxMac {
 		where += "; they read none of their files"
 	}
-	return uiview.PossessiveOf(name) + " agents see every space and can ask you to start an agent in any of them. " + where + ". To choose space by space, run " + uiview.PossessiveOf(name) + " agents in Docker or a Private VM, above. Your choices here are kept for then."
+	return uiview.PossessiveOf(name) + " agents see every space and can ask you to start an agent in any of them. " + where + ". To choose access per space, switch " + uiview.PossessiveOf(name) + " agents to Docker or a Private VM above. Your choices here are kept for then."
 }
 
 func greyedReach(sb core.Sandbox) core.Reach {
@@ -225,7 +225,7 @@ func (u *SettingsView) otherRowView(gtx layout.Context, p *SpacePage, r otherRow
 	switch {
 	case r.grey:
 	case r.id != "every" && r.reach.Hidden():
-		lineText = "Hidden: they learn of it only if you name it."
+		lineText = "Hidden: they only see it if you mention it."
 	case r.id != "every" && sandbox.Rank(r.space.Sandbox) < sandbox.Rank(f.Sb):
 		lineText = fmt.Sprintf("A request for an agent here reaches you as a prompt to start yourself: %s agents run %s, looser than %s %s.", uiview.PossessiveOf(r.name), core.RunsWords(r.space.Sandbox), uiview.PossessiveOf(home), f.Sb.Type.Name())
 	case r.reach.Read:
@@ -332,7 +332,7 @@ func (u *SettingsView) otherReadConfirm(f *SandboxForm, folder, name string, app
 	return &sandboxConfirm{id: "other-spaces-read", title: title, rows: rows, button: "Let Them Read", apply: apply}
 }
 
-const otherPeekNever = "Not part of this: what is inside a file or a diff (that is Read its files), a terminal's output, a conversation beyond the one line the list shows, messages waiting for an agent, its settings and secrets. Its pull requests' text is read on GitHub, by GitHub's permission."
+const otherPeekNever = "Excluded: file contents and diffs (requires Read its files), terminal output, full conversations beyond the list preview, queued messages, settings, and secrets. Pull request text uses repository permissions instead."
 
 func (u *SettingsView) otherPeek(gtx layout.Context, p *SpacePage, r otherRow) layout.Dimensions {
 	home := u.spaceWords(p.D.Sandbox())
@@ -343,14 +343,14 @@ func (u *SettingsView) otherPeek(gtx layout.Context, p *SpacePage, r otherRow) l
 	}
 	if r.id == "every" {
 		children = append(children, layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.Text, "What they would see of each space, as you tick it").Layout))
-		line("other-peek:each-know", "Know it exists: its name, its folder and its GitHub repository.")
+		line("other-peek:each-know", "Know it exists: its name, its folder and its repository.")
 		line("other-peek:each-agent", "See what is in progress there: each agent's "+strings.Join(core.AgentRowFieldWords(), ", ")+"; its worktrees' branches and pull request numbers; its changed files' names and line counts.")
 		line("other-peek:each-read", "Read its files: its main checkout and every worktree, read-only, from each agent's next restart.")
 	} else {
 		sp, _ := u.State().Space(core.ID(r.id))
 		children = append(children, layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.Text, "What "+uiview.PossessiveOf(home)+" agents would see of "+r.name+", right now").Layout))
 		if reach.Hidden() {
-			line("other-peek:hidden:"+r.id, "Nothing: they learn of "+r.name+" only if you name it.")
+			line("other-peek:hidden:"+r.id, "Nothing: they only see "+r.name+" if you mention it.")
 		} else {
 			line("other-peek:know:"+r.id, "Name "+sp.Name+" · folder "+sp.Path+" · its repository, as its remotes name it.")
 		}
@@ -516,7 +516,7 @@ func (u *SettingsView) whoSeesSection(p *SpacePage) {
 	if len(seen) == 0 {
 		p.InGroup(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 9, Bottom: 9, Left: lookRowPadX, Right: lookRowPadX}.Layout(gtx,
-				u.Area("who-sees:none", u.NoteColour("No other space's agents know "+p.Sp.Name+": they learn of it only if you name it.", theme.TextDim)))
+				u.Area("who-sees:none", u.NoteColour("No other space's agents see "+p.Sp.Name+" unless you mention it.", theme.TextDim)))
 		}, otherSpacesKey)
 		return
 	}

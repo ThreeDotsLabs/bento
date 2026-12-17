@@ -10,6 +10,7 @@ import (
 )
 
 type Repo struct {
+	Kind  Kind
 	Host  string
 	Owner string
 	Name  string

@@ -46,6 +46,8 @@ type ShipView struct {
 	TeamDiffs                               map[core.ID]*TeamDiff
 	Commit                                  CommitView
 	Prs                                     PullsView
+	Br                                      PullsView
+	Cm                                      CommitTabFiles
 	PrTab                                   PrTabView
 	PendingPREdit                           core.PRKey
 	PendingIssueEdit, PendingIssueDuplicate string
@@ -59,9 +61,11 @@ type ShipView struct {
 	PushAsking                              bool
 	GhSelection, GhSelectionPrev            PreviewSelection
 	PushedPage                              PushedPage
+	hostFaces                               map[string]forge.HostState
 }
 
 type Host interface {
+	FieldShows(card core.ID) bool
 	LiveCard(card core.ApprovalCard) core.ApprovalCard
 	PortForwardView(pane core.ID) forward.View
 	PortForwardCheck(pane core.ID, port, macPort int) forward.FieldCheck
@@ -176,10 +180,10 @@ type Host interface {
 	HasScopeCombo(wt core.Worktree, src uiview.FileSource) bool
 	HeaderEye(gtx layout.Context, c *widget.Clickable, id string, state uiview.MarkState, hovered bool) layout.Dimensions
 	HiddenHint(gtx layout.Context, id string, n int) layout.Dimensions
-	HideChip(gtx layout.Context, c *widget.Clickable, id string, name string, kind *widget.Icon, n int, hidden bool, detail ChipDetail) layout.Dimensions
 	HideIcon(k uiview.HideKind) *widget.Icon
 	Hint(a keymap.Action) string
 	History() uiview.HistorySource
+	Commits() uiview.CommitSource
 	Home() string
 	HostMark(gtx layout.Context, site string, size unit.Dp, c kit.Colour) layout.Dimensions
 	IconCount(gtx layout.Context, id string, ic *widget.Icon, n int, c kit.Colour, sentence string) layout.Dimensions

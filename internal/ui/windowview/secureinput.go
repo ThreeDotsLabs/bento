@@ -2,8 +2,8 @@ package windowview
 
 import (
 	"image"
+	"image/color"
 
-	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -83,9 +83,8 @@ func (v *TermPane) secureMarks(u *WindowView, gtx layout.Context, st *TermTag, p
 			gtx.Constraints = layout.Exact(image.Pt(px, px))
 			u.NoTabStop(&s.margin)
 			s.margin.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				pointer.CursorPointer.Add(gtx.Ops)
 				kit.SemanticArea(gtx, "secure-margin:"+string(pane.ID))
-				return kit.DrawIcon(gtx, u.Icons().Lock, theme.Accent)
+				return kit.DrawIcon(gtx, u.Icons().Lock, lockInk(s.margin.Hovered() || s.open))
 			})
 			if s.open && !badge {
 				v.securePopover(u, gtx, s, pane, image.Pt(px, px), kit.TipRight)
@@ -100,14 +99,13 @@ func (v *TermPane) secureBadge(u *WindowView, gtx layout.Context, s *secureTag, 
 	s.badge.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		r := image.Rectangle{Max: image.Pt(side, side)}
 		kit.FillRoundRectAt(gtx, r, kit.OnFill(), kit.ControlCorner(gtx, side))
-		pointer.CursorPointer.Add(gtx.Ops)
 		cs := clip.Rect(r).Push(gtx.Ops)
 		kit.SemanticArea(gtx, "secure-badge")
 		cs.Pop()
 		lock := gtx.Dp(secureBadgeLock)
 		defer op.Offset(image.Pt((side-lock)/2, (side-lock)/2)).Push(gtx.Ops).Pop()
 		gtx.Constraints = layout.Exact(image.Pt(lock, lock))
-		kit.DrawIcon(gtx, u.Icons().Lock, theme.Accent)
+		kit.DrawIcon(gtx, u.Icons().Lock, lockInk(s.badge.Hovered() || s.open))
 		return layout.Dimensions{Size: r.Max}
 	})
 }
@@ -164,4 +162,11 @@ func SecureWords(st *core.State, p core.Pane, supported bool) string {
 		return SecureEntryWords
 	}
 	return ""
+}
+
+func lockInk(over bool) color.NRGBA {
+	if over {
+		return kit.InkOver(theme.Accent)
+	}
+	return theme.Accent
 }

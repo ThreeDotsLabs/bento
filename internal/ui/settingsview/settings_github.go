@@ -144,8 +144,8 @@ func (u *SettingsView) githubRows(b *PageRows) {
 		}
 	}
 	b.Row(LookRow{ID: "link:github-space-reads", Label: "A space's agents", Control: link,
-		LineW: u.Area("settings:github-reads-elsewhere", u.NoteColour("Read what their own space allows, under github.", theme.TextDim))},
-		"What a space's agents may read on GitHub, and the reads granted to one task, are that space's: on its own Tools and permissions page, under github.")
+		LineW: u.Area("settings:github-reads-elsewhere", u.NoteColour("Configured per space under MCP and permissions › github.", theme.TextDim))},
+		"Configured per space under MCP and permissions › github, including read grants for individual tasks.")
 	if len(u.State().MCP.Concierge) == 0 {
 		return
 	}
@@ -226,7 +226,7 @@ func (u *SettingsView) githubAccountRows(b *PageRows) {
 		control = besides(u.plainWords("github-signed-in", who, false), u.smallButton(&s.signOut, "btn:github-sign-out", "Sign Out"))
 	}
 	b.Row(LookRow{ID: "btn:github-sign-in", Label: "Account", Named: core.GitHubSignInLabel, Control: control, Line: "Agents never see it; a push goes with git's own credentials."},
-		"bento reads issues and pull requests, opens them and merges with this sign-in. Not signed in, agents still work and commit, and a start card says what waits for a sign-in. A push goes with git's own credentials: over HTTPS, run gh auth setup-git once, so git uses your GitHub sign-in; over SSH, your key does. Each space's GitHub page tries a push without sending anything.")
+		"Used by bento to read, open, and merge issues and pull requests. Agents can still work and commit when signed out. Git pushes use git's own credentials (gh auth setup-git for HTTPS, or SSH keys); test push access on each space's GitHub page.")
 }
 
 func (u *SettingsView) githubCloneRows(b *PageRows, own string) {
@@ -339,5 +339,5 @@ func (u *SettingsView) githubStarRows(b *PageRows) {
 		askLine = "You answered " + w + " on " + ask.AnsweredAt.Format("Jan 2") + "."
 	}
 	b.Row(u.macRow("github.star_ask", LookRow{ID: "check:github-star-ask", Label: "Ask about a star", Control: u.boolSwitch("check:github-star-ask", &s.starAsk), Line: askLine}),
-		"Off, bento never asks by itself; on again, a No Thanks is forgotten. Help › Star bento on GitHub… stays either way.")
+		"When off, bento won't prompt automatically; Help › Star bento on GitHub… stays available.")
 }

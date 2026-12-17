@@ -488,7 +488,7 @@ func (v *OverviewView) decisionBody(u *WindowView, gtx layout.Context, s *OvShow
 	}
 	kit.FillRect(gtx, size, theme.Bg)
 	if f.Card.ID == "" {
-		return u.EmptyHint(gtx, "Nothing waits to be decided here.")
+		return u.EmptyHint(gtx, "Nothing pending here.")
 	}
 	v.Drawing = f.Card.ID
 	defer func() { v.Drawing = "" }()

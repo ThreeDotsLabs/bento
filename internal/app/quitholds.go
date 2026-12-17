@@ -192,6 +192,18 @@ func (a *App) HoldQuitWhileBrewInstalls() (leave func(failed string)) {
 	return q.leave
 }
 
+func (a *App) HoldQuitWhileAppSwaps() (leave func(failed string)) {
+	q := a.quitHold(core.ID("appswap:install"))
+	q.join(core.QuitHold{
+		Name: "bento", What: "installing its update",
+		Sentence: "bento is installing its update",
+		Of:       "the install of bento's update",
+		NowLine:  "the app is stopped in the middle of being replaced: it can be left missing",
+		Tier:     core.TierAsk, Limit: core.MoveHoldLimit,
+	})
+	return q.leave
+}
+
 func serverRemovalHold(place string) core.QuitHold {
 	return core.QuitHold{
 		Name: "bento's server", What: "being removed from " + place,

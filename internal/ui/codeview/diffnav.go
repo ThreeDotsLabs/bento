@@ -172,7 +172,7 @@ func (v *DiffPane) navSend(u *CodeView, gtx layout.Context, code *EditorPane, st
 	if w.fromDiff {
 		found, ok := fileLine(st.Buf, w.line, w.text)
 		if !ok {
-			u.editorSaid("Not in the file on disk", "The worktree's file has no such line: this diff shows another version of it.")
+			u.editorSaid("Not in the file on disk", "This line isn't in the current file; the diff shows another version.")
 			return
 		}
 		line = found

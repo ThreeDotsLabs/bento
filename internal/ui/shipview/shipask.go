@@ -170,7 +170,7 @@ func (u *ShipView) shipNothing(gtx layout.Context, wt core.Worktree) layout.Dime
 		})
 	}
 	children := []layout.FlexChild{
-		centred(u.Area("ship:nothing", u.Label(theme.FontUIMedium, theme.TextSizeTitle, theme.Text, "Nothing waits to ship in "+wt.Branch).Layout)),
+		centred(u.Area("ship:nothing", u.Label(theme.FontUIMedium, theme.TextSizeTitle, theme.Text, "Nothing to ship in "+wt.Branch).Layout)),
 	}
 	if facts != "" {
 		children = append(children, kit.Vspace(theme.PadSmall), line("ship:nothing:facts", facts, theme.TextDim))
@@ -208,11 +208,7 @@ func (u *ShipView) shipNothing(gtx layout.Context, wt core.Worktree) layout.Dime
 			return u.shipAskPanel(gtx, wt)
 		}))
 	} else {
-		words := "Ship… drafts the commit, the push and the pull request from what is here; nothing happens before you approve it."
-		children = append(children, kit.Vspace(theme.Pad), line("ship:nothing:ship", words, theme.TextDim))
-		if hasAg {
-			children = append(children, line("ship:nothing:ask", "Ask "+ag.Name+" to Ship… shows what it types into "+ag.Name+"'s terminal first; "+ag.Name+" picks the steps.", theme.TextDim))
-		}
+		children = append(children, kit.Vspace(theme.Pad), line("ship:nothing:ship", "Nothing is committed or pushed until you approve.", theme.TextDim))
 	}
 	if f, ok := u.FreshnessOf(wt.ID); ok && f.PR != nil {
 		pr := f.PR

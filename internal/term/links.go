@@ -16,6 +16,7 @@ const (
 	LinkHost
 	LinkHyperlink
 	LinkImage
+	LinkHash
 )
 
 type Span struct {
@@ -240,6 +241,42 @@ func FindWord(snap Snapshot, col, row int) (Link, bool) {
 		return Link{}, false
 	}
 	return linkOver(snap, owners, start, end, text, LinkPath), true
+}
+
+const (
+	hashMin = 7
+	hashMax = 64
+)
+
+func FindHash(snap Snapshot, col, row int) (Link, bool) {
+	line, owners, _, at, ok := lineAt(snap, col, row, -1)
+	if !ok {
+		return Link{}, false
+	}
+	runes := []rune(line)
+	if at >= len(runes) || !hashWordRune(runes[at]) {
+		return Link{}, false
+	}
+	start, end := at, at+1
+	for start > 0 && hashWordRune(runes[start-1]) {
+		start--
+	}
+	for end < len(runes) && hashWordRune(runes[end]) {
+		end++
+	}
+	if n := end - start; n < hashMin || n > hashMax {
+		return Link{}, false
+	}
+	for _, r := range runes[start:end] {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
+			return Link{}, false
+		}
+	}
+	return linkOver(snap, owners, start, end, string(runes[start:end]), LinkHash), true
+}
+
+func hashWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
 }
 
 func wordRune(r rune) bool {

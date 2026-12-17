@@ -82,7 +82,7 @@ func (u *SettingsView) ownSheetView(gtx layout.Context, p *SpacePage, pn *toolsP
 		for i := range ownTabs {
 			btns[i], ids[i] = w.Click("btn:own-tab:"+strconv.Itoa(i)), strconv.Itoa(i)
 		}
-		return u.segmentedTipsWin(gtx, "btn:own-tab", btns, ownTabs, ids, []string{"", "", "Go modules aren't in this build: add one from its release or its address"}, o.tab)
+		return u.segmentedTipsWin(gtx, "btn:own-tab", btns, ownTabs, ids, []string{"", "", "Go modules aren't supported yet; add from a GitHub release or a file address"}, o.tab)
 	})
 	body := []layout.Widget{tabs}
 	var foot string
@@ -201,7 +201,7 @@ func (u *SettingsView) ownRelease(gtx layout.Context, p *SpacePage, pn *toolsPan
 				return u.Button(gtx, signIn, "btn:own-sign-in", "Sign In with GitHub…", true)
 			}}
 		case rr.Status == 404 || rr.Status == 401:
-			body = append(body, u.Area("own-not-found", u.says("No repository "+repo+" that bento can see: it doesn't exist, or it's private and the space's GitHub account can't read it.", SbRed())))
+			body = append(body, u.Area("own-not-found", u.says("Repository "+repo+" wasn't found, or it's private and the space's GitHub account can't read it.", SbRed())))
 		case rr.Err != "":
 			body = append(body, u.Area("own-err", u.says("Couldn't read "+repo+": "+rr.Err, SbRed())))
 		default:
@@ -209,7 +209,7 @@ func (u *SettingsView) ownRelease(gtx layout.Context, p *SpacePage, pn *toolsPan
 			switch {
 			case rr.Private:
 				body = append(body, u.panelRow("signed-in", "Signed in", u.says("as "+rr.Login+", the space's GitHub account", theme.Text),
-					u.Area("own-sign-in-allows", u.says("bento uses it to read "+repo+"'s releases and download their files, only when it installs "+o.name.Text()+" for "+p.Sp.Name+". The agents never get it. Until you remove "+o.name.Text()+" here or sign out in Settings › GitHub.", theme.TextDim))))
+					u.Area("own-sign-in-allows", u.says("Used by bento only to read "+repo+"'s releases and download files when installing "+o.name.Text()+" for "+p.Sp.Name+". Agents never receive this sign-in. Applies until you remove "+o.name.Text()+" here or sign out in Settings › GitHub.", theme.TextDim))))
 			case rr.Login != "":
 				body = append(body, u.panelRow("asked", "Asked as", u.says("the space's GitHub account ("+rr.Login+"): 5,000 lookups an hour instead of 60", theme.TextDim)))
 			default:
@@ -519,9 +519,9 @@ func (u *SettingsView) ownAddress(gtx layout.Context, p *SpacePage, pn *toolsPan
 		help := "With none, " + v + " stays until you change it, and no \"available\" line shows."
 		switch o.newer {
 		case 1:
-			help = "A listing page is read with a pattern; its first group is the version. bento sorts what it finds itself and never takes a pre-release."
+			help = "Reads a listing page using a pattern whose first capture group is the version. bento sorts results and skips pre-releases."
 		case 2:
-			help = "A JSON address is read at a path like .releases[].version or .tags[]. bento sorts what it finds itself and never takes a pre-release."
+			help = "Reads a JSON address at a path such as .releases[].version or .tags[]. bento sorts results and skips pre-releases."
 		}
 		body = append(body,
 			u.panelRow("version", "Version", u.monoLines(v, theme.Text)),
@@ -741,7 +741,7 @@ func (u *SettingsView) ownChecked(gtx layout.Context, p *SpacePage, pn *toolsPan
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(field),
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "The Mac sandbox can't write outside the worktree and bento's folders: on PATH only.").Layout),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "The Mac sandbox can't write outside the worktree and bento's folders, so the command is on PATH only.").Layout),
 		)
 	}))
 	if strings.HasPrefix(o.req.Own.Source, "github:") {

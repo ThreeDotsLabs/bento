@@ -56,7 +56,7 @@ func (a *App) bindOpencode(paneID core.ID, sp core.Space, ran core.ID) (agent.Ac
 		if !ok {
 			continue
 		}
-		bs[p] = keyBinding{account: acc, dir: expandPath(a.Files, sp.Path), allowed: a.keyScriptAllowed(paneID, sp, acc), proxy: true}
+		bs[p] = keyBinding{account: acc, dir: expandPath(a.Files, sp.Path), agents: spaceAgents(sp), allowed: a.keyScriptAllowed(paneID, sp, acc), refused: a.accountRefused(acc), proxy: true}
 		k.Opencode = append(k.Opencode, string(p))
 		if names := opencodeGatewayNames(acc); len(names) > 0 {
 			if k.OpencodeModels == nil {

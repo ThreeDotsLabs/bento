@@ -651,6 +651,22 @@ func dockerSpoke(screen string) bool {
 	return false
 }
 
+func (a *App) remEnvShellHeld(paneID core.ID, wt core.Worktree) bool {
+	sp, _, ok := a.worktreeOf(wt.ID)
+	if !ok || a.fileGate(a.now(), paneID, sp) {
+		return false
+	}
+	st := a.remEnvsState()
+	if st.shellStopped == nil {
+		st.shellStopped = map[core.ID]bool{}
+	}
+	st.shellStopped[paneID] = true
+	if _, _, p, ok := a.State.Pane(paneID); ok && p.RemEnvTerm != "" {
+		a.apply(a.now(), core.SetPaneRemEnvTerm{PaneID: paneID})
+	}
+	return true
+}
+
 func (a *App) startRemEnvShell(paneID core.ID, wt core.Worktree, p core.Pane) *term.Session {
 	h, ok := a.State.RemEnv(wt.RemEnv)
 	if !ok || a.RemEnvs.Link == nil {
@@ -662,6 +678,9 @@ func (a *App) startRemEnvShell(paneID core.ID, wt core.Worktree, p core.Pane) *t
 	}
 	had := p.RemEnvTerm
 	dir := remEnvShellDir(p.Cwd, remote)
+	if p.InSandbox && had == "" && a.remEnvShellHeld(paneID, wt) {
+		return nil
+	}
 	if p.InSandbox {
 		return a.startRemEnvContainerShell(paneID, h, wt, p, remote, dir)
 	}
@@ -799,7 +818,7 @@ func (a *App) remEnvAgentsEnded(remEnv core.ID) {
 		title = fmt.Sprintf("%d agents on %s ended", len(panes), h.Name)
 	}
 	a.apply(a.now(), core.AddNotice{Notice: core.Notice{Kind: kind, Title: title,
-		Body:    h.Name + " or bento's server there started again, and its agents with it. Start Again goes on with each conversation.",
+		Body:    h.Name + " or bento's server restarted, stopping its agents.",
 		Actions: []core.NoticeAction{{Label: "Start Again", Cmd: core.RestartAgents{PaneIDs: panes}}}}})
 }
 

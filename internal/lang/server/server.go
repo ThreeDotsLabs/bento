@@ -71,7 +71,8 @@ type Binary struct {
 var ErrNotFound = errors.New("language server not found")
 
 type Missing struct {
-	Note string
+	Note    string
+	Version string
 }
 
 func (m *Missing) Error() string        { return ErrNotFound.Error() }
@@ -83,6 +84,7 @@ type Needs struct {
 	Short   string
 	Found   string
 	Command string
+	Button  string
 }
 
 func (n *Needs) Error() string { return "needs " + n.What + ": " + n.Found }
@@ -109,6 +111,54 @@ type Adapter interface {
 	Settings() any
 	Capabilities() Capabilities
 	WatchGlobs() []string
+}
+
+type RuntimeKind string
+
+const (
+	Java   RuntimeKind = "java"
+	DotNet RuntimeKind = "dotnet"
+)
+
+type Runtime struct {
+	Kind    RuntimeKind
+	Version string
+}
+
+func (r Runtime) Title() string {
+	if r.Kind == DotNet {
+		return ".NET SDK " + r.Version
+	}
+	return "Java " + r.Version
+}
+
+type Fitted struct {
+	Adapter Adapter
+	Need    *Runtime
+	Why     string
+	Release *Release
+}
+
+type Release struct {
+	Version, For, Note string
+}
+
+type Fitter interface {
+	Fit(ctx context.Context, env Env, rootDir string) Fitted
+}
+
+type Starter interface {
+	StartFiles() []string
+}
+
+type Setup struct {
+	Dir           string
+	Missing       string
+	Name, Command string
+}
+
+type Preparer interface {
+	Setup(fsys files.FS, root, file string) *Setup
 }
 
 type (

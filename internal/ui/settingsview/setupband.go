@@ -13,13 +13,13 @@ import (
 )
 
 const (
-	setUpBandWords = "Or let the Concierge set it up. It'll let you review any actions."
+	setUpBandWords = "Or let the Concierge set it up. You approve its changes first."
 	setUpBandLabel = "Set Up with the Concierge…"
-	setUpRowLine   = "It asks you questions, then you approve everything at once."
+	setUpRowLine   = "It asks questions, then you approve its changes on one card."
 )
 
 const (
-	conciergeLineWords = "Every setting here can be changed by the Concierge. Just ask it what you need."
+	conciergeLineWords = "Ask the Concierge to change any setting here."
 	askConciergeLabel  = "Ask the Concierge…"
 )
 

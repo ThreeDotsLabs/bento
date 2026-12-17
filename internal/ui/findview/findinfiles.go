@@ -362,14 +362,14 @@ func (u *FindView) popupFoot(gtx layout.Context, s *Search) layout.Dimensions {
 			}
 			return u.Button(gtx, &f.toWindow, "find-in-files:to-window", "Open in Find Window", false)
 		})
-		room := gtx.Constraints.Max.X - btnDims.Size.X - gtx.Dp(theme.Pad)
-		hint := u.footHint(gtx, room)
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				if hint == "" {
-					return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
-				}
-				return kit.LabelledBox("find-in-files:foot", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, hint).Layout)(gtx)
+				gtx.Constraints.Min.X = 0
+				dims := u.FootKeysOf(gtx, "find-in-files", []kit.FootKey{
+					{ID: "window", Keys: keymap.Spell("⌘↩"), Word: "Open Results in the Find Window"},
+				})
+				dims.Size.X = gtx.Constraints.Max.X
+				return dims
 			}),
 			kit.Hspace(theme.Pad),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -378,18 +378,6 @@ func (u *FindView) popupFoot(gtx layout.Context, s *Search) layout.Dimensions {
 			}),
 		)
 	})
-}
-
-var footParts = []string{"↑↓ move", "↩ opens", "⌘↩ opens the results in the Find window", "Esc closes"}
-
-func (u *FindView) footHint(gtx layout.Context, room int) string {
-	for n := len(footParts); n > 0; n-- {
-		text := keymap.Spell(strings.Join(footParts[:n], " · "))
-		if u.widthOf(gtx, theme.FontUI, theme.TextSizeSmall, text) <= room {
-			return text
-		}
-	}
-	return ""
 }
 
 func recordDims(gtx layout.Context, w layout.Widget) (op.CallOp, layout.Dimensions) {

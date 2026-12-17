@@ -576,11 +576,7 @@ func (u *SettingsView) patternTableRow(gtx layout.Context, f *SpaceReviewForm, r
 		return layout.Inset{Top: 3, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				fixed(colTick, func(gtx layout.Context) layout.Dimensions {
-					return st.tick.Layout(gtx, kit.LabelledBox("space-pattern-tick:"+r.Glob, func(gtx layout.Context) layout.Dimensions {
-						return layout.UniformInset(1).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return u.CheckFace(gtx, u.Icons().Tick, !off, st.tick.Hovered(), false)
-						})
-					}))
+					return u.TickBox(&st.tick, "space-pattern-tick:"+r.Glob, !off).Layout(gtx)
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					l := u.Label(theme.FontMono, theme.TextSizeSmall, textColour, glob)

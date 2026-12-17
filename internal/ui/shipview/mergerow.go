@@ -99,7 +99,8 @@ func (u *ShipView) GitHubRefusesWhy(card core.ApprovalCard) string {
 			}
 		case core.KindReview:
 			if it.Param(core.ReviewParamEvent) != "COMMENT" && u.ReviewOfOwnPR(it) {
-				return "GitHub refuses an approval or a request for changes on your own pull request " + uiview.PostNumber(atoiOf(it.Param("number"))) + ": pick Comment on its row"
+				w := u.hostOfItem(it).Words
+				return fmt.Sprintf("%s refuses an approval or a request for changes on your own %s %s: pick Comment on its row", w.Site, w.PR, w.Ref(atoiOf(it.Param("number"))))
 			}
 		}
 	}
@@ -205,7 +206,8 @@ type mergeRowFacts struct {
 }
 
 func (u *ShipView) mergeRowFactsOf(it core.ApprovalItem) mergeRowFacts {
-	m := mergeRowFacts{off: it.Param("auto_merge") == "off", method: cmp.Or(it.Param("method"), "SQUASH"), host: forge.GitHubView, w: forge.GitHubWords, picks: true}
+	h := u.hostOfItem(it)
+	m := mergeRowFacts{off: it.Param("auto_merge") == "off", method: cmp.Or(it.Param("method"), "SQUASH"), host: h, w: h.Words, picks: true}
 	m.n, _ = strconv.Atoi(it.Param("number"))
 	sp, ok := u.State().Space(core.ID(it.Param("space")))
 	if !ok || len(sp.Worktrees) == 0 {
@@ -366,7 +368,7 @@ func (u *ShipView) MergeSecStack(gtx layout.Context, x *uiview.RowView) layout.D
 
 func (u *ShipView) mergeRowClicks(gtx layout.Context, m mergeRowFacts, st *MergeRowState) {
 	if st.signIn.Clicked(gtx) {
-		u.Sink().Push(core.GitHubLogin{})
+		u.StartSignIn(m.wt.ID)
 	}
 	if st.retry.Clicked(gtx) && m.wt.ID != "" {
 		u.Sink().Push(core.RefreshPRs{WorktreeID: m.wt.ID})
@@ -374,10 +376,6 @@ func (u *ShipView) mergeRowClicks(gtx layout.Context, m mergeRowFacts, st *Merge
 	if st.reviewFile.Clicked(gtx) && m.wt.ID != "" && m.n > 0 {
 		u.Sink().Push(core.OpenPR{WorktreeID: m.wt.ID, Number: m.n})
 	}
-}
-
-func prStandingLines(d forge.Detail) []uiview.MergeLine {
-	return prStandingLinesIn(d, forge.GitHubWords)
 }
 
 func prStandingLinesIn(d forge.Detail, w forge.Words) []uiview.MergeLine {
@@ -393,7 +391,7 @@ func prStandingLinesIn(d forge.Detail, w forge.Words) []uiview.MergeLine {
 func (u *ShipView) mergeRowStandingLines(m mergeRowFacts, it core.ApprovalItem) []uiview.MergeLine {
 	switch {
 	case m.wt.ID == "":
-		return []uiview.MergeLine{uiview.WarnLine("gone", "PR", "its space is gone")}
+		return []uiview.MergeLine{uiview.WarnLine("gone", m.w.Short, "its space is gone")}
 	case m.signedOut:
 		return []uiview.MergeLine{uiview.WarnLine("signed-out", m.w.Short, fmt.Sprintf("%s: not signed in to %s, so nothing about it is read", m.w.Ref(m.n), m.w.Site))}
 	case !m.read && m.status.Err != "":
@@ -467,7 +465,7 @@ func (u *ShipView) mergeRowCommits(m mergeRowFacts, st *MergeRowState) []shipLan
 
 func (u *ShipView) mergeRowLandingLines(m mergeRowFacts, st *MergeRowState) []uiview.MergeLine {
 	if !m.read {
-		return []uiview.MergeLine{uiview.FactLine("commits", "Lands", "what lands is read with #"+strconv.Itoa(m.n))}
+		return []uiview.MergeLine{uiview.FactLine("commits", "Lands", "what lands is read with "+m.w.Ref(m.n))}
 	}
 	ctext := kit.Plural(len(m.d.Commits), "commit", "commits")
 	unread := 0

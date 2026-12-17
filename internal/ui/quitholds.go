@@ -243,7 +243,7 @@ func (u *UI) askPastLimit(w *quitWait, past, run []core.QuitHold) {
 	}
 	u.OpenConfirm(uiview.ConfirmSpec{
 		Title:   who + ": still running after " + holdTimeWords(u.now.Sub(w.from)),
-		Message: "Keep Waiting waits " + holdTimeWords(h.Limit) + " more, then asks again. Cancel takes the " + strings.ToLower(verb) + " back.",
+		Message: "Waits " + holdTimeWords(h.Limit) + " more, then asks again.",
 		Rows:    rows,
 		Action:  "Keep Waiting",
 		Safe:    true,

@@ -188,11 +188,11 @@ func (u *UI) runWorkflowWhy(f *runWorkflowForm) string {
 	case state != "":
 		return state
 	case len(flows) == 0:
-		return "no workflow in " + repo + " can be run by hand on " + ref + " (workflow_dispatch)"
+		return "no workflow in " + repo + " has workflow_dispatch on " + ref
 	}
 	w, ok := pickedWorkflow(flows, f.workflow.Ed.Text())
 	if !ok {
-		return strings.TrimSpace(f.workflow.Ed.Text()) + " can't be run by hand on " + ref + ": " + u.WordsOf(f.wt.ID).Site + " runs the file on " + ref + ", and it has no workflow_dispatch there"
+		return strings.TrimSpace(f.workflow.Ed.Text()) + " has no workflow_dispatch on " + ref
 	}
 	vals := f.values(w)
 	for _, in := range w.Inputs {
@@ -266,9 +266,9 @@ func (u *UI) runWorkflowBody(gtx layout.Context) layout.Dimensions {
 	case state != "":
 		children = append(children, say("run-workflow:error", uiview.UpperFirst(state)+".", theme.Danger))
 	case len(flows) == 0:
-		children = append(children, say("run-workflow:none", "No workflow in "+u.runWorkflowRepo(f)+" can be run by hand on "+ref+": none has workflow_dispatch there.", theme.TextDim))
+		children = append(children, say("run-workflow:none", "No workflow in "+u.runWorkflowRepo(f)+" has workflow_dispatch on "+ref+".", theme.TextDim))
 	case !picked:
-		children = append(children, say("run-workflow:not-here", strings.TrimSpace(f.workflow.Ed.Text())+" can't be run by hand on "+ref+": "+u.WordsOf(f.wt.ID).Site+" runs the file on "+ref+", and it has no workflow_dispatch there.", theme.CheckPending))
+		children = append(children, say("run-workflow:not-here", strings.TrimSpace(f.workflow.Ed.Text())+" can't run by hand on "+ref+": "+u.WordsOf(f.wt.ID).Site+" requires workflow_dispatch there.", theme.CheckPending))
 	}
 	if picked {
 		if len(w.Inputs) > 0 {
@@ -293,7 +293,7 @@ func (u *UI) runWorkflowBody(gtx layout.Context) layout.Dimensions {
 				children = append(children, layout.Rigid(u.Field("field:input-"+in.Name, label, f.text[in.Name], in.Description, false)))
 			}
 		}
-		children = append(children, say("run-workflow:note", "Runs on "+u.WordsOf(f.wt.ID).Site+" as you, the file as it is on "+ref+". Nothing on this Mac changes.", theme.TextDim))
+		children = append(children, say("run-workflow:note", "Runs on "+u.WordsOf(f.wt.ID).Site+" as you from "+ref+". Nothing on this Mac changes.", theme.TextDim))
 	}
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.Refusal(gtx, "run-workflow", &f.run) })

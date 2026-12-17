@@ -131,13 +131,17 @@ func (a *App) uploadToken(link string) string {
 		return a.currentToken()
 	}
 	u, err := url.Parse(link)
-	if err != nil || u.Scheme != "https" || u.User != nil || !a.otherHost(u.Hostname()) {
+	if err != nil || u.Scheme != "https" || u.User != nil {
+		return ""
+	}
+	f := a.forgeForHost(u.Hostname())
+	if !f.isOther() {
 		return ""
 	}
 	if !slices.Contains(strings.Split(strings.Trim(u.Path, "/"), "/"), "uploads") {
 		return ""
 	}
-	return a.tokenFor(u.Hostname())
+	return f.Token()
 }
 
 func gitHubUpload(link string) bool {

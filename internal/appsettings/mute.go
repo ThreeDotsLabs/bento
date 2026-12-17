@@ -17,8 +17,9 @@ func muteRow() Row {
 		"tomorrow", "Until Tomorrow", "no-end", "Until I Turn It Back On")
 	values := (Row{Type: OneOf, Choices: cs}).Values()
 	return Row{Key: muteKey, Page: pageNotifications, Label: "Mute",
-		Help: "Holds back every sound, notice and system notification for a while, what came meanwhile waiting behind the bell: off, 30m, 1h or 2h from when it is made, tomorrow (8:00), no-end (until the user turns it back on), or an end such as 2026-11-15T08:00:00+01:00; while one holds it reads as its end.",
-		Type: OneOf, Choices: cs, Effect: AtOnce, change: muteNeutral, words: muteWords,
+		Help:      "Holds sounds, notices, and system notifications; missed items wait in the bell.",
+		AgentHelp: "Values: off, 30m, 1h, 2h, tomorrow (08:00), no-end, or an RFC 3339 timestamp (e.g. 2026-11-15T08:00:00+01:00). Reads back as the end time while active.",
+		Type:      OneOf, Choices: cs, Effect: AtOnce, change: muteNeutral, words: muteWords,
 		get: func(s *core.State, _ string) string {
 			switch st := s.Settings; {
 			case st.MuteNoEnd:

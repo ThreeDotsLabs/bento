@@ -40,6 +40,7 @@ var choices = map[string][]Choice{
 	"colour":                    {{"auto", "Auto"}, {"blue", "Blue"}, {"indigo", "Indigo"}, {"purple", "Purple"}, {"magenta", "Magenta"}, {"pink", "Pink"}, {"orange", "Orange"}, {"brown", "Brown"}, {"teal", "Teal"}, {"mint", "Mint"}, {"forest", "Forest"}},
 	"agent.effort":              {{"low", "Low"}, {"medium", "Medium"}, {"high", "High"}, {"xhigh", "Extra high"}, {"max", "Max"}},
 	"mac.agent-tools":           {{"false", "Off"}, {"true", "On"}},
+	core.RepoTrustKey:           {{core.RepoTrustRestricted, "Restricted"}, {core.RepoTrustTrusted, "Trusted"}},
 	"mac.scripts.*":             scriptChoices,
 	"mac.scripts.*.*":           scriptChoices,
 }
@@ -125,7 +126,7 @@ func (r Row) Page() string {
 	k := r.Key
 	switch {
 	case k == "mac.github-reads":
-		return "Tools and permissions"
+		return core.PermissionsPageName
 	case k == core.NewWorktreesOnKey, k == "icon", k == "colour":
 		return "Overview"
 	case k == core.ForwardRulesKey:
@@ -135,7 +136,7 @@ func (r Row) Page() string {
 	case k == "mac.agent-tools", k == "mcp.through", strings.HasPrefix(k, "agent."), k == "run", k == "account", strings.HasPrefix(k, "accounts."):
 		return "Agent"
 	case strings.HasPrefix(k, "mcp."), k == "mac.server-reviews":
-		return "Tools and permissions"
+		return core.PermissionsPageName
 	case strings.HasPrefix(k, "sandbox.image."), strings.HasPrefix(k, "tools."), strings.HasPrefix(k, "tool-updates."), k == "packages":
 		return "Image and tools"
 	case strings.HasPrefix(k, "worktree."):
@@ -157,9 +158,12 @@ type RunsIn struct {
 	Text string
 }
 
-func (s *Space) DirectionWith(key, old, new string, runsIn []RunsIn) Direction {
+func (s *Space) DirectionWith(key, old, new string, _ []RunsIn) Direction {
 	r, ok := Find(key)
 	if !ok {
+		if spacefile.SameValue(old, new) {
+			return Neutral
+		}
 		return Looser
 	}
 	if r.Key == "sandbox.other-spaces.*" && key != "sandbox.other-spaces."+core.OtherSpacesEvery {
@@ -174,31 +178,7 @@ func (s *Space) DirectionWith(key, old, new string, runsIn []RunsIn) Direction {
 			new = every
 		}
 	}
-	d := r.Direction(old, new)
-	if key != "agent.command" || d != Looser {
-		return d
-	}
-	const k = "sandbox.runs-in"
-	team, mine := s.Sides()
-	typo := s.File.SandboxTypo() != nil
-	if !(Around{Mine: mine, SandboxTypo: typo}).sandboxed(team[k]) {
-		return d
-	}
-	for _, c := range runsIn {
-		side := mine
-		if c.Team {
-			side = team
-		}
-		if strings.TrimSpace(c.Text) == "" {
-			delete(side, k)
-		} else {
-			side[k] = c.Text
-		}
-	}
-	if !(Around{Mine: mine, SandboxTypo: typo}).sandboxed(team[k]) {
-		return d
-	}
-	return Neutral
+	return r.Direction(old, new)
 }
 
 func iconTakes(text string) string {

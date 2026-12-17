@@ -26,7 +26,7 @@ import (
 var codexShared = []string{"config.toml", "AGENTS.md", "sessions", "archived_sessions", "prompts", "skills", "rules"}
 
 func (a *App) codexKey(paneID core.ID, acc core.Account, sp core.Space) agent.AccountKey {
-	a.bindKey(paneID, keyBinding{account: acc, dir: expandPath(a.Files, sp.Path), allowed: a.keyScriptAllowed(paneID, sp, acc), proxy: true})
+	a.bindKey(paneID, keyBinding{account: acc, dir: expandPath(a.Files, sp.Path), agents: spaceAgents(sp), allowed: a.keyScriptAllowed(paneID, sp, acc), refused: a.accountRefused(acc), proxy: true})
 	k := a.codexKeyFor(acc)
 	k.Env = append(k.Env, agent.CodexSignInEnv+"="+a.codexSignInNote(paneID, acc))
 	return k
@@ -52,7 +52,7 @@ func agentInWorktree(s *core.State, paneID core.ID, name string) string {
 func (a *App) codexKeyFor(acc core.Account) agent.AccountKey {
 	return agent.AccountKey{
 		Codex: &agent.CodexProvider{Proxy: true, Helper: agent.KeyHelper, KeepMinutes: -1},
-		Env:   kvEnv(acc.Gets),
+		Env:   core.StartEnv(nil, acc.Gets, nil),
 		Clear: []string{"OPENAI_API_KEY", "CODEX_API_KEY"},
 	}
 }

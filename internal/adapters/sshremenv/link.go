@@ -23,6 +23,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/forward"
 
+	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi"
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi/remenvv1"
@@ -826,7 +827,8 @@ func (a *api) WatchUsage(ctx context.Context, each func(remenv.UsageReport)) err
 		u := remenv.UsageReport{Seq: r.GetSeq(), TerminalID: r.GetTerminalId(), Account: r.GetAccount(), Model: r.GetModel(),
 			Input: r.GetInput(), Output: r.GetOutput(), CacheRead: r.GetCacheRead(), CacheWrite: r.GetCacheWrite(), Cost: r.GetCost(),
 			Failed: r.GetFailed(), Unread: r.GetUnread(), At: r.GetAt().AsTime(), Lost: r.GetLost(),
-			Answers: r.GetAnswers(), FailedAnswers: r.GetFailedAnswers(), Org: remenv.Line(r.GetOrg(), 128), Refused: r.GetRefused()}
+			Answers: r.GetAnswers(), FailedAnswers: r.GetFailedAnswers(), Org: remenv.Line(r.GetOrg(), 128), Refused: r.GetRefused(),
+			Hold: remenv.HoldWord(r.GetHold())}
 		for _, l := range r.GetLimits() {
 			u.Limits = append(u.Limits, remenv.RemEnvLimit{Kind: l.GetKind(), Scope: l.GetScope(), Percent: l.GetPercent(), ResetsAt: l.GetResetsAt().AsTime()})
 		}
@@ -844,7 +846,7 @@ func (a *api) TakeUsage(ctx context.Context, seq uint64) error {
 
 func (a *api) SetAllowance(ctx context.Context, al remenv.Allowance) error {
 	_, err := remenvv1.NewAccountsClient(a.cc).SetAllowance(ctx, &remenvv1.Allowance{Device: a.dev(), TerminalId: al.TerminalID, Held: al.Held, Sentence: al.Sentence,
-		Limitless: al.Limitless, Left: al.Left, AtLimit: al.AtLimit})
+		Limitless: al.Limitless, Left: al.Left, AtLimit: al.AtLimit, Ended: al.Ended})
 	if status.Code(err) == codes.Unimplemented {
 		return remenv.ErrNoUsage
 	}
@@ -977,6 +979,40 @@ func (a *api) RemoveNoFollow(ctx context.Context, dir, rel string) error {
 		return remenv.ErrNoRemoveNoFollow
 	}
 	return fileErr(err)
+}
+
+func (a *api) Fenced(ctx context.Context, c remenv.FencedCall) (remenv.FencedResult, error) {
+	req := &remenvv1.FencedRequest{Dir: c.Dir, Deny: c.Deny, Op: string(c.Op), Name: c.Name, To: c.To, Mode: uint32(c.Mode.Perm())}
+	if c.Op == remenv.FencedWrite {
+		req.Data = gzipped(c.Data).Bytes()
+	}
+	r, err := remenvv1.NewFilesClient(a.cc).Fenced(ctx, req)
+	if status.Code(err) == codes.Unimplemented {
+		return remenv.FencedResult{}, remenv.ErrNoFenced
+	}
+	if err != nil {
+		if fencedRefusal(status.Convert(err)) {
+			return remenv.FencedResult{}, fmt.Errorf("%s: %w", status.Convert(err).Message(), files.ErrFenced)
+		}
+		return remenv.FencedResult{}, fileErr(err)
+	}
+	out := remenv.FencedResult{Data: r.GetData(), Link: r.GetLink()}
+	if r.GetInfo() != nil {
+		out.Info = fileInfoOf(r.GetInfo())
+	}
+	for _, e := range r.GetEntries() {
+		out.Entries = append(out.Entries, fileInfoOf(e))
+	}
+	return out, nil
+}
+
+func fencedRefusal(st *status.Status) bool {
+	for _, d := range st.Details() {
+		if info, ok := d.(*errdetails.ErrorInfo); ok && info.GetReason() == remenv.FencedReason {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *api) RenameFile(ctx context.Context, from, to string) error {

@@ -181,7 +181,7 @@ func HelperUpdateNotice(to, from string, agents, shells int, ends []string) Noti
 	return Notice{
 		Kind:  HelperUpdateKind,
 		Title: to + " can't take over from the daemon that runs",
-		Body:  "What " + from + "'s daemon keeps can't go on under this Bento's. When Idle waits until no agent works there.",
+		Body:  "Tabs running in " + from + "'s daemon can't be handed over to this version. When Idle waits until no agent is active.",
 		Ends:  RestartAllWords("that runs in the background", agents, shells, ends),
 		Actions: []NoticeAction{
 			{Label: "When Idle", Cmd: UpdateHelper{WhenIdle: true, To: build}},
@@ -249,6 +249,11 @@ func (s *State) WorkingOnRemEnvs() int {
 func (s *State) RunsOnRemEnv(ag Agent) bool {
 	_, wt, p, ok := s.Pane(ag.PaneID)
 	return ok && s.WorktreePlace(wt).ServerKeepsItsPrograms() && p.RemEnvTerm != "" && p.Ended == nil && !p.RemEnvEnded
+}
+
+func (s *State) GoesOnThroughRestart(pane ID) bool {
+	ag := s.agentByPane(pane)
+	return ag != nil && s.goesOnThroughRestart(ag)
 }
 
 func (s *State) goesOnThroughRestart(ag *Agent) bool {

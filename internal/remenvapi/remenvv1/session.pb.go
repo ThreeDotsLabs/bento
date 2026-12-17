@@ -14,6 +14,56 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type HoldWord int32
+
+const (
+	HoldWord_HOLD_WORD_UNSPECIFIED HoldWord = 0
+	HoldWord_HOLD_WORD_WAITS       HoldWord = 1
+	HoldWord_HOLD_WORD_BROKE       HoldWord = 2
+	HoldWord_HOLD_WORD_REFUSED     HoldWord = 3
+)
+
+var (
+	HoldWord_name = map[int32]string{
+		0: "HOLD_WORD_UNSPECIFIED",
+		1: "HOLD_WORD_WAITS",
+		2: "HOLD_WORD_BROKE",
+		3: "HOLD_WORD_REFUSED",
+	}
+	HoldWord_value = map[string]int32{
+		"HOLD_WORD_UNSPECIFIED": 0,
+		"HOLD_WORD_WAITS":       1,
+		"HOLD_WORD_BROKE":       2,
+		"HOLD_WORD_REFUSED":     3,
+	}
+)
+
+func (x HoldWord) Enum() *HoldWord {
+	p := new(HoldWord)
+	*p = x
+	return p
+}
+
+func (x HoldWord) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (HoldWord) Descriptor() protoreflect.EnumDescriptor {
+	return file_bento_remenv_v1_session_proto_enumTypes[0].Descriptor()
+}
+
+func (HoldWord) Type() protoreflect.EnumType {
+	return &file_bento_remenv_v1_session_proto_enumTypes[0]
+}
+
+func (x HoldWord) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+func (HoldWord) EnumDescriptor() ([]byte, []int) {
+	return file_bento_remenv_v1_session_proto_rawDescGZIP(), []int{0}
+}
+
 type HelloRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Major         uint32                 `protobuf:"varint,1,opt,name=major,proto3" json:"major,omitempty"`
@@ -1246,6 +1296,7 @@ type UsageReport struct {
 	Org           string                 `protobuf:"bytes,16,opt,name=org,proto3" json:"org,omitempty"`
 	Refused       bool                   `protobuf:"varint,17,opt,name=refused,proto3" json:"refused,omitempty"`
 	Cost          float64                `protobuf:"fixed64,18,opt,name=cost,proto3" json:"cost,omitempty"`
+	Hold          HoldWord               `protobuf:"varint,19,opt,name=hold,proto3,enum=bento.remenv.v1.HoldWord" json:"hold,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1405,6 +1456,13 @@ func (x *UsageReport) GetCost() float64 {
 	return 0
 }
 
+func (x *UsageReport) GetHold() HoldWord {
+	if x != nil {
+		return x.Hold
+	}
+	return HoldWord_HOLD_WORD_UNSPECIFIED
+}
+
 type UsageLimitRead struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
@@ -1481,6 +1539,7 @@ type Allowance struct {
 	Limitless     bool                   `protobuf:"varint,5,opt,name=limitless,proto3" json:"limitless,omitempty"`
 	Left          float64                `protobuf:"fixed64,6,opt,name=left,proto3" json:"left,omitempty"`
 	AtLimit       string                 `protobuf:"bytes,7,opt,name=at_limit,json=atLimit,proto3" json:"at_limit,omitempty"`
+	Ended         string                 `protobuf:"bytes,8,opt,name=ended,proto3" json:"ended,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1559,6 +1618,13 @@ func (x *Allowance) GetLeft() float64 {
 func (x *Allowance) GetAtLimit() string {
 	if x != nil {
 		return x.AtLimit
+	}
+	return ""
+}
+
+func (x *Allowance) GetEnded() string {
+	if x != nil {
+		return x.Ended
 	}
 	return ""
 }
@@ -2899,7 +2965,7 @@ const file_bento_remenv_v1_session_proto_rawDesc = "" +
 	"\n" +
 	"UsageTaken\x12\x18\n" +
 	"\awaiting\x18\x01 \x01(\x04R\awaiting\x12\x12\n" +
-	"\x04lost\x18\x02 \x01(\x04R\x04lost\"\x88\x04\n" +
+	"\x04lost\x18\x02 \x01(\x04R\x04lost\"\xb7\x04\n" +
 	"\vUsageReport\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x1f\n" +
 	"\vterminal_id\x18\x02 \x01(\tR\n" +
@@ -2922,12 +2988,13 @@ const file_bento_remenv_v1_session_proto_rawDesc = "" +
 	"\x0efailed_answers\x18\x0f \x01(\rR\rfailedAnswers\x12\x10\n" +
 	"\x03org\x18\x10 \x01(\tR\x03org\x12\x18\n" +
 	"\arefused\x18\x11 \x01(\bR\arefused\x12\x12\n" +
-	"\x04cost\x18\x12 \x01(\x01R\x04cost\"\x8d\x01\n" +
+	"\x04cost\x18\x12 \x01(\x01R\x04cost\x12-\n" +
+	"\x04hold\x18\x13 \x01(\x0e2\x19.bento.remenv.v1.HoldWordR\x04hold\"\x8d\x01\n" +
 	"\x0eUsageLimitRead\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x14\n" +
 	"\x05scope\x18\x02 \x01(\tR\x05scope\x12\x18\n" +
 	"\apercent\x18\x03 \x01(\x01R\apercent\x127\n" +
-	"\tresets_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\bresetsAt\"\xda\x01\n" +
+	"\tresets_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\bresetsAt\"\xf0\x01\n" +
 	"\tAllowance\x12/\n" +
 	"\x06device\x18\x01 \x01(\v2\x17.bento.remenv.v1.DeviceR\x06device\x12\x1f\n" +
 	"\vterminal_id\x18\x02 \x01(\tR\n" +
@@ -2936,7 +3003,8 @@ const file_bento_remenv_v1_session_proto_rawDesc = "" +
 	"\bsentence\x18\x04 \x01(\tR\bsentence\x12\x1c\n" +
 	"\tlimitless\x18\x05 \x01(\bR\tlimitless\x12\x12\n" +
 	"\x04left\x18\x06 \x01(\x01R\x04left\x12\x19\n" +
-	"\bat_limit\x18\a \x01(\tR\aatLimit\"6\n" +
+	"\bat_limit\x18\a \x01(\tR\aatLimit\x12\x14\n" +
+	"\x05ended\x18\b \x01(\tR\x05ended\"6\n" +
 	"\fAllowanceSet\x12\x12\n" +
 	"\x04left\x18\x01 \x01(\x01R\x04left\x12\x12\n" +
 	"\x04held\x18\x02 \x01(\bR\x04held\"\x12\n" +
@@ -3030,7 +3098,12 @@ const file_bento_remenv_v1_session_proto_rawDesc = "" +
 	"\x0fHandOverRequest\x12\x18\n" +
 	"\aprogram\x18\x01 \x01(\tR\aprogram\x12\x16\n" +
 	"\x06sha256\x18\x02 \x01(\tR\x06sha256\"\x0f\n" +
-	"\rHandOverReply2N\n" +
+	"\rHandOverReply*f\n" +
+	"\bHoldWord\x12\x19\n" +
+	"\x15HOLD_WORD_UNSPECIFIED\x10\x00\x12\x13\n" +
+	"\x0fHOLD_WORD_WAITS\x10\x01\x12\x13\n" +
+	"\x0fHOLD_WORD_BROKE\x10\x02\x12\x15\n" +
+	"\x11HOLD_WORD_REFUSED\x10\x032N\n" +
 	"\aSession\x12C\n" +
 	"\x05Hello\x12\x1d.bento.remenv.v1.HelloRequest\x1a\x1b.bento.remenv.v1.HelloReply2\xfd\a\n" +
 	"\x06RemEnv\x12D\n" +
@@ -3078,8 +3151,10 @@ func file_bento_remenv_v1_session_proto_rawDescGZIP() []byte {
 	return file_bento_remenv_v1_session_proto_rawDescData
 }
 
+var file_bento_remenv_v1_session_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_bento_remenv_v1_session_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
 var file_bento_remenv_v1_session_proto_goTypes = []any{
+	(HoldWord)(0),
 	(*HelloRequest)(nil),
 	(*HelloReply)(nil),
 	(*ServerBuild)(nil),
@@ -3129,91 +3204,92 @@ var file_bento_remenv_v1_session_proto_goTypes = []any{
 	(*Progress)(nil),
 }
 var file_bento_remenv_v1_session_proto_depIdxs = []int32{
-	2,
-	44,
 	3,
 	45,
-	44,
-	8,
-	45,
-	44,
-	21,
-	44,
-	45,
-	45,
-	45,
-	44,
-	45,
-	44,
-	45,
-	44,
-	45,
-	45,
-	45,
-	44,
-	37,
-	0,
 	4,
-	6,
-	33,
-	33,
-	35,
-	35,
-	36,
-	39,
-	42,
+	46,
+	45,
 	9,
-	10,
-	11,
-	13,
-	30,
-	31,
-	31,
-	27,
-	28,
-	31,
-	31,
-	31,
-	24,
-	31,
-	18,
-	18,
+	46,
+	45,
 	22,
-	15,
-	15,
+	0,
+	45,
+	46,
+	46,
+	46,
+	45,
+	46,
+	45,
+	46,
+	45,
+	46,
+	46,
+	46,
+	45,
+	38,
 	1,
 	5,
 	7,
 	34,
 	34,
-	41,
-	41,
-	38,
+	36,
+	36,
+	37,
 	40,
 	43,
-	46,
-	46,
+	10,
+	11,
 	12,
 	14,
+	31,
+	32,
+	32,
+	28,
+	29,
 	32,
 	32,
 	32,
-	29,
-	29,
-	29,
 	25,
-	25,
-	25,
-	26,
-	20,
+	32,
+	19,
 	19,
 	23,
 	16,
+	16,
+	2,
+	6,
+	8,
+	35,
+	35,
+	42,
+	42,
+	39,
+	41,
+	44,
+	47,
+	47,
+	13,
+	15,
+	33,
+	33,
+	33,
+	30,
+	30,
+	30,
+	26,
+	26,
+	26,
+	27,
+	21,
+	20,
+	24,
 	17,
-	52,
-	23,
-	23,
-	23,
+	18,
+	53,
+	24,
+	24,
+	24,
 	0,
 }
 
@@ -3228,13 +3304,14 @@ func file_bento_remenv_v1_session_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bento_remenv_v1_session_proto_rawDesc), len(file_bento_remenv_v1_session_proto_rawDesc)),
-			NumEnums:      0,
+			NumEnums:      1,
 			NumMessages:   44,
 			NumExtensions: 0,
 			NumServices:   3,
 		},
 		GoTypes:           file_bento_remenv_v1_session_proto_goTypes,
 		DependencyIndexes: file_bento_remenv_v1_session_proto_depIdxs,
+		EnumInfos:         file_bento_remenv_v1_session_proto_enumTypes,
 		MessageInfos:      file_bento_remenv_v1_session_proto_msgTypes,
 	}.Build()
 	File_bento_remenv_v1_session_proto = out.File

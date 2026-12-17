@@ -26,7 +26,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
 )
 
-func (a *App) githubRemote(link string) (forge.Repo, error) { return a.parseRemote(link) }
+func (a *App) githubRemote(link string) (forge.Repo, error) { return a.parseRemoteAs(link, "") }
 
 type findingOut struct {
 	Finding string  `json:"finding"`
@@ -194,7 +194,7 @@ func (a *App) checkFolder(ctx context.Context, raw json.RawMessage) (any, error)
 	} else {
 		out.Note = cmp.Or(out.Note, "a plain folder: no git, so no worktrees, commits or pull requests")
 	}
-	team, _ := a.Files.ReadFile(filepath.Join(r.Root, spacefile.Project.Rel()))
+	team, _ := spacefile.ReadIn(a.Files, r.Root, filepath.Join(r.Root, spacefile.Project.Rel()))
 	for k, v := range spacesettings.TeamValues(team) {
 		out.TeamSettings[k] = v
 		if row, ok := spacesettings.Find(k); ok && row.Script() {
@@ -291,6 +291,9 @@ func (a *App) proposeSpace(ctx context.Context, caller concierge.Caller, t conci
 			return nil, err
 		}
 		f = core.NewSpaceFacts{Folder: dir, Root: r.Root, Branch: r.Branch, Git: r.Git, Create: errors.Is(err, worktree.ErrMissing)}
+		if r.Git && !f.Create {
+			f.Waits = waitsAtAdd(a.Files, r.Root, seen.settings)
+		}
 	}
 	if runsType != core.SandboxNone {
 		det := seen.det
@@ -392,8 +395,15 @@ func (a *App) stageNewSpace(now time.Time, caller concierge.Caller, t concierge.
 	if link {
 		what = "Clone " + typed + " to " + dest + " and add it as the space " + name
 	}
-	return fmt.Sprintf("%s staged: %s (%s); nothing is cloned, written or added until the user approves. Stage the other spaces of this request (one propose_space each), then call request_approval with every row, in the order they run",
-		a.stagedRef(caller.ID, row.Ref), what, strings.Join(parts, ", ")), nil
+	waits := ""
+	switch {
+	case link:
+		waits = " Its space.yml is " + core.CloneWaitsWords + "."
+	case f.Waits > 0:
+		waits = " Once added, its space.yml waits for the user: " + f.WaitsWords() + " They answer in Settings › " + name + " › Overview."
+	}
+	return oswords.Say(fmt.Sprintf("%s staged: %s (%s); nothing is cloned, written or added until the user approves.%s Stage the other spaces of this request (one propose_space each), then call request_approval with every row, in the order they run",
+		a.stagedRef(caller.ID, row.Ref), what, strings.Join(parts, ", "), waits)), nil
 }
 
 var proposedSpaceEditable = []string{core.UseParamName, core.UseParamRuns, core.UseParamAccount, core.UseParamSettings}
@@ -625,7 +635,7 @@ func (a *App) groupRule(sp core.Space, server string, mark core.MCPMark, yours b
 }
 
 func (a *App) waitsReview(sp core.Space, x mcp.Use) bool {
-	if x.Route != mcp.Off {
+	if x.Route != mcp.Off || mcp.Refused(x.Why) {
 		return false
 	}
 	decided, _ := a.State.MCPConsented(sp.ID, "", x.Name, x.Hash())
@@ -655,7 +665,10 @@ func (a *App) spaceServers(caller concierge.Caller, raw json.RawMessage) (any, e
 			Reads: a.groupRule(sp, x.Name, core.MarkReadOnly, yours), Changes: a.groupRule(sp, x.Name, core.MarkNone, yours), Deletes: a.groupRule(sp, x.Name, core.MarkDestructive, yours)}
 		switch x.Route {
 		case mcp.Off:
-			if !o.WaitsReview {
+			switch {
+			case mcp.Refused(x.Why):
+				o.State = x.Why
+			case !o.WaitsReview:
 				o.State = "the user said never in this space"
 			}
 		case mcp.TurnedOff:
@@ -755,9 +768,9 @@ func (a *App) serverReviewRow(sp core.Space, use mcp.Use, word, why string) (cor
 	p := map[string]string{"space": string(sp.ID), "server": use.Name, "hash": use.Hash(), ParamServerUse: word, "why": why}
 	title := map[string]string{"this_space": "Use " + use.Name + " in " + sp.Name, "only_for_a_task": "Use " + use.Name + " for one task in " + sp.Name, "never_here": "Never use " + use.Name + " in " + sp.Name}[word]
 	detail := map[string]string{
-		"this_space":      "every agent of " + sp.Name + " gets it from its next start, until you change it on " + sp.Name + "'s Tools and permissions page",
+		"this_space":      "every agent of " + sp.Name + " gets it from its next start, until you change it on " + sp.Name + "'s MCP and permissions page",
 		"only_for_a_task": "the agent that waits for it gets it, for that worktree only",
-		"never_here":      "no agent of " + sp.Name + " gets it; you can change it on the space's Tools and permissions page",
+		"never_here":      "no agent of " + sp.Name + " gets it; you can change it on the space's MCP and permissions page",
 	}[word]
 	if word == "only_for_a_task" {
 		wt, ok := a.waitingTask(sp, use.Name)
@@ -776,7 +789,7 @@ func (a *App) waitingTask(sp core.Space, server string) (core.ID, bool) {
 		for _, t := range wt.Tabs {
 			for _, p := range t.Panes {
 				for _, x := range p.MCP {
-					if x.Name == server && mcp.Route(x.Route) == mcp.Off {
+					if x.Name == server && mcp.Route(x.Route) == mcp.Off && !mcp.Refused(x.Why) {
 						return wt.ID, true
 					}
 				}

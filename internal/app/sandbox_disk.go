@@ -45,7 +45,7 @@ func (a *App) RefreshSandboxDisk() {
 		return
 	}
 	a.sbx.disk.reading = true
-	s := &sandboxStart{settings: a.State.Sandboxing, det: a.sbx.detection, detected: a.sbx.detected}
+	s := &sandboxStart{settings: settingsSnapshot(a.State.Sandboxing), det: a.sbx.detection, detected: a.sbx.detected}
 	install := a.State.Sandboxing.InstallID
 	spaces := map[core.ID]bool{}
 	layers := map[string]bool{}
@@ -96,7 +96,7 @@ func (a *App) BuildSandboxImage() {
 	}
 	a.sbx.disk.state.Doing, a.sbx.disk.state.Problem, a.sbx.disk.state.Log, a.sbx.disk.state.BuildFailed = "Building bento's image", "", "", false
 	a.beginDiskWait("Docker is building bento's image", usualImageBuild)
-	s := &sandboxStart{settings: a.State.Sandboxing, det: a.sbx.detection, detected: a.sbx.detected}
+	s := &sandboxStart{settings: settingsSnapshot(a.State.Sandboxing), det: a.sbx.detection, detected: a.sbx.detected}
 	a.background(func() {
 		ctx := context.Background()
 		eng, _, err := a.sandboxEngine(ctx, s)
@@ -209,7 +209,7 @@ func (a *App) CleanSandbox() {
 	install := a.State.Sandboxing.InstallID
 	st.Doing, st.Problem = "Cleaning up", ""
 	a.beginDiskWait("Docker is removing what bento no longer uses", usualDiskClean)
-	s := &sandboxStart{settings: a.State.Sandboxing, det: a.sbx.detection, detected: a.sbx.detected}
+	s := &sandboxStart{settings: settingsSnapshot(a.State.Sandboxing), det: a.sbx.detection, detected: a.sbx.detected}
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()

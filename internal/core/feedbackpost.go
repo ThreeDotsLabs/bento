@@ -51,6 +51,7 @@ type FeedbackPostAsked struct {
 	Title, Body string
 	Parts       []FeedbackPart
 	Allowed     []string
+	Files       []PostedFile
 }
 
 type FeedbackPart struct {
@@ -88,12 +89,12 @@ func (a *applier) applyFeedbackPost(cmd Command) error {
 		case run.Secret != nil:
 			return ValidationError{"a key waits: edit it out or press Not a Secret"}
 		}
-		title, body := FeedbackIssue(d, c.Release)
+		title, body := FeedbackIssue(d.withFiles(), c.Release)
 		if bold, _ := FeedbackTooLong(title, body); bold != "" {
 			return ValidationError{"the report is longer than GitHub takes"}
 		}
 		run.Posting, run.Presses, run.Failed, run.Posted = true, 0, nil, nil
-		a.emit(FeedbackPostAsked{Title: title, Body: body, Parts: feedbackParts(d, c.Release), Allowed: slices.Clone(run.Allowed)})
+		a.emit(FeedbackPostAsked{Title: title, Body: body, Parts: feedbackParts(d, c.Release), Allowed: slices.Clone(run.Allowed), Files: d.Files()})
 	case FeedbackSecretFound:
 		run.Posting, run.Secret = false, &c.Secret
 	case FeedbackNotASecret:
@@ -117,6 +118,7 @@ func (a *applier) applyFeedbackPost(cmd Command) error {
 		a.emit(FeedbackChanged{})
 	case FeedbackDone:
 		*run = FeedbackRun{Allowed: run.Allowed}
+		return a.closeFeedbackTab()
 	default:
 		return ErrUnknownCommand
 	}
@@ -142,10 +144,9 @@ func FeedbackSecretWhere(p FeedbackPart, line int) string {
 	return upperFirst(p.Where)
 }
 
-type FeedbackVisibility uint8
-
-const (
-	FeedbackUnread FeedbackVisibility = iota
-	FeedbackPublic
-	FeedbackPrivate
-)
+func FeedbackPublicWords(login string) (bold, rest string) {
+	if login == "" {
+		return "This will be public.", " Anyone can read it on GitHub, under your name there."
+	}
+	return "This will be public.", " Anyone can read it on GitHub, under your name there: " + login + "."
+}

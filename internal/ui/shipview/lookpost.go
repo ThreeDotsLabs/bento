@@ -13,7 +13,6 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -100,7 +99,7 @@ func (u *ShipView) postOn(card core.ApprovalCard, it core.ApprovalItem) string {
 	}
 	mark := u.hostOfItem(it).Words.RefMark
 	if core.PostContextOf(it.Param).OnIssue {
-		mark = forge.GitHubWords.RefMark
+		mark = "#"
 	}
 	if repo := it.Param(core.CommentParamRepo); repo != "" && !u.callerSpace(card, it) {
 		return core.RepoRefName(repo) + mark + n
@@ -245,7 +244,7 @@ func (u *ShipView) LookReview(gtx layout.Context, card core.ApprovalCard, it cor
 	}
 	event := it.Param(core.ReviewParamEvent)
 	verdict := kit.CmpOr(core.ReviewEventWords(event), "Comment")
-	r.Look = asksheet.Row{ID: string(it.ID), Kind: "Review", Value: verdict + " on " + kit.CmpOr(on, "the pull request"), Faint: it.Off, Facts: r.Look.Facts[:0]}
+	r.Look = asksheet.Row{ID: string(it.ID), Kind: "Review", Value: verdict + " on " + kit.CmpOr(on, "the "+u.hostOfItem(it).Words.PR), Faint: it.Off, Facts: r.Look.Facts[:0]}
 	row := &r.Look
 	if cw.LookTicks {
 		row.Check = asksheet.Check{Click: &r.Tick, On: !it.Off}
@@ -272,13 +271,13 @@ func (u *ShipView) reviewBelow(card core.ApprovalCard, it core.ApprovalItem, r *
 	var below []layout.FlexChild
 	if u.ReviewOfOwnPR(it) {
 		below = append(below, layout.Rigid(u.Area(x.SecID("own", ""), func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, reviewOwnWords(it))
+			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, u.reviewOwnWords(it))
 			l.MaxLines = 2
 			return layout.Inset{Bottom: 4}.Layout(gtx, l.Layout)
 		})))
 	}
 	below = append(below, layout.Rigid(u.Area(x.SecID("summary", ""), func(gtx layout.Context) layout.Dimensions {
-		return u.lookText(gtx, card, it, r, "body", id+":body", "No summary: the verdict and the comments go alone")
+		return u.lookText(gtx, card, it, r, "body", id+":body", "No summary — only the verdict and comments will be posted")
 	})))
 	if newer, ok := it.Newer["body"]; ok && card.Open() {
 		below = append(below, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -299,18 +298,20 @@ func (u *ShipView) reviewBelow(card core.ApprovalCard, it core.ApprovalItem, r *
 }
 
 func (u *ShipView) ReviewOfOwnPR(it core.ApprovalItem) bool {
-	return u.Pulls() != nil && core.ReviewOfOwn(it, u.Pulls().GitHubAuth().Login)
+	return u.Pulls() != nil && core.ReviewOfOwn(it, u.itemAuth(it).Login)
 }
 
-func reviewOwnWords(it core.ApprovalItem) string {
-	opened := "You opened " + uiview.PostNumber(atoiOf(it.Param("number")))
-	if atoiOf(it.Param("number")) == 0 {
-		opened = "You open this pull request"
+func (u *ShipView) reviewOwnWords(it core.ApprovalItem) string {
+	w := u.hostOfItem(it).Words
+	n := atoiOf(it.Param("number"))
+	opened := "You opened " + w.Ref(n)
+	if n == 0 {
+		opened = "You opened this " + w.PR
 	}
 	if it.Param(core.ReviewParamEvent) != "COMMENT" {
-		return opened + ": GitHub refuses your approval or request for changes on it"
+		return opened + ": " + w.Site + " refuses your approval or request for changes on it"
 	}
-	return opened + ": GitHub doesn't let you approve it or request changes, only comment"
+	return opened + ": " + w.Site + " doesn't let you approve it or request changes, only comment"
 }
 
 func atoiOf(s string) int {
@@ -325,16 +326,16 @@ func (u *ShipView) reviewVerdictValue(gtx layout.Context, card core.ApprovalCard
 	trigger := func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Max.X = width
 		return u.Area(id+":event", func(gtx layout.Context) layout.Dimensions {
-			pointer.CursorPointer.Add(gtx.Ops)
 			l := u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, value)
 			l.MaxLines = 0
-			return l.Layout(gtx)
+			return kit.ValueFace(gtx, &r.Verdict.Over, r.Verdict.IsOpen(), l.Layout)
 		})(gtx)
 	}
 	return u.Area(id+":value", func(gtx layout.Context) layout.Dimensions {
 		return r.Verdict.LayoutLazy(u.MenusOf(), gtx, trigger, func() []menus.MenuItem {
 			items := make([]menus.MenuItem, 0, len(core.ReviewEvents))
 			own := u.ReviewOfOwnPR(it)
+			w := u.hostOfItem(it).Words
 			for _, e := range core.ReviewEvents {
 				item := menus.MenuItem{Id: id + ":event:" + e.Event, Label: e.Words, Radio: true, Ticked: e.Event == now, Action: func() {
 					if e.Event != now {
@@ -343,7 +344,7 @@ func (u *ShipView) reviewVerdictValue(gtx layout.Context, card core.ApprovalCard
 				}}
 				if own && e.Event != "COMMENT" {
 					item.Disabled, item.Action = true, nil
-					item.Line = "GitHub doesn't let you approve or request changes on your own pull request"
+					item.Line = w.Site + " doesn't let you approve or request changes on your own " + w.PR
 				}
 				items = append(items, item)
 			}

@@ -56,6 +56,8 @@ func (p Place) ForwardsFrom(sandbox SandboxType, pane Pane) bool {
 
 func (p Place) TypedClaudeShellInSandbox(sandboxOn bool) bool { return p.remote() || sandboxOn }
 
+func (p Place) LangServersInSandbox() bool { return p.remote() }
+
 func (p Place) KeepsConversationsOnThisMac() bool { return !p.remote() }
 
 func (p Place) StartsInLoginShell() bool { return !p.remote() }
@@ -90,6 +92,8 @@ func (p Place) OffersAMove() bool { return p.remote() }
 func (p Place) StartIsItsServers() bool { return p.remote() }
 
 func (p Place) ServerKeepsItsPrograms() bool { return p.remote() }
+
+func (p Place) HoldsOpencodesOwnSignIn() bool { return !p.remote() }
 
 func (p Place) AgentsSpace(sp Space) Space {
 	if p.remote() {
@@ -180,6 +184,11 @@ func (p Place) ownSignIn(kind AgentKind) (string, bool) {
 		return p.Name + "'s own " + kind.signInName() + " sign-in", true
 	}
 	return "", false
+}
+
+func (s *State) OpencodeBoxed(paneID ID) bool {
+	pl, ok := s.PlaceOfPane(paneID)
+	return ok && (!pl.HoldsOpencodesOwnSignIn() || s.RunsSandboxed(paneID))
 }
 
 func (s *State) OwnSignIn(paneID ID) (string, bool) {

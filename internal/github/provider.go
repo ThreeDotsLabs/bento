@@ -13,6 +13,8 @@ type Provider struct {
 
 var _ forge.Provider = Provider{}
 
+func (Provider) Kind() forge.Kind { return forge.KindGitHub }
+
 func (Provider) Name() string { return "GitHub" }
 
 func (Provider) Serves(host string) bool { return host == "github.com" }
@@ -42,3 +44,14 @@ func (p Provider) Connect(c forge.Connection) forge.API {
 }
 
 func (Provider) View() forge.HostView { return forge.GitHubView }
+
+func (Provider) Limits() forge.Limits {
+	return forge.Limits{
+		CheckAttachment: CheckAttachment,
+		MaxFileBytes:    100 << 20,
+		MaxDiffFiles:    3000,
+	}
+}
+
+func (Provider) SettingsPage() string { return "Settings › GitHub" }
+func (Provider) SignInLabel() string  { return "Sign In to GitHub…" }

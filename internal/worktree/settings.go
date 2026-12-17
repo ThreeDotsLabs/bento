@@ -5,15 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/git"
+	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 )
 
 type Settings struct {
@@ -41,8 +40,11 @@ func Place(home, main, template, branch string) (string, error) {
 	if strings.TrimSpace(template) == "" {
 		template = DefaultPath
 	}
+	if !spacefile.WorktreeBranchLast(template) {
+		return "", errors.New("worktree.path needs {{ branch }} in its last step: each worktree is a folder of its own, and nothing after its branch can lead it elsewhere")
+	}
 	name := Sanitize(branch)
-	if name == "" {
+	if name == "" || name == "." || name == ".." {
 		return "", fmt.Errorf("branch %q has no letters to name a folder with", branch)
 	}
 	p := branchHole.ReplaceAllString(template, name)
@@ -63,8 +65,8 @@ func Place(home, main, template, branch string) (string, error) {
 	if p == filepath.Clean(main) {
 		return "", errors.New("worktree.path is the main checkout itself: it needs {{ branch }}")
 	}
-	if !branchHole.MatchString(template) {
-		return "", errors.New("worktree.path needs {{ branch }}, or every worktree would go to one folder")
+	if why := loadedFolder(home, filepath.Clean(main), p); why != "" {
+		return "", fmt.Errorf("worktree.path %s %s: a worktree holds the repository's files and its agents write there", template, why)
 	}
 	return p, nil
 }
@@ -140,20 +142,13 @@ func keepOutOfStatus(fsys files.FS, ctx context.Context, r git.Facts, main, path
 	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
 		return
 	}
-	top := strings.Split(filepath.ToSlash(rel), "/")[0]
+	top, err := git.IgnorePattern(strings.Split(filepath.ToSlash(rel), "/")[0])
+	if err != nil {
+		return
+	}
 	p, err := r.Paths(ctx)
 	if err != nil || p.InfoExclude == "" {
 		return
 	}
-	line := "/" + top + "/"
-	if b, err := fsys.ReadFile(p.InfoExclude); err == nil && slices.Contains(strings.Split(string(b), "\n"), line) {
-		return
-	}
-	_ = fsys.MkdirAll(filepath.Dir(p.InfoExclude), 0o755)
-	f, err := fsys.OpenFile(p.InfoExclude, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	fmt.Fprintln(f, line)
+	_ = git.Exclude(fsys, p, "/"+top+"/")
 }

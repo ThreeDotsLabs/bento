@@ -104,7 +104,7 @@ func (s *State) NoReadingWords(acc Account) string {
 
 func LimitsFoot() string {
 	if askLimits {
-		return "Usage · read from its agents' answers. An account no agent runs is asked when you look."
+		return "Usage · read from agent responses. Idle accounts are checked when you view them."
 	}
-	return "Usage · read from its agents' answers."
+	return "Usage · read from agent responses."
 }

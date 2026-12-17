@@ -3,6 +3,7 @@ package ui
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"gioui.org/layout"
 
@@ -93,8 +94,32 @@ var (
 		return core.IsCommand(it)
 	}}
 
+	commitRowSection = rowSection{name: "commit", whole: true, lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine {
+		it := x.It
+		out := []uiview.MergeLine{uiview.FactLine("subject", "Commit", it.Param(core.CommitParamSubject))}
+		by := it.Param(core.CommitParamAuthor)
+		if when, err := time.Parse(time.RFC3339, it.Param(core.CommitParamWhen)); err == nil {
+			by = joinLine(by, commitWhen(u.now, when))
+		}
+		if by != "" {
+			out = append(out, uiview.FactLine("by", "By", by))
+		}
+		if stat := it.Param(core.CommitParamStat); stat != "" {
+			out = append(out, uiview.FactLine("stat", "Changes", stat))
+		}
+		if why := it.Param(core.ShowParamAsks); why != "" {
+			out = append(out, uiview.FactLine("asks", "Asks", why))
+		}
+		return out
+	}, shows: func(_ *UI, _ core.ApprovalCard, it core.ApprovalItem) bool { return core.ShowsCommit(it) }}
+	showPRSection = rowSection{name: "pr", whole: true, lines: func(_ *UI, x *uiview.RowView) []uiview.MergeLine {
+		return []uiview.MergeLine{uiview.FactLine("pr", "Pull request", joinLine(x.It.Param(core.ShowParamPRTitle), x.It.Param(core.ShowParamPRState)))}
+	}, shows: func(_ *UI, _ core.ApprovalCard, it core.ApprovalItem) bool {
+		return it.Param(core.TabParamShows) == core.ShowPR && it.Param(core.ShowParamPRTitle) != ""
+	}}
+
 	runSections     = []rowSection{runCommandSection, commandAlsoSection, commandDangerSection, handWhereSection, commandWhereSection, handWhySection, gitFactsSection}
-	openTabSections = []rowSection{handWhereSection, handCommandSection, handWhySection, gitFactsSection}
+	openTabSections = []rowSection{handWhereSection, commitRowSection, showPRSection, handCommandSection, handWhySection, gitFactsSection}
 	markSections    = []rowSection{markHidesSection, handWhySection, gitFactsSection}
 	handSections    = []rowSection{handWhereSection, handWhySection, gitFactsSection}
 
@@ -124,6 +149,17 @@ func (u *UI) runLook(x *uiview.RowView) lookParts {
 	for i, d := range core.CommandDangers(x.It) {
 		kind, rest := dangerWords(d)
 		p.lost = append(p.lost, lost("danger-"+strconv.Itoa(i), kind, rest))
+	}
+	return p
+}
+
+func (u *UI) openTabLook(x *uiview.RowView) lookParts {
+	p := u.factsLook(x)
+	switch it := x.It; {
+	case core.ShowsCommit(it) && it.Param(core.CommitParamSubject) != "":
+		p.sub = it.Param(core.CommitParamSubject)
+	case it.Param(core.TabParamShows) == core.ShowPR && it.Param(core.ShowParamPRTitle) != "":
+		p.sub = joinLine(it.Param(core.ShowParamPRTitle), it.Param(core.ShowParamPRState))
 	}
 	return p
 }

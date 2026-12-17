@@ -559,7 +559,7 @@ func (u *ShipView) shipCommitItems(wt core.Worktree, card core.ApprovalCard, cm 
 		}
 	}}}
 	if cm.OID == newest {
-		items = append(items, menus.MenuItem{Id: "ship-undo-commit", Label: "Undo Commit", Hint: u.Hint(keymap.ShipUndoCommit), Of: keymap.ShipUndoCommit, Action: func() {
+		items = append(items, menus.MenuItem{Id: "ship-undo-commit", Label: "Undo Commit", Hint: u.Hint(keymap.ShipUndoCommit), Of: keymap.ShipUndoCommit, Danger: true, Action: func() {
 			u.Sink().Push(core.UndoCommit{WorktreeID: wt.ID, OID: cm.OID})
 		}})
 	}

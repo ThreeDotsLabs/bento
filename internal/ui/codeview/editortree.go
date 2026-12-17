@@ -3,6 +3,7 @@ package codeview
 import (
 	"cmp"
 	"fmt"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"image"
 	"path"
@@ -292,6 +293,22 @@ func (u *CodeView) ToggleFiles(wt core.ID) {
 	}
 }
 
+func (u *CodeView) toggleRowDir(wt core.ID, f *uiview.FileRow) {
+	if !f.OwnFold {
+		u.ToggleDir(wt, f.Path)
+		return
+	}
+	if u.ChangedFolds == nil {
+		u.ChangedFolds = map[string]bool{}
+	}
+	k := uiview.DirKey(wt, f.Path)
+	if f.ForcedOpen {
+		u.ChangedFolds[k] = true
+	} else {
+		delete(u.ChangedFolds, k)
+	}
+}
+
 func (u *CodeView) ToggleDir(wt core.ID, dir string) {
 	u.DirOpen.Set(uiview.DirKey(wt, dir), !u.DirOpen.Is(uiview.DirKey(wt, dir)))
 }
@@ -342,7 +359,9 @@ func (u *CodeView) LayoutFileRow(gtx layout.Context, r uiview.TreeRow, h uiview.
 	if chosen {
 		sel.Reset(owner, f.Path)
 		presses := 1
-		if pressed {
+		if pressed && f.Dir {
+			presses = u.FolderPressCount(gtx, id)
+		} else if pressed {
 			presses = u.PressCount(gtx, id)
 		}
 		*h.Sel = uiview.DirKey(wt.ID, f.Path)
@@ -350,7 +369,7 @@ func (u *CodeView) LayoutFileRow(gtx layout.Context, r uiview.TreeRow, h uiview.
 		case f.Dir && presses%2 == 0:
 			u.FocusToolWindowOf(gtx, h.Area)
 		case f.Dir:
-			u.ToggleDir(wt.ID, f.Path)
+			u.toggleRowDir(wt.ID, f)
 			u.FocusToolWindowOf(gtx, h.Area)
 		case presses >= 2:
 			u.Sink().Push(core.OpenFile{WorktreeID: wt.ID, Path: f.Path, Pin: true})
@@ -400,7 +419,7 @@ func (u *CodeView) LayoutFileRow(gtx layout.Context, r uiview.TreeRow, h uiview.
 						return layout.Spacer{Width: theme.IconChevron}.Layout(gtx)
 					}
 					ic := u.Icons().Collapsed
-					if u.DirOpen.Is(uiview.DirKey(wt.ID, f.Path)) || f.ForcedOpen {
+					if f.ForcedOpen || !f.OwnFold && u.DirOpen.Is(uiview.DirKey(wt.ID, f.Path)) {
 						ic = u.Icons().Expanded
 					}
 					return kit.SmallIconColour(gtx, ic, theme.IconChevron, theme.TextFaint)
@@ -523,16 +542,19 @@ func (u *CodeView) FoldFileRow(r uiview.TreeRow, expand bool, sel *string) bool 
 		return expand
 	}
 	open := f.Dir && u.DirOpen.Is(uiview.DirKey(wt, f.Path))
+	if f.OwnFold {
+		open = f.ForcedOpen
+	}
 	switch {
 	case f.Dir && expand && !open:
-		u.ToggleDir(wt, f.Path)
+		u.toggleRowDir(wt, f)
 	case f.Dir && expand:
 		if t, ok := u.FileTreeOf(wt); ok && len(t.Children[f.Path]) > 0 {
 			*sel = uiview.DirKey(wt, t.Children[f.Path][0].Path)
 		}
 	case expand:
 	case open:
-		u.ToggleDir(wt, f.Path)
+		u.toggleRowDir(wt, f)
 	default:
 		parent := path.Dir(f.Path)
 		if parent == "." {
@@ -613,15 +635,26 @@ func shellDir(f uiview.FileRow) string {
 	return ""
 }
 
-func (u *CodeView) FilesChevron(gtx layout.Context, c *widget.Clickable, sp core.Space, wt core.Worktree) layout.Dimensions {
+func (u *CodeView) FilesChevron(gtx layout.Context, c *widget.Clickable, sp core.Space, wt core.Worktree, row bool) layout.Dimensions {
 	if c.Clicked(gtx) {
 		u.ToggleFiles(wt.ID)
 	}
+	open := u.FilesOpen()[wt.ID]
 	ic := u.Icons().Collapsed
-	if u.FilesOpen()[wt.ID] {
+	if open {
 		ic = u.Icons().Expanded
 	}
-	return u.RingedFold(gtx, c, kit.Labelled("worktree-files:"+sp.Name+"/"+wt.DisplayName(), func(gtx layout.Context) layout.Dimensions {
-		return kit.SmallIconColour(gtx, ic, theme.IconChevron, theme.TextFaint)
+	shown := row || open || c.Hovered() || gtx.Source.Focused(c)
+	name := sp.Name + "/" + wt.DisplayName()
+	return u.RingedFold(gtx, c, kit.Labelled("worktree-files:"+name, func(gtx layout.Context) layout.Dimensions {
+		if !shown {
+			m := op.Record(gtx.Ops)
+			dims := kit.SmallIconColour(gtx, ic, theme.IconChevron, theme.TextFaint)
+			m.Stop()
+			return dims
+		}
+		return kit.LabelBox(gtx, "worktree-files-chevron:"+name, func(gtx layout.Context) layout.Dimensions {
+			return kit.SmallIconColour(gtx, ic, theme.IconChevron, theme.TextFaint)
+		})
 	}))
 }

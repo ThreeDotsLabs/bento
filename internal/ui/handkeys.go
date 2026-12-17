@@ -23,7 +23,7 @@ func (u *UI) commitGitKey(a keymap.Action, wt core.Worktree) {
 	case keymap.AddToGit:
 		u.pressEntry(u.GitItems(wt, "", files), "add-to-git", "Add to Git", "No unversioned file selected in the Commit tree")
 	case keymap.KeepOnDisk:
-		u.pressEntry(u.GitItems(wt, "", files), "keep-on-disk", "Keep on Disk", "No new file selected in the Commit tree: an edit to a tracked file can't leave the changes and stay")
+		u.pressEntry(u.GitItems(wt, "", files), "keep-on-disk", "Keep on Disk", "No new file selected in the Commit tree: Keep on Disk only applies to files added to Git.")
 	case keymap.AddToGitignore, keymap.IgnoreForMe:
 		var paths []string
 		for _, f := range files {

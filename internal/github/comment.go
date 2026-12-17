@@ -9,6 +9,9 @@ import (
 )
 
 func (c *Client) IssueComment(ctx context.Context, repo forge.Repo, number int, _ bool, body string) (string, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return "", err
+	}
 	var out struct {
 		URL string `json:"html_url"`
 	}
@@ -17,6 +20,9 @@ func (c *Client) IssueComment(ctx context.Context, repo forge.Repo, number int, 
 }
 
 func (c *Client) PostReview(ctx context.Context, repo forge.Repo, number int, event, body string, comments []forge.ReviewDraft) (string, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return "", err
+	}
 	in := map[string]any{"event": event}
 	if body != "" {
 		in["body"] = body

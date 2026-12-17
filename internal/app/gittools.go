@@ -46,6 +46,7 @@ type gitToolArgs struct {
 type gitToolSeen struct {
 	place      gitPlace
 	dir        string
+	at         core.Place
 	target     gitdiff.Target
 	userEdited []string
 	fresh      core.Freshness
@@ -84,9 +85,12 @@ func (a *App) gitTool(ctx context.Context, caller concierge.Caller, t concierge.
 		}
 	}
 	if repo := seen.remEnv.repo; repo.Name != "" && (t.Kind == core.KindUpdatePR || t.Kind == core.KindRunCI) {
-		if tok := a.tokenOfRepo(repo); tok != "" {
-			if err := a.refuseArchived(ctx, a.remEnvClient(repo, tok), repo); err != nil {
-				return nil, err
+		f := a.forgeFor(repo)
+		if tok := f.Token(); tok != "" {
+			if c, err := f.ClientWithToken(tok); err == nil {
+				if err := a.refuseArchived(ctx, c, repo); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -263,6 +267,7 @@ func (a *App) gitToolSnapshot(caller concierge.Caller, t concierge.Tool, args gi
 		return seen, fmt.Errorf("%s is not your worktree: your access rewrites only your own worktree's commits. Ask the user, or to choose Read and ask in %s", place.wt.DisplayName(), core.AgentTabsCanPlace)
 	}
 	seen.place, seen.dir = place, expandHome(a.Files, place.wt.Path)
+	seen.at = a.State.WorktreePlace(place.wt)
 	seen.target, seen.userEdited = pushTarget(place.wt, place.wt.Branch), slices.Clone(place.wt.UserEdited)
 	if t.Kind == core.KindUpdateWorktree {
 		seen.fresh, seen.freshKnown = a.Freshness(place.wt.ID)
@@ -584,7 +589,7 @@ func (a *App) autoUpdateRow(ctx context.Context, seen gitToolSeen, args gitToolA
 	row := gitRow(seen)
 	sp, wt := seen.place.sp, seen.place.wt
 	name := wt.DisplayName()
-	st := a.freshStanding(ctx, sp.ID, wt, seen.dir)
+	st := a.freshStanding(ctx, sp.ID, wt, seen.at, seen.dir)
 	if st.err != nil {
 		return row, gitReadFailed("Could not read how "+name+" stands against its base", st.err)
 	}
@@ -891,7 +896,7 @@ func (a *App) updatePRRow(ctx context.Context, seen gitToolSeen, args gitToolArg
 		}
 		row.Title, row.Verb = "Update "+pr+"'s branch with "+d.PR.BaseRef, w.Update
 		how := w.Site + " merges " + plural(d.Behind, "commit", "commits") + " of " + d.PR.BaseRef + " into " + d.PR.HeadRef
-		if merges, _ := a.providerFor(remEnv.repo.Host).View().Can(forge.CanUpdateByMerge); !merges {
+		if merges, _ := a.forgeFor(remEnv.repo).View().Can(forge.CanUpdateByMerge); !merges {
 			how = w.Site + " rebases " + d.PR.HeadRef + " onto " + d.PR.BaseRef + ", " + plural(d.Behind, "commit", "commits") + " ahead"
 		}
 		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactWaits, Text: how + ": pull it here after"})

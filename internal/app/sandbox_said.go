@@ -65,6 +65,9 @@ func sentenceThen(sentence string, err error) string {
 type saysItself interface{ Said() string }
 
 func notApproved(waits sandbox.Loosening) error {
+	if waits.NotAllowed != nil {
+		return waits.NotAllowed
+	}
 	what := lowerFirst(waits.Line)
 	if _, command, ok := strings.Cut(waits.Line, ": "); ok && waits.Grant == core.GrantCommand {
 		what = oswords.Say("it runs " + command + " on your Mac")

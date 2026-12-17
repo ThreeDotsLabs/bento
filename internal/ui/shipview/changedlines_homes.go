@@ -111,17 +111,9 @@ func (u *ShipView) showPRFilesUnder(gtx layout.Context, wtID core.ID, number int
 	if !ok {
 		return
 	}
-	as := core.TabPR
-	if pr, ok := u.Pulls().PRForBranch(wt.ID); ok && pr.Number == number {
-		as = core.TabBranch
-	}
-	tab := wt.PR.Tab
-	if tab == core.TabAuto || tab == core.TabPR && wt.PR.Other == 0 {
-		tab = core.TabBranch
-	}
 	switch {
-	case wt.PR.Number != number || tab != as:
-		u.Sink().Push(core.OpenPR{WorktreeID: wt.ID, Number: number, Title: title, As: as, Quiet: true})
+	case wt.PR.Number != number || wt.PR.Shows() != core.TabPR:
+		u.Sink().Push(core.OpenPR{WorktreeID: wt.ID, Number: number, Title: title, As: core.TabPR, Quiet: true})
 	case !wt.PR.Scope.All():
 		u.Sink().Push(core.SetCommitScope{WorktreeID: wt.ID})
 	}

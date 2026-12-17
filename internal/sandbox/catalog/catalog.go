@@ -227,7 +227,7 @@ func (c Catalog) readProofs(ctx context.Context, rs []Result) {
 		case kind == "npm":
 			r.Proof, r.Checks = ProofChecksum, NpmChecks
 		case kind != "aqua":
-			r.Greyed = "who checks its file isn't known: bento reads that from aqua's recipes, and mise gets it with " + kind + ":"
+			r.Greyed = "file verification isn't known (bento reads checksums from aqua recipes, but mise uses " + kind + ":)"
 		case answers[pkg].err != nil:
 			r.Greyed = answers[pkg].err.Error()
 		default:
@@ -246,7 +246,7 @@ func (c Catalog) readProofs(ctx context.Context, rs []Result) {
 func (c Catalog) searchDebian(q string) Group {
 	ix := c.Debian
 	if ix == nil {
-		return Group{Source: FromDebian, Note: "Debian's index isn't read yet"}
+		return Group{Source: FromDebian, Note: "Debian package index isn't loaded yet"}
 	}
 	if q == "" {
 		return Group{Source: FromDebian}

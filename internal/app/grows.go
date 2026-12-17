@@ -10,7 +10,10 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/files"
 )
+
+const maxNoteFile = 16 << 20
 
 func (a *App) cancelPromptRow(row core.ApprovalItem, ag core.Agent, p map[string]string) (core.ApprovalItem, error) {
 	id := core.ID(p[core.PromptParamCancel])
@@ -55,7 +58,7 @@ func (a *App) promptNotes(ag core.Agent, p map[string]string) error {
 			return fmt.Errorf("notes %d: path, line (from 1) and text are required", i+1)
 		}
 		end := max(n.End, n.Line)
-		b, err := a.Files.ReadFile(filepath.Join(expandHome(a.Files, wt.Path), filepath.FromSlash(path)))
+		b, err := files.ReadUnder(a.Files, expandHome(a.Files, wt.Path), path, maxNoteFile)
 		if err != nil {
 			return fmt.Errorf("notes %d: %s is no file of %s", i+1, path, wt.DisplayName())
 		}

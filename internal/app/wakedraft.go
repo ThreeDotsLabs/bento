@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/agents"
@@ -10,7 +11,10 @@ import (
 
 func (a *App) handWakeDraft(now time.Time, s *session, ag core.Agent, idle bool) bool {
 	d := ag.WakeDraft
-	if d.Empty() || !ag.Ready || !idle || ag.Unsent || ag.OutboxHeld || !sessionDrew(s) || a.atPassword(ag.PaneID) {
+	if d.Handing {
+		return false
+	}
+	if d.Empty() || !idle || !ag.WakeDraftGoes() || !sessionDrew(s) || a.atPassword(ag.PaneID) {
 		return true
 	}
 	if d.Moved && len(ag.Outbox) > 0 {
@@ -29,33 +33,66 @@ func (a *App) handWakeDraft(now time.Time, s *session, ag core.Agent, idle bool)
 		return true
 	}
 	s.typing = true
+	a.apply(now, core.WakeDraftHanding{PaneID: ag.PaneID, Text: d.Text, Handing: true})
 	run := s.run
 	a.background(func() {
 		images := a.asTheAgentReads(s, d.Images)
 		got, err := run.Prompt(context.Background(), agents.Prompt{Text: d.Text, Images: images, Unsent: true})
 		a.post(func() {
 			s.typing = false
+			now := a.now()
 			if a.sessions.get(ag.PaneID) != s {
+				a.apply(now, core.WakeDraftHanding{PaneID: ag.PaneID, Text: d.Text})
 				return
 			}
-			now := a.now()
 			if err != nil {
+				a.apply(now, core.WakeDraftHanding{PaneID: ag.PaneID, Text: d.Text})
 				while := "woke"
 				if d.Moved {
 					while = "moved"
 				}
-				again := core.SetWakeDraft{PaneID: ag.PaneID, Text: d.Text, Images: d.Images, Send: d.Send}
+				left := d
+				if cur, ok := a.State.AgentForPane(ag.PaneID); ok && !cur.WakeDraft.Empty() {
+					left = cur.WakeDraft
+				}
+				again := core.SetWakeDraft{PaneID: ag.PaneID, Text: left.Text, Images: left.Images, Send: left.Send}
 				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not type into " + agentName(ag),
 					Body:    errThen(err, "What you typed while it "+while+" stays in its tab."),
 					Actions: []core.NoticeAction{{Label: "Try Again", Cmd: again}}}})
 				return
 			}
 			a.imagesUnsure(now, s, ag, got.MissedImages, images)
+			var next core.WakeDraft
+			if cur, ok := a.State.AgentForPane(ag.PaneID); ok {
+				next = cur.WakeDraft
+			}
 			a.wakeDraftIn(now, ag, d.Text)
+			a.wakeDraftNext(now, s, ag, d.Text, next)
 			a.deliverOutbox(now, ag.ID)
 		})
 	})
 	return false
+}
+
+func (a *App) wakeDraftNext(now time.Time, s *session, ag core.Agent, typed string, next core.WakeDraft) {
+	rest, ok := strings.CutPrefix(next.Next, typed)
+	if !ok {
+		if next.Next != "" {
+			a.apply(now, core.SetWakeDraft{PaneID: ag.PaneID, Text: next.Next, Images: next.Images, Send: next.NextSend})
+		}
+		return
+	}
+	t := s.terminal()
+	if t == nil {
+		return
+	}
+	if rest != "" {
+		_ = t.Paste(rest)
+	}
+	if next.NextSend {
+		_ = t.Write([]byte("\r"))
+		a.apply(now, core.SetAgentUnsent{AgentID: ag.ID, Unsent: false})
+	}
 }
 
 func (a *App) wakeDraftIn(now time.Time, ag core.Agent, text string) {

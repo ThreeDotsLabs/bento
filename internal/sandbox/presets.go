@@ -21,11 +21,12 @@ func Balanced(t core.SandboxType) core.Sandbox {
 }
 
 type Loosening struct {
-	Line  string
-	Short string
-	Opt   Option
-	Grant core.GrantKind
-	Value string
+	Line       string
+	Short      string
+	Opt        Option
+	Grant      core.GrantKind
+	Value      string
+	NotAllowed error
 }
 
 func Loosenings(sb core.Sandbox, image string) []Loosening {
@@ -35,7 +36,7 @@ func Loosenings(sb core.Sandbox, image string) []Loosening {
 	var out []Loosening
 	switch {
 	case sb.Docker == core.DockerSocket && sb.Type == core.SandboxVM:
-		out = append(out, Loosening{Line: "VM's Docker: everything the VM holds, past the git and .bento rules", Short: "VM's Docker", Opt: OptDocker, Grant: core.GrantSocket, Value: "vm"})
+		out = append(out, Loosening{Line: "VM's Docker: sees everything in the VM, bypassing git and .bento rules", Short: "VM's Docker", Opt: OptDocker, Grant: core.GrantSocket, Value: "vm"})
 	case sb.Docker == core.DockerSocket:
 		out = append(out, Loosening{Line: "Docker socket: any folder on your Mac", Short: "Docker socket", Opt: OptDocker, Grant: core.GrantSocket, Value: "socket"})
 	}
@@ -60,7 +61,7 @@ func Loosenings(sb core.Sandbox, image string) []Loosening {
 		out = append(out, Loosening{Line: "Skills from your home folder: readable and writable", Short: "Home skills writable", Opt: OptSkills, Grant: core.GrantSkills, Value: string(core.SkillsWrite)})
 	}
 	if sb.Tools == core.ToolsAll {
-		out = append(out, Loosening{Line: "Your other spaces: agents know every other space exists and see what is in progress there (no code)", Short: "Every other space known and seen", Opt: OptTools, Grant: core.GrantToolsAll, Value: "all"})
+		out = append(out, Loosening{Line: "Your other spaces: agents can list other spaces and see what is in progress there (no code)", Short: "Every other space known and seen", Opt: OptTools, Grant: core.GrantToolsAll, Value: "all"})
 	}
 	for _, m := range sb.Mounts {
 		mode := "writable"
@@ -165,8 +166,13 @@ func MountValue(m core.SandboxMount) string {
 	return fmt.Sprintf("%s → %s ro=%t", m.Source, target, m.ReadOnly)
 }
 
-func Ungranted(sb core.Sandbox, sp core.Space, image string, st core.SandboxSettings) []Loosening {
+func Ungranted(sb core.Sandbox, sp core.Space, image string, st core.SandboxSettings, allowed func(core.Sandbox) error) []Loosening {
 	var out []Loosening
+	if allowed != nil {
+		if err := allowed(sb); err != nil {
+			out = append(out, Loosening{Line: err.Error(), Short: "Not allowed", NotAllowed: err})
+		}
+	}
 	for _, l := range Loosenings(sb, image) {
 		if l.Grant != core.GrantCommand || st.Granted(l.Grant, sp.ID, sp.Repo(), l.Value) {
 			continue
@@ -177,6 +183,15 @@ func Ungranted(sb core.Sandbox, sp core.Space, image string, st core.SandboxSett
 		out = append(out, l)
 	}
 	return out
+}
+
+func NotAllowedIn(pending []Loosening) error {
+	for _, l := range pending {
+		if l.NotAllowed != nil {
+			return l.NotAllowed
+		}
+	}
+	return nil
 }
 
 func Modified(sb core.Sandbox) bool {

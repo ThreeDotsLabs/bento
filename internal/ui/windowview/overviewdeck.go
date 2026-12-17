@@ -66,6 +66,7 @@ type ovDeckView struct {
 	pause                                                            ovPause
 	latePrompt                                                       ovPause
 	gone                                                             core.ID
+	goneHeard                                                        bool
 	pauseTag                                                         int
 	sentHeld                                                         OvSentHeld
 	doneBtn, interruptBtn, copyBtn, restartBtn, closeBtn, openTabBtn widget.Clickable
@@ -160,7 +161,7 @@ func (d *ovDeckView) follow(u *WindowView, gtx layout.Context, v *OverviewView) 
 		}
 	}
 	front := u.State().InFront()
-	if front != d.front {
+	if front != d.front || d.backAfterSend(front) {
 		d.met(u, v, front, gtx.Now)
 	}
 	d.backFromElsewhere(u, v, front, gtx.Now)
@@ -175,6 +176,17 @@ func (d *ovDeckView) follow(u *WindowView, gtx layout.Context, v *OverviewView) 
 		return
 	}
 	d.answeredElsewhere(u, v, front)
+}
+
+func (d *ovDeckView) backAfterSend(front core.ID) bool {
+	if d.gone == "" || front != d.gone {
+		return false
+	}
+	if !d.goneHeard {
+		d.goneHeard = true
+		return false
+	}
+	return true
 }
 
 func (d *ovDeckView) backFromElsewhere(u *WindowView, v *OverviewView, front core.ID, now time.Time) {
@@ -714,6 +726,12 @@ func (d *ovDeckView) layout(u *WindowView, gtx layout.Context, v *OverviewView, 
 		gtx.Constraints = layout.Exact(card.Size())
 		d.card(u, gtx, v, s)
 	}()
+	if alpha <= 0 {
+		func() {
+			defer clip.Rect(card).Push(gtx.Ops).Pop()
+			event.Op(gtx.Ops, &d.scrim)
+		}()
+	}
 	d.pausePresses(u, gtx, id, card)
 }
 
@@ -1424,7 +1442,7 @@ func (d *ovDeckView) actButton(u *WindowView, gtx layout.Context, c *widget.Clic
 }
 
 func (d *ovDeckView) agentClose(u *WindowView, gtx layout.Context, s *OvShown, key string) layout.Dimensions {
-	tip := fmt.Sprintf("Closes %s's tab in %s (%s). Its worktree and changes stay. %s brings it back.", s.Agent.Name, whereOf(s), u.Hint(keymap.OverviewClose), u.Hint(keymap.OverviewUndo))
+	tip := fmt.Sprintf("Close %s in %s (%s; %s to undo). Worktree and changes stay.", s.Agent.Name, whereOf(s), u.Hint(keymap.OverviewClose), u.Hint(keymap.OverviewUndo))
 	return u.Tipped(gtx, "overview:close-finished", tip, func(gtx layout.Context) layout.Dimensions {
 		return u.ShipButton(gtx, &d.agentCloseBtn, "overview:close-finished", "Close", key, kit.ButtonTintClose)
 	})

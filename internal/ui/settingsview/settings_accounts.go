@@ -30,6 +30,8 @@ type accountsPage struct {
 	typeRows     []agentTypeRow
 	editTypes    widget.Clickable
 	agentPick    newSpaceAgentPick
+	newAgents    newAgentsPick
+	groupTop     bool
 	addType      widget.Clickable
 	saveTypes    widget.Clickable
 	typesCancel  widget.Clickable
@@ -42,26 +44,27 @@ type accountsPage struct {
 
 	joined, inPanel bool
 
-	more         widget.Clickable
-	moreMenu     menus.Menu
-	renaming     bool
-	focusName    bool
-	name         widget.Editor
-	nameFor      core.ID
-	rename       widget.Clickable
-	renameCancel widget.Clickable
-	test         widget.Clickable
-	useNew       widget.Bool
-	signInBtns   map[core.SignInPlace]*widget.Clickable
-	elseBtn      widget.Clickable
-	elseMenu     menus.Menu
-	signInLooked core.ID
-	newToken     widget.Editor
-	replacing    bool
-	replace      widget.Clickable
-	saveToken    widget.Clickable
-	signInAgain  widget.Clickable
-	whatGets     widget.Clickable
+	more             widget.Clickable
+	moreMenu         menus.Menu
+	renaming         bool
+	focusName        bool
+	name             widget.Editor
+	nameFor          core.ID
+	rename           widget.Clickable
+	renameCancel     widget.Clickable
+	test             widget.Clickable
+	useNew           widget.Bool
+	signInBtns       map[core.SignInPlace]*widget.Clickable
+	signInAnswerBtns map[string]*widget.Clickable
+	elseBtn          widget.Clickable
+	elseMenu         menus.Menu
+	signInLooked     core.ID
+	newToken         widget.Editor
+	replacing        bool
+	replace          widget.Clickable
+	saveToken        widget.Clickable
+	signInAgain      widget.Clickable
+	whatGets         widget.Clickable
 
 	editOn     bool
 	editing    core.Account
@@ -152,7 +155,8 @@ func (u *SettingsView) accountsPage(gtx layout.Context) layout.Dimensions {
 	p := &u.Settings.acc
 	if p.rows == nil {
 		p.rows = map[core.ID]*widget.Clickable{}
-		p.name.SingleLine, p.token.SingleLine, p.token.Mask = true, true, '•'
+		p.name.SingleLine, p.name.Submit = true, true
+		p.token.SingleLine, p.token.Mask = true, '•'
 		p.newToken.SingleLine, p.newToken.Mask = true, '•'
 		p.addName.SingleLine, p.value.SingleLine, p.url.SingleLine = true, true, true
 		for _, f := range []*modelForm{&p.form, &p.page} {
@@ -182,8 +186,8 @@ func (u *SettingsView) accountsPage(gtx layout.Context) layout.Dimensions {
 	}
 	if j := &u.Settings.jump; j.pending && j.page == uiview.PageAccounts {
 		j.pending = false
-		if j.entry == "settings:new-space-agent" {
-			p.list.ScrollTo(1)
+		if !p.groupTop && (j.entry == "settings:new-space-agent" || strings.HasPrefix(j.entry, "settings:new-agents:")) {
+			p.list.ScrollTo(newAgentsGroupInList)
 		}
 	}
 	if p.sheet != "" {
@@ -216,8 +220,9 @@ func (u *SettingsView) accountsPageBody(gtx layout.Context) layout.Dimensions {
 			return u.accountDetail(gtx)
 		})
 	}
+	p.joined = gtx.Constraints.Max.X >= gtx.Dp(accountListW+16+accountDetailMin)
+	p.groupTop = p.joined && gtx.Constraints.Max.Y >= gtx.Dp(newAgentsTopMinH)
 	panes := func(gtx layout.Context) layout.Dimensions {
-		p.joined = gtx.Constraints.Max.X >= gtx.Dp(accountListW+16+accountDetailMin)
 		if !p.joined {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Flexed(0.4, u.accountList),
@@ -235,6 +240,12 @@ func (u *SettingsView) accountsPageBody(gtx layout.Context) layout.Dimensions {
 		)
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !p.groupTop {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Bottom: 12}.Layout(gtx, u.newAgentsGroup)
+		}),
 		layout.Flexed(1, panes),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if p.err == "" || p.sheet == "add" {

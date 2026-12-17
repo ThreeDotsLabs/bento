@@ -123,7 +123,7 @@ func (u *UI) LinkPreview(found core.LinkTargets) string {
 		if found.Targets[0].Dir {
 			what = "folders"
 		}
-		return fmt.Sprintf("%s · %d %s, click to pick", found.Text, n, what)
+		return fmt.Sprintf("%s · %d %s", found.Text, n, what)
 	}
 	t := found.Targets[0]
 	p := t.Path
@@ -135,7 +135,7 @@ func (u *UI) LinkPreview(found core.LinkTargets) string {
 	case t.Dir && known && wt.ID == u.state.ActiveWorktreeID:
 		return strings.TrimSuffix(p, "/") + "/ · folder, shown in Files"
 	case t.Dir && known && t.Path == "":
-		return wt.DisplayName() + " · worktree, click to go to it"
+		return wt.DisplayName() + " · worktree"
 	case t.Dir && known:
 		return strings.TrimSuffix(p, "/") + "/ · folder of " + wt.DisplayName() + ", shown in Files"
 	case t.Dir:

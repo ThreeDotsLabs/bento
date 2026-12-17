@@ -16,6 +16,7 @@ import (
 )
 
 type Kit struct {
+	markOver                          bool
 	ringsAsked                        int
 	ringLive                          []ringArrival
 	RingStill                         bool
@@ -44,6 +45,11 @@ type Kit struct {
 	Tags                              map[string]*int
 	TipWarmUntil                      time.Time
 	StickyTip                         *Tooltip
+	PinnedTip                         *Tooltip
+	ptrUp, ringUp                     boxUp
+	hoverTip                          *Tooltip
+	keysSeen, keyFrame                uint64
+	keyEver                           bool
 	Away                              bool
 	ringTipNow                        *Tooltip
 	ringTipRow                        bool

@@ -69,7 +69,7 @@ func (u *SettingsView) usageRows(b *PageRows) {
 		barOn = 1
 	}
 	b.Row(u.macRow("usage.compact", LookRow{ID: "settings:usage-bar", Label: "Status bar shows", Named: "Status bar shows: all windows, or session and the tightest weekly",
-		Control: u.choicePopUp("settings:usage-bar", bar, barOn, func(i int) { s.compact.Value = i == 1 })}), "All windows, or the session and the tightest weekly window.")
+		Control: u.choicePopUp("settings:usage-bar", bar, barOn, func(i int) { s.compact.Value = i == 1 })}), "")
 
 	b.Group("thresholds", "Thresholds", nil)
 	field := func(id string, ed *widget.Editor) layout.Widget {

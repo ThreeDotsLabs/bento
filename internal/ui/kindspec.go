@@ -109,7 +109,7 @@ func init() {
 		core.KindOpenIssue:          {sections: issueToolSections, look: (*UI).factsLook},
 		core.KindShareFeedback:      {sections: feedbackSections, look: (*UI).factsLook},
 		core.KindStarBento:          {sections: starSections, look: (*UI).factsLook},
-		core.KindOpenTab:            {sections: openTabSections, look: (*UI).factsLook},
+		core.KindOpenTab:            {sections: openTabSections, look: (*UI).openTabLook},
 		core.KindInterrupt:          {sections: handSections, look: (*UI).factsLook},
 		core.KindCloseSpace:         {sections: handSections, look: (*UI).factsLook},
 		core.KindMark:               {sections: markSections, look: (*UI).markLook},

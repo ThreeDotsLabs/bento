@@ -50,6 +50,18 @@ const (
 	TabIssues PRWindowTab = "issues"
 )
 
+func (v PRView) Shows() PRWindowTab {
+	switch v.Tab {
+	case TabIssues:
+		return TabIssues
+	case TabPR, TabBranch:
+		if v.Number > 0 {
+			return TabPR
+		}
+	}
+	return TabList
+}
+
 type BranchReview struct {
 	Open     bool        `json:"open,omitempty"`
 	Base     string      `json:"base,omitempty"`
@@ -85,6 +97,7 @@ type OpenPR struct {
 	As         PRWindowTab
 	Quiet      bool
 	At         ID
+	Background bool
 }
 
 type LeavePR struct{ WorktreeID ID }
@@ -94,10 +107,7 @@ type SetPRTab struct {
 	Tab        PRWindowTab
 }
 
-type ClosePRTab struct{ WorktreeID ID }
-
 type OpenBranchReview struct{ WorktreeID ID }
-type CloseBranchReview struct{ WorktreeID ID }
 
 type SetBranchBase struct {
 	WorktreeID ID
@@ -211,31 +221,35 @@ type SetPRHideGenerated struct{ On bool }
 type SetPRHideIdentical struct{ On bool }
 type SetPRTree struct{ On bool }
 
+type SetFilesHideUnchanged struct{ On bool }
+
 type SetChangedLinesShown struct{ Shown bool }
 
-func (OpenPR) isCommand()             {}
-func (LeavePR) isCommand()            {}
-func (SetPRTab) isCommand()           {}
-func (ClosePRTab) isCommand()         {}
-func (OpenBranchReview) isCommand()   {}
-func (CloseBranchReview) isCommand()  {}
-func (SetBranchBase) isCommand()      {}
-func (SelectBranchFile) isCommand()   {}
-func (SelectPRFile) isCommand()       {}
-func (SetCommitScope) isCommand()     {}
-func (RefreshPRs) isCommand()         {}
-func (PRAction) isCommand()           {}
-func (CreatePR) isCommand()           {}
-func (CancelCreatePR) isCommand()     {}
-func (GitHubLogin) isCommand()        {}
-func (GitHubLogout) isCommand()       {}
-func (SetPRSort) isCommand()          {}
-func (SetPRHideReviewed) isCommand()  {}
-func (SetPRHideGenerated) isCommand() {}
-func (SetPRHideIdentical) isCommand() {}
-func (SetPRTree) isCommand()          {}
+type SetCommitsShown struct{ Shown bool }
+
+func (OpenPR) isCommand()                {}
+func (LeavePR) isCommand()               {}
+func (SetPRTab) isCommand()              {}
+func (OpenBranchReview) isCommand()      {}
+func (SetBranchBase) isCommand()         {}
+func (SelectBranchFile) isCommand()      {}
+func (SelectPRFile) isCommand()          {}
+func (SetCommitScope) isCommand()        {}
+func (RefreshPRs) isCommand()            {}
+func (PRAction) isCommand()              {}
+func (CreatePR) isCommand()              {}
+func (CancelCreatePR) isCommand()        {}
+func (GitHubLogin) isCommand()           {}
+func (GitHubLogout) isCommand()          {}
+func (SetPRSort) isCommand()             {}
+func (SetPRHideReviewed) isCommand()     {}
+func (SetPRHideGenerated) isCommand()    {}
+func (SetPRHideIdentical) isCommand()    {}
+func (SetPRTree) isCommand()             {}
+func (SetFilesHideUnchanged) isCommand() {}
 
 func (SetChangedLinesShown) isCommand() {}
+func (SetCommitsShown) isCommand()      {}
 
 type PROpened struct {
 	WorktreeID ID
@@ -284,10 +298,8 @@ func (a *applier) applyPR(cmd Command) error {
 			a.retitleDiffTab(wt)
 		}
 		switch c.As {
-		case TabPR:
-			wt.PR.Other, wt.PR.Tab = c.Number, TabPR
-		case TabBranch, TabAuto:
-			wt.PR.Tab = TabBranch
+		case TabPR, TabBranch, TabAuto:
+			wt.PR.Tab, wt.PR.Other = TabPR, 0
 		default:
 			return ValidationError{"unknown tab " + string(c.As)}
 		}
@@ -297,6 +309,10 @@ func (a *applier) applyPR(cmd Command) error {
 			return nil
 		}
 		tab := prTabOf(wt)
+		if c.Background {
+			a.openPRBehind(sp, wt, tab, c)
+			return nil
+		}
 		if tab == nil {
 			t := Tab{ID: a.s.newID("tab"), Title: PRTabTitle(c.Number, c.Title)}
 			a.addTab(a.s.homeOf(wt), t, PanePR, "", "")
@@ -340,38 +356,14 @@ func (a *applier) applyPR(cmd Command) error {
 		a.notePRTab(wt)
 		a.emit(PRChanged{wt.ID})
 		return nil
-	case ClosePRTab:
-		_, wt := a.s.worktree(c.WorktreeID)
-		if wt == nil {
-			return NotFoundError{"worktree", c.WorktreeID}
-		}
-		if wt.PR.Number != 0 && wt.PR.Number == wt.PR.Other {
-			wt.PR.Number, wt.PR.Selected, wt.PR.InDiff = 0, "", false
-			a.retitleDiffTab(wt)
-		}
-		wt.PR.Other = 0
-		if wt.PR.Tab == TabPR {
-			wt.PR.Tab = TabBranch
-		}
-		a.emit(PRChanged{wt.ID})
-		return nil
 	case OpenBranchReview:
 		_, wt := a.s.worktree(c.WorktreeID)
 		if wt == nil {
 			return NotFoundError{"worktree", c.WorktreeID}
 		}
-		wt.PR.Branch.Open, wt.PR.Tab = true, TabBranch
+		wt.PR.Branch.Open = true
 		a.emit(PRChanged{wt.ID})
 		a.emit(BranchReviewRequested{wt.ID})
-		return nil
-	case CloseBranchReview:
-		_, wt := a.s.worktree(c.WorktreeID)
-		if wt == nil {
-			return NotFoundError{"worktree", c.WorktreeID}
-		}
-		wt.PR.Branch.Open, wt.PR.Branch.InDiff = false, false
-		a.retitleDiffTab(wt)
-		a.emit(PRChanged{wt.ID})
 		return nil
 	case SetBranchBase:
 		_, wt := a.s.worktree(c.WorktreeID)
@@ -387,14 +379,12 @@ func (a *applier) applyPR(cmd Command) error {
 		if wt == nil {
 			return NotFoundError{"worktree", c.WorktreeID}
 		}
-		if !wt.PR.Branch.Open {
-			return ValidationError{"no branch review open"}
-		}
 		p := strings.TrimSpace(c.Path)
 		if p == "" {
 			return ValidationError{"no file selected"}
 		}
 		wt.PR.Branch.Selected, wt.PR.Branch.InDiff, wt.PR.InDiff = p, true, false
+		wt.PR.Branch.Open = true
 		a.emit(PRChanged{wt.ID})
 		return a.showDiffTab(sp, wt, BranchDiffTabPrefix+path.Base(p), c.Open, c.Browse)
 	case SetCommitScope:
@@ -541,8 +531,16 @@ func (a *applier) applyPR(cmd Command) error {
 		a.s.Settings.PRTree = c.On
 		a.emit(SettingsChanged{})
 		return nil
+	case SetFilesHideUnchanged:
+		a.s.Settings.FilesHideUnchanged = c.On
+		a.emit(SettingsChanged{})
+		return nil
 	case SetChangedLinesShown:
 		a.s.Settings.ChangedLinesShown = c.Shown
+		a.emit(SettingsChanged{})
+		return nil
+	case SetCommitsShown:
+		a.s.Settings.CommitsShown = c.Shown
 		a.emit(SettingsChanged{})
 		return nil
 	}
@@ -635,5 +633,29 @@ func PastedName(path string, fromClipboard bool, taken func(string) bool) string
 		if !taken(name) {
 			return name
 		}
+	}
+}
+
+func (a *applier) openPRBehind(sp *Space, wt *Worktree, tab *Tab, c OpenPR) {
+	if tab == nil {
+		id := a.s.newID("tab")
+		a.insertTab(a.s.homeOf(wt), Tab{ID: id, Title: PRTabTitle(c.Number, c.Title)}, PanePR, "", "", "", -1, nil)
+		t := prTabOf(wt)
+		t.only().PR = c.Number
+		t.only().Unseen = true
+		if wt.ActiveTabID == "" {
+			a.setSelectionIfActive(sp.ID, wt.ID, id)
+		}
+		return
+	}
+	if tab.only().PR != c.Number || !tab.Renamed {
+		tab.only().PR = c.Number
+		tab.Renamed = false
+		tab.Title = PRTabTitle(c.Number, c.Title)
+		a.emit(Renamed{tab.ID})
+	}
+	if tab.ID != a.s.visibleTab() {
+		tab.only().Unseen = true
+		a.emit(PaneChanged{tab.only().ID})
 	}
 }

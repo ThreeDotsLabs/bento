@@ -80,17 +80,17 @@ func (a *applier) applyGitHubTab(cmd Command) error {
 	switch c := cmd.(type) {
 	case OpenGitHubLink:
 		if _, _, ok := GitHubRef(c.Link); !ok {
-			return ValidationError{"not a link to a GitHub issue or pull request: " + strings.TrimSpace(c.Link)}
+			return ValidationError{"not a link to an issue or pull/merge request: " + strings.TrimSpace(c.Link)}
 		}
 		if a.s.ActiveWorktreeID == "" {
-			return ValidationError{"no worktree is open: a GitHub tab opens in one"}
+			return ValidationError{"no worktree is open: an issue or pull/merge request tab opens in one"}
 		}
 		a.emit(GitHubLinkOpenRequested{Link: strings.TrimSpace(c.Link), WorktreeID: a.s.ActiveWorktreeID})
 		return nil
 	case OpenGitHubTab:
 		ref, pull, ok := GitHubRef(c.Link)
 		if !ok {
-			return ValidationError{"not a link to a GitHub issue or pull request: " + strings.TrimSpace(c.Link)}
+			return ValidationError{"not a link to an issue or pull/merge request: " + strings.TrimSpace(c.Link)}
 		}
 		sp, wt := a.s.worktree(c.WorktreeID)
 		if wt == nil {

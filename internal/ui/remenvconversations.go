@@ -127,7 +127,7 @@ func (u *UI) remEnvConversationsRow(b *settingsview.PageRows, h core.RemEnv) {
 				return u.RowButton(gtx, &s.convShow, "btn:remenv-conversations", "Show…")
 			}),
 		)
-	}}, "The conversations kept on "+h.Name+". Remove bento's Server copies them to This Mac, then deletes them there. Click one to open it in an agent tab on "+h.Name+".")
+	}}, "Conversations stored on "+h.Name+". Remove bento's Server copies them to This Mac before deleting them there.")
 }
 
 func (u *UI) remEnvConvShown() (core.RemEnv, bool) {
@@ -562,7 +562,6 @@ func (u *UI) convRow(c *gesture.Click, r core.RemEnvConversation, h core.RemEnv,
 			kit.LabelBox(gtx, id, func(gtx layout.Context) layout.Dimensions { call.Add(gtx.Ops); return dims })
 		} else {
 			kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
-				pointer.CursorPointer.Add(gtx.Ops)
 				c.Add(gtx.Ops)
 				call.Add(gtx.Ops)
 				return dims

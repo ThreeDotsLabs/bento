@@ -13,6 +13,8 @@ type commitsCache struct {
 	mu      sync.Mutex
 	logs    map[string]*logEntry
 	scopes  map[string]*scopeEntry
+	shown   map[string]*shownEntry
+	named   map[string]namedEntry
 	reading map[string]bool
 }
 

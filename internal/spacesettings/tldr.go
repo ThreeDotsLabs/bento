@@ -69,7 +69,7 @@ func ReadTldr(in TldrIn) Tldr {
 		case sb.Type == core.SandboxVM:
 			can("Run as root inside the VM", "the VM is the sandbox; never root on your Mac", "")
 		case sb.Type == core.SandboxDocker && sb.AllowSudo:
-			can("Run as root inside its container", "what sudo installs goes with the container", "sandbox.allow-sudo")
+			can("Run as root inside its container", "changes made with sudo stay inside the container", "sandbox.allow-sudo")
 		default:
 			cant("Run as root", "sudo is off", "sandbox.allow-sudo")
 		}
@@ -97,9 +97,9 @@ func ReadTldr(in TldrIn) Tldr {
 		}
 		switch sb.Skills {
 		case core.SkillsWrite:
-			can("Change the skills in your home folder", "~/.claude/skills and where its links lead; Codex: ~/.agents/skills, ~/.codex/skills", "sandbox.skills")
+			can("Change the skills in your home folder", "~/.claude/skills (following symlinks); Codex: ~/.agents/skills, ~/.codex/skills", "sandbox.skills")
 		case core.SkillsOff:
-			cant("Use the skills in your home folder", "the project's own stay", "sandbox.skills")
+			cant("Use the skills in your home folder", "project skills still load", "sandbox.skills")
 		}
 		if t := toolsWords(sb.Toolchains); t != "" {
 			where := "on Linux"
@@ -125,9 +125,9 @@ func ReadTldr(in TldrIn) Tldr {
 
 	switch {
 	case sb.Tools == core.ToolsOff:
-		cant("Use bento's MCP", "off for this space: no cards from them (commit, push, pull request, new worktree); they work in their files and terminal only", "sandbox.tools")
+		cant("Use bento's MCP", "no action cards; files and terminal only", "sandbox.tools")
 	case !sb.Contains():
-		can("Know and see every space of yours", "with no sandbox of theirs, bento can't hide one from them", "sandbox.other-spaces.*")
+		can("Know and see all your other spaces", "without a sandbox, bento can't hide them", "sandbox.other-spaces.*")
 	default:
 		every := sb.EveryOther()
 		switch {
@@ -138,7 +138,7 @@ func ReadTldr(in TldrIn) Tldr {
 		case every.Know:
 			can("Know your other spaces exist", "name, folder and repository", "sandbox.other-spaces.*")
 		default:
-			cant("Know your other spaces", "they learn of one only if you name it", "sandbox.other-spaces.*")
+			cant("Know your other spaces", "only if you mention one", "sandbox.other-spaces.*")
 		}
 		for _, o := range in.Others {
 			r := sb.ReachIn(o.Path, in.Home)
@@ -153,14 +153,14 @@ func ReadTldr(in TldrIn) Tldr {
 			case r.Know:
 				can("Know "+o.Name+" exists", "name, folder and repository", "sandbox.other-spaces.*")
 			default:
-				cant("Know "+o.Name, "they learn of it only if you name it", "sandbox.other-spaces.*")
+				cant("Know "+o.Name, "only if you mention it", "sandbox.other-spaces.*")
 			}
 		}
 	}
 	if !in.NoGit {
 		asks("Push, open pull requests", "on a card for you", "")
 		if in.GitHubRepo != "" {
-			asks("Read other repositories on GitHub", in.GitHubRepo+" reads at once", "mac.github-reads")
+			asks("Read other repositories on GitHub", "reads in "+in.GitHubRepo+" don't ask", "mac.github-reads")
 		}
 	}
 	in.servers(can, asks, cant)
@@ -189,7 +189,7 @@ func (in TldrIn) git(can, asks, cant func(text, why, key string)) {
 	sb := in.Sandbox
 	switch {
 	case sb.Git == core.GitHidden:
-		cant("Use git", "git is hidden: it sees the files only", "sandbox.git")
+		cant("Use git", "git is hidden; agents see files only", "sandbox.git")
 		asks("Commit", "each commit waits on a card for you", "sandbox.git")
 	case sb.Git == core.GitCommit && sb.Type.Containers() && sb.Worktrees == core.WorktreesWrite:
 		can("Commit with git, in the main checkout and in worktrees", "in the main checkout from every worktree too; config and hooks stay read-only; pushing still asks", "sandbox.git")
@@ -223,6 +223,12 @@ func (in TldrIn) network(can, cant func(text, why, key string)) {
 	case core.NetNoLocal:
 		can("Reach the internet", "not your Mac's ports", "sandbox.network")
 		cant("Reach your Mac's ports", "localhost:5432 and the like", "sandbox.network")
+	case core.NetUnset:
+		if sb.Type == core.SandboxMac {
+			can("Reach the internet and your Mac's ports", "none chosen: the Mac sandbox runs as Open", "sandbox.network")
+			break
+		}
+		cant("Start", "no network is chosen yet", "sandbox.network")
 	default:
 		cant("Start", "no network is chosen yet", "sandbox.network")
 	}

@@ -41,6 +41,9 @@ func (u *SettingsView) NewSpaceName(d SettingsDialog) string {
 	if d.Draft() != nil && d.Draft().link != "" {
 		return linkName(d.Draft().link)
 	}
+	if u.usedRoot(d) {
+		return u.usedRootName(d)
+	}
 	if d.Repo().Root != "" {
 		return filepath.Base(d.Repo().Root)
 	}
@@ -132,12 +135,12 @@ func (u *SettingsView) usualSandbox() core.Sandbox {
 
 func (u *SettingsView) setDraftBase(d SettingsDialog, base core.Sandbox, team bool, by string) {
 	f, dr := d.Sandbox(), d.Draft()
-	pick, grants := f.Sb, f.grants
+	pick, grants, links, take := f.Sb, f.grants, f.skillLinks, f.takeLinks
 	repo, repoErr := f.repo, f.repoErr
 	f.load(base, core.DraftSpaceID)
 	f.repo, f.repoErr, f.forProject = repo, repoErr, false
 	if dr.picked {
-		f.Sb, f.grants = pick, grants
+		f.Sb, f.grants, f.skillLinks, f.takeLinks = pick, grants, links, take
 	}
 	dr.base, dr.team, dr.teamBy = base, team, by
 }
@@ -181,7 +184,7 @@ func (u *SettingsView) checkPath(d SettingsDialog) {
 	}
 	repo, err := u.InspectRepoAt(uiview.ExpandHomeUI(u.Home(), folder))
 	if errors.Is(err, worktree.ErrMissing) && !typing {
-		*d.Repo() = worktree.Repo{Root: uiview.ExpandHomeUI(u.Home(), folder)}
+		*d.Repo() = worktree.Repo{Root: uiview.ExpandHomeUI(u.Home(), folder), Inside: repo.Inside}
 		dr.makeFolder = true
 		u.followRepo(d)
 		u.followDraftFiles(d, sandbox.RepoFile{}, nil)
@@ -195,6 +198,7 @@ func (u *SettingsView) checkPath(d SettingsDialog) {
 	}
 	*d.Repo() = repo
 	u.followRepo(d)
+	u.applyUseRoot(d)
 	file, ferr := u.RepoFile(d.Repo().Root)
 	u.followDraftFiles(d, file, ferr)
 }
@@ -292,6 +296,9 @@ func (u *SettingsView) newSpaceItems(gtx layout.Context, p *SpacePage) {
 	if dr.link != "" {
 		nameHint = linkName(dr.link)
 	}
+	if u.usedRoot(d) {
+		nameHint = u.usedRootName(d)
+	}
 	p.Row(uiview.SetRow{Id: "new-space-folder", Label: "Folder", NoTag: true,
 		Control: fieldAs(520, u.PathRowField("field:path", d.PathField(), "~/src/my-project, or a git link", uiview.PathOpts{Kind: filepick.Folder, Title: "The folder of the new space", Button: "Choose Folder"})),
 		LineW:   u.newSpaceStatus(d)})
@@ -307,10 +314,12 @@ func (u *SettingsView) newSpaceItems(gtx layout.Context, p *SpacePage) {
 		return u.PresetCardsRow(gtx, d.Sandbox(), func(t core.SandboxType) { u.pickDraftCard(d, t) }, u.draftTag(d, name))
 	}, "sandbox.runs-in")
 
+	u.newSpaceRepoGroup(gtx, p)
+
 	switch {
 	case dr.link != "":
-		p.Heading("repo-check", "For "+name+", from its files", "read once it is cloned")
-		p.Text("new-space:check-after-clone", "Create clones it first; then Sandbox › For "+name+" says what "+uiview.PresetName(d.Sandbox().Sb.Type)+" does with its compose file, .env addresses, lockfiles and tools.")
+		p.Heading("repo-check", RepoCheckTitle(true, d.Sandbox().Sb.Type, name), "read once it is cloned")
+		p.Text("new-space:check-after-clone", "Create clones it first; then Sandbox › "+RepoCheckTitle(true, d.Sandbox().Sb.Type, name)+" lists what its compose file, .env addresses, lockfiles and tools need there.")
 	case dr.makeFolder:
 	case d.Repo().Root != "" || !u.ReposKnown() && p.Sp.Path != "":
 		u.RepoCheckSection(gtx, p)
@@ -360,11 +369,15 @@ func (u *SettingsView) newSpaceStatus(d SettingsDialog) layout.Widget {
 	switch {
 	case d.RepoErr() != "":
 		status, colour, id = d.RepoErr(), theme.Danger, "repo:invalid"
+	case u.insideRoot(d) != "":
+		return u.insideStatus(d)
 	case d.Draft().makeFolder:
 		status, id = core.FolderToCreate(strings.TrimRight(strings.TrimSpace(d.PathField().Text()), "/")), "repo:create"
 	case d.Draft().link != "":
 		status, id = "A git link: cloned into "+d.Draft().dest+" on Create, not before · Settings › GitHub says where clones go", "repo:link"
 	case !u.ReposKnown():
+	case d.Repo().Git && u.usedRoot(d):
+		return u.usedRootStatus(d, "Git repository · branch "+d.Repo().Branch)
 	case d.Repo().Git:
 		status, id = "Git repository · branch "+d.Repo().Branch, "repo:ok"
 	case d.Repo().Root != "":

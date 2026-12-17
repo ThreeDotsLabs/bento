@@ -217,11 +217,11 @@ var (
 func Own(path, env string, existing []core.CacheChoice) (core.CacheChoice, error) {
 	path, env = strings.TrimSpace(path), strings.TrimSpace(env)
 	if !strings.HasPrefix(path, "/") {
-		return core.CacheChoice{}, errors.New("the folder is a path inside the sandbox, starting with /")
+		return core.CacheChoice{}, errors.New("folder must be an absolute path inside the sandbox, starting with /")
 	}
 	path = filepath.Clean(path)
 	if env != "" && !envName.MatchString(env) {
-		return core.CacheChoice{}, fmt.Errorf("%s isn't a variable name", env)
+		return core.CacheChoice{}, fmt.Errorf("%s isn't a valid environment variable name", env)
 	}
 	taken := map[string]bool{}
 	for _, k := range Catalogue {
@@ -229,7 +229,7 @@ func Own(path, env string, existing []core.CacheChoice) (core.CacheChoice, error
 	}
 	for _, c := range existing {
 		if c.Path == path {
-			return core.CacheChoice{}, fmt.Errorf("%s is already a cache of this space", path)
+			return core.CacheChoice{}, fmt.Errorf("%s is already cached in this space", path)
 		}
 		taken[c.Name] = true
 	}
@@ -356,9 +356,9 @@ func fromWords(ms []match) string {
 func folderWhy(name string) string {
 	switch name {
 	case "node_modules":
-		return "native modules built for macOS break on Linux, and the other way round"
+		return "native modules built for macOS don't work on Linux, and vice versa"
 	case ".venv":
-		return "a virtualenv points at your Mac's Python"
+		return "virtualenv points to your Mac's Python"
 	}
 	return "providers downloaded for macOS"
 }

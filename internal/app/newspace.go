@@ -205,6 +205,11 @@ func (a *App) addCreatedSpace(now time.Time, c core.CreateSpace, note string) {
 			said = append(said, "Not set: "+errSentence(err))
 		}
 	}
+	if c.Trusted {
+		if err := a.Dispatch(now, core.SetRepoTrust{SpaceID: sp.ID, Trusted: true, Asker: core.TrustByHand, Via: core.TrustViaNewSpace}); err != nil {
+			said = append(said, "Not set: "+errSentence(err))
+		}
+	}
 	if sp, ok := a.State.Space(sp.ID); ok {
 		said = append([]string{runsInWords(sp.Sandbox)}, said...)
 		a.countSpaceAdded(sp, strings.TrimSpace(c.Clone) != "")
@@ -249,16 +254,20 @@ func writeStartLike(fsys files.FS, root string, f core.SpaceTexts) []string {
 			continue
 		}
 		path := filepath.Join(root, l.Rel())
-		if _, err := fsys.Stat(path); err == nil {
+		there, err := spacefile.ExistsIn(fsys, root, path)
+		if there {
 			said = append(said, l.Rel()+" is there already: "+f.From+"'s wasn't copied over it")
 			continue
 		}
-		err := fsys.MkdirAll(filepath.Join(root, spacefile.Dir), 0o755)
 		if err == nil {
 			err = spacefile.EnsureGitignore(fsys, root)
 		}
 		if err == nil {
-			err = spacefile.WriteAtomic(fsys, path, text)
+			w := fsys
+			if l == spacefile.Project {
+				w = spacefile.Carried(fsys)
+			}
+			err = spacefile.WriteIn(w, root, path, text)
 		}
 		if err != nil {
 			said = append(said, "Couldn't write "+l.Rel()+": "+strings.TrimSuffix(saveWords(err), ".")+".")
@@ -270,7 +279,11 @@ func writeStartLike(fsys files.FS, root string, f core.SpaceTexts) []string {
 func (a *App) SpaceTexts(root string) (team, mine []byte, err error) {
 	dir := expandPath(a.Files, root)
 	read := func(l spacefile.Layer) ([]byte, error) {
-		b, err := a.Files.ReadFile(filepath.Join(dir, l.Rel()))
+		path := spacefile.LayerPath(a.Files, dir, l)
+		if path == "" {
+			return nil, nil
+		}
+		b, err := a.Files.ReadFile(path)
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			return nil, nil

@@ -31,6 +31,7 @@ type ownAppFields struct {
 	how, newSec, copyBack, copyErrBack, usePort widget.Clickable
 	change, keep, remove, cancel                widget.Clickable
 	links                                       [6]widget.Clickable
+	file                                        googleFileOf
 }
 
 func (u *SettingsView) ownAppOf(key string, ask mcp.AppAsk) *ownAppFields {
@@ -180,6 +181,7 @@ func (u *SettingsView) ownAppIDCell(pre, host string, ask mcp.AppAsk, f *ownAppF
 		})}
 		if bad {
 			children = append(children, layout.Rigid(u.ownAppNote("mcp-app-id-why:"+pre+host, ask.Why, SbRed())))
+			children = append(children, u.refusedFileLine(pre, host, f)...)
 		}
 		switch {
 		case ask.Changed:
@@ -225,6 +227,7 @@ func (u *SettingsView) ownAppSecretCell(pre, host, who string, ask mcp.AppAsk, f
 		})}
 		if bad {
 			children = append(children, layout.Rigid(u.ownAppNote("mcp-app-secret-why:"+pre+host, ask.Why, SbRed())))
+			children = append(children, u.refusedFileLine(pre, host, f)...)
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	}
@@ -386,12 +389,15 @@ func (u *SettingsView) ownAppHow(pre, host, name string, ask mcp.AppAsk, f *ownA
 
 func (u *SettingsView) OwnAppRows(url, name, who string, ask mcp.AppAsk, f *ownAppFields) []asksheet.Row {
 	host := HostOf(url)
-	return []asksheet.Row{
+	rows := []asksheet.Row{
 		{ID: "client-id", Kind: "Client ID", Field: u.ownAppIDCell("", host, ask, f)},
 		{ID: "client-secret", Kind: "Client Secret", Field: u.ownAppSecretCell("", host, who, ask, f)},
 		{ID: "way-back", Kind: "Way back", Field: u.ownAppBackCell("", host, ask, f)},
-		{ID: "how", Field: u.ownAppHow("", host, name, ask, f)},
 	}
+	if ask.Google {
+		rows = append(rows, asksheet.Row{ID: "client-file", Kind: "From a file", Field: u.googleFileCell("", host, ask, f)})
+	}
+	return append(rows, asksheet.Row{ID: "how", Field: u.ownAppHow("", host, name, ask, f)})
 }
 
 func (u *SettingsView) GoogleErrorRows(url string, ask mcp.AppAsk, f *ownAppFields) []asksheet.Row {
@@ -431,7 +437,7 @@ func (u *SettingsView) GoogleErrorRows(url string, ask mcp.AppAsk, f *ownAppFiel
 		}
 		children = append(children,
 			line("mcp-app-error-blocked:"+host, "· Access blocked: add your address in Audience › Test users"),
-			line("mcp-app-error-client:"+host, "· invalid_client: check the Client ID"),
+			line("mcp-app-error-client:"+host, invalidClientWords(f)),
 		)
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	}}}
@@ -554,4 +560,34 @@ func (u *SettingsView) GoogleKeyLine(gtx layout.Context, key, pre, url string, c
 			}),
 		)
 	})
+}
+
+func invalidClientWords(f *ownAppFields) string {
+	if f == nil || f.file.from.Name == "" {
+		return "· invalid_client: check the Client ID"
+	}
+	return "· invalid_client: the client in " + shortFileName(f.file.from.Name) + " (saved " + f.file.from.Mod.Format("Jan 2, 15:04") + ") was refused: open it in Google Cloud and download its JSON again"
+}
+
+func (u *SettingsView) refusedFileLine(pre, host string, f *ownAppFields) []layout.FlexChild {
+	c := f.file.from
+	if c.Name == "" {
+		return nil
+	}
+	return []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		if f.file.refusedConsole.Clicked(gtx) {
+			if pulls := u.Pulls(); pulls != nil {
+				pulls.OpenURL(googleClientPage(c.ClientID))
+			}
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+			layout.Flexed(1, u.ownAppNote("mcp-app-file-refused:"+pre+host, "From "+shortFileName(c.Name)+", saved "+c.Mod.Format("Jan 2, 15:04")+".", SbRed())),
+			kit.Hspace(theme.PadSmall),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.dimLink(gtx, &f.file.refusedConsole, "link:mcp-app-console-refused:"+pre+host, "Open the Client in Google Cloud ↗")
+				})
+			}),
+		)
+	})}
 }

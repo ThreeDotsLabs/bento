@@ -46,6 +46,15 @@ func logOf(ctx context.Context, r git.Repo, base, head string, files bool) ([]Co
 	return commits, nil
 }
 
+func HasMerges(ctx context.Context, r git.Repo, base, head string) (bool, error) {
+	ids, err := resolve(ctx, r, base, head)
+	if err != nil {
+		return false, err
+	}
+	log, err := r.Log(ctx, git.LogQuery{Include: []git.Oid{ids[1]}, Exclude: []git.Oid{ids[0]}, MergesOnly: true, Limit: 1})
+	return len(log) > 0, err
+}
+
 func IsAncestor(ctx context.Context, r git.Facts, commit, head string) bool {
 	ids, err := resolve(ctx, r, commit, head)
 	return err == nil && isAncestor(ctx, r, ids[0], ids[1])

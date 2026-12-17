@@ -2,6 +2,7 @@ package settingsview
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -77,11 +78,16 @@ func (u *SettingsView) RepoCheckSection(gtx layout.Context, p *SpacePage) {
 	if !ok {
 		return
 	}
+	if u.toolsOn() {
+		u.toolsInit(p)
+		u.toolsJobs(gtx, p)
+		u.repoAddsLanded(p)
+	}
 	repo := u.State().SpaceRepo(p.Sp.ID)
 	if p.Sp.ID == core.DraftSpaceID {
 		repo = p.Sp.Path
 	}
-	all := repocheck.Check(files, f.Sb)
+	all := repocheck.Check(files.For(u.repoAgentOf(p)), f.Sb)
 	dismissed := u.Live().Sandboxing.DismissedIn(repo)
 	if d := u.ShownDialog(); p.Sp.ID == core.DraftSpaceID && d.IsDraft() {
 		for _, c := range d.Draft().held {
@@ -95,19 +101,37 @@ func (u *SettingsView) RepoCheckSection(gtx layout.Context, p *SpacePage) {
 	if len(all) == 0 && len(done) == 0 {
 		return
 	}
-	var read []string
-	for _, x := range all {
-		if !containsString(read, x.File) {
-			read = append(read, x.File)
+	w := &u.Settings.Win.Sp
+	shown, weak := found, []repocheck.Finding(nil)
+	if !w.repoNotesShown[p.Sp.ID] {
+		shown, weak = nil, nil
+		for _, x := range found {
+			if x.Weak && !x.OK {
+				weak = append(weak, x)
+			} else {
+				shown = append(shown, x)
+			}
 		}
 	}
-	p.Heading("repo-check", "For "+p.Sp.Name+", from its files", "what "+uiview.PresetName(f.Sb.Type)+" does with them · read from "+strings.Join(read, ", "))
-	for _, x := range found {
+	adds := u.repoOnePress(p, shown)
+	addAll := w.Click("btn:repo-add-all")
+	if addAll.Clicked(gtx) && len(adds) >= 2 {
+		for _, x := range adds {
+			u.applyRepoFix(p, x)
+		}
+		u.Settings.Win.nextWhat = "Add All " + strconv.Itoa(len(adds)) + " for " + p.Sp.Name + ", for " + whoOf(p.D.SaveFor().Project)
+		adds = nil
+	}
+	missing := slices.ContainsFunc(all, func(x repocheck.Finding) bool { return !x.OK })
+	p.Add(repoHeadingTop(p), u.repoHeading(RepoCheckTitle(missing, f.Sb.Type, p.Sp.Name), "read from "+readFromWords(all), addAll, len(adds)))
+	p.NewGroup()
+	for _, x := range shown {
 		p.Add(0, func(gtx layout.Context) layout.Dimensions { return u.repoFindingRow(gtx, p, repo, x) })
 	}
 	for _, k := range done {
 		p.Add(0, func(gtx layout.Context) layout.Dimensions { return u.repoDoneRow(gtx, p, k) })
 	}
+	u.repoNotesLine(gtx, p, found)
 	if len(found) == 0 && len(done) == 0 {
 		p.Text("repo-check:quiet", kit.Plural(len(all), "finding", "findings")+" dismissed: each speaks again once its file changes.")
 	}
@@ -147,15 +171,19 @@ func (u *SettingsView) repoDoneRow(gtx layout.Context, p *SpacePage, key string)
 		if d.dismissed {
 			u.Sink().Push(core.DismissRepoFinding{Repo: d.repo, Key: d.finding.Key(), Back: true})
 		} else {
-			deepCopy(d.prev, &p.D.Sandbox().Sb)
+			repoUndo(p.D.Sandbox(), d)
 		}
 		u.WakeAt(gtx.Now)
 	}
 	text, ink := "✓ "+repoFixedWords(d.finding.Fix), uiview.SbGreen()
+	what, label := d.finding.Text, d.finding.File
+	if d.finding.Tool != "" {
+		what, label = d.finding.Says, d.finding.Tool
+	}
 	if d.dismissed {
-		text, ink = "Not now: "+d.finding.Text+" · speaks again once "+d.finding.File+" changes", theme.TextDim
+		text, ink = "Not now: "+what+" · speaks again once "+d.finding.File+" changes", theme.TextDim
 		if u.InProposal() && p.Sp.ID != core.DraftSpaceID {
-			text = "Not now, and not part of the proposal: " + d.finding.Text + " · speaks again once " + d.finding.File + " changes"
+			text = "Not now, and not part of the proposal: " + what + " · speaks again once " + d.finding.File + " changes"
 		}
 	}
 	return u.Area("repo-done:"+id, func(gtx layout.Context) layout.Dimensions {
@@ -166,7 +194,7 @@ func (u *SettingsView) repoDoneRow(gtx layout.Context, p *SpacePage, key string)
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(uiview.LabelWidth), gtx.Dp(uiview.LabelWidth)
 							return layout.Inset{Top: 2, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, d.finding.File)
+								l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, label)
 								l.MaxLines = 1
 								return l.Layout(gtx)
 							})
@@ -224,19 +252,25 @@ func (u *SettingsView) repoFindingRow(gtx layout.Context, p *SpacePage, repo str
 	undo := w.Click("btn:repo-undo:" + id)
 	if d, ok := w.repoDone[repoDoneKey(p.Sp.ID, id)]; ok && undo.Clicked(gtx) {
 		delete(w.repoDone, repoDoneKey(p.Sp.ID, id))
-		deepCopy(d.prev, &p.D.Sandbox().Sb)
+		repoUndo(p.D.Sandbox(), d)
 	}
 	sheet := p.D.Kind() == uiview.DialogNewSpace || uiview.IsProposedSpace(p.Sp.ID)
 	if !x.OK && repoFixAsks(x.Fix.Kind) && !sheet {
 		return u.repoFindingAsk(gtx, p, repo, x)
 	}
+	if x.Tool != "" && !x.OK {
+		return u.repoToolRow(gtx, p, x, fix, dismiss)
+	}
 	fixLabel, widens := x.Fix.Label, false
 	if !x.OK && repoFixWidens(x.Fix.Kind) {
 		fixLabel, widens = fixLabel+" for "+p.Sp.Name, true
 	}
-	text, ink := x.Text, theme.Text
+	text, ink, label := x.Text, theme.Text, x.File
+	if x.Tool != "" {
+		text, label = x.Says, x.Tool
+	}
 	if x.OK {
-		text, ink = "✓ "+x.Text, uiview.SbGreen()
+		text, ink = "✓ "+text, uiview.SbGreen()
 	}
 	return u.Area("repo-finding:"+id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -246,7 +280,7 @@ func (u *SettingsView) repoFindingRow(gtx layout.Context, p *SpacePage, repo str
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(uiview.LabelWidth), gtx.Dp(uiview.LabelWidth)
 							return layout.Inset{Top: 2, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, x.File)
+								l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, label)
 								l.MaxLines = 1
 								return l.Layout(gtx)
 							})
@@ -303,7 +337,7 @@ func (u *SettingsView) repoFindingAsk(gtx layout.Context, p *SpacePage, repo str
 	a := RepoFindingAsk(p.Sp.Name, x, uiview.IsProposedSpace(p.Sp.ID))
 	dims, press := layout.Dimensions{}, asksheet.Press{}
 	dims = layout.Inset{Top: 6, Bottom: 6}.Layout(gtx, u.Area("repo-finding:"+x.ID, func(gtx layout.Context) layout.Dimensions {
-		d, pr := u.AskSheet(gtx, &a)
+		d, pr := u.PageAskSheet(gtx, &a)
 		press = pr
 		return d
 	}))
@@ -389,6 +423,10 @@ func (u *SettingsView) applyRepoFix(p *SpacePage, x repocheck.Finding) {
 			return
 		}
 		u.toolsInit(p)
+		if u.repoAdding(p, x.Fix) {
+			return
+		}
+		u.noteRepoAdding(p, x)
 		u.addSuggestion(p, x)
 		return
 	case repocheck.FixWebKit:

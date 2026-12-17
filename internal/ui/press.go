@@ -36,6 +36,20 @@ func (u *UI) PressCount(gtx layout.Context, key string) int {
 	if interval <= 0 {
 		interval = doubleClickDefault
 	}
+	return u.pressCountWithin(gtx, key, interval)
+}
+
+const folderDoubleClick = 250 * time.Millisecond
+
+func (u *UI) FolderPressCount(gtx layout.Context, key string) int {
+	interval := u.doubleClick
+	if interval <= 0 || interval > folderDoubleClick {
+		interval = folderDoubleClick
+	}
+	return u.pressCountWithin(gtx, key, interval)
+}
+
+func (u *UI) pressCountWithin(gtx layout.Context, key string, interval time.Duration) int {
 	switch {
 	case key == u.lastPressKey && u.lastPressAt.Equal(gtx.Now):
 		return u.lastPressN

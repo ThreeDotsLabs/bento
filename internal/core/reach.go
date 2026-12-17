@@ -27,6 +27,7 @@ type ReachFact struct {
 	Since         time.Time
 	Tries         int
 	NextTry       time.Time
+	At            time.Time
 	Why, Error    string
 	BackAt        time.Time
 	Total         int
@@ -105,13 +106,14 @@ func (a *applier) applyReach(cmd Command) error {
 			a.s.Reach = append(a.s.Reach, ReachFact{RemEnv: c.RemEnv})
 			f = &a.s.Reach[len(a.s.Reach)-1]
 		}
+		at := c.At
+		if at.IsZero() {
+			at = a.now
+		}
 		if !f.Down() {
-			at := c.At
-			if at.IsZero() {
-				at = a.now
-			}
 			f.Since, f.Tries, f.Rang, f.Noticed, f.BackAt, f.Total = at, 0, false, false, time.Time{}, 0
 		}
+		f.At = at
 		f.Tries++
 		f.Phase, f.NextTry = ReachDown, c.NextTry
 		if c.Refused {
@@ -500,7 +502,7 @@ func (s *State) RowFaint(ag *Agent) bool {
 }
 
 func (s *State) RowNotReached(wt Worktree) (ReachFact, bool) {
-	if wt.RemEnv == "" || !s.reachShown() {
+	if !s.reachShown() {
 		return ReachFact{}, false
 	}
 	if _, ok := s.RemEnv(wt.RemEnv); !ok {

@@ -371,12 +371,12 @@ func (u *UI) continueFileRow(gtx layout.Context, c *continueField, file gitdiff.
 		return layout.Inset{Left: theme.PadSmall, Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					ic, ink, state := u.icons.Unchecked, theme.TextDim, "off"
+					state := "off"
 					if on {
-						ic, ink, state = u.icons.Checked, theme.Accent, "on"
+						state = "on"
 					}
 					return kit.LabelledBox("continue-tick:"+file.Path+":"+state, func(gtx layout.Context) layout.Dimensions {
-						return kit.SmallIconColour(gtx, ic, theme.IconInline, ink)
+						return u.CheckFace(gtx, nil, on, click.Hovered(), false)
 					})(gtx)
 				}),
 				kit.Hspace(theme.PadSmall),
@@ -554,7 +554,7 @@ func (u *UI) ContinueBar(pane core.Pane) uiview.SlotView {
 	if to, from, ok := u.state.MoveLeft(pane.ID); ok && pane.MoveBegun == nil {
 		v.Text = core.MoveLeftWords(agent, to)
 		v.Note = core.MoveLeftNote(agent, to, from)
-		v.Actions = []uiview.StripAction{{Id: "continue-bar-finish", Label: "Finish the Move", Tip: "Closes this tab: " + agent + " goes on on " + to, Do: func() {
+		v.Actions = []uiview.StripAction{{Id: "continue-bar-finish", Label: "Finish the Move", Tip: "Closes this tab and continues " + agent + " on " + to, Do: func() {
 			u.sink.Push(core.FinishLeftMove{PaneID: pane.ID})
 		}}}
 		return v
@@ -575,7 +575,7 @@ func (u *UI) ContinueBar(pane core.Pane) uiview.SlotView {
 	v.Actions = nil
 	if u.state.MoveCancels(pane.ID) {
 		v.Actions = []uiview.StripAction{
-			{Id: "continue-bar-cancel", Label: "Cancel", Tip: "Nothing moves and nothing starts; " + pc.Name + " stays as it is", Do: func() {
+			{Id: "continue-bar-cancel", Label: "Cancel", Do: func() {
 				u.sink.Push(core.CancelContinue{PaneID: pane.ID})
 			}},
 		}
@@ -610,7 +610,7 @@ func (u *UI) moveBar(pane core.Pane, pc *core.PendingContinue, agent string, v u
 	if to == "" {
 		to = pc.Name
 	}
-	cancel := uiview.StripAction{Id: "continue-bar-cancel", Label: "Cancel", Tip: "Nothing moves and nothing starts; " + pc.Name + " stays as it is", Do: func() {
+	cancel := uiview.StripAction{Id: "continue-bar-cancel", Label: "Cancel", Do: func() {
 		u.sink.Push(core.CancelContinue{PaneID: pane.ID})
 	}}
 	cancels := func(rest ...uiview.StripAction) []uiview.StripAction {
@@ -629,7 +629,7 @@ func (u *UI) moveBar(pane core.Pane, pc *core.PendingContinue, agent string, v u
 			return v
 		}
 		v.Actions = cancels(
-			uiview.StripAction{Id: "continue-bar-try", Label: "Try Now", Tip: "Asks " + host + " again now", Do: func() {
+			uiview.StripAction{Id: "continue-bar-try", Label: "Try Now", Do: func() {
 				u.sink.Push(core.TryMoveLink{PaneID: pane.ID})
 			}})
 		return v
@@ -665,7 +665,7 @@ func (u *UI) moveBar(pane core.Pane, pc *core.PendingContinue, agent string, v u
 			v.Text = agent + " waits for you (" + w.What + ", " + w.Where + "): it moves to " + to + " after"
 			break
 		}
-		v.Actions = append([]uiview.StripAction{{Id: "continue-bar-show", Label: "Show It", Tip: "Opens " + agent + "'s card", Do: func() {
+		v.Actions = append([]uiview.StripAction{{Id: "continue-bar-show", Label: "Show Card", Do: func() {
 			if c, ok := u.state.CardOf(pane.ID); ok {
 				u.GoToCard(c)
 				return
@@ -745,21 +745,17 @@ func (u *UI) forkBar(pane core.ID, agent string, starting bool, v uiview.SlotVie
 		v.Text, v.Note = "A fork of "+agent+" is starting…", agent+" takes keys again once the fork runs"
 		return v
 	}
-	v.Text, v.Note = ForkBarWords(agent), "the fork starts with this conversation; "+agent+" here stays as it is"
+	v.Text, v.Note = "A fork opens in a new tab", "the fork starts with this conversation; "+agent+" here stays as it is"
 	v.Actions = []uiview.StripAction{
-		{Id: "continue-bar-cancel", Label: "Cancel", Tip: "No fork starts; " + agent + " goes on as it is", Do: func() {
+		{Id: "continue-bar-cancel", Label: "Cancel", Do: func() {
 			u.sink.Push(core.CancelContinue{PaneID: pane})
 		}},
 	}
 	return v
 }
 
-func ForkBarWords(agent string) string {
-	return "A fork opens in a new tab when " + agent + "'s turn ends"
-}
-
 func continueBarWords(agent, worktree string) string {
-	return "A copy continues in " + worktree + " when " + agent + "'s turn ends"
+	return "A copy continues in " + worktree + " when " + agent + "'s turn ends" + core.WholeTurnsWords
 }
 
 func (u *UI) ContinueHolds(pane core.ID) bool {

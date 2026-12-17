@@ -76,7 +76,7 @@ func (u *UI) remEnvRunRow(ask string, n core.Notice) asksheet.Row {
 		}
 		row.Below = u.remEnvOutputUnder(n, r, u.remEnvRowButtons(id, btns...))
 	default:
-		row.Mark, row.Sub = asksheet.MarkRan, n.Body
+		row.Mark, row.Sub = asksheet.MarkRan, u.state.NoticeAsShown(n).Body
 		row.Aside = uiview.StepTime(p.Total(u.now))
 	}
 	return row

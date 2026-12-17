@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -538,6 +537,10 @@ func (a *App) readTool(caller concierge.Caller, tool string, raw json.RawMessage
 			return words, nil
 		}
 		return a.getUsage(caller, raw)
+	case "get_problems":
+		return a.getProblems(caller, raw)
+	case "read_language_server_log":
+		return a.readLanguageServerLog(caller, raw)
 	case "get_cpu_use":
 		return a.getCPUUse(caller)
 	case "get_sandboxes":
@@ -767,7 +770,11 @@ func (a *App) readTool(caller concierge.Caller, tool string, raw json.RawMessage
 		if err != nil {
 			return nil, err
 		}
-		return spaceFileOut(a.Files, sp), nil
+		out := spaceFileOut(a.Files, sp)
+		if f := a.repoFileOut(sp); f != nil {
+			out["space_yml"] = f
+		}
+		return out, nil
 	case "get_space_config":
 		sp, err := a.ownSpace(sc, args.Space, "The settings")
 		if err != nil {
@@ -1107,6 +1114,11 @@ func (a *App) writeToolWith(now time.Time, caller concierge.Caller, t concierge.
 		}
 		rows = append(rows, row)
 	}
+	for _, row := range rows {
+		if w := a.rowWaits(row); w != nil && !a.allowStaged(caller.ID, rows, w.SpaceID) {
+			return nil, toolWaits{w}
+		}
+	}
 	out, err := a.stageBuilt(now, caller, t, rows)
 	if words, ok := out.(string); ok && err == nil && t.Name == sendPRTool && len(rows) == 1 {
 		out = words + prSendWords(rows[0])
@@ -1157,6 +1169,14 @@ func (a *App) stageBuilt(now time.Time, caller concierge.Caller, t concierge.Too
 			return nil, err
 		}
 	}
+	heard := ""
+	if caller.Agent() && len(rows) > 0 && !slices.ContainsFunc(rows, func(it core.ApprovalItem) bool { return !core.ShowsInBackground(it) }) {
+		var ran bool
+		var out string
+		if out, heard, ran = a.showWithGrant(sc, now, caller.ID, rows); ran {
+			return out, nil
+		}
+	}
 	needs := slices.ContainsFunc(rows, func(it core.ApprovalItem) bool { return len(it.Needs) > 0 })
 	if a.State.Allowed(caller.ID, t.Kind) && !needs {
 		var lines []string
@@ -1195,6 +1215,9 @@ func (a *App) stageBuilt(now time.Time, caller concierge.Caller, t concierge.Too
 	}
 	card, _ := a.State.ProposalOf(caller.ID)
 	words := stagedWords(before, had, card, len(rows))
+	if heard != "" {
+		words = heard + " " + words
+	}
 	if had && before.ID == card.ID {
 		if before.TakenBack {
 			a.apply(now, core.CallerTold{CardID: card.ID, TakenBack: true})
@@ -1353,7 +1376,7 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 		}
 		if start == core.StartNone {
 			row.Title += " · no agent"
-			row.Editable = slices.DeleteFunc(row.Editable, func(k string) bool { return k == "prompt" || k == "mode" || k == core.ParamRead })
+			row.Editable = slices.DeleteFunc(row.Editable, func(k string) bool { return k == "prompt" || k == "mode" || k == core.ParamRead || agentPickKey(k) })
 		}
 		inWorktree(&row)
 	case core.KindSendPrompt:
@@ -1452,11 +1475,16 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 		if a.outsideItsSpace(sc, sp.ID) {
 			p[core.ParamReach] = core.ReachOutside
 		}
-		old, _ := a.Files.ReadFile(filepath.Join(expandPath(a.Files, sp.Path), layer.Rel()))
+		old, _ := spacefile.ReadLayer(a.Files, expandPath(a.Files, sp.Path), layer)
 		p[core.SpaceFileParamOld] = string(old)
 		added, removed := lineChanges(string(old), p["content"])
 		row.Title = "Rewrite " + layer.Rel() + " of " + sp.Name
-		row.Detail = "+" + core.Thousands(added) + " −" + core.Thousands(removed) + " lines · its scripts run on your Mac"
+		row.Detail = "+" + core.Thousands(added) + " −" + core.Thousands(removed) + " lines"
+		if reach := fileReaches(sp, a.newWorktreesOn(sp), old, []byte(p["content"]), layer == spacefile.Mine); reach != "" {
+			row.Detail += " · Approve allows, as written, for every agent of " + sp.Name + ": " + reach
+		} else {
+			row.Detail += " · nothing of it would ask for an Allow"
+		}
 		if n := len(c.Unknown); n > 0 {
 			var keys []string
 			for _, u := range c.Unknown {
@@ -1850,9 +1878,15 @@ func pullParams(p map[string]string) error {
 
 func worktreeEditable(p map[string]string) []string {
 	if p["pull_request"] != "" {
-		return []string{"branch", "prompt", "mode", core.ParamRead}
+		return append([]string{"branch", "prompt", "mode", core.ParamRead}, startPickKeys...)
 	}
-	return []string{"branch", "base", "prompt", "mode", core.ParamRead}
+	return append([]string{"branch", "base", "prompt", "mode", core.ParamRead}, startPickKeys...)
+}
+
+var startPickKeys = []string{"model", "effort", "agent", "account", "budget", "place", "sandbox"}
+
+func agentPickKey(k string) bool {
+	return k == "model" || k == "effort" || k == "agent" || k == "account" || k == "budget"
 }
 
 func (a *App) stagedWorktreeRow(row core.ApprovalItem, p map[string]string, use core.ApprovalItem) (core.ApprovalItem, error) {
@@ -2214,13 +2248,14 @@ func (a *App) execute(sc toolScope, now time.Time, it core.ApprovalItem, in map[
 		root := expandPath(a.Files, sp.Path)
 		defer a.recordAround(now, sp)()
 		if err == nil {
-			err = a.Files.MkdirAll(filepath.Join(root, spacefile.Dir), 0o755)
-		}
-		if err == nil {
 			err = spacefile.EnsureGitignore(a.Files, root)
 		}
+		var path string
 		if err == nil {
-			err = spacefile.WriteAtomic(a.Files, filepath.Join(root, layer.Rel()), []byte(strings.TrimRight(p["content"], "\n")+"\n"))
+			path, err = spacefile.LayerFile(root, layer)
+		}
+		if err == nil {
+			err = spacefile.WriteIn(a.Files, root, path, []byte(strings.TrimRight(p["content"], "\n")+"\n"))
 		}
 		if err == nil {
 			delete(a.spaceFiles, sp.ID)
@@ -2744,10 +2779,10 @@ func lineChanges(old, next string) (added, removed int) {
 	return added, removed
 }
 
-func spaceFileOut(fsys files.FS, sp core.Space) any {
+func spaceFileOut(fsys files.FS, sp core.Space) map[string]any {
 	root := expandPath(fsys, sp.Path)
 	read := func(l spacefile.Layer) string {
-		b, _ := fsys.ReadFile(filepath.Join(root, l.Rel()))
+		b, _ := spacefile.ReadLayer(fsys, root, l)
 		return string(b)
 	}
 	out := map[string]any{
@@ -2765,5 +2800,9 @@ func (a *App) spaceReviewOut(sp core.Space) any {
 	if err != nil {
 		return map[string]any{"error": err.Error()}
 	}
-	return map[string]any{"space": sp.Name, "review": cfg.Review, "rules": a.State.Settings.Review}
+	out := map[string]any{"space": sp.Name, "review": cfg.Review, "rules": a.State.Settings.Review}
+	if f := a.repoFileOut(sp); f != nil {
+		out["space_yml"] = f
+	}
+	return out
 }

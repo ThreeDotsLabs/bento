@@ -97,7 +97,7 @@ func (l Lookup) Address(ctx context.Context, raw string, file *Content) (Source,
 	s.Proofs = append(s.Proofs, newProof(ProofNone, false,
 		"Only your hash: nothing at "+host+" says what this file should be"))
 	s.Warnings = append(s.Warnings, Warning{Kind: WarnNoProvenance,
-		Words: host + " publishes no provenance: nothing says which commit or workflow built this file"})
+		Words: host + " publishes no provenance, so the build commit and workflow can't be verified"})
 	scriptWarning(&s)
 	settle(&s)
 	return s, nil
@@ -277,7 +277,7 @@ func (l Lookup) npm(ctx context.Context, s *Source, nf NPMFile) error {
 			}
 		} else {
 			s.Warnings = append(s.Warnings, Warning{Kind: WarnHashDisagrees,
-				Words: fmt.Sprintf("npm's provenance of %s@%s names another tarball than the one npm serves", nf.Package, nf.Version)})
+				Words: fmt.Sprintf("npm provenance for %s@%s refers to a different tarball than the one served", nf.Package, nf.Version)})
 		}
 	}
 	files, err := npmFileIntegrity(ctx, l.Get, nf.Package, nf.Version)
@@ -323,11 +323,11 @@ func (l Lookup) finish(ctx context.Context, s *Source, rf ReleaseFile) error {
 		s.Tag = &t
 	} else {
 		s.Warnings = append(s.Warnings, Warning{Kind: WarnNoProvenance,
-			Words: rf.Owner + " publishes no provenance: nothing says which commit or workflow built " + rf.Asset})
+			Words: rf.Owner + " publishes no provenance, so the build commit and workflow for " + rf.Asset + " can't be verified"})
 	}
 	if !s.Release.Immutable {
 		s.Warnings = append(s.Warnings, Warning{Kind: WarnNotImmutable,
-			Words: "Not immutable: the author can replace the files under " + rf.Tag + "; your hash catches it"})
+			Words: "Release isn't immutable: the author can replace files under " + rf.Tag + " (your frozen hash will catch any change)"})
 	}
 	scriptWarning(s)
 	settle(s)
@@ -344,7 +344,7 @@ func tagWords(t TagCommit) string {
 	default:
 		where = fmt.Sprintf("on another line, %d %s after and %d before", t.After, commits(t.After), t.Before)
 	}
-	return fmt.Sprintf("The tag %s points at %s, %s the build's %s: the source at the tag is other code; Read the Source reads %s",
+	return fmt.Sprintf("Tag %s points to %s (%s build commit %s), so the tag has different code. Read the Source opens %s.",
 		t.Tag, short(t.TagCommit), where, short(t.BuildCommit), short(t.BuildCommit))
 }
 
@@ -373,7 +373,7 @@ func scriptWarning(s *Source) {
 	}
 	n := len(s.File.Script.Fetches)
 	s.Warnings = append(s.Warnings, Warning{Kind: WarnScriptFetches,
-		Words: fmt.Sprintf("It downloads from %d %s when it runs: not covered by the hash", n, places(n))})
+		Words: fmt.Sprintf("Downloads from %d %s at runtime (not covered by the frozen hash)", n, places(n))})
 }
 
 func places(n int) string {

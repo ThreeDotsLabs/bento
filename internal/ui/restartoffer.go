@@ -348,7 +348,7 @@ func (u *UI) PaneRestartBar(pane core.Pane, ag core.Agent) (uiview.SlotView, boo
 		TextID: "restart-bar:lacks", Text: "Lacks " + restart.Names(lacks), Ink: theme.Text,
 		Note: "changed since " + who + " started: " + u.lackWords(lacks) + " · a restart resumes the conversation",
 		Actions: []uiview.StripAction{{Id: "btn:restart-lacks", Label: label,
-			Tip: "Restarts " + who + " with " + u.lackWords(lacks) + "; at its prompt at once, in a turn when it ends, waiting for you once you answer.",
+			Tip: "Restarts " + who + " with " + u.lackWords(lacks) + ", after its turn if busy.",
 			Do:  func() { u.sink.Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Later: true}) }}},
 	}, true
 }
@@ -477,7 +477,7 @@ func (u *UI) RestartLacksAction(pane core.Pane, ag core.Agent) (uiview.StripActi
 	}
 	who := kit.CmpOr(ag.Name, "the agent")
 	return uiview.StripAction{Id: "btn:block-restart", Label: label, Primary: true,
-		Tip: "Restarts " + who + " with " + u.lackWords(lacks) + "; the conversation resumes.",
+		Tip: "Restarts " + who + " with " + u.lackWords(lacks) + " and resumes.",
 		Do:  func() { u.sink.Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Later: true}) }}, true
 }
 

@@ -121,13 +121,9 @@ func (u *ShipView) postRow(gtx layout.Context, p Post) layout.Dimensions {
 		case p.tick == nil:
 			return layout.Dimensions{Size: image.Pt(gtx.Dp(size), gtx.Dp(size))}
 		}
-		return u.Ringed(gtx, p.tick, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
-			return p.tick.Layout(gtx, kit.Labelled(p.id+":tick", func(gtx layout.Context) layout.Dimensions {
-				return layout.UniformInset(1).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.CheckFace(gtx, u.Icons().Tick, !p.off, p.tick.Hovered(), false)
-				})
-			}))
-		})
+		tick := u.TickBox(p.tick, p.id+":tick", !p.off)
+		tick.Room = size
+		return tick.Layout(gtx)
 	}
 	chevron := func(gtx layout.Context) layout.Dimensions {
 		size := gtx.Dp(theme.IconChevron)
@@ -351,7 +347,7 @@ func postPreview(p Post) string {
 		last := c.Last[len(c.Last)-1]
 		return "last: " + last.Author + ": " + strconv.Quote(uiview.FirstLineOf(last.Body))
 	case p.kind == core.KindReply:
-		return "the thread wasn't read when this was staged: Open in PR Tab shows it"
+		return "Thread wasn't loaded — open in the PR tab to view it"
 	case p.number <= 0:
 		return "it posts once the step above opens it"
 	case c.OnTitle != "":

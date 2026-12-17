@@ -16,6 +16,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/procargs"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 )
 
 var ServiceWait = 30 * time.Second
@@ -121,15 +122,18 @@ func (a *App) startService(ctx context.Context, sp core.Space, main string, sett
 	if !settings.Granted(core.GrantCommand, sp.ID, sp.Repo(), svc.Command) {
 		return nil, nil, errors.New("its command isn't approved on this Mac")
 	}
+	if err := spacesettings.AllowedSandbox(sp, settings, core.Sandbox{Services: []core.Service{svc}}); err != nil {
+		return nil, nil, err
+	}
 	env := a.Files.Environ()
-	approved := func(cmd string) bool { return settings.Granted(core.GrantCommand, sp.ID, sp.Repo(), cmd) }
+	may := secretsMay(sp, settings)
 	for _, name := range svc.Secrets {
 		sec, ok := sp.Sandbox.Secret(name)
 		if !ok {
 			missing = append(missing, name+" (not one of the space's secrets)")
 			continue
 		}
-		v, st := a.resolver().Resolve(ctx, sp.ID, main, sec, approved, false)
+		v, st := a.resolver().Resolve(ctx, sp.ID, main, sec, may, false)
 		if v.Empty() {
 			missing = append(missing, name+" ("+st.Err+")")
 			continue
@@ -251,6 +255,10 @@ func (a *App) restartService(spaceID core.ID, name string) {
 	if !ok {
 		return
 	}
+	if w := a.fileWaits(sp.ID); w != nil {
+		a.apply(a.now(), fileWaitsNotice(sp, "Service "+name, w))
+		return
+	}
 	var svc core.Service
 	found := false
 	for _, s := range sp.Sandbox.Services {
@@ -261,7 +269,7 @@ func (a *App) restartService(spaceID core.ID, name string) {
 	if !found {
 		return
 	}
-	settings := a.State.Sandboxing
+	settings := settingsSnapshot(a.State.Sandboxing)
 	main := expandPath(a.Files, sp.Path)
 	a.background(func() {
 		key := serviceKey(sp.ID, name)

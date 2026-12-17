@@ -20,8 +20,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi/remenvv1"
+	"github.com/ThreeDotsLabs/bento/internal/remenvfenced"
 )
 
 const rootsName = "roots.json"
@@ -91,6 +93,22 @@ func (s *Server) inRoot(p string) (*os.Root, string, error) {
 	return root, rel, nil
 }
 
+func openNoWait(root *os.Root, rel string) (*os.File, error) {
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = &fs.PathError{Op: "open", Path: rel, Err: files.ErrNotAFile}
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 const maxRead = 8 << 20
 
 type filesService struct {
@@ -100,6 +118,12 @@ type filesService struct {
 
 func refused(err error) error {
 	switch {
+	case errors.Is(err, files.ErrFenced):
+		st, derr := status.New(codes.PermissionDenied, err.Error()).WithDetails(&errdetails.ErrorInfo{Reason: remenv.FencedReason, Domain: "bento"})
+		if derr != nil {
+			return status.Error(codes.PermissionDenied, err.Error())
+		}
+		return st.Err()
 	case errors.Is(err, remenv.ErrOutside):
 		st, derr := status.New(codes.PermissionDenied, err.Error()).WithDetails(&errdetails.ErrorInfo{Reason: remenv.OutsideReason, Domain: "bento"})
 		if derr != nil {
@@ -145,7 +169,7 @@ func (x filesService) read(r *remenvv1.FilePath) (*remenvv1.FileData, error) {
 		return nil, refused(err)
 	}
 	if off := r.GetOffset(); off > 0 || r.GetMost() > 0 {
-		f, err := root.Open(rel)
+		f, err := openNoWait(root, rel)
 		if err != nil {
 			return nil, refused(err)
 		}
@@ -167,7 +191,7 @@ func (x filesService) read(r *remenvv1.FilePath) (*remenvv1.FileData, error) {
 	if fi.Size() > maxWhole {
 		return nil, status.Errorf(codes.ResourceExhausted, "%s is %d bytes: bento reads a file of at most %d whole", r.GetPath(), fi.Size(), maxWhole)
 	}
-	f, err := root.Open(rel)
+	f, err := openNoWait(root, rel)
 	if err != nil {
 		return nil, refused(err)
 	}
@@ -292,7 +316,7 @@ func (x filesService) list(r *remenvv1.FilePath) (*remenvv1.FileList, error) {
 		return nil, refused(err)
 	}
 	defer root.Close()
-	d, err := root.Open(rel)
+	d, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, refused(err)
 	}
@@ -435,6 +459,51 @@ func (x filesService) Rename(_ context.Context, r *remenvv1.RenameFileRequest) (
 	return infoOf(filepath.Base(r.GetTo()), fi, ""), nil
 }
 
+func (x filesService) Fenced(_ context.Context, r *remenvv1.FencedRequest) (*remenvv1.FencedReply, error) {
+	dir := filepath.Clean(r.GetDir())
+	if !filepath.IsAbs(dir) {
+		return nil, refused(errors.New("a path is absolute"))
+	}
+	root := remenv.RootOf(x.s.Roots(), dir)
+	if root == "" {
+		return nil, refused(&remenv.OutsideError{Path: dir})
+	}
+	c := remenv.FencedCall{Dir: dir, Deny: r.GetDeny(), Op: remenv.FencedOp(r.GetOp()), Name: r.GetName(), To: r.GetTo(), Mode: fs.FileMode(r.GetMode()).Perm()}
+	if c.Op == remenv.FencedWrite {
+		zr, err := gzip.NewReader(bytes.NewReader(r.GetData()))
+		if err != nil {
+			return nil, status.Error(codes.InvalidArgument, "the data isn't gzip: "+err.Error())
+		}
+		data, err := io.ReadAll(io.LimitReader(zr, maxWhole+1))
+		if err != nil {
+			return nil, status.Error(codes.InvalidArgument, "unpacking the data: "+err.Error())
+		}
+		if len(data) > maxWhole {
+			return nil, status.Errorf(codes.InvalidArgument, "unpacked, the data is over %d MiB", maxWhole>>20)
+		}
+		c.Data = data
+	}
+	res, err := remenvfenced.Do(files.OS{}, root, c, maxWhole)
+	if err != nil {
+		if errors.Is(err, files.ErrTooLarge) {
+			return nil, status.Errorf(codes.ResourceExhausted, "%s: bento reads a file of at most %d whole", filepath.Join(dir, c.Name), maxWhole)
+		}
+		return nil, refused(err)
+	}
+	out := &remenvv1.FencedReply{Data: res.Data, Link: res.Link}
+	if res.Info.Name != "" {
+		out.Info = pbInfo(res.Info)
+	}
+	for _, e := range res.Entries {
+		out.Entries = append(out.Entries, pbInfo(e))
+	}
+	return out, nil
+}
+
+func pbInfo(fi remenv.FileInfo) *remenvv1.FileInfo {
+	return &remenvv1.FileInfo{Name: fi.Name, Size: fi.Size, Mode: uint32(fi.Mode), MtimeUnixNano: fi.ModTime.UnixNano(), LinkTarget: fi.LinkTarget, Id: fi.ID}
+}
+
 const trashName = "bento-trash"
 
 func inTrash(p string) bool {
@@ -528,7 +597,7 @@ func (x filesService) readOne(p string, most int64) *remenvv1.ManyFile {
 	case fi.Size() > most:
 		return &remenvv1.ManyFile{Path: p, Info: info, TooLarge: true}
 	}
-	f, err := root.Open(rel)
+	f, err := openNoWait(root, rel)
 	if err != nil {
 		return failed(err)
 	}

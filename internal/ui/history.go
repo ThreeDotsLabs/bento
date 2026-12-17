@@ -34,20 +34,20 @@ func (u *UI) CommitMenuItems(gtx layout.Context, wt core.Worktree, src uiview.Fi
 	items := []menus.MenuItem{{
 		Id:     "commit-only",
 		Label:  "Show Only This Commit",
-		Action: func() { u.setScope(wt, src, one); u.Prs.Hist.StopCompare() },
+		Action: func() { u.setScope(wt, src, one); u.ReviewOf(src).Hist.StopCompare() },
 	}}
 	head := menus.MenuItem{Id: "commit-with-head", Label: "Compare with Head"}
 	if i == 0 {
 		head.Disabled, head.Hint = true, "this is head"
 	} else {
 		after := core.CommitScope{From: c.OID, To: commits[0].OID, Count: i}
-		head.Action = func() { u.setScope(wt, src, after); u.Prs.Hist.StopCompare() }
+		head.Action = func() { u.setScope(wt, src, after); u.ReviewOf(src).Hist.StopCompare() }
 	}
 	items = append(items, head, menus.MenuItem{
 		Id:    "commit-compare-from",
 		Label: "Compare from Here",
 		Action: func() {
-			u.Prs.Hist.Anchor = c.OID
+			u.ReviewOf(src).Hist.Anchor = c.OID
 			u.StartCompare(src)
 		},
 	}, menus.Separator(), menus.MenuItem{
@@ -60,12 +60,7 @@ func (u *UI) CommitMenuItems(gtx layout.Context, wt core.Worktree, src uiview.Fi
 }
 
 func scopeText(commits []gitdiff.Commit, s core.CommitScope) string {
-	var in []gitdiff.Commit
-	for i, c := range commits {
-		if shipview.InScope(commits, s, i) {
-			in = append(in, c)
-		}
-	}
+	in := shipview.ScopedCommits(commits, s)
 	if len(in) == 0 {
 		return fmt.Sprintf("%s · %s", kit.Plural(s.Count, "commit", "commits"), s.Range())
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/lang"
+	"github.com/ThreeDotsLabs/bento/internal/lang/server"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
@@ -36,6 +37,7 @@ type SettingsView struct {
 	Concierge    ConciergeView
 	ConciergeSrc ConciergeSource
 	SbTabs       map[core.ID]*uiview.SandboxTab
+	repoMems     map[core.ID]*repoMem
 	CreateListSt CreateListState
 	McpSrc       MCPSource
 	Mcpv         McpViews
@@ -120,6 +122,8 @@ type Host interface {
 	RowField(id string, ed *widget.Editor, hint string, readOnly bool) layout.Widget
 	PathRowField(id string, ed *widget.Editor, hint string, o uiview.PathOpts) layout.Widget
 	PathFieldLabelled(id, label string, ed *widget.Editor, hint string, o uiview.PathOpts) layout.Widget
+	FinderOverField(key string, over bool) bool
+	TakeFinderDrop(key string) (string, bool)
 	PathAround(id string, ed *widget.Editor, o uiview.PathOpts, field layout.Widget) layout.Widget
 	CommandHeader(gtx layout.Context, key string, title string, lines []core.CommandLine) layout.Dimensions
 	CommandLines(gtx layout.Context, key string, sp core.Space, lines []core.CommandLine, maxHeight unit.Dp) layout.Dimensions
@@ -151,7 +155,6 @@ type Host interface {
 	FieldOf(card core.ApprovalCard, it core.ApprovalItem, r *uiview.ApprovalRow, key string, multi bool) (ed *widget.Editor, editable bool)
 	FlushProposal(card core.ApprovalCard, cmds []core.Command)
 	FocusArea() uiview.FocusArea
-	FromTheTeam(gtx layout.Context, p *SpacePage)
 	GoToCard(c core.ApprovalCard)
 	HeldInProposal() bool
 	HideToolWindow(id uiview.ToolWindowID)
@@ -163,6 +166,8 @@ type Host interface {
 	InspectRepoAt(path string) (worktree.Repo, error)
 	InstallLangServer(langID string)
 	CheckLangServer(langID string)
+	LangDownloads() []lang.Download
+	RemoveLangDownload(r server.Runtime)
 	InstalledAgentList() (list []core.FoundAgent, looked bool)
 	InterfaceZoom() int
 	KeepProposalWhere()
@@ -314,9 +319,6 @@ type Host interface {
 	StemTable(gtx layout.Context, f font.Font, size unit.Sp) *theme.StemTable
 	StripButton(strip string, id string) *kit.ActionClick
 	SyncProposal(gtx layout.Context)
-	TeamAnswered(gtx layout.Context, sp core.Space) layout.Dimensions
-	TeamAnsweredShown(sp core.Space) bool
-	TeamWaitBar(gtx layout.Context, p *SpacePage, asking []core.TeamChange) layout.Dimensions
 	TerminalFontSize() unit.Sp
 	TerminalModeNow() theme.Mode
 	TextField(ed event.Tag, area uiview.FocusArea)

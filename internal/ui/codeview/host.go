@@ -19,6 +19,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/lang"
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/search/grep"
 	"github.com/ThreeDotsLabs/bento/internal/ui/findview"
@@ -36,6 +37,7 @@ type CodeView struct {
 	GaveUp        *PendingClose
 	StripBtns     map[string]*kit.ActionClick
 	DirOpen       OpenDirs
+	ChangedFolds  map[string]bool
 	FilesSelFile  string
 	FileSels      map[string]*uiview.TreeSelection
 	FileTrees     map[core.ID]*uiview.FileTree
@@ -66,6 +68,8 @@ type Host interface {
 	CardCallee(card core.ApprovalCard) string
 	CellWidth(gtx layout.Context, f font.Font, size unit.Sp) int
 	Changes() uiview.ChangesSource
+	Commits() uiview.CommitSource
+	MarkCommitFileReviewed(wt core.Worktree)
 	Chip(gtx layout.Context, c *widget.Clickable, id string, label string, on bool) layout.Dimensions
 	ChipBox(gtx layout.Context, c *widget.Clickable, id string, on bool, content func(layout.Context, color.NRGBA) layout.Dimensions) layout.Dimensions
 	ClearPopup()
@@ -167,6 +171,7 @@ type Host interface {
 	PostsHead(gtx layout.Context, id string, number int, c core.PostContext, wt core.ID, on core.ApprovalItem, resolves bool, rows []string) layout.Dimensions
 	PrDiffActive(wt core.Worktree) bool
 	PressCount(gtx layout.Context, key string) int
+	FolderPressCount(gtx layout.Context, key string) int
 	PressedNow(gtx layout.Context, c *widget.Clickable) (key.Modifiers, bool)
 	Pulls() uiview.PullSource
 	Readable() bool
@@ -195,6 +200,7 @@ type Host interface {
 	SendToNewAgentLabel(wt core.Worktree) string
 	SetFilesOpen(wt core.ID, open bool)
 	ShowUsages(word string, matches []grep.Match)
+	ShowProblems(title string, list []lang.Diagnostic)
 	SetFocusArea(a uiview.FocusArea)
 	SetHandsAt(at time.Time)
 	SeenKey(e key.Event)

@@ -18,9 +18,9 @@ import (
 
 const needsMenuWidth unit.Dp = 420
 
-const needsTip = "Agents that wait for you, finished or were cut off · click for the list"
+const needsTip = "Agents waiting, finished, or interrupted"
 
-const needsOverviewTip = "Agents that wait for you, finished or were cut off · click for the first card"
+const needsOverviewTip = "Agents waiting, finished, or interrupted"
 
 type needsView struct {
 	pill kit.ActionClick
@@ -32,7 +32,9 @@ type needsView struct {
 func (u *UI) needsPill(gtx layout.Context, v *needsView) layout.Dimensions {
 	n, waiting := u.state.NeedsYouCount()
 	if n == 0 {
-		return layout.Dimensions{}
+		return kit.Labelled("pill:needs-you:none", func(gtx layout.Context) layout.Dimensions {
+			return u.Pill(gtx, theme.SurfaceRaised, theme.TextDim, "Needs you 0")
+		})(gtx)
 	}
 	if v.text == "" || v.n != n {
 		v.n, v.text = n, "Needs you "+strconv.Itoa(n)
@@ -70,7 +72,7 @@ func (u *UI) needsPill(gtx layout.Context, v *needsView) layout.Dimensions {
 	}, u.needsItems)
 }
 
-const outboxTip = "Your messages waiting to be typed into an agent · click to see them"
+const outboxTip = "Queued messages"
 
 type outboxView struct {
 	click    kit.ActionClick

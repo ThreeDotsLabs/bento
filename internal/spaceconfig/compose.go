@@ -12,6 +12,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/review"
+	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 )
 
 const (
@@ -119,7 +120,7 @@ func SetComposeProfiles(fsys files.FS, root, file string, profiles []string) err
 func editComposeProfiles(fsys files.FS, root, name, file string, profiles []string) error {
 	rel := filepath.Join(Dir, name)
 	path := filepath.Join(root, rel)
-	b, err := fsys.ReadFile(path)
+	b, err := spacefile.ReadIn(fsys, root, path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return &FileError{Path: rel, Msg: err.Error()}
 	}
@@ -150,16 +151,7 @@ func editComposeProfiles(fsys files.FS, root, name, file string, profiles []stri
 	if got := check.Compose.Profiles[file]; !slices.Equal(got, profiles) {
 		return &FileError{Path: rel, Msg: "can't edit the [compose.profiles] table automatically; keep its lines in the form \"file\" = [\"profile\"]"}
 	}
-	if err := fsys.MkdirAll(filepath.Join(root, Dir), 0o755); err != nil {
-		return &FileError{Path: Dir, Msg: err.Error()}
-	}
-	if err := ensureGitignore(fsys, root); err != nil {
-		return err
-	}
-	if err := writeAtomic(fsys, path, []byte(out)); err != nil {
-		return &FileError{Path: rel, Msg: err.Error()}
-	}
-	return nil
+	return write(fsys, root, rel, []byte(out))
 }
 
 func SetComposeHidden(fsys files.FS, root, file string, hidden bool) error {
@@ -182,7 +174,7 @@ func SetComposeHidden(fsys files.FS, root, file string, hidden bool) error {
 func editComposeHidden(fsys files.FS, root, name, file string, hidden bool) error {
 	rel := filepath.Join(Dir, name)
 	path := filepath.Join(root, rel)
-	b, err := fsys.ReadFile(path)
+	b, err := spacefile.ReadIn(fsys, root, path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return &FileError{Path: rel, Msg: err.Error()}
 	}
@@ -232,16 +224,7 @@ func editComposeHidden(fsys files.FS, root, name, file string, hidden bool) erro
 	if !slices.Equal(check.Compose.Hidden, patterns) {
 		return &FileError{Path: rel, Msg: "can't edit the [compose] table automatically; keep its hidden line in the form hidden = [\"file\"]"}
 	}
-	if err := fsys.MkdirAll(filepath.Join(root, Dir), 0o755); err != nil {
-		return &FileError{Path: Dir, Msg: err.Error()}
-	}
-	if err := ensureGitignore(fsys, root); err != nil {
-		return err
-	}
-	if err := writeAtomic(fsys, path, []byte(out)); err != nil {
-		return &FileError{Path: rel, Msg: err.Error()}
-	}
-	return nil
+	return write(fsys, root, rel, []byte(out))
 }
 
 func hasSection(lines []string, table string) bool {

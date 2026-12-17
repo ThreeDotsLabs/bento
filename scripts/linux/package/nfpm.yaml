@@ -1,0 +1,103 @@
+# Bento's .deb and .rpm (scripts/linux/packages.sh runs nfpm in a folder
+# with the files named here). Versions and architectures come from its
+# environment.
+name: bento
+arch: ${NFPM_ARCH}
+platform: linux
+version: ${NFPM_VERSION}
+release: "1"
+section: devel
+priority: optional
+maintainer: Three Dots Labs <contact@threedotslabs.com>
+vendor: Three Dots Labs
+homepage: https://bento.threedots.tech
+license: GPL-3.0-only
+description: |
+  Run coding agents side by side.
+  An agent multiplexer and an IDE in one window.
+
+contents:
+  - src: bento
+    dst: /usr/bin/bento
+    file_info: {mode: 0755}
+  - src: bento.desktop
+    dst: /usr/share/applications/bento.desktop
+    file_info: {mode: 0644}
+  - src: bento.png
+    dst: /usr/share/icons/hicolor/512x512/apps/bento.png
+    file_info: {mode: 0644}
+  - src: THIRD_PARTY_NOTICES.txt
+    dst: /usr/share/doc/bento/THIRD_PARTY_NOTICES.txt
+    file_info: {mode: 0644}
+  # What bento reads to know that a package installed it, and which
+  # (selfupdate.PackageMarker).
+  - src: marker.deb
+    dst: /usr/lib/bento/package
+    file_info: {mode: 0644}
+    packager: deb
+  - src: marker.rpm
+    dst: /usr/lib/bento/package
+    file_info: {mode: 0644}
+    packager: rpm
+  # Bento's repository, for its updates. A config file: one the user
+  # changed or deleted stays so.
+  - src: bento.sources
+    dst: /etc/apt/sources.list.d/bento.sources
+    type: config|noreplace
+    file_info: {mode: 0644}
+    packager: deb
+  - src: bento-packages.asc
+    dst: /usr/share/keyrings/bento.asc
+    file_info: {mode: 0644}
+    packager: deb
+  - src: bento.repo
+    dst: /etc/yum.repos.d/bento.repo
+    type: config|noreplace
+    file_info: {mode: 0644}
+    packager: rpm
+  - src: bento-packages.asc
+    dst: /etc/pki/rpm-gpg/RPM-GPG-KEY-bento
+    file_info: {mode: 0644}
+    packager: rpm
+
+# The libraries the binary links (readelf -d), and what bento uses when
+# it is there. The .rpm names libraries, not packages: Fedora and openSUSE
+# call those differently.
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.28)
+      - libegl1
+      - libwayland-client0
+      - libwayland-cursor0
+      - libwayland-egl1
+      - libx11-6
+      - libx11-xcb1
+      - libxcursor1
+      - libxfixes3
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+    recommends:
+      - git
+      - libnotify-bin
+      - libsecret-tools
+      - wl-clipboard
+      - xclip
+  rpm:
+    depends:
+      - libc.so.6(GLIBC_2.28)(64bit)
+      - libEGL.so.1()(64bit)
+      - libwayland-client.so.0()(64bit)
+      - libwayland-cursor.so.0()(64bit)
+      - libwayland-egl.so.1()(64bit)
+      - libX11.so.6()(64bit)
+      - libX11-xcb.so.1()(64bit)
+      - libXcursor.so.1()(64bit)
+      - libXfixes.so.3()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - libxkbcommon-x11.so.0()(64bit)
+    recommends:
+      - git
+      - libnotify
+      - wl-clipboard
+      - xclip

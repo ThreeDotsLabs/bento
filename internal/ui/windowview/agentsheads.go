@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
@@ -155,3 +156,15 @@ func (v *AgentsView) FoldAgents(u *WindowView, expand, buttons bool) bool {
 }
 
 func (v *AgentsView) HeadOn(u *WindowView) core.ID { return v.headOn(u) }
+
+func (v *AgentsView) HeadMenu(u *WindowView) (core.Space, []menus.MenuItem, bool) {
+	h := v.headOn(u)
+	if h == "" {
+		return core.Space{}, nil, false
+	}
+	sp, ok := u.State().Space(h)
+	if !ok {
+		return core.Space{}, nil, false
+	}
+	return sp, v.groupMenu(u, &sp), true
+}

@@ -49,7 +49,7 @@ func (u *UI) drawnIn(d *docks, k dock) uiview.ToolWindowID {
 func (u *UI) hasIconsIn(d *docks, s *side) bool {
 	for id := uiview.TwSpaces; id < uiview.TwCount; id++ {
 		k := d.place[id]
-		if toolWindows[id].icon != nil && (k == s.top || k == s.bottom || k == s.foot) && u.toolWindowAvailable(id) {
+		if (k == s.top || k == s.bottom || k == s.foot) && u.buttonStands(d, id) {
 			return true
 		}
 	}

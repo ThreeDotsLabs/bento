@@ -32,6 +32,10 @@ const StackRecordsDir = git.StackRecordsDir
 const rebaseStackScript = `set -eu
 place=${BENTO_PLACE:-$(uname -n)}
 git replay -h >/dev/null 2>&1 || [ $? -eq 129 ] || { printf 'Rebase Stack needs git 2.44 on %s: it has %s.\n' "$place" "$(git version | sed 's/^git version //')"; exit 1; }
+# A newer git's replay moves the refs it replays unless it is told to print
+# their new tips; before it, printing is all it does.
+printOnly=""
+if git replay -h 2>&1 | grep -q -e '--ref-action'; then printOnly=--ref-action=print; fi
 base=$1
 shift
 n=0
@@ -613,7 +617,7 @@ while [ $i -le $n ]; do
       set -- "$@" "^$(v old$((i - 1)))"
       if git rev-parse -q --verify "refs/remotes/origin/$p" >/dev/null; then set -- "$@" "^refs/remotes/origin/$p"; fi
     fi
-    if ! out=$(git replay --onto "$onto" "$@" "refs/heads/$b"); then
+    if ! out=$(git replay $printOnly --onto "$onto" "$@" "refs/heads/$b"); then
       # replay says nothing of a conflict: the commit is the first whose
       # merge onto what is replayed before it fails.
       cur=$onto

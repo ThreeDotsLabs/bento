@@ -11,6 +11,11 @@ import (
 const logFormat = "--format=%x1e%H%x00%h%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%s%x00%B%x1f"
 
 func (r *repo) Log(ctx context.Context, q LogQuery) ([]CommitInfo, error) {
+	for _, o := range append([]Oid{q.CherryPickFrom}, q.Include...) {
+		if err := optionLike(string(o)); err != nil {
+			return nil, err
+		}
+	}
 	args := []string{"log", logFormat}
 	if q.Files {
 		args = append(args, "--raw", "--numstat", "--no-abbrev", "-M", "-z")
@@ -20,6 +25,9 @@ func (r *repo) Log(ctx context.Context, q LogQuery) ([]CommitInfo, error) {
 	}
 	if q.NoMerges {
 		args = append(args, "--no-merges")
+	}
+	if q.MergesOnly {
+		args = append(args, "--merges")
 	}
 	if !q.Since.IsZero() {
 		args = append(args, "--since=@"+strconv.FormatInt(q.Since.Unix(), 10))

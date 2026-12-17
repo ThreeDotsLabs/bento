@@ -15,6 +15,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/newfile"
 )
 
+const maxGoPackageFile = 4 << 20
+
 func (a *App) createFile(ev core.FileCreateRequested) {
 	_, wt, ok := a.worktreeOf(ev.WorktreeID)
 	if !ok {
@@ -44,18 +46,26 @@ func (a *App) createFile(ev core.FileCreateRequested) {
 }
 
 func makeNew(fsys files.FS, root string, ev core.FileCreateRequested) error {
-	target := filepath.Join(root, filepath.FromSlash(ev.Path))
-	if ev.Dir {
-		return fsys.MkdirAll(target, 0o755)
+	rel := filepath.FromSlash(ev.Path)
+	if !filepath.IsLocal(rel) {
+		return fmt.Errorf("%s is not a path in the worktree", ev.Path)
 	}
-	dir := filepath.Dir(target)
-	if err := fsys.MkdirAll(dir, 0o755); err != nil {
+	r, err := treeRoot(fsys, root)
+	if err != nil {
 		return err
 	}
-	text := newfile.Content(ev.Path, ev.Template, goPackageIn(fsys, dir))
-	f, err := fsys.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	defer r.Close()
+	if ev.Dir {
+		return r.MkdirAll(rel, 0o755)
+	}
+	dir := filepath.Dir(rel)
+	if err := r.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	text := newfile.Content(ev.Path, ev.Template, goPackageIn(r, dir, filepath.Join(root, dir)))
+	f, err := r.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("%s already exists", filepath.Base(target))
+		return fmt.Errorf("%s already exists", filepath.Base(rel))
 	}
 	if err != nil {
 		return err
@@ -67,15 +77,15 @@ func makeNew(fsys files.FS, root string, ev core.FileCreateRequested) error {
 	return f.Close()
 }
 
-func goPackageIn(fsys files.FS, dir string) string {
-	entries, _ := fsys.ReadDir(dir)
+func goPackageIn(r files.Root, dir, abs string) string {
+	entries, _ := files.ReadDirIn(r, dir)
 	fromTest := ""
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".go") {
+		if !e.Type().IsRegular() || !strings.HasSuffix(name, ".go") {
 			continue
 		}
-		src, err := fsys.ReadFile(filepath.Join(dir, name))
+		src, err := files.ReadIn(r, filepath.Join(dir, name), maxGoPackageFile)
 		if err != nil {
 			continue
 		}
@@ -91,7 +101,7 @@ func goPackageIn(fsys files.FS, dir string) string {
 	if fromTest != "" {
 		return fromTest
 	}
-	return newfile.PackageOfDir(filepath.ToSlash(dir))
+	return newfile.PackageOfDir(filepath.ToSlash(abs))
 }
 
 func (a *App) EmptyDirs(wt core.ID) []string {
@@ -144,8 +154,14 @@ func (a *App) pruneEmptyDirs(wt core.ID, root string) {
 		return
 	}
 	gone := map[string]bool{}
+	r, rerr := treeRoot(a.Files, root)
+	if rerr == nil {
+		defer r.Close()
+	}
 	for _, d := range dirs {
-		if st, err := a.Files.Stat(filepath.Join(root, filepath.FromSlash(d))); err != nil || !st.IsDir() {
+		if rerr != nil {
+			gone[d] = true
+		} else if st, err := r.Lstat(filepath.FromSlash(d)); err != nil || !st.IsDir() {
 			gone[d] = true
 		}
 	}

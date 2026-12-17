@@ -83,9 +83,21 @@ func (a *App) registerStart(pane core.ID, sp core.Space, r startRegs) (agent.Acc
 		a.setToolScope(pane, allSpaces)
 	default:
 		a.setToolScope(pane, a.mountedScope(sp, r.sb, r.others))
-		a.setTunnelRule(pane, tunnelRuleOf(r.sb))
 	}
+	a.setTunnelRule(pane, tunnelRuleOf(a.reachOfStart(pane, r)))
 	return key, acc
+}
+
+func (a *App) reachOfStart(pane core.ID, r startRegs) core.Sandbox {
+	if !r.kept && !r.typed {
+		a.apply(a.now(), core.SetPaneReach{PaneID: pane, Reach: core.SandboxReachOf(r.sb)})
+		return r.sb
+	}
+	_, _, p, ok := a.State.Pane(pane)
+	if !ok || p.Reach == nil || (p.Kind == core.PaneShell && !p.InSandbox) {
+		return r.sb
+	}
+	return p.Reach.Sandbox()
 }
 
 func (a *App) keptTypedAliases() {

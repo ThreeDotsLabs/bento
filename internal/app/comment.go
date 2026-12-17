@@ -52,7 +52,7 @@ func checkOn(it commentArg) error {
 	case it.Thread != "" || it.ReplyTo != "":
 		return errors.New("the pull request your open_pr step opens has no threads or comments yet: post a comment or a review on it")
 	case it.Review != nil && it.Review.Event != "COMMENT":
-		return errors.New("GitHub refuses APPROVE and REQUEST_CHANGES on your own pull request: review.event COMMENT")
+		return errors.New("cannot APPROVE or REQUEST_CHANGES on your own pull request: use review.event COMMENT")
 	}
 	return nil
 }
@@ -210,7 +210,11 @@ func (a *App) onOpenPR(sc toolScope, it commentArg) (commentSeen, error) {
 	if sv, ok := a.pulls.bySpace[sp.ID]; ok {
 		s.repo = sv.list.Repo
 	}
-	s.viewer = a.pulls.auth.Login
+	if rf := a.forgeFor(s.repo); rf.isOther() {
+		s.viewer = a.pulls.host(s.repo.Host).auth.Login
+	} else if s.repo.Host == "" || rf.Kind == forge.KindGitHub {
+		s.viewer = a.pulls.auth.Login
+	}
 	a.pulls.mu.Unlock()
 	return s, nil
 }
@@ -267,16 +271,25 @@ func (a *App) commentRow(ctx context.Context, token string, it commentArg, s com
 		}
 		repo = r
 	}
-	token = a.tokenOr(repo.Host, token)
+	f := a.forgeFor(repo)
+	if repo.Host != "" && !f.Supported() {
+		return core.ApprovalItem{}, fmt.Errorf("bento doesn't reach %s yet", repo.Host)
+	}
+	token = f.TokenOr(token)
+	var c forge.API
 	if token != "" {
-		if err := a.refuseArchived(ctx, a.remEnvClient(repo, token), repo); err != nil {
+		var err error
+		if c, err = f.ClientWithToken(token); err != nil {
+			return core.ApprovalItem{}, err
+		}
+		if err := a.refuseArchived(ctx, c, repo); err != nil {
 			return core.ApprovalItem{}, err
 		}
 	}
 	n := it.Number
-	w := a.repoWords(repo)
+	w := f.Words()
 	p := map[string]string{"space": string(s.space.ID), "number": strconv.Itoa(n), core.CommentParamRepo: repoRef(repo), "body": strings.TrimSpace(it.Body)}
-	putWords(p, w)
+	putRepoForge(p, repo, w)
 	row := core.ApprovalItem{Params: p, Detail: s.space.Name + " · " + repo.String()}
 	if s.outside {
 		delete(p, "space")
@@ -291,6 +304,7 @@ func (a *App) commentRow(ctx context.Context, token string, it commentArg, s com
 			return row, errors.New("body is required")
 		}
 		p["number"], p[core.CommentParamOn] = "", s.opens.RefOf()
+		core.PostContext{OnIssue: true}.Put(p)
 		row.Needs = append(row.Needs, core.RowNeed{Ref: s.opens.RefOf(), Why: "it posts on the issue that row opens"})
 		row.Kind, row.Title = core.KindComment, "Comment on "+core.OpenedIssueWords
 		row.Detail = "issue: " + s.opens.Param("title")
@@ -301,8 +315,8 @@ func (a *App) commentRow(ctx context.Context, token string, it commentArg, s com
 		return a.openedRow(ctx, it, s, row, w)
 	}
 	detail, loaded := s.detail, s.loaded
-	if !loaded && token != "" && (it.Thread != "" || it.ReplyTo != "" || it.Review != nil) {
-		if d, err := a.remEnvClient(repo, token).PRDetail(ctx, repo, n); err == nil {
+	if !loaded && c != nil && (it.Thread != "" || it.ReplyTo != "" || it.Review != nil) {
+		if d, err := c.PRDetail(ctx, repo, n); err == nil {
 			detail, loaded = d, true
 		}
 	}
@@ -366,10 +380,12 @@ func (a *App) commentRow(ctx context.Context, token string, it commentArg, s com
 			if token == "" {
 				return row, errors.New(a.notSignedIn(repo.Host) + ": bento can't read the comment the reply quotes")
 			}
-			if d, err := a.remEnvClient(repo, token).Issue(ctx, repo, n); err == nil {
-				for _, c := range d.Comments {
-					if c.ID == it.ReplyTo {
-						author, quote, ok = c.Author, c.Body, true
+			if c != nil {
+				if d, err := c.Issue(ctx, repo, n); err == nil {
+					for _, cm := range d.Comments {
+						if cm.ID == it.ReplyTo {
+							author, quote, ok = cm.Author, cm.Body, true
+						}
 					}
 				}
 			}
@@ -586,25 +602,50 @@ func (a *App) repoParam(p map[string]string) (forge.Repo, bool) {
 		own = s.list.Repo
 	}
 	a.pulls.mu.Unlock()
-	if own.Name != "" && (p[core.CommentParamRepo] == "" || strings.EqualFold(own.String(), core.RepoRefName(p[core.CommentParamRepo]))) {
+	ref := p[core.CommentParamRepo]
+	if own.Name != "" && (ref == "" || strings.EqualFold(core.RepoRef(own.Host, own.Owner, own.Name), ref)) {
 		return own, true
 	}
-	if r, ok := a.linkRepo(p[core.CommentParamRepo]); ok && r.Name != "" {
+	if r, ok := a.linkRepo(ref); ok && r.Name != "" {
 		return r, true
 	}
 	return forge.Repo{}, false
 }
 
-func (a *App) executeComment(it core.ApprovalItem, sha string, done rowDone) {
-	p := it.Params
+func (a *App) commentTarget(p map[string]string) (forge.Repo, forge.API, error) {
 	repo, ok := a.repoParam(p)
 	if !ok {
-		done.onErr(errors.New("bento can't tell which repository to post on"))
-		return
+		return forge.Repo{}, nil, errors.New("bento can't tell which repository to post on")
 	}
-	token := a.tokenOfRepo(repo)
+	stagedKind := a.inferRowKind(p, repo)
+	if !stagedKind.Supported() {
+		f := resolvedForge{Kind: stagedKind, Host: repo.Host, app: a}
+		return forge.Repo{}, nil, f.Err()
+	}
+	if repo.Host != "" && a.resolveHost(repo.Host).Kind != stagedKind {
+		if stagedKind == forge.KindGitLab {
+			return forge.Repo{}, nil, fmt.Errorf("%s is no longer configured as GitLab; add it in Settings › GitLab before retrying", repo.Host)
+		}
+		return forge.Repo{}, nil, fmt.Errorf("%s is no longer configured as %s", repo.Host, stagedKind.SiteName())
+	}
+	repo.Kind = stagedKind
+	f := a.forgeFor(repo)
+	token := f.Token()
 	if token == "" {
-		done.onErr(a.notSignedInTo(repo.Host, func(u *reportpb.Usage) { u.CodeHost.Comments.Failed++ }))
+		return forge.Repo{}, nil, a.notSignedInTo(repo.Host, func(u *reportpb.Usage) { u.CodeHost.Comments.Failed++ })
+	}
+	c, err := f.ClientWithToken(token)
+	if err != nil {
+		return forge.Repo{}, nil, err
+	}
+	return repo, c, nil
+}
+
+func (a *App) executeComment(it core.ApprovalItem, sha string, done rowDone) {
+	p := it.Params
+	repo, c, err := a.commentTarget(p)
+	if err != nil {
+		done.onErr(err)
 		return
 	}
 	n, _ := strconv.Atoi(p["number"])
@@ -615,7 +656,6 @@ func (a *App) executeComment(it core.ApprovalItem, sha string, done rowDone) {
 	}
 	body := core.FillSha(p["body"], sha)
 	quote := p[core.CommentParamQuote]
-	c := a.remEnvClient(repo, token)
 	space := core.ID(p["space"])
 	actor := a.actor
 	a.background(func() {
@@ -647,10 +687,9 @@ func (a *App) executeComment(it core.ApprovalItem, sha string, done rowDone) {
 
 func (a *App) executeReply(it core.ApprovalItem, sha string, done rowDone) {
 	p := it.Params
-	repo, _ := a.repoParam(p)
-	token := a.tokenOfRepo(repo)
-	if token == "" {
-		done.onErr(a.notSignedInTo(repo.Host, func(u *reportpb.Usage) { u.CodeHost.Comments.Failed++ }))
+	repo, c, err := a.commentTarget(p)
+	if err != nil {
+		done.onErr(err)
 		return
 	}
 	n, _ := strconv.Atoi(p["number"])
@@ -661,7 +700,6 @@ func (a *App) executeReply(it core.ApprovalItem, sha string, done rowDone) {
 		done.onErr(err)
 		return
 	}
-	c := a.remEnvClient(repo, token)
 	space := core.ID(p["space"])
 	actor := a.actor
 	a.background(func() {
@@ -697,7 +735,7 @@ func (a *App) executeReply(it core.ApprovalItem, sha string, done rowDone) {
 				done.onErr(err)
 				return
 			}
-			res := rowResult{Out: map[string]string{"url": a.providerFor(repo.Host).PRURL(repo, n)}}
+			res := rowResult{Out: map[string]string{"url": a.forgeFor(repo).PRURL(repo, n)}}
 			if went {
 				res.Note = "the reply went before"
 				if resolve {
@@ -711,14 +749,9 @@ func (a *App) executeReply(it core.ApprovalItem, sha string, done rowDone) {
 
 func (a *App) executeReview(it core.ApprovalItem, done rowDone) {
 	p := it.Params
-	repo, ok := a.repoParam(p)
-	if !ok {
-		done.onErr(errors.New("bento can't tell which repository to post on"))
-		return
-	}
-	token := a.tokenOfRepo(repo)
-	if token == "" {
-		done.onErr(a.notSignedInTo(repo.Host, func(u *reportpb.Usage) { u.CodeHost.Comments.Failed++ }))
+	repo, c, err := a.commentTarget(p)
+	if err != nil {
+		done.onErr(err)
 		return
 	}
 	n, _ := strconv.Atoi(p["number"])
@@ -736,7 +769,6 @@ func (a *App) executeReview(it core.ApprovalItem, done rowDone) {
 			Side: p[core.ReviewCommentKey(i, "side")], Body: p[core.ReviewCommentKey(i, "body")]})
 	}
 	event, body := p[core.ReviewParamEvent], p["body"]
-	c := a.remEnvClient(repo, token)
 	space := core.ID(p["space"])
 	actor := a.actor
 	a.background(func() {
@@ -811,18 +843,12 @@ func describeCommentEdited(it core.ApprovalItem) string {
 }
 
 func (a *App) shipReplies(it core.ApprovalItem, sha string, done rowDone) {
-	repo, ok := a.repoParam(it.Params)
-	if !ok {
-		done.onErr(errors.New("bento can't tell which repository to post on"))
-		return
-	}
-	token := a.tokenOfRepo(repo)
-	if token == "" {
-		done.onErr(a.notSignedInTo(repo.Host, func(u *reportpb.Usage) { u.CodeHost.Comments.Failed++ }))
+	repo, c, err := a.commentTarget(it.Params)
+	if err != nil {
+		done.onErr(err)
 		return
 	}
 	lines := it.ShipReplies()
-	c := a.remEnvClient(repo, token)
 	space := core.ID(it.Param("space"))
 	mark := func(key string) { a.post(func() { a.markPosted(it.ID, key) }) }
 	actor := a.actor
@@ -930,8 +956,10 @@ func (a *App) reviewCode(ctx context.Context, token string, repo forge.Repo, d f
 		key := ref + "\x00" + c.Path
 		text, ok := texts[key]
 		if !ok {
-			if t, found, err := a.remEnvClient(repo, token).File(ctx, repo, c.Path, ref); err == nil && found {
-				text = t
+			if cl, cerr := a.forgeFor(repo).ClientWithToken(token); cerr == nil {
+				if t, found, err := cl.File(ctx, repo, c.Path, ref); err == nil && found {
+					text = t
+				}
 			}
 			texts[key] = text
 		}
@@ -966,10 +994,14 @@ func (a *App) postOnNumber(ctx context.Context, token string, repo forge.Repo, n
 	if token == "" {
 		return core.PostContext{}
 	}
-	if d, err := a.remEnvClient(repo, token).PRDetail(ctx, repo, n); err == nil && d.PR.Number == n {
+	cl, err := a.forgeFor(repo).ClientWithToken(token)
+	if err != nil {
+		return core.PostContext{}
+	}
+	if d, err := cl.PRDetail(ctx, repo, n); err == nil && d.PR.Number == n {
 		return postOn(d)
 	}
-	if is, err := a.remEnvClient(repo, token).Issue(ctx, repo, n); err == nil {
+	if is, err := cl.Issue(ctx, repo, n); err == nil {
 		c := core.PostContext{OnTitle: is.Title, OnURL: is.URL, OnIssue: true, OnState: strings.ToLower(is.State), OnAuthor: is.Author}
 		for _, cm := range is.Comments {
 			if strings.TrimSpace(cm.Body) != "" {

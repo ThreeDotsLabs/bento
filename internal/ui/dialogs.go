@@ -3,9 +3,11 @@ package ui
 import (
 	"cmp"
 	"image"
+	"slices"
 
 	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -31,7 +33,6 @@ import (
 
 type dialogState struct {
 	okWidth       int
-	buttonsWidth  int
 	kind          uiview.DialogKind
 	endHelper     bool
 	restartEngine string
@@ -130,6 +131,21 @@ func (u *UI) newWorktreeKey(sp core.Space, hasSpace bool) {
 }
 
 func (u *UI) openNewWorktreeFrom(spaceID core.ID, base string) {
+	u.openSheetOf(spaceID, base)
+	f := u.popup.task
+	if f == nil {
+		return
+	}
+	if base != "" {
+		f.base.SetText(base)
+		return
+	}
+	if sp, ok := u.state.Space(spaceID); ok {
+		u.fillStartBack(f, sp)
+	}
+}
+
+func (u *UI) openSheetOf(spaceID core.ID, base string) {
 	sp, ok := u.state.Space(spaceID)
 	if !ok || sp.NoGit || len(sp.Worktrees) == 0 {
 		return
@@ -163,7 +179,7 @@ func (u *UI) CloseDialog() {
 				w.CloseAnyway, w.Held = true, why
 				return
 			}
-			u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "Settings closed without a value that was wrong", Body: why + ". Nothing of it was applied.", Info: true}})
+			u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "Settings closed without a value that was wrong", Body: u.SettingsLeftOut(), Info: true}})
 		}
 		w.CloseAnyway, w.Held, w.Leaving = false, "", false
 		u.cancelLeftServerAsk()
@@ -238,12 +254,26 @@ func (u *UI) LayoutDialog(gtx layout.Context) {
 		d.off = u.NewSpaceWhy(d) != ""
 	}
 	targets := u.greyedOKStop(d, u.confirmRowStops(d, d.focusTargets()))
+	groups := u.radioStops(gtx, d)
+	if len(groups) > 0 {
+		stops := make([]event.Tag, 0, len(targets)+len(groups))
+		stops = append(stops, targets[:2]...)
+		for _, g := range groups {
+			stops = append(stops, g.Rows[max(g.On, 0)])
+		}
+		targets = append(stops, targets[2:]...)
+	}
 	var filters []event.Filter
 	if d.kind != uiview.DialogSpaceSettings && !d.prWindowed() {
 		filters = append(filters, key.Filter{Name: key.NameTab, Optional: key.ModShift})
 	}
 	for _, t := range targets {
 		filters = append(filters, key.Filter{Focus: t, Name: key.NameEscape})
+	}
+	for _, g := range groups {
+		for _, r := range g.Rows {
+			filters = append(filters, key.Filter{Focus: r, Name: key.NameTab, Optional: key.ModShift})
+		}
 	}
 	for {
 		ev, ok := gtx.Event(filters...)
@@ -262,6 +292,13 @@ func (u *UI) LayoutDialog(gtx layout.Context) {
 		for i, t := range targets {
 			if gtx.Source.Focused(t) {
 				cur = i
+			}
+		}
+		for gi, g := range groups {
+			for _, r := range g.Rows {
+				if gtx.Source.Focused(r) {
+					cur = 2 + gi
+				}
 			}
 		}
 		step := 1
@@ -585,6 +622,21 @@ func (u *UI) greyedOKStop(d *dialogState, targets []event.Tag) []event.Tag {
 	return out
 }
 
+func (u *UI) radioStops(gtx layout.Context, d *dialogState) []settingsview.RadioGroup {
+	if d.kind != uiview.DialogNewSpace || d.Draft() == nil {
+		return nil
+	}
+	order := gtx.Source.FocusOrder(nil)
+	drawn := func(t event.Tag) bool { return slices.Contains(order, t) }
+	var out []settingsview.RadioGroup
+	for _, g := range u.NewSpaceRadios(d) {
+		if len(g.Rows) > 0 && drawn(g.Rows[0]) {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
 func (d *dialogState) focusTargets() []event.Tag {
 	switch d.kind {
 	case uiview.DialogNewSpace:
@@ -861,11 +913,8 @@ func (u *UI) checkboxOver(id string, b *widget.Bool, some bool, label string) la
 		state = "some"
 	}
 	return u.Area(id, kit.LabelledBox(id+":"+state, func(gtx layout.Context) layout.Dimensions {
-		th := *u.Th.Theme
-		if state == "some" {
-			th.Icon.CheckBoxUnchecked = u.icons.Mixed
-		}
-		cb := u.MaterialCheckBox(&th, b, label)
+		cb := u.MaterialCheckBox(u.Th.Theme, b, label)
+		cb.Some = state == "some"
 		cb.Color = theme.Text
 		cb.IconColor = theme.TextDim
 		if state != "off" {
@@ -1182,6 +1231,13 @@ func (u *UI) layoutSettingsModal(gtx layout.Context) {
 }
 
 func (u *UI) layoutSettingsModalIn(gtx layout.Context) {
+	w := &u.Settings.Win
+	for {
+		if _, ok := gtx.Event(pointer.Filter{Target: &w.Hands, Kinds: pointer.Press}); !ok {
+			break
+		}
+		w.HandsAt = gtx.Now
+	}
 	macro := op.Record(gtx.Ops)
 	size := gtx.Constraints.Max
 	stack := clip.Rect{Max: size}.Push(gtx.Ops)
@@ -1209,7 +1265,10 @@ func (u *UI) layoutSettingsModalIn(gtx layout.Context) {
 	drawn := win.Stop()
 	at := u.PlaceSettings(gtx, free, d.Size)
 	st := op.Offset(at).Push(gtx.Ops)
+	hands := clip.Rect{Max: d.Size}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &w.Hands)
 	drawn.Add(gtx.Ops)
+	hands.Pop()
 	st.Pop()
 	u.Settings.Win.ShownAt = image.Rectangle{Min: at, Max: at.Add(d.Size)}
 	stack.Pop()

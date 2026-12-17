@@ -302,7 +302,6 @@ func (c *flameChart) body(u *SettingsView, gtx layout.Context, from, to time.Dur
 			c.hover = -1
 		}
 	}
-	pointer.CursorPointer.Add(gtx.Ops)
 	event.Op(gtx.Ops, &c.tag)
 
 	for _, t := range NiceTicks(from, to, width, gtx.Dp(80)) {

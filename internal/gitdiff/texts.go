@@ -123,3 +123,11 @@ func NewSide(old []string, d FileDiff) (lines []string, ok bool) {
 	}
 	return append(lines, old[next:]...), true
 }
+
+func AddedText(path, text string) FileDiff {
+	b := keyedLines(text)
+	if len(b) == 0 {
+		return FileDiff{Path: path}
+	}
+	return FileDiff{Path: path, Hunks: []Hunk{hunkOf(nil, b, []buffer.LineChange{{Old0: 0, Old1: 0, New0: 0, New1: len(b)}})}}
+}

@@ -33,8 +33,10 @@ func (a *App) pasteFiles(ev core.PasteFilesRequested) {
 		}
 		a.apply(a.now(), core.EndCut{})
 	}
+	top := expandHome(a.Files, wt.Path)
 	job := pasteJob{
-		dir:   filepath.Join(expandHome(a.Files, wt.Path), filepath.FromSlash(ev.Dir)),
+		dir:   filepath.Join(top, filepath.FromSlash(ev.Dir)),
+		top:   top,
 		mode:  ev.Mode,
 		move:  ev.Move,
 		tr:    a.trasher(),
@@ -55,7 +57,7 @@ func (a *App) pasteFiles(ev core.PasteFilesRequested) {
 		var taken []string
 		var res pasteResult
 		if ev.Mode == core.PasteAsk {
-			taken = takenNames(a.Files, job.dir, srcs)
+			taken = takenNames(a.Files, job.top, job.dir, srcs)
 		}
 		if len(taken) == 0 {
 			done := make(chan struct{})
@@ -165,6 +167,7 @@ func relTo(roots []wtRoot, p string) (core.ID, string) {
 
 type pasteJob struct {
 	dir    string
+	top    string
 	srcs   []string
 	mode   core.PasteMode
 	move   bool
@@ -194,6 +197,21 @@ func (r pasteResult) failed() string {
 
 func pasteInto(fsys files.FS, job pasteJob) pasteResult {
 	var res pasteResult
+	top := job.top
+	if top == "" {
+		top = job.dir
+	}
+	rel, err := filepath.Rel(top, job.dir)
+	if err != nil || !filepath.IsLocal(rel) {
+		res.err = fmt.Errorf("%s is not in the worktree", job.dir)
+		return res
+	}
+	r, err := treeRoot(fsys, top)
+	if err != nil {
+		res.err = err
+		return res
+	}
+	defer r.Close()
 	toID, _ := relTo(job.roots, job.dir+string(filepath.Separator)+"x")
 	for _, src := range job.srcs {
 		src = filepath.Clean(src)
@@ -202,68 +220,86 @@ func pasteInto(fsys files.FS, job pasteJob) pasteResult {
 			res.err = fmt.Errorf("%s: %w", name, errOtherMachine)
 			return res
 		}
-		if _, err := fsys.Lstat(src); errors.Is(err, fs.ErrNotExist) {
+		sr, sdir, sname, err := heldAt(fsys, job.roots, src)
+		if errors.Is(err, fs.ErrNotExist) {
 			res.gone = append(res.gone, name)
 			continue
 		}
-		if job.dir == src || strings.HasPrefix(job.dir, src+string(filepath.Separator)) {
-			res.err = fmt.Errorf("%s can't go into itself", name)
-			return res
-		}
-		if job.move && filepath.Dir(src) == job.dir {
-			continue
-		}
-		to := filepath.Join(job.dir, name)
-		if job.mode == core.PasteDuplicate {
-			to = filepath.Join(job.dir, copyName(fsys, job.dir, name))
-		} else if _, err := fsys.Lstat(to); err == nil {
-			switch {
-			case job.mode == core.PasteKeepBoth || to == src:
-				to = filepath.Join(job.dir, freeName(fsys, job.dir, name))
-			case job.mode == core.PasteReplace && strings.HasPrefix(src, to+string(filepath.Separator)):
-				res.err = fmt.Errorf("%s can't replace the folder it is in", name)
-				return res
-			case job.mode == core.PasteReplace:
-				if _, err := job.tr.Trash(to); err != nil {
-					res.err = fmt.Errorf("%s: %w", name, err)
-					return res
-				}
-			default:
-				res.err = fmt.Errorf("%s already exists", name)
-				return res
-			}
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			res.err = err
-			return res
-		}
-		fromID, fromRel := relTo(job.roots, src)
-		var err error
-		if job.move {
-			if fromID != "" && job.wait != nil {
-				job.wait(fromID, fromRel)
-			}
-			err = movePasted(fsys, src, to, job.tr)
-		} else {
-			err = copyCounted(fsys, src, to, job.copied, job.stop)
-		}
-		if errors.Is(err, errStopped) {
-			res.stopped = true
-			err = nil
-		}
 		if err != nil {
-			res.err = fmt.Errorf("%s: %w", name, err)
+			res.err = fmt.Errorf("%s: %w", name, pathless(err))
 			return res
 		}
-		from := src
-		if fromID != "" {
-			from = fromRel
-		}
-		_, toRel := relTo(job.roots, to)
-		if toID == "" {
-			toRel = filepath.ToSlash(to)
-		}
-		res.done = append(res.done, core.PastedFile{FromWorktree: fromID, From: from, To: toRel})
-		if res.stopped {
+		stop := func() bool {
+			defer sr.Close()
+			if _, err := sr.Lstat(sname); errors.Is(err, fs.ErrNotExist) {
+				res.gone = append(res.gone, name)
+				return false
+			} else if err != nil {
+				res.err = fmt.Errorf("%s: %w", name, pathless(err))
+				return true
+			}
+			if job.dir == src || strings.HasPrefix(job.dir, src+string(filepath.Separator)) {
+				res.err = fmt.Errorf("%s can't go into itself", name)
+				return true
+			}
+			if job.move && filepath.Dir(src) == job.dir {
+				return false
+			}
+			toRel := filepath.Join(rel, name)
+			if job.mode == core.PasteDuplicate {
+				toRel = filepath.Join(rel, copyName(r, rel, name))
+			} else if _, err := r.Lstat(toRel); err == nil {
+				to := filepath.Join(top, toRel)
+				switch {
+				case job.mode == core.PasteKeepBoth || to == src:
+					toRel = filepath.Join(rel, freeName(r, rel, name))
+				case job.mode == core.PasteReplace && strings.HasPrefix(src, to+string(filepath.Separator)):
+					res.err = fmt.Errorf("%s can't replace the folder it is in", name)
+					return true
+				case job.mode == core.PasteReplace:
+					if _, err := trashHeld(job.tr, r, top, toRel); err != nil {
+						res.err = fmt.Errorf("%s: %w", name, pathless(err))
+						return true
+					}
+				default:
+					res.err = fmt.Errorf("%s already exists", name)
+					return true
+				}
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				res.err = fmt.Errorf("%s: %w", name, pathless(err))
+				return true
+			}
+			to := filepath.Join(top, toRel)
+			fromID, fromRel := relTo(job.roots, src)
+			var err error
+			if job.move {
+				if fromID != "" && job.wait != nil {
+					job.wait(fromID, fromRel)
+				}
+				err = movePasted(fsys, sr, sdir, sname, r, toRel, job.tr)
+			} else {
+				err = copyCounted(sr, sname, r, toRel, job.copied, job.stop)
+			}
+			if errors.Is(err, errStopped) {
+				res.stopped = true
+				err = nil
+			}
+			if err != nil {
+				res.err = fmt.Errorf("%s: %w", name, pathless(err))
+				return true
+			}
+			from := src
+			if fromID != "" {
+				from = fromRel
+			}
+			_, toRelSlash := relTo(job.roots, to)
+			if toID == "" {
+				toRelSlash = filepath.ToSlash(to)
+			}
+			res.done = append(res.done, core.PastedFile{FromWorktree: fromID, From: from, To: toRelSlash})
+			return res.stopped
+		}()
+		if stop {
 			return res
 		}
 	}
@@ -274,34 +310,34 @@ func copyInto(fsys files.FS, dir string, srcs []string, mode core.PasteMode, tr 
 	return pasteInto(fsys, pasteJob{dir: dir, srcs: srcs, mode: mode, tr: tr}).err
 }
 
-func movePasted(fsys files.FS, src, dst string, tr Trasher) error {
-	err := fsys.Rename(src, dst)
+func movePasted(fsys files.FS, from files.Root, fromDir, name string, to files.Root, toName string, tr Trasher) error {
+	err := files.RenameBetween(from, name, to, toName)
 	if err == nil || !errors.Is(err, syscall.EXDEV) {
 		return err
 	}
-	if err := copyPasted(fsys, src, dst); err != nil {
+	if err := copyCounted(from, name, to, toName, nil, nil); err != nil {
 		return err
 	}
-	_, err = tr.Trash(src)
+	_, err = trashHeld(tr, from, fromDir, name)
 	return err
 }
 
-func copyName(fsys files.FS, dir, name string) string {
-	stem, ext := splitExt(fsys, dir, name)
+func copyName(r files.Root, dir, name string) string {
+	stem, ext := splitExt(r, dir, name)
 	for n := 1; ; n++ {
 		candidate := stem + " copy" + ext
 		if n > 1 {
 			candidate = fmt.Sprintf("%s copy %d%s", stem, n, ext)
 		}
-		if _, err := fsys.Lstat(filepath.Join(dir, candidate)); errors.Is(err, fs.ErrNotExist) {
+		if _, err := r.Lstat(filepath.Join(dir, candidate)); errors.Is(err, fs.ErrNotExist) {
 			return candidate
 		}
 	}
 }
 
-func splitExt(fsys files.FS, dir, name string) (string, string) {
+func splitExt(r files.Root, dir, name string) (string, string) {
 	if i := strings.LastIndexByte(name, '.'); i > 0 {
-		if st, err := fsys.Lstat(filepath.Join(dir, name)); err != nil || !st.IsDir() {
+		if st, err := r.Lstat(filepath.Join(dir, name)); err != nil || !st.IsDir() {
 			return name[:i], name[i:]
 		}
 	}
@@ -322,7 +358,7 @@ func pasteQuestion(ev core.PasteFilesRequested, srcs, taken []string, trash stri
 	}
 	return core.Notice{
 		Title:      title,
-		Body:       "in " + where + ". Keep Both names the pasted copy anew; Replace moves what is there to " + trash + ".",
+		Body:       "In " + where + ". Replacing moves the existing item to " + trash + ".",
 		WorktreeID: ev.WorktreeID,
 		Actions: []core.NoticeAction{
 			{Label: "Keep Both", Cmd: again(core.PasteKeepBoth)},
@@ -331,75 +367,87 @@ func pasteQuestion(ev core.PasteFilesRequested, srcs, taken []string, trash stri
 	}
 }
 
-func takenNames(fsys files.FS, dir string, srcs []string) []string {
+func takenNames(fsys files.FS, top, dir string, srcs []string) []string {
+	rel, err := filepath.Rel(top, dir)
+	if err != nil || !filepath.IsLocal(rel) {
+		return nil
+	}
+	r, err := treeRoot(fsys, top)
+	if err != nil {
+		return nil
+	}
+	defer r.Close()
 	var out []string
 	for _, src := range srcs {
 		name := filepath.Base(src)
-		to := filepath.Join(dir, name)
-		if _, err := fsys.Lstat(to); err == nil && to != filepath.Clean(src) {
+		if _, err := r.Lstat(filepath.Join(rel, name)); err == nil && filepath.Join(dir, name) != filepath.Clean(src) {
 			out = append(out, name)
 		}
 	}
 	return out
 }
 
-func freeName(fsys files.FS, dir, name string) string {
-	stem, ext := splitExt(fsys, dir, name)
+func freeName(r files.Root, dir, name string) string {
+	stem, ext := splitExt(r, dir, name)
 	for n := 2; ; n++ {
 		candidate := fmt.Sprintf("%s %d%s", stem, n, ext)
-		if _, err := fsys.Lstat(filepath.Join(dir, candidate)); errors.Is(err, fs.ErrNotExist) {
+		if _, err := r.Lstat(filepath.Join(dir, candidate)); errors.Is(err, fs.ErrNotExist) {
 			return candidate
 		}
 	}
 }
 
-func copyPasted(fsys files.FS, src, dst string) error {
-	return copyCounted(fsys, src, dst, nil, nil)
-}
-
-func copyCounted(fsys files.FS, src, dst string, copied *atomic.Int64, stop *atomic.Bool) error {
-	return fsys.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+func copyCounted(from files.Root, name string, to files.Root, dst string, copied *atomic.Int64, stop *atomic.Bool) error {
+	if stop != nil && stop.Load() {
+		return errStopped
+	}
+	info, err := from.Lstat(name)
+	if err != nil {
+		return err
+	}
+	switch {
+	case info.IsDir():
+		if err := to.MkdirAll(dst, info.Mode().Perm()|0o700); err != nil {
+			return err
+		}
+		entries, err := files.ReadDirIn(from, name)
 		if err != nil {
 			return err
 		}
-		if stop != nil && stop.Load() {
-			return errStopped
-		}
-		if copied != nil && !d.IsDir() {
-			copied.Add(1)
-		}
-		rel, err := filepath.Rel(src, p)
-		if err != nil {
-			return err
-		}
-		to := filepath.Join(dst, rel)
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		switch {
-		case d.IsDir():
-			return fsys.MkdirAll(to, info.Mode().Perm()|0o700)
-		case d.Type()&fs.ModeSymlink != 0:
-			target, err := fsys.Readlink(p)
-			if err != nil {
+		for _, e := range entries {
+			if err := copyCounted(from, filepath.Join(name, e.Name()), to, filepath.Join(dst, e.Name()), copied, stop); err != nil {
 				return err
 			}
-			return fsys.Symlink(target, to)
-		case d.Type().IsRegular():
-			return copyFile(fsys, p, to, info.Mode().Perm())
 		}
 		return nil
-	})
+	case info.Mode()&fs.ModeSymlink != 0:
+		if copied != nil {
+			copied.Add(1)
+		}
+		target, err := files.ReadlinkIn(from, name)
+		if err != nil {
+			return err
+		}
+		return to.Symlink(target, dst)
+	case info.Mode().IsRegular():
+		if copied != nil {
+			copied.Add(1)
+		}
+		return copyFile(from, name, to, dst, info.Mode().Perm())
+	}
+	if copied != nil {
+		copied.Add(1)
+	}
+	return nil
 }
 
-func copyFile(fsys files.FS, src, dst string, mode fs.FileMode) error {
-	in, err := fsys.Open(src)
+func copyFile(from files.Root, name string, to files.Root, dst string, mode fs.FileMode) error {
+	in, err := from.Open(name)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := fsys.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	out, err := to.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
 	}

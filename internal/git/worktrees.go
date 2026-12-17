@@ -52,14 +52,14 @@ func (r *repo) Add(ctx context.Context, w AddWorktree) Op[Event, struct{}] {
 	args := []string{"worktree", "add"}
 	switch {
 	case w.Branch == "" && w.Base != "":
-		args = append(args, "--detach", w.Path, string(w.Base))
+		args = append(args, "--detach", "--end-of-options", w.Path, string(w.Base))
 	case w.New:
-		args = append(args, "--no-track", "-b", w.Branch, w.Path)
+		args = append(args, "--no-track", "-b", w.Branch, "--end-of-options", w.Path)
 		if w.Base != "" {
 			args = append(args, string(w.Base))
 		}
 	default:
-		args = append(args, w.Path, w.Branch)
+		args = append(args, "--end-of-options", w.Path, w.Branch)
 	}
 	return r.long(ctx, "git worktree add", args...)
 }
@@ -134,11 +134,11 @@ func (r *repo) Prune(ctx context.Context, expire time.Duration) error {
 }
 
 func (r *repo) DeleteBranch(ctx context.Context, branch string) error {
-	_, err := r.read(ctx, "branch", "-D", branch)
+	_, err := r.read(ctx, "branch", "-D", "--end-of-options", branch)
 	return err
 }
 
 func (r *repo) RenameBranch(ctx context.Context, from, to string) error {
-	_, err := r.read(ctx, "branch", "-m", from, to)
+	_, err := r.read(ctx, "branch", "-m", "--end-of-options", from, to)
 	return err
 }

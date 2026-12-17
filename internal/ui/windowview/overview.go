@@ -187,7 +187,7 @@ func LeavesOverview(cmd core.Command) bool {
 		return c.Open
 	case core.SelectTab, core.FocusAgent, core.OpenWorktree, core.SelectSpace, core.ReopenTab, core.OpenInSystemEditor, core.OpenInBento,
 		core.OpenFile, core.ShowPast,
-		core.OpenPR, core.OpenBranchReview, core.OpenPerformance, core.OpenUsageTab, core.OpenSandboxes, core.OpenComposeLogs, core.OpenShip,
+		core.OpenPR, core.OpenBranchReview, core.OpenPerformance, core.OpenUsageTab, core.OpenFeedback, core.OpenSandboxes, core.OpenComposeLogs, core.OpenShip,
 		core.OpenRecent, core.OpenRemEnv:
 		return true
 	case core.OpenLink:
@@ -468,9 +468,9 @@ func (l *ovLabels) sync(u *WindowView, v *OverviewView) {
 	l.failN, l.failTip = "", ""
 	if n.Failed > 0 {
 		l.failN = strconv.Itoa(n.Failed) + " failed"
-		l.failTip = "1 shell command failed: its card waits in the deck"
+		l.failTip = "1 failed shell command"
 		if n.Failed > 1 {
-			l.failTip = l.failN + " shell commands: their cards wait in the deck"
+			l.failTip = l.failN + " shell commands"
 		}
 	}
 	agents := n.Asks + n.Finished + n.Interrupted
@@ -763,7 +763,7 @@ func (v *OverviewView) sizeControl(u *WindowView, gtx layout.Context, word bool)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.ActionTip(gtx, "overview:size:pct", "A tile and its text: 100% is a quarter of the board, 200% all of it", keymap.OverviewZoomReset, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
+					return u.ActionTip(gtx, "overview:size:pct", "", keymap.OverviewZoomReset, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
 						pct := u.Label(theme.FontUIMedium, theme.TextSizeNote, ink, l.size)
 						slot := v.Board.widthIn(u, gtx, theme.FontUIMedium, theme.TextSizeNote, "000%") + gtx.Dp(ovInnerRoom)
 						return ovInkCentred(gtx, pct, slot, h, u.Area("overview:size:"+l.size, pct.Layout))
@@ -825,7 +825,7 @@ func (v *OverviewView) shellsToggle(u *WindowView, gtx layout.Context, space str
 			l.shellsTip += ", " + strconv.Itoa(b.shellsRunning) + " running"
 		}
 		if b.shellsFailed > 0 {
-			l.shellsTip += ", " + strconv.Itoa(b.shellsFailed) + " whose command failed"
+			l.shellsTip += ", " + strconv.Itoa(b.shellsFailed) + " failed"
 		}
 	}
 	on := o.Shells
@@ -1104,7 +1104,7 @@ func (u *WindowView) RunOverviewAction(a keymap.Action) bool {
 
 func OverviewKeeps(a keymap.Action) bool {
 	switch a {
-	case keymap.ToggleOverview, keymap.ToggleSpaces, keymap.ToggleAgents, keymap.ToggleCommit, keymap.TogglePullRequests,
+	case keymap.ToggleOverview, keymap.ToggleSpaces, keymap.ToggleAgents, keymap.ToggleCommit, keymap.TogglePullRequests, keymap.ToggleBranch,
 		keymap.ToggleFiles, keymap.ToggleCompose, keymap.ToggleConcierge, keymap.ToggleTerminalWindow, keymap.ToggleFind, keymap.HideActiveTool, keymap.FindAction, keymap.KeyboardShortcuts, keymap.KeyboardShortcutsKey, keymap.SearchEverywhere, keymap.NewTab, keymap.NewWorktree, keymap.Settings,
 		keymap.NotificationHistory, keymap.MuteNotifications, keymap.DismissAllNotifications, keymap.ZoomInterfaceIn, keymap.ZoomInterfaceOut, keymap.ZoomInterfaceReset,
 		keymap.OverviewUndo, keymap.NavigateBack, keymap.NavigateForward,
@@ -1284,7 +1284,7 @@ func (v *OverviewView) doneWithAllFinished(u *WindowView) {
 	u.Sink().Push(core.DoneWithAllFinished{})
 	v.Balloons.notice(u, ovBalloonNote{
 		title: fmt.Sprintf("Done with %d finished", len(results)),
-		text:  "They rest in their places on the board. Asks stay in the stack.",
+		text:  "Returned to the board. Pending asks stay in the stack.",
 		undo:  true,
 	})
 }
@@ -1345,4 +1345,13 @@ func ovMid(gtx layout.Context, w layout.Widget) layout.Dimensions {
 		return w(gtx)
 	})
 	return layout.Dimensions{Size: size}
+}
+
+func (v *OverviewView) SelectedTileMenu(u *WindowView) (core.ID, []menus.MenuItem, bool) {
+	id := u.State().Overview.Selected
+	if id == "" || u.State().InFront() != "" {
+		return "", nil, false
+	}
+	items := v.Board.tileMenu(u, v, id)
+	return id, items, len(items) > 0
 }

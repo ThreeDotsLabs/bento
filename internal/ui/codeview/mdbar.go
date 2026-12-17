@@ -104,10 +104,10 @@ func (tb *mdToolbar) say(u *CodeView, e core.EditorSettings) {
 	tb.faceLabel = tb.faceTag + " · " + mdFaceFont(said.look)
 	tb.sizeLabel = strconv.Itoa(said.size)
 	tb.sizeID = "editor:md-size:" + tb.sizeLabel
-	tb.autoLabel, tb.autoTitle = "Auto", "The display decides the size"
+	tb.autoLabel, tb.autoTitle = "Auto", "Size follows the display"
 	switch {
 	case !said.auto:
-		tb.autoTitle = "Let the display decide the size"
+		tb.autoTitle = "Match display size automatically"
 	case said.step > 0:
 		tb.autoLabel = "Auto +" + strconv.Itoa(said.step)
 	case said.step < 0:

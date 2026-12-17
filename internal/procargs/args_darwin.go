@@ -3,7 +3,6 @@ package procargs
 import (
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"fmt"
 
 	"golang.org/x/sys/unix"
@@ -54,8 +53,4 @@ func Stamp(pid int) (int64, error) {
 	}
 	tv := kp.Proc.P_starttime
 	return tv.Sec*1_000_000 + int64(tv.Usec), nil
-}
-
-func Dir(int) (string, error) {
-	return "", errors.ErrUnsupported
 }

@@ -199,7 +199,7 @@ func (a *App) connectRemEnv(name string, t remenv.Target, done func(core.ID, err
 		return
 	}
 	if a.RemEnvs.Link == nil {
-		h.connect = &remenv.Connecting{Name: name, Target: t, Problem: "This bento reaches no remote environment: it was built without ssh."}
+		h.connect = &remenv.Connecting{Name: name, Target: t, Problem: "This build of bento doesn't include ssh."}
 		done("", errors.New(h.connect.Problem))
 		return
 	}

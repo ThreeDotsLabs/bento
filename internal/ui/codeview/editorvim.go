@@ -513,7 +513,7 @@ func (u *CodeView) VimChip(gtx layout.Context, st *EditorState) layout.Dimension
 			return st.vimMenu.LayoutLazy(u.MenusOf(), gtx, chip, func() []menus.MenuItem { return u.vimMenuItems(st) })
 		}))
 	} else {
-		children = append(children, layout.Rigid(u.tippedWidget("tip:vim-chip", "Vim motions are off. Click to turn on.", chip)))
+		children = append(children, layout.Rigid(u.tippedWidget("tip:vim-chip", "Turn on Vim motions", chip)))
 	}
 	if pending != "" {
 		for _, k := range strings.Split(pending, "") {
@@ -770,7 +770,7 @@ func (u *CodeView) LayoutVimHelp(gtx layout.Context) {
 							return u.fieldBox(gtx, &p.Query, "vim-help-filter", "filter")
 						}),
 						layout.Flexed(1, layout.Spacer{}.Layout),
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "every row comes from the table the engine runs · "+vimBentosChords()+" are bento's in every mode · Esc").Layout),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, vimBentosChords()+" always go to bento").Layout),
 					)
 				}),
 				kit.Vspace(14),

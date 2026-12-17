@@ -20,7 +20,10 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 )
+
+const maxRegenerateFile = 512 << 20
 
 const regenFor = 10 * time.Minute
 
@@ -48,7 +51,7 @@ func (a *App) regenerate(now time.Time, ev core.RegenerateRequested) {
 	if sp.Sandbox.Type.Containers() {
 		run.container = a.regenStart(sp, wt)
 	}
-	if !label.Team || run.sandboxed() {
+	if !label.Team || run.sandboxed() && spacesettings.Allowed(sp, a.State.Sandboxing, "review.patterns", label.Command) == nil {
 		a.startRegen(card.ID, ev.Label, run)
 		return
 	}
@@ -121,7 +124,7 @@ func (a *App) regenStart(sp core.Space, wt core.Worktree) *sandboxStart {
 	sb.Image.OwnClaude, sb.Secrets, sb.Services, sb.Setup = true, nil, nil, nil
 	dir := expandHome(a.Files, wt.Path)
 	return &sandboxStart{kind: sandbox.KindMeasure, paneID: core.ID("regen-" + string(sp.ID)), sp: startSpace(sp), wt: wt, sb: sb,
-		worktree: dir, startDir: dir, settings: a.State.Sandboxing, det: a.sbx.detection, detected: a.sbx.detected}
+		worktree: dir, startDir: dir, settings: settingsSnapshot(a.State.Sandboxing), det: a.sbx.detection, detected: a.sbx.detected}
 }
 
 func (a *App) runRegen(ctx context.Context, r regenRun) core.RegenResult {
@@ -136,8 +139,13 @@ func (a *App) runRegen(ctx context.Context, r regenRun) core.RegenResult {
 		res.Err = regenNoCopy(err)
 		return res
 	}
-	for _, f := range r.label.Files {
-		_ = a.Files.Remove(filepath.Join(scratch, filepath.FromSlash(f.Path)))
+	if sr, err := files.OpenFenced(a.Files, scratch); err == nil {
+		for _, f := range r.label.Files {
+			if p := filepath.FromSlash(f.Path); filepath.IsLocal(p) {
+				_ = sr.Remove(p)
+			}
+		}
+		sr.Close()
 	}
 	var out string
 	var err error
@@ -229,6 +237,14 @@ func (a *App) regenRunCommand(ctx context.Context, r regenRun, scratch string) (
 }
 
 func compareRegen(fsys files.FS, g git.Repo, r regenRun, scratch string, res core.RegenResult) core.RegenResult {
+	sr, err := files.OpenFenced(fsys, scratch)
+	if err != nil {
+		for _, f := range r.label.Files {
+			res.Missing = append(res.Missing, f.Path)
+		}
+		return res
+	}
+	defer sr.Close()
 	pins := map[string]core.PinnedFile{}
 	for _, p := range r.pins {
 		pins[p.Path] = p
@@ -236,7 +252,7 @@ func compareRegen(fsys files.FS, g git.Repo, r regenRun, scratch string, res cor
 	labelled := map[string]bool{}
 	for _, f := range r.label.Files {
 		labelled[f.Path] = true
-		made, err := fsys.ReadFile(filepath.Join(scratch, filepath.FromSlash(f.Path)))
+		made, err := readMade(sr, f.Path)
 		if err != nil {
 			res.Missing = append(res.Missing, f.Path)
 			continue
@@ -254,23 +270,18 @@ func compareRegen(fsys files.FS, g git.Repo, r regenRun, scratch string, res cor
 			globs = append(globs, g)
 		}
 	}
-	_ = fsys.WalkDir(scratch, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		rel, _ := filepath.Rel(scratch, p)
+	walkMade(sr, ".", func(rel string) {
 		rel = filepath.ToSlash(rel)
 		if labelled[rel] || !slices.ContainsFunc(globs, func(g review.Glob) bool { return g.Match(rel) }) {
-			return nil
+			return
 		}
-		made, err := fsys.ReadFile(p)
+		made, err := readMade(sr, rel)
 		if err != nil {
-			return nil
+			return
 		}
 		if head, ok := headBytes(g, rel); !ok || !bytes.Equal(made, head) {
 			res.Extra = append(res.Extra, rel)
 		}
-		return nil
 	})
 	slices.Sort(res.Differ)
 	slices.Sort(res.Missing)
@@ -298,6 +309,30 @@ func headBytes(r git.Repo, path string) ([]byte, bool) {
 	return b, ok
 }
 
+func readMade(sr files.Root, path string) ([]byte, error) {
+	p := filepath.FromSlash(path)
+	if !filepath.IsLocal(p) {
+		return nil, &fs.PathError{Op: "read", Path: path, Err: fs.ErrInvalid}
+	}
+	return files.ReadIn(sr, p, maxRegenerateFile)
+}
+
+func walkMade(sr files.Root, dir string, each func(rel string)) {
+	entries, err := files.ReadDirIn(sr, dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		p := filepath.Join(dir, e.Name())
+		switch {
+		case e.IsDir():
+			walkMade(sr, p, each)
+		case e.Type().IsRegular():
+			each(p)
+		}
+	}
+}
+
 func copyKnownFiles(fsys files.FS, r git.Repo, from, to string) error {
 	ctx := context.Background()
 	known, err := r.Tracked(ctx)
@@ -313,24 +348,44 @@ func copyKnownFiles(fsys files.FS, r git.Repo, from, to string) error {
 			known = append(known, f.Path)
 		}
 	}
+	or, err := fsys.OpenRoot(from)
+	if err != nil {
+		return err
+	}
+	src, err := files.Fence(or)
+	if err != nil {
+		or.Close()
+		return err
+	}
+	defer src.Close()
+	if err := fsys.MkdirAll(to, 0o755); err != nil {
+		return err
+	}
+	dst, err := files.OpenFenced(fsys, to)
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
 	for _, p := range known {
 		if p == "" || p == ".git" || strings.HasPrefix(p, ".git/") {
 			continue
 		}
-		src := filepath.Join(from, filepath.FromSlash(p))
-		info, err := fsys.Lstat(src)
+		rel := filepath.FromSlash(p)
+		if !filepath.IsLocal(rel) {
+			continue
+		}
+		info, err := src.Lstat(rel)
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		b, err := fsys.ReadFile(src)
+		b, err := files.ReadIn(src, rel, maxRegenerateFile)
 		if err != nil {
 			return err
 		}
-		dst := filepath.Join(to, filepath.FromSlash(p))
-		if err := fsys.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		if err := dst.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
 			return err
 		}
-		if err := fsys.WriteFile(dst, b, info.Mode().Perm()); err != nil {
+		if err := files.Replace(dst, rel, b, info.Mode().Perm()); err != nil {
 			return err
 		}
 	}

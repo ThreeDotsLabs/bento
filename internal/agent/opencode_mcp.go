@@ -16,7 +16,7 @@ type opencodeMCP struct{}
 
 func (opencodeProvider) MCP() MCPKind { return opencodeMCP{} }
 
-func (opencodeMCP) Servers(_, config []byte, _ string) []mcp.Server {
+func (opencodeMCP) Servers(_ []mcp.File, config []byte, _ string) []mcp.Server {
 	var cfg struct {
 		MCP map[string]json.RawMessage `json:"mcp"`
 	}
@@ -86,11 +86,14 @@ var opencodeUnsafe = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 
 func opencodeName(s string) string { return opencodeUnsafe.ReplaceAllString(s, "_") }
 
+const opencodeDirectKey = "bentoDirect"
+
 func OpencodeMCPServers(config string) map[string]any {
 	var envelope struct {
 		Servers map[string]struct {
 			URL     string            `json:"url"`
 			Headers map[string]string `json:"headers"`
+			Direct  bool              `json:"bentoDirect"`
 		} `json:"mcpServers"`
 	}
 	if json.Unmarshal([]byte(config), &envelope) != nil {
@@ -102,6 +105,9 @@ func OpencodeMCPServers(config string) map[string]any {
 			continue
 		}
 		entry := map[string]any{"type": "remote", "url": s.URL, "oauth": false, "codemode": false, "timeout": map[string]any{"execution": MCPToolTimeout}}
+		if s.Direct {
+			entry = map[string]any{"type": "remote", "url": s.URL, "codemode": false}
+		}
 		if len(s.Headers) > 0 {
 			entry["headers"] = s.Headers
 		}

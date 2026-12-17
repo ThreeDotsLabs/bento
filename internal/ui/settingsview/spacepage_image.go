@@ -1,6 +1,7 @@
 package settingsview
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -22,6 +23,7 @@ import (
 type imagePageState struct {
 	seen     map[string]string
 	bad      map[string]string
+	space    core.ID
 	pkg      widget.Editor
 	pkgBad   string
 	added    []uiview.SetRow
@@ -55,7 +57,7 @@ func (u *SettingsView) ImagePage(gtx layout.Context, p *SpacePage) {
 	case mac:
 		where = "In the Mac sandbox · no image: agents run on macOS, with the same tools as in Docker, from this Mac's store."
 	case !sb.On():
-		where = "No sandbox: agents use your Mac's own tools. What's set here is for when " + p.Sp.Name + " runs in a sandbox."
+		where = "No sandbox: agents use your Mac's own tools. Settings here apply when " + p.Sp.Name + " runs in a sandbox."
 	case own:
 		where = "In " + sb.Type.Name() + " · your Dockerfile, " + sb.Image.Dockerfile + ", built on this Mac"
 	}
@@ -87,7 +89,7 @@ func (u *SettingsView) imageBase(gtx layout.Context, p *SpacePage, im sandbox.Sp
 	p.Heading("image-base", "Base", "")
 	grey := ""
 	if mac {
-		grey = "No image: agents run on macOS. It applies again in Docker or the Private VM."
+		grey = "No image: agents run on macOS. Applies again in Docker or the Private VM."
 	}
 	whatOpen := w.Toggle(gtx, "btn:image-floor") && !mac
 	var floor layout.Widget
@@ -149,13 +151,13 @@ func (u *SettingsView) imageBase(gtx layout.Context, p *SpacePage, im sandbox.Sp
 	case im.Last.Tag == im.Tag && !im.Last.At.IsZero():
 		state, ink = "Built "+builtAgo(im.Last.At)+" in "+im.Last.Took.Round(1e9).String()+".", theme.Text
 	case im.Good == im.Tag:
-		state, ink = "Built on this Mac; agents start from it.", theme.Text
+		state, ink = "Built on this Mac; used by new agents.", theme.Text
 	}
 	var more []layout.FlexChild
 	if failed {
-		kept := "Running agents keep their image; a new agent's start waits for a build that works."
+		kept := "Running agents keep their image; new agents wait for a working build."
 		if im.Good != "" && im.Good != im.Tag {
-			kept = "Running agents keep the image that built last; a new agent's start waits for a build that works."
+			kept = "Running agents keep the previous working image; new agents wait for a working build."
 		}
 		more = append(more, layout.Rigid(u.Area("image-kept", u.NoteColour(kept, theme.TextDim))))
 	}
@@ -176,7 +178,7 @@ func (u *SettingsView) imageBase(gtx layout.Context, p *SpacePage, im sandbox.Sp
 		log := im.Last.Log
 		more = append(more, kit.Vspace(8))
 		if log == "" {
-			more = append(more, layout.Rigid(u.Area("image-log-text", u.NoteColour("No build of this space's image since bento started: the image there was built before.", theme.TextDim))))
+			more = append(more, layout.Rigid(u.Area("image-log-text", u.NoteColour("No build of this space's image since bento started; the existing image was built earlier.", theme.TextDim))))
 		} else {
 			ended := im.Doing == ""
 			o := uiview.Output{Text: log, Failed: ended && failed, Ended: ended}
@@ -347,8 +349,8 @@ func (u *SettingsView) toolRow(gtx layout.Context, p *SpacePage, name string, ts
 	f := p.D.Sandbox()
 	w := &u.Settings.Win.Sp
 	st := &w.image
-	if st.seen == nil {
-		st.seen, st.bad = map[string]string{}, map[string]string{}
+	if st.seen == nil || st.space != p.Sp.ID {
+		st.seen, st.bad, st.space = map[string]string{}, map[string]string{}, p.Sp.ID
 	}
 	t, known := tools.Find(name)
 	title := name
@@ -538,17 +540,17 @@ func (u *SettingsView) imageAdded(p *SpacePage, mac bool) {
 	p.Heading("image-added", "Added when an agent starts", "")
 	type added struct{ id, label, where, help string }
 	rows := []added{
-		{"claude", "Claude Code", "/opt/bento/claude", "Your Mac's version, for Linux, its SHA-256 checked; Codex the same, at /opt/bento/codex."},
-		{"helper", "bento-agent", "/opt/bento/bin", "Fetches the command line, secrets and your home config at start; posts the agent's hooks."},
-		{"tools", "The tools", tools.StoreDir, "The store above, read-only, on PATH after bento's own folders."},
-		{"home", "Home config", "~/.claude, read-only", "As Sandbox › Home config says; skills as Skills from your home folder says."},
+		{"claude", "Claude Code", "/opt/bento/claude", "This Mac's version, for Linux, verified by SHA-256; Codex is at /opt/bento/codex."},
+		{"helper", "bento-agent", "/opt/bento/bin", "Fetches the command line, secrets, and home config at start; forwards agent hooks."},
+		{"tools", "The tools", tools.StoreDir, "Tool store above, read-only, on PATH after bento's directories."},
+		{"home", "Home config", "~/.claude, read-only", "Per Sandbox › Home config; skills per Skills from your home folder."},
 		{"worktree", "The worktree", "its own path", "Writable; .bento inside it is read-only."},
 	}
 	if mac {
 		rows = []added{
 			{"claude", "Claude Code", "your Mac's claude", "As it is on your Mac: no copy, no download."},
-			{"tools", "The tools", "~/Library/Caches/bento/tools", "The store above, read-only to the agent, on PATH before your Mac's own."},
-			{"home", "Home config", "~/.claude", "As Sandbox › Home config says; skills as Skills from your home folder says."},
+			{"tools", "The tools", "~/Library/Caches/bento/tools", "Tool store above, read-only to the agent, on PATH before your Mac's own tools."},
+			{"home", "Home config", "~/.claude", "Per Sandbox › Home config; skills per Skills from your home folder."},
 			{"worktree", "The worktree", "its own folder", "Writable; .bento inside it is read-only."},
 		}
 	}
@@ -603,16 +605,19 @@ func (u *SettingsView) imageOwn(gtx layout.Context, p *SpacePage, mac bool) {
 		}})
 }
 
-func (u *SettingsView) toolsWrong() string {
+func (u *SettingsView) toolHeld(space core.ID) (title, typed, why string) {
 	st := &u.Settings.Win.Sp.image
-	for name, why := range st.bad {
-		title := name
+	if st.space != space {
+		return "", "", ""
+	}
+	for _, name := range slices.Sorted(maps.Keys(st.bad)) {
+		title = name
 		if t, ok := tools.Find(name); ok {
 			title = t.Title
 		}
-		return title + ": " + why
+		return title, strings.TrimSpace(u.Settings.Win.Sp.editor("field:tool-spec:" + name).Text()), st.bad[name]
 	}
-	return ""
+	return "", "", ""
 }
 
 func builtWhy(err string) string {

@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,11 +21,13 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/claudebin"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/codexbin"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/detect"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/inspect"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/measure"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/opencodebin"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/vm"
+	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 )
 
@@ -195,7 +200,8 @@ func (a *App) SandboxPlanText(spaceID, worktreeID core.ID) string {
 
 func (a *App) resolver() *secrets.Resolver {
 	a.sbx.resolverOnce.Do(func() {
-		a.sbx.resolver = &secrets.Resolver{Sources: a.macCommands()}
+		home, _ := a.Files.UserHomeDir()
+		a.sbx.resolver = &secrets.Resolver{Sources: a.macCommands(), Home: home, Writes: a.agentWrites, Real: a.Files.EvalSymlinks}
 	})
 	return a.sbx.resolver
 }
@@ -219,8 +225,9 @@ func (a *App) TestSecret(spaceID core.ID, s core.Secret, approved map[string]boo
 	r := a.resolver()
 	r.Testing(spaceID, s.Name)
 	dir := expandPath(a.Files, sp.Path)
+	read := a.sheetSecretRead(sp)
 	a.background(func() {
-		r.Resolve(context.Background(), spaceID, dir, s, func(c string) bool { return approved[c] }, true)
+		r.Resolve(context.Background(), spaceID, dir, s, secrets.May{Run: func(c string) bool { return approved[c] }, Read: read}, true)
 		a.post(func() {})
 	})
 }
@@ -279,10 +286,13 @@ func (e *commandFailed) KeptOutput() string { return e.stderr }
 func (e *commandFailed) Program() string { return e.program }
 
 func (m macSources) Env(ctx context.Context, name string) (string, error) {
+	if !varName(name) {
+		return "", fmt.Errorf("%q isn't a variable's name: letters, digits and _, not starting with a digit", name)
+	}
 	if v := m.fsys.Getenv(name); v != "" {
 		return v, nil
 	}
-	cmd := m.progs.Command(ctx, m.login(), "-lc", `printf %s "$`+name+`"`)
+	cmd := m.progs.Command(ctx, m.login(), "-lc", "exec /usr/bin/env -0")
 	cmd.Dir = m.fsys.TempDir()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -290,7 +300,21 @@ func (m macSources) Env(ctx context.Context, name string) (string, error) {
 	if err != nil {
 		return "", &commandFailed{err: err, stderr: stderr.String(), program: filepath.Base(m.login())}
 	}
-	return string(out), nil
+	for kv := range bytes.SplitSeq(out, []byte{0}) {
+		if v, ok := bytes.CutPrefix(kv, []byte(name+"=")); ok {
+			return string(v), nil
+		}
+	}
+	return "", nil
+}
+
+func varName(s string) bool {
+	for i, r := range s {
+		if r != '_' && !(r >= 'A' && r <= 'Z') && !(r >= 'a' && r <= 'z') && !(i > 0 && r >= '0' && r <= '9') {
+			return false
+		}
+	}
+	return s != ""
 }
 
 func (m macSources) Keychain(item string) (string, error) {
@@ -301,9 +325,9 @@ func (m macSources) Keychain(item string) (string, error) {
 	return v, err
 }
 
-func (m macSources) File(path string) (string, error) {
+func (m macSources) File(path string, keepOut []string) (string, error) {
 	fsys := m.fsys
-	b, err := fsys.ReadFile(expandPath(fsys, path))
+	b, err := files.ReadOutside(fsys, expandPath(fsys, path), keepOut)
 	if err != nil {
 		return "", err
 	}
@@ -320,7 +344,7 @@ func cacheDir(fsys files.FS) string {
 type paneScripts struct{ once, skip []string }
 
 func (a *App) startSettings(paneID core.ID) core.SandboxSettings {
-	st := a.State.Sandboxing
+	st := settingsSnapshot(a.State.Sandboxing)
 	if ans, ok := a.sbx.answers[paneID]; ok {
 		delete(a.sbx.answers, paneID)
 		st.Once, st.Skip = slices.Clone(ans.once), slices.Clone(ans.skip)
@@ -330,6 +354,94 @@ func (a *App) startSettings(paneID core.ID) core.SandboxSettings {
 	}
 	a.sbx.read[paneID] = a.now()
 	return st
+}
+
+func settingsSnapshot(st core.SandboxSettings) core.SandboxSettings {
+	st.Records = slices.Clone(st.Records)
+	for i := range st.Records {
+		st.Records[i].Values = slices.Clone(st.Records[i].Values)
+	}
+	return st
+}
+
+func secretsMay(sp core.Space, st core.SandboxSettings) secrets.May {
+	return secrets.May{
+		Run:    func(cmd string) bool { return st.Granted(core.GrantCommand, sp.ID, sp.Repo(), cmd) },
+		Read:   func(s core.Secret) error { return spacesettings.AllowedSecret(sp, st, s) },
+		Agents: spaceAgents(sp),
+	}
+}
+
+func spaceAgents(sp core.Space) secrets.Agents {
+	return secrets.Agents{Space: sp.Name, Sandbox: core.Sandbox{
+		Mounts: slices.Clone(sp.Sandbox.Mounts), Caches: slices.Clone(sp.Sandbox.Caches),
+		Skills: sp.Sandbox.Skills, Home: sp.Sandbox.Home,
+	}}
+}
+
+func (a *App) agentWrites(spaceID core.ID, main string, sb core.Sandbox) []string {
+	home, _ := a.Files.UserHomeDir()
+	cache := a.sandboxCache()
+	out := append(a.linkedCheckouts(main), cache, filepath.Join("/tmp", a.codexControlName(spaceID)))
+	_, writes := macFolders(sb.Mounts, home)
+	for _, w := range writes {
+		out = append(out, expandPath(a.Files, w))
+	}
+	out = append(out, macCaches(a.Files, main, sb.Caches, macCachePlaces{own: cache, shared: cache, home: home}).writes...)
+	claudeHome := a.Sandbox.ClaudeHome
+	if claudeHome == "" {
+		claudeHome, _ = inspect.ClaudeDir(a.Files)
+	}
+	if claudeHome != "" {
+		out = append(out, filepath.Join(claudeHome, "projects"))
+	}
+	if sb.Home == core.HomeShared {
+		out = append(out, a.sharedDir())
+	}
+	if sb.Skills == core.SkillsWrite && home != "" {
+		codexHome := a.terminalCodexHome()
+		folders := skillsFolders(a.Files, core.AgentCodex, "", codexHome, home)
+		if claudeHome != "" {
+			folders = append(skillsFolders(a.Files, core.AgentClaude, claudeHome, codexHome, home), folders...)
+		}
+		_, w := skillsPaths(folders, core.SkillsWrite)
+		out = append(out, w...)
+	}
+	return slices.DeleteFunc(out, func(d string) bool { return d == "" })
+}
+
+type secretGate struct {
+	sp core.Space
+	st core.SandboxSettings
+}
+
+func newSecretGate(sp core.Space, st core.SandboxSettings) *secretGate {
+	g := &secretGate{sp: core.Space{ID: sp.ID, Name: sp.Name, Path: sp.Path, RepoPath: sp.RepoPath, Sandbox: spaceAgents(sp).Sandbox}, st: settingsSnapshot(st)}
+	if len(sp.Own) > 0 {
+		g.sp.Own = maps.Clone(sp.Own)
+	}
+	if len(sp.Team.Applied) > 0 {
+		g.sp.Team.Applied = maps.Clone(sp.Team.Applied)
+	}
+	g.sp.Team.Waiting = slices.Clone(sp.Team.Waiting)
+	return g
+}
+
+func (g *secretGate) may() secrets.May {
+	if g == nil {
+		return secrets.May{}
+	}
+	return secretsMay(g.sp, g.st)
+}
+
+func (a *App) sheetSecretRead(sp core.Space) func(core.Secret) error {
+	st := settingsSnapshot(a.State.Sandboxing)
+	return func(sec core.Secret) error {
+		if cur, ok := sp.Sandbox.Secret(sec.Name); ok && sandbox.Key(core.Sandbox{Secrets: []core.Secret{cur}}) == sandbox.Key(core.Sandbox{Secrets: []core.Secret{sec}}) {
+			return spacesettings.AllowedSecret(sp, st, sec)
+		}
+		return nil
+	}
 }
 
 func (a *App) readAt(paneID core.ID, now time.Time) time.Time {
@@ -369,4 +481,28 @@ func (a *App) restartWaiting(now time.Time, id core.ID) {
 		return
 	}
 	a.apply(now, core.RestartPane{PaneID: id})
+}
+
+func (a *App) linkedCheckouts(main string) []string {
+	dir := filepath.Join(main, ".git", "worktrees")
+	ents, err := a.Files.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range ents {
+		b, err := files.ReadPlainFile(a.Files, filepath.Join(dir, e.Name(), "gitdir"), 1<<20)
+		if err != nil {
+			continue
+		}
+		g := strings.TrimSpace(string(b))
+		if g == "" {
+			continue
+		}
+		if !filepath.IsAbs(g) {
+			g = filepath.Join(dir, e.Name(), g)
+		}
+		out = append(out, filepath.Dir(g))
+	}
+	return out
 }

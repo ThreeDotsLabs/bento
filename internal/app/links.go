@@ -15,10 +15,14 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/linkpick"
+	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 )
 
 func (a *App) openLink(ev core.OpenLinkRequested) {
+	if a.signInLinkInSandbox(ev) {
+		return
+	}
 	if a.OpenTarget == nil {
 		return
 	}
@@ -95,9 +99,7 @@ func (a *App) openFileNoted(l *pathLook, ev core.OpenLinkRequested, file, text s
 }
 
 func (a *App) openInSystemNoted(l *pathLook, ev core.OpenLinkRequested, full string) {
-	if step := a.openInSystem(l, full); step != "" {
-		a.noteOpen(ev, step, full)
-	}
+	a.openInSystem(l, full, func(step string) { a.noteOpen(ev, step, full) })
 }
 
 func (a *App) linkedFile(l *pathLook, ev core.OpenLinkRequested) (string, bool) {
@@ -119,23 +121,23 @@ func (a *App) linkedFile(l *pathLook, ev core.OpenLinkRequested) (string, bool) 
 	return "", false
 }
 
-func (a *App) openInSystem(l *pathLook, full string) string {
+func (a *App) openInSystem(l *pathLook, full string, said func(step string)) {
 	real, safe := l.safeFile(full)
 	there := l.fact(full).exists
 	if l.reading() {
-		return ""
+		return
 	}
 	if safe {
-		if err := a.OpenTarget(real); err != nil {
-			return "open failed: " + err.Error()
-		}
-		return "opened"
+		a.openBehind(real, said)
+		return
 	}
 	if there && a.ShowInFinder != nil {
-		a.ShowInFinder(full)
-		return "shown in Finder"
+		show := a.ShowInFinder
+		a.background(func() { show(full) })
+		said("shown in Finder")
+		return
 	}
-	return "opened nothing: no such file"
+	said("opened nothing: no such file")
 }
 
 const sentenceEnd = ".!?;"
@@ -617,4 +619,20 @@ func unsafeRune(r rune) bool {
 		return true
 	}
 	return unicode.Is(unicode.Cf, r)
+}
+
+func (a *App) signInLinkInSandbox(ev core.OpenLinkRequested) bool {
+	if ev.PaneID == "" || ev.Kind != core.LinkURL && ev.Kind != core.LinkOSC8 {
+		return false
+	}
+	page, err := mcp.BrowserSignIn(ev.Target)
+	if err != nil {
+		return false
+	}
+	if _, ok := a.forwardSandboxOf(ev.PaneID); !ok {
+		return false
+	}
+	now := a.now()
+	a.apply(now, core.AskBrowserOpen{Caller: ev.PaneID, URL: page.URL, Host: page.Host, Port: page.Port, At: now})
+	return true
 }

@@ -105,7 +105,10 @@ func (s *Sheet) headTitle(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dim
 		return rec.Stop(), ok
 	}
 	const markSide unit.Dp = 32
-	call, has := mark(markSide)
+	call, has := op.CallOp{}, false
+	if !IsInPage(gtx) {
+		call, has = mark(markSide)
+	}
 	body := func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		children := make([]layout.FlexChild, 0, 3)
@@ -187,6 +190,7 @@ func kindsBreak(rows []Row) func(i int) bool {
 }
 
 func FootLine(gtx layout.Context, w int) {
-	px := gtx.Dp(sheetPadX)
+	_, _, x := pads(gtx)
+	px := gtx.Dp(x)
 	kit.FillRectAt(gtx, image.Rect(-px, 0, w+px, max(gtx.Dp(1), 1)), hairFill())
 }

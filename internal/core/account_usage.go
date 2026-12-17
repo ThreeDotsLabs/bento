@@ -717,7 +717,11 @@ func (a *applier) switchPane(p *Pane, to ID) {
 	p.AccountPick, p.AccountNext, p.AccountNextFrom, p.AccountNextSignIn = a.s.restartPickFor(p, to), "", ChoiceFromOther, false
 	a.emit(PaneAccountChanged{PaneID: p.ID})
 	if ag := a.s.agentByPane(p.ID); ag != nil {
+		cut := ag.InTurn()
 		a.setStatus(ag, Idle)
+		if cut {
+			a.rewakeAgent(ag, a.s.paneKind(p.ID), RestartCutWakeWords, RestartCutLine)
+		}
 	}
 	a.emit(PaneRestartRequested{PaneID: p.ID})
 }

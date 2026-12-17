@@ -85,8 +85,10 @@ func (a *App) readDraftRows(ctx context.Context, caller concierge.Caller, raw js
 			return nil, err
 		}
 		d.root, d.git = r.Root, r.Git
-		team, _ = a.Files.ReadFile(filepath.Join(d.root, spacefile.Project.Rel()))
-		you, _ = a.Files.ReadFile(filepath.Join(d.root, spacefile.Mine.Rel()))
+		team, _ = spacefile.ReadIn(a.Files, d.root, filepath.Join(d.root, spacefile.Project.Rel()))
+		if a.askGitLocal(d.root).verdict == spacefile.LocalMine {
+			you, _ = spacefile.ReadIn(a.Files, d.root, filepath.Join(d.root, spacefile.Mine.Rel()))
+		}
 	} else if !isLink(typed) {
 		return nil, errors.New(core.FolderMissing(typed))
 	}

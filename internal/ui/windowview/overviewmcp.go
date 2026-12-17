@@ -108,7 +108,7 @@ func (v *OverviewView) mcpBody(u *WindowView, gtx layout.Context, s *OvShown) la
 	}
 	bar := u.mcpWaitView(pane)
 	if bar.Text == "" {
-		return u.EmptyHint(gtx, "Nothing waits here now.")
+		return u.EmptyHint(gtx, "Nothing pending here.")
 	}
 	strip := "ov:" + bar.Strip
 	var more []uiview.StripAction

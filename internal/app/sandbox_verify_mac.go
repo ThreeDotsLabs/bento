@@ -122,5 +122,5 @@ func (a *App) macStart(sp core.Space, kind string) *sandboxStart {
 	}
 	sb.Secrets, sb.Services, sb.Setup = nil, nil, nil
 	dir := expandHome(a.Files, wt.Path)
-	return &sandboxStart{kind: kind, paneID: core.ID(kind + "-" + string(sp.ID)), sp: startSpace(sp), wt: wt, sb: sb, worktree: dir, startDir: dir, settings: a.State.Sandboxing}
+	return &sandboxStart{kind: kind, paneID: core.ID(kind + "-" + string(sp.ID)), sp: startSpace(sp), wt: wt, sb: sb, worktree: dir, startDir: dir, settings: settingsSnapshot(a.State.Sandboxing)}
 }

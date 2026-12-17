@@ -248,6 +248,7 @@ type KillAgents struct{ IDs []ID }
 type RestartPane struct {
 	PaneID  ID
 	Stopped bool
+	Retry   bool
 }
 
 type RenamePane struct {
@@ -266,6 +267,10 @@ type SetAgentsSaid struct{ Hide bool }
 type SetAgentsHideIdle struct{ On bool }
 
 type SetAgentsHideWorking struct{ On bool }
+
+type SetAgentsHideAsleep struct{ On bool }
+
+type SetAgentsHideIdleDay struct{ On bool }
 
 type SetOpenToolWindows struct{ Windows []string }
 
@@ -441,6 +446,11 @@ type AgentPromptedLate struct {
 	At      time.Time
 }
 
+type AgentAnswered struct {
+	AgentID ID
+	At      time.Time
+}
+
 type AgentSetTitle struct {
 	AgentID ID
 	Title   string
@@ -498,6 +508,7 @@ type SetPaneStart struct {
 	NoEffort       string
 	Conversation   bool
 	Tools          bool
+	Waits          bool
 	Attach         bool
 	StoppedForMove bool
 	Output         string
@@ -538,6 +549,7 @@ const (
 	LinkPath
 	LinkRemEnv
 	LinkImage
+	LinkCommit
 )
 
 type TermClick struct {
@@ -614,6 +626,8 @@ func (SetAgentsFolded) isCommand()         {}
 func (SetAgentsSaid) isCommand()           {}
 func (SetAgentsHideIdle) isCommand()       {}
 func (SetAgentsHideWorking) isCommand()    {}
+func (SetAgentsHideAsleep) isCommand()     {}
+func (SetAgentsHideIdleDay) isCommand()    {}
 func (SetAgentsSort) isCommand()           {}
 func (SetOpenToolWindows) isCommand()      {}
 func (SetSidebarWidth) isCommand()         {}
@@ -672,6 +686,7 @@ func (SetTabTitles) isCommand()            {}
 func (AgentInterrupted) isCommand()        {}
 func (AgentPrompted) isCommand()           {}
 func (AgentPromptedLate) isCommand()       {}
+func (AgentAnswered) isCommand()           {}
 func (AgentSetInfo) isCommand()            {}
 func (SetPaneSession) isCommand()          {}
 func (AttachAgent) isCommand()             {}

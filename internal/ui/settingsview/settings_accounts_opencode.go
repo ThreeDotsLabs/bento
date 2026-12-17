@@ -23,7 +23,7 @@ func (u *SettingsView) opencodeGroup(gtx layout.Context) []layout.FlexChild {
 			return accountListCell(gtx, layout.Inset{Top: 9, Bottom: 5, Left: 12, Right: 12}, u.Area("account-group:"+core.AgentOpencode.Name(), u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, core.AgentOpencode.Display()).Layout))
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.opencodeRow(gtx, &p.ocOwn, core.OpencodeOwnSignIn, core.OpencodeOwnSignInName, "", "", ownSel, u.detailNote("For the providers bento has no account for; bento doesn't count it."))
+			return u.opencodeRow(gtx, &p.ocOwn, core.OpencodeOwnSignIn, core.OpencodeOwnSignInName, "", "", ownSel, u.detailNote("For providers without a bento account; bento doesn't count spending here."))
 		}),
 	}
 	for _, prov := range core.Providers {
@@ -115,7 +115,7 @@ func (u *SettingsView) opencodeDefaults(a core.Account) []layout.FlexChild {
 			return u.switchLine("checkbox:account-opencode-default:"+string(prov), b, "Default for OpenCode's "+prov.Display()+" models")(gtx)
 		}),
 		kit.Vspace(4),
-		layout.Rigid(u.detailNote("One meter and one budget, whichever agent spends it: " + a.Agent.Display() + "'s and OpenCode's.")),
+		layout.Rigid(u.detailNote("Shares one meter and budget across " + a.Agent.Display() + " and OpenCode.")),
 	}
 }
 
@@ -127,7 +127,7 @@ func (u *SettingsView) opencodeOwnDetail(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeTitle, theme.Text, core.OpencodeOwnSignInName).Layout),
 				kit.Vspace(4),
-				layout.Rigid(u.detailNote("The providers signed in in OpenCode on this Mac (/connect in its screen). bento doesn't count what they spend.")),
+				layout.Rigid(u.detailNote("Providers signed into OpenCode on this Mac (/connect). bento doesn't count their spending.")),
 			)
 		})),
 		u.detailLabel("Who pays in OpenCode tabs"),
@@ -140,7 +140,7 @@ func (u *SettingsView) opencodeOwnDetail(gtx layout.Context) layout.Dimensions {
 		}
 		children = append(children, layout.Rigid(u.Area("opencode-pays:"+string(prov), u.detailNote(line))))
 	}
-	children = append(children, layout.Rigid(u.detailNote("Every other provider (GitHub Copilot, Google, a local Ollama…): "+core.OpencodeOwnSignInName+".")))
+	children = append(children, layout.Rigid(u.detailNote("All other providers (GitHub Copilot, Google, local Ollama…): "+core.OpencodeOwnSignInName+".")))
 	for _, prov := range core.Providers {
 		if len(u.State().ProviderAccounts(prov)) == 0 {
 			continue
@@ -203,5 +203,5 @@ func opencodeBoxedWords(on bool) string {
 	if !on {
 		return "Off: in a sandbox and on a remote environment OpenCode runs Anthropic's and OpenAI's models on bento's accounts with stand-in keys, as Claude Code and Codex do, and has no other sign-in but a /login made there."
 	}
-	return "Every OpenCode tab started in a sandbox or on a remote environment, in every space, gets a copy of the sign-ins OpenCode keeps on this Mac (OpenCode Go and Zen, GitHub Copilot…), kept in that sandbox's or host's OpenCode until you log out there. Anthropic's and OpenAI's models still run on bento's accounts."
+	return "Copies your Mac's OpenCode sign-ins (Go, Zen, Copilot…) into every sandboxed or remote OpenCode tab across all spaces, until you log out there. Anthropic and OpenAI still use bento's accounts."
 }

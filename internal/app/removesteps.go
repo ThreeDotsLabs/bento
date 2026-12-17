@@ -366,7 +366,7 @@ func (r *removeRun) endedNotice(n core.Notice, now time.Time) core.Notice {
 			}
 			done.Actions = []core.NoticeAction{{Label: "Undo", Cmd: core.UndoRemove{ID: it.wt}}}
 			if it.aside {
-				done.Body = "Its files wait 7 days in bento's trash on " + it.place + ": Undo brings them back, and Settings › Worktrees › Removed once this is gone."
+				done.Body = "Its files are kept 7 days in bento's trash on " + it.place + ". Undo brings them back, or restore them in Settings › Worktrees › Removed."
 				switch {
 				case it.res.Branch == worktree.BranchDeleted:
 					done.Body += " Branch " + it.branch + " deleted."

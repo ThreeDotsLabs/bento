@@ -31,6 +31,7 @@ type Checkable struct {
 type CheckBoxStyle struct {
 	Checkable
 	CheckBox *widget.Bool
+	Some     bool
 }
 
 func (u *Kit) MaterialCheckBox(th *material.Theme, b *widget.Bool, label string) CheckBoxStyle {
@@ -42,7 +43,7 @@ func (c CheckBoxStyle) Layout(gtx layout.Context) layout.Dimensions {
 	focused := gtx.Source.Focused(c.CheckBox)
 	return c.CheckBox.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		semantic.CheckBox.Add(gtx.Ops)
-		return c.layout(gtx, c.CheckBox, c.CheckBox.Value, c.CheckBox.Hovered(), focused)
+		return c.layout(gtx, c.CheckBox, c.CheckBox.Value, c.Some, c.CheckBox.Hovered(), focused)
 	})
 }
 
@@ -61,7 +62,7 @@ func (r RadioStyle) Layout(gtx layout.Context) layout.Dimensions {
 	focused := gtx.Source.Focused(r.Click)
 	return r.Click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		semantic.RadioButton.Add(gtx.Ops)
-		return r.layout(gtx, r.Click, r.Chosen, r.Click.Hovered(), focused)
+		return r.layout(gtx, r.Click, r.Chosen, false, r.Click.Hovered(), focused)
 	})
 }
 
@@ -80,7 +81,7 @@ func (u *Kit) checkableOf(th *material.Theme, label string, round bool) Checkabl
 	return c
 }
 
-func (c *Checkable) layout(gtx layout.Context, tag event.Tag, checked, hovered, focused bool) layout.Dimensions {
+func (c *Checkable) layout(gtx layout.Context, tag event.Tag, checked, some, hovered, focused bool) layout.Dimensions {
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Stack{Alignment: layout.Center}.Layout(gtx,
@@ -96,7 +97,7 @@ func (c *Checkable) layout(gtx layout.Context, tag event.Tag, checked, hovered, 
 						if c.round {
 							c.kit.RadioFaceOver(gtx, checked, hovered, !gtx.Enabled())
 						} else {
-							c.kit.CheckFace(gtx, nil, checked, hovered, !gtx.Enabled())
+							c.kit.checkFace(gtx, nil, checked, some, hovered, !gtx.Enabled())
 						}
 						st.Pop()
 						if focused {
@@ -120,4 +121,62 @@ func (c *Checkable) layout(gtx layout.Context, tag event.Tag, checked, hovered, 
 			})
 		}),
 	)
+}
+
+type TickBoxStyle struct {
+	Click    *widget.Clickable
+	ID       string
+	On, Some bool
+	Words    layout.Widget
+	Gap      unit.Dp
+	Room     unit.Dp
+	Align    layout.Alignment
+	kit      *Kit
+}
+
+func (u *Kit) TickBox(c *widget.Clickable, id string, on bool) TickBoxStyle {
+	return TickBoxStyle{Click: c, ID: id, On: on, kit: u}
+}
+
+func (t TickBoxStyle) Layout(gtx layout.Context) layout.Dimensions {
+	t.kit.noteRinged(t.Click)
+	return t.Click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		semantic.CheckBox.Add(gtx.Ops)
+		if t.ID != "" {
+			semantic.LabelOp(t.ID).Add(gtx.Ops)
+		}
+		box := func(gtx layout.Context) layout.Dimensions { return t.box(gtx) }
+		if t.Words == nil {
+			return box(gtx)
+		}
+		gap := t.Gap
+		if gap == 0 {
+			gap = 8
+		}
+		align := t.Align
+		if align == 0 {
+			align = layout.Middle
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: align}.Layout(gtx,
+			layout.Rigid(box),
+			layout.Rigid(layout.Spacer{Width: gap}.Layout),
+			layout.Rigid(t.Words),
+		)
+	})
+}
+
+func (t TickBoxStyle) box(gtx layout.Context) layout.Dimensions {
+	room := t.Room
+	if room == 0 {
+		room = MarkSize
+	}
+	side, face := gtx.Dp(room), gtx.Dp(MarkSize)
+	at := image.Pt((side-face)/2, (side-face)/2)
+	st := op.Offset(at).Push(gtx.Ops)
+	t.kit.checkFace(gtx, nil, t.On, t.Some, t.Click.Hovered(), !gtx.Enabled())
+	st.Pop()
+	if gtx.Source.Focused(t.Click) {
+		t.kit.Ring(gtx, t.Click, image.Rectangle{Min: at, Max: at.Add(image.Pt(face, face))}, (face*4+7)/14)
+	}
+	return layout.Dimensions{Size: image.Pt(side, side)}
 }

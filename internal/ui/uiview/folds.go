@@ -151,6 +151,14 @@ func (p FoldPlan) WithCopies(paths []string) []string {
 }
 
 func LabelThen(gtx layout.Context, label layout.Widget, after ...layout.Widget) layout.Dimensions {
+	return labelThen(gtx, false, label, after...)
+}
+
+func LabelThenOnBaseline(gtx layout.Context, label layout.Widget, after ...layout.Widget) layout.Dimensions {
+	return labelThen(gtx, true, label, after...)
+}
+
+func labelThen(gtx layout.Context, onBaseline bool, label layout.Widget, after ...layout.Widget) layout.Dimensions {
 	width := gtx.Constraints.Max.X
 	cgtx := gtx
 	cgtx.Constraints.Min = image.Point{}
@@ -166,9 +174,10 @@ func LabelThen(gtx layout.Context, label layout.Widget, after ...layout.Widget) 
 	ld := label(lgtx)
 	lcall := m.Stop()
 	type placed struct {
-		call op.CallOp
-		size image.Point
-		x    int
+		call     op.CallOp
+		size     image.Point
+		x        int
+		baseline int
 	}
 	var items []placed
 	x := ld.Size.X
@@ -185,7 +194,7 @@ func LabelThen(gtx layout.Context, label layout.Widget, after ...layout.Widget) 
 		if d.Size.X > room {
 			break
 		}
-		items = append(items, placed{call, d.Size, x})
+		items = append(items, placed{call, d.Size, x, d.Baseline})
 		x += d.Size.X
 	}
 	h := ld.Size.Y
@@ -198,8 +207,15 @@ func LabelThen(gtx layout.Context, label layout.Widget, after ...layout.Widget) 
 		st.Pop()
 	}
 	put(lcall, 0, ld.Size)
+	line := (h-ld.Size.Y)/2 + ld.Size.Y - ld.Baseline
 	for _, it := range items {
-		put(it.call, it.x, it.size)
+		if !onBaseline || it.baseline == 0 {
+			put(it.call, it.x, it.size)
+			continue
+		}
+		st := op.Offset(image.Pt(it.x, line-(it.size.Y-it.baseline))).Push(gtx.Ops)
+		it.call.Add(gtx.Ops)
+		st.Pop()
 	}
 	return layout.Dimensions{Size: image.Pt(x, h), Baseline: ld.Baseline}
 }

@@ -118,5 +118,5 @@ func (pcKeyboard) held() (key.Modifiers, key.Name) { return key.ModAlt, key.Name
 func HeldKeysLabel() string { return "Keys while " + HeldWord() + " is held" }
 
 func HeldKeysLine() string {
-	return "Hold " + HeldWord() + " for half a second and each button shows its key on it."
+	return "Hold " + HeldWord() + " for half a second to show shortcuts on buttons."
 }

@@ -22,7 +22,7 @@ func AgentKindOf(command string) AgentKind {
 	if k, ok := ownTypeKind(command); ok {
 		return k
 	}
-	for _, word := range strings.Fields(command) {
+	for word := range strings.FieldsSeq(command) {
 		switch k := AgentKind(filepath.Base(strings.Trim(word, `"'`))); k {
 		case AgentCodex, AgentOpencode:
 			return k

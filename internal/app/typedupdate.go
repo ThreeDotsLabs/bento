@@ -64,6 +64,7 @@ func (a *App) lookThenType(u typedUpdate, typed func(now time.Time, title, line 
 			err = gitdiff.FetchBranch(ctx, r, *u.fetch)
 		}
 		if err == nil {
+			u.how = gitdiff.RebaseRunsAs(ctx, r, u.ref, u.how)
 			err = a.lookBefore(ctx, r, u.ref, u.how)
 		}
 		if err == nil && a.lookBeforeUpdate == nil {

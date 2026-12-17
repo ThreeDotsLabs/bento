@@ -181,7 +181,6 @@ func (v *AgentsView) foldedRollup(u *WindowView, gtx layout.Context, r agentRow)
 		face, ink = theme.FontUIBold, theme.Text
 		sentence += "; " + strconv.Itoa(needs) + " need you"
 	}
-	sentence += ". Click the header to show them."
 	count := kit.LabelledBox("agents-group-count:"+r.Header+":"+n, u.Label(face, theme.TextSizeSmall, kit.RowInk(gtx, ink), n).Layout)
 	if needs > 0 {
 		count = kit.LabelledBox("agents-group-news:"+r.Header+":"+strconv.Itoa(needs), count)

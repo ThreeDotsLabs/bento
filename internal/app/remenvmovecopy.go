@@ -119,10 +119,15 @@ func (a *App) copyConversation(ctx context.Context, api remenv.API, c moveCopy) 
 		c.check("the conversation", "sent whole: none of it went ahead · "+remenv.MB(sent))
 	}
 	if mac := a.macTranscript(c.session); mac != "" && strings.Contains(c.file, "/projects/") {
-		if err := a.mergeMemoryToRemEnv(ctx, api, filepath.Join(filepath.Dir(mac), "memory"), path.Join(path.Dir(c.file), "memory"), core.ThisMac); err != nil {
+		m, err := openMacFolder(a.Files, filepath.Dir(filepath.Dir(mac)))
+		if err != nil {
+			return remEnvStepFailed("The conversation's subagents and tool results weren't copied to "+h.Name, err)
+		}
+		defer m.Close()
+		if err := a.mergeMemoryToRemEnv(ctx, api, m, filepath.Join(filepath.Dir(mac), "memory"), path.Join(path.Dir(c.file), "memory"), core.ThisMac); err != nil {
 			fmt.Fprintf(c.log, "  its memory wasn't copied: %s\r\n", err)
 		}
-		if err := a.sendSessionTree(ctx, api, filepath.Join(filepath.Dir(mac), c.session), path.Join(path.Dir(c.file), c.session), core.ThisMac); err != nil {
+		if err := a.sendSessionTree(ctx, api, m, filepath.Join(filepath.Dir(mac), c.session), path.Join(path.Dir(c.file), c.session), core.ThisMac); err != nil {
 			return remEnvStepFailed("The conversation's subagents and tool results weren't copied to "+h.Name, err)
 		}
 	}

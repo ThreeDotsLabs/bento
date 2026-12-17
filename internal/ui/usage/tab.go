@@ -435,7 +435,7 @@ func (t *Tab) rangeControl(gtx layout.Context, m *tabModel) layout.Dimensions {
 			case m.NoWeek:
 				return t.Tipped(gtx, "tooltip:"+id, noWeekWhy, kit.LabelledBox(id, seg))
 			case off:
-				return t.Tipped(gtx, "tooltip:"+id, "Has something from "+m.PastFrom.In(gtx.Now.Location()).Format("Mon 2 Jan")+": bento's record of usage began this week.", kit.LabelledBox(id, seg))
+				return t.Tipped(gtx, "tooltip:"+id, "Data starts "+m.PastFrom.In(gtx.Now.Location()).Format("Mon 2 Jan")+" (usage tracking began this week)", kit.LabelledBox(id, seg))
 			}
 			return v.ranges[i].Layout(gtx, kit.Labelled(id, seg))
 		})
@@ -449,7 +449,7 @@ func (t *Tab) tiles(gtx layout.Context, m *tabModel) layout.Dimensions {
 		v.tiles = append(v.tiles, widget.Clickable{})
 	}
 	if len(m.Accounts) == 0 {
-		return t.Area("usage:no-accounts", t.Label(theme.FontUI, theme.TextSize, theme.TextDim, "No account has been read yet: its agents' answers read it.").Layout)(gtx)
+		return t.Area("usage:no-accounts", t.Label(theme.FontUI, theme.TextSize, theme.TextDim, "No usage data yet; updates as agents respond.").Layout)(gtx)
 	}
 	perRow := 4
 	if gtx.Constraints.Max.X < gtx.Dp(tabNarrow) {
@@ -587,7 +587,7 @@ func (t *Tab) windows(gtx layout.Context, m *tabModel) layout.Dimensions {
 			}
 			pc := func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Dp(44)
-				return t.Tipped(gtx, "tooltip:usage-window-percent:"+w.Name, w.Name+": "+core.UsedPercent(w.Percent)+" used, as the plan reads it", func(gtx layout.Context) layout.Dimensions {
+				return t.Tipped(gtx, "tooltip:usage-window-percent:"+w.Name, w.Name+": "+core.UsedPercent(w.Percent)+" used", func(gtx layout.Context) layout.Dimensions {
 					return t.Area("usage-window-percent:"+w.Name, func(gtx layout.Context) layout.Dimensions {
 						if w.ResetSince {
 							return layout.Dimensions{Size: gtx.Constraints.Min}
@@ -646,7 +646,7 @@ func (t *Tab) missingBar(gtx layout.Context, m *tabModel, now time.Time) layout.
 							return t.Area("usage:record-missing", l.Layout)(gtx)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Budgets and rules go on from what bento counts now; the past weeks and the forecast are missing.")
+							l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Budgets and rules still track current usage, but past weeks and the forecast are unavailable.")
 							l.MaxLines = 0
 							return l.Layout(gtx)
 						}),
@@ -668,7 +668,7 @@ func (t *Tab) missingBar(gtx layout.Context, m *tabModel, now time.Time) layout.
 }
 
 func (t *Tab) noRecordBox(gtx layout.Context) layout.Dimensions {
-	return t.emptyBox(gtx, "usage:no-record", "No record to draw this week from", "The plan's own readings above are current. A new record starts with the next reading.")
+	return t.emptyBox(gtx, "usage:no-record", "No usage history for this week", "The plan's own readings above are current. A new record starts with the next reading.")
 }
 
 func (t *Tab) emptyBox(gtx layout.Context, id, head, body string) layout.Dimensions {

@@ -423,7 +423,7 @@ func ShellMarkOf(p *Pane, now time.Time) ShellTabMark {
 	if p.Waiting != nil {
 		return ShellMarkWaiting
 	}
-	if at, ok := p.BusySince(); ok && now.Sub(at) >= ShellReportAfter {
+	if at, ok := p.BusySince(); ok && now.Sub(at) >= ShellReportAfter && !p.Running.Endless() {
 		return ShellMarkBusy
 	}
 	if p.Ended.Mark() {

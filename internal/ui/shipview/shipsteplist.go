@@ -52,7 +52,7 @@ const (
 
 func leavesTheMac(k core.ApprovalKind) bool {
 	switch k.LeavesApp() {
-	case "leaves the Mac", "posts to GitHub", "goes to an MCP server":
+	case "leaves the Mac", "posts to code host", "goes to an MCP server":
 		return true
 	}
 	return false

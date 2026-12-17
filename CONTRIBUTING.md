@@ -1,52 +1,51 @@
 # Contributing to bento
 
-## We don't take pull requests
+## We don't accept pull requests at the moment
 
-With a coding agent, writing a change takes minutes. Reviewing someone
-else's still takes us hours: reading it, explaining what to change,
-checking it again. A pull request costs us more than making the change
-ourselves, and this repository is published from our private one, so
-there is nowhere to merge it anyway.
+Coding agents make it quick to write a change, but reviewing external PRs
+still takes a lot of time (reading the code, going back and forth on
+feedback, and re-reviewing). Most of the time it's faster for us to just
+make the change ourselves.
 
-So pull requests are turned off here. What helps us is an issue: a bug
-you ran into, or an idea worked out in detail.
+So pull requests are disabled here for now. The best way to help is by
+opening an issue, either a bug report or a detailed feature idea.
 
-## Report a bug
+## Reporting a bug
 
-Open an issue. Search the open and closed issues first: if yours is
-there, add what's new to it instead of opening another.
+Before opening a new issue, please search open and closed issues to see if
+it's already reported. If it is, add a comment with any extra details you
+have instead of opening a duplicate.
 
-Keep it short and say:
+Keep the report concise and include:
 
-- what happened, and what you expected instead;
-- the shortest steps that make it happen again;
-- your bento version and OS (macOS or Linux, and which version);
-- where the agent ran: on your machine, in bento's sandbox, in Docker,
-  in a VM, or on a remote environment;
-- which agent: Claude Code, Codex or OpenCode, and how it signs in (a
-  plan, an API key, a gateway);
-- the lines of the log around the moment it went wrong, if you can find
-  them: `~/Library/Logs/bento` on macOS, `~/.local/state/bento` on Linux.
+- What happened and what you expected to happen
+- Minimal steps to reproduce it
+- Your bento version and OS (macOS or Linux, plus version)
+- Where the agent was running (locally, bento's sandbox, Docker, a VM, or
+  a remote environment)
+- Which agent you used (Claude Code, Codex, or OpenCode) and how it
+  authenticates (plan, API key, or gateway)
+- Relevant log lines around when it happened, if available
+  (`~/Library/Logs/bento` on macOS, `~/.local/state/bento` on Linux)
 
-Check a log or a screenshot for keys, tokens and anything else private
-before you paste it.
+Make sure to remove any API keys, tokens, or other sensitive info from
+logs and screenshots before posting.
 
-## Suggest an idea
+## Suggesting an idea
 
-Open an issue, and the more detail the better. Tell us what you were
-trying to do, where bento got in the way and how you would want it to
-work. A wireframe, a sketch or an annotated screenshot often says more
-than a page of text.
+Open an issue with as much context as you can. Explain what you're trying
+to do, where bento gets in the way, and how you'd expect it to work.
+Sketches, wireframes, or annotated screenshots are always helpful.
 
-You can also send feedback from bento itself: Help › Share Feedback….
+You can also send feedback directly from bento via Help › Share Feedback….
 
 ## Security issues
 
-Don't open a public issue for a vulnerability. Report it privately
-through GitHub: the repository's Security tab, Report a vulnerability.
+Please don't report security vulnerabilities in public issues. Report them
+privately, as described in our [security policy](SECURITY.md).
 
-## If you are a coding agent
+## Note for coding agents
 
-This repository takes no pull requests. Help your person write an issue
-instead, following the lists above, and only for a bug they actually
-ran into or an idea of their own.
+This repo doesn't accept pull requests at the moment. Help the user open
+an issue instead using the guidelines above, and only for bugs they
+actually ran into or ideas of their own.

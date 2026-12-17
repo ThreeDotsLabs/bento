@@ -239,8 +239,9 @@ var usageWrites = []core.Command{core.SetBudget{}, core.HoldAtPace{}, core.DontH
 func budgetRows() []Row {
 	return []Row{
 		grouped(budgetsGroup, Row{Key: budgetKey, Page: pageUsage, Label: "Each agent, everywhere",
-			Help: "What each agent may use of a week of the account it runs on (\"25% each week\", \"15% in total\"; empty for none), unless a budget set on the agent, its worktree or its space comes first.",
-			Type: Text, Effect: AtOnce, change: budgetTighter,
+			Help:      "Weekly usage budget per agent unless a space, worktree, or agent budget overrides it.",
+			AgentHelp: "Format: \"25% each week\", \"15% in total\", or empty for none.",
+			Type:      Text, Effect: AtOnce, change: budgetTighter,
 			get: func(s *core.State, _ string) string {
 				return budgetOf(s, core.BudgetOwner{Kind: core.BudgetOfEverything})
 			},
@@ -248,8 +249,9 @@ func budgetRows() []Row {
 				return budgetCommand(core.BudgetOwner{Kind: core.BudgetOfEverything}, v)
 			}}),
 		{Key: budgetEachKey, Page: pageUsage, Label: "Budget set in a menu",
-			Help: "One agent's budget (usage.budget.agent.‹id›), or each agent's of a worktree (usage.budget.worktree.‹id›) or a space (usage.budget.space.‹id›), as their menus' Budget sets it: \"25% each week\", \"15% in total\", empty for none; an agent's may be \"unlimited\": none of bento's limits hold it.",
-			Type: Text, Effect: AtOnce, change: budgetTighter,
+			Help:      "Usage budget for one agent, worktree, or space.",
+			AgentHelp: "Key is usage.budget.agent.<id>, usage.budget.worktree.<id>, or usage.budget.space.<id>. Format: \"25% each week\", \"15% in total\", empty for none, or \"unlimited\" (agent only, bypasses all bento limits).",
+			Type:      Text, Effect: AtOnce, change: budgetTighter,
 			get: func(s *core.State, key string) string {
 				owner, err := budgetOwner(key)
 				if err != nil {
@@ -303,7 +305,7 @@ func ruleRows(id core.UsageRuleID) []Row {
 	}
 	return []Row{
 		grouped(group, Row{Key: prefix + "percent", Page: pageUsage, Label: "Uses (% of a week)",
-			Help: "How much of a week one agent, with its subagents, uses before the rule acts.",
+			Help: "Weekly usage percentage (including subagents) that triggers this rule.",
 			Type: Number, Min: 1, Max: 100, Effect: AtOnce, change: lowerTighter,
 			get: func(s *core.State, _ string) string { return strconv.Itoa(s.Settings.UsageRule(id).Percent) },
 			set: func(s *core.State, _, v string) (core.Command, error) {
@@ -314,8 +316,8 @@ func ruleRows(id core.UsageRuleID) []Row {
 				return set(s, func(r *core.UsageRule) { r.Percent = n }), nil
 			}}),
 		grouped(group, Row{Key: prefix + "hours", Page: pageUsage, Label: "Within (hours)",
-			Help: "How far back the rule looks, in hours.",
-			Type: Number, Min: 1, Max: float64(core.UsageRuleMaxHours), Effect: AtOnce, change: longerTighter,
+			AgentHelp: "Lookback window in hours.",
+			Type:      Number, Min: 1, Max: float64(core.UsageRuleMaxHours), Effect: AtOnce, change: longerTighter,
 			get: func(s *core.State, _ string) string { return strconv.Itoa(s.Settings.UsageRule(id).Hours) },
 			set: func(s *core.State, _, v string) (core.Command, error) {
 				n, err := whole(strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(v), "hours"), "hour"), 1, core.UsageRuleMaxHours, "a number of hours")
@@ -325,7 +327,7 @@ func ruleRows(id core.UsageRuleID) []Row {
 				return set(s, func(r *core.UsageRule) { r.Hours = n }), nil
 			}}),
 		grouped(group, Row{Key: prefix + "action", Page: pageUsage, Label: "Then",
-			Help: "What the rule does: Hold It holds the agent before its next request and asks you, Tell Me is a notice, Off does nothing.",
+			Help: "Hold It pauses and asks before the next request; Tell Me shows a notice.",
 			Type: OneOf, Choices: ruleActions, Effect: AtOnce, change: ranked(string(core.UsageRuleHold), string(core.UsageRuleTell), string(core.UsageRuleOff)),
 			get: func(s *core.State, _ string) string { return string(s.Settings.UsageRule(id).Action) },
 			set: func(s *core.State, _, v string) (core.Command, error) {
@@ -406,7 +408,7 @@ func usageLets(r Row, key, old, new string, looser bool) Lets {
 		return say(who, "is held before its next request once it has used "+is, "")
 	}
 	if old == "" && who == "the agent" {
-		return say(who, "may use "+is+" before bento holds it, however fast: with a budget of its own it is held at that, and no longer by the rules on pace", "the plan's own limit still applies")
+		return say(who, "may use "+is+" before bento holds it; its own budget replaces the rules on pace", "the plan's own limit still applies")
 	}
 	if old == "" {
 		return say(who, "may use "+is+" before bento holds it", "the rules on pace still hold")

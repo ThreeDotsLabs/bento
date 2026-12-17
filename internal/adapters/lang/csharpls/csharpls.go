@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/lang/langkit"
+	"github.com/ThreeDotsLabs/bento/internal/adapters/lang/runtimes"
 	"github.com/ThreeDotsLabs/bento/internal/lang/server"
 )
 
@@ -17,7 +18,9 @@ const (
 	SDKMajor      = 11
 )
 
-type Adapter struct{}
+type Adapter struct {
+	Root string
+}
 
 func New() Adapter { return Adapter{} }
 
@@ -36,25 +39,31 @@ func ManagedDir(dataDir string) string { return managed.Dir(dataDir, PinnedVersi
 
 func binIn(dir, _ string) string { return filepath.Join(dir, "csharp-ls") }
 
-func dotnet(ctx context.Context, env server.Env) (string, error) {
+type sdk struct{ path, root string }
+
+func dotnet(ctx context.Context, env server.Env) (sdk, error) {
 	needs := &server.Needs{How: "installs with", What: fmt.Sprintf("the .NET %d SDK", SDKMajor), Short: ".NET SDK"}
 	path, err := env.LookPath("dotnet")
 	if err != nil {
 		needs.Found = langkit.NotOnPath("dotnet")
-		return "", needs
+		return sdk{}, needs
 	}
 	out, err := langkit.Output(ctx, env, path, "--list-sdks")
 	if err != nil {
-		return "", err
+		return sdk{}, err
 	}
 	newest := ""
 	for _, line := range strings.Split(out, "\n") {
-		v, _, _ := strings.Cut(strings.TrimSpace(line), " ")
+		v, at, _ := strings.Cut(strings.TrimSpace(line), " ")
 		if v == "" {
 			continue
 		}
 		if major, ok := langkit.Major(v); ok && major >= SDKMajor {
-			return path, nil
+			root := filepath.Dir(strings.Trim(strings.TrimSpace(at), "[]"))
+			if !filepath.IsAbs(root) {
+				root = ""
+			}
+			return sdk{path: path, root: root}, nil
 		}
 		newest = v
 	}
@@ -63,7 +72,7 @@ func dotnet(ctx context.Context, env server.Env) (string, error) {
 	} else {
 		needs.Found = "this Mac has " + newest
 	}
-	return "", needs
+	return sdk{}, needs
 }
 
 func (a Adapter) Locate(ctx context.Context, env server.Env) (server.Binary, error) {
@@ -82,13 +91,19 @@ func (a Adapter) Locate(ctx context.Context, env server.Env) (server.Binary, err
 	})
 }
 
-func withRoot(env server.Env, dn string) server.Env {
-	root := filepath.Dir(dn)
-	if real, err := env.Files.EvalSymlinks(dn); err == nil {
-		root = filepath.Dir(real)
-	}
-	env.Environ = append(append([]string{}, env.CommandEnv()...), "DOTNET_ROOT="+root)
+func withRoot(env server.Env, dn sdk) server.Env {
+	env.Environ = append(append([]string{}, env.CommandEnv()...), "DOTNET_ROOT="+rootOf(env, dn))
 	return env
+}
+
+func rootOf(env server.Env, dn sdk) string {
+	if dn.root != "" {
+		return dn.root
+	}
+	if real, err := env.Files.EvalSymlinks(dn.path); err == nil {
+		return filepath.Dir(real)
+	}
+	return filepath.Dir(dn.path)
 }
 
 func InstallCommand(ctx context.Context, env server.Env, dn, dir string) *exec.Cmd {
@@ -109,7 +124,7 @@ func (a Adapter) Install(ctx context.Context, env server.Env, progress func(stri
 	if err := env.Files.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return server.Binary{}, err
 	}
-	tail, err := langkit.RunStreaming(InstallCommand(ctx, env, dn, dir), progress)
+	tail, err := langkit.RunStreaming(InstallCommand(ctx, env, dn.path, dir), progress)
 	if err != nil {
 		return server.Binary{}, &langkit.InstallFailed{Program: "dotnet", Err: err, Output: tail}
 	}
@@ -121,7 +136,26 @@ func (a Adapter) Install(ctx context.Context, env server.Env, progress func(stri
 	return bin, nil
 }
 
-func (Adapter) Command(bin server.Binary, rootDir string) *exec.Cmd {
+func (a Adapter) Fit(ctx context.Context, env server.Env, _ string) server.Fitted {
+	dn, err := dotnet(ctx, env)
+	if err != nil {
+		return server.Fitted{Adapter: a}
+	}
+	mac := rootOf(env, dn)
+	if root, err := runtimes.DotNetRoot(env, mac); err == nil && root != mac {
+		a.Root = root
+	}
+	return server.Fitted{Adapter: a}
+}
+
+func (Adapter) StartFiles() []string { return []string{"global.json"} }
+
+func (a Adapter) Command(bin server.Binary, rootDir string) *exec.Cmd {
+	if a.Root != "" {
+		path := langkit.EnvValue(server.Env{Environ: bin.Env}, "PATH")
+		bin.Env = append(append([]string{}, bin.Env...), "DOTNET_ROOT="+a.Root, "DOTNET_HOST_PATH="+filepath.Join(a.Root, "dotnet"),
+			"PATH="+a.Root+string(filepath.ListSeparator)+path)
+	}
 	return langkit.Command(bin, rootDir)
 }
 

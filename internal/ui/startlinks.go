@@ -17,8 +17,11 @@ import (
 )
 
 func linkKind(link string) string {
-	if strings.Contains(link, "/pull/") {
+	switch {
+	case strings.Contains(link, "/pull/"):
 		return "pull request"
+	case strings.Contains(link, "/-/merge_requests/"):
+		return "merge request"
 	}
 	return "issue"
 }
@@ -29,10 +32,11 @@ func (u *UI) linkRows(query string) []search.SearchItem {
 	if !ok {
 		return nil
 	}
+	w := uiview.HostOfLink(u.Pulls(), link).Words
 	return []search.SearchItem{
 		{Kind: search.SearchLink, Id: "link:start", Title: "Start Work on " + ref, Detail: linkKind(link), Runs: []func(){func() { u.StartWorkFrom(link) }}},
 		{Kind: search.SearchLink, Id: "link:bento", Title: "Open in bento", Detail: u.Hint(keymap.OpenLink), Runs: []func(){func() { u.OpenLinkInBento(link) }}},
-		{Kind: search.SearchLink, Id: "link:open", Title: "Open on GitHub", Runs: []func(){func() { u.OpenPage(link) }}},
+		{Kind: search.SearchLink, Id: "link:open", Title: uiview.OpenOn(w), Runs: []func(){func() { u.OpenPage(link) }}},
 	}
 }
 

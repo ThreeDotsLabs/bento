@@ -42,6 +42,9 @@ func (u *UI) CardFootButtons(card core.ApprovalCard, w *shipview.CardWidgets, ba
 	approveWhy := uiview.UpperFirst(cmp.Or(shipview.BlockerWords(card), u.GitHubRefusesWhy(card)))
 	if behind {
 		approveWhy = held
+	} else if card.HasFeedbackRow() && !u.feedbackSignedIn() {
+		approveWhy = core.FeedbackSignInFirst
+		out = append(out, uiview.FootButton{Name: uiview.FeedbackSignInName, Label: core.GitHubSignInLabel, Do: u.StartLogin})
 	} else if card.HasFeedbackRow() && u.state.FeedbackWaits() {
 		approveWhy = core.FeedbackReviewOff
 	}

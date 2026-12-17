@@ -45,7 +45,7 @@ func (a *App) MoveEstimate(pane core.ID) remenv.MoveEstimate {
 		}
 		cancel()
 		if conv != "" {
-			if b, err := a.Files.ReadFile(conv); err == nil {
+			if b, err := readTranscript(a.Files, conv); err == nil {
 				e.ConvBytes = int64(len(b))
 				gz := &countWriter{w: discard{}}
 				zw, _ := gzip.NewWriterLevel(gz, gzip.BestSpeed)

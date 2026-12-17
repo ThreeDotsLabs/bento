@@ -249,7 +249,7 @@ func (w *issueWidgets) startEdit(d forge.IssueDetail) {
 	w.title.SetCaret(w.title.Len(), w.title.Len())
 }
 
-func (v *GitHubPageView) issueTitleFields(u *ShipView, gtx layout.Context, w *issueWidgets) layout.Dimensions {
+func (v *GitHubPageView) issueTitleFields(u *ShipView, gtx layout.Context, w *issueWidgets, words forge.Words) layout.Dimensions {
 	if w.focus {
 		w.focus = false
 		gtx.Execute(key.FocusCmd{Tag: &w.title})
@@ -257,7 +257,7 @@ func (v *GitHubPageView) issueTitleFields(u *ShipView, gtx layout.Context, w *is
 	empty := strings.TrimSpace(w.title.Text()) == ""
 	var load kit.Load
 	if w.editRun.Running() {
-		load = kit.Load{What: "GitHub is saving the issue's title", Op: "issue/edit", Since: w.editRun.Since()}
+		load = kit.Load{What: words.Site + " is saving the issue's title", Op: "issue/edit", Since: w.editRun.Since()}
 	}
 	return u.UnderLoad(gtx, "issue-edit-wait", load, layout.Inset{}, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -306,7 +306,7 @@ func (v *GitHubPageView) issueEditButton(u *ShipView, gtx layout.Context, w *iss
 	})
 }
 
-func (v *GitHubPageView) issueBody(u *ShipView, gtx layout.Context, d forge.IssueDetail, w *issueWidgets, open func(string)) layout.Dimensions {
+func (v *GitHubPageView) issueBody(u *ShipView, gtx layout.Context, d forge.IssueDetail, w *issueWidgets, words forge.Words, open func(string)) layout.Dimensions {
 	if w.bodyOn {
 		if w.bodyFocus {
 			w.bodyFocus = false
@@ -355,14 +355,14 @@ func (v *GitHubPageView) issueBody(u *ShipView, gtx layout.Context, d forge.Issu
 	}
 	var load kit.Load
 	if w.bodyRun.Running() {
-		load = kit.Load{What: "GitHub is saving the issue's description", Op: "issue/edit", Since: w.bodyRun.Since()}
+		load = kit.Load{What: words.Site + " is saving the issue's description", Op: "issue/edit", Since: w.bodyRun.Since()}
 	}
 	return u.UnderLoad(gtx, "issue-edit-body-wait", load, layout.Inset{}, func(gtx layout.Context) layout.Dimensions {
 		return prCardWith(u, gtx, fmt.Sprintf("gh-issue-body:%d", d.Number), d.Author, "opened this", body, issueWhen(gtx.Now, d.Created), "", open, edit)
 	})
 }
 
-func (v *GitHubPageView) issueCommentBox(u *ShipView, gtx layout.Context, wt core.Worktree, p core.Pane, d forge.IssueDetail) layout.Dimensions {
+func (v *GitHubPageView) issueCommentBox(u *ShipView, gtx layout.Context, wt core.Worktree, p core.Pane, d forge.IssueDetail, words forge.Words) layout.Dimensions {
 	w := v.issueOf(p.Link)
 	open := d.State != "CLOSED"
 	closeLabel := func() string {
@@ -381,13 +381,13 @@ func (v *GitHubPageView) issueCommentBox(u *ShipView, gtx layout.Context, wt cor
 	var load kit.Load
 	switch {
 	case w.run.Running():
-		load = kit.Load{What: "GitHub is posting the comment", Op: "issue/comment", Since: w.run.Since()}
+		load = kit.Load{What: words.Site + " is posting the comment", Op: "issue/comment", Since: w.run.Since()}
 	case w.closeRun.Running() && open && w.closingDup > 0:
-		load = kit.Load{What: fmt.Sprintf("GitHub is closing #%d as a duplicate of #%d", d.Number, w.closingDup), Op: "issue/close", Since: w.closeRun.Since()}
+		load = kit.Load{What: fmt.Sprintf("%s is closing #%d as a duplicate of #%d", words.Site, d.Number, w.closingDup), Op: "issue/close", Since: w.closeRun.Since()}
 	case w.closeRun.Running() && open:
-		load = kit.Load{What: "GitHub is closing the issue", Op: "issue/close", Since: w.closeRun.Since()}
+		load = kit.Load{What: words.Site + " is closing the issue", Op: "issue/close", Since: w.closeRun.Since()}
 	case w.closeRun.Running():
-		load = kit.Load{What: "GitHub is reopening the issue", Op: "issue/reopen", Since: w.closeRun.Since()}
+		load = kit.Load{What: words.Site + " is reopening the issue", Op: "issue/reopen", Since: w.closeRun.Since()}
 	}
 	return u.UnderLoad(gtx, "issue-actions-wait", load, layout.Inset{Bottom: theme.Pad}, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: theme.Pad, Bottom: theme.Pad * 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -444,17 +444,15 @@ func (v *GitHubPageView) issueCommentBox(u *ShipView, gtx layout.Context, wt cor
 							}, func() { w.dupOn, w.dupFocus = true, true })
 							gap := gtx.Dp(2)
 							off := op.Offset(image.Pt(bd.Size.X+gap, 0)).Push(gtx.Ops)
-							ad := u.Tipped(gtx, "tip:issue-close-menu", "Close as Completed, Not Planned or a Duplicate of…", func(gtx layout.Context) layout.Dimensions {
-								return w.closeMenu.Layout(u.MenusOf(), gtx, u.Area("btn:issue-close-menu", func(gtx layout.Context) layout.Dimensions {
-									size := image.Pt(gtx.Dp(28), bd.Size.Y)
-									kit.PlainFace(gtx, size, false, false)
-									ic := gtx.Dp(14)
-									at := op.Offset(image.Pt((size.X-ic)/2, (size.Y-ic)/2)).Push(gtx.Ops)
-									kit.SmallIconColour(gtx, u.Icons().Expanded, 14, theme.TextDim)
-									at.Pop()
-									return layout.Dimensions{Size: size}
-								}), items)
-							})
+							ad := w.closeMenu.Layout(u.MenusOf(), gtx, u.Area("btn:issue-close-menu", func(gtx layout.Context) layout.Dimensions {
+								size := image.Pt(gtx.Dp(28), bd.Size.Y)
+								kit.PlainFace(gtx, size, false, false)
+								ic := gtx.Dp(14)
+								at := op.Offset(image.Pt((size.X-ic)/2, (size.Y-ic)/2)).Push(gtx.Ops)
+								kit.SmallIconColour(gtx, u.Icons().Expanded, 14, theme.TextDim)
+								at.Pop()
+								return layout.Dimensions{Size: size}
+							}), items)
 							off.Pop()
 							return layout.Dimensions{Size: image.Pt(bd.Size.X+gap+ad.Size.X, max(bd.Size.Y, ad.Size.Y)), Baseline: bd.Baseline}
 						}),

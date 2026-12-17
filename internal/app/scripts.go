@@ -35,6 +35,9 @@ func (a *App) settleRepoKeys(now time.Time) {
 	for _, t := range st.TrustedRepos {
 		keys = append(keys, t.Repo)
 	}
+	for _, r := range st.Records {
+		keys = append(keys, r.Repo)
+	}
 	for k := range st.Dismissed {
 		keys = append(keys, k)
 	}
@@ -73,16 +76,24 @@ func canonRepos(fsys files.FS, paths []string) map[string]string {
 }
 
 func scriptsOf(fsys files.FS, sp core.Space) []core.Script {
-	f, err := spacefile.Read(fsys, expandPath(fsys, sp.Path))
+	return scriptsIn(fsys, sp, nil)
+}
+
+func scriptsIn(fsys files.FS, sp core.Space, ahead *spaceAhead) []core.Script {
+	f, err := ahead.spaceFile(fsys, expandPath(fsys, sp.Path))
 	if err != nil {
 		return nil
 	}
 	return f.Scripts()
 }
 
-func (a *App) settleTrust(now time.Time, sp core.Space, f spacefile.File) {
+func (a *App) settleTrust(now time.Time, sp core.Space, team []byte) {
 	for _, t := range a.State.Sandboxing.TrustedRepos {
 		if t.Repo == sp.Repo() {
+			f, err := spacefile.FromText(team, nil)
+			if err != nil {
+				return
+			}
 			a.apply(now, core.SettleRepoTrust{Repo: sp.Repo(), Scripts: f.Scripts()})
 			return
 		}

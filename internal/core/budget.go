@@ -90,13 +90,14 @@ func StartBudgetWords(v string) string {
 
 var BudgetRows = []int{5, 10, 25, 40}
 
-func nextBudgetRow(percent int) (int, bool) {
-	for _, row := range BudgetRows {
-		if row > percent {
-			return row, true
-		}
+const RaiseStep = 5
+
+func nextRaise(percent int) (int, bool) {
+	next := (percent/RaiseStep + 1) * RaiseStep
+	if next > 100 {
+		return 0, false
 	}
-	return 0, false
+	return next, true
 }
 
 type Allowance struct {
@@ -588,12 +589,13 @@ func (a *applier) warnNearBudget(j *agentJudge, b Budget, used, mayUse float64, 
 		Title: fmt.Sprintf("%s has used %s of its %s %s", name, wholePercent(used), wholePercent(mayUse), periodWords(b.Period)),
 		Body: fmt.Sprintf("%s, on %s. At %s bento holds it before its next request and it asks you.",
 			a.s.agentPlace(j.ag), a.s.accountName(account), wholePercent(mayUse))}
-	if next, ok := nextBudgetRow(b.Percent); ok {
+	set := NoticeAction{Label: "Set Its Budget…", Cmd: OpenBudgetSheet{AgentID: j.ag.ID}, Plain: true}
+	if next, ok := nextRaise(b.Percent); ok {
 		raise := Budget{Percent: next, Period: b.Period}
 		n.Actions = append(n.Actions, NoticeAction{Label: raiseLabel(raise), Cmd: SetBudget{Owner: BudgetOwner{Kind: BudgetOfAgent, ID: j.ag.ID}, Percent: next, Period: b.Period}})
+		set.Plain, set.Variant = false, true
 	}
-	n.Actions = append(n.Actions,
-		NoticeAction{Label: "Set Its Budget…", Cmd: OpenBudgetSheet{AgentID: j.ag.ID}, Plain: true},
+	n.Actions = append(n.Actions, set,
 		NoticeAction{Label: "Show Tab", Cmd: FocusAgent{ID: j.ag.ID}, Plain: true},
 		NoticeAction{Label: "Not Now", Cmd: NotNow{}, Quiet: true},
 	)

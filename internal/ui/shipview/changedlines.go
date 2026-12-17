@@ -756,6 +756,8 @@ func (b *ChangedLines) Layout(u *ShipView, gtx layout.Context, in LinesIn) layou
 	})
 }
 
+func linesGround() color.NRGBA { return theme.Surface }
+
 func (b *ChangedLines) framed(u *ShipView, gtx layout.Context, in LinesIn, edge unit.Dp, w layout.Widget) layout.Dimensions {
 	return u.Area(in.ID, func(gtx layout.Context) layout.Dimensions {
 		wide := func(gtx layout.Context) layout.Dimensions {
@@ -768,7 +770,7 @@ func (b *ChangedLines) framed(u *ShipView, gtx layout.Context, in LinesIn, edge 
 		}
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				u.BoxFace(gtx, gtx.Constraints.Min, theme.Border, color.NRGBA{})
+				u.BoxFace(gtx, gtx.Constraints.Min, theme.Border, linesGround())
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
@@ -932,7 +934,6 @@ func (b *ChangedLines) button(u *ShipView, gtx layout.Context, in LinesIn, words
 	r := kit.ButtonRadius(gtx)
 	return u.Ringed(gtx, c, r, func(gtx layout.Context) layout.Dimensions {
 		return c.Layout(gtx, kit.Labelled(ids.fold, func(gtx layout.Context) layout.Dimensions {
-			pointer.CursorPointer.Add(gtx.Ops)
 			semantic.SelectedOp(open).Add(gtx.Ops)
 			held, over := u.Held(c, ids.fold), c.Hovered()
 			ink := theme.TextDim
@@ -950,7 +951,7 @@ func (b *ChangedLines) button(u *ShipView, gtx layout.Context, in LinesIn, words
 				})
 			})
 			call := m.Stop()
-			kit.PlainFace(gtx, d.Size, over, held || open)
+			kit.PlainFace(gtx, d.Size, over, held)
 			call.Add(gtx.Ops)
 			if t.Showing(gtx.Now) && !onPart {
 				u.TipWithBox(gtx, ids.fold, LinesFoldLabel(in.Folded), u.KeyOf(in.FoldOf), kit.TipBelow, d.Size)
@@ -1041,7 +1042,6 @@ func (b *ChangedLines) press(u *ShipView, gtx layout.Context, c *gesture.Click, 
 	drawn := inner.Stop()
 	area := clip.Rect{Max: d.Size}.Push(gtx.Ops)
 	semantic.LabelOp(id).Add(gtx.Ops)
-	pointer.CursorPointer.Add(gtx.Ops)
 	if door {
 		semantic.SelectedOp(on).Add(gtx.Ops)
 	}

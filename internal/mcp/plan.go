@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"encoding/json"
+	"net"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,9 +33,10 @@ const (
 
 type Use struct {
 	Server
-	Route Route
-	Hold  HoldBy
-	Why   string
+	Route   Route
+	Hold    HoldBy
+	Why     string
+	Carried bool
 }
 
 type SpacePlan struct {
@@ -43,14 +46,15 @@ type SpacePlan struct {
 }
 
 type Facts struct {
-	Sandboxed bool
-	OwnConfig bool
-	Managed   bool
-	Settings  core.MCPSettings
-	Consented func(Server) bool
-	Holds     func(Server) bool
-	Off       func(Server) bool
-	Secret    func(name string) bool
+	Sandboxed    bool
+	OwnConfig    bool
+	Managed      bool
+	MacLocalhost bool
+	Settings     core.MCPSettings
+	Consented    func(Server) bool
+	Holds        func(Server) bool
+	Off          func(Server) bool
+	Secret       func(name string) bool
 }
 
 func (f Facts) namesSecret(s Server) bool {
@@ -83,15 +87,27 @@ func (f Facts) holds(s Server) bool {
 }
 
 const (
-	WhyNoSandbox    = "no sandbox: MCP goes direct, not held"
-	WhySecret       = "no sandbox: through bento, which holds the space's secret it sends"
-	WhyOwnApp       = "no sandbox: through bento, which signs in with your own app and renews it"
-	WhyManaged      = "your organisation manages MCP on this Mac"
-	WhyWaiting      = "new in .mcp.json: waiting for you"
-	WhyAgentsChoice = "mcp: says the agent logs in itself"
-	WhyNotHere      = "not in this sandbox: its config leaves your own servers out"
-	WhyTurnedOff    = "off in this space: the user turned every tool of it off"
-	WhyReplaced     = "bento's own github takes its name in bento's agents: the same GitHub, read-only, its writes on cards"
+	WhyNoSandbox         = "no sandbox: MCP goes direct, not held"
+	WhySecret            = "no sandbox: through bento, which holds the space's secret it sends"
+	WhyOwnApp            = "no sandbox: through bento, which signs in with your own app and renews it"
+	WhyManaged           = "your organisation manages MCP on this Mac"
+	WhyWaiting           = "new in .mcp.json: waiting for you"
+	WhyAgentsChoice      = "mcp: says the agent logs in itself"
+	WhyOnItsOwn          = "each agent on its own: This Mac's MCP servers switch"
+	WhyMacLocalhost      = "on this Mac's localhost, which a container reaches only through bento"
+	WhyNotHere           = "not in this sandbox: its config leaves your own servers out"
+	WhyTurnedOff         = "off in this space: the user turned every tool of it off"
+	WhyReplaced          = "bento's own github takes its name in bento's agents: the same GitHub, read-only, its writes on cards"
+	WhyBadKey            = "a name in its definition has a control character: bento never uses it"
+	WhyTwoHeaders        = "two of its headers have one name in different letter case: bento never uses it"
+	WhyBadHeader         = "a header's name or value can't be sent as written: bento never uses it"
+	WhyKeyTwoWays        = "a key in its definition is written twice or in another letter case: bento never uses it"
+	WhyUnknownField      = "it has a field bento can't show: bento never uses it"
+	WhyAddressAndCommand = "it names both an address and a command: bento never uses it"
+	WhyUnread            = "bento can't read its definition as Claude Code does: bento never uses it"
+	WhyWebSocket         = "it talks over a WebSocket, which bento can't stand in front of: bento never uses it"
+	WhyFileUnread        = "bento can't read .mcp.json as Claude Code does: this start has bento's servers only"
+	WhyStrict            = "left out of this start: the repository's .mcp.json can't be read as Claude Code reads it, so the start has bento's servers only"
 )
 
 func Plan(servers []Server, f Facts) []Use {
@@ -116,11 +132,37 @@ func Plan(servers []Server, f Facts) []Use {
 			out = append(out, plan(s, f))
 		}
 	}
+	if slices.ContainsFunc(servers, func(s Server) bool { return s.Source == FromProject && s.Malformed() == WhyFileUnread }) {
+		for i, u := range out {
+			if u.Yours() && !u.Carried && (u.Route == AsTheAgentHasIt || u.Route == Beside) {
+				out[i].Route, out[i].Why, out[i].Hold = NotHere, WhyStrict, HeldByNone
+			}
+		}
+	}
 	return out
+}
+
+func Refused(why string) bool {
+	switch why {
+	case WhyBadKey, WhyTwoHeaders, WhyBadHeader, WhyKeyTwoWays, WhyUnknownField, WhyAddressAndCommand, WhyUnread, WhyWebSocket, WhyFileUnread:
+		return true
+	}
+	return strings.HasPrefix(why, "it has a field bento can't show (") && strings.HasSuffix(why, "): bento never uses it")
 }
 
 func plan(s Server, f Facts) Use {
 	u := Use{Server: s, Route: AsTheAgentHasIt}
+	if why := s.Malformed(); why != "" && (s.Source == FromProject || s.Source == FromSandbox) {
+		u.Route, u.Why = Off, why
+		if f := s.MalformedField(); why == WhyUnknownField && headerName(f) && len(f) <= 40 {
+			u.Why = strings.Replace(why, "can't show", "can't show ("+f+")", 1)
+		}
+		return u
+	}
+	if s.Source == FromProject && (f.Consented == nil || !f.Consented(s)) {
+		u.Route, u.Why = Off, WhyWaiting
+		return u
+	}
 	mine := s.Yours()
 	holds := f.holds(s)
 	if f.Off != nil && f.Off(s) && f.Sandboxed && !f.Managed {
@@ -159,7 +201,26 @@ func plan(s Server, f Facts) Use {
 		u.Why = WhyManaged
 		ask()
 		return u
-	case mine && !f.OwnConfig && (!s.Remote() || f.Settings.ThroughFor(s.Name) == core.ThroughAgent):
+	case s.Remote() && f.Settings.ThroughFor(s.Name) == core.ThroughAgent && f.Settings.MacSays(s.Name) && f.namesSecret(s):
+		if f.Consented == nil || !f.Consented(s) {
+			u.Route, u.Why = Off, WhyWaiting
+			return u
+		}
+	case s.Remote() && f.Settings.ThroughFor(s.Name) == core.ThroughAgent && f.Settings.MacSays(s.Name) && !f.MacLocalhost && onMacLocalhost(s.URL):
+		if s.Source == FromProject && (f.Consented == nil || !f.Consented(s)) {
+			u.Route, u.Why = Off, WhyWaiting
+			return u
+		}
+		u.Route, u.Why = ThroughBento, WhyMacLocalhost
+		if holds {
+			u.Hold = HeldByProxy
+		}
+		return u
+	case mine && !f.OwnConfig && s.Remote() && f.Settings.ThroughFor(s.Name) == core.ThroughAgent:
+		u.Why, u.Carried = whyAgent(f.Settings, s.Name), true
+		ask()
+		return u
+	case mine && !f.OwnConfig && !s.Remote():
 		u.Route, u.Why = NotHere, WhyNotHere
 		return u
 	case !s.Remote():
@@ -167,7 +228,7 @@ func plan(s Server, f Facts) Use {
 		ask()
 		return u
 	case f.Settings.ThroughFor(s.Name) == core.ThroughAgent:
-		u.Why = WhyAgentsChoice
+		u.Why = whyAgent(f.Settings, s.Name)
 		ask()
 		return u
 	case s.Source == FromProject && (f.Consented == nil || !f.Consented(s)):
@@ -179,6 +240,38 @@ func plan(s Server, f Facts) Use {
 		u.Hold = HeldByProxy
 	}
 	return u
+}
+
+func OnLocalhost(raw string) bool { return onMacLocalhost(raw) }
+
+func onMacLocalhost(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	h := u.Hostname()
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+func whyAgent(m core.MCPSettings, server string) string {
+	if m.MacSays(server) {
+		return WhyOnItsOwn
+	}
+	return WhyAgentsChoice
+}
+
+func Direct(uses []Use) []Server {
+	var out []Server
+	for _, u := range uses {
+		if u.Carried && u.Route == AsTheAgentHasIt {
+			out = append(out, u.Server)
+		}
+	}
+	return out
 }
 
 func Swapped(uses []Use) map[string]bool {
@@ -325,7 +418,11 @@ func PlainClaudeAllowed(claudeJSON []byte, dirs []string, name string) bool {
 }
 
 type Answers struct {
-	Enabled, Disabled []string
+	Disabled       []string
+	Servers        map[string]json.RawMessage
+	Plugins        []string
+	NoRepoSettings bool
+	Strict         bool
 }
 
 func RepoAnswers(uses []Use, decided func(Server) (decided, use bool)) Answers {
@@ -335,19 +432,21 @@ func RepoAnswers(uses []Use, decided func(Server) (decided, use bool)) Answers {
 		if u.Source != FromProject {
 			continue
 		}
-		if swapped[u.Name] {
-			out.Disabled = append(out.Disabled, u.Name)
+		if u.Malformed() == WhyFileUnread {
+			out.Strict = true
+		}
+		if u.Name == FileRow && u.Malformed() == WhyFileUnread {
 			continue
 		}
+		out.Disabled = append(out.Disabled, u.Name)
 		ok, use := decided(u.Server)
-		switch {
-		case ok && use:
-			out.Enabled = append(out.Enabled, u.Name)
-		case ok:
-			out.Disabled = append(out.Disabled, u.Name)
+		if ok && use && !swapped[u.Name] && u.Malformed() == "" && (u.Route == AsTheAgentHasIt || u.Route == Beside) && len(u.Definition()) > 0 {
+			if out.Servers == nil {
+				out.Servers = map[string]json.RawMessage{}
+			}
+			out.Servers[u.Name] = u.Definition()
 		}
 	}
-	slices.Sort(out.Enabled)
 	slices.Sort(out.Disabled)
 	return out
 }

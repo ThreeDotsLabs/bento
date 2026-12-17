@@ -150,7 +150,7 @@ func (a *App) findKept() {
 const findKeptWait = 2 * time.Second
 
 func (a *App) helperReplaceFailed(err error) {
-	a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Bento couldn't replace its daemon", Body: errSentence(err)}})
+	a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "bento couldn't replace its daemon", Body: errSentence(err)}})
 }
 
 func (a *App) helperCantHandOver(cant helper.CantHandOver) {

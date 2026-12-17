@@ -227,7 +227,7 @@ func (r *repo) Abort(ctx context.Context) error {
 }
 
 func (r *repo) MergeTree(ctx context.Context, ours, theirs Oid) (Oid, []string, error) {
-	out, stderr, code, err := r.exit(ctx, "merge-tree", "--write-tree", "--name-only", "--no-messages", string(ours), string(theirs))
+	out, stderr, code, err := r.exit(ctx, "merge-tree", "--write-tree", "--name-only", "--no-messages", "--end-of-options", string(ours), string(theirs))
 	if err != nil {
 		return "", nil, err
 	}
@@ -265,7 +265,7 @@ func (r *repo) RebaseCheck(ctx context.Context, c RebaseCheck) (RebaseVerdict, e
 	if tip == c.Upstream {
 		return RebaseVerdict{}, nil
 	}
-	_, stderr, code, err := r.exit(ctx, "replay", "--onto", string(c.Onto), string(c.Upstream)+".."+string(tip))
+	_, stderr, code, err := r.exit(ctx, "replay", "--onto", string(c.Onto), "--end-of-options", string(c.Upstream)+".."+string(tip))
 	if err != nil {
 		return RebaseVerdict{}, err
 	}
@@ -294,11 +294,10 @@ func (r *repo) draftCommit(ctx context.Context, base Oid, paths []string) (Oid, 
 	index, drop := r.tempIndex("bento-draft-")
 	defer drop()
 	env := []string{"GIT_INDEX_FILE=" + index}
-	if _, err := r.input(ctx, nil, env, "read-tree", string(base)); err != nil {
+	if _, err := r.input(ctx, nil, env, "read-tree", "--end-of-options", string(base)); err != nil {
 		return "", err
 	}
-	args := append([]string{"add", "--all", "--"}, paths...)
-	if _, err := r.input(ctx, nil, env, args...); err != nil {
+	if err := r.add(ctx, env, "-A", paths); err != nil {
 		return "", err
 	}
 	tree, err := r.input(ctx, nil, env, "write-tree")
@@ -318,7 +317,7 @@ func noRemerge(err error) error {
 }
 
 func (r *repo) RemergeFiles(ctx context.Context, merge Oid) ([]FileChange, []string, error) {
-	out, err := r.read(ctx, "show", "--remerge-diff", "--format=", "-z", "--raw", "--numstat", "--no-abbrev", "--no-renames", string(merge))
+	out, err := r.read(ctx, "show", "--remerge-diff", "--format=", "-z", "--raw", "--numstat", "--no-abbrev", "--no-renames", "--end-of-options", string(merge))
 	if err != nil {
 		return nil, nil, noRemerge(err)
 	}
@@ -327,7 +326,7 @@ func (r *repo) RemergeFiles(ctx context.Context, merge Oid) ([]FileChange, []str
 	if len(files) == 0 {
 		return nil, nil, nil
 	}
-	patch, err := r.read(ctx, "show", "--remerge-diff", "--format=", "--no-color", "--unified=0", string(merge))
+	patch, err := r.read(ctx, "show", "--remerge-diff", "--format=", "--no-color", "--unified=0", "--end-of-options", string(merge))
 	if err != nil {
 		return nil, nil, noRemerge(err)
 	}
@@ -354,7 +353,7 @@ func remergeConflicts(patch string) []string {
 }
 
 func (r *repo) RemergeDiff(ctx context.Context, merge Oid, path string) (FileDiff, error) {
-	out, err := r.read(ctx, "show", "--remerge-diff", "--format=", "--no-color", "--full-index", "--unified=3", string(merge), "--", path)
+	out, err := r.read(ctx, "show", "--remerge-diff", "--format=", "--no-color", "--full-index", "--unified=3", "--end-of-options", string(merge), "--", path)
 	if err != nil {
 		return FileDiff{}, noRemerge(err)
 	}
@@ -369,7 +368,7 @@ func (r *repo) RemergeDiff(ctx context.Context, merge Oid, path string) (FileDif
 }
 
 func (r *repo) NameRev(ctx context.Context, oid Oid, refs string) (string, error) {
-	out, err := r.read(ctx, "name-rev", "--name-only", "--no-undefined", "--refs="+refs, "--exclude=refs/remotes/*/HEAD", string(oid))
+	out, err := r.read(ctx, "name-rev", "--name-only", "--no-undefined", "--refs="+refs, "--exclude=refs/remotes/*/HEAD", "--end-of-options", string(oid))
 	if err != nil {
 		if strings.Contains(err.Error(), "cannot describe") {
 			return "", nil
@@ -385,6 +384,9 @@ func (r *repo) Blame(ctx context.Context, at Oid, path string) (Blame, error) {
 	args := []string{"blame", "--porcelain", "-w", "-M"}
 	if _, err := r.fsys.Stat(r.abs(IgnoreRevsFile)); err == nil {
 		args = append(args, "--ignore-revs-file", IgnoreRevsFile)
+	}
+	if err := optionLike(string(at)); err != nil {
+		return Blame{}, err
 	}
 	out, err := r.read(ctx, append(args, string(at), "--", path)...)
 	if err != nil {

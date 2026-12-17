@@ -7,6 +7,7 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -20,6 +21,9 @@ type gitlabSettings struct {
 	tokenFor                       string
 	send, create, add              widget.Clickable
 	glab, glabStop, token, signOut map[string]*widget.Clickable
+	more                           map[string]*widget.Clickable
+	adding                         string
+	reopened                       bool
 	focus                          bool
 	address, value                 widget.Editor
 }
@@ -30,6 +34,7 @@ func (s *gitlabSettings) seed() {
 	}
 	s.seeded = true
 	s.glab, s.glabStop, s.token, s.signOut = map[string]*widget.Clickable{}, map[string]*widget.Clickable{}, map[string]*widget.Clickable{}, map[string]*widget.Clickable{}
+	s.more = map[string]*widget.Clickable{}
 	s.address.SingleLine, s.address.Submit = true, true
 	s.value.SingleLine, s.value.Submit, s.value.Mask = true, true, '•'
 }
@@ -95,9 +100,15 @@ func (u *SettingsView) gitlabPage(gtx layout.Context) layout.Dimensions {
 		}
 	}
 	if (s.send.Clicked(gtx) || submitted) && s.tokenFor != "" && p != nil && gitlabTokenWhy(s) == "" {
+		if s.tokenFor == gitlabAdd {
+			s.adding, s.reopened = core.GitLabHostOf(gitlabAddress(s)), false
+		}
 		p.SignInWithToken(gitlabAddress(s), strings.TrimSpace(s.value.Text()))
 		s.value.SetText("")
 		s.tokenFor = ""
+	}
+	if p != nil {
+		u.gitlabAddWatch(s, p.GitLabAdd(), p.CodeHosts())
 	}
 	if p != nil {
 		for host, c := range s.glab {
@@ -152,14 +163,23 @@ func (u *SettingsView) gitlabRows(b *PageRows) {
 	s.seed()
 	view := forge.HostView{Words: forge.Words{Site: "GitLab"}}
 	var ins []forge.HostSignIn
+	var hosts []forge.CodeHost
+	var added forge.GitLabAdd
 	if u.Pulls() != nil {
 		view = u.Pulls().GitLabView()
 		ins = u.Pulls().GitLabSignIns()
+		hosts = u.Pulls().CodeHosts()
+		added = u.Pulls().GitLabAdd()
 	}
+	listed := codeHostsShown(hosts)
 	b.Group("gitlab-account", "GitLab sign-ins on this Mac", nil)
 	for _, in := range ins {
+		if listed[in.Host] {
+			continue
+		}
 		b.Row(u.gitlabHostRow(s, in), "bento reads merge requests, opens them and merges with this sign-in: glab's, taken by itself, or a token pasted here, kept in the Keychain (on Linux the desktop's keyring, else a file only you can read), and never seen by agents. Sign In with glab… runs glab's browser sign-in to gitlab.com. A push goes with git's own credentials.")
 	}
+	u.codeHostRows(b, s, hosts)
 	add := func(gtx layout.Context) layout.Dimensions {
 		label := "Add a GitLab…"
 		if s.tokenFor == gitlabAdd {
@@ -168,10 +188,11 @@ func (u *SettingsView) gitlabRows(b *PageRows) {
 		return u.rowButton(gtx, &s.add, "btn:gitlab-add", label)
 	}
 	row := LookRow{ID: "btn:gitlab-add", Label: "A company's GitLab", Control: add,
-		Line: "Its address and a token. A GitLab glab is signed in to shows above by itself."}
+		Line: "Host address and token. Any GitLab already signed into via glab appears above automatically."}
 	if s.tokenFor == gitlabAdd {
 		row.More = func(gtx layout.Context) layout.Dimensions { return u.gitlabTokenFields(gtx, s) }
 	}
+	u.gitlabAddLine(&row, added)
 	b.Row(row, "A company's GitLab: its address, then a personal access token of scope api, made on that GitLab's page, opened filled in. One glab is signed in to (glab auth login --hostname …) is listed and used without adding it.")
 	viewedOK, why := view.Can(forge.CanViewed)
 	if viewedOK {

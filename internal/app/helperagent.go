@@ -230,6 +230,7 @@ func (a *App) restoreKeptTab(sp core.Space, wt core.Worktree, p core.Pane) (mcpS
 	}
 	st := a.mcpStartFor(p.ID, sp, wt, kind, dir, true, sb.Home == core.HomeShared)
 	st.base, st.running = a.keptMCPBase(), true
+	st.macLocalhost = sb.Type == core.SandboxMac
 	if sb.Type.Containers() {
 		st.managed = false
 	}

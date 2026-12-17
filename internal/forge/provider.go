@@ -7,7 +7,14 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/files"
 )
 
+type Limits struct {
+	CheckAttachment func(path string, size int64) error
+	MaxFileBytes    int64
+	MaxDiffFiles    int
+}
+
 type Provider interface {
+	Kind() Kind
 	Name() string
 	Serves(host string) bool
 	ParseRemote(url string) (Repo, error)
@@ -18,6 +25,9 @@ type Provider interface {
 	HeadRef(number int) string
 	FindToken(fsys files.FS, host string) (string, TokenSource)
 	View() HostView
+	Limits() Limits
+	SettingsPage() string
+	SignInLabel() string
 	Connect(c Connection) API
 }
 

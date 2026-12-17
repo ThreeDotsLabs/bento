@@ -1,7 +1,7 @@
 package core
 
 import (
-	"slices"
+	"maps"
 	"strings"
 )
 
@@ -22,24 +22,50 @@ func GitLabHostOf(address string) string {
 func (a *applier) applyGitLabHosts(cmd Command) error {
 	switch c := cmd.(type) {
 	case AddGitLabHost:
-		h := GitLabHostOf(c.Host)
-		if h == "" || h == "gitlab.com" || slices.Contains(a.s.Settings.GitLabHosts, h) {
-			return nil
-		}
-		a.s.Settings.GitLabHosts = append(slices.Clone(a.s.Settings.GitLabHosts), h)
-		a.emit(SettingsChanged{})
-		return nil
+		return a.setHostKind(c.Host, ForgeGitLab)
 	case RemoveGitLabHost:
-		h := GitLabHostOf(c.Host)
-		i := slices.Index(a.s.Settings.GitLabHosts, h)
-		if i < 0 {
-			return nil
+		return a.setHostKind(c.Host, ForgeUnknown)
+	case SetHostKind:
+		return a.setHostKind(c.Host, c.Kind)
+	case SetSpaceForge:
+		for i := range a.s.Spaces {
+			if a.s.Spaces[i].ID == c.SpaceID {
+				h := GitLabHostOf(c.Host)
+				if a.s.Spaces[i].ForgeKind == c.Kind && a.s.Spaces[i].ForgeHost == h {
+					return nil
+				}
+				a.s.Spaces[i].ForgeKind = c.Kind
+				a.s.Spaces[i].ForgeHost = h
+				return nil
+			}
 		}
-		a.s.Settings.GitLabHosts = slices.Delete(slices.Clone(a.s.Settings.GitLabHosts), i, i+1)
-		a.emit(SettingsChanged{})
 		return nil
 	}
 	return ErrUnknownCommand
+}
+
+func (a *applier) setHostKind(address string, kind ForgeKind) error {
+	h := GitLabHostOf(address)
+	if h == "" || h == "gitlab.com" || h == "github.com" || !kind.Valid() {
+		return nil
+	}
+	cur := a.s.Settings.HostKinds[h]
+	if cur == kind {
+		return nil
+	}
+	next := maps.Clone(a.s.Settings.HostKinds)
+	if kind == ForgeUnknown {
+		delete(next, h)
+	} else {
+		if next == nil {
+			next = map[string]ForgeKind{}
+		}
+		next[h] = kind
+	}
+	a.s.Settings.HostKinds = next
+	a.s.Settings.syncGitLabHosts()
+	a.emit(SettingsChanged{})
+	return nil
 }
 
 type OpenGitLabSettings struct{}

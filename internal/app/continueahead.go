@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -156,25 +157,29 @@ type aheadBring struct {
 	last            bool
 }
 
-func (a *App) sendAhead(run *continueRun, target core.Worktree) {
+func (a *App) sendAhead(run *continueRun, target core.Worktree) (step string) {
 	link := a.RemEnvs.Link
 	sp, own, caller, cok := a.State.Pane(run.caller)
 	if !cok || link == nil || own.RemEnv == target.RemEnv {
-		return
+		return ""
 	}
 	agentName := a.callerAgentName(run.caller)
+	inTurn := ""
+	if slices.ContainsFunc(append([]core.ID{run.caller}, run.ask.along...), a.State.TurnHeld) {
+		inTurn = agentName
+	}
 	fresh := run.ask.pc.Fresh()
 	var send *aheadSend
 	var bring *aheadBring
-	var step, wait, who string
+	var wait, who string
 	if target.RemEnv != "" {
 		h, ok := a.State.RemEnv(target.RemEnv)
 		if !ok {
-			return
+			return ""
 		}
 		_, remote, ok := remenv.SplitRemEnvPath(target.Path)
 		if !ok {
-			return
+			return ""
 		}
 		docker := h.Docker
 		if docker == "" {
@@ -182,7 +187,7 @@ func (a *App) sendAhead(run *continueRun, target core.Worktree) {
 		}
 		send = &aheadSend{h: h, remote: remote, volume: target.AgentFolder(), docker: docker, pkgs: remEnvPackages(sp.Sandbox.Packages),
 			kind: a.paneAgentKind(run.caller), agent: agentName, session: caller.SessionID, macDir: expandHome(a.Files, own.Path), ref: "HEAD",
-			files: len(run.ask.pc.Files), space: sp, settings: a.startSettings(run.caller), syncOf: claudeSyncFor(sp.Sandbox),
+			files: len(run.ask.pc.Files), space: sp, settings: a.startSettings(run.caller), syncOf: a.claudeSyncHeld(sp, a.startSettings(run.caller)),
 			before: "before moving " + agentName + " to " + h.Name, branch: target.Branch}
 		if fresh {
 			send.session = ""
@@ -198,13 +203,13 @@ func (a *App) sendAhead(run *continueRun, target core.Worktree) {
 				send.along = append(send.along, p.SessionID)
 			}
 		}
-		step = stepAhead(h.Name, agentName)
-		wait, who = aheadWait(h.Name, agentName)
+		step = stepAhead(h.Name, inTurn)
+		wait, who = aheadWait(h.Name, inTurn)
 	}
 	if a.State.WorktreePlace(own).CopiesConversationsToThisMac() {
 		h, c, ok := a.remEnvCopyOfMove(run.caller, fresh)
 		if !ok {
-			return
+			return ""
 		}
 		bring = &aheadBring{h: h, mine: c, session: caller.SessionID, src: own.Path, macDir: expandHome(a.Files, macDirOf(a.State, own.ID)), dst: expandHome(a.Files, target.Path)}
 		if !fresh {
@@ -220,8 +225,8 @@ func (a *App) sendAhead(run *continueRun, target core.Worktree) {
 		} else {
 			bring.last = true
 			bring.image = a.macImageStart(run.caller, target)
-			step = stepBringAhead(h.Name, agentName)
-			wait, who = bringWait(h.Name, agentName)
+			step = stepBringAhead(h.Name, inTurn)
+			wait, who = bringWait(h.Name, inTurn)
 		}
 	}
 	pass := &aheadPass{}
@@ -257,6 +262,7 @@ func (a *App) sendAhead(run *continueRun, target core.Worktree) {
 		close(brought)
 		wg.Wait()
 	})
+	return step
 }
 
 func (a *App) sendAheadTo(ctx context.Context, s *aheadSend, pass *aheadPass, words *aheadWords, brought <-chan struct{}, second bool) {
@@ -402,7 +408,7 @@ func (a *App) conversationAhead(ctx context.Context, h core.RemEnv, volume, remo
 	if conv == "" {
 		return false, nil
 	}
-	b, err := a.Files.ReadFile(conv)
+	b, err := readTranscript(a.Files, conv)
 	if err != nil {
 		return false, err
 	}
@@ -487,7 +493,7 @@ func (a *App) bringAhead(ctx context.Context, b *aheadBring, pass *aheadPass, wo
 			}
 			mine := b.copies[0]
 			if file := filepath.Join(mine.mac, b.session+".jsonl"); !mine.codex && core.PlainSessionID(b.session) {
-				if data, err := a.Files.ReadFile(file); err == nil {
+				if data, err := readTranscript(a.Files, file); err == nil {
 					pass.mu.Lock()
 					pass.conv, pass.convFile = aheadCopy{n: int64(len(data)), sum: sha256.Sum256(data)}, file
 					pass.mu.Unlock()
@@ -538,7 +544,12 @@ func (a *App) memoryAhead(ctx context.Context, h core.RemEnv, c remEnvCopy, dst 
 		return nil, err
 	}
 	defer release()
-	return a.mergeMemoryOver(ctx, api, path.Join(c.cfg, "projects", c.folder, "memory"), filepath.Join(home, "projects", sandbox.ProjectDirName(dst), "memory"), h.Name, nil)
+	m, err := openMacFolder(a.Files, filepath.Join(home, "projects"))
+	if err != nil {
+		return nil, err
+	}
+	defer m.Close()
+	return a.mergeMemoryOver(ctx, api, path.Join(c.cfg, "projects", c.folder, "memory"), m, filepath.Join(home, "projects", sandbox.ProjectDirName(dst), "memory"), h.Name, nil)
 }
 
 func (a *App) dropAheadRef(pass *aheadPass) {
@@ -630,4 +641,20 @@ func codeWords(host string, commits, files int, bytes int64) string {
 		words += " · " + remenv.MB(bytes)
 	}
 	return words
+}
+
+func (a *App) whenAheadEnds(run *continueRun, step string) {
+	done := run.ahead
+	if done == nil {
+		return
+	}
+	a.background(func() {
+		<-done
+		a.post(func() {
+			if a.continues[run.caller] != run || run.starting || run.ended {
+				return
+			}
+			_ = a.Dispatch(a.now(), core.MoveTargetReady{PaneID: run.caller, Step: step})
+		})
+	})
 }

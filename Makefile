@@ -6,6 +6,8 @@
 #                   in the keychain, ad hoc otherwise)
 #   make release-linux VERSION=x.y.z
 #                   the Linux release archives, built in Docker
+#   make packages-linux VERSION=x.y.z
+#                   .deb, .rpm and .AppImage from those archives
 #
 # Releases are built by .github/workflows/release.yml from a tag.
 
@@ -16,7 +18,7 @@ LDFLAGS ?= -s -w -X main.appVersion=$(VERSION) -X main.appCommit=$(COMMIT)
 HELPER_DIR := internal/sandbox/helperbin/bin
 SERVER_DIR := internal/remenvapi/serverbin/bin
 
-.PHONY: build helper server app release-linux clean
+.PHONY: build helper server app release-linux packages-linux clean
 
 build: helper server
 	go build -trimpath -ldflags "$(LDFLAGS)" -o bento ./cmd/bento
@@ -44,6 +46,11 @@ release-linux: helper
 	docker build -q -t bento-linux-release -f scripts/linux/release.Dockerfile scripts/linux
 	docker run --rm -v "$(CURDIR)":/src:ro -v "$(CURDIR)/dist":/dist \
 		bento-linux-release /src/scripts/linux/build-release.sh $(VERSION) $(COMMIT)
+
+packages-linux:
+	@test "$(VERSION)" != dev || { echo "usage: make packages-linux VERSION=x.y.z" >&2; exit 1; }
+	docker run --rm -v "$(CURDIR)":/src:ro -v "$(CURDIR)/dist":/dist \
+		bento-linux-release /src/scripts/linux/packages.sh $(VERSION)
 
 clean:
 	rm -rf bento Bento.app THIRD_PARTY_NOTICES.txt dist $(HELPER_DIR)/bento-agent-* $(SERVER_DIR)/bento-server-* $(SERVER_DIR)/manifest*

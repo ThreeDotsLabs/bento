@@ -10,6 +10,9 @@ import (
 const viewedPages = 30
 
 func (c *Client) FilesViewed(ctx context.Context, repo forge.Repo, number int) (string, map[string]forge.ViewedState, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return "", nil, err
+	}
 	const query = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){id files(first:100,after:$after){nodes{path viewerViewedState} pageInfo{hasNextPage endCursor}}}}}`
 	states := map[string]forge.ViewedState{}
 	id := ""

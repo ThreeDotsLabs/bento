@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -124,6 +125,11 @@ func (s *Server) serveProgram(c net.Conn, br *bufio.Reader, r *remenvv1.AttachPr
 	}
 	tail := &stderrTail{}
 	cmd.Stderr = tail
+	if r.GetStderr() {
+		cmd.Stderr = io.MultiWriter(tail, programStderr(func(b []byte) {
+			_ = write(&remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_Stderr{Stderr: b}})
+		}))
+	}
 	if err := cmd.Start(); err != nil {
 		fail(err.Error())
 		return
@@ -182,6 +188,13 @@ func (s *Server) serveProgram(c net.Conn, br *bufio.Reader, r *remenvv1.AttachPr
 
 func programStopped(program, stderr string, err error) string {
 	return program + " stopped: " + cmpOr(said.Why(stderr), err.Error())
+}
+
+type programStderr func([]byte)
+
+func (w programStderr) Write(b []byte) (int, error) {
+	w(b)
+	return len(b), nil
 }
 
 type stderrTail struct {

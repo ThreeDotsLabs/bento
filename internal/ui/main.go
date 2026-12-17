@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -184,16 +185,36 @@ func (u *UI) tabAgentKind(p core.Pane) core.AgentKind {
 	return cmp.Or(u.state.PaneAgentKind(p.ID), core.AgentClaude)
 }
 
-func (u *UI) tabTile(gtx layout.Context, tabID core.ID, kind core.AgentKind, ground color.NRGBA, dot layout.Widget) layout.Dimensions {
-	return u.programTile(gtx, "tab-agent-icon:"+string(tabID)+":"+string(kind), kind, ground, dot)
-}
-
 const programTileSide unit.Dp = 18
 
-func (u *UI) programTile(gtx layout.Context, label string, kind core.AgentKind, ground color.NRGBA, dot layout.Widget) layout.Dimensions {
+func (u *UI) tabTileOf(tab core.Tab, titled core.Pane, now time.Time) uiview.TabTile {
+	t := uiview.TabTile{Agent: u.tabAgentKind(titled)}
+	if titled.AgentID == "" {
+		t.Agent = core.ShellAgent(titled.Running.Argv)
+		t.Tool = core.ShellTool(titled.Running.Argv)
+		t.Endless = titled.Running.Endless()
+		t.Busy = tab.ShellMark(now) == core.ShellMarkBusy
+	}
+	return t
+}
+
+func (u *UI) programTile(gtx layout.Context, label string, t uiview.TabTile, ground color.NRGBA, dot layout.Widget) layout.Dimensions {
 	side := gtx.Dp(programTileSide)
 	r := image.Rect(0, 0, side, side)
-	if kind == "" {
+	tool, isTool := toolMarks[t.Tool]
+	marked := func(kind, name string, m agentMark) {
+		mark := func(gtx layout.Context) layout.Dimensions { return agentTile(gtx, m, side) }
+		if label != "" {
+			mark = kit.LabelledBox(kind+label+":"+name, mark)
+		}
+		mark(gtx)
+	}
+	switch {
+	case t.Agent != "":
+		marked("tab-agent-icon:", string(t.Agent), agentMarkOf(t.Agent, u.state.AgentTypeName(t.Agent)))
+	case isTool:
+		marked("tab-tool-icon:", t.Tool, tool)
+	default:
 		kit.FillRoundRectAt(gtx, r, color.NRGBA{R: 0x3b, G: 0x40, B: 0x48, A: 0xff}, gtx.Dp(5))
 		s := float32(side) / 18
 		var p clip.Path
@@ -204,21 +225,22 @@ func (u *UI) programTile(gtx layout.Context, label string, kind core.AgentKind, 
 		p.MoveTo(f32.Pt(9*s, 12*s))
 		p.LineTo(f32.Pt(12.5*s, 12*s))
 		paint.FillShape(gtx.Ops, color.NRGBA{R: 0xd8, G: 0xdd, B: 0xe5, A: 0xff}, clip.Stroke{Path: p.End(), Width: 1.4 * s}.Op())
-	} else {
-		mark := func(gtx layout.Context) layout.Dimensions {
-			return agentTile(gtx, agentMarkOf(kind, u.state.AgentTypeName(kind)), side)
-		}
+	}
+	switch {
+	case t.Busy:
+		dot = u.DotWidget(core.Working, false)
 		if label != "" {
-			mark = kit.LabelledBox(label, mark)
+			dot = kit.LabelledBox("tab-busy:"+label, dot)
 		}
-		mark(gtx)
+	case t.Endless:
+		return layout.Dimensions{Size: image.Pt(side, side)}
 	}
 	d := gtx.Dp(theme.Dot)
 	at := image.Pt(side-d, side-d)
 	kit.FillEllipse(gtx, image.Rectangle{Min: at, Max: at.Add(image.Pt(d, d))}.Inset(-gtx.Dp(2)), ground)
-	t := op.Offset(at).Push(gtx.Ops)
+	corner := op.Offset(at).Push(gtx.Ops)
 	dot(gtx)
-	t.Pop()
+	corner.Pop()
 	return layout.Dimensions{Size: image.Pt(side, side)}
 }
 
@@ -271,9 +293,9 @@ func (v *tabsView) moreButton(u *UI, gtx layout.Context, h areaHome) layout.Dime
 		if m.Area.Active() {
 			return button(gtx)
 		}
-		title := "1 tab out of sight"
+		title := "1 hidden tab"
 		if n != 1 {
-			title = strconv.Itoa(n) + " tabs out of sight"
+			title = strconv.Itoa(n) + " hidden tabs"
 		}
 		return u.TipWith(gtx, "btn:tabs-more", title, "", kit.TipBelowEnd, button)
 	}
@@ -801,11 +823,9 @@ func (v *tabsView) tabFace(u *UI, gtx layout.Context, st *windowview.RowState, h
 		if active {
 			labelColour = kit.TabTitleInk(u.hasKeyboard(home.area))
 		}
-		if active {
-		}
 		dims := layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			padL := unit.Dp(10)
-			padR := gtx.Metric.PxToDp(gtx.Dp(padL) - tabCloseInkEnd(gtx, u.icons.Close))
+			padR := gtx.Metric.PxToDp(tabCloseEndRoom(gtx, h))
 			return layout.Inset{Left: padL, Right: padR}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -822,9 +842,6 @@ func (v *tabsView) tabFace(u *UI, gtx layout.Context, st *windowview.RowState, h
 						if g, ok := u.tabGlyphFor(wt, tab); ok {
 							return glyphWidget("tab-icon:"+string(tab.ID), g, gtx.Dp(theme.IconInline))(gtx)
 						}
-						if !hasAgent && tab.ShellMark(gtx.Now) == core.ShellMarkBusy {
-							return kit.LabelledBox("tab-busy:"+string(tab.ID), u.Loader(theme.StatusColor(core.Working), uiview.LoaderSmall))(gtx)
-						}
 						faint := !hasAgent || u.state.RowFaint(u.state.AgentPtr(titled.ID))
 						ground := v.trackFill()
 						if active {
@@ -833,7 +850,8 @@ func (v *tabsView) tabFace(u *UI, gtx layout.Context, st *windowview.RowState, h
 								ground = kit.KeyTabFill()
 							}
 						}
-						return u.tabTile(gtx, tab.ID, u.tabAgentKind(titled), ground, u.PulsedDotWidget(status, faint, u.tabPulse(tab.ID, status)))
+						dot := kit.LabelledBox("tab-dot:"+string(tab.ID), u.PulsedDotWidget(status, faint, u.tabPulse(tab.ID, status)))
+						return u.programTile(gtx, string(tab.ID), u.tabTileOf(tab, titled, gtx.Now), ground, dot)
 					}),
 					kit.Hspace(theme.Pad),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -844,6 +862,9 @@ func (v *tabsView) tabFace(u *UI, gtx layout.Context, st *windowview.RowState, h
 						return layout.Inset{Right: theme.PadSmall}.Layout(gtx, u.FileIcon("tab:"+string(tab.ID), f, theme.IconInline))
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if len(tab.Panes) > 0 && tab.Active().Unseen {
+							return layout.Inset{Right: theme.PadSmall}.Layout(gtx, u.UnseenDot("tab-unseen:"+string(tab.ID)))
+						}
 						if u.diffTabFile(wt, tab) == "" || !u.diff.HasUnseen() {
 							return layout.Dimensions{}
 						}
@@ -858,11 +879,6 @@ func (v *tabsView) tabFace(u *UI, gtx layout.Context, st *windowview.RowState, h
 						return kit.OnXMiddleOf(gtx, words, gtx.Constraints.Max.Y, func(gtx layout.Context) layout.Dimensions {
 							dims, short := labelCut(gtx, words)
 							*cut = short
-							if !active {
-								heavy := words
-								heavy.Font, _ = tabTitleFace(true, preview)
-								dims.Size.X = max(dims.Size.X, min(labelWidth(gtx, heavy), gtx.Constraints.Max.X))
-							}
 							return dims
 						})
 					}),
@@ -920,9 +936,9 @@ func (v *tabsView) tabFace(u *UI, gtx layout.Context, st *windowview.RowState, h
 }
 
 func tabTitleFace(active, preview bool) (font.Font, color.NRGBA) {
-	face, ink := theme.FontUI, theme.TextDim
+	face, ink := theme.FontUIMedium, theme.TextDim
 	if active {
-		face, ink = theme.FontUIMedium, theme.Text
+		ink = theme.Text
 	}
 	if preview {
 		face.Style = font.Italic
@@ -937,13 +953,6 @@ func labelCut(gtx layout.Context, l material.LabelStyle) (layout.Dimensions, boo
 	tl := widget.Label{Alignment: l.Alignment, MaxLines: l.MaxLines, Truncator: l.Truncator, WrapPolicy: l.WrapPolicy, LineHeight: l.LineHeight, LineHeightScale: l.LineHeightScale}
 	dims, info := tl.LayoutDetailed(gtx, l.Shaper, l.Font, l.TextSize, l.Text, colour)
 	return dims, info.Truncated > 0
-}
-
-func labelWidth(gtx layout.Context, l material.LabelStyle) int {
-	m := op.Record(gtx.Ops)
-	w := l.Layout(gtx).Size.X
-	m.Stop()
-	return w
 }
 
 func middleClicked(gtx layout.Context, st *windowview.RowState) bool {
@@ -1019,10 +1028,13 @@ func (v *paneView) layout(u *UI, a *tabArea) layout.Widget {
 			if a.window {
 				return layout.Dimensions{Size: gtx.Constraints.Max}
 			}
+			if u.feedbackBare() {
+				return u.layoutFeedback(gtx)
+			}
 			return v.layoutEmpty(u, gtx)
 		}
 		pane := tab.Active()
-		if pane.Kind == core.PaneDiff || pane.Kind == core.PanePR || pane.Kind == core.PaneUsage || pane.Kind == core.PanePerf {
+		if pane.Kind == core.PaneDiff || pane.Kind == core.PanePR || pane.Kind == core.PaneUsage || pane.Kind == core.PanePerf || pane.Kind == core.PaneCommit {
 			a.autoFocusReading(u, gtx, h, tab)
 		}
 		if pane.Kind == core.PaneEditor {
@@ -1042,6 +1054,9 @@ func (v *paneView) layout(u *UI, a *tabArea) layout.Widget {
 		if pane.Kind == core.PaneRemEnv {
 			return u.layoutRemEnvTab(gtx, pane)
 		}
+		if pane.Kind == core.PaneCommit {
+			return u.layoutCommitTab(gtx, h.worktree(), pane)
+		}
 		if pane.Kind == core.PaneSandboxes {
 			return layout.UniformInset(theme.Pad*2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return u.SandboxesPage(gtx, pane)
@@ -1055,6 +1070,12 @@ func (v *paneView) layout(u *UI, a *tabArea) layout.Widget {
 		}
 		if pane.Kind == core.PaneUsage {
 			return u.layoutUsageTab(gtx)
+		}
+		if pane.Kind == core.PaneFeedback {
+			if (a.noteShownTab(tab.ID) || a.refocus) && u.Modal() == "" && u.focusArea == h.area {
+				a.refocus, u.fb.focus = false, true
+			}
+			return u.layoutFeedback(gtx)
 		}
 		if pane.Kind == core.PanePushed {
 			return u.LayoutPushed(gtx, h.worktree(), tab, pane.Pushed)
@@ -1257,11 +1278,9 @@ func (u *UI) SelectTab(id core.ID) {
 	u.sink.Push(core.SelectTab{ID: id})
 }
 
-func tabCloseInkEnd(gtx layout.Context, close *widget.Icon) int {
-	box, glyph := gtx.Dp(tabCloseBox), gtx.Dp(theme.IconChevron)
-	in := box - glyph - (box-glyph)/2
-	_, ink := iconInkInset(close, glyph)
-	return in + int(math.Round(float64(ink)))
+func tabCloseEndRoom(gtx layout.Context, h int) int {
+	segH := tabFaceHeight(gtx, h)
+	return gtx.Dp(3) + tabRadius(segH) - gtx.Dp(tabCloseBox)/2
 }
 
 const tabCloseBox unit.Dp = 16

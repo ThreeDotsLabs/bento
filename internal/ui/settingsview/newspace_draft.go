@@ -9,7 +9,6 @@ import (
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
@@ -41,6 +40,8 @@ type NewSpaceDraft struct {
 	agentPicked                 bool
 	agentStart                  string
 	agentMenu                   menus.Menu
+	repo                        draftRepo
+	inside                      draftInside
 }
 
 func (u *SettingsView) draftRoot(d SettingsDialog) string {
@@ -118,7 +119,7 @@ func (u *SettingsView) CreateDraft(d SettingsDialog) {
 	} else {
 		ns.Path = dr.dest
 	}
-	c := core.CreateSpace{Space: ns, Clone: dr.link, MakeFolder: dr.link == "" && dr.makeFolder}
+	c := core.CreateSpace{Space: ns, Clone: dr.link, MakeFolder: dr.link == "" && dr.makeFolder, Trusted: u.draftTrusted(d)}
 	if dr.like != nil {
 		c.Files = dr.like.files()
 	}
@@ -128,6 +129,7 @@ func (u *SettingsView) CreateDraft(d SettingsDialog) {
 	}
 	c.Then = then
 	first := u.firstSpaceAgent(d)
+	u.countInsideAdded(d)
 	u.SetDialog(u.NewDialog(uiview.DialogNone, ""))
 	if first != nil {
 		u.Sink().Push(first)
@@ -200,7 +202,7 @@ func (u *SettingsView) customizeDraft(d SettingsDialog, tab uiview.SpaceTab) {
 }
 
 func (u *SettingsView) cloneDest(link string) (string, forge.Repo, bool) {
-	r, err := github.ParseRemote(link)
+	r, err := forge.ParseRemoteRaw(link)
 	if err != nil {
 		return "", forge.Repo{}, false
 	}
@@ -219,7 +221,7 @@ func isGitLink(s string) bool {
 }
 
 func linkName(link string) string {
-	if r, err := github.ParseRemote(link); err == nil {
+	if r, err := forge.ParseRemoteRaw(link); err == nil {
 		return r.Name
 	}
 	return strings.TrimSuffix(filepath.Base(strings.TrimRight(link, "/")), ".git")

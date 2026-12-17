@@ -160,14 +160,14 @@ func (a *App) startSetup(now time.Time, id core.ID) {
 		return
 	}
 	if a.RemEnvs.Link == nil {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "bento can't set up " + h.Name, Body: "This bento reaches no remote environment: it was built without ssh."}})
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Can't set up " + h.Name, Body: "This build of bento doesn't include ssh."}})
 		return
 	}
 	carried := a.RemEnvCarried(h.Facts.Arch)
 	useAccount := a.State.RemEnvSetupUse(carried.Revision)
 	plan := remenv.PlanUsing(h.Name, h.Facts, carried, h.Choice, now, useAccount)
 	if plan.Waits != "" {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Set Up " + h.Name + " waits", Body: plan.Waits + "."}})
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Waiting to set up " + h.Name, Body: plan.Waits + "."}})
 		return
 	}
 	setup := freshSetup(h.Setup, plan, now)

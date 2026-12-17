@@ -15,8 +15,8 @@ import (
 const DeviceRoot = "/bento-host-dev"
 
 const (
-	NoneFound       = "the engine's host has no NVIDIA GPU and nothing in /dev/dri"
-	NoNVIDIAToolkit = "an NVIDIA GPU is there, but not the NVIDIA Container Toolkit: install it on the engine's host"
+	NoneFound       = "no NVIDIA GPU or /dev/dri render devices found on the engine host"
+	NoNVIDIAToolkit = "NVIDIA GPU found, but the NVIDIA Container Toolkit isn't installed on the engine host"
 )
 
 type Runner interface {

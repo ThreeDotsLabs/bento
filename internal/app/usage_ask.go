@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/httpsroute"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/said"
@@ -31,7 +32,7 @@ func (a *App) askPlanLimits(now time.Time, ev core.PlanLimitsAsked) {
 		return
 	}
 	binding := a.limitsAskBinding()
-	a.bindKey(binding, keyBinding{account: acc, proxy: true, passive: true, ask: true})
+	a.bindKey(binding, keyBinding{account: acc, proxy: true, passive: true, ask: true, net: httpsroute.Anywhere})
 	hook := a.hooks.Issue(binding, false).HookURL(a.hooks.Base())
 	claude := a.testProgram(acc.Agent)
 	key := a.ownSignInKey(acc)

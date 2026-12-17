@@ -26,7 +26,7 @@ type shipPRNow struct {
 
 func (p shipPRNow) words() forge.Words {
 	if p.w.Site == "" {
-		return forge.GitHubWords
+		return uiview.WordsOf(nil, "")
 	}
 	return p.w
 }
@@ -107,12 +107,12 @@ func (u *ShipView) shipTakeBackWords(c *ShipCtx, p shipPRNow) string {
 	var lines []string
 	switch len(cannot) {
 	case 2:
-		lines = append(lines, "Pushed and opened can't be taken back from here.")
+		lines = append(lines, "Pushed commits and opened "+p.words().PRs+" can't be undone from here.")
 	case 1:
-		lines = append(lines, uiview.UpperFirst(cannot[0])+" can't be taken back from here.")
+		lines = append(lines, uiview.UpperFirst(cannot[0])+" can't be undone from here.")
 	}
 	if p.auto {
-		lines = append(lines, "Auto-merge can, until GitHub merges.")
+		lines = append(lines, "Auto-merge can be disabled until "+p.words().Site+" merges.")
 	}
 	if c.hasAg {
 		lines = append(lines, "Anything else goes to "+c.Callee+" ("+u.Hint(keymap.ShipView)+").")

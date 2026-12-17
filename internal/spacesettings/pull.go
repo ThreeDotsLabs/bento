@@ -1,12 +1,16 @@
 package spacesettings
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 )
 
@@ -19,6 +23,17 @@ type Change struct {
 
 func TeamValues(team []byte) map[string]string { return fileValues(team, InTeam) }
 
+func PullValues(team []byte) map[string]string {
+	out := fileValues(team, InTeam)
+	doc := spacefile.ParseDoc(team)
+	for _, k := range RowlessKeys {
+		for key, at := range doc.Lookup(k.Key) {
+			out[key] = valueText(at.Text)
+		}
+	}
+	return out
+}
+
 func fileValues(text []byte, in Files) map[string]string {
 	out := map[string]string{}
 	doc := spacefile.ParseDoc(text)
@@ -27,10 +42,17 @@ func fileValues(text []byte, in Files) map[string]string {
 			continue
 		}
 		for k, at := range doc.Lookup(r.Key) {
-			out[k] = at.Text
+			out[k] = valueText(at.Text)
 		}
 	}
 	return out
+}
+
+func valueText(text string) string {
+	if text == "" {
+		return "null"
+	}
+	return text
 }
 
 func Diff(was, now map[string]string) []Change {
@@ -41,13 +63,24 @@ func Diff(was, now map[string]string) []Change {
 			return
 		}
 		seen[k] = true
-		w, n := was[k], now[k]
-		if spacefile.SameValue(w, n) {
+		w, wok := was[k]
+		n, nok := now[k]
+		same := spacefile.SameValue(w, n)
+		if same && (wok == nok || !nok) {
 			return
 		}
 		c := Change{Key: k, Was: w, Now: n, Direction: Looser}
-		if r, ok := Find(k); ok {
-			c.Row, c.Direction = r, r.Direction(w, n)
+		r, ok := Find(k)
+		if ok {
+			c.Row = r
+		}
+		switch {
+		case same:
+			if ClassOf(k) == NeverAsks {
+				c.Direction = Neutral
+			}
+		case ok && readable(n):
+			c.Direction = r.Direction(w, n)
 		}
 		out = append(out, c)
 	}
@@ -86,9 +119,18 @@ var scriptKeys = []string{
 
 func (r Row) Script() bool { return slices.Contains(scriptKeys, r.Key) }
 
-func Name(key string) string {
+func Name(key string) string { return said.Marked(name(key)) }
+
+func name(key string) string {
 	r, ok := Find(key)
 	if !ok {
+		if k, ok := rowless(key); ok {
+			if strings.Contains(k.Key, "*") {
+				parts := spacefile.SplitPath(key)
+				return k.Label + " " + parts[len(parts)-1]
+			}
+			return k.Label
+		}
 		return key
 	}
 	if !strings.Contains(r.Key, "*") {
@@ -105,62 +147,177 @@ func Name(key string) string {
 	return r.Label + " " + parts[len(parts)-1]
 }
 
-type Around struct {
-	Mine        map[string]string
-	SandboxTypo bool
+type Judge struct {
+	Record     *core.RepoRecord
+	Trusted    bool
+	Script     func(kind core.ScriptKind, text string) bool
+	KeepsInUse bool
 }
 
-var sandboxedWords = []string{"mac", "docker", "vm"}
+func KeepsInUse(rec *core.RepoRecord) bool {
+	return !rec.Trusted() && (rec == nil || rec.Answered.IsZero())
+}
 
-func (a Around) sandboxed(team string) bool {
-	if a.SandboxTypo {
+var scriptKinds = map[string]core.ScriptKind{
+	"run":                core.ScriptRun,
+	"worktree.on-create": core.ScriptOnCreate,
+	"worktree.on-remove": core.ScriptOnRemove,
+	"agent.command":      core.ScriptAgent,
+}
+
+func ScriptKindOf(key, value string) (core.ScriptKind, string, bool) {
+	kind, ok := scriptKinds[key]
+	if !ok || value == "" {
+		return "", "", false
+	}
+	v, _ := spacefile.ValueOf(value)
+	text, _ := v.(string)
+	if strings.TrimSpace(text) == "" {
+		return "", "", false
+	}
+	return kind, text, true
+}
+
+func (j Judge) allows(key, value string) bool {
+	if j.Record.Allows(key, ValueHash(key, value)) {
+		return true
+	}
+	if j.Script == nil {
 		return false
 	}
-	if mine, ok := a.Mine["sandbox.runs-in"]; ok {
-		team = mine
-	}
-	r, _ := Find("sandbox.runs-in")
-	return slices.Contains(sandboxedWords, word(r, team))
+	kind, text, ok := ScriptKindOf(key, value)
+	return ok && j.Script(kind, text)
 }
 
-func commandHeld(applied, now map[string]string, around Around) bool {
-	const k = "sandbox.runs-in"
-	after := now[k]
-	if r, _ := Find(k); r.Direction(applied[k], now[k]) == Looser {
-		after = applied[k]
-	}
-	return around.sandboxed(now[k]) && around.sandboxed(after)
+func (j Judge) alone(key, value string) bool {
+	return value == "" || ClassOf(key) == NeverAsks || j.allows(key, value) || direction(key, "", value) != Looser
 }
 
-func Pull(t core.TeamSettings, now map[string]string, around Around, from core.TeamCommit, at time.Time) (values map[string]string, waiting, applied []core.TeamChange) {
-	if t.Applied == nil {
-		return maps.Clone(now), nil, nil
-	}
-	values = maps.Clone(t.Applied)
-	held := commandHeld(t.Applied, now, around)
-	for _, c := range Diff(t.Applied, now) {
-		script := c.Row.Script()
-		if c.Key == "agent.command" && c.Direction == Looser && held {
-			c.Direction, script = Neutral, false
+func (j Judge) InUse(key, value string) bool { return j.alone(key, value) }
+
+func direction(key, was, now string) Direction {
+	one := func(v string) map[string]string {
+		if v == "" {
+			return nil
 		}
-		tc := core.TeamChange{Key: c.Key, Label: Name(c.Key), Was: c.Was, Now: c.Now, Looser: c.Direction == Looser,
-			Script: script, From: from, At: at}
-		if !tc.Looser {
-			if c.Now == "" {
-				delete(values, c.Key)
-			} else {
-				values[c.Key] = c.Now
+		return map[string]string{key: v}
+	}
+	cs := Diff(one(was), one(now))
+	if len(cs) == 0 {
+		return Neutral
+	}
+	return cs[0].Direction
+}
+
+func same(a, b string) bool { return (a == "") == (b == "") && spacefile.SameValue(a, b) }
+
+func ValueHash(key, value string) string {
+	canon := "\x00unset"
+	if value != "" {
+		canon = value
+		if v, ok := spacefile.ValueOf(value); ok {
+			if b, err := json.Marshal(v); err == nil {
+				canon = string(b)
 			}
-			applied = append(applied, tc)
+		}
+	}
+	sum := sha256.Sum256([]byte(key + "\x00" + canon))
+	return hex.EncodeToString(sum[:])
+}
+
+func Pull(t core.TeamSettings, now map[string]string, j Judge, from core.TeamCommit, at time.Time) (values map[string]string, waiting, applied []core.TeamChange, allow []core.RecordedValue) {
+	values = map[string]string{}
+	keys := map[string]bool{}
+	for k := range t.Applied {
+		keys[k] = true
+	}
+	for k := range now {
+		keys[k] = true
+	}
+	for _, k := range orderKeys(slices.Collect(maps.Keys(keys))) {
+		cur, nv := t.Applied[k], now[k]
+		base := ""
+		if cur != "" && j.alone(k, cur) {
+			base = cur
+		}
+		r, hasRow := Find(k)
+		tc := core.TeamChange{Key: k, Label: Name(k), Was: cur, Now: nv, Hash: ValueHash(k, nv), Script: hasRow && r.Script(), From: from, At: at}
+		ok, tighter, trusted := false, false, false
+		switch {
+		case ClassOf(k) == NeverAsks, same(nv, base), j.allows(k, nv):
+			ok = true
+		case direction(k, base, nv) != Looser:
+			ok, tighter = true, true
+		case j.Trusted:
+			ok, trusted = true, true
+		}
+		if ok {
+			if nv != "" {
+				values[k] = nv
+			}
+			if tighter && base != "" && !j.alone(k, nv) {
+				allow = append(allow, core.RecordedValue{Key: k, Hash: tc.Hash, Why: core.AllowedTighter, At: at})
+			}
+			if j.Trusted && nv != "" && !j.alone(k, nv) && !(tighter && base != "") {
+				allow = append(allow, core.RecordedValue{Key: k, Hash: tc.Hash, Why: core.AllowedTrusted, At: at})
+			}
+			if trusted && !same(cur, nv) {
+				tc.ByTrust = true
+			}
+			if t.Applied != nil && !same(cur, nv) {
+				applied = append(applied, tc)
+			}
 			continue
 		}
-		if i := slices.IndexFunc(t.Waiting, func(w core.TeamChange) bool {
-			return w.Key == c.Key && spacefile.SameValue(w.Now, c.Now)
-		}); i >= 0 {
+		tc.Was, tc.Looser = base, true
+		if i := slices.IndexFunc(t.Waiting, func(w core.TeamChange) bool { return w.Key == k && same(w.Now, nv) }); i >= 0 {
 			tc = t.Waiting[i]
-			tc.Was = c.Was
+			tc.Was, tc.Hash, tc.Looser = base, ValueHash(k, nv), true
+		}
+		tc.Kept = tc.Kept || j.Record.Refuses(k, tc.Hash)
+		tc.InUse = ""
+		switch {
+		case cur != "" && base == "" && j.KeepsInUse && !tc.Kept:
+			values[k], tc.InUse = cur, cur
+			if same(nv, cur) {
+				tc.InUse = tc.Now
+			}
+		case base != "":
+			values[k] = base
 		}
 		waiting = append(waiting, tc)
 	}
-	return values, waiting, applied
+	return values, waiting, applied, allow
+}
+
+func orderKeys(keys []string) []string {
+	order := func(k string) int {
+		r, _ := Find(k)
+		if i := slices.IndexFunc(Rows, func(x Row) bool { return x.Key == r.Key }); i >= 0 && r.Key != "" {
+			return i
+		}
+		return len(Rows)
+	}
+	slices.SortFunc(keys, func(a, b string) int {
+		if d := order(a) - order(b); d != 0 {
+			return d
+		}
+		return strings.Compare(a, b)
+	})
+	return keys
+}
+
+func WaitsAtAdd(team []byte, j Judge) []core.TeamChange {
+	if len(team) == 0 {
+		return nil
+	}
+	_, waiting, _, _ := Pull(core.TeamSettings{}, PullValues(team), j, core.TeamCommit{}, time.Time{})
+	out := core.TeamSettings{Waiting: waiting}.Asking()
+	if _, err := spacefile.Parse(spacefile.Project.Rel(), team); err != nil {
+		why := said.Marked(spacefile.ProblemOf(err).Detail())
+		for i := range out {
+			out[i].Unread = why
+		}
+	}
+	return out
 }

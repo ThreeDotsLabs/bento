@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const DefaultURL = "https://github.com/ThreeDotsLabs/homebrew-tap/releases/download/v{version}/report-format.binpb"
+const DefaultURL = "https://github.com/ThreeDotsLabs/bento/releases/download/v{version}/report-format.binpb"
 
 const maxSize = 2 << 20
 

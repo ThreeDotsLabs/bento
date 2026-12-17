@@ -35,12 +35,13 @@ const (
 )
 
 const (
-	LabelOwner   = "dev.bento.owner"
-	LabelSpace   = "dev.bento.space"
-	LabelPane    = "dev.bento.pane"
-	LabelKind    = "dev.bento.kind"
-	LabelManaged = "dev.bento.managed"
-	LabelTest    = "dev.bento.test"
+	LabelOwner     = "dev.bento.owner"
+	LabelSpace     = "dev.bento.space"
+	LabelPane      = "dev.bento.pane"
+	LabelKind      = "dev.bento.kind"
+	LabelManaged   = "dev.bento.managed"
+	LabelTest      = "dev.bento.test"
+	LabelHeldBinds = "dev.bento.held-binds"
 )
 
 const (
@@ -193,6 +194,8 @@ type SkillsFolder struct {
 type HomeLink struct {
 	Name, To string
 	Source   string
+	ReadOnly bool
+	ID       string
 }
 
 type Facts struct {
@@ -347,7 +350,7 @@ func Build(sb core.Sandbox, f Facts) (Plan, error) {
 		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.ClaudeBinDir, Target: ClaudeDir, ReadOnly: true, Why: "Claude Code, the version on your Mac"})
 	}
 	if kind == KindShell && f.CodexBinDir != "" {
-		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.CodexBinDir, Target: CodexDir, ReadOnly: true, Why: "Codex, the version on your Mac"})
+		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.CodexBinDir, Target: CodexDir, ReadOnly: true, Why: "Codex, the version on your Mac", Spare: true})
 	}
 	if f.ClaudeSessions != "" {
 		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.ClaudeSessions, Target: ClaudeSessionsDir, Why: "your Claude plan's sign-in for sandboxes on this Mac"})
@@ -787,6 +790,7 @@ func (p *Plan) linkTargets(live string, home []HomeEntry) {
 
 func (p *Plan) linkMounts(dir, name string, links []HomeLink, ro bool) {
 	for _, l := range links {
+		ro := ro || l.ReadOnly
 		at := l.To
 		if !path.IsAbs(at) {
 			at = path.Join(dir, at)
@@ -850,14 +854,21 @@ func copyFrom(c CacheMount) string {
 }
 
 func ContainerEnv(sb core.Sandbox, f Facts) []string {
-	env := []string{
+	defaults := []string{
 		"TERM=xterm-256color",
 		"COLORTERM=truecolor",
 		"LANG=C.UTF-8",
 		"DISPLAY=:0",
-		"DISABLE_AUTOUPDATER=1",
 	}
-	env = append(env, core.AgentTerminalEnv()...)
+	level := sb.Git
+	switch {
+	case level == core.GitHidden:
+		defaults = append(defaults, "GOFLAGS=-buildvcs=false")
+	case level == core.GitReadOnly || !f.Git.Linked:
+		defaults = append(defaults, "GIT_OPTIONAL_LOCKS=0")
+	}
+	own := []string{"DISABLE_AUTOUPDATER=1"}
+	own = append(own, core.AgentTerminalEnv()...)
 	git := []core.KeyValue{
 		{Key: "core.checkStat", Value: "minimal"},
 		{Key: "core.trustctime", Value: "false"},
@@ -871,31 +882,28 @@ func ContainerEnv(sb core.Sandbox, f Facts) []string {
 	if f.UserEmail != "" {
 		git = append(git, core.KeyValue{Key: "user.email", Value: f.UserEmail})
 	}
-	env = append(env, fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(git)))
+	own = append(own, fmt.Sprintf("GIT_CONFIG_COUNT=%d", len(git)))
 	for i, kv := range git {
-		env = append(env, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, kv.Key), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, kv.Value))
+		own = append(own, fmt.Sprintf("GIT_CONFIG_KEY_%d=%s", i, kv.Key), fmt.Sprintf("GIT_CONFIG_VALUE_%d=%s", i, kv.Value))
 	}
-	level := sb.Git
-	switch {
-	case level == core.GitHidden:
-		env = append(env, "GOFLAGS=-buildvcs=false")
-	case level == core.GitReadOnly || !f.Git.Linked:
-		env = append(env, "GIT_OPTIONAL_LOCKS=0")
-	}
+	return core.StartEnv(defaults, SpaceEnv(sb, f.MacEnv, f.ToolsAt), own)
+}
+
+func SpaceEnv(sb core.Sandbox, macEnv func(string) string, toolsAt map[string]string) []core.KeyValue {
+	var out []core.KeyValue
 	for _, e := range sb.Env {
 		v := e.Value
 		if e.FromMac {
-			if f.MacEnv == nil {
+			if macEnv == nil {
 				continue
 			}
-			v = f.MacEnv(e.Name)
-			if v == "" {
+			if v = macEnv(e.Name); v == "" {
 				continue
 			}
 		}
-		env = append(env, e.Name+"="+ExpandTools(v, f.ToolsAt))
+		out = append(out, core.KeyValue{Key: e.Name, Value: ExpandTools(v, toolsAt)})
 	}
-	return env
+	return out
 }
 
 func (p *Plan) env(sb core.Sandbox, f Facts) {

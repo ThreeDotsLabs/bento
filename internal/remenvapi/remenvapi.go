@@ -15,9 +15,9 @@ import (
 
 const Major = 1
 
-const Revision = 85
+const Revision = 91
 
-var Version = semver.Version{Major: Major, Patch: 10}
+var Version = semver.Version{Major: Major, Patch: 14}
 
 func ServerVersion(b *remenvv1.ServerBuild) semver.Version {
 	if v := b.GetVersion(); v != nil {
@@ -33,6 +33,8 @@ func BuildOf(rev uint64, sha256 string) *remenvv1.ServerBuild {
 	}
 	return b
 }
+
+const FencedSince uint64 = 91
 
 const ProcessesSince uint64 = 83
 
@@ -63,6 +65,8 @@ const PasswordPromptSince uint64 = 66
 const ReadPieceSince uint64 = 61
 
 const ComposeSince uint64 = 57
+
+const NoOriginSince uint64 = 87
 
 const GitMainSince = 56
 
@@ -169,6 +173,7 @@ var Since = map[string]uint64{
 	remenvv1.Agents_ConfigFolder_FullMethodName:         4,
 	remenvv1.Agents_ConfigFolders_FullMethodName:        AgentFoldersSince,
 	remenvv1.Files_RemoveNoFollow_FullMethodName:        RemoveNoFollowSince,
+	remenvv1.Files_Fenced_FullMethodName:                FencedSince,
 	AgentsNetworkRule:                                   12,
 	remenvv1.Terminals_Type_FullMethodName:              12,
 	remenvv1.Accounts_PutKey_FullMethodName:             16,
@@ -290,6 +295,7 @@ var olderLacks = []struct {
 	{ContainerEndSince, "ending an agent's container with its terminal"},
 	{FileIDSince, "telling a kept folder from another spelled alike as its disk does"},
 	{AnswersOnlySince, "updating while an idle agent watches a published artifact"},
+	{FencedSince, "writing in a worktree without following an agent's link"},
 }
 
 const AnswersOnlySince = 82
@@ -404,7 +410,7 @@ var (
 	HelperServerFrames = []string{"usage", "key_refused"}
 	RemEnvClientFrames = []string{"open", "input", "resize", "close", "hook_reply", "ask_post", "ask_end", "asks_open", "ask_answer", "state"}
 	RemEnvOpens        = []string{"terminal", "hooks", "port", "tools", "program", "control"}
-	RemEnvServerFrames = []string{"opened", "output", "exited", "error", "hook", "moved_on", "settled", "ask", "ask_answered", "ask_settled", "state", "foreground"}
+	RemEnvServerFrames = []string{"opened", "output", "exited", "error", "hook", "moved_on", "settled", "ask", "ask_answered", "ask_settled", "state", "foreground", "replay_ended", "replay_size"}
 )
 
 var (
@@ -413,7 +419,7 @@ var (
 		"CreateTerminalRequest": {"env_exact", "app_kept"},
 	}
 	RemEnvFields = map[string][]string{
-		"Opened":                {"terminal_id"},
+		"Opened":                {"terminal_id", "replay"},
 		"CreateTerminalRequest": {"cwd", "argv", "env", "cols", "rows", "command", "shell_integration"},
 	}
 )

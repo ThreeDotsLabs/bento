@@ -5,12 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"path/filepath"
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 )
+
+const MaxShownFile = 256 << 20
+
+const maxRecord = 1 << 20
+
+const maxIndex = 4 << 30
 
 func ShowFile(fsys files.FS, ctx context.Context, r git.Repo, dir, rev, path string) ([]string, error) {
 	b, missing, err := ShowBytes(fsys, ctx, r, dir, rev, path)
@@ -25,7 +30,7 @@ func ShowFile(fsys files.FS, ctx context.Context, r git.Repo, dir, rev, path str
 
 func ShowBytes(fsys files.FS, ctx context.Context, r git.Repo, dir, rev, path string) (b []byte, missing bool, err error) {
 	if rev == "" {
-		b, err := fsys.ReadFile(filepath.Join(dir, path))
+		b, err := files.ReadUnder(fsys, dir, path, MaxShownFile)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, true, nil
 		}

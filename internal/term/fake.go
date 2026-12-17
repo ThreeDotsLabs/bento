@@ -516,8 +516,17 @@ func (f *Fake) ClearScreen() bool {
 	if f.alt {
 		return false
 	}
-	f.lines = f.lines[f.cursorLine:]
-	f.cursorLine, f.offset = 0, 0
+	drop := f.cursorLine
+	for _, l := range f.lines[f.cursorLine+1:] {
+		if strings.TrimSpace(l) != "" {
+			drop = max(len(f.lines)-f.rows, 0)
+			drop = min(drop, f.cursorLine)
+			break
+		}
+	}
+	f.lines = f.lines[drop:]
+	f.cursorLine -= drop
+	f.offset = 0
 	f.sel = fakeSelection{}
 	return true
 }

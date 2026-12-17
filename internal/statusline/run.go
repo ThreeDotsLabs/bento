@@ -1,11 +1,8 @@
 package statusline
 
 import (
-	"bytes"
-	"errors"
 	"io"
 	"io/fs"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -17,7 +14,7 @@ type Run struct {
 	Report   func(body []byte, out io.Writer)
 	Stat     func(string) (fs.FileInfo, error)
 	LookPath func(string) (string, error)
-	Shell    string
+	Shell    func(command string, stdin []byte) (stdout, stderr []byte, code int, err error)
 }
 
 func (r Run) Do(in io.Reader, out io.Writer) {
@@ -39,17 +36,13 @@ func (r Run) Do(in io.Reader, out io.Writer) {
 		io.WriteString(out, ProgramMissing(prog, r.Line))
 		return
 	}
-	cmd := exec.Command(r.Shell, "-c", r.Command)
-	cmd.Stdin = bytes.NewReader(body)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
-	var exit *exec.ExitError
+	stdout, stderr, code, err := r.Shell(r.Command, body)
 	switch {
-	case err == nil:
-		_, _ = out.Write(stdout.Bytes())
-	case errors.As(err, &exit) && exit.ExitCode() == 127:
-		if name := notFound(stderr.String()); name != "" {
+	case err != nil:
+	case code == 0:
+		_, _ = out.Write(stdout)
+	case code == 127:
+		if name := notFound(string(stderr)); name != "" {
 			io.WriteString(out, ProgramMissing(name, r.Line))
 		}
 	}

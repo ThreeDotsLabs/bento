@@ -128,7 +128,7 @@ func MoveAsksAgainTitle(agent, to string) string {
 }
 
 func MoveAsksAgainBody(agent string, since, now time.Time) string {
-	return "You " + MoveAskedAtWords(since, now) + ". After so long " + agent + " doesn't move by itself: Move Now moves it, Cancel keeps it where it is."
+	return "You " + MoveAskedAtWords(since, now) + ". " + agent + " won't move automatically after waiting this long."
 }
 
 func MoveAskedLead(since, now time.Time) string {

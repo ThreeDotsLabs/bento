@@ -55,6 +55,9 @@ func (a *App) restartSelf(now time.Time, caller concierge.Caller, raw json.RawMe
 		r.NewConversation || r.When == "now" || r.Sandbox != "" && r.Sandbox != "keep" {
 		return nil, false, nil
 	}
+	if w := a.fileWaits(self.SpaceID); w != nil {
+		return nil, true, toolWaits{w}
+	}
 	if err := a.Dispatch(now, core.RestartAgents{PaneIDs: []core.ID{caller.ID}, Later: true, Wake: true}); err != nil {
 		return nil, true, err
 	}

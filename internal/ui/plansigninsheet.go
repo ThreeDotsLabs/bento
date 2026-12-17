@@ -189,7 +189,7 @@ func (u *UI) PlanSignInBodyOf(p core.PlanSignIn) PlanSignInBody {
 	case core.PlanSignInKnown:
 		b.Reason, b.Text = "", ""
 		b.Mark, b.State = markWarn, "You signed in as "+p.Reading.Email+", the account of "+accountName(u.state, p.Known)
-		b.Line = "Nothing was added: " + accountName(u.state, p.Known) + " is in the list already. Start Again to sign in as another account."
+		b.Line = "Nothing was added because " + accountName(u.state, p.Known) + " is already listed."
 		b.Buttons = []signInButton{again, {ID: "btn:plan-sign-in-close", Label: "Close", Chord: keymap.Spell("⌘↩"), Primary: true, Do: push(core.ClosePlanSignIn{ID: p.ID})}}
 	case core.PlanSignInNoSandbox:
 		b.Mark, b.State, b.Line = markWarn, "No sandbox on this Mac can run the sign-in now", uiview.UpperFirst(strings.TrimSuffix(p.Why, "."))+"."
@@ -198,7 +198,7 @@ func (u *UI) PlanSignInBodyOf(p core.PlanSignIn) PlanSignInBody {
 		b.Screen, b.Grey, b.Red = true, true, kit.CmpOr(p.Why, "Nothing came in 10 minutes.")
 		b.Buttons = []signInButton{againPrimary, cancel}
 	case core.PlanSignInCancelled:
-		b.Mark, b.State, b.Line = markBad, "The sign-in was cancelled", "Nothing changed. Start Again for a new link."
+		b.Mark, b.State, b.Line = markBad, "The sign-in was cancelled", "Nothing changed."
 		b.Buttons = []signInButton{cancel, againPrimary}
 	default:
 		b.Screen, b.Grey = true, true

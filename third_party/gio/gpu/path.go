@@ -270,6 +270,19 @@ func (s *fboSet) resize(ctx driver.Device, format driver.TextureFormat, sizes []
 			}
 			// Add 5% extra space in each dimension to minimize resizing.
 			sz = sz.Mul(105).Div(100)
+			// bento: and grow by a quarter at least, so a camera
+			// zooming in, its shapes a little larger in every frame,
+			// makes a texture a few times in its move, not in every
+			// few frames (BENTO.md, A shape under a moving scale).
+			// Only the side that ran short grows: one grown by a
+			// quarter each time the other did made the textures
+			// huge, and the GPU's frame doubled.
+			if f.size.X > 0 && sz.X > f.size.X {
+				sz.X = max(sz.X, f.size.X*5/4)
+			}
+			if f.size.Y > 0 && sz.Y > f.size.Y {
+				sz.Y = max(sz.Y, f.size.Y*5/4)
+			}
 			max := ctx.Caps().MaxTextureSize
 			if sz.Y > max {
 				sz.Y = max

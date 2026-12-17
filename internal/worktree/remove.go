@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -391,11 +392,20 @@ func moveAside(fsys files.FS, ctx context.Context, r git.Facts, path, prefix str
 	if err != nil {
 		return "", err
 	}
-	to := filepath.Join(trash, trashName(prefix, path, time.Now()))
-	if err := fsys.Rename(path, to); err != nil {
+	name := trashName(prefix, path, time.Now())
+	if err := renameIntoTrash(fsys, path, trash, name); err != nil {
 		return "", err
 	}
-	return to, nil
+	return filepath.Join(trash, name), nil
+}
+
+func renameIntoTrash(fsys files.FS, path, trash, name string) error {
+	root, err := files.OpenFenced(fsys, trash)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return files.RenameInto(fsys, path, root, trash, name)
 }
 
 func trashName(prefix, path string, at time.Time) string {
@@ -421,7 +431,7 @@ func keepAside(fsys files.FS, ctx context.Context, r git.Facts, path, as string)
 	if filepath.Dir(as) != trash {
 		return "", fmt.Errorf("%s is not in bento's trash at %s", as, trash)
 	}
-	if err := fsys.Rename(path, as); err != nil {
+	if err := renameIntoTrash(fsys, path, trash, filepath.Base(as)); err != nil {
 		return "", err
 	}
 	return as, nil
@@ -484,10 +494,10 @@ func (t Tool) SetAsideTo(ctx context.Context, path, to string) error {
 	if err != nil {
 		return err
 	}
-	locked := lockAside(t.Files, path)
+	unlock := lockAside(t.Files, path, to)
 	if _, err := t.setKeptAside(ctx, r, path, to, head); err != nil {
-		if locked != "" {
-			_ = t.Files.Remove(locked)
+		if unlock != nil {
+			unlock()
 		}
 		return err
 	}
@@ -507,7 +517,7 @@ func (t Tool) KeepAsideForm(ctx context.Context, kept, place string) (old bool, 
 		if !linked {
 			return old, ErrForgotten
 		}
-		if err := repoint(t.Files, admin, linked, kept); err != nil {
+		if err := repoint(t.Files, admin, linked, kept, kept); err != nil {
 			return old, fmt.Errorf("bento couldn't point git's registration to %s: %w", kept, err)
 		}
 	}
@@ -525,19 +535,32 @@ func (t Tool) KeepAsideForm(ctx context.Context, kept, place string) (old bool, 
 
 const setAsideReason = "bento: set aside by a move, Restore brings it back"
 
-func lockAside(fsys files.FS, path string) string {
+func lockAside(fsys files.FS, path, to string) func() {
 	admin, ok := adminOf(fsys, path)
 	if !ok {
-		return ""
+		return nil
 	}
-	lock := filepath.Join(admin, "locked")
-	if _, err := fsys.Lstat(lock); err == nil {
-		return ""
+	reg, name, err := registrationIn(fsys, admin, to)
+	if err != nil {
+		return nil
 	}
-	if fsys.WriteFile(lock, []byte(setAsideReason), 0o644) != nil {
-		return ""
+	lock := filepath.Join(name, "locked")
+	defer reg.Close()
+	f, err := reg.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return nil
 	}
-	return lock
+	_, err = f.Write([]byte(setAsideReason))
+	if err = errors.Join(err, f.Close()); err != nil {
+		_ = reg.Remove(lock)
+		return nil
+	}
+	return func() {
+		if reg, name, err := registrationIn(fsys, admin, to); err == nil {
+			_ = reg.Remove(filepath.Join(name, "locked"))
+			reg.Close()
+		}
+	}
 }
 
 func adminOf(fsys files.FS, path string) (string, bool) {
@@ -547,12 +570,12 @@ func adminOf(fsys files.FS, path string) (string, bool) {
 
 func adminRead(fsys files.FS, path string) (string, bool, error) {
 	name := filepath.Join(path, ".git")
-	b, err := fsys.ReadFile(name)
+	b, err := readDotGit(fsys, path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return "", false, nil
 		}
-		if fi, lerr := fsys.Lstat(name); lerr == nil && fi.IsDir() {
+		if fi, lerr := lstatDotGit(fsys, path); lerr == nil && fi.IsDir() {
 			return "", false, nil
 		}
 		return "", false, fmt.Errorf("%s: %w", name, err)
@@ -576,7 +599,7 @@ func ownPath(fsys files.FS, path string) string {
 	if !ok {
 		return path
 	}
-	if b, err := fsys.ReadFile(filepath.Join(path, ".git")); err == nil {
+	if b, err := readDotGit(fsys, path); err == nil {
 		if _, _, named := remenv.SplitRemEnvPath(strings.TrimPrefix(strings.TrimSpace(string(b)), "gitdir: ")); named {
 			return path
 		}

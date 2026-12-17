@@ -2,7 +2,6 @@ package app
 
 import (
 	"errors"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -98,7 +97,7 @@ func (a *App) writeSpaceKeys(sp core.Space, root string, layer spacefile.Layer, 
 	if team {
 		side = spacesettings.Team
 	}
-	b, err := a.Files.ReadFile(filepath.Join(root, layer.Rel()))
+	b, err := spacefile.ReadLayer(a.Files, root, layer)
 	if err != nil {
 		b = nil
 	}

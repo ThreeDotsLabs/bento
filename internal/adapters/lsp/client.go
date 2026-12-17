@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,9 @@ type Handlers struct {
 	ShowMessage      func(typ int, message string)
 	LogMessage       func(typ int, message string)
 	RegisterWatchers func(globs []string)
+	Notify           func(method string, params json.RawMessage)
+	Ask              func(typ int, message string, actions []string, answer func(title string))
+	Stderr           func(line string)
 }
 
 var ErrClosed = errClosed
@@ -71,9 +75,14 @@ func Start(ctx context.Context, cmd *exec.Cmd, h Handlers) (*Client, error) {
 	}
 	cmd.Stdin, cmd.Stdout = inR, outW
 	var stderr *ring
+	var lines *LineWriter
 	if cmd.Stderr == nil {
 		stderr = &ring{}
 		cmd.Stderr = stderr
+		if h.Stderr != nil {
+			lines = &LineWriter{Line: h.Stderr}
+			cmd.Stderr = io.MultiWriter(stderr, lines)
+		}
 	}
 	if err := cmd.Start(); err != nil {
 		for _, f := range []*os.File{inR, inW, outR, outW} {
@@ -87,6 +96,9 @@ func Start(ctx context.Context, cmd *exec.Cmd, h Handlers) (*Client, error) {
 	c.stderr = stderr
 	crash.Go("lsp: waiting for "+cmd.Path, func() {
 		err := cmd.Wait()
+		if lines != nil {
+			lines.Flush()
+		}
 		if c.stopping.Load() {
 			err = nil
 		}
@@ -163,6 +175,39 @@ func (r *ring) String() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return string(r.b)
+}
+
+const MaxStderrLine = 16 << 10
+
+type LineWriter struct {
+	Line func(string)
+	buf  []byte
+}
+
+func (w *LineWriter) Flush() {
+	if w != nil && len(w.buf) > 0 {
+		w.Line(strings.TrimRight(string(w.buf), "\r"))
+		w.buf = nil
+	}
+}
+
+func (w *LineWriter) Write(p []byte) (int, error) {
+	w.buf = append(w.buf, p...)
+	for {
+		i := bytes.IndexByte(w.buf, '\n')
+		if i < 0 && len(w.buf) < MaxStderrLine {
+			break
+		}
+		if i < 0 || i > MaxStderrLine {
+			i = MaxStderrLine
+		}
+		w.Line(strings.TrimRight(string(w.buf[:i]), "\r"))
+		if i < len(w.buf) && w.buf[i] == '\n' {
+			i++
+		}
+		w.buf = append(w.buf[:0], w.buf[i:]...)
+	}
+	return len(p), nil
 }
 
 type Stopped struct {

@@ -193,7 +193,7 @@ func (u *SettingsView) permsBuild(f *SpaceMCPForm, sp *core.Space, plan mcp.Spac
 	staged := u.State().Staged(sp.ID, f.edits, project)
 	v.Waiting = 0
 	for _, x := range plan.Uses {
-		if decided, _ := u.State().MCPConsented(sp.ID, "", x.Name, x.Hash()); x.Route == mcp.Off && !decided {
+		if decided, _ := u.State().MCPConsented(sp.ID, "", x.Name, x.Hash()); x.Route == mcp.Off && !decided && !mcp.Refused(x.Why) {
 			v.Waiting++
 		}
 	}
@@ -314,7 +314,7 @@ func (u *SettingsView) permsServerRows(sp *core.Space, x mcp.Use, connector bool
 		}
 	}
 	if !connector {
-		s.Started, s.Host, s.Local = useOf(x), x.Host(), mcpLocal(x.URL)
+		s.Started, s.Host, s.Local = useOf(x), x.Host(), mcpLocal(x.Source, x.URL)
 		s.Worktree, s.Hash = mainWorktree(*sp).ID, s.Started.Hash
 	}
 	return s
@@ -371,6 +371,9 @@ func (u *SettingsView) permsToolElems(f *SpaceMCPForm, s *uiview.PermServer) {
 	p := &f.Perms
 	v := &p.View
 	add := func(e uiview.PermElem) { v.Elems = append(v.Elems, e) }
+	if mcp.Refused(s.Use.Why) {
+		return
+	}
 	sp, _ := u.State().Space(f.Loaded)
 	who, _ := u.SpaceAgent(sp)
 	held := s.Use.Route == mcp.ThroughBento || s.Use.Route == mcp.Off && s.Use.Remote()
@@ -868,6 +871,8 @@ func (u *SettingsView) permsServerHead(gtx layout.Context, f *SpaceMCPForm, sp c
 	switch {
 	case s.Connector:
 		where = "a claude.ai connector"
+	case x.Name == mcp.FileRow && x.Malformed() == mcp.WhyFileUnread:
+		where = "the whole file"
 	case !x.Remote():
 		where = "stdio · " + x.CommandLine()
 	}
@@ -875,6 +880,9 @@ func (u *SettingsView) permsServerHead(gtx layout.Context, f *SpaceMCPForm, sp c
 	switch x.Source {
 	case mcp.FromProject:
 		from = "the repository's .mcp.json"
+		if shown, above := mcpFileShown(u.Home(), x.File, sp.Path); above || shown != ".mcp.json" {
+			from = shown
+		}
 	case mcp.FromUser:
 		from = "your Claude config"
 	case mcp.FromLocal:

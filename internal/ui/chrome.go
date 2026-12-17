@@ -19,6 +19,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/lang"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -32,6 +33,7 @@ type titleBarView struct {
 	newSpace                    widget.Clickable
 	plus                        menus.Menu
 	settings, overview          kit.ActionClick
+	recent                      kit.ActionClick
 	bell                        kit.ActionClick
 	bellMenu                    menus.Menu
 	feedback                    kit.ActionClick
@@ -73,6 +75,9 @@ func (v *titleBarView) layout(u *UI) layout.Widget {
 		if v.overview.Clicked(gtx) {
 			u.ShareClick(keymap.ToggleOverview)
 			u.ToggleOverview()
+		}
+		if v.recent.Clicked(gtx) {
+			u.clickRecentTabs(gtx)
 		}
 		if v.bell.Clicked(gtx) {
 			u.toggleHistory()
@@ -122,6 +127,7 @@ func (v *titleBarView) row(u *UI, title, branch string, offset int) layout.Widge
 		v.switcher.Area.AbsolutePosition = true
 		v.title.Clicked(gtx)
 		var leftWidth int
+		feedbackWord := gtx.Constraints.Max.X >= gtx.Dp(feedbackWordMin)
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -171,6 +177,11 @@ func (v *titleBarView) row(u *UI, title, branch string, offset int) layout.Widge
 							})
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return u.recentButton(gtx, &v.recent)
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							v.plus.Area.Activation = pointer.ButtonPrimary
 							v.plus.Area.AbsolutePosition = true
 							return v.plus.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
@@ -199,7 +210,7 @@ func (v *titleBarView) row(u *UI, title, branch string, offset int) layout.Widge
 							}
 							return layout.Inset{Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								return v.feedbackMenu.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
-									return u.feedbackButton(gtx, &v.feedback)
+									return u.feedbackButton(gtx, &v.feedback, feedbackWord)
 								}, u.feedbackIconMenu)
 							})
 						}),
@@ -318,24 +329,25 @@ func (v *stripView) buttons(u *UI, s *side, gtx layout.Context, d dock) []stripp
 	var icons []strippedIcon
 	for _, id := range u.docks.in(d) {
 		spec := &toolWindows[id]
-		if spec.icon == nil || !u.toolWindowAvailable(id) {
+		if !u.buttonStands(&u.docks, id) {
 			continue
 		}
 		title := ""
 		if spec.badgeTip != nil {
 			title = spec.badgeTip(u)
 		}
+		glyph := u.stripGlyph(id)
 		folded := u.foldedAway(id)
 		if title == "" && folded {
-			title = spec.title + " · folded away, the window is too narrow for it beside the board: click to show it over the board"
+			title = spec.title + " · hidden while the window is narrow"
 		}
 		button := func(gtx layout.Context) layout.Dimensions {
-			return u.ButtonTip(gtx, spec.strip, title, &v.btns[id], spec.action, tip, func(gtx layout.Context) layout.Dimensions {
+			return u.ButtonTip(gtx, spec.strip, title, &v.btns[id], u.windowKey(id), tip, func(gtx layout.Context) layout.Dimensions {
 				draw := func(gtx layout.Context, c color.NRGBA) layout.Dimensions {
 					if u.drag.dragging(id) {
 						c = theme.TextFaint
 					}
-					return spec.icon(&u.icons, gtx, c)
+					return glyph(&u.icons, gtx, c)
 				}
 				lit := u.railLit(id)
 				dims := u.RailButton(gtx, &v.btns[id].Clickable, spec.strip, draw, lit)
@@ -468,6 +480,38 @@ type statusBarView struct {
 	usage     usage.UsageView
 	agentTip  kit.Tooltip
 	agentMenu menus.Menu
+	langMenu  menus.Menu
+	problems  widget.Clickable
+}
+
+func (v *statusBarView) langSegment(u *UI, gtx layout.Context, st *codeview.EditorState, s lang.Status, words string) layout.Dimensions {
+	if words == "" || st == nil {
+		return layout.Dimensions{}
+	}
+	v.langMenu.Area.Activation = pointer.ButtonPrimary
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, " · ").Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return v.langMenu.LayoutLazy(&u.Menus, gtx,
+				kit.LabelledBox("status:lang", u.Label(theme.FontUI, theme.TextSizeSmall, codeview.LangTone(s), words).Layout),
+				func() []menus.MenuItem { return u.LangMenu(st, s) })
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			word, worst := codeview.ProblemsWord(s)
+			if v.problems.Clicked(gtx) && word != "" {
+				u.ShowCodeProblems(st)
+			}
+			if word == "" {
+				return layout.Dimensions{}
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, " · ").Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return v.problems.Layout(gtx, kit.LabelledBox("status:problems", u.Label(theme.FontUI, theme.TextSizeSmall, codeview.ProblemColour(worst), word).Layout))
+				}),
+			)
+		}),
+	)
 }
 
 func (v *statusBarView) agentSegment(u *UI, gtx layout.Context, segment layout.Widget, share float64, agent core.Agent) layout.Dimensions {
@@ -570,6 +614,9 @@ func (u *UI) statusPane() (core.Pane, bool) {
 func (v *statusBarView) layout(u *UI) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		left, name, model := "no agent", "", ""
+		var langWords, navWords string
+		var langStatus lang.Status
+		var langEditor *codeview.EditorState
 		var status core.Status
 		hasStatus := false
 		var agent core.Agent
@@ -610,16 +657,17 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 					}
 					left = "· " + pos + " · " + codeview.LanguageName(pane.Path) + " · " + saved
 					if ls := u.LangStatus(st); codeview.LangText(ls) != "" {
-						left += " · " + codeview.LangText(ls)
+						langStatus, langEditor = ls, st
+						langWords = codeview.LangText(ls)
 						if c := codeview.LangClock(ls, gtx.Now); c != "" {
-							left += " · " + c
+							langWords += " · " + c
 						}
 						if !ls.Since.IsZero() {
 							u.WakeAt(gtx.Now.Add(time.Second - gtx.Now.Sub(ls.Since)%time.Second))
 						}
 					}
 					if nt := st.NavText(); nt != "" {
-						left += " · " + nt
+						navWords = " · " + nt
 					}
 				}
 			case core.PaneShell:
@@ -691,7 +739,7 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 									return u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, name).Layout(gtx)
 								}),
 								kit.Hspace(theme.PadSmall),
-								layout.Rigid(kit.Labelled("status:mode", func(gtx layout.Context) layout.Dimensions {
+								layout.Rigid(kit.LabelledBox("status:mode", func(gtx layout.Context) layout.Dimensions {
 									words, ok := strings.CutPrefix(left, "· ")
 									if model == "" || !ok || !u.HasModelMark(model) {
 										return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, left).Layout(gtx)
@@ -706,6 +754,15 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 										layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, words).Layout),
 									)
 								})),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return v.langSegment(u, gtx, langEditor, langStatus, langWords)
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									if navWords == "" {
+										return layout.Dimensions{}
+									}
+									return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, navWords).Layout(gtx)
+								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.secureStatus(gtx, secure) }),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									if !hasStatus {
@@ -742,6 +799,7 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 								}, func() []menus.MenuItem { return u.AgentGroup(agent, windowview.AgentAt{}) })
 							}),
 							layout.Flexed(1, u.layoutKeysLine),
+							layout.Rigid(u.rollingStatus),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								dims := u.SandboxesStatus(gtx, &u.sbxStatus)
 								if dims.Size.X > 0 {

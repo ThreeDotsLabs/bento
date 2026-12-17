@@ -698,7 +698,7 @@ func (u *ShipView) shipMergeWhat(c *ShipCtx, m shipMergeFacts) string {
 	}
 	n := len(u.shipLandCommits(c, m))
 	if n == 0 && m.n > 0 {
-		return fmt.Sprintf("#%d's commits are not read now: they land as GitHub has them.", m.n)
+		return fmt.Sprintf("%s's commits are not read now: they land as %s has them.", m.host.Words.Ref(m.n), m.host.Words.Site)
 	}
 	switch m.method {
 	case "REBASE":
@@ -825,7 +825,7 @@ func (u *ShipView) commitFields(gtx layout.Context, mt *mergeText, ids commitFie
 		layout.Rigid(field(&mt.message, ids.message, min(4, maxLines), maxLines)),
 		kit.Vspace(theme.PadSmall),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			on := kit.CmpOr(mt.site, "GitHub")
+			on := kit.CmpOr(mt.site, u.hostOfItem(it).Words.Site)
 			text := source + " · plain text on " + on + ", no Markdown"
 			if lines > 0 {
 				text = source + " · " + kit.Plural(lines, "line", "lines") + " · plain text on " + on + ", no Markdown"

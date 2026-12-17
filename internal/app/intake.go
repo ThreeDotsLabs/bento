@@ -38,7 +38,7 @@ func (a *App) remotesOf(dir string) []remoteFact {
 			continue
 		}
 		f := remoteFact{Name: name, Repo: r.String(), repo: r}
-		if !a.readsPulls(r.Host) {
+		if !a.forgeFor(r).Supported() {
 			f.Host = r.Host
 		}
 		list = append(list, f)
@@ -194,8 +194,9 @@ type githubOff struct {
 }
 
 func (a *App) signedOutOff(host, what string) githubOff {
-	if a.otherHost(host) {
-		return githubOff{Supported: true, Fact: upperFirst(a.notSignedIn(host)) + ": bento can't read " + what + ". The user signs in in Settings › " + a.providerFor(host).View().Words.Site + "; meanwhile work from what they wrote."}
+	f := a.forgeForHost(host)
+	if f.isOther() {
+		return githubOff{Supported: true, Fact: upperFirst(f.NotSignedIn()) + ": bento can't read " + what + ". The user signs in in Settings › " + f.Words().Site + "; meanwhile work from what they wrote."}
 	}
 	return githubOff{Supported: true, Fact: "Not signed in to GitHub: bento can't read " + what + ". The user signs in with " + core.GitHubSignInLabel + " on the card or in Settings › GitHub; meanwhile work from what they wrote."}
 }
@@ -219,7 +220,30 @@ func (a *App) linkArg(link, repo string, number int) (forge.Link, error) {
 	return l, nil
 }
 
-func (a *App) getIssue(ctx context.Context, raw json.RawMessage) (any, error) {
+var errOwnSpaceOnly = errors.New("refused: your sandbox keeps you to your own space, so you can't clone or add one; the user can")
+
+var errNotYourIssue = errors.New("get_issue reads issues of your own space's repository only")
+
+func (a *App) containedIn(caller concierge.Caller) (core.Space, bool, error) {
+	if err := a.notAnAgentTab(caller); err != nil {
+		return core.Space{}, false, err
+	}
+	sc := a.scopeOf(caller.ID)
+	if sc.space == "" {
+		return core.Space{}, false, nil
+	}
+	own, _ := a.State.Space(sc.space)
+	return own, true, nil
+}
+
+func (a *App) containedOffLoop(ctx context.Context, caller concierge.Caller) (own core.Space, contained bool, err error) {
+	if lerr := a.onLoop(ctx, func() { own, contained, err = a.containedIn(caller) }); lerr != nil {
+		return core.Space{}, false, lerr
+	}
+	return own, contained, err
+}
+
+func (a *App) getIssue(ctx context.Context, caller concierge.Caller, raw json.RawMessage) (any, error) {
 	var args struct {
 		Issue  string `json:"issue"`
 		Repo   string `json:"repo"`
@@ -235,14 +259,26 @@ func (a *App) getIssue(ctx context.Context, raw json.RawMessage) (any, error) {
 	if l.Number == 0 {
 		return nil, errors.New("which issue? pass its link or number")
 	}
-	if !a.readsPulls(l.Repo.Host) {
+	own, contained, err := a.containedOffLoop(ctx, caller)
+	if err != nil {
+		return nil, err
+	}
+	if contained && !a.hasRemoteOf(own, l.Repo) {
+		return nil, errNotYourIssue
+	}
+	f := a.forgeFor(l.Repo)
+	if !f.Supported() {
 		return notSupported(l.Repo.Host), nil
 	}
-	tok := a.tokenFor(l.Repo.Host)
+	tok := f.Token()
 	if tok == "" {
 		return a.signedOutOff(l.Repo.Host, "the issue"), nil
 	}
-	d, err := a.remEnvClient(l.Repo, tok).Issue(ctx, l.Repo, l.Number)
+	c, err := f.ClientWithToken(tok)
+	if err != nil {
+		return nil, err
+	}
+	d, err := c.Issue(ctx, l.Repo, l.Number)
 	if err != nil {
 		return nil, err
 	}
@@ -270,10 +306,11 @@ func (a *App) getPullRequestOf(ctx context.Context, caller concierge.Caller, rep
 	if l.Number == 0 {
 		return nil, errors.New("number is required")
 	}
-	if !a.readsPulls(l.Repo.Host) {
+	f := a.forgeFor(l.Repo)
+	if !f.Supported() {
 		return notSupported(l.Repo.Host), nil
 	}
-	if caller.Agent() && a.otherHost(l.Repo.Host) {
+	if caller.Agent() && f.isOther() {
 		own, err := a.callerOwnRepo(ctx, caller.ID, l.Repo)
 		if err != nil {
 			return nil, err
@@ -290,11 +327,14 @@ func (a *App) getPullRequestOf(ctx context.Context, caller concierge.Caller, rep
 			return nil, fmt.Errorf("your task may not read the pull requests of %s: read them with the github tools, which ask the user", l.Repo)
 		}
 	}
-	tok := a.tokenFor(l.Repo.Host)
+	tok := f.Token()
 	if tok == "" {
-		return a.signedOutOff(l.Repo.Host, "the "+a.repoWords(l.Repo).PR), nil
+		return a.signedOutOff(l.Repo.Host, "the "+f.Words().PR), nil
 	}
-	c := a.remEnvClient(l.Repo, tok)
+	c, err := f.ClientWithToken(tok)
+	if err != nil {
+		return nil, err
+	}
 	d, err := c.PRDetail(ctx, l.Repo, l.Number)
 	if err != nil {
 		return nil, err
@@ -329,7 +369,7 @@ type findOut struct {
 	Facts         []string       `json:"facts,omitempty"`
 	Candidates    []candidateOut `json:"candidates"`
 	Clone         candidateOut   `json:"clone"`
-	ssh           bool
+	ssh           string
 }
 
 type intakeSeen struct {
@@ -394,7 +434,7 @@ func (f *repoFacts) relation(ctx context.Context, target forge.Repo, targetParen
 	return "fork", remote.Repo + ", " + whose + " of " + target.String()
 }
 
-func (a *App) findRepository(ctx context.Context, raw json.RawMessage) (any, error) {
+func (a *App) findRepository(ctx context.Context, caller concierge.Caller, raw json.RawMessage) (any, error) {
 	var args struct {
 		Repo string `json:"repo"`
 	}
@@ -406,27 +446,38 @@ func (a *App) findRepository(ctx context.Context, raw json.RawMessage) (any, err
 		return nil, err
 	}
 	var seen intakeSeen
-	if err := a.onLoop(ctx, func() { seen = a.intakeSnapshot() }); err != nil {
+	var refused error
+	if err := a.onLoop(ctx, func() {
+		own, contained, err := a.containedIn(caller)
+		if err != nil {
+			refused = err
+			return
+		}
+		seen = a.intakeSnapshot()
+		if contained {
+			seen.spaces, seen.ownOnly = a.intakeSpaces([]core.Space{own}), true
+		}
+	}); err != nil {
 		return nil, err
+	}
+	if refused != nil {
+		return nil, refused
 	}
 	return a.matchRepository(ctx, seen, l.Repo), nil
 }
 
 func (a *App) matchRepository(ctx context.Context, seen intakeSeen, target forge.Repo) findOut {
-	tok := seen.token
-	if a.otherHost(target.Host) {
-		tok = a.tokenFor(target.Host)
-	}
-	out := findOut{Repo: target.String(), Host: target.Host, Site: a.repoWords(target).Site, Supported: a.readsPulls(target.Host), SignedIn: tok != "", Viewer: seen.viewer, Candidates: []candidateOut{}}
-	facts := &repoFacts{reads: a.readsPulls}
+	rf := a.forgeFor(target)
+	tok := rf.TokenOr(seen.token)
+	out := findOut{Repo: target.String(), Host: target.Host, Site: rf.Words().Site, Supported: rf.Supported(), SignedIn: tok != "", Viewer: seen.viewer, Candidates: []candidateOut{}}
+	facts := &repoFacts{reads: func(host string) bool { return a.forgeForHost(host).Supported() }}
 	if out.Supported && tok != "" {
-		facts.c = a.remEnvClient(target, tok)
+		facts.c, _ = rf.ClientWithToken(tok)
 	}
 	if !out.Supported {
 		out.Facts = append(out.Facts, notSupported(target.Host).Fact)
 	} else if tok == "" {
-		site := a.providerFor(target.Host).View().Words.Site
-		out.Facts = append(out.Facts, "Not signed in to "+site+": forks of the repository can't be told apart from other repositories, and the issue can't be read.")
+		out.Facts = append(out.Facts, "Not signed in to "+rf.Words().Site+": forks of the repository can't be told apart from other repositories, and the issue can't be read.")
 	}
 	if f, err := facts.of(ctx, target); err == nil {
 		out.IsFork, out.Parent, out.DefaultBranch, out.YouCanPush = f.IsFork, f.Parent, f.DefaultBranch, f.CanPush
@@ -436,8 +487,8 @@ func (a *App) matchRepository(ctx context.Context, seen intakeSeen, target forge
 	var same, forks, alike []candidateOut
 	match := func(dir string, c candidateOut, prefix, suffix string) bool {
 		for _, r := range a.remotesOf(dir) {
-			if u, err := a.remoteURLOf(dir, r.Name); err == nil && isSSH(u) && r.repo.Host == target.Host {
-				out.ssh = true
+			if u, err := a.remoteURLOf(dir, r.Name); err == nil && isSSH(u) && r.repo.Host == target.Host && out.ssh == "" {
+				out.ssh = u
 			}
 			switch rel, words := facts.relation(ctx, target, out.Parent, r, seen.viewer); rel {
 			case "same":
@@ -571,12 +622,15 @@ func cloneCandidate(fsys files.FS, st core.CloneSettings, target forge.Repo) can
 	return c
 }
 
-func (a *App) cloneURL(r forge.Repo, ssh bool) string {
+func (a *App) cloneURL(r forge.Repo, like string) string {
 	if a.GitHub.CloneURL != nil {
 		return a.GitHub.CloneURL(r)
 	}
-	if ssh {
-		return "git@" + r.Host + ":" + r.String() + ".git"
+	if !isSSH(like) {
+		return r.URL() + ".git"
 	}
-	return r.URL() + ".git"
+	if s, ok := forge.SSHRemoteOf(like); ok && a.sshHostKnown(s) == strings.ToLower(r.Host) {
+		return s.URL(r)
+	}
+	return "git@" + r.Host + ":" + r.String() + ".git"
 }

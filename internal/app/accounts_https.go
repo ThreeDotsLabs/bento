@@ -327,6 +327,9 @@ func (a *App) agentCA() *agentCA {
 const sandboxCAPath = "/tmp/bento/agents-ca.pem"
 
 func tunnelRuleOf(sb core.Sandbox) tunnelRule {
+	if !sb.On() || (sb.Type == core.SandboxMac && sb.Network == core.NetUnset) {
+		return httpsroute.Anywhere
+	}
 	r := tunnelRule{Mode: string(sb.Network)}
 	for _, e := range sb.Except {
 		r.Except = append(r.Except, e.Address)

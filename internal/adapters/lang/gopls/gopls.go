@@ -222,6 +222,9 @@ func (a Adapter) Install(ctx context.Context, env server.Env, progress func(stri
 }
 
 func (Adapter) Command(bin server.Binary, rootDir string) *exec.Cmd {
+	if langkit.EnvValue(server.Env{Environ: bin.Env}, "GOTOOLCHAIN") == "" && bin.Env != nil {
+		bin.Env = append(append([]string{}, bin.Env...), "GOTOOLCHAIN=auto")
+	}
 	return langkit.Command(bin, rootDir)
 }
 

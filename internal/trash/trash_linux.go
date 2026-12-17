@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/ThreeDotsLabs/bento/internal/files"
 )
 
 type System struct{}
@@ -27,7 +29,22 @@ func (System) Trash(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return moveInto(dir, abs, time.Now())
+	return moveInto(dir, abs, time.Now(), func(dest string) error { return os.Rename(abs, dest) })
+}
+
+func (System) TrashIn(r files.Root, dir, name string) (string, error) {
+	abs, err := filepath.Abs(filepath.Join(dir, name))
+	if err != nil {
+		return "", err
+	}
+	if _, err := r.Lstat(name); err != nil {
+		return "", err
+	}
+	trash, err := trashFor(abs)
+	if err != nil {
+		return "", err
+	}
+	return moveInto(trash, abs, time.Now(), func(dest string) error { return files.MoveOut(r, name, dest) })
 }
 
 func trashFor(abs string) (string, error) {
@@ -84,7 +101,7 @@ func topOf(abs string, dev uint64) (string, error) {
 	}
 }
 
-func moveInto(trash, abs string, now time.Time) (string, error) {
+func moveInto(trash, abs string, now time.Time, move func(dest string) error) (string, error) {
 	files, info := filepath.Join(trash, "files"), filepath.Join(trash, "info")
 	for _, d := range []string{files, info} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -118,7 +135,7 @@ func moveInto(trash, abs string, now time.Time) (string, error) {
 			return "", err
 		}
 		dest := filepath.Join(files, name)
-		if err := os.Rename(abs, dest); err != nil {
+		if err := move(dest); err != nil {
 			_ = os.Remove(infoPath)
 			return "", err
 		}

@@ -4,7 +4,6 @@ import (
 	"image"
 	"strconv"
 
-	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -144,7 +143,6 @@ func (v *DiffPane) outlineRow(u *CodeView, gtx layout.Context, i int) layout.Dim
 	size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(theme.RowHeight))
 	gtx.Constraints = layout.Exact(size)
 	return c.Layout(gtx, kit.Labelled(e.id, func(gtx layout.Context) layout.Dimensions {
-		pointer.CursorPointer.Add(gtx.Ops)
 		on := i == o.current
 		colour, face := theme.TextDim, theme.FontUI
 		if e.level > 2 {

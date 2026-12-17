@@ -619,13 +619,6 @@ func (a *applier) reopenCard(old ID) (ID, error) {
 	return pane, nil
 }
 
-func prAs(wt *Worktree, number int) PRWindowTab {
-	if wt.PR.Tab == TabPR && wt.PR.Other == number {
-		return TabPR
-	}
-	return TabBranch
-}
-
 func (a *applier) resumeNav() {
 	a.forgetNav(func(p NavPlace) bool {
 		if o := p.Overview; o != nil {

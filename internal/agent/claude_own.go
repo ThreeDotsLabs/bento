@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/statusline"
 )
+
+const maxOwnSettings = 4 << 20
 
 func ClaudeWithArgs(command string) (program string, own []string, ok bool) {
 	p := shellwords.NewParser()
@@ -66,7 +69,7 @@ func (l Launch) WithOwnArgs(own []string) (Launch, []string) {
 	if !found {
 		return l, own
 	}
-	text, err := ReadOwnSettings(l.Files, l.Dir, value)
+	text, err := l.readOwnSettings(value)
 	if err != nil {
 		l.NoSettings = true
 		return l, own
@@ -84,10 +87,44 @@ func (l Launch) OwnSettingsProblem() string {
 	if !found {
 		return ""
 	}
-	if _, err := ReadOwnSettings(l.Files, l.Dir, value); err != nil {
+	if _, err := l.readOwnSettings(value); err != nil {
 		return err.Error()
 	}
 	return ""
+}
+
+func (l Launch) readOwnSettings(value string) (string, error) {
+	if l.OwnSettingsIn != "" {
+		return readOwnSettingsIn(l.Files, l.OwnSettingsIn, l.Dir, value)
+	}
+	return ReadOwnSettings(l.Files, l.Dir, value)
+}
+
+func readOwnSettingsIn(fsys files.FS, root, dir, value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if strings.HasPrefix(value, "{") {
+		return ReadOwnSettings(fsys, dir, value)
+	}
+	outside := fmt.Errorf("bento can't read your --settings %s: in a sandbox it reads only a file inside the worktree, %s", value, root)
+	if value == "~" || strings.HasPrefix(value, "~/") {
+		return "", outside
+	}
+	path := value
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(dir, path)
+	}
+	name, err := filepath.Rel(root, path)
+	if err != nil || !filepath.IsLocal(name) {
+		return "", outside
+	}
+	b, err := files.ReadUnder(fsys, root, name, maxOwnSettings)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, files.ErrNotAFile) {
+			return "", outside
+		}
+		return "", fmt.Errorf("bento can't read your --settings %s", value)
+	}
+	return ownSettingsObject(string(b), value)
 }
 
 func ReadOwnSettings(fsys files.FS, dir, value string) (string, error) {
@@ -110,6 +147,10 @@ func ReadOwnSettings(fsys files.FS, dir, value string) (string, error) {
 		}
 		text = string(b)
 	}
+	return ownSettingsObject(text, value)
+}
+
+func ownSettingsObject(text, value string) (string, error) {
 	var obj map[string]any
 	if json.Unmarshal([]byte(text), &obj) != nil || obj == nil {
 		return "", fmt.Errorf("your --settings %s isn't a JSON object", value)

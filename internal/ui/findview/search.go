@@ -11,6 +11,7 @@ import (
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/lang"
 	"github.com/ThreeDotsLabs/bento/internal/search/grep"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -40,6 +41,7 @@ type Search struct {
 	Stale    bool
 	order    []core.ID
 	usages   string
+	severity []lang.Severity
 	List     Results
 	history  widget.Clickable
 	histMenu menus.Menu
@@ -280,7 +282,7 @@ func (u *FindView) countLine(s *Search, trouble bool) (line string, warn bool) {
 		return "Searching…", false
 	case s.usages != "" || s.lastQ.Text != "" && s.runID != 0:
 		files := kit.Plural(r.Stats.Files, "file", "files")
-		line = fmt.Sprintf("%s in %s", kit.Plural(r.Stats.Matches, "match", "matches"), files)
+		line = fmt.Sprintf("%s in %s", s.counted(r.Stats.Matches), files)
 		said := u.notesSaid(s, trouble)
 		if r.Stats.Matches == 0 && !r.Running {
 			return strings.Join(said, " · "), false
@@ -313,6 +315,13 @@ func (u *FindView) notesSaid(s *Search, trouble bool) []string {
 		}
 		if n.TooLarge > 0 {
 			w := fmt.Sprintf("%s over %d MB not searched", kit.Plural(n.TooLarge, "file", "files"), grep.MaxRegexFileSize>>20)
+			if several {
+				w = n.Name + ": " + w
+			}
+			out = append(out, w)
+		}
+		if n.LinksOut > 0 {
+			w := kit.Plural(n.LinksOut, "link", "links") + " out of the worktree not searched"
 			if several {
 				w = n.Name + ": " + w
 			}

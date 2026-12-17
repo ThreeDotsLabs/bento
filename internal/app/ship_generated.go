@@ -92,7 +92,7 @@ func checkGenerated(fsys files.FS, ctx context.Context, g git.Repo, dir string, 
 				continue
 			}
 			taken[c] = true
-			f := core.GeneratedFile{Path: c, Header: review.GeneratedHeader(fsys, filepath.Join(dir, filepath.FromSlash(c)))}
+			f := core.GeneratedFile{Path: c, Header: review.GeneratedHeader(fsys, dir, c)}
 			if f.Header == "" {
 				if p, ok := attrs.Match(c); ok && p.Is == review.IsGenerated {
 					f.Attr = cmpOr(p.File, ".gitattributes") + ": " + p.Glob + " linguist-generated"
@@ -123,8 +123,13 @@ func spaceGenerated(fsys files.FS, root string) []generatedArg {
 		if p.Is != string(review.IsGenerated) || p.Command == "" {
 			continue
 		}
-		file, team := spacefile.Mine.Rel(), p.Layer == spaceconfig.LayerShared
-		if team {
+		file, team := spacefile.Mine.Rel(), p.Team()
+		switch {
+		case p.Older && p.Layer == spaceconfig.LayerLocal:
+			file = filepath.Join(spaceconfig.Dir, spaceconfig.LocalFile)
+		case p.Older:
+			file = filepath.Join(spaceconfig.Dir, spaceconfig.SharedFile)
+		case team:
 			file = spacefile.Project.Rel()
 		}
 		out = append(out, generatedArg{Paths: []string{p.Glob}, Command: p.Command, from: file + ": " + p.Glob, team: team})

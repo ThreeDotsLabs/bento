@@ -25,7 +25,7 @@ func (f File) Scripts() []core.Script {
 			continue
 		}
 		team := slices.ContainsFunc(f.Project.Accounts, func(p core.Account) bool { return p.Name == acc.Name && p.Value == acc.Value })
-		add(core.Script{Kind: core.ScriptAccountKey, Name: acc.Name, Key: "accounts." + acc.Name, Text: acc.Value, Mine: !team})
+		add(core.Script{Kind: core.ScriptAccountKey, Name: acc.Name, Key: JoinPath("accounts", acc.Name), Text: acc.Value, Mine: !team})
 	}
 	for _, sc := range SandboxScripts(f.Sandbox) {
 		sc.Mine = !slices.ContainsFunc(SandboxScripts(f.Project.Sandbox), func(p core.Script) bool { return p.Hash() == sc.Hash() })
@@ -71,7 +71,7 @@ func SandboxScripts(sb core.Sandbox) []core.Script {
 	for _, s := range sb.Secrets {
 		for _, src := range s.Sources {
 			if src.Kind == core.SourceCommand {
-				add(s.Name, "sandbox.secrets."+s.Name, src.Value)
+				add(s.Name, JoinPath("sandbox", "secrets", s.Name), src.Value)
 			}
 		}
 	}

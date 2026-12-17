@@ -11,11 +11,19 @@ func (s *State) CardSentence(c ApprovalCard, who, login string) (string, bool) {
 	var widening, owns, rest []clause
 	ticked := 0
 	_, start := c.StartRow()
+	var allows []string
 	for _, it := range c.Items {
 		if it.Off {
 			continue
 		}
 		ticked++
+		if TeamAllows(it) {
+			if sp := it.Param(ChangeParamSpaceName); !slices.Contains(allows, sp) {
+				allows = append(allows, sp)
+				widening = append(widening, teamAllowClause(it))
+			}
+			continue
+		}
 		if start && (it.Kind == KindUseSpace || it.Kind == KindAddRemote) && !ProposesSpace(it) {
 			continue
 		}
@@ -196,6 +204,9 @@ func teamOnly(c ApprovalCard) bool {
 		if it.Off || it.TeamCommit() {
 			continue
 		}
+		if TeamAllows(it) {
+			return false
+		}
 		ch, ok := SettingChangeOf(it)
 		if !ok || ch.ThisMac() || ch.Side != SideTeam {
 			return false
@@ -257,6 +268,17 @@ func settingClause(ch SettingChange) clause {
 		cl.where = "in " + ch.SpaceName
 	}
 	switch {
+	case ch.Key == RepoTrustKey:
+		state := "Restricted"
+		if ch.Value == RepoTrustTrusted {
+			state = "Trusted"
+		}
+		cl.single, cl.where = ch.SpaceName+"'s repository "+state, ""
+		if ch.Looser() {
+			cl.wide = cl.single
+		} else {
+			cl.own = cl.single
+		}
 	case ch.ThisMac() && strings.HasPrefix(ch.Key, DefaultAccountKeyPrefix):
 		_, agents, _ := strings.Cut(ch.Label, " › ")
 		cl.own = startsOn(cmpOr(agents, ch.Label), cmpOr(ch.ValueLabel, ch.Value))

@@ -44,8 +44,8 @@ func TaskNotice(e Event) bool {
 	if strings.HasPrefix(prompt, taskNoticePrefix) {
 		return true
 	}
-	message, ok := strings.CutPrefix(prompt, peerMessageLine)
-	return ok && strings.HasPrefix(strings.TrimSpace(message), peerMessageTag)
+	message, _ := strings.CutPrefix(prompt, peerMessageLine)
+	return strings.HasPrefix(strings.TrimSpace(message), peerMessageTag)
 }
 
 func StatusOf(e Event) (core.Status, bool) {
@@ -76,6 +76,10 @@ func StatusOf(e Event) (core.Status, bool) {
 }
 
 var promptingTools = map[string]bool{"AskUserQuestion": true, "ExitPlanMode": true}
+
+func Answered(e Event) bool {
+	return e.Hook == HookPostToolUse && !e.Failed && promptingTools[e.ToolName]
+}
 
 func Activity(e Event) (text string, prompting bool, ok bool) {
 	switch e.Hook {

@@ -81,6 +81,16 @@ func (k *listKeys) step(l *layout.List, step int) {
 
 func (v *PullsView) ListShown() bool { return v.ListFrame == v.Frame && !v.TreeShown() }
 
+func (v *PullsView) ShownList() *layout.List {
+	switch {
+	case v.TreeShown():
+		return &v.files.List
+	case v.filter == prFilterMerged:
+		return &v.mergedList.List
+	}
+	return &v.List.List
+}
+
 func (v *PullsView) ListLitForTest() string { return v.keys.lit }
 
 func (u *ShipView) TypeIntoSearch(gtx layout.Context, c string) {

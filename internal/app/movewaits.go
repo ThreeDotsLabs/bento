@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -352,11 +353,24 @@ func (a *App) nextMoveEscWake() (t time.Time, ok bool) {
 const moveEscTailMost = 256 << 10
 
 func readFrom(fsys files.FS, name string, offset int64) ([]byte, int64, error) {
-	f, err := fsys.Open(name)
+	r, err := fsys.OpenRoot(filepath.Dir(name))
+	if err != nil {
+		return nil, 0, err
+	}
+	root, err := files.Fence(r)
+	if err != nil {
+		r.Close()
+		return nil, 0, err
+	}
+	defer root.Close()
+	f, err := root.Open(filepath.Base(name))
 	if err != nil {
 		return nil, 0, err
 	}
 	defer f.Close()
+	if err := oneName(f); err != nil {
+		return nil, 0, err
+	}
 	info, err := f.Stat()
 	if err != nil {
 		return nil, 0, err

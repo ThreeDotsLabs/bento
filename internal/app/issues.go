@@ -42,11 +42,15 @@ func (a *App) repoOfSpace(space core.ID) (forge.API, forge.Repo, error) {
 }
 
 func (a *App) repoAPI(repo forge.Repo) (forge.API, error) {
-	tok := a.tokenOfRepo(repo)
-	if tok == "" {
-		return nil, signedOut(a.notSignedIn(repo.Host))
+	f := a.forgeFor(repo)
+	if !f.Supported() {
+		return nil, f.Err()
 	}
-	return a.remEnvClient(repo, tok), nil
+	tok := f.Token()
+	if tok == "" {
+		return nil, signedOut(f.NotSignedIn())
+	}
+	return f.ClientWithToken(tok)
 }
 
 func (a *App) outsideRepo(ref string) (forge.API, forge.Repo, error) {
@@ -54,7 +58,7 @@ func (a *App) outsideRepo(ref string) (forge.API, forge.Repo, error) {
 	if err != nil {
 		return nil, forge.Repo{}, err
 	}
-	if !a.readsPulls(l.Repo.Host) {
+	if !a.forgeFor(l.Repo).Supported() {
 		return nil, l.Repo, fmt.Errorf("bento doesn't reach %s yet", l.Repo.Host)
 	}
 	c, err := a.repoAPI(l.Repo)
@@ -99,7 +103,11 @@ func (a *App) Issues(wt core.ID, state forge.IssueState) (forge.IssueList, strin
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		list, err := a.remEnvClient(repo, token).Issues(ctx, repo, state)
+		c, err := a.forgeFor(repo).ClientWithToken(token)
+		var list forge.IssueList
+		if err == nil {
+			list, err = c.Issues(ctx, repo, state)
+		}
 		a.post(func() {
 			a.pulls.mu.Lock()
 			defer a.pulls.mu.Unlock()
@@ -164,7 +172,11 @@ func (a *App) RepoChoices(repo string) (forge.RepoChoices, string) {
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		ch, err := a.remEnvClient(l.Repo, token).Choices(ctx, l.Repo)
+		c, err := a.forgeFor(l.Repo).ClientWithToken(token)
+		var ch forge.RepoChoices
+		if err == nil {
+			ch, err = c.Choices(ctx, l.Repo)
+		}
 		a.post(func() {
 			a.pulls.mu.Lock()
 			defer a.pulls.mu.Unlock()
@@ -305,7 +317,7 @@ func doIssueAction(ctx context.Context, c forge.API, repo forge.Repo, act core.I
 func (a *App) issueChanged(space, wt core.ID, repo string, number int, link string) {
 	if link == "" {
 		if l, err := a.parseLink(repo); err == nil {
-			link = a.providerFor(l.Repo.Host).IssueURL(l.Repo, number)
+			link = a.forgeFor(l.Repo).IssueURL(l.Repo, number)
 		}
 	}
 	ref, onPage := a.pageRefOf(link)

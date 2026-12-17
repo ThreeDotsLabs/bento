@@ -281,7 +281,7 @@ func (u *ShipView) PushBody(gtx layout.Context) layout.Dimensions {
 						return u.Link(gtx, &p.review, "push:review", "Review as one diff")
 					}),
 					kit.Hspace(theme.Pad),
-					layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "a row opens into its files · double-click a file to see it in that commit").Layout),
+					layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Click a commit to expand its files · double-click a file to view its diff").Layout),
 				)
 			}),
 		)
@@ -318,7 +318,7 @@ func (u *ShipView) pushHint(gtx layout.Context, wt core.Worktree, st pushState) 
 	}
 	parts := []string{}
 	if st.out.Upstream == "" {
-		parts = append(parts, "No upstream yet: the push sets it.")
+		parts = append(parts, "No upstream branch yet; pushing will set it.")
 	}
 	n := len(st.out.Commits)
 	switch {
@@ -365,6 +365,7 @@ func (u *ShipView) openBranchReviewAt(wt core.ID, upstream string, scope core.Co
 	if file != "" {
 		u.Sink().Push(core.SelectBranchFile{WorktreeID: wt, Path: file, Open: true})
 	}
+	u.ShowToolWindow(uiview.TwBranch)
 	u.CloseDialog()
 }
 

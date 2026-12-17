@@ -65,7 +65,7 @@ func (a *App) conversationFromAgain(ctx context.Context, h core.RemEnv, c remEnv
 	file := ahead.convFile
 	before := int64(-1)
 	if file != "" {
-		if data, err := a.Files.ReadFile(file); err == nil {
+		if data, err := readTranscript(a.Files, file); err == nil {
 			before = int64(len(data))
 			if sha256.Sum256(data) == ahead.conv.sum {
 				if err := a.rewrittenThere(ctx, h, c, file, data); err != nil {
@@ -80,7 +80,7 @@ func (a *App) conversationFromAgain(ctx context.Context, h core.RemEnv, c remEnv
 	if file == "" {
 		return "brought: nothing went ahead", nil
 	}
-	data, err := a.Files.ReadFile(file)
+	data, err := readTranscript(a.Files, file)
 	if err != nil {
 		return "", err
 	}
@@ -108,7 +108,12 @@ func (a *App) rewrittenThere(ctx context.Context, h core.RemEnv, c remEnvCopy, m
 	if err != nil || !rewritten {
 		return err
 	}
-	return a.takeThereKeepMac(ctx, api, p, mac, h.Name)
+	m, err := openMacFolder(a.Files, filepath.Dir(c.mac))
+	if err != nil {
+		return err
+	}
+	defer m.Close()
+	return a.takeThereKeepMac(ctx, api, m, p, mac, h.Name)
 }
 
 func copyRewrittenThere(ctx context.Context, api remoteFiles, p string, ours []byte) (bool, error) {
@@ -137,7 +142,12 @@ func (a *App) memoryFromAgain(ctx context.Context, h core.RemEnv, c remEnvCopy, 
 		return "", err
 	}
 	defer release()
-	wrote, err := a.mergeMemoryOver(ctx, api, path.Join(c.cfg, "projects", c.folder, "memory"), filepath.Join(home, "projects", sandbox.ProjectDirName(dst), "memory"), h.Name, ours)
+	m, err := openMacFolder(a.Files, filepath.Join(home, "projects"))
+	if err != nil {
+		return "", err
+	}
+	defer m.Close()
+	wrote, err := a.mergeMemoryOver(ctx, api, path.Join(c.cfg, "projects", c.folder, "memory"), m, filepath.Join(home, "projects", sandbox.ProjectDirName(dst), "memory"), h.Name, ours)
 	if err != nil {
 		return "", err
 	}

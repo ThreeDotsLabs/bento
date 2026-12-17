@@ -30,7 +30,7 @@ func (u *SettingsView) generalRows(b *PageRows) {
 	s := &u.Settings
 	b.Group("look", "Look", nil)
 	b.Row(u.macRow("appearance", LookRow{ID: "settings:appearance", Label: "Appearance", Control: u.AppearanceTiles}),
-		"Auto, Light or Dark. Auto follows macOS (System Settings › Appearance) and switches while bento runs.")
+		"Auto follows macOS appearance.")
 	var faces, ids []string
 	for _, tf := range theme.UIFamilies {
 		faces = append(faces, string(tf))
@@ -46,22 +46,26 @@ func (u *SettingsView) generalRows(b *PageRows) {
 		return u.LookTrack(gtx, "settings:ui-font", ids, faces, on, kit.ArrowChooses, func(i int) { s.UiFont.Value = faces[i] })
 	}
 	b.Row(u.macRow("interface.font", LookRow{ID: "settings:ui-font", Label: "Interface font", Control: font}),
-		strings.Join(faces, " or ")+". The typeface of menus, tabs and dialogs. Both are bundled, nothing needs installing; terminals and code keep theirs (Settings › Terminal).")
+		"Typeface for menus, tabs, and dialogs. Terminals and editors use Settings › Terminal.")
 	b.Row(u.macRow("interface.zoom", LookRow{ID: "settings:zoom", Label: "Interface zoom", Control: u.zoomPopUp, Line: zoomLine(u.Hint(keymap.ZoomInterfaceIn), u.Hint(keymap.ZoomInterfaceOut), u.Hint(keymap.ZoomInterfaceReset))}),
-		"Size of the whole window, in percent. Every text, row and icon of the window at once.")
+		"Scales the entire interface.")
 	b.Row(u.macRow("interface.share_feedback", LookRow{ID: "settings:share-feedback-icon", Label: "Share Feedback in the title bar", Control: u.boolSwitch("settings:share-feedback-icon", &s.feedbackIcon),
 		Line: u.State().FeedbackIconLine()}),
-		"Share Feedback writes a report that goes to bento's makers as an issue on GitHub; it opens from the megaphone, Help and Search.")
+		"Share Feedback creates a GitHub issue for bento's maintainers; also available from Help and Search.")
+	b.Row(LookRow{ID: "settings:sidebar", Label: "In the sidebars", Control: u.sidebarTicks}, sidebarHelp)
+	for _, w := range core.SidebarOrder() {
+		b.Found("settings:sidebar:"+w.Key, w.Title+" in the sidebar", sidebarHelp)
+	}
 
 	b.Group("tabs", "Tabs", nil)
 	b.Row(u.macRow("tabs.close_grace", LookRow{ID: "settings:close-grace", Label: "Keep a closed tab's process",
 		Control: u.enumTrack("settings:close-grace", &s.closeGrace, []string{"off", "10", "60", "300"}, []string{"Off", "10 s", "1 min", "5 min"}),
 		Line:    "Undo brings a closed tab back while its process is kept."}),
-		"Off kills it at once; "+u.Hint(keymap.RecentTabs)+" can still resume an agent's session.")
+		"When off, closing a tab stops its process immediately; "+u.Hint(keymap.RecentTabs)+" can still resume agent sessions.")
 	b.Row(u.macRow("tabs.close_on_clean_exit", LookRow{ID: "settings:clean-exit-close", Label: "Close a tab when its program exits cleanly", Control: u.boolSwitch("settings:clean-exit-close", &s.cleanExitClose)}),
 		"/exit, Ctrl-D, exit.")
 	b.Row(u.macRow("tabs.shell_titles", LookRow{ID: "settings:fixed-shell-titles", Label: "Name shell tabs after the shell", Control: u.boolSwitch("settings:fixed-shell-titles", &s.fixedShell)}),
-		"zsh, not the running command.")
+		"Shows the shell name (e.g., zsh) instead of the running command.")
 }
 
 func (u *SettingsView) zoomPopUp(gtx layout.Context) layout.Dimensions {

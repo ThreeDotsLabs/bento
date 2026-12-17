@@ -72,6 +72,7 @@ type terminal struct {
 	finished        bool
 	typing          sync.Mutex
 	typed           typedItems
+	keysOut         atomic.Int64
 	appKept         []byte
 	ended           func(code int)
 	beforeDone      []func(code int)
@@ -225,6 +226,7 @@ func (t *terminal) read(s *Server, ended chan int) (code int, waited, handed boo
 		if t.proc != nil {
 			_ = t.proc.Kill()
 		}
+		_ = t.pty.Close()
 		handed = false
 	})
 	code = -1
@@ -236,6 +238,7 @@ func (t *terminal) read(s *Server, ended chan int) (code int, waited, handed boo
 		}
 		if n > 0 {
 			t.feed(buf[:n])
+			t.answered(s, time.Now())
 		}
 		if err != nil && errors.Is(err, os.ErrDeadlineExceeded) {
 			t.mu.Lock()

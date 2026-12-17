@@ -15,15 +15,15 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi/remenvv1"
 )
 
-func (l Link) AttachProgram(ctx context.Context, name string, t remenv.Target, rev uint64, sp remenv.ProgramSpec) (io.ReadWriteCloser, error) {
+func (l Link) AttachProgram(ctx context.Context, name string, t remenv.Target, rev uint64, sp remenv.ProgramSpec, stderr io.Writer) (io.ReadWriteCloser, error) {
 	c, err := l.SSH.Dial(ctx, name, t, rev)
 	if err != nil {
 		return nil, err
 	}
-	return openProgram(c, sp)
+	return openProgram(c, sp, stderr)
 }
 
-func openProgram(c net.Conn, sp remenv.ProgramSpec) (io.ReadWriteCloser, error) {
+func openProgram(c net.Conn, sp remenv.ProgramSpec, stderr io.Writer) (io.ReadWriteCloser, error) {
 	if _, err := c.Write([]byte(remenvapi.StreamMagic)); err != nil {
 		_ = c.Close()
 		return nil, err
@@ -31,7 +31,7 @@ func openProgram(c net.Conn, sp remenv.ProgramSpec) (io.ReadWriteCloser, error) 
 	open := &remenvv1.ClientFrame{Kind: &remenvv1.ClientFrame_Open{Open: &remenvv1.OpenStream{Target: &remenvv1.OpenStream_Program{Program: &remenvv1.AttachProgram{
 		Server: sp.Server, WorktreeDir: sp.WorktreeDir, RepoDir: sp.RepoDir, Image: sp.Image, ImageUser: sp.ImageUser,
 		Docker: string(sp.Docker), Git: sp.Git, NoNetwork: sp.NoNetwork, Network: netRule(sp.Network),
-		ToolsLock: sp.ToolsLock, Tools: sp.Tools}}}}}
+		ToolsLock: sp.ToolsLock, Tools: sp.Tools, Stderr: stderr != nil}}}}}
 	if err := remenvapi.WriteFrame(c, open); err != nil {
 		_ = c.Close()
 		return nil, err
@@ -46,7 +46,7 @@ func openProgram(c net.Conn, sp remenv.ProgramSpec) (io.ReadWriteCloser, error) 
 		_ = c.Close()
 		return nil, programError(e.GetMessage())
 	}
-	return &programStream{c: c, r: r}, nil
+	return &programStream{c: c, r: r, stderr: stderr}, nil
 }
 
 func programError(msg string) error {
@@ -57,10 +57,11 @@ func programError(msg string) error {
 }
 
 type programStream struct {
-	c    net.Conn
-	r    *bufio.Reader
-	mu   sync.Mutex
-	left []byte
+	c      net.Conn
+	r      *bufio.Reader
+	stderr io.Writer
+	mu     sync.Mutex
+	left   []byte
 }
 
 func (p *programStream) Read(b []byte) (int, error) {
@@ -74,6 +75,8 @@ func (p *programStream) Read(b []byte) (int, error) {
 			return 0, programError(f.GetError().GetMessage())
 		case f.GetExited() != nil:
 			return 0, io.EOF
+		case len(f.GetStderr()) > 0 && p.stderr != nil:
+			_, _ = p.stderr.Write(f.GetStderr())
 		}
 		p.left = f.GetOutput()
 	}

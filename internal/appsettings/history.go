@@ -25,13 +25,21 @@ func Values(s *core.State) map[string]string {
 	return out
 }
 
+func Cleared(s *core.State, key string) (string, bool) {
+	r, ok := Find(key)
+	if !ok || r.Key != codeHostKindKey {
+		return "", false
+	}
+	return r.get(s, key), true
+}
+
 func Writes(cmd core.Command) bool {
 	return writes()[reflect.TypeOf(cmd)]
 }
 
 var writes = sync.OnceValue(func() map[reflect.Type]bool {
 	out := map[reflect.Type]bool{}
-	for _, c := range append(append(slices.Clone(usageWrites), accountWrites...), remEnvWrites...) {
+	for _, c := range slices.Concat(usageWrites, accountWrites, remEnvWrites, codeHostWrites) {
 		out[reflect.TypeOf(c)] = true
 	}
 	for _, r := range Rows {
@@ -69,6 +77,9 @@ func Name(key string) string {
 		return pageAccounts + " › " + offerOf(nil, key)
 	}
 	label := r.Label
+	if r.Key == codeHostKindKey && key != r.Key {
+		label += ": " + name(r.Key, key)
+	}
 	if r.Type == Shortcut {
 		if info, ok := keymap.Lookup(keymap.Action(name(r.Key, key))); ok {
 			label += ": " + info.Label

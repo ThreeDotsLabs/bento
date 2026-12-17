@@ -19,6 +19,8 @@ func GrantKey(g GrantRef) string {
 	}
 	k := "grants." + string(g.Scope) + "." + string(holder) + "."
 	switch {
+	case g.Show:
+		return k + "show"
 	case g.Kind != "":
 		return k + "kind." + string(g.Kind)
 	case g.Read != nil:
@@ -41,6 +43,11 @@ func readKey(g GitHubGrant) string {
 
 func (s *State) heldGrantWords(g GrantRef) (space ID, name string, w PermWords) {
 	switch {
+	case g.Show:
+		if sp, _, _, ok := s.Pane(g.Caller); ok {
+			space, name = sp.ID, sp.Name
+		}
+		return space, name, s.showGrantWords(g.Caller, false)
 	case g.Kind != "":
 		return "", "", sessionAllowWords([]ApprovalKind{g.Kind})
 	case g.Scope == ScopeSession && g.Caller == CallerConcierge:
@@ -119,6 +126,8 @@ func (s *State) grantStands(g GrantRef) bool {
 		return strings.EqualFold(x.Repo, g.Read.Repo) && x.Area == g.Read.Area && x.Number == g.Read.Number
 	}
 	switch {
+	case g.Show:
+		return s.ShowsWithoutAsking(g.Caller)
 	case g.Kind != "":
 		return s.SessionAllow[g.Kind]
 	case g.Scope == ScopeTask:

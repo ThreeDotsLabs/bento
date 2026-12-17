@@ -22,3 +22,14 @@ func NewSpaceSandbox(st core.SandboxSettings, runs func(core.SandboxType) bool) 
 	}
 	return sb
 }
+
+func WithNetwork(sb core.Sandbox, usual core.NetworkMode) core.Sandbox {
+	if !sb.Type.Containers() || sb.Network != core.NetUnset {
+		return sb
+	}
+	sb.Network = core.NetNoLocal
+	if canDo(sb.Type, usual) {
+		sb.Network = usual
+	}
+	return sb
+}

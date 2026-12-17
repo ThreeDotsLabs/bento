@@ -40,6 +40,9 @@ func (v *DiffPane) blameRev(u *CodeView, wt core.Worktree) (rev string, byOld, o
 	if v.Quiet || v.doc != nil || u.blameSrc() == nil || v.Diff.Binary {
 		return "", false, false
 	}
+	if v.Commit != "" {
+		return v.Commit, false, true
+	}
 	if !v.scope.All() {
 		return v.scope.To, false, true
 	}

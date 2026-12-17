@@ -437,7 +437,7 @@ func (u *UI) taskSwitchSpace(f *taskField, id core.ID) {
 		return
 	}
 	u.loadTaskSpace(f, sp)
-	f.draft = sp.TaskDraft
+	f.draft, f.given.on = sp.TaskDraft, false
 	wt := sp.Worktrees[0]
 	if active, ok := u.state.ActiveWorktree(); ok && u.state.ActiveSpaceID == sp.ID {
 		wt = active

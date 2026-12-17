@@ -157,7 +157,7 @@ func (a *App) MatchedFiles(root, glob string) (review.MatchedFiles, bool) {
 		if g, err := review.ParseGlob(glob); err == nil {
 			m.Paths = review.MatchAll(g, tracked)
 			for _, p := range m.Paths[:min(len(m.Paths), review.HeaderCap)] {
-				if h := review.GeneratedHeader(a.Files, filepath.Join(dir, filepath.FromSlash(p))); h != "" {
+				if h := review.GeneratedHeader(a.Files, dir, p); h != "" {
 					if m.Headers == nil {
 						m.Headers = map[string]string{}
 					}
@@ -179,11 +179,12 @@ func (a *App) MatchedFiles(root, glob string) (review.MatchedFiles, bool) {
 }
 
 func (a *App) PathFacts(root, path string) (header string, symlink bool) {
-	file := filepath.Join(expandPath(a.Files, root), filepath.FromSlash(path))
+	dir := expandPath(a.Files, root)
+	file := filepath.Join(dir, filepath.FromSlash(path))
 	if fi, err := a.Files.Lstat(file); err == nil {
 		symlink = fi.Mode()&os.ModeSymlink != 0
 	}
-	return review.GeneratedHeader(a.Files, file), symlink
+	return review.GeneratedHeader(a.Files, dir, path), symlink
 }
 
 func (a *App) ExplainPath(root, path string) review.Verdict {

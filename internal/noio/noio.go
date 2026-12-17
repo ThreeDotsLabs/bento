@@ -41,7 +41,7 @@ func Check(port string) {
 	if inTest.ports[port] {
 		return
 	}
-	fmt.Fprintf(os.Stderr, "noio: a unit test of %s used the real %s.\nI/O goes through a port with a stub.\n%s", inTest.pkg, port, debug.Stack())
+	fmt.Fprintf(os.Stderr, "noio: a unit test of %s used the real %s.\nI/O goes through a port with a stub (docs/AGENTS.md, Tests and the harness).\n%s", inTest.pkg, port, debug.Stack())
 	os.Exit(2)
 }
 

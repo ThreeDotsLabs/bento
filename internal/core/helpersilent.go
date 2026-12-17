@@ -47,7 +47,7 @@ type HelperEndAsked struct{}
 
 func (HelperEndAsked) isEvent() {}
 
-var errHelperAnswers = ValidationError{"Bento's daemon answers: there is nothing to try again or to end"}
+var errHelperAnswers = ValidationError{"Bento's daemon is responding; nothing to retry or end"}
 
 func (a *applier) applyHelperSilent(cmd Command) error {
 	switch c := cmd.(type) {
@@ -176,7 +176,7 @@ func keptCount(agents, shells int) string {
 
 func HelperSilentBody(agents, shells int) string {
 	if agents+shells == 0 {
-		return "New tabs start inside bento meanwhile."
+		return "New tabs start inside Bento in the meantime."
 	}
 	if agents+shells == 1 {
 		return keptCount(agents, shells) + " waits for it and may still run there."
@@ -218,7 +218,7 @@ func EndHelperMessage(agents, shells, working int, afterRestart string) string {
 		msg = "It runs in the background, in Bento's daemon, which doesn't answer."
 	}
 	if agents+shells == 0 {
-		return "It doesn't answer and keeps nothing bento knows of. A new one starts with the next tab. This can't be undone."
+		return "It isn't responding and isn't keeping any tabs Bento knows of. A new daemon starts with the next tab. This can't be undone."
 	}
 	if working > 0 {
 		msg += " A turn in progress ends with them and can't be brought back."
@@ -237,7 +237,7 @@ func EndHelperMessage(agents, shells, working int, afterRestart string) string {
 		case AfterRestartIdle:
 			msg += " The agents keep their conversations and wait at their prompts."
 		default:
-			msg += " The agents keep their conversations: Resume All starts them again."
+			msg += " The agents keep their conversations; Resume All starts them again."
 		}
 	}
 	return msg + " This can't be undone."

@@ -35,6 +35,7 @@ import (
 )
 
 type WindowView struct {
+	ProposalCard  core.ID
 	NoSecureInput bool
 	Late          lateValues
 	*kit.Kit
@@ -162,7 +163,7 @@ type Host interface {
 	DirtyBadge(gtx layout.Context, spaceName string, wt core.Worktree) layout.Dimensions
 	DirtyCard(gtx layout.Context, sp core.Space, wt core.Worktree, d core.Dirty, links *DirtyLinks) layout.Dimensions
 	DirtyCardShown(wt core.ID) (core.Dirty, bool)
-	DirtyCountTip(gtx layout.Context, id string, text string, sentence string) layout.Dimensions
+	DirtyCountTip(gtx layout.Context, id string, sentence string) layout.Dimensions
 	DirtyLabel(wt core.ID) string
 	DirtyOf(wt core.ID) (core.Dirty, bool)
 	DirtyRead(wt core.ID) (core.Dirty, bool)
@@ -180,7 +181,8 @@ type Host interface {
 	FetchFailed(sp *core.Space) (line, whole string)
 	FileIcon(label string, p string, size unit.Dp) layout.Widget
 	FileRows(rows []uiview.TreeRow, sp *core.Space, idx int, wt *core.Worktree) []uiview.TreeRow
-	FilesChevron(gtx layout.Context, c *widget.Clickable, sp core.Space, wt core.Worktree) layout.Dimensions
+	FilesChevron(gtx layout.Context, c *widget.Clickable, sp core.Space, wt core.Worktree, row bool) layout.Dimensions
+	ToggleFiles(wt core.ID)
 	FindBarInput(gtx layout.Context, f *findview.FindBar) (step int, changed bool, closed bool)
 	FocusArea() uiview.FocusArea
 	FocusToolWindow(gtx layout.Context, id uiview.ToolWindowID)
@@ -211,6 +213,7 @@ type Host interface {
 	Keycap(gtx layout.Context, s string) layout.Dimensions
 	Km() keymap.Keymap
 	LargeCard() (core.ApprovalCard, bool)
+	ProposalComes(card core.ApprovalCard) bool
 	LayoutFileRow(gtx layout.Context, r uiview.TreeRow, h uiview.FileHost) layout.Dimensions
 	FileDragEvents(gtx layout.Context, host string, geo uiview.TreeGeo)
 	FileDragArea(gtx layout.Context, host string)
@@ -300,13 +303,15 @@ type Host interface {
 	PaneRuns(pane core.Pane) (r uiview.PaneRun)
 	PaneTookFocus(id core.ID)
 	PathTargets(pane core.ID, text string) (core.LinkTargets, bool)
+	CommitLink(pane core.ID, hash string) (core.OpenCommit, bool)
 	Peeking() bool
 	Pinch() func() float32
 	PrAfterBar(pane core.Pane, ag core.Agent, p uiview.PrAfter) uiview.SlotView
 	PrAfterOf(wt core.ID) (uiview.PrAfter, bool)
 	ApprovedPRPreparing(wt core.ID, p uiview.PrAfter) bool
-	PrBadge(gtx layout.Context, spaceName string, wt core.Worktree, suggest *widget.Clickable, open *widget.Clickable) layout.Dimensions
-	PrBadgeButton(wt *core.Worktree, suggest, open *widget.Clickable, named bool) (*widget.Clickable, string)
+	PrBadge(gtx layout.Context, spaceName string, wt core.Worktree, m *uiview.PRMarks) layout.Dimensions
+	PrBadgeButton(wt *core.Worktree, m *uiview.PRMarks, named bool) (*widget.Clickable, string)
+	PrCards(spaceName string, wt core.Worktree, m *uiview.PRMarks) (badge, want layout.Widget)
 	PrSendBody(gtx layout.Context, wt core.Worktree, ps *uiview.PrSend, foot bool) layout.Dimensions
 	PrSendButton(gtx layout.Context, wt core.Worktree, ps *uiview.PrSend, id string, moves bool) layout.Dimensions
 	PrSendFill(wt core.ID, ps *uiview.PrSend)
@@ -419,6 +424,7 @@ type Host interface {
 	ShownPings() []core.Ping
 	SignInBar(pane core.Pane, ag core.Agent, where string) uiview.SlotView
 	SignInBarOf(pane core.Pane, ag core.Agent, where string, w core.MCPSignIn) uiview.SlotView
+	BrowserBarOf(pane core.Pane, ag core.Agent, where string, b core.BrowserAsk) uiview.SlotView
 	SignInFromBar(w core.MCPSignIn)
 	SignInOf(pane core.ID) (core.MCPSignIn, bool)
 	SignInViewOf(url string, name string, now time.Time) uiview.SignInView
@@ -429,14 +435,14 @@ type Host interface {
 	SpaceCPUTip(gtx layout.Context, ms *cpu.CpuMarkState, sp *core.Space, row image.Point)
 	SpaceConfigOf(sp core.Space, now time.Time) spaceconfig.Config
 	SpaceMenu(sp core.Space, idx int) []menus.MenuItem
-	SpaceRollupWords(sp core.Space) (string, string)
+	SpaceRollupMarks(gtx layout.Context, name string, r SpaceRollup) layout.Dimensions
+	SpaceRollupOf(sp core.Space) SpaceRollup
 	SpaceShare(gtx layout.Context, sp core.Space, share float64) layout.Dimensions
 	SpacesEmptyMenu() []menus.MenuItem
 	SpacesFileHost(inGroup bool, depth int8) uiview.FileHost
 	SpacesFilterInput(gtx layout.Context)
 	SpacesTreeDrawn()
 	Spinner(c kit.Colour) layout.Widget
-	SplitDragging() bool
 	StartRename(kind uiview.RenameKind, id core.ID, current string)
 	StartWorkFrom(link string)
 	State() *core.State

@@ -56,9 +56,54 @@ func (u *UI) noticeButtons(id core.ID) *shipview.NoticeButtons {
 	b, ok := u.notices[id]
 	if !ok {
 		b = &shipview.NoticeButtons{}
+		if i := slices.IndexFunc(u.state.Notices, func(n core.Notice) bool { return n.ID == id }); i >= 0 {
+			b.AboutSettings = u.answersSettings(u.state.Notices[i])
+		}
 		u.notices[id] = b
 	}
 	return b
+}
+
+func (u *UI) answersSettings(n core.Notice) bool {
+	hands := u.Settings.Win.HandsAt
+	if !u.SettingsOpen() || hands.IsZero() {
+		return false
+	}
+	since := u.now.Sub(hands)
+	switch {
+	case since <= settingsAnswerFor:
+		return true
+	case since <= settingsFailFor && !n.Info && (n.Line == core.NoticeLineByInfo || n.Line == core.NoticeLineFailed) && !slices.Contains(elsewhereKinds, n.Kind):
+		return true
+	}
+	return false
+}
+
+const (
+	settingsAnswerFor = 2 * time.Second
+	settingsFailFor   = time.Minute
+)
+
+var elsewhereKinds = []string{
+	core.CreateKind, core.RollingNoticeKind, core.RemEnvUpdateKind, core.RemEnvUpdateOfferKind,
+	core.PushKind, core.UpdateKind, core.FetchKind, core.MoveKind, core.RemoveKind, core.CloseNoticeKind,
+	core.DeleteNoticeKind, core.RestartNoticeKind, core.StartsUnansweredKind, core.HelperSilentKind,
+	core.HelperUpdateKind, core.RemEnvMainLeftKind, core.RemEnvChoreKind, core.LauncherWarningKind,
+}
+
+func (u *UI) waitsForSettings(gtx layout.Context, b *shipview.NoticeButtons, members []core.Notice) bool {
+	if !u.SettingsOpen() || b.AboutSettings {
+		return false
+	}
+	if !b.Hovered {
+		b.Hovered = true
+		for _, m := range members {
+			if hidesItself(m) {
+				u.sink.Push(core.HoverNotice{ID: m.ID, Hover: true, At: gtx.Now})
+			}
+		}
+	}
+	return true
 }
 
 func (u *UI) noticeSpace(n core.Notice) (core.Space, bool) {
@@ -82,10 +127,20 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 	u.noticesHeight = 0
 	u.remEnvGroups.now = core.RemEnvUpdateGroups(u.state.Notices)
 	u.remEnvGroups.forget(u.hasNotice)
+	waiting := 0
+	defer func() {
+		if waiting != u.settingsWaiting {
+			u.settingsWaiting = waiting
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}()
 	if len(u.state.Notices) == 0 || u.Quiet {
 		return
 	}
 	for _, n := range u.state.Notices {
+		if u.sheetBackHolds(n.ID) {
+			continue
+		}
 		n = u.rollingAsShown(u.state.NoticeAsShown(n))
 		b := u.noticeButtons(n.ID)
 		if b.Close.Clicked(gtx) {
@@ -111,9 +166,13 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 				switch n.Kind {
 				case core.ReviewNoticeKind:
 					u.OpenSpaceSettingsOn(sp, uiview.SpaceTabReview)
-				case core.TeamNoticeKind:
+				case core.TeamNoticeKind, core.FilesWaitNoticeKind:
 					u.OpenSpaceSettingsOn(sp, uiview.SpaceTabOverview)
 				default:
+					if u.fileWaitsFor(n) {
+						u.OpenSpaceSettingsOn(sp, uiview.SpaceTabOverview)
+						break
+					}
 					u.OpenSpaceSettings(sp)
 				}
 			}
@@ -182,6 +241,7 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 		keepOff = append(keepOff[:len(keepOff):len(keepOff)], foot)
 	}
 	bottom := base
+	top := gtx.Dp(theme.TitleBarHeight) + gtx.Dp(windowview.NoticeEdge)
 	if u.noticeMore.Clicked(gtx) {
 		u.OpenHistory()
 	}
@@ -194,7 +254,7 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 	}
 	for i := len(u.state.Notices) - 1; i >= 0; i-- {
 		n := u.rollingAsShown(u.state.NoticeAsShown(u.state.Notices[i]))
-		if n.Hidden || n.MoveOf != "" || u.scriptAskAtTabFoot(n) || u.atOnceInColumn(n) || u.creationInFront(n) {
+		if n.Hidden || n.MoveOf != "" || u.scriptAskAtTabFoot(n) || u.atOnceInColumn(n) || u.creationInFront(n) || u.sheetBackHolds(n.ID) {
 			continue
 		}
 		group, grouped := u.remEnvGroupOf(n.ID)
@@ -205,6 +265,14 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 			n = u.remEnvGroupAnchor(group)
 		}
 		b := u.noticeButtons(n.ID)
+		members := []core.Notice{n}
+		if grouped {
+			members = group.Notices
+		}
+		if u.waitsForSettings(gtx, b, members) {
+			waiting++
+			continue
+		}
 		if card, _, ok := u.state.NoticeRow(n); ok && u.cardOnScreen(card.ID) {
 			if (n.Progress == nil || !n.Progress.Running) && !b.Dropped {
 				b.Dropped = true
@@ -238,7 +306,7 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 		}
 		w = min(w, max(size.X-2*gtx.Dp(windowview.NoticeEdge), 0))
 		cgtx := gtx
-		cgtx.Constraints = layout.Constraints{Min: image.Pt(w, 0), Max: image.Pt(w, size.Y)}
+		cgtx.Constraints = layout.Constraints{Min: image.Pt(w, 0), Max: image.Pt(w, noticeRoom(gtx, bottom, top))}
 		draw := func() (layout.Dimensions, op.CallOp) {
 			m := op.Record(gtx.Ops)
 			dims := b.Over.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
@@ -253,7 +321,7 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 		}
 		u.noticeBoxMax = size.Y / 2
 		dims, call := draw()
-		if room := bottom - gtx.Dp(windowview.NoticeEdge); b.WordsOpen && dims.Size.Y > room {
+		if room := bottom - top; b.WordsOpen && dims.Size.Y > room {
 			u.noticeBoxMax = max(b.WordsBoxH-(dims.Size.Y-room), gtx.Dp(windowview.NoticeWordsMinH))
 			dims, call = draw()
 		}
@@ -281,6 +349,12 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 			if !lifted {
 				break
 			}
+		}
+		if bottom < top {
+			foot := bottom + dims.Size.Y
+			cgtx.Constraints.Max.Y = noticeRoom(gtx, foot, top)
+			dims, call = draw()
+			bottom = foot - dims.Size.Y
 		}
 		p, _ := u.Progress(gtx, &b.Arr)
 		slide := 0
@@ -467,7 +541,7 @@ func (u *UI) notice(gtx layout.Context, n core.Notice) layout.Dimensions {
 					}
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							w := u.noticeMegaphone(n)
+							w := u.noticeFeedbackAbout(n)
 							if w == nil {
 								return layout.Dimensions{}
 							}
@@ -501,9 +575,9 @@ func (u *UI) notice(gtx layout.Context, n core.Notice) layout.Dimensions {
 							if !hasSpace || n.Kind == core.ReviewNoticeKind {
 								return layout.Dimensions{}
 							}
-							if n.Kind == core.TeamNoticeKind {
-								return u.keyedLink(gtx, "settings", "Show", func(gtx layout.Context) layout.Dimensions {
-									return u.Link(gtx, &b.Settings, "notice-settings:"+string(n.ID), "Show")
+							if core.OpensOverview(n.Kind) {
+								return u.keyedLink(gtx, "settings", "Show…", func(gtx layout.Context) layout.Dimensions {
+									return u.Link(gtx, &b.Settings, "notice-settings:"+string(n.ID), "Show…")
 								})
 							}
 							return u.keyedLink(gtx, "settings", "Space Settings…", func(gtx layout.Context) layout.Dimensions {
@@ -644,6 +718,10 @@ func (u *UI) noticeBar(gtx layout.Context, percent int) layout.Dimensions {
 
 func (u *UI) noticeOutput(gtx layout.Context, n core.Notice) layout.Dimensions {
 	return u.OutputBox(gtx, "notice-output-text:"+string(n.ID), noticeOutputOf(n), &u.noticeButtons(n.ID).Out)
+}
+
+func noticeRoom(gtx layout.Context, foot, top int) int {
+	return max(foot-top, gtx.Dp(windowview.NoticeWordsMinH))
 }
 
 func noticeOutputOf(n core.Notice) uiview.Output {

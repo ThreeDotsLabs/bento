@@ -14,6 +14,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/prsend"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
@@ -56,10 +57,13 @@ func (a *App) recheckStart(card core.ApprovalCard) {
 
 func (a *App) readStartWork(link string, again bool, note string) {
 	l, err := a.parseLink(link)
+	if err == nil && !l.Repo.Kind.Known() && l.Repo.Host != "" {
+		a.probeHost(l.Repo.Host)
+	}
 	if err == nil && l.Number == 0 {
 		err = errors.New("the link names a repository, not an issue or a pull request")
 	}
-	if err == nil && !a.readsPulls(l.Repo.Host) {
+	if err == nil && !a.forgeFor(l.Repo).Supported() {
 		err = errors.New(l.Repo.Host + " isn't supported yet: bento starts work from GitHub and GitLab links")
 	}
 	if err != nil {
@@ -110,12 +114,17 @@ func (a *App) startRead(ctx context.Context, seen intakeSeen, l forge.Link, link
 			}
 		}
 	}
-	token := a.tokenOr(l.Repo.Host, seen.token)
+	f := a.forgeFor(l.Repo)
+	token := f.TokenOr(seen.token)
 	if token == "" {
-		r.unread = a.notSignedIn(l.Repo.Host)
+		r.unread = f.NotSignedIn()
 		return r
 	}
-	c := a.remEnvClient(l.Repo, token)
+	c, cerr := f.ClientWithToken(token)
+	if cerr != nil {
+		r.unread = cerr.Error()
+		return r
+	}
 	r.issue, r.issueErr = c.Issue(ctx, l.Repo, l.Number)
 	r.guardRef = r.found.DefaultBranch
 	text, ok, err := c.File(ctx, l.Repo, spacefile.Project.Rel(), r.guardRef)
@@ -168,7 +177,7 @@ func (a *App) startRows(r startRead) []core.ApprovalItem {
 	if r.guard != "" {
 		up[core.UseParamGuard], up[core.UseParamGuardRef] = r.guard, r.guardRef
 		up[core.UseParamGuardFiles] = strings.Join(core.CommandFiles(r.guard), ",")
-		up[core.UseParamGuardAt] = a.providerFor(r.link.Repo.Host).FilesURL(r.link.Repo, cmp.Or(r.guardRef, "HEAD"))
+		up[core.UseParamGuardAt] = a.forgeFor(r.link.Repo).FilesURL(r.link.Repo, cmp.Or(r.guardRef, "HEAD"))
 	} else if r.unread != "" {
 		up[core.UseParamGuardUnread] = r.unread
 	}
@@ -416,19 +425,33 @@ func (a *App) startWorkTool(ctx context.Context, caller concierge.Caller, t conc
 		Space       string `json:"space"`
 		Branch      string `json:"branch"`
 		Mode        string `json:"mode"`
+		Model       string `json:"model"`
+		Effort      string `json:"effort"`
 	}
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
 	l, err := a.parseLink(args.Link)
+	if err == nil && !l.Repo.Kind.Known() && l.Repo.Host != "" {
+		a.probeHost(l.Repo.Host)
+	}
 	if err != nil || l.Number == 0 {
 		return nil, errors.New("link is an issue, pull request or merge request link: https://github.com/owner/name/issues/N or …/pull/N on GitHub, https://gitlab.com/group/project/-/issues/N or …/-/merge_requests/N on a GitLab")
 	}
-	if !a.readsPulls(l.Repo.Host) {
+	if !a.forgeFor(l.Repo).Supported() {
 		return nil, fmt.Errorf("%s isn't supported yet: bento starts work from GitHub and GitLab links", l.Repo.Host)
 	}
 	if args.Mode != "" && args.Mode != "default" && args.Mode != "plan" {
 		return nil, fmt.Errorf("unknown mode %q", args.Mode)
+	}
+	args.Model = strings.TrimSpace(args.Model)
+	if args.Model != "" {
+		if err := core.CheckModel(args.Model); err != nil {
+			return nil, err
+		}
+	}
+	if err := core.CheckEffort(args.Effort); err != nil {
+		return nil, err
 	}
 	var seen intakeSeen
 	var own core.Space
@@ -480,7 +503,7 @@ func (a *App) startWorkTool(ctx context.Context, caller concierge.Caller, t conc
 				return
 			}
 		} else if sc.space != "" && use.Params[core.UseParamPick] != "" {
-			err = errors.New("refused: your sandbox keeps you to your own space, so you can't clone or add one; the user can")
+			err = errOwnSpaceOnly
 			return
 		}
 		again, uerr := a.useRow(use.Params)
@@ -502,15 +525,27 @@ func (a *App) startWorkTool(ctx context.Context, caller concierge.Caller, t conc
 			return
 		}
 		row.Params["prompt"] = strings.TrimSpace(args.Instruction)
+		if args.Model != "" {
+			row.Params["model"] = args.Model
+		}
+		if args.Effort != "" {
+			row.Params["effort"] = args.Effort
+		}
 		if args.Mode != "" {
 			row.Params["mode"] = args.Mode
+		}
+		if p, _ := core.ParseUsePick(use.Params[core.UseParamPick]); p.Space != "" {
+			if w := a.fileWaits(p.Space); w != nil {
+				err = toolWaits{w}
+				return
+			}
 		}
 		out, err = a.stageBuilt(a.now(), caller, t, items)
 		if err != nil {
 			return
 		}
 		if text, ok := out.(string); ok && use.Params[core.UseParamPick] == "clone" && use.Params[core.UseParamGuardUnread] != "" {
-			out = text + "\n" + core.GuardUnreadWords(use.Params[core.UseParamGuardUnread]) + " " + core.GuardUnreadAsks
+			out = text + "\n" + core.GuardUnreadWords(use.Params[core.UseParamGuardUnread]) + " " + oswords.Say(core.GuardUnreadAsks)
 		}
 		if card, ok := a.State.ProposalOf(caller.ID); ok && card.Open() {
 			if card.Revising() {

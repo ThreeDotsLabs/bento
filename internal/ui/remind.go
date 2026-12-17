@@ -17,6 +17,14 @@ func remindButton() (asksheet.Button, []asksheet.Item) {
 	return asksheet.Button{Label: core.RemindMeLabel}, items
 }
 
+func hideRemindItems() []asksheet.Item {
+	items := make([]asksheet.Item, 0, len(core.RemindChoices))
+	for _, w := range core.RemindChoices {
+		items = append(items, asksheet.Item{ID: remindItemID(w), Label: w.HideLabel()})
+	}
+	return items
+}
+
 func remindItemID(w core.RemindWhen) string { return core.RemindItemID(w) }
 
 func remindWhenOf(id string) core.RemindWhen {

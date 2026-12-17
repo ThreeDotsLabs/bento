@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -47,6 +48,8 @@ type Config struct {
 	Project                          Agent
 	Run, RunProject                  string
 	RunFrom                          Layer
+	OlderCommand                     string
+	OlderFrom                        Layer
 	Review                           Review
 	Compose                          Compose
 	WorktreePath                     string
@@ -110,8 +113,8 @@ func Load(fsys files.FS, root string) (Config, error) {
 		layer Layer
 	}{{SharedFile, shared, LayerShared}, {LocalFile, local, LayerLocal}} {
 		rel := filepath.Join(Dir, l.name)
-		b, _ := fsys.ReadFile(filepath.Join(root, rel))
-		d, err := readReview(fsys, root, l.layer, rel, b, l.doc.Review)
+		b, _ := spacefile.ReadIn(fsys, root, filepath.Join(root, rel))
+		d, err := readReview(fsys, root, l.layer, rel, b, l.doc.Review, true)
 		if err != nil {
 			return defaultConfig(), err
 		}
@@ -131,7 +134,7 @@ func defaultConfig() Config {
 func readDoc(fsys files.FS, root, name string) (fileDoc, error) {
 	var doc fileDoc
 	rel := filepath.Join(Dir, name)
-	b, err := fsys.ReadFile(filepath.Join(root, rel))
+	b, err := spacefile.ReadIn(fsys, root, filepath.Join(root, rel))
 	if errors.Is(err, os.ErrNotExist) {
 		return doc, nil
 	}
@@ -201,6 +204,17 @@ func ResolveDir(fsys files.FS, worktree, dir string) (string, error) {
 	if err != nil || !st.IsDir() {
 		return "", fmt.Errorf("%s doesn't exist in this worktree", dir)
 	}
+	real, err := fsys.EvalSymlinks(p)
+	if err != nil {
+		return "", fmt.Errorf("%s doesn't exist in this worktree", dir)
+	}
+	root, err := fsys.EvalSymlinks(worktree)
+	if err != nil {
+		return "", fmt.Errorf("%s doesn't exist in this worktree", dir)
+	}
+	if rel, err := filepath.Rel(root, real); err != nil || !filepath.IsLocal(rel) && rel != "." {
+		return "", errors.New("dir must stay inside the worktree: " + dir + " is a link that leads out of it")
+	}
 	return p, nil
 }
 
@@ -237,7 +251,7 @@ func orEmpty(v, implied string) string {
 func edit(fsys files.FS, root, name string, values map[string]string) error {
 	rel := filepath.Join(Dir, name)
 	path := filepath.Join(root, rel)
-	b, err := fsys.ReadFile(path)
+	b, err := spacefile.ReadIn(fsys, root, path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return &FileError{Path: rel, Msg: err.Error()}
 	}
@@ -260,16 +274,7 @@ func edit(fsys files.FS, root, name string, values map[string]string) error {
 	if err := verify(out, values); err != nil {
 		return &FileError{Path: rel, Msg: err.Error()}
 	}
-	if err := fsys.MkdirAll(filepath.Join(root, Dir), 0o755); err != nil {
-		return &FileError{Path: Dir, Msg: err.Error()}
-	}
-	if err := ensureGitignore(fsys, root); err != nil {
-		return err
-	}
-	if err := writeAtomic(fsys, path, []byte(out)); err != nil {
-		return &FileError{Path: rel, Msg: err.Error()}
-	}
-	return nil
+	return write(fsys, root, rel, []byte(out))
 }
 
 func verify(out string, values map[string]string) error {
@@ -288,42 +293,18 @@ func verify(out string, values map[string]string) error {
 	return nil
 }
 
-const gitignoreContent = "# Written by the app: personal space settings stay out of git.\n*.local.toml\n.gitignore\n"
-
-func ensureGitignore(fsys files.FS, root string) error {
-	rel := filepath.Join(Dir, gitignore)
-	path := filepath.Join(root, rel)
-	if _, err := fsys.Stat(path); err == nil {
-		return nil
+func write(fsys files.FS, root, rel string, out []byte) error {
+	if err := spacefile.EnsureGitignore(fsys, root); err != nil {
+		var e *spacefile.Error
+		if errors.As(err, &e) {
+			return &FileError{Path: e.Path, Msg: e.Msg}
+		}
+		return err
 	}
-	if err := fsys.WriteFile(path, []byte(gitignoreContent), 0o644); err != nil {
+	if err := spacefile.ReplaceIn(fsys, root, filepath.Join(root, rel), out); err != nil {
 		return &FileError{Path: rel, Msg: err.Error()}
 	}
 	return nil
-}
-
-func writeAtomic(fsys files.FS, path string, b []byte) error {
-	mode := os.FileMode(0o644)
-	if st, err := fsys.Stat(path); err == nil {
-		mode = st.Mode().Perm()
-	}
-	f, err := fsys.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer fsys.Remove(f.Name())
-	if _, err := f.Write(b); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Chmod(mode); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return fsys.Rename(f.Name(), path)
 }
 
 const (

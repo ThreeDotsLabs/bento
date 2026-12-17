@@ -36,7 +36,7 @@ func ParseSpec(s string) (Spec, error) {
 	num := strings.TrimPrefix(s, "v")
 	num = strings.TrimSuffix(strings.TrimSuffix(num, ".x"), ".X")
 	if !specRe.MatchString(num) || num != strings.TrimPrefix(s, "v") && strings.Count(num, ".") > 1 {
-		return Spec{}, fmt.Errorf("%q isn't a version: write latest, lts or a version like 24, 24.11 or 24.11.1", s)
+		return Spec{}, fmt.Errorf("%q isn't a valid version; enter latest, lts, or a version like 24, 24.11, or 24.11.1", s)
 	}
 	s = num
 	kind := Exact
@@ -138,7 +138,7 @@ func (t Tool) candidates(s Spec, listed []string) ([]string, error) {
 		out = rel
 	case LTSSpec:
 		if t.LTS == NoLTS {
-			return nil, fmt.Errorf("%s has no LTS: write latest or a version", t.Title)
+			return nil, fmt.Errorf("%s has no LTS releases; enter latest or a version", t.Title)
 		}
 		majors := map[int]bool{}
 		for _, v := range rel {

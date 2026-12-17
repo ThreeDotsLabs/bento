@@ -48,7 +48,7 @@ func (u *UI) CancelStartSheet(pane core.ID) {
 
 func (u *UI) openCancelledSheet(w waitingSheet) {
 	r := *w.start
-	u.openNewWorktree(r.SpaceID)
+	u.openSheetOf(r.SpaceID, "")
 	f := u.popup.task
 	if f == nil {
 		return
@@ -56,6 +56,7 @@ func (u *UI) openCancelledSheet(w waitingSheet) {
 	sp, _ := u.state.Space(r.SpaceID)
 	u.fillFromStart(f, sp, r)
 	u.cancelledOn(f, sp, r, w.foot)
+	f.given.on = true
 }
 
 func (u *UI) fillFromStart(f *taskField, sp core.Space, r core.NewWorktree) {
@@ -80,7 +81,7 @@ func (u *UI) fillFromStart(f *taskField, sp core.Space, r core.NewWorktree) {
 	f.remEnv, f.placePicked = r.RemEnv, true
 	if r.Sandbox != nil {
 		f.sandbox = *r.Sandbox
-	} else if r.RemEnv == "" {
+	} else if !u.state.PlaceIn(r.RemEnv).SandboxIsAContainer() {
 		f.sandbox = sp.Sandbox.Type
 	}
 	if r.Account != "" {
@@ -119,7 +120,10 @@ func (u *UI) taskCancelledDraftLine(f *taskField) layout.Widget {
 			f.draft = text
 			return layout.Dimensions{}
 		}
-		words := "Your draft"
+		words := "Space draft"
+		if sp, ok := u.state.Space(f.space); ok {
+			words = sp.Name + "'s draft"
+		}
 		if !c.draftAt.IsZero() {
 			words += " from " + c.draftAt.Local().Format("15:04")
 		}

@@ -23,13 +23,7 @@ const scopeMenuCommits = 10
 const scopeComboWidth unit.Dp = 320
 
 func inScopeCommits(commits []gitdiff.Commit, s core.CommitScope) []gitdiff.Commit {
-	var in []gitdiff.Commit
-	for i, c := range commits {
-		if shipview.InScope(commits, s, i) {
-			in = append(in, c)
-		}
-	}
-	return in
+	return shipview.ScopedCommits(commits, s)
 }
 
 func scopeLabel(commits []gitdiff.Commit, s core.CommitScope) string {
@@ -132,7 +126,7 @@ func (u *UI) scopeMenuItems(gtx layout.Context, wt core.Worktree, src uiview.Fil
 	scope := shipview.ScopeOf(wt, src)
 	set := func(s core.CommitScope) {
 		u.setScope(wt, src, s)
-		u.Prs.Hist.StopCompare()
+		u.ReviewOf(src).Hist.StopCompare()
 	}
 	items := []menus.MenuItem{{
 		Id:       "scope-all",
@@ -201,22 +195,31 @@ func (u *UI) scopeMenuItems(gtx layout.Context, wt core.Worktree, src uiview.Fil
 }
 
 func (u *UI) StartCompare(src uiview.FileSource) {
-	h := &u.Prs.Hist
-	h.Folded = false
+	h := &u.ReviewOf(src).Hist
+	u.unfoldCommits()
 	h.Comparing = true
 	h.CompareBranch = src.Branch
 	u.dismissMenus()
 }
 
 func (u *UI) showAllCommits() {
-	u.Prs.Hist.Folded = false
+	u.unfoldCommits()
 	u.dismissMenus()
 }
 
-func (u *UI) cancelCompare() bool {
-	if !u.Prs.Hist.Comparing {
-		return false
+func (u *UI) unfoldCommits() {
+	if !u.state.Settings.CommitsShown {
+		u.sink.Push(core.SetCommitsShown{Shown: true})
 	}
-	u.Prs.Hist.StopCompare()
-	return true
+}
+
+func (u *UI) cancelCompare() bool {
+	stopped := false
+	for _, h := range []*shipview.PullsView{&u.Prs, &u.Br} {
+		if h.Hist.Comparing {
+			h.Hist.StopCompare()
+			stopped = true
+		}
+	}
+	return stopped
 }

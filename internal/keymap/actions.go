@@ -6,7 +6,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/forward"
 )
 
-const KeyTipsLine = "After you do something by hand five times, bento says its key."
+const KeyTipsLine = "After you do something by hand five times, bento shows its shortcut."
 
 const (
 	NewSpace                Action = "space.new"
@@ -152,6 +152,7 @@ const (
 	KeyboardShortcutsKey    Action = "nav.keyboardShortcutsKey"
 	ForwardingPanel         Action = "nav.forwarding"
 	ShareFeedback           Action = "help.shareFeedback"
+	WriteFeedbackOnGitHub   Action = "help.writeFeedbackOnGitHub"
 	Settings                Action = "nav.settings"
 	CycleAppearance         Action = "view.cycleAppearance"
 	SecureKeyboardEntry     Action = "view.secureKeyboardEntry"
@@ -226,6 +227,7 @@ const (
 	ShowBatch               Action = "review.showBatch"
 	DiscardBatch            Action = "review.discardBatch"
 	TogglePullRequests      Action = "tw.pulls"
+	ToggleBranch            Action = "tw.branch"
 	CreatePullRequest       Action = "pr.create"
 	RefreshPulls            Action = "pr.refresh"
 	OpenOnGitHub            Action = "pr.openOnGitHub"
@@ -281,6 +283,8 @@ const (
 	EditorSoftWrap       Action = "editor.softWrap"
 	EditorToggleRendered Action = "editor.toggleRendered"
 	EditorToggleVim      Action = "editor.toggleVim"
+	ServerLog            Action = "editor.serverLog"
+	CodeProblems         Action = "editor.problems"
 	EditorVimKeys        Action = "editor.vimKeys"
 	EditorPinTab         Action = "editor.pinTab"
 	MarkdownBold         Action = "markdown.bold"
@@ -442,6 +446,7 @@ var Actions = []Info{
 	{ToggleCompose, "Compose Tool Window", "Tool Windows", Global},
 	{ToggleTerminalWindow, "Terminal Tool Window", "Tool Windows", Global},
 	{ToggleFind, "Find Tool Window", "Tool Windows", Global},
+	{ToggleBranch, "Branch Tool Window", "Tool Windows", Global},
 	{ToggleTerminal, "Shell Tab of This Worktree", "Tool Windows", Global},
 	{FocusPane, "Focus Active Pane", "Tool Windows", Global},
 	{HideActiveTool, "Hide Active Tool Window", "Tool Windows", Global},
@@ -506,6 +511,7 @@ var Actions = []Info{
 	{KeyboardShortcutsKey, "Keyboard Shortcuts (Second Key)", "Navigation", Global},
 	{ForwardingPanel, forward.PanelName, "Navigation", Global},
 	{ShareFeedback, "Share Feedback…", "Navigation", Global},
+	{WriteFeedbackOnGitHub, "Write Feedback on GitHub", "Navigation", Global},
 	{Settings, "Settings…", "Navigation", Global},
 	{CycleAppearance, "Cycle Appearance", "Navigation", Global},
 	{SecureKeyboardEntry, "Secure Keyboard Entry", "Navigation", Global},
@@ -671,6 +677,8 @@ var Actions = []Info{
 	{EditorSoftWrap, "Soft-Wrap Lines", "Editor", Editor},
 	{EditorToggleRendered, "Toggle Rendered Markdown", "Editor", Editor},
 	{EditorToggleVim, "Toggle Vim Motions", "Editor", Editor},
+	{ServerLog, "Show Language Server Log", "Editor", Editor},
+	{CodeProblems, "Show Problems in Code", "Editor", Editor},
 	{EditorVimKeys, "Show Vim Keys", "Editor", Editor},
 	{EditorPinTab, "Keep Tab Open (Pin)", "Editor", Editor},
 
@@ -740,14 +748,14 @@ var jetbrains = map[Action]Chord{
 	SelectSpace9:           altCmd("9"),
 	NextSpace:              cmd("`"),
 	PreviousSpace:          shiftCmd("`"),
-	RenameSpace:            shift(key.NameF6),
+	RenameSpace:            shiftCmd("R"),
 	MoveSpaceUp:            shiftCmd(key.NameUpArrow),
 	MoveSpaceDown:          shiftCmd(key.NameDownArrow),
 	SpaceSettings:          cmd(";"),
 	SpaceSettingsInSpaces:  cmd(key.NameDownArrow),
 	DeleteSelected:         plain(key.NameDeleteBackward),
 	CopyWorktreePath:       shiftCmd("C"),
-	RenameWorktree:         shift(key.NameF6),
+	RenameWorktree:         shiftCmd("R"),
 	RunToggle:              ctrlAlt("R"),
 	NewTab:                 cmd("T"),
 	NewShellTab:            altCmd("T"),
@@ -852,7 +860,7 @@ var jetbrains = map[Action]Chord{
 	ZoomInterfaceIn:        ctrlAlt("="),
 	ZoomInterfaceOut:       ctrlAlt("-"),
 	ZoomInterfaceReset:     ctrlAlt("0"),
-	ToggleCommit:           cmd("3"),
+	ToggleBranch:           cmd("3"),
 	Commit:                 altCmd("K"),
 	CommitNow:              cmd(key.NameReturn),
 	CommitAndPush:          altCmd(key.NameReturn),
@@ -950,7 +958,7 @@ func prefixOf(p Platform, base map[Action]Chord) map[Action]Chord {
 		}
 		m[ToggleSpaces] = altCmd("1")
 		m[ToggleAgents] = altCmd("2")
-		m[ToggleCommit] = altCmd("3")
+		m[ToggleBranch] = altCmd("3")
 		m[TogglePullRequests] = altCmd("4")
 		m[ToggleFiles] = altCmd("5")
 		m[ToggleCompose] = altCmd("8")

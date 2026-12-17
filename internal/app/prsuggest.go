@@ -40,6 +40,9 @@ func (a *App) prWant(wtID core.ID) (core.PRWant, bool) {
 	if !ok || wt.PR.NoSuggest {
 		return core.PRWant{}, false
 	}
+	if def, known := a.defaults.get(sp.ID); known && wt.Branch == def {
+		return core.PRWant{}, false
+	}
 	a.fresh.mu.Lock()
 	e, seen := a.fresh.byWT[wtID]
 	var f core.Freshness
@@ -206,10 +209,7 @@ func (a *App) offerPRAfterPush(now time.Time, wtID core.ID, what gitdiff.AheadIn
 	var open core.Command = core.OpenCreatePR{WorktreeID: wtID}
 	if !loggedIn {
 		label = core.GitHubSignInLabel
-		a.pulls.mu.Lock()
-		host := a.pulls.space(sp.ID).host
-		a.pulls.mu.Unlock()
-		if a.otherHost(host) {
+		if a.forgeForSpace(sp.ID).isOther() {
 			label, open = core.GitLabSignInLabel, core.OpenGitLabSettings{}
 		}
 	}

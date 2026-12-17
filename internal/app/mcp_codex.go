@@ -67,6 +67,8 @@ func (a *App) configureCodexMCP(st mcpStart, toolsURL string) func(context.Conte
 	}
 }
 
+const maxProjectConfig = 4 << 20
+
 func codexEffectiveServers(fsys files.FS, st mcpStart, effective agent.CodexEffectiveMCP) ([]mcp.Server, error) {
 	known := map[string][]mcp.Server{}
 	add := func(data []byte, source mcp.Source) {
@@ -107,8 +109,10 @@ func codexEffectiveServers(fsys files.FS, st mcpStart, effective agent.CodexEffe
 	}
 	root := st.rootOn(fsys)
 	for d := st.dir; d != "" && d != "/" && d != "."; d = filepath.Dir(d) {
-		if data, err := fsys.ReadFile(filepath.Join(d, ".codex", "config.toml")); err == nil {
-			add(data, mcp.FromProject)
+		if rel, err := filepath.Rel(root, d); err == nil && filepath.IsLocal(rel) {
+			if data, err := files.ReadUnder(fsys, root, filepath.Join(rel, ".codex", "config.toml"), maxProjectConfig); err == nil {
+				add(data, mcp.FromProject)
+			}
 		}
 		if d == root || !strings.HasPrefix(d, root+string(filepath.Separator)) {
 			break

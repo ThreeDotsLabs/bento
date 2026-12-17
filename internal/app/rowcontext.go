@@ -27,14 +27,14 @@ func (a *App) readRowContext(cardID core.ID) {
 		sp, inSpace := a.State.Space(core.ID(it.Param("space")))
 		if !inSpace {
 			use, _ := card.UseRow()
-			url := a.cloneURL(l.Repo, isSSH(use.Param(core.UseParamURL)))
+			url := a.cloneURL(l.Repo, use.Param(core.UseParamURL))
 			have := "origin → " + use.Param(core.UseParamRepo) + " (after the row above)"
 			a.apply(a.now(), core.SetRowFacts{CardID: cardID, ItemID: itemID, Facts: it.Facts, Params: map[string]string{core.AddRemoteParamURL: url, core.AddRemoteParamHave: have}})
 			continue
 		}
 		dir := expandPath(a.Files, sp.Path)
 		a.background(func() {
-			ssh := false
+			origin := ""
 			var lines []string
 			for _, r := range a.remotesOf(dir) {
 				u, _ := a.remoteURLOf(dir, r.Name)
@@ -43,11 +43,11 @@ func (a *App) readRowContext(cardID core.ID) {
 					kind = "SSH"
 				}
 				if r.Name == "origin" {
-					ssh = isSSH(u)
+					origin = u
 				}
 				lines = append(lines, r.Name+" → "+r.Repo+" ("+kind+")")
 			}
-			url := a.cloneURL(l.Repo, ssh)
+			url := a.cloneURL(l.Repo, origin)
 			a.post(func() {
 				c, ok := a.State.Card(cardID)
 				if !ok || !c.Open() {

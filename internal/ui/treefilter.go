@@ -35,9 +35,11 @@ func (u *UI) focusedTreeFilter() (*uiview.TreeFilter, string, bool) {
 		if wt, ok := u.DockWorktree(); ok {
 			return u.CommitFilter(wt.ID), "commit", true
 		}
-	case uiview.AreaPulls:
-		if wt, ok := u.DockWorktree(); ok && u.Prs.FilesFrame == u.Prs.Frame {
-			return u.PullsFilter(wt, u.Prs.Src), "pulls", true
+	case uiview.AreaPulls, uiview.AreaBranch:
+		if v := u.Review(); v.FilesFrame == v.Frame {
+			if wt, ok := u.DockWorktree(); ok {
+				return u.PullsFilter(wt, v.Src), v.FilterID(), true
+			}
 		}
 	case uiview.AreaFiles:
 		if _, _, wt, ok := u.activeWorktreeRow(); ok {

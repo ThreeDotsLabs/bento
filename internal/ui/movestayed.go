@@ -136,7 +136,7 @@ func stayedJoinLeaves(rows []uiview.ConfirmRow, shells bool) []string {
 	var out []string
 	for _, r := range rows {
 		switch {
-		case r.Kind == "Ignored", r.Id == "move-there", r.Id == "move-taken", r.Id == "move-held", r.Id == "move-secrets",
+		case strings.HasPrefix(r.Id, "move-ignored"), r.Id == "move-there", r.Id == "move-taken", r.Id == "move-held", r.Id == "move-secrets",
 			r.Id == "move-copy", r.Id == "move-room", strings.HasPrefix(r.Id, "move-end-typed"):
 			out = append(out, r.Id)
 		case !shells && (r.Id == "move-tabs" || strings.HasPrefix(r.Id, "move-shells-run")):

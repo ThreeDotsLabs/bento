@@ -65,23 +65,15 @@ func (u *SettingsView) accountList(gtx layout.Context) layout.Dimensions {
 	}))
 	p.list.Axis = layout.Vertical
 	gtx.Constraints.Min.Y = 0
-	return u.OverlayPageList(gtx, &p.list, 2, func(gtx layout.Context, i int) layout.Dimensions {
-		if i == 1 {
-			return u.forNewSpaces(gtx)
+	n := 1
+	if !p.groupTop {
+		n = 2
+	}
+	return u.OverlayPageList(gtx, &p.list, n, func(gtx layout.Context, i int) layout.Dimensions {
+		if i == newAgentsGroupInList {
+			return layout.Inset{Top: 8, Left: 12, Right: 12, Bottom: 12}.Layout(gtx, u.newAgentsGroup)
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-	})
-}
-
-func (u *SettingsView) forNewSpaces(gtx layout.Context) layout.Dimensions {
-	return layout.Inset{Top: 8, Left: 12, Right: 12, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(u.lookHeading("settings-section:for-new-spaces", "For new spaces", nil)),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return InWell(gtx, wellAlone, u.newSpaceAgentRow)
-			}),
-		)
 	})
 }
 
@@ -164,7 +156,7 @@ func (u *SettingsView) accountRow(gtx layout.Context, c *widget.Clickable, a cor
 											if !isDefault {
 												return layout.Dimensions{}
 											}
-											return layout.Inset{Left: 8}.Layout(gtx, u.Area("account-default:"+string(a.ID), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "new agents use it").Layout))
+											return layout.Inset{Left: 8}.Layout(gtx, u.newAgentsUseIt(a.Agent, a))
 										}),
 									)
 								}),
@@ -268,9 +260,22 @@ func (u *SettingsView) accountDetail(gtx layout.Context) layout.Dimensions {
 		p.replacing, p.renaming = false, false
 		p.newToken.SetText("")
 	}
-	if p.rename.Clicked(gtx) && !a.Project() {
+	submitted := false
+	for {
+		ev, ok := p.name.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, ok := ev.(widget.SubmitEvent); ok && p.renaming {
+			submitted = true
+		}
+	}
+	name := strings.TrimSpace(p.name.Text())
+	if submitted && name == a.Name {
+		p.renaming = false
+	} else if (p.rename.Clicked(gtx) || submitted && name != "") && !a.Project() {
 		next := a
-		next.Name = strings.TrimSpace(p.name.Text())
+		next.Name = name
 		u.updateAccount(a, next)
 		if p.err == "" {
 			p.renaming = false
@@ -885,7 +890,7 @@ func (u *SettingsView) accountTestAll(gtx layout.Context) layout.Dimensions {
 		}
 	}
 	rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: 12, Right: 12, Top: 9, Bottom: 10}.Layout(gtx, u.detailNote("A test gets the key the account's way, then asks the agent itself one word with it, or its provider where that is free. A failure names the way and its error line. The key is never shown."))
+		return layout.Inset{Left: 12, Right: 12, Top: 9, Bottom: 10}.Layout(gtx, u.detailNote("Resolves the key and sends a one-word test via the agent or provider. Failures show the source and error line; the key is never displayed."))
 	}))
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeNote, theme.TextDim, "Test All").Layout),

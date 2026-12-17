@@ -206,7 +206,7 @@ func (u *WindowView) agentsSelHeader(gtx layout.Context) layout.Widget {
 		return nil
 	}
 	text := fmt.Sprintf("· %d selected", len(s.Rows))
-	sentence := kit.Plural(len(s.Rows), "agent", "agents") + " selected: Esc or the cross ends the selection"
+	sentence := kit.Plural(len(s.Rows), "agent", "agents") + " selected (Esc to clear)"
 	return func(gtx layout.Context) layout.Dimensions {
 		m := &s.accounts
 		m.Area.AbsolutePosition = true
@@ -223,8 +223,12 @@ func (u *WindowView) agentsSelHeader(gtx layout.Context) layout.Widget {
 				}, func() []menus.MenuItem { return u.MoveToAccountSub(u.SelectedAgents()) })
 			}()
 		}
+		gap := gtx.Dp(theme.PadSmall)
+		cross := gtx.Dp(18)
+		textMax := max(0, gtx.Constraints.Max.X-gap-cross)
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, textMax)
 				return u.TextTip(gtx, "agents:selected", sentence, kit.LabelledBox("agents:selected", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text).Layout))
 			}),
 			kit.Hspace(theme.PadSmall),

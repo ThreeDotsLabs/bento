@@ -141,23 +141,23 @@ func (f FullDisk) Words() FullWords {
 	case f.Place == FullRemote:
 		w.Note = "Clean Up runs on " + f.Host + " and removes only what bento made there."
 	case f.Place == FullMachine:
-		w.Note = "It is this machine's disk: space freed anywhere on it helps."
+		w.Note = "This is this machine's disk; freeing space anywhere on it helps."
 	case f.Place == FullMac && f.Engine == "OrbStack":
-		w.Note = "OrbStack's disk grows with " + possessive(computer) + ": Clean Up frees what bento made; free space on " + computer + " does the rest."
+		w.Note = "OrbStack shares " + possessive(computer) + " disk. Clean Up frees what bento created; freeing space on " + computer + " does the rest."
 	case f.Place == FullMac:
-		w.Note = f.Engine + "'s disk can't grow while " + possessive(computer) + " is full: Clean Up frees what bento made; free space on " + computer + " does the rest."
+		w.Note = f.Engine + "'s disk can't grow while " + possessive(computer) + " disk is full. Clean Up frees what bento created; freeing space on " + computer + " does the rest."
 	case f.Engine == "Docker Desktop":
-		w.Note = "Its size is set in Docker Desktop's Settings › Resources › Disk usage limit."
+		w.Note = "Resize the disk in Docker Desktop's Settings › Resources › Disk usage limit."
 	case f.Engine == "Rancher Desktop":
-		w.Note = "Its size is set in Rancher Desktop's Preferences › Virtual Machine."
+		w.Note = "Resize the disk in Rancher Desktop's Preferences › Virtual Machine."
 	case f.Engine == "Colima":
-		w.Note = "Colima grows it when it starts with a bigger size: " + w.Command + " (it stops every container in it)."
+		w.Note = "Colima resizes on restart: " + w.Command + " (stops all containers in it)."
 	case f.Engine == "Lima":
-		w.Note = w.Command + " grows it; it stops the VM and every container in it."
+		w.Note = w.Command + " resizes it (stops the VM and all containers in it)."
 	case f.Engine == "OrbStack":
-		w.Note = "OrbStack's disk grows with " + possessive(computer) + ": Clean Up frees what bento made; free space on " + computer + " does the rest."
+		w.Note = "OrbStack shares " + possessive(computer) + " disk. Clean Up frees what bento created; freeing space on " + computer + " does the rest."
 	default:
-		w.Note = "Its size is set where Docker's machine was made."
+		w.Note = "Resize the disk where Docker's VM was created."
 	}
 	if f.Read() {
 		w.Cleaned = fmt.Sprintf("Freed %s; %s free on %s.", sizeText(f.Freed), sizeText(f.Free()), disk)
@@ -166,11 +166,11 @@ func (f FullDisk) Words() FullWords {
 	}
 	switch {
 	case f.Engine == "Docker Desktop" && f.Place != FullRemote:
-		w.CleanedNote = "Docker Desktop's own Clean up (Troubleshoot › Clean / Purge data) frees more, its other projects' data too."
+		w.CleanedNote = "Docker Desktop's Clean up (Troubleshoot › Clean / Purge data) frees more, including other projects' data."
 	case f.Place == FullRemote:
-		w.CleanedNote = "docker system prune on " + f.Host + " frees more, other projects' unused data too."
+		w.CleanedNote = "docker system prune on " + f.Host + " frees more, including other projects' unused data."
 	default:
-		w.CleanedNote = "docker system prune frees more, other projects' unused data too."
+		w.CleanedNote = "docker system prune frees more, including other projects' unused data."
 	}
 	return w
 }

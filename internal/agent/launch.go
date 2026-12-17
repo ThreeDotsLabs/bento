@@ -71,6 +71,7 @@ type Launch struct {
 	UserSession        bool
 	OwnSettings        string
 	NoSettings         bool
+	OwnSettingsIn      string
 	MacSandbox         *MacSandboxLine
 	Restricted         bool
 	ProjectFiles       core.FilesAccess
@@ -200,7 +201,29 @@ func (l Launch) mcpAndChannel() (mcp, channel string) {
 	if l.ManagedMCP {
 		return "", ""
 	}
-	return l.MCPConfig, l.Channel
+	return WithRepoServers(l.MCPConfig, l.RepoMCP.Servers), l.Channel
+}
+
+func WithRepoServers(cfg string, servers map[string]json.RawMessage) string {
+	if len(servers) == 0 {
+		return cfg
+	}
+	top := map[string]map[string]json.RawMessage{}
+	if cfg != "" {
+		if json.Unmarshal([]byte(cfg), &top) != nil {
+			return cfg
+		}
+	}
+	if top["mcpServers"] == nil {
+		top["mcpServers"] = map[string]json.RawMessage{}
+	}
+	for name, def := range servers {
+		if _, taken := top["mcpServers"][name]; !taken {
+			top["mcpServers"][name] = def
+		}
+	}
+	b, _ := json.Marshal(top)
+	return string(b)
 }
 
 func (l Launch) claudeArgs() []string {
@@ -225,6 +248,12 @@ func (l Launch) claudeArgs() []string {
 	args = append(args, ClaudeModelArgs(l.Model)...)
 	if mcp != "" {
 		args = append(args, "--mcp-config", mcp, "--allowedTools", "mcp__bento__*")
+	}
+	if l.RepoMCP.Strict {
+		args = append(args, StrictMCPFlag)
+	}
+	if l.RepoMCP.NoRepoSettings {
+		args = append(args, RepoSettingsOff...)
 	}
 	if channel != "" && l.HookURL != "" {
 		args = append(args, ChannelArgs(channel, l.HookURL)...)
@@ -464,12 +493,20 @@ func mcpPermissions(settings map[string]any, ask, deny []string) {
 	}
 }
 
+const StrictMCPFlag = "--strict-mcp-config"
+
+var RepoSettingsOff = []string{"--setting-sources", "user"}
+
 func repoAnswers(settings map[string]any, repo mcp.Answers) {
-	if len(repo.Enabled) > 0 {
-		settings["enabledMcpjsonServers"] = repo.Enabled
-	}
 	if len(repo.Disabled) > 0 {
 		settings["disabledMcpjsonServers"] = repo.Disabled
+	}
+	if len(repo.Plugins) > 0 {
+		off := map[string]bool{}
+		for _, p := range repo.Plugins {
+			off[p] = false
+		}
+		settings["enabledPlugins"] = off
 	}
 }
 

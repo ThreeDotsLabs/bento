@@ -8,8 +8,10 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
+	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
@@ -345,13 +347,17 @@ func (u *UI) spaceFileLook(x *uiview.RowView) lookParts {
 	if f.diffed {
 		p.aside = shipview.TextDiffStat(f.fd)
 	}
-	p.sub, p.caution = u.spaceFileWords(f)
+	p.sub, p.caution = u.spaceFileWords(x.It, f)
 	return p
 }
 
-func (u *UI) spaceFileWords(f *spaceFileRead) (string, bool) {
+func (u *UI) spaceFileWords(it core.ApprovalItem, f *spaceFileRead) (string, bool) {
 	if f.err != nil {
 		return "the new text doesn't read: " + f.err.Error(), true
+	}
+	if len(f.asks) > 0 {
+		space, sb, _ := u.spaceFilePlace(it, f.asks)
+		return oswords.Say(spacesettings.FileAsksWords(space, f.asks, sb)), true
 	}
 	was, now := f.was, f.now
 	var parts []string

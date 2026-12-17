@@ -13,6 +13,7 @@ const (
 	RunParamNotice   = "notice"
 	RunParamLanguage = "language"
 	RunParamPath     = "path"
+	RunParamRuntime  = "runtime"
 	RunParamWhen     = "when"
 	RunParamIn       = "in"
 	RunParamAlso     = "also"

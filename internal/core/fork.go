@@ -17,6 +17,8 @@ func (ForkConversation) isCommand() {}
 
 const ForkWaitsWords = "a fork already waits for this turn"
 
+const WholeTurnsWords = ": copying mid-turn would take half an answer"
+
 func (s *State) ForkRefused(paneID ID, now time.Time) string {
 	return s.ForkRefusedFor(paneID, "", "", now)
 }

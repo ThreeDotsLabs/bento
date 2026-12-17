@@ -363,7 +363,7 @@ func (u *CodeView) drawProse(gtx layout.Context, id, label string, spans []Prose
 		}
 		for _, rc := range l.LinkRects() {
 			c := clip.Rect(rc).Push(gtx.Ops)
-			pointer.CursorPointer.Add(gtx.Ops)
+			kit.LinkCursor(gtx.Ops)
 			if link, _ := l.linkUnder(rc.Min); strings.HasPrefix(link, mdPathLink) {
 				kit.SemanticArea(gtx, "md-path:"+strings.TrimPrefix(link, mdPathLink))
 			}

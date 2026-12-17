@@ -88,6 +88,7 @@ type SettingsState struct {
 	sleepAfter                                                                                              widget.Enum
 	fixedShell, fixedAgent                                                                                  widget.Bool
 	feedbackIcon                                                                                            widget.Bool
+	sidebar                                                                                                 []*sidebarTick
 	doneSound, inputSound, messageSound                                                                     widget.Editor
 	blockAgentEscape                                                                                        widget.Bool
 	shellRerun                                                                                              widget.Bool
@@ -165,6 +166,7 @@ func (u *SettingsView) SeedSettingsForm(state *core.State) {
 	u.Settings.resumePrompt.SetText(st.ResumePromptText())
 	u.Settings.fixedShell.Value, u.Settings.fixedAgent.Value = st.FixedShellTitles, st.FixedAgentTitles
 	u.Settings.feedbackIcon.Value = !st.FeedbackIconOff
+	u.Settings.seedSidebar(st)
 	for ed, text := range map[*widget.Editor]string{&u.Settings.doneSound: st.SoundDone, &u.Settings.inputSound: st.SoundInput, &u.Settings.messageSound: st.SoundMessage, &u.Settings.prSound: st.SoundPR} {
 		ed.SingleLine = true
 		ed.SetText(text)
@@ -519,6 +521,7 @@ func (u *SettingsView) LayoutSettingsDialog(gtx layout.Context) layout.Dimension
 			st.Pop()
 		}
 	}
+	u.mcpSwitchOverlay(gtx, size)
 	u.titleBarArea(gtx, image.Pt(size.X, gtx.Dp(theme.TitleBarHeight)))
 	u.settingsGripArea(gtx, &s.Win.grip, size)
 	u.settleSettings(gtx)

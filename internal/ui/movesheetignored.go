@@ -65,7 +65,7 @@ func (u *UI) moveIgnoredBlock(spec *uiview.ConfirmSpec, ms moveSheet, f core.Mov
 				what = "all go but " + kit.Plural(len(keys), "file", "files") + " with keys or tokens"
 			}
 		}
-		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-ignored-all", Kind: "Ignored", Prose: true,
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-ignored-all", Kind: goesKind(n > 0), KindAccent: n > 0, Prose: true,
 			Name: kit.Plural(n, "file git ignores", "files git ignores") + " · " + sizeWords(size), What: what})
 	case core.IgnoredNone:
 		m = ignoredRowsChose(spec, f, remEnv, to, u.state.PlaceName(from.RemEnv), moveIgnoredShown, "move-ignored:", choice, keep)
@@ -73,12 +73,16 @@ func (u *UI) moveIgnoredBlock(spec *uiview.ConfirmSpec, ms moveSheet, f core.Mov
 		stays := u.state.PlaceName(from.RemEnv)
 		for i := range spec.Rows {
 			if r := &spec.Rows[i]; r.Tick && strings.HasPrefix(r.Id, "move-ignored:") && r.Greyed == "" {
-				size, _, _ := strings.Cut(r.What, " · ")
-				size, _, _ = strings.Cut(size, ": ")
-				r.On, r.Greyed, r.Warn = false, ignoredNoneWhy(stays, size), false
+				var size string
+				for _, w := range m.words {
+					if w.id == r.Id {
+						size = w.size
+					}
+				}
+				r.On, r.Greyed, r.Warn, r.Kind = false, ignoredNoneWhy(stays, size), false, goesKind(false)
 			}
 		}
-		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-ignored-none", Kind: "Ignored", Prose: true,
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-ignored-none", Kind: goesKind(false), Prose: true,
 			Name: kit.Plural(len(f.Ignored), "file git ignores stays", "files git ignores stay") + " in the folder on " + u.state.PlaceName(from.RemEnv)})
 	default:
 		m = ignoredRowsChose(spec, f, remEnv, to, u.state.PlaceName(from.RemEnv), moveIgnoredShown, "move-ignored:", choice, keep)

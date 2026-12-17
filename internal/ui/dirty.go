@@ -65,13 +65,13 @@ func (u *UI) DirtyLabel(wt core.ID) string {
 	return d.Label()
 }
 
-func (u *UI) dirtyCount(gtx layout.Context, id, text string) layout.Dimensions {
-	return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Area(id, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "±"+text).Layout))
+func (u *UI) dirtyCount(gtx layout.Context, id string) layout.Dimensions {
+	return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Area(id, u.Label(theme.FontUI, theme.TextSizeNote, u.MarkInk(theme.TextDim), "±").Layout))
 }
 
-func (u *UI) DirtyCountTip(gtx layout.Context, id, text, sentence string) layout.Dimensions {
+func (u *UI) DirtyCountTip(gtx layout.Context, id, sentence string) layout.Dimensions {
 	return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.TextTip(gtx, id, sentence, u.Area(id, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "±"+text).Layout))
+		return u.TextTip(gtx, id, sentence, u.Area(id, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "±").Layout))
 	})
 }
 
@@ -142,7 +142,7 @@ func (u *UI) dirtyFailed(gtx layout.Context, id string) layout.Dimensions {
 }
 
 func (u *UI) onRemEnvRow(wt core.Worktree) bool {
-	if wt.RemEnv == "" || u.state.RemEnvGone(wt) {
+	if u.state.RemEnvGone(wt) {
 		return false
 	}
 	_, ok := u.state.RemEnv(wt.RemEnv)
@@ -177,7 +177,7 @@ func (u *UI) DirtyBadge(gtx layout.Context, spaceName string, wt core.Worktree) 
 		}
 		return layout.Dimensions{}
 	}
-	dims := u.dirtyCount(gtx, "dirty:"+spaceName+"/"+wt.Branch, text)
+	dims := u.dirtyCount(gtx, "dirty:"+spaceName+"/"+wt.Branch)
 	d, _ := u.DirtyOf(wt.ID)
 	u.layoutDirtyHint(gtx, dims.Size, wt, d)
 	return dims
@@ -227,7 +227,7 @@ func (u *UI) DirtyRollup(gtx layout.Context, sp core.Space) layout.Dimensions {
 		if len(failedRemote) > 0 {
 			tip += "\nNot counted: " + strings.Join(failedRemote, ", ") + ": the mark on its row says why"
 		}
-		return u.DirtyCountTip(gtx, "dirty-rollup:"+sp.Name, core.Dirty{Known: true, Files: n}.Label(), tip)
+		return u.DirtyCountTip(gtx, "dirty-rollup:"+sp.Name, tip)
 	}
 	if failed == 0 {
 		return sum(gtx)
@@ -272,7 +272,7 @@ func (u *UI) layoutDirtyHint(gtx layout.Context, anchor image.Point, wt core.Wor
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			wrapped(head, theme.Text),
 			kit.Vspace(3),
-			wrapped("Hover the row for the list; right-click › Commit… to commit them. Untracked files count too.", theme.TextDim),
+			wrapped("Hover a row for changed files; right-click › Commit… to commit. Includes untracked files.", theme.TextDim),
 			kit.Vspace(theme.PadSmall),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,

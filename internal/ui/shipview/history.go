@@ -21,8 +21,8 @@ import (
 )
 
 type historyView struct {
-	Folded        bool
 	fold          widget.Clickable
+	clear         widget.Clickable
 	rows          map[string]*widget.Clickable
 	swaps         map[string]*widget.Clickable
 	menus         map[string]*menus.Menu
@@ -76,6 +76,9 @@ func (h *historyView) StopCompare() {
 }
 
 func ScopeOf(wt core.Worktree, src uiview.FileSource) core.CommitScope {
+	if src.Commit != "" {
+		return core.CommitScope{}
+	}
 	if src.Branch {
 		return wt.PR.Branch.Scope
 	}
@@ -90,25 +93,41 @@ func rangeScope(commits []gitdiff.Commit, i, j int) core.CommitScope {
 }
 
 func InScope(commits []gitdiff.Commit, s core.CommitScope, i int) bool {
-	if s.All() {
-		return false
+	newest, oldest := scopeBounds(commits, s)
+	return newest >= 0 && i >= newest && i <= oldest
+}
+
+func ScopedCommits(commits []gitdiff.Commit, s core.CommitScope) []gitdiff.Commit {
+	newest, oldest := scopeBounds(commits, s)
+	if newest < 0 || oldest < newest {
+		return nil
 	}
-	newest, oldest := -1, len(commits)
+	if oldest >= len(commits) {
+		oldest = len(commits) - 1
+	}
+	return commits[newest : oldest+1]
+}
+
+func scopeBounds(commits []gitdiff.Commit, s core.CommitScope) (newest, oldest int) {
+	newest, oldest = -1, len(commits)
+	if s.All() {
+		return
+	}
 	for k, c := range commits {
 		if c.OID == s.To {
 			newest = k
 		}
-		if c.OID+"^" == s.From || c.OID == s.From {
+		switch {
+		case c.OID == s.From:
+			oldest = k - 1
+		case len(s.From) == len(c.OID)+1 && s.From[len(c.OID)] == '^' && s.From[:len(c.OID)] == c.OID:
 			oldest = k
-			if c.OID == s.From {
-				oldest = k - 1
-			}
 		}
 	}
-	return newest >= 0 && i >= newest && i <= oldest
+	return
 }
 
-func dayOf(now, t time.Time) string {
+func DayOf(now, t time.Time) string {
 	y, m, d := now.Date()
 	ty, tm, td := t.Date()
 	switch {
@@ -149,9 +168,15 @@ func (v *PullsView) layoutCommits(u *ShipView, gtx layout.Context, wt core.Workt
 	set := func(s core.CommitScope) {
 		u.Sink().Push(core.SetCommitScope{WorktreeID: wt.ID, Branch: src.Branch, Scope: s})
 	}
+	shown := u.State().Settings.CommitsShown
+	if h.clear.Clicked(gtx) {
+		set(core.CommitScope{})
+		h.Anchor = ""
+		h.fold.Clicked(gtx)
+	}
 	if h.fold.Clicked(gtx) {
-		h.Folded = !h.Folded
-		if h.Folded {
+		u.Sink().Push(core.SetCommitsShown{Shown: !shown})
+		if shown {
 			h.StopCompare()
 		}
 	}
@@ -173,7 +198,6 @@ func (v *PullsView) layoutCommits(u *ShipView, gtx layout.Context, wt core.Workt
 		if h.swap(c.OID).Clicked(gtx) {
 			swapped = c.OID
 			h.Anchor, h.Comparing, h.CompareBranch = c.OID, true, src.Branch
-			h.Folded = false
 		}
 	}
 	for i, c := range commits {
@@ -200,55 +224,17 @@ func (v *PullsView) layoutCommits(u *ShipView, gtx layout.Context, wt core.Workt
 			h.Anchor = c.OID
 		}
 	}
-	title := "Commits"
-	if ok {
-		title = fmt.Sprintf("Commits (%d)", len(commits))
-	}
+	folded := !shown && !h.Comparing
+	newest, oldest := scopeBounds(commits, scope)
 	rows := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if h.Comparing {
 				return v.layoutCompareBar(u, gtx)
 			}
-			ic := u.Icons().Expanded
-			if h.Folded {
-				ic = u.Icons().Collapsed
-			}
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return h.fold.Layout(gtx, kit.Labelled("commits:fold", func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X = gtx.Constraints.Max.X
-						return layout.Inset{Left: theme.Pad, Top: theme.PadSmall, Bottom: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions { return uiview.SmallIcon(gtx, ic, theme.IconChevron) }),
-								kit.Hspace(theme.PadSmall),
-								layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, title).Layout),
-								layout.Flexed(1, layout.Spacer{}.Layout),
-							)
-						})
-					}))
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if len(commits) < 2 {
-						return layout.Dimensions{}
-					}
-					return layout.Inset{Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.Tipped(gtx, "tip:commits-compare", "Pick two commits and see only what changed between them", func(gtx layout.Context) layout.Dimensions {
-							return u.QuietControl(gtx, &h.compare, "commits:compare", func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return kit.SmallIconColour(gtx, u.Icons().Compare, theme.IconInline, colourOf(h.compare.Hovered(), theme.Accent, theme.TextDim))
-									}),
-									kit.Hspace(2),
-									layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Compare").Layout),
-								)
-							})
-						})
-					})
-				}),
-			)
+			return v.commitsRow(u, gtx, commits, ok, scope, folded)
 		}),
 	}
-	if h.Folded {
+	if folded {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 	}
 	rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -275,7 +261,7 @@ func (v *PullsView) layoutCommits(u *ShipView, gtx layout.Context, wt core.Workt
 	}
 	lastDay := ""
 	for i, c := range commits {
-		if dd := dayOf(gtx.Now, c.When); dd != lastDay {
+		if dd := DayOf(gtx.Now, c.When); dd != lastDay {
 			items = append(items, item{day: dd, commit: -1})
 			lastDay = dd
 		}
@@ -316,7 +302,7 @@ func (v *PullsView) layoutCommits(u *ShipView, gtx layout.Context, wt core.Workt
 				return layout.Inset{Left: theme.Pad * 2, Top: 4, Bottom: 2}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, it.day).Layout)
 			}
 			c := commits[it.commit]
-			on := InScope(commits, scope, it.commit)
+			on := newest >= 0 && it.commit >= newest && it.commit <= oldest
 			anchored := h.Comparing && h.Anchor == c.OID
 			row := func(gtx layout.Context) layout.Dimensions {
 				return u.ClickRow(gtx, h.row(c.OID), "commit:"+c.Short, on, 24, func(gtx layout.Context) layout.Dimensions {
@@ -349,6 +335,92 @@ func (v *PullsView) layoutCommits(u *ShipView, gtx layout.Context, wt core.Workt
 		})
 	}))
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+}
+
+func (v *PullsView) commitsRow(u *ShipView, gtx layout.Context, commits []gitdiff.Commit, read bool, scope core.CommitScope, folded bool) layout.Dimensions {
+	h := &v.Hist
+	ic := u.Icons().Expanded
+	if folded {
+		ic = u.Icons().Collapsed
+	}
+	count, picked := "", ""
+	if read {
+		count = uiview.Itoa(len(commits))
+	}
+	if !scope.All() {
+		in := ScopedCommits(commits, scope)
+		switch {
+		case len(in) == 1:
+			count, picked = fmt.Sprintf("%d of %d", 1, len(commits)), in[0].Short
+		case len(in) > 1:
+			count, picked = fmt.Sprintf("%d of %d", len(in), len(commits)), in[len(in)-1].Short+" – "+in[0].Short
+		default:
+			count, picked = kit.Plural(scope.Count, "commit", "commits"), scope.Range()
+		}
+	}
+	return u.ClickRow(gtx, &h.fold, "commits:fold", false, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: gridInset(0), Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return gridLead(gtx, "commits",
+						func(gtx layout.Context) layout.Dimensions { return uiview.SmallIcon(gtx, ic, theme.IconChevron) },
+						func(gtx layout.Context) layout.Dimensions {
+							return kit.SmallIconColour(gtx, u.Icons().Commit, theme.IconInline, theme.TextDim)
+						})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+						layout.Rigid(u.Area("name:commits", u.Label(theme.FontUIMedium, theme.TextSize, kit.RowInk(gtx, theme.Text), "Commits").Layout)),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if count == "" {
+								return layout.Dimensions{}
+							}
+							return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Area("commits:count:"+count, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, count).Layout))
+						}),
+					)
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					if picked == "" {
+						return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
+					}
+					return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.Accent, picked)
+							l.MaxLines = 1
+							return u.Area("commits:picked:"+picked, l.Layout)(gtx)
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if picked == "" {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return u.TextTip(gtx, "commits:clear", "Show every commit again", func(gtx layout.Context) layout.Dimensions {
+							return u.IconButton(gtx, &h.clear, "commits:clear", u.Icons().Close, false, theme.ControlBarH)
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if folded || len(commits) < 2 {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return u.QuietControl(gtx, &h.compare, "commits:compare", func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return kit.SmallIconColour(gtx, u.Icons().Compare, theme.IconInline, colourOf(h.compare.Hovered(), theme.Accent, theme.TextDim))
+								}),
+								kit.Hspace(2),
+								layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Compare").Layout),
+							)
+						})
+					})
+				}),
+			)
+		})
+	})
 }
 
 func (v *PullsView) compareFromHere(u *ShipView, gtx layout.Context, c gitdiff.Commit) layout.Dimensions {

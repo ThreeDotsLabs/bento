@@ -158,8 +158,10 @@ func pathless(err error) error {
 }
 
 func settingsUnread(err error) string {
-	return "Its .bento/space.yml could not be read. " + errWords(err)
+	return upperFirst(settingsUnreadWhy) + ". " + errWords(err)
 }
+
+const settingsUnreadWhy = "its .bento/space.yml could not be read"
 
 func isGits(err error) bool {
 	var c *gitcmd.Error

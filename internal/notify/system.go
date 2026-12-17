@@ -18,11 +18,14 @@ import (
 //go:embed sounds/*.wav
 var sounds embed.FS
 
+var nativePlay func(path string) error
+
 type SystemPlayer struct {
 	fsys    files.FS
 	program string
 	args    []string
 	lookErr error
+	native  func(path string) error
 	run     func(spawn.Cmd) error
 	once    sync.Once
 	dir     string
@@ -30,9 +33,10 @@ type SystemPlayer struct {
 }
 
 func NewSystemPlayer(fsys files.FS) *SystemPlayer {
-	p := &SystemPlayer{fsys: fsys, run: runToEnd}
-	switch runtime.GOOS {
-	case "darwin":
+	p := &SystemPlayer{fsys: fsys, run: runToEnd, native: nativePlay}
+	switch {
+	case p.native != nil:
+	case runtime.GOOS == "darwin":
 		p.program, p.lookErr = exec.LookPath("afplay")
 	default:
 		if path, err := exec.LookPath("paplay"); err == nil {
@@ -58,6 +62,12 @@ func (p *SystemPlayer) Play(kind Kind, custom string) error {
 				return
 			}
 			path = filepath.Join(p.dir, kind.String()+".wav")
+		}
+		if p.native != nil {
+			if err := p.native(path); err != nil {
+				log.Printf("notify: playing %s: %v", path, err)
+			}
+			return
 		}
 		args := append(slices.Clone(p.args), path)
 		if err := p.run(spawn.Cmd{Path: p.program, Args: args, Env: p.fsys.Environ()}); err != nil {

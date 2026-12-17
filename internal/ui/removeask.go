@@ -103,7 +103,7 @@ func removeQuestion(ask core.RemoveAsk, wt core.Worktree, at removeWhere) (spec 
 	onBranch := wt.Branch != "" && wt.Branch != "HEAD" && !ask.NoBranch
 	if ask.Gone {
 		spec.Title = fmt.Sprintf("Remove %s?", onPlace)
-		spec.Message = fmt.Sprintf("%s's folder on %s is gone (%s). Remove makes git forget it; nothing is left to set aside.", name, at.place, at.folder)
+		spec.Message = fmt.Sprintf("%s's folder on %s is gone (%s). Remove unregisters it from git.", name, at.place, at.folder)
 		spec.Action, spec.Safe = "Remove", true
 		spec.Cmd = core.RemoveWorktree{ID: wt.ID, Force: true, KeepDefaults: true, Answered: ask.ID, DeleteBranch: ask.BranchSet && ask.DeleteBranch}
 		spec.Branch, spec.BranchName = false, ""
@@ -173,7 +173,7 @@ func removeQuestion(ask core.RemoveAsk, wt core.Worktree, at removeWhere) (spec 
 		lines, ids := askLines("file", files, statusPath)
 		row := uiview.ConfirmRow{Id: "files", Kind: "Uncommitted", Lost: !setAside, Lines: lines, LineIds: ids}
 		if setAside {
-			row.What = counted(n, "uncommitted file", "uncommitted files") + " · " + verb(n, "waits", "wait") + " 7 days in bento's trash"
+			row.What = counted(n, "uncommitted file", "uncommitted files") + " · kept 7 days in bento's trash"
 		}
 		spec.Rows = append(spec.Rows, row)
 	}
@@ -203,7 +203,7 @@ func removeQuestion(ask core.RemoveAsk, wt core.Worktree, at removeWhere) (spec 
 	if n := len(subs); n > 0 {
 		row := uiview.ConfirmRow{Id: "submodules", Kind: "Submodules", Lost: !waits, Lines: subs, LineIds: idsOf("submodule", n)}
 		if waits {
-			row.What = counted(n, "submodule", "submodules") + " · " + verb(n, "waits", "wait") + " 7 days in bento's trash"
+			row.What = counted(n, "submodule", "submodules") + " · kept 7 days in bento's trash"
 		}
 		spec.Rows = append(spec.Rows, row)
 	}
@@ -212,8 +212,8 @@ func removeQuestion(ask core.RemoveAsk, wt core.Worktree, at removeWhere) (spec 
 	}
 	if lines := ignoredLines(ask.Ignored, ask.Own, ask.IgnoredFiles); len(lines) > 0 {
 		row := uiview.ConfirmRow{Id: "ignored", Kind: "Ignored by git", Lost: !waits, Lines: lines, LineIds: idsOf("ignored", len(lines))}
-		if words, one := askIgnoredWords(ask); waits && words != "" {
-			row.What = words + " · " + map[bool]string{true: "waits", false: "wait"}[one] + " 7 days in bento's trash"
+		if words, _ := askIgnoredWords(ask); waits && words != "" {
+			row.What = words + " · kept 7 days in bento's trash"
 		}
 		spec.Rows = append(spec.Rows, row)
 	}
@@ -276,11 +276,11 @@ func nestedLines(files []string, kept bool) (lines, rest []string) {
 			rest = append(rest, f)
 			continue
 		}
-		end := "it waits 7 days with the rest"
+		end := "kept 7 days with the rest"
 		if !kept {
-			end = "it is deleted with the checkout"
+			end = "deleted with the checkout"
 		}
-		lines = append(lines, p+" · a repository of its own: git doesn't look into it; "+end)
+		lines = append(lines, p+" · git doesn't track inside it, "+end)
 	}
 	return lines, rest
 }
@@ -306,14 +306,14 @@ func submoduleLines(subs, files []string, held, gone string) (lines, rest []stri
 }
 
 const (
-	submoduleWaits = "What only it holds (commits no remote has, a stash, changed files, the submodules inside it) waits 7 days in bento's trash with the rest."
-	modulesWaits   = "its repository waits 7 days with the rest; bento doesn't look inside it."
+	submoduleWaits = "Unpushed commits, stashes, changed files, and inner submodules are kept 7 days in bento's trash."
+	modulesWaits   = "kept 7 days with the rest (bento doesn't read inside it)."
 )
 
 func placeOutcome(noUndo, place string) string {
 	switch {
 	case noUndo == "":
-		return "Its files wait 7 days in bento's trash on " + place + ": Restore brings them back."
+		return "Its files are kept 7 days in bento's trash on " + place + ". Restore brings them back."
 	case strings.HasSuffix(noUndo, "can't be undone"):
 		return noUndo + "."
 	}

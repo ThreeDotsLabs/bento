@@ -94,7 +94,7 @@ func (a *App) makeStarAsk(byHand bool, then func(core.Notice)) {
 }
 
 func starNotice(auth forge.AuthState, token bool, source, count string) core.Notice {
-	body := "If bento saves you time, a star on GitHub helps other people find it, and helps us keep building bento.\n\n"
+	body := "If bento saves you time, star it on GitHub so others can find it.\n\n"
 	signed := token && auth.LoggedIn && auth.Login != ""
 	primary := core.NoticeAction{Label: "★ Star on GitHub ↗", Cmd: core.OpenStarPage{}, Count: count, Lead: true}
 	if signed {
@@ -188,7 +188,7 @@ func (a *App) unstar(now time.Time) {
 		a.post(func() {
 			now := a.now()
 			if err != nil {
-				a.apply(now, core.AddNotice{Notice: core.Notice{Kind: core.StarDoneKind, Title: "Couldn't take the star back",
+				a.apply(now, core.AddNotice{Notice: core.Notice{Kind: core.StarDoneKind, Title: "Couldn't remove the star",
 					Body: hostSentence("GitHub didn't answer", err) + " It stays on github.com/" + core.StarRepo + "."}})
 				return
 			}

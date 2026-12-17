@@ -17,26 +17,38 @@ import (
 )
 
 type agentsHide struct {
-	hidden        map[core.ID]bool
-	idle, working bool
-	open          bool
-	count         hiddenCount
+	hidden   map[core.ID]bool
+	switches hideSwitches
+	open     bool
+	count    hiddenCount
+}
+
+type hideSwitches struct{ idle, working, asleep, idleDay bool }
+
+func switchesOf(sb core.Sidebar) hideSwitches {
+	return hideSwitches{sb.AgentsHideIdle, sb.AgentsHideWorking, sb.AgentsHideAsleep, sb.AgentsHideIdleDay}
 }
 
 func (h *agentsHide) stale(sb core.Sidebar) bool {
-	return h.hidden == nil || h.idle != sb.AgentsHideIdle || h.working != sb.AgentsHideWorking
+	return h.hidden == nil || h.switches != switchesOf(sb)
 }
 
 func (h *agentsHide) take(u *WindowView) {
 	sb := u.State().Sidebar
-	h.idle, h.working = sb.AgentsHideIdle, sb.AgentsHideWorking
+	h.switches = switchesOf(sb)
 	if h.hidden == nil {
 		h.hidden = map[core.ID]bool{}
 	}
 	clear(h.hidden)
+	now := u.Now()
 	for i := range u.State().Agents {
 		ag := &u.State().Agents[i]
 		h.hidden[ag.ID] = u.hidesAgentNow(ag)
+		if sb.AgentsHideIdleDay && !h.hidden[ag.ID] && u.State().AgentStatus(ag) == core.Idle {
+			if at := ag.IdleSince().Add(core.IdleDay); !ag.IdleSince().IsZero() && at.After(now) {
+				u.WakeAt(at)
+			}
+		}
 	}
 }
 
@@ -58,10 +70,11 @@ func (h *agentsHide) hides(u *WindowView, ag *core.Agent) bool {
 }
 
 func (u *WindowView) hidesAgentNow(ag *core.Agent) bool {
-	if sb := u.State().Sidebar; !sb.AgentsHideIdle && !sb.AgentsHideWorking {
+	sb := u.State().Sidebar
+	if !sb.HidesAny() {
 		return false
 	}
-	if !u.State().Sidebar.HidesStatus(u.State().AgentStatus(ag)) {
+	if !sb.HidesAgent(u.State().AgentStatus(ag), ag, u.Now()) {
 		return false
 	}
 	if u.OverviewPanelShown() {
@@ -72,7 +85,7 @@ func (u *WindowView) hidesAgentNow(ag *core.Agent) bool {
 
 func (v *AgentsView) hidingByState(u *WindowView) bool {
 	sb := u.State().Sidebar
-	return (sb.AgentsHideIdle || sb.AgentsHideWorking) && v.Ask == nil && !u.AgentsFilter().Active()
+	return sb.HidesAny() && v.Ask == nil && !u.AgentsFilter().Active()
 }
 
 func (v *AgentsView) stateRows(u *WindowView, rows []agentRow) (shown, hidden []agentRow) {
@@ -206,11 +219,31 @@ func dimmed(gtx layout.Context, w layout.Widget) layout.Dimensions {
 	return w(gtx)
 }
 
+func idleHiddenWord(sb core.Sidebar) string {
+	switch {
+	case sb.AgentsHideIdle:
+		return "idle"
+	case sb.AgentsHideAsleep && sb.AgentsHideIdleDay:
+		return "asleep or idle for over a day"
+	case sb.AgentsHideAsleep:
+		return "asleep"
+	}
+	return "idle for over a day"
+}
+
 func (v *AgentsView) allHiddenLine(u *WindowView, gtx layout.Context, n hiddenCount) layout.Dimensions {
 	sb := u.State().Sidebar
 	if v.showHidden.Clicked(gtx) {
-		if sb.AgentsHideIdle && n.idle > 0 {
-			u.Sink().Push(core.SetAgentsHideIdle{On: false})
+		if n.idle > 0 {
+			if sb.AgentsHideIdle {
+				u.Sink().Push(core.SetAgentsHideIdle{On: false})
+			}
+			if sb.AgentsHideAsleep {
+				u.Sink().Push(core.SetAgentsHideAsleep{On: false})
+			}
+			if sb.AgentsHideIdleDay {
+				u.Sink().Push(core.SetAgentsHideIdleDay{On: false})
+			}
 		}
 		if sb.AgentsHideWorking && n.working > 0 {
 			u.Sink().Push(core.SetAgentsHideWorking{On: false})
@@ -219,7 +252,7 @@ func (v *AgentsView) allHiddenLine(u *WindowView, gtx layout.Context, n hiddenCo
 	total := n.idle + n.working
 	var states []string
 	if n.idle > 0 {
-		states = append(states, "idle")
+		states = append(states, idleHiddenWord(sb))
 	}
 	if n.working > 0 {
 		states = append(states, "working")
@@ -229,9 +262,9 @@ func (v *AgentsView) allHiddenLine(u *WindowView, gtx layout.Context, n hiddenCo
 		all = "The only agent is "
 	}
 	text := all + strings.Join(states, " or ")
-	link := "Show " + titleCase(states[0]) + " Agents"
-	if len(states) > 1 {
-		link = "Show All Agents"
+	link := "Show All Agents"
+	if len(states) == 1 && !strings.Contains(states[0], " ") {
+		link = "Show " + titleCase(states[0]) + " Agents"
 	}
 	return layout.Inset{Top: theme.Pad, Bottom: theme.PadSmall, Left: theme.Pad, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -249,18 +282,40 @@ func titleCase(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
 
 func (v *AgentsView) hideItems(u *WindowView) []menus.MenuItem {
 	sb := u.State().Sidebar
-	var idle, working int
+	now := u.Now()
+	var idle, asleep, idleDay, working int
 	for i := range u.State().Agents {
-		switch u.State().AgentStatus(&u.State().Agents[i]) {
+		ag := &u.State().Agents[i]
+		switch u.State().AgentStatus(ag) {
 		case core.Idle:
 			idle++
+			if ag.Asleep {
+				asleep++
+			}
+			if core.IdleOverADay(ag, now) {
+				idleDay++
+			}
 		case core.Working:
 			working++
 		}
 	}
+	asleepHint := kit.Plural(asleep, "agent", "agents")
+	if asleep == 0 && u.State().Settings.SleepAfterFor() == 0 {
+		asleepHint = "Sleep is off"
+	}
+	idleDayHint := kit.Plural(idleDay, "agent", "agents")
+	if sb.AgentsHideIdle {
+		asleepHint, idleDayHint = "In Hide Idle", "In Hide Idle"
+	}
 	return []menus.MenuItem{
 		{Id: "agents-hide-idle", Label: "Hide Idle", Hint: kit.Plural(idle, "agent", "agents"), Ticked: sb.AgentsHideIdle, Action: func() {
 			u.Sink().Push(core.SetAgentsHideIdle{On: !sb.AgentsHideIdle})
+		}},
+		{Id: "agents-hide-asleep", Label: "Hide Asleep", Hint: asleepHint, Ticked: sb.AgentsHideAsleep, Disabled: sb.AgentsHideIdle, Action: func() {
+			u.Sink().Push(core.SetAgentsHideAsleep{On: !sb.AgentsHideAsleep})
+		}},
+		{Id: "agents-hide-idle-day", Label: "Hide Idle for Over a Day", Hint: idleDayHint, Ticked: sb.AgentsHideIdleDay, Disabled: sb.AgentsHideIdle, Action: func() {
+			u.Sink().Push(core.SetAgentsHideIdleDay{On: !sb.AgentsHideIdleDay})
 		}},
 		{Id: "agents-hide-working", Label: "Hide Working", Hint: kit.Plural(working, "agent", "agents"), Ticked: sb.AgentsHideWorking, Action: func() {
 			u.Sink().Push(core.SetAgentsHideWorking{On: !sb.AgentsHideWorking})

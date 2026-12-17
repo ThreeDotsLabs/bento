@@ -101,7 +101,7 @@ func blockedHow(u *ShipView, ch gitdiff.Changes) string {
 	if open == "" {
 		return ""
 	}
-	return fmt.Sprintf("The form cannot finish a %[1]s. In a terminal, git %[1]s --continue finishes it and git %[1]s --abort takes it back.", open)
+	return fmt.Sprintf("Finish the %[1]s in a terminal with git %[1]s --continue, or cancel with git %[1]s --abort.", open)
 }
 
 func (v *CommitView) request(u *ShipView, wt core.Worktree, ch gitdiff.Changes, push bool) {

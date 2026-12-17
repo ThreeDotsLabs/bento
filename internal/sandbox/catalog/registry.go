@@ -16,7 +16,7 @@ type RegistryTool struct {
 
 var pluginBackends = []string{"asdf", "vfox"}
 
-const PluginsOnly = "only through plugin scripts (vfox, asdf), which bento doesn't run"
+const PluginsOnly = "requires plugin scripts (vfox, asdf), which bento doesn't run"
 
 func (t RegistryTool) Usable() []string {
 	var out []string

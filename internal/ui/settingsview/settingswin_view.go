@@ -252,14 +252,14 @@ func (u *SettingsView) settingsPageList(gtx layout.Context) layout.Dimensions {
 	w.navItems = items
 	if sel != w.navSel {
 		w.navSel = sel
-		if p := &s.list.Position; sel >= 0 && (sel < p.First+1 || p.Count > 0 && sel >= p.First+p.Count-1 || p.Count == 0) {
+		if p := &w.navList.Position; sel >= 0 && (sel < p.First+1 || p.Count > 0 && sel >= p.First+p.Count-1 || p.Count == 0) {
 			first, pad := u.navLanding(gtx, items, sel)
 			*p = layout.Position{First: first}
 			w.navPad = pad
 		}
 	}
-	s.list.Axis = layout.Vertical
-	return kit.LayoutList(gtx, &s.list.List, len(items)+1, func(gtx layout.Context, i int) layout.Dimensions {
+	w.navList.Axis = layout.Vertical
+	return kit.LayoutList(gtx, &w.navList.List, len(items)+1, func(gtx layout.Context, i int) layout.Dimensions {
 		if i == len(items) {
 			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, w.navPad)}
 		}
@@ -792,18 +792,11 @@ func (u *SettingsView) spacePageHead(gtx layout.Context, d SettingsDialog, sp co
 			return layout.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.changeForRow(gtx, d, sp) })
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if d.Sandbox().Ready() {
+			h, held := u.spaceHeld(d)
+			if !d.Unsaved() || !held {
 				return layout.Dimensions{}
 			}
-			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, "Choose a network to continue: nothing of "+sp.Name+" is saved until "+d.Sandbox().Sb.Type.Name()+" has one, on the Sandbox page.")
-			l.MaxLines = 0
-			return layout.Inset{Top: 8}.Layout(gtx, u.Area("sandbox-needs-network", l.Layout))
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !d.Unsaved() {
-				return layout.Dimensions{}
-			}
-			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Danger, "Not saved: "+sp.Name+" has something to finish first, marked below.")
+			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Danger, "Not saved: "+h.place(sp.Name)+": "+strings.TrimSuffix(h.why, ".")+". Fix it to leave "+sp.Name+".")
 			l.MaxLines = 0
 			return layout.Inset{Top: 8}.Layout(gtx, u.Area("space-settings:unsaved", l.Layout))
 		}),
@@ -815,7 +808,8 @@ func (u *SettingsView) spacePageHead(gtx layout.Context, d SettingsDialog, sp co
 			}
 			switch {
 			case d.SpaceTab() == uiview.SpaceTabGitHub:
-				return layout.Inset{Top: 4}.Layout(gtx, u.NoteColour("What bento read from GitHub for this space. Nothing here is saved.", theme.TextDim))
+				site := uiview.HostOfSpace(u.Pulls(), u.State(), sp.ID).Words.Site
+				return layout.Inset{Top: 4}.Layout(gtx, u.NoteColour("What bento read from "+site+" for this space. Nothing here is saved.", theme.TextDim))
 			case d.SpaceTab() == uiview.SpaceTabMCP && d.MCP().Perms.Chosen == PermChosenGitHub:
 				return layout.Inset{Top: 4}.Layout(gtx, u.NoteColour("Not in the space's files: yours on this Mac, whatever Change for says for the other servers.", theme.TextDim))
 			}
@@ -1079,8 +1073,12 @@ func (u *SettingsView) settingsFoot(gtx layout.Context) layout.Dimensions {
 	s := &u.Settings
 	d := u.ShownDialog()
 	w := &s.Win
-	if w.Held != "" && u.SettingsWrong() == "" {
-		w.Held, w.CloseAnyway = "", false
+	if w.Held != "" {
+		if why := u.SettingsWrong(); why == "" {
+			w.Held, w.CloseAnyway = "", false
+		} else {
+			w.Held = why
+		}
 	}
 	if d.IsDraft() {
 		return layout.Inset{Left: footLeft(), Right: 24, Top: 9, Bottom: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -1122,6 +1120,11 @@ func (u *SettingsView) settingsFootLine(gtx layout.Context) layout.Dimensions {
 	}
 	if _, ok := u.footResult(); ok {
 		return u.settingsFootLineView(gtx)
+	}
+	if d.Kind() == uiview.DialogSpaceSettings {
+		if why := u.SettingsWrong(); why != "" {
+			return u.Area("settings:held-value", u.Label(theme.FontUI, theme.TextSizeNote, theme.Danger, "Not saved: "+why+".").Layout)(gtx)
+		}
 	}
 	if sp, ok := u.State().Space(u.footSpace()); ok {
 		if d := u.notCommittedLine(gtx, sp); d.Size.X > 0 {

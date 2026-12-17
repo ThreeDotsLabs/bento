@@ -1,0 +1,76 @@
+#!/bin/sh
+# check-packages.sh's part inside a container: /dist the release's files,
+# /repo the repositories as folders when they are checked too.
+set -eu
+fail() {
+	echo "FAIL: $*" >&2
+	exit 1
+}
+case $(uname -m) in
+x86_64) arch=amd64 ;;
+aarch64) arch=arm64 ;;
+esac
+. /etc/os-release
+quiet() { "$@" >/tmp/log 2>&1 || { tail -30 /tmp/log >&2; fail "$*"; }; }
+
+# works <kind>: the installed bento finds its libraries, answers, and
+# knows its package.
+works() {
+	ldd /usr/bin/bento | grep "not found" && fail "a library is missing"
+	/usr/bin/bento --mac-version | grep -q '"version"' || fail "bento doesn't answer"
+	[ "$(cat /usr/lib/bento/package)" = "$1" ] || fail "the package doesn't say it is $1"
+	[ -s /usr/share/applications/bento.desktop ] && [ -s /usr/share/icons/hicolor/512x512/apps/bento.png ] || fail "no menu entry or icon"
+}
+
+case "$ID ${ID_LIKE:-}" in
+*debian*)
+	export DEBIAN_FRONTEND=noninteractive
+	quiet apt-get update
+	quiet apt-get install -y --no-install-recommends "/dist/bento-linux-$arch.deb"
+	works deb
+	if [ -d /repo ]; then
+		sed -i 's|https://bento.threedots.tech|file:/repo|' /etc/apt/sources.list.d/bento.sources
+		# Only ours: an index apt refuses is an error here, not a warning.
+		quiet apt-get update -o Dir::Etc::sourcelist=/dev/null -o APT::Update::Error-Mode=any
+		apt-cache policy bento | grep -q "file:/repo/apt" || fail "apt doesn't see bento in its repository"
+		quiet apt-get install -y --reinstall bento
+		works deb
+	fi
+	;;
+*fedora* | *rhel*)
+	quiet dnf install -y --setopt=install_weak_deps=False "/dist/bento-linux-$arch.rpm"
+	works rpm
+	if [ -d /repo ]; then
+		sed -i 's|https://bento.threedots.tech|file:///repo|' /etc/yum.repos.d/bento.repo
+		quiet dnf reinstall -y --refresh bento
+		works rpm
+		rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-bento
+		rpm -K "/dist/bento-linux-$arch.rpm" | grep -q "signatures OK" || fail "the .rpm isn't signed"
+	fi
+	;;
+*suse*)
+	quiet zypper --non-interactive --no-gpg-checks install --no-recommends --allow-unsigned-rpm "/dist/bento-linux-$arch.rpm"
+	works rpm
+	;;
+*arch*)
+	quiet pacman -Sy --noconfirm --needed --disable-sandbox base-devel
+	useradd -m build
+	echo 'build ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/build
+	version=$(bsdtar -xOf "/dist/bento-linux-$arch.deb" 'control.tar.*' | bsdtar -xOf - ./control | sed -n 's/^Version: //p' | sed 's/-.*//')
+	BASE=file:///dist sh /scripts/aur.sh "$version" /dist /home/build/aur
+	chown -R build /home/build/aur
+	(cd /home/build/aur && su build -c 'makepkg --printsrcinfo' | diff .SRCINFO -) || fail "aur.sh's .SRCINFO isn't makepkg's"
+	(cd /home/build/aur && quiet su build -c 'makepkg --nodeps --noconfirm')
+	quiet pacman -U --noconfirm --disable-sandbox /home/build/aur/bento-bin-*.pkg.tar.*
+	works aur
+	;;
+*) fail "check-packages.sh doesn't know $ID" ;;
+esac
+
+# The AppImage runs from a copy in the user's data folder. A container
+# has no FUSE: its runtime unpacks itself instead of mounting.
+install -m 0755 "/dist/bento-linux-$arch.AppImage" /tmp/Bento.AppImage
+HOME=/tmp/home APPIMAGE_EXTRACT_AND_RUN=1 /tmp/Bento.AppImage --mac-version | grep -q '"version"' || fail "the AppImage doesn't answer"
+sum() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
+[ "$(sum /tmp/home/.local/share/bento/appimage/bento)" = "$(sum /usr/bin/bento)" ] || fail "the AppImage left no copy of bento"
+echo "ok: $PRETTY_NAME $arch"

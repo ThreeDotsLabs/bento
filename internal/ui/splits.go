@@ -39,15 +39,6 @@ type paneDivider struct {
 	firstPx, availPx int
 }
 
-func (v *paneView) dragging() bool {
-	for _, d := range v.dividers {
-		if d.dragging {
-			return true
-		}
-	}
-	return false
-}
-
 func dividerKey(tab core.ID, path []int) string {
 	var b strings.Builder
 	b.WriteString(string(tab))

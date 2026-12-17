@@ -19,6 +19,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 )
 
@@ -253,18 +254,13 @@ func (a *App) teamCommitStaged(caller core.ID, ref, message string, step *core.T
 }
 
 func readTeamFile(fsys files.FS, dir string) ([]byte, error) {
-	path := filepath.Join(dir, core.TeamFile)
-	fi, err := fsys.Lstat(path)
+	b, err := spacefile.ReadIn(fsys, dir, filepath.Join(dir, core.TeamFile))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return nil, nil
+	case errors.Is(err, files.ErrFenced):
+		return nil, fmt.Errorf("%s is not a regular file: bento commits only the file itself, never what a link points to: %w", core.TeamFile, err)
 	case err != nil:
-		return nil, fmt.Errorf("reading %s: %w", core.TeamFile, err)
-	case !fi.Mode().IsRegular():
-		return nil, fmt.Errorf("%s is not a regular file (%s): bento commits only the file itself, never what a link points to", core.TeamFile, fi.Mode().Type())
-	}
-	b, err := fsys.ReadFile(path)
-	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", core.TeamFile, err)
 	}
 	return b, nil

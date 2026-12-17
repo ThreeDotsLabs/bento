@@ -83,7 +83,7 @@ func (a *App) ChangeRemEnvFolder(id core.ID, dir string, done func(error)) {
 		done(fmt.Errorf("%s is being set up: change the folder when it ends", h.Name))
 		return
 	case a.RemEnvs.Link == nil:
-		done(errors.New("this bento reaches no remote environment: it was built without ssh"))
+		done(errors.New("this build of bento doesn't include ssh"))
 		return
 	}
 	st := a.remEnvsState()

@@ -36,6 +36,9 @@ func (c *Client) EditPR(ctx context.Context, prID string, e forge.PREdit) error 
 }
 
 func (c *Client) Compare(ctx context.Context, repo forge.Repo, base, head string) (forge.Comparison, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return forge.Comparison{}, err
+	}
 	var out struct {
 		Ahead  int `json:"ahead_by"`
 		Behind int `json:"behind_by"`

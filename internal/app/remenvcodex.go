@@ -154,7 +154,7 @@ func remEnvCodexConfig(p core.Pane, effort, trusted string) string {
 func (a *App) startRemEnvCodex(now time.Time, paneID core.ID, wt core.Worktree, p core.Pane, h core.RemEnv, remote string, own []string, resume bool, had, mode string, ended func(id string, err error), before <-chan struct{}) {
 	if mode == "plan" {
 		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Codex on " + h.Name + " starts in its default mode, not Plan",
-			Body: "Its task asked for Plan mode. bento puts Codex in Plan mode with its own controls, which a Codex on a remote environment runs without yet. Switch it to Plan in its screen."}})
+			Body: "Its task asked for Plan mode, which bento can't set automatically for Codex on a remote environment yet. Switch to Plan in the terminal if needed."}})
 	}
 	acct, why := a.remEnvAgentAccount(paneID, h, core.AgentCodex)
 	if why == "" && acct == nil {
@@ -191,7 +191,7 @@ func (a *App) startRemEnvCodex(now time.Time, paneID core.ID, wt core.Worktree, 
 	}
 	effort, trustMain, codexHome := a.remEnvEffort(p, resume), macDirOf(a.State, wt.ID), a.terminalCodexHome()
 	noTrack := a.State.Settings.AskNotToTrack
-	envIn := agentStartEnvIn{kind: sandbox.KindAgent, agent: core.AgentCodex, pane: paneID, session: p.SessionID, gets: runOn.Gets, noTrack: noTrack}
+	envIn := agentStartEnvIn{kind: sandbox.KindAgent, agent: core.AgentCodex, pane: paneID, session: p.SessionID, gets: runOn.AgentGets(), noTrack: noTrack}
 	goesOn := resume || had != ""
 	mustResume := a.mustResume(paneID, goesOn)
 	spec := remenv.AgentSpec{WorktreeDir: remote, Image: image.Tag(), Args: remEnvCodexArgs("", fork, own, "", nil, noTrack), Docker: h.Docker, ImageUser: remEnvAgentImageUser,
@@ -422,7 +422,7 @@ func (a *App) startRemEnvCodex(now time.Time, paneID core.ID, wt core.Worktree, 
 			return "", remEnvStepFailed("Codex's settings weren't put on "+h.Name, err)
 		}
 		if forkFile != "" {
-			b, err := a.Files.ReadFile(forkFile)
+			b, err := readTranscript(a.Files, forkFile)
 			if err != nil {
 				return "", remEnvStepFailed("The conversation it goes on with wasn't read", err)
 			}

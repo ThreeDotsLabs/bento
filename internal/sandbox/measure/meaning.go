@@ -81,11 +81,11 @@ func testsMeaning(m Measurement) (Sentence, bool) {
 		if linux {
 			why += "; a Linux container doesn't"
 		}
-		why += ". bento times the check apart from the work, so the two can be compared."
+		why += ". bento times this check separately so the two can be compared."
 	}
 	if checked && linux && lo > 0 && hi/lo <= 1.75 {
 		return Sentence{
-			Lead: fmt.Sprintf("Tests after an edit: the same work everywhere (%s), but on the Mac you wait %s more.", secondsRange(lo, hi), Seconds(base.Check)),
+			Lead: fmt.Sprintf("Tests after an edit: same build and test work everywhere (%s), plus %s of macOS verification overhead on the Mac.", secondsRange(lo, hi), Seconds(base.Check)),
 			Why:  why,
 		}, true
 	}
@@ -136,7 +136,7 @@ func filesMeaning(m Measurement, t core.SandboxType) (Sentence, bool) {
 		ratio = strings.TrimSuffix(times(lo), "×") + "–" + times(hi)
 	}
 	lead := fmt.Sprintf("%s %s %s slower in %s.", upperFirst(joinWords(slower)), isAre(len(slower), strings.HasSuffix(slower[0], "files")), ratio, whereThe(t))
-	why := "Every file access passes the Mac sandbox's rules."
+	why := "Every file access is checked against the Mac sandbox rules."
 	if t.Containers() {
 		sharing := "the VM's file sharing"
 		if t == core.SandboxDocker {
@@ -146,7 +146,7 @@ func filesMeaning(m Measurement, t core.SandboxType) (Sentence, bool) {
 			}
 			sharing = engine + "'s file sharing"
 		}
-		why = "The worktree stays on your Mac and the container reaches it through " + sharing
+		why = "The worktree stays on your Mac and is accessed through " + sharing
 		base, okB := m.Of(string(SmallFilesCache), core.SandboxNone)
 		s, okS := m.Of(string(SmallFilesCache), t)
 		if okB && okS && base.Median > 0 && s.Median > 0 && s.Median < base.Median/1.1 {

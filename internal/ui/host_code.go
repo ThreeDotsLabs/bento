@@ -16,7 +16,10 @@ func (u *UI) LayoutAgentTerminal(gtx layout.Context, pane core.Pane) layout.Dime
 	return u.Term.Layout(&u.WindowView, gtx, pane, u.shells(pane.ID))
 }
 
-func (u *UI) BranchFilesDeletable() bool { return u.Prs.BranchFilesDeletable() }
+func (u *UI) BranchFilesDeletable() bool {
+	wt, ok := u.DockWorktree()
+	return ok && (wt.PR.Branch.InDiff && u.Br.BranchFilesDeletable() || wt.PR.InDiff && u.Prs.BranchFilesDeletable())
+}
 
 func (u *UI) OpenNavPopup(n codeview.NavPopup, l uiview.PopupList) {
 	u.popup = popupState{NavPopup: n, PopupList: l}

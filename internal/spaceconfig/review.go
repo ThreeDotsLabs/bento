@@ -21,7 +21,10 @@ type ReviewPattern struct {
 	Is      string
 	Command string
 	Layer   Layer
+	Older   bool
 }
+
+func (p ReviewPattern) Team() bool { return p.Layer != LayerLocal || p.Older }
 
 type ReviewDisabled struct {
 	Glob  string
@@ -56,6 +59,7 @@ type reviewDoc struct {
 	disabled []string
 	patterns []filePattern
 	rules    map[string]ReviewRule
+	older    bool
 }
 
 func parseReview(rel string, b []byte, f fileReview) (reviewDoc, error) {
@@ -149,7 +153,7 @@ func lineOf(b []byte, needle string) int {
 
 func (r *Review) merge(d reviewDoc, layer Layer) {
 	for _, p := range d.patterns {
-		r.Patterns = append(r.Patterns, ReviewPattern{Glob: p.Glob, Is: p.Is, Command: p.Command, Layer: layer})
+		r.Patterns = append(r.Patterns, ReviewPattern{Glob: p.Glob, Is: p.Is, Command: p.Command, Layer: layer, Older: d.older})
 	}
 	for _, g := range d.disabled {
 		i := slices.IndexFunc(r.Disabled, func(x ReviewDisabled) bool { return x.Glob == g })
@@ -299,16 +303,23 @@ func yamlLayer(layer Layer) (spacefile.Layer, error) {
 	return 0, errors.New("review patterns are saved for the project or only me")
 }
 
-func readReview(fsys files.FS, root string, layer Layer, rel string, b []byte, f fileReview) (reviewDoc, error) {
+func readReview(fsys files.FS, root string, layer Layer, rel string, b []byte, f fileReview, inUse bool) (reviewDoc, error) {
 	y, err := yamlLayer(layer)
 	if err != nil {
 		return reviewDoc{}, err
 	}
-	yb, err := fsys.ReadFile(filepath.Join(root, y.Rel()))
+	var yb []byte
+	err = os.ErrNotExist
+	if path := spacefile.LayerPath(fsys, root, y); path != "" {
+		yb, err = spacefile.ReadIn(fsys, root, path)
+	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return reviewDoc{}, &FileError{Path: y.Rel(), Msg: err.Error()}
 	}
 	if err == nil {
+		if inUse && y == spacefile.Project {
+			yb, _ = spacefile.InUseText(root, yb)
+		}
 		c, err := spacefile.Parse(y.Rel(), yb)
 		if err != nil {
 			return reviewDoc{}, err
@@ -317,7 +328,9 @@ func readReview(fsys files.FS, root string, layer Layer, rel string, b []byte, f
 			return parseReview(y.Rel(), yb, fromYAML(c.Review))
 		}
 	}
-	return parseReview(rel, b, f)
+	d, err := parseReview(rel, b, f)
+	d.older = true
+	return d, err
 }
 
 func fromYAML(r spacefile.Review) fileReview {
@@ -395,7 +408,7 @@ func editReview(fsys files.FS, root string, layer Layer, change func(*reviewDoc)
 	}
 	rel := filepath.Join(Dir, name)
 	path := filepath.Join(root, rel)
-	b, err := fsys.ReadFile(path)
+	b, err := spacefile.ReadIn(fsys, root, path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return &FileError{Path: rel, Msg: err.Error()}
 	}
@@ -403,13 +416,14 @@ func editReview(fsys files.FS, root string, layer Layer, change func(*reviewDoc)
 	if err != nil {
 		return err
 	}
-	d, err := readReview(fsys, root, layer, rel, b, doc.Review)
+	d, err := readReview(fsys, root, layer, rel, b, doc.Review, false)
 	if err != nil {
 		return err
 	}
+	before := d.yamlTexts()
 	change(&d)
 	after := d.yamlTexts()
-	yb, _ := fsys.ReadFile(filepath.Join(root, y.Rel()))
+	yb, _ := spacefile.ReadLayer(fsys, root, y)
 	have := spacefile.Lookup(yb, "review.*")
 	maps.Copy(have, spacefile.Lookup(yb, "review.rules.*"))
 	keys := slices.Sorted(maps.Keys(after))
@@ -418,7 +432,12 @@ func editReview(fsys files.FS, root string, layer Layer, change func(*reviewDoc)
 		if !set && after[k] == "" || set && after[k] != "" && spacefile.SameValue(cur.Text, after[k]) {
 			continue
 		}
-		if err := spacefile.SetValue(fsys, root, y, k, after[k]); err != nil {
+		w := fsys
+		fromTOML := before[k] != "" && !(set && spacefile.SameValue(cur.Text, before[k]))
+		if fromTOML {
+			w = spacefile.Carried(fsys)
+		}
+		if err := spacefile.SetValue(w, root, y, k, after[k]); err != nil {
 			return err
 		}
 	}
@@ -428,12 +447,12 @@ func editReview(fsys files.FS, root string, layer Layer, change func(*reviewDoc)
 		return nil
 	}
 	if strings.TrimSpace(out) == "" {
-		if err := fsys.Remove(path); err != nil {
+		if err := spacefile.RemoveIn(fsys, root, path); err != nil {
 			return &FileError{Path: rel, Msg: err.Error()}
 		}
 		return nil
 	}
-	if err := writeAtomic(fsys, path, []byte(out)); err != nil {
+	if err := spacefile.ReplaceIn(fsys, root, path, []byte(out)); err != nil {
 		return &FileError{Path: rel, Msg: err.Error()}
 	}
 	return nil

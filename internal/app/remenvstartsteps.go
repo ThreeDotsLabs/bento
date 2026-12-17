@@ -56,7 +56,7 @@ func remEnvStartNames(agentKind core.AgentKind, sp *core.Space, kind string, res
 	}
 	sb.Type = core.SandboxDocker
 	sb.Image.OwnClaude = false
-	ungranted := len(sandbox.Ungranted(sb, space, "", core.SandboxSettings{})) > 0
+	ungranted := len(sandbox.Ungranted(sb, space, "", core.SandboxSettings{}, nil)) > 0
 	names := startStepNames(sb, kind, agentKind, ungranted)
 	if kind != sandbox.KindAgent {
 		return names
@@ -114,6 +114,9 @@ func (a *App) remEnvStartFails(paneID core.ID, create func(ctx context.Context, 
 		var cs *cancelledStart
 		var ask remEnvScriptAsk
 		cancelled := errors.Is(err, errStartCancelled)
+		if errors.As(err, new(remEnvHeld)) {
+			return id, err
+		}
 		if errors.Is(err, errStartReplaced) {
 			return id, stoppedOnStep{err}
 		}
@@ -408,12 +411,35 @@ func (c containerNeverRan) Unwrap() error { return c.f }
 
 func (a *App) remEnvStartAfresh(ctx context.Context, paneID core.ID, h core.RemEnv, kind core.AgentKind, sp *core.Space, branch string) (*remEnvRun, error) {
 	var run *remEnvRun
+	held := false
 	err := a.onLoop(ctx, func() {
+		if held = a.afreshHeld(a.now(), paneID); held {
+			return
+		}
 		a.beginRemEnvStart(a.now(), paneID, kind, sp, true)
 		run = a.newRemEnvRun(paneID, h, spaceNameOf(sp), branch, sandbox.KindAgent, true)
 	})
 	if err != nil {
 		return nil, err
 	}
+	if held {
+		return nil, remEnvHeld{}
+	}
 	return run, nil
+}
+
+type remEnvHeld struct{}
+
+func (remEnvHeld) Error() string { return "the start waits before it runs" }
+
+func (a *App) afreshHeld(now time.Time, paneID core.ID) bool {
+	sp, _, p, ok := a.State.Pane(paneID)
+	if !ok {
+		return true
+	}
+	stops := a.stopsForFile(now, paneID, sp.ID) || a.startHolds(now, sp, p, true, true) || !a.fileGate(now, paneID, sp)
+	if stops {
+		a.apply(now, core.SetPaneRemEnvTerm{PaneID: paneID})
+	}
+	return stops
 }

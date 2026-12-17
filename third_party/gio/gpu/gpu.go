@@ -109,6 +109,11 @@ type drawOps struct {
 	pathOpCache  []pathOp
 	qs           quadSplitter
 	pathCache    *opCache
+	// bases are the quads of shapes drawn under a moving scale
+	// (bento_scaledverts.go).
+	bases map[opKey]*baseVerts
+	// splits counts the frame's shapes built from their path's data.
+	splits int
 }
 
 type opacityLayer struct {
@@ -995,6 +1000,8 @@ func (d *drawOps) reset(viewport image.Point) {
 	d.layers = d.layers[:0]
 	d.opacityStack = d.opacityStack[:0]
 	clear(d.states)
+	d.frameBases()
+	d.splits = 0
 }
 
 func (d *drawOps) collect(root *op.Ops, viewport image.Point) {
@@ -1149,9 +1156,7 @@ loop:
 					bounds = v.bounds
 				} else {
 					var pathData []byte
-					pathData, bounds = d.buildVerts(
-						quads.aux, trans, quads.key.outline, quads.key.strokeWidth,
-					)
+					pathData, bounds = d.shapeVerts(quads.key, quads.aux, trans)
 					quads.aux = pathData
 					// add it to the cache, without GPU data, so the transform can be
 					// reused.
@@ -1580,6 +1585,7 @@ func (d *drawOps) buildVerts(pathData []byte, tr f32.Affine2D, outline bool, str
 		Max: f32.Point{X: -inf, Y: -inf},
 	}
 	d.qs.d = d
+	d.splits++
 	startLength := len(d.vertCache)
 
 	switch {

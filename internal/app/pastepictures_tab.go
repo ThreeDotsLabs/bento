@@ -26,7 +26,7 @@ func (a *App) PasteInTab(paneID core.ID, text string, ctrlV bool, ask func(core.
 }
 
 func (a *App) PasteInAgent(paneID core.ID, text string, ctrlV bool, hands PictureHands) {
-	s, ok := a.sessions.lookup(paneID)
+	s, ok := a.pasteSession(paneID)
 	pb := a.Sandbox.Pasteboard
 	if !ok || pb == nil {
 		if text != "" {
@@ -38,7 +38,7 @@ func (a *App) PasteInAgent(paneID core.ID, text string, ctrlV bool, hands Pictur
 		_ = s.terminal().Write([]byte{0x16})
 		return
 	}
-	kind := a.paneAgentKind(paneID)
+	kind := a.pasteAgentKind(paneID, s)
 	agent := s.agent || a.remEnvAgentPane(paneID)
 	if !agent && s.frontAgent != "" {
 		agent, kind = true, s.frontAgent
@@ -46,7 +46,7 @@ func (a *App) PasteInAgent(paneID core.ID, text string, ctrlV bool, hands Pictur
 	a.background(func() {
 		c := readCopied(a.Files, pb, kind.TakesPicture, text)
 		a.post(func() {
-			if cur, ok := a.sessions.lookup(paneID); !ok || cur != s {
+			if cur, ok := a.pasteSession(paneID); !ok || cur != s {
 				return
 			}
 			a.pasteCopied(paneID, s, agent, kind, c, ctrlV, hands)
@@ -74,7 +74,7 @@ func (a *App) pasteCopied(paneID core.ID, s *session, agent bool, kind core.Agen
 	case c.asks():
 		ask, rows := c.pictureAsk(kind.Name())
 		hands.Ask(ask, func(row int) {
-			if cur, ok := a.sessions.lookup(paneID); !ok || cur != s || row < 0 || row >= len(rows) {
+			if cur, ok := a.pasteSession(paneID); !ok || cur != s || row < 0 || row >= len(rows) {
 				return
 			}
 			if rows[row] == choiceNames {
@@ -180,6 +180,23 @@ func (a *App) tipAfterOne(now time.Time) {
 		Info:  true,
 		Until: now.Add(pasteSaidFor),
 	}})
+}
+
+func (a *App) pasteSession(paneID core.ID) (*session, bool) {
+	if paneID == core.CallerConcierge {
+		return a.conc.session, a.conc.session != nil
+	}
+	return a.sessions.lookup(paneID)
+}
+
+func (a *App) pasteAgentKind(paneID core.ID, s *session) core.AgentKind {
+	if paneID != core.CallerConcierge {
+		return a.paneAgentKind(paneID)
+	}
+	if s != nil && s.codex != nil {
+		return core.AgentCodex
+	}
+	return core.AgentClaude
 }
 
 func (a *App) paneAgentKind(paneID core.ID) core.AgentKind {

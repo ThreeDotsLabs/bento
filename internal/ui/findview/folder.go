@@ -319,7 +319,7 @@ func (u *FindView) folderList(gtx layout.Context, s *Search) {
 		}
 		if len(p.shown) == 0 {
 			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: theme.Pad, Top: 6, Bottom: 8}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "No folder of "+wtName+" matches").Layout)
+				return layout.Inset{Left: theme.Pad, Top: 6, Bottom: 8}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "No matching folder in "+wtName).Layout)
 			}))
 		}
 		header := func(words string) layout.FlexChild {
@@ -332,7 +332,7 @@ func (u *FindView) folderList(gtx layout.Context, s *Search) {
 			case i == 0 && p.recent > 0:
 				rows = append(rows, header("Recent"))
 			case i == p.recent || i == p.first && i > p.recent:
-				rows = append(rows, header("Folders of "+wtName))
+				rows = append(rows, header("Folders in "+wtName))
 			}
 			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.ClickRow(gtx, &p.clicks[i], s.id+":folder-pick:"+p.shown[i], i == p.sel, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {

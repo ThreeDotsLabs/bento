@@ -47,6 +47,8 @@ type Files struct {
 	Caches          []caches.Found
 	Built           []caches.Folder
 	hash            map[string]string
+	agent           core.AgentKind
+	agentTold       bool
 }
 
 type EnvAddr struct {
@@ -447,13 +449,15 @@ func (fx Fix) Apply(sb core.Sandbox) core.Sandbox {
 }
 
 type Finding struct {
-	ID   string
-	File string
-	Text string
-	Help string
-	OK   bool
-	Fix  Fix
-	Hash string
+	ID                             string
+	File                           string
+	Text                           string
+	Help                           string
+	OK                             bool
+	Fix                            Fix
+	Hash                           string
+	Tool, Says, Full, WhyNot, Also string
+	Weak                           bool
 }
 
 func (f Finding) Key() string { return f.ID + "@" + f.Hash }
@@ -495,6 +499,11 @@ type checker struct {
 
 func (c *checker) add(id, file, text, help string, ok bool, fix Fix) {
 	c.out = append(c.out, Finding{ID: id, File: file, Text: text, Help: help, OK: ok, Fix: fix, Hash: c.f.hash[file]})
+}
+
+func (c *checker) tool(tool, says string) {
+	x := &c.out[len(c.out)-1]
+	x.Tool, x.Says = tool, says
 }
 
 func (c *checker) macPortsBlocked() bool {
@@ -634,6 +643,7 @@ func (c *checker) locks() {
 		}
 		c.add("lock:"+l, l, l+" needs "+title+": the space's tools have none",
 			"Add puts "+title+" "+spec+" in the space's tools: bento installs it at the next start.", false, Fix{Kind: FixAddTool, Label: "Add " + title, Tool: tool, Spec: spec})
+		c.tool(tool, l+" needs it")
 	}
 }
 
@@ -682,11 +692,14 @@ func (c *checker) goMod() {
 	case !has:
 		c.add("go.mod", "go.mod", "go.mod wants Go "+c.f.GoMod+": the space's tools have none",
 			"Add puts Go "+want+" in the space's tools: bento installs it at the next start. bento never installs from go.mod.", false, Fix{Kind: FixAddTool, Label: "Add Go " + want, Tool: "go", Spec: want})
+		c.tool("go", "go.mod wants Go "+want)
 	case spec != "latest" && spec != "lts" && newer(c.f.GoMod, spec) && !fits("go", c.f.GoMod, spec):
 		c.add("go.mod", "go.mod", "go.mod wants Go "+c.f.GoMod+": the space's tools have Go "+spec,
 			"go fetches the newer toolchain itself when the network lets it; or the space's tools take Go "+want+".", false, Fix{Kind: FixAddTool, Label: "Use Go " + want, Tool: "go", Spec: want})
+		c.tool("go", "go.mod wants Go "+c.f.GoMod+"; the space's tools have Go "+spec)
 	default:
 		c.add("go.mod", "go.mod", fmt.Sprintf("go %s: Go %s from the space's tools builds it", c.f.GoMod, spec), "", true, Fix{})
+		c.tool("go", "go.mod wants Go "+c.f.GoMod+"; the space's Go "+spec+" builds it")
 	}
 }
 
@@ -707,7 +720,8 @@ func (c *checker) versions() {
 		t, known := tools.Find(tool)
 		if k, ok := c.f.Known[tool]; !known && ok && k.Source != FromPicks {
 			if !c.has(k) {
-				c.suggest("tool:"+tool, w.File, c.f.hash[w.File], w.File+" wants "+tool+" "+w.Version, k, w.Version)
+				c.suggest(Finding{ID: "tool:" + tool, File: w.File, Hash: c.f.hash[w.File], Text: w.File + " wants " + tool + " " + w.Version,
+					Tool: toolLabel(tool, k.Name), Says: w.File + " wants " + tool + " " + w.Version, Also: c.dockerWords(tool, k.Name)}, tool, k, w.Version)
 			}
 			continue
 		}
@@ -722,9 +736,11 @@ func (c *checker) versions() {
 		case !has:
 			c.add("tool:"+tool, w.File, w.File+" wants "+t.Title+" "+w.Version+": the space's tools have none",
 				"Add puts "+t.Title+" "+want+" in the space's tools: bento never installs from "+w.File+".", false, Fix{Kind: FixAddTool, Label: "Add " + t.Title + " " + want, Tool: tool, Spec: want})
+			c.tool(tool, w.File+" wants "+t.Title+" "+w.Version)
 		case !fits(tool, w.Version, spec):
 			c.add("tool:"+tool, w.File, w.File+" wants "+t.Title+" "+w.Version+": the space's tools have "+t.Title+" "+spec,
 				"", false, Fix{Kind: FixAddTool, Label: "Use " + t.Title + " " + want, Tool: tool, Spec: want})
+			c.tool(tool, w.File+" wants "+t.Title+" "+w.Version+"; the space's tools have "+t.Title+" "+spec)
 		}
 	}
 }

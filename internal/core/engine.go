@@ -59,7 +59,9 @@ func (f EngineFact) Down() bool {
 	return false
 }
 
-func (f EngineFact) CanStart() bool { return f.App != "" && f.RemEnv == "" }
+func (f EngineFact) OnThisMac() bool { return f.RemEnv == "" }
+
+func (f EngineFact) CanStart() bool { return f.App != "" && f.OnThisMac() }
 
 func RemEnvEngineKey(id ID) string { return "remenv:" + string(id) }
 
@@ -707,7 +709,7 @@ func (s *State) EngineLineOf(key string, now time.Time) (EngineLine, bool) {
 func (s *State) EngineLineWords(f EngineFact, now time.Time) (string, []string) {
 	agents, shells := s.EngineWaiting(f.Key)
 	waits := EngineWaitWords(len(agents), len(shells))
-	if !f.CanStart() && f.RemEnv == "" && waits != "" {
+	if !f.CanStart() && f.OnThisMac() && waits != "" {
 		waits += " · they come back when it runs"
 	}
 	switch f.Phase {

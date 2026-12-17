@@ -54,7 +54,7 @@ func Find(fsys files.FS, root string, candidates []string) []File {
 		if have[p] || !IsFileName(path.Base(p)) {
 			continue
 		}
-		profiles, ok := read(fsys, filepath.Join(root, filepath.FromSlash(p)))
+		profiles, ok := read(fsys, root, p)
 		if !ok {
 			continue
 		}
@@ -70,7 +70,7 @@ func Find(fsys files.FS, root string, candidates []string) []File {
 		prefix := strings.TrimSuffix(strings.TrimSuffix(base, ".yaml"), ".yml")
 		for _, ext := range []string{".yml", ".yaml"} {
 			o := path.Join(f.Dir(), prefix+".override"+ext)
-			profiles, ok := read(fsys, filepath.Join(root, filepath.FromSlash(o)))
+			profiles, ok := read(fsys, root, o)
 			if !ok {
 				continue
 			}
@@ -92,12 +92,8 @@ func Find(fsys files.FS, root string, candidates []string) []File {
 
 const maxFileSize = 4 << 20
 
-func read(fsys files.FS, file string) (profiles []string, ok bool) {
-	st, err := fsys.Stat(file)
-	if err != nil || st.IsDir() || st.Size() > maxFileSize {
-		return nil, false
-	}
-	b, err := fsys.ReadFile(file)
+func read(fsys files.FS, root, rel string) (profiles []string, ok bool) {
+	b, err := files.ReadUnder(fsys, root, rel, maxFileSize)
 	if err != nil {
 		return nil, false
 	}

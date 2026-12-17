@@ -53,7 +53,7 @@ func (t Tool) Restore(kept, path, branch string) (Restored, error) {
 	forgotten := func() (Restored, error) {
 		_ = t.Files.Rename(path, kept)
 		if ok && linksTo(t.Files, admin, path) {
-			_ = repoint(t.Files, admin, ok, kept)
+			_ = repoint(t.Files, admin, ok, kept, kept)
 		}
 		return Restored{}, ErrForgotten
 	}
@@ -64,7 +64,7 @@ func (t Tool) Restore(kept, path, branch string) (Restored, error) {
 		return forgotten()
 	}
 	if !linksTo(t.Files, admin, path) {
-		if err := repoint(t.Files, admin, ok, path); err != nil {
+		if err := repoint(t.Files, admin, ok, path, kept); err != nil {
 			_ = t.Files.Rename(path, kept)
 			return Restored{}, fmt.Errorf("bento couldn't point git's registration back to %s: %w", path, err)
 		}
@@ -84,7 +84,7 @@ func (t Tool) Unkeep(path, kept, branch string) (Restored, error) {
 		return Restored{}, ErrForgotten
 	}
 	if !linksTo(t.Files, admin, path) {
-		_ = repoint(t.Files, admin, ok, path)
+		_ = repoint(t.Files, admin, ok, path, kept)
 	}
 	ctx := context.Background()
 	_ = t.repo(path).Unlock(ctx, path)
@@ -270,7 +270,7 @@ func (t Tool) forgetRegistration(ctx context.Context, r git.Repo, path string) e
 	}
 	admin, ok := t.registrationOf(filepath.Join(p.CommonDir, "worktrees"), path)
 	if ok {
-		if _, err := t.Files.Lstat(filepath.Join(admin, "modules")); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := lstatAdmin(t.Files, admin, "modules"); !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("its registration holds a submodule's repository")
 		}
 	}
@@ -310,7 +310,7 @@ func checkoutOf(fsys files.FS, admin string) (string, bool) {
 
 func checkoutRead(fsys files.FS, admin string) (string, bool, error) {
 	name := filepath.Join(admin, "gitdir")
-	b, err := fsys.ReadFile(name)
+	b, err := readAdmin(fsys, admin, "gitdir")
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return "", false, nil

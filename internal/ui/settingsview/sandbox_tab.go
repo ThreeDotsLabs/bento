@@ -51,7 +51,8 @@ func (u *SettingsView) PaneRuns(pane core.Pane) (r uiview.PaneRun) {
 	}
 	r.Sp, r.Wt, r.Sb = sp, wt, u.paneSandbox(sp, p)
 	if !r.Sb.On() && !ps.Unsandboxed {
-		r.Shown = ps.SkipsPermissions
+		words, _ := u.repoBarWords(pane, sp)
+		r.Shown = ps.SkipsPermissions || words != ""
 		return r
 	}
 	if !ps.Unsandboxed && ps.Phase != core.PhaseRunning {
@@ -89,10 +90,36 @@ func (u *SettingsView) SandboxBar(gtx layout.Context, pane core.Pane, r *uiview.
 	if !sb.On() || pane.Sandbox.Unsandboxed {
 		v.Icon, v.IconTip = u.SbIcons().Types[core.SandboxNone], uiview.NoSandboxTip
 	}
-	if !sb.On() && !pane.Sandbox.Unsandboxed {
+	if !sb.On() && !pane.Sandbox.Unsandboxed && pane.Sandbox.SkipsPermissions {
 		v.Actions = []uiview.StripAction{{Id: "btn:sandbox-settings", Label: "Space Settings…", Do: func() { u.OpenSpaceSettingsOn(sp, uiview.SpaceTabSandbox) }}}
 	}
+	if words, show := u.repoBarWords(pane, sp); words != "" {
+		v.Note = words
+		if show {
+			v.Actions = append(v.Actions, uiview.StripAction{Id: "btn:sandbox-repo-show", Label: "Show…", Do: func() { u.OpenSpaceSettingsOn(sp, uiview.SpaceTabOverview) }})
+		}
+	}
 	return v
+}
+
+func (u *SettingsView) repoBarWords(pane core.Pane, sp core.Space) (words string, show bool) {
+	if pane.Kind != core.PaneAgent || u.PaneNotRunning(pane) != "" || sp.Path == "" {
+		return "", false
+	}
+	rec := u.State().Sandboxing.Record(sp.Repo())
+	allowed, with := "Bento's defaults", "Bento's defaults"
+	if at := lastAllowed(rec); !at.IsZero() {
+		allowed, with = "What you allowed "+onDay(u.Now(), at), "what you allowed "+onDay(u.Now(), at)
+	}
+	if len(sp.Team.Asking()) > 0 && !u.State().NeverAnswered(sp.ID) {
+		return "running with " + with + " · space.yml waits for you", true
+	}
+	for _, c := range sp.Team.Waiting {
+		if c.Kept {
+			return allowed + " · " + sp.Name + "'s space.yml not allowed", true
+		}
+	}
+	return "", false
 }
 
 func (u *SettingsView) NetworkBar(pane core.Pane, r *uiview.PaneRun) uiview.SlotView {
@@ -116,7 +143,7 @@ func (u *SettingsView) NetworkBar(pane core.Pane, r *uiview.PaneRun) uiview.Slot
 	}
 	if allow != "" {
 		tip := "Every agent of " + sp.Name + ", now and later, reaches " + allow + " from its sandbox, from each tab's next start, until you remove it in " + sp.Name + " Settings › Sandbox. Nothing else on your network or Mac."
-		if _, wt, _, ok := u.State().Pane(pane.ID); ok && wt.RemEnv != "" {
+		if pl, ok := u.State().PlaceOfPane(pane.ID); ok && pl.ReachedThroughItsServer() {
 			tip = "Every agent of " + sp.Name + ", now and later, on this Mac and in its remote environments, reaches the address " + allow + " from its sandbox, from each tab's next start, until you remove it in " + sp.Name + " Settings › Sandbox. Never a name: the same name may stand for another address there."
 		}
 		v.Actions = append(v.Actions, uiview.StripAction{Id: "btn:blocked-allow", Label: "Allow " + allow + " for This Space",
@@ -221,6 +248,8 @@ func (u *SettingsView) sandboxState(gtx layout.Context, pane core.Pane, panel bo
 			u.CountUse(func(c *reportpb.Usage) { c.Sandboxes.StartStopped.Then.SettingsOpened++ })
 		}
 		switch {
+		case pane.StartErrorWaits:
+			u.OpenSpaceSettingsOn(sp, uiview.SpaceTabOverview)
 		case atImage:
 			u.OpenSpaceSettingsOn(sp, uiview.SpaceTabImage)
 		case ps.Phase == core.PhaseNeedsGrant:
@@ -254,6 +283,9 @@ func (u *SettingsView) sandboxState(gtx layout.Context, pane core.Pane, panel bo
 	}
 	if st.RemEnvTryNow.Clicked(gtx) && pane.Starting.Waits != "" {
 		u.Sink().Push(core.TryRemEnvStartNow{PaneID: pane.ID})
+	}
+	if st.HeldRetry.Clicked(gtx) && heldRetry(pane, gtx.Now) {
+		u.Sink().Push(core.RestartPane{PaneID: pane.ID, Retry: true})
 	}
 	if st.StartNow.Clicked(gtx) && pane.Starting.Waiting() {
 		u.Sink().Push(core.StartNow{PaneID: pane.ID})
@@ -342,7 +374,9 @@ func (u *SettingsView) sandboxState(gtx layout.Context, pane core.Pane, panel bo
 			add(&st.Disk.Cont, "btn:vm-continue-full", "Continue Anyway", false)
 		}
 		logButton()
-		if atImage {
+		if pane.StartErrorWaits {
+			add(&st.Settings, "btn:sandbox-show-waits", "Show…", false)
+		} else if atImage {
 			add(&st.Settings, "btn:sandbox-open-image", "Open Image and Tools", openFirst)
 		} else {
 			add(&st.Settings, "btn:sandbox-settings", "Space Settings…", false)
@@ -350,7 +384,7 @@ func (u *SettingsView) sandboxState(gtx layout.Context, pane core.Pane, panel bo
 		if agentPane {
 			add(&st.Info, "btn:start-get-info:"+string(pane.ID), strings.TrimSpace("Get Info  "+u.Hint(keymap.AgentInfo)), false)
 		}
-		if agentPane && wt.RemEnv == "" {
+		if agentPane && u.State().WorktreePlace(wt).SandboxFixedWhy() == "" {
 			others := buttons
 			buttons = nil
 			add(&st.Anyway, "btn:sandbox-start-anyway", "Start Without a Sandbox, This Once", false)
@@ -365,6 +399,9 @@ func (u *SettingsView) sandboxState(gtx layout.Context, pane core.Pane, panel bo
 	default:
 		children = u.startHeader(pane, sp, wt, ps)
 		children = append(children, u.startMovedLine(gtx, pane, &st.MovedUndo)...)
+		if heldRetry(pane, gtx.Now) {
+			add(&st.HeldRetry, "btn:start-retry:"+string(pane.ID), "Try Again", true)
+		}
 		startOut := agentPane && u.StartOutShown(pane.ID)
 		if startOut {
 			add(&st.StartCancel, "btn:start-cancel:"+string(pane.ID), "Cancel", false)
@@ -442,6 +479,13 @@ func (u *SettingsView) sandboxState(gtx layout.Context, pane core.Pane, panel bo
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return body(gtx)
 	})
+}
+
+func heldRetry(pane core.Pane, now time.Time) bool {
+	if pane.Kind != core.PaneAgent || pane.Sandbox.Phase == core.PhaseBlocked || pane.Sandbox.Phase == core.PhaseNeedsGrant || pane.Starting.Waits != "" {
+		return false
+	}
+	return core.StartWhenOf(StartSteps(pane), startBegan(pane), now).Held
 }
 
 func (u *SettingsView) startHeader(pane core.Pane, sp core.Space, wt core.Worktree, ps core.PaneSandbox) []layout.FlexChild {
@@ -561,7 +605,7 @@ func (u *SettingsView) startHeader(pane core.Pane, sp core.Space, wt core.Worktr
 			colour := theme.Text
 			if when.Held {
 				colour = uiview.SbAmber()
-				if rest, ok := strings.CutPrefix(when.Right, core.LongerThanUsual); ok && wt.RemEnv != "" {
+				if rest, ok := strings.CutPrefix(when.Right, core.LongerThanUsual); ok {
 					if busy := u.RemEnvBusySince(wt.RemEnv); busy != "" {
 						when.Right = busy + rest
 					}
@@ -633,7 +677,7 @@ func (u *SettingsView) startHeader(pane core.Pane, sp core.Space, wt core.Worktr
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !blocked || wt.RemEnv == "" {
+			if !blocked {
 				return layout.Dimensions{}
 			}
 			h, ok := u.State().RemEnv(wt.RemEnv)
@@ -1286,6 +1330,8 @@ func (u *SettingsView) TabStartNote(gtx layout.Context, tab core.Tab) layout.Dim
 		text, colour = "Waits for your answer", uiview.SbAmber()
 	case uiview.NotAttached(pane):
 		text, colour = "Not attached", SbRed()
+	case pane.StartErrorWaits:
+		text, colour = "Waits for you", uiview.SbAmber()
 	case uiview.StartStopped(pane):
 		text, colour = "Didn't start", SbRed()
 	default:
@@ -1315,9 +1361,6 @@ func failedAtImage(ps core.PaneSandbox) bool {
 }
 
 func (u *SettingsView) remEnvMove(pane core.Pane, wt core.Worktree) (host string, moved bool) {
-	if wt.RemEnv == "" {
-		return "", false
-	}
 	h, ok := u.State().RemEnv(wt.RemEnv)
 	if !ok {
 		return "", false
@@ -1579,7 +1622,7 @@ func (u *SettingsView) startMovedLine(gtx layout.Context, pane core.Pane, undo *
 	gtx.Execute(op.InvalidateCmd{At: m.At.Add(core.StartMovedFor)})
 	sp, wt, _, _ := u.State().Pane(pane.ID)
 	from := u.State().PlaceName(m.From)
-	if m.From == "" && wt.RemEnv == "" {
+	if m.From == "" && u.State().WorktreePlace(wt).FoldersOnThisMac() {
 		t := sp.Sandbox.Type
 		if m.FromSandbox != nil {
 			t = *m.FromSandbox

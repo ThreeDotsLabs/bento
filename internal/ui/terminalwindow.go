@@ -4,6 +4,7 @@ import (
 	"image"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"gioui.org/io/key"
@@ -154,9 +155,7 @@ func (u *UI) terminalToolbar(gtx layout.Context) layout.Dimensions {
 	m.Area.AbsolutePosition = true
 	w.more.Clicked(gtx)
 	return m.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.ActionTip(gtx, "terminal:more", "More", "", kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
-			return u.IconButton(gtx, &w.more, "terminal:more", u.icons.More, m.Area.Active(), 22)
-		})
+		return u.IconButton(gtx, &w.more, "terminal:more", u.icons.More, m.Area.Active(), 22)
 	}, u.terminalMoreMenu)
 }
 
@@ -170,11 +169,13 @@ func (u *UI) terminalMoreMenu() []menus.MenuItem {
 			}
 		}
 	}
-	var moveTo, resize, narrower, wider menus.MenuItem
+	var moveTo, resize, narrower, wider, keep menus.MenuItem
 	for _, it := range u.toolWindowMenu(uiview.TwTerminal) {
 		switch {
 		case it.Id == "move-to":
 			moveTo = it
+		case strings.HasPrefix(it.Id, keepInSidebarID):
+			keep = it
 		case it.Of == keymap.ResizeMode:
 			resize = it
 		case it.Of == keymap.ResizeNarrower:
@@ -193,6 +194,8 @@ func (u *UI) terminalMoreMenu() []menus.MenuItem {
 		resize,
 		narrower,
 		wider,
+		menus.Separator(),
+		keep,
 		{Id: "hide-terminal", Label: "Hide " + core.TerminalName, Hint: u.Hint(keymap.HideActiveTool), Of: keymap.HideActiveTool, Action: func() { u.HideToolWindow(uiview.TwTerminal) }},
 	}
 }

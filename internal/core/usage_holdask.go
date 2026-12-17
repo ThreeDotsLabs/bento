@@ -21,6 +21,7 @@ const (
 	BarPlanOut  HoldBarKind = "plan-out"
 	BarCant     HoldBarKind = "cant"
 	BarWent     HoldBarKind = "went"
+	BarClose    HoldBarKind = "close"
 )
 
 type HoldAnswer struct {
@@ -75,7 +76,7 @@ func (s *State) HoldAsk(agentID ID, now time.Time) (HoldAsk, bool) {
 	}
 	w := holdWords{s: s, ag: ag, h: h, now: now, name: s.agentTitle(ag)}
 	out.Bar = w.bar()
-	if l, reached := s.planOut(w.account(), now); reached {
+	if l, reached := s.planOut(w.account(), ag.Model, now); reached {
 		held := out.Bar.Title
 		out.Bar = HoldBar{Kind: BarPlanOut, Title: "The plan's limit is reached · resets " + FormatReset(l.ResetsAt, now),
 			Note: "also " + strings.ToLower(held[:1]) + held[1:]}
@@ -104,11 +105,14 @@ func (w holdWords) keepMenu(keep HoldAnswer) []HoldAnswer {
 		keep.Label += " Until " + w.clock(until)
 	}
 	return []HoldAnswer{keep, {Label: "Close the Agent", Cmd: CloseTab{ID: w.ag.TabID},
-		Line: "Closes " + w.name + " as " + w.s.KeyOf(KeyCloseTab) + " does; Undo on its balloon brings it back, held as it was."}}
+		Line: "Closes " + w.name + " (" + w.s.KeyOf(KeyCloseTab) + "). Undo restores it, still held."}}
 }
 
-func (s *State) planOut(account ID, now time.Time) (UsageLimit, bool) {
+func (s *State) planOut(account ID, model string, now time.Time) (UsageLimit, bool) {
 	for _, l := range s.AccountMeter(account).Limits {
+		if model != "" && !l.DrawnOnBy(model) {
+			continue
+		}
 		if l.Percent >= 100 && l.running(now) {
 			return l, true
 		}
@@ -124,12 +128,12 @@ func (s *State) unheldBar(ag *Agent, now time.Time) (HoldBar, bool) {
 	b, budgeted := s.budgetInForce(ag)
 	if since, blind := s.UsageCantMeasure(acc.ID, now); blind && ag.InTurn() {
 		bar := HoldBar{Kind: BarCant, Title: "Can't measure " + acc.Name + " yet",
-			Note: "the rules on pace wait for the next reading; nothing is held meanwhile"}
+			Note: "pace rules are waiting for the next reading; nothing is held in the meantime"}
 		if !since.IsZero() {
 			bar.Title = "Can't measure " + acc.Name + " since " + usageClock(since, now)
 		}
 		if budgeted {
-			bar.Note = "its budget of " + b.Words() + " waits for the next reading; nothing is held meanwhile"
+			bar.Note = "its budget of " + b.Words() + " is waiting for the next reading; nothing is held in the meantime"
 		}
 		return bar, true
 	}
@@ -137,10 +141,25 @@ func (s *State) unheldBar(ag *Agent, now time.Time) (HoldBar, bool) {
 		return HoldBar{}, false
 	}
 	more := s.allowed(ag.ID, b, now)
-	if more == 0 {
+	r, ok := s.ReachOf(ag.ID, now)
+	close := ok && r.Close
+	if !close && more == 0 {
 		return HoldBar{}, false
 	}
-	return HoldBar{Kind: BarWent, Title: fmt.Sprintf("Goes on to %d%% %s", b.Percent+more, periodWords(b.Period))}, true
+	if !close {
+		return HoldBar{Kind: BarWent, Title: fmt.Sprintf("Goes on to %d%% %s", b.Percent+more, periodWords(b.Period))}, true
+	}
+	bar := HoldBar{Kind: BarClose, Title: "Close to its budget",
+		Note: fmt.Sprintf("used %s of its %s %s", wholePercent(r.Used), wholePercent(r.MayUse), periodWords(r.Budget.Period))}
+	if more > 0 {
+		bar.Title = fmt.Sprintf("Goes on to %d%% %s", b.Percent+more, periodWords(b.Period))
+	}
+	if when := r.reachWords(now); when != "" {
+		bar.Note += " · at its pace it reaches it " + when
+	}
+	act := closeActions(ag, r.Budget)[0]
+	bar.Button = &HoldAnswer{Label: act.Label, Cmd: act.Cmd, Line: "Its budget, before it is held."}
+	return bar, true
 }
 
 func (w holdWords) accountRow(account ID, lim UsageLimit) HoldRow {
@@ -173,7 +192,7 @@ func typedWords(line string) string { return "bento types into it: " + strconv.Q
 
 func (s *State) freeBar(ag *Agent, now time.Time) HoldBar {
 	h := ag.Hold
-	bar := HoldBar{Kind: BarFree, Title: "It is held no longer",
+	bar := HoldBar{Kind: BarFree, Title: "No longer held",
 		Button: &HoldAnswer{Label: "Resume", Line: typedWords(h.Line), Cmd: ResumeHeld{AgentIDs: []ID{ag.ID}}}}
 	var first HoldReason
 	if len(h.Was) > 0 {
@@ -270,6 +289,13 @@ func (w holdWords) bar() HoldBar {
 	}
 	bar := held
 	bar.Under = "held · " + w.under(first)
+	if until := w.h.WaitsUntil(); !until.IsZero() {
+		if w.now.Before(until) {
+			bar.Note += " · its request waits until " + w.clock(until) + ", then its turn ends"
+		} else {
+			bar.Note += " · its request waited until " + w.clock(until) + ": its turn ends"
+		}
+	}
 	if w.h.Phase == HoldOver {
 		bar = at
 		bar.Kind = BarAtBudget
@@ -292,7 +318,7 @@ func (w holdWords) byYouBar(r HoldReason) HoldBar {
 	switch w.h.Phase {
 	case HoldWaits:
 		bar.Note = "since " + w.clock(r.Since) + " · its request waits"
-		letGo.Line = w.name + " goes on: the request that waits goes out. Nothing else changes."
+		letGo.Line = w.name + " resumes and sends its waiting request. Nothing else changes."
 	case HoldEnded:
 		bar.Note = "since " + w.clock(r.Since) + " · its turn ended while it was held"
 		letGo.Line = w.name + " goes on. " + typedWords(fmt.Sprintf("Go on. bento held you %s from %s to %s.", r.how(), w.clock(w.h.Since), w.clock(w.now)))
@@ -326,9 +352,9 @@ func (w holdWords) ask(out *HoldAsk) {
 	first, rest := w.h.Reasons[0], w.h.Reasons[1:]
 	place := w.s.agentPlace(w.ag)
 	held := "held " + FormatAge(w.h.Since, w.now) + ", before its next request"
-	turn := "its turn and its terminal wait as they are"
+	turn := "its turn and terminal stay as they are"
 	if w.h.Phase == HoldEnded {
-		turn = "its turn ended with bento's sentence; its conversation is as it was"
+		turn = "its turn ended when bento held it; its conversation is intact"
 	}
 	switch first.Kind {
 	case HoldBudget:
@@ -378,7 +404,7 @@ func (w holdWords) stays(rest []HoldReason) string {
 	for _, r := range rest {
 		if r.Kind == HoldWhile {
 			until := w.clock(r.Until)
-			parts = append(parts, "It stays held by bento's budget until "+until+"; end that one from the status bar, or wait for "+until+".")
+			parts = append(parts, "It stays held by bento's budget until "+until+". End it from the status bar or wait until "+until+".")
 			continue
 		}
 		parts = append(parts, "It stays held by you until Let It Go On.")
@@ -436,7 +462,14 @@ func (w holdWords) budgetAsk(out *HoldAsk, r HoldReason, rest []HoldReason) {
 	}
 	out.Answers = append(out.Answers, allow)
 
-	if next, ok := nextBudgetRow(max(b.Percent, int(math.Floor(used)))); ok {
+	set := HoldAnswer{Label: "Set Its Budget…", Cmd: OpenBudgetSheet{AgentID: w.ag.ID},
+		Line: "Opens its budget: of each week, or in total. It stays held until you set one above what it used."}
+	if len(rest) > 0 {
+		set.Line += " " + w.stays(rest)
+	}
+	setLast := false
+	if next, ok := nextRaise(max(b.Percent, int(math.Floor(used)))); ok {
+		setLast = true
 		to := Budget{Percent: next, Period: b.Period}
 		raise := HoldAnswer{Label: raiseLabel(to), Cmd: SetBudget{Owner: agent, Percent: next, Period: b.Period},
 			Line: fmt.Sprintf("Its budget becomes %d%% of a week%s, this week and the ones after, until you change it in its menu.", next, onAccount)}
@@ -456,11 +489,13 @@ func (w holdWords) budgetAsk(out *HoldAsk, r HoldReason, rest []HoldReason) {
 			raise = w.andResume(raise)
 		}
 		out.Answers = append(out.Answers, raise)
+	} else {
+		out.Answers = append(out.Answers, set)
 	}
 
 	if b.Owner.Kind == BudgetOfAgent {
 		remove := HoldAnswer{Label: "Remove Its Budget", Cmd: RemoveBudget{Owner: agent},
-			Line: w.name + " has no budget until you set one: only the rules on pace hold it then."}
+			Line: w.name + " has no budget until you set one; only pace rules apply."}
 		frees := true
 		if next, name, falls := w.s.budgetBeyond(w.ag); falls {
 			nextUsed, _, _, _ := w.s.budgetUsed(w.ag, next, w.now)
@@ -479,6 +514,9 @@ func (w holdWords) budgetAsk(out *HoldAsk, r HoldReason, rest []HoldReason) {
 			remove = w.andResume(remove)
 		}
 		out.Answers = append(out.Answers, remove)
+	}
+	if setLast {
+		out.Answers = append(out.Answers, set)
 	}
 
 	until := "It stays held until you answer."
@@ -513,9 +551,12 @@ func budgetApplies(b Budget, ownerName string) string {
 
 func (w holdWords) nothingLost() string {
 	if w.h.Phase == HoldEnded {
-		return "Its turn ended with bento's sentence; its conversation is as it was."
+		return "Its turn ended when bento held it; its conversation is intact."
 	}
-	return "Nothing is lost while it waits: its turn, its subagents and its terminal stay as they are."
+	if until := w.h.WaitsUntil(); !until.IsZero() {
+		return "Its request waits until " + w.clock(until) + ", then its turn ends with bento's sentence; its conversation stays as it is."
+	}
+	return "Nothing is lost while it's held: its turn, subagents, and terminal stay as they are."
 }
 
 func (w holdWords) paceAsk(out *HoldAsk, r HoldReason, rest []HoldReason) {
@@ -548,7 +589,7 @@ func (w holdWords) paceAsk(out *HoldAsk, r HoldReason, rest []HoldReason) {
 	allow := HoldAnswer{Label: fmt.Sprintf("Allow %d%% More", more), Cmd: AllowPaceMore{AgentID: w.ag.ID, Rule: r.Rule},
 		Line: fmt.Sprintf("%s goes on until it has used %d%% of %s, then is held again. The rule stays: bento holds any agent that %s.",
 			w.name, mayUse, weekWords(r.Limit), rule.Words())}
-	dont := HoldAnswer{Label: dontHoldLabel, Cmd: DontHoldAtPace{Rule: r.Rule, AgentID: w.ag.ID},
+	dont := HoldAnswer{Label: onlyTellLabel(rule), Cmd: DontHoldAtPace{Rule: r.Rule, AgentID: w.ag.ID},
 		Line: "From now on bento only tells you when an agent " + rule.Words() + ", for every agent, until you change it in " + usageSettingsPage + "."}
 	switch {
 	case len(rest) > 0:
@@ -564,7 +605,7 @@ func (w holdWords) paceAsk(out *HoldAsk, r HoldReason, rest []HoldReason) {
 	}
 	out.Answers = []HoldAnswer{allow, dont,
 		{Label: "Set Its Budget…", Cmd: OpenBudgetSheet{AgentID: w.ag.ID},
-			Line: "Opens its budget: of each week, or in total. With one of its own, it is held at that and this rule no longer asks first."},
+			Line: "Set a weekly or total budget for this agent. Its own budget takes precedence over this pace rule."},
 	}
 	out.Keep = HoldAnswer{Label: "Keep Holding", Cmd: KeepHolding{AgentID: w.ag.ID},
 		Line: "It stays held until the week resets (" + w.clock(r.Week) + ") or you answer. " + w.nothingLost()}
@@ -609,9 +650,9 @@ func (w holdWords) whileAsk(out *HoldAsk, r HoldReason, rest []HoldReason) {
 	switch len(under) {
 	case 0:
 	case 1:
-		out.Rows = append(out.Rows, HoldRow{Label: "not held", Text: under[0] + " is under its own: its agents go on"})
+		out.Rows = append(out.Rows, HoldRow{Label: "not held", Text: under[0] + " is under its limit; its agents keep running"})
 	default:
-		out.Rows = append(out.Rows, HoldRow{Label: "not held", Text: andList(under) + " are under theirs: their agents go on"})
+		out.Rows = append(out.Rows, HoldRow{Label: "not held", Text: andList(under) + " are under their limits; their agents keep running"})
 	}
 
 	all, they := "All "+countWord(n), "they"
@@ -630,10 +671,10 @@ func (w holdWords) whileAsk(out *HoldAsk, r HoldReason, rest []HoldReason) {
 		Line: fmt.Sprintf("%s until bento's agents have used %d%% of a week on %s since %s, or until %s, whichever comes first.",
 			allGo, allowedTo(wh.Percent+wh.More[r.AccountID], w.s.whileUsed(r.AccountID), AllowMore), account, w.clock(wh.Started), until)}
 	end := HoldAnswer{Label: "End It Now", Cmd: EndBudgetWhile{},
-		Line: "The budget for a while ends now: " + theyGo + ", and nothing holds bento's agents together until you set another."}
+		Line: "Ends the budget for a while now: " + theyGo + ", and no shared budget applies until you set another."}
 	also := ""
 	if w.h.Phase == HoldEnded {
-		also += " The turn of " + w.name + " ended while it waited: Resume is on its bar then."
+		also += " " + w.name + "'s turn ended while it was held; use Resume on its bar to continue."
 	}
 	for _, x := range rest {
 		if x.Kind == HoldByHand {

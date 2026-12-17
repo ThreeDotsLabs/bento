@@ -29,3 +29,5 @@ func HandInFoot(card core.ApprovalCard) (core.ApprovalItem, bool) {
 	}
 	return rows[0], true
 }
+
+const FeedbackSignInName = "feedback-sign-in"

@@ -30,6 +30,7 @@ var Hardened = []Setting{
 	{"core.trustctime", "false"},
 	{"log.showSignature", "false"},
 	{"diff.ignoreSubmodules", "dirty"},
+	{"submodule.recurse", "false"},
 }
 
 var user = []Setting{
@@ -38,19 +39,54 @@ var user = []Setting{
 }
 
 func Args(args ...string) []string {
-	out := make([]string, 0, 2*len(Hardened)+len(args)+2)
+	out := make([]string, 0, 2*len(Hardened)+len(args)+4)
 	for _, s := range Hardened {
 		out = append(out, "-c", s.Key+"="+s.Value)
 	}
-	if len(args) == 0 {
-		return out
+	return append(out, after(args, func(cmd string) []string {
+		var pins []string
+		switch cmd {
+		case "diff", "log", "show":
+			pins = append(pins, "--no-ext-diff", "--no-textconv")
+		}
+		return append(pins, submodulePins(cmd)...)
+	})...)
+}
+
+func submodulePins(cmd string) []string {
+	switch cmd {
+	case "status", "diff", "diff-index", "diff-files":
+		return []string{"--ignore-submodules=dirty"}
+	case "fetch", "pull", "push":
+		return []string{"--no-recurse-submodules"}
 	}
-	out = append(out, args[0])
-	switch args[0] {
-	case "diff", "log", "show":
-		out = append(out, "--no-ext-diff", "--no-textconv")
+	return nil
+}
+
+func after(args []string, pins func(cmd string) []string) []string {
+	i := command(args)
+	if i < 0 {
+		return slices.Clone(args)
 	}
-	return append(out, args[1:]...)
+	p := pins(args[i])
+	out := make([]string, 0, len(args)+len(p))
+	out = append(out, args[:i+1]...)
+	out = append(out, p...)
+	return append(out, args[i+1:]...)
+}
+
+func command(args []string) int {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-c" || a == "-C" || a == "--git-dir" || a == "--work-tree" || a == "--namespace" || a == "--config-env" || a == "--attr-source":
+			i++
+		case strings.HasPrefix(a, "-"):
+		default:
+			return i
+		}
+	}
+	return -1
 }
 
 const PipeWait = 5 * time.Second
@@ -301,19 +337,18 @@ func reuseOptions(fsys files.FS) string {
 const maxReuseDir = 104 - 1 - 40 - 17 - 1
 
 func pinPrograms(args []string) []string {
-	for i, a := range args {
+	return after(args, func(cmd string) []string {
 		var pin string
-		switch a {
+		switch cmd {
 		case "fetch", "ls-remote", "pull", "clone":
 			pin = "--upload-pack=git-upload-pack"
 		case "push":
 			pin = "--receive-pack=git-receive-pack"
 		default:
-			continue
+			return nil
 		}
-		return append(append(slices.Clone(args[:i+1]), pin), args[i+1:]...)
-	}
-	return args
+		return append([]string{pin}, submodulePins(cmd)...)
+	})
 }
 
 func remote(fsys files.FS, dir string, settings []Setting, asked bool, args []string) *exec.Cmd {
@@ -330,6 +365,7 @@ func remote(fsys files.FS, dir string, settings []Setting, asked bool, args []st
 		"-c", "remote.origin.uploadpack=git-upload-pack",
 		"-c", "remote.origin.receivepack=git-receive-pack",
 		"-c", "protocol.git.allow=never",
+		"-c", "submodule.recurse=false",
 	)
 	cmd := exec.Command("git", append(pre, pinPrograms(args)...)...)
 	cmd.Dir = dir

@@ -29,9 +29,13 @@ func (s *sandboxStart) agentKind() core.AgentKind {
 	return core.AgentKindOf(s.command)
 }
 
+func (a *App) codexControlName(spaceID core.ID) string {
+	sum := sha256.Sum256([]byte(a.sandboxCache() + "\x00" + string(spaceID)))
+	return fmt.Sprintf("bento-control-%x", sum[:8])
+}
+
 func (a *App) macCodexControlDir(s *sandboxStart) (string, error) {
-	sum := sha256.Sum256([]byte(a.sandboxCache() + "\x00" + string(s.sp.ID)))
-	dir := filepath.Join("/tmp", fmt.Sprintf("bento-control-%x", sum[:8]))
+	dir := filepath.Join("/tmp", a.codexControlName(s.sp.ID))
 	if err := a.Files.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
 	}
@@ -92,7 +96,7 @@ func codexConfig(fsys files.FS, home, dir string, mode core.HomeMode, swapped ma
 			if err != nil {
 				return nil, err
 			}
-			if err := replaceNoFollow(fsys, filepath.Join(dir, filepath.Base(path)), data); err != nil {
+			if err := replaceInOwn(fsys, dir, filepath.Base(path), data); err != nil {
 				return nil, err
 			}
 		}
@@ -116,7 +120,7 @@ func codexConfig(fsys files.FS, home, dir string, mode core.HomeMode, swapped ma
 	if err != nil {
 		return nil, err
 	}
-	if err := replaceNoFollow(fsys, filepath.Join(dir, "config.toml"), b); err != nil {
+	if err := replaceInOwn(fsys, dir, "config.toml", b); err != nil {
 		return nil, err
 	}
 	return entries, nil

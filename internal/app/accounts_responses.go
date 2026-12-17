@@ -48,6 +48,13 @@ func (a *App) responsesProxy(pane core.ID, path string, w http.ResponseWriter, r
 	if modelAnswerPath(path) && !a.wait(req.Context(), held) {
 		return
 	}
+	if modelAnswerPath(path) {
+		end, ok := a.beginAnswer(req.Context(), pane, held.committed)
+		if !ok {
+			return
+		}
+		defer end()
+	}
 	refuse := func(code int, kind, msg string) {
 		if held.committed {
 			streamError(w, nil, kind, msg)

@@ -17,7 +17,7 @@ var bins embed.FS
 
 var ErrMissing = errors.New("This build of Bento has no bento-agent. Build it with `make helper` (make install and make run do).")
 
-var Shims = []string{"xclip", "xsel", "wl-paste", "wl-copy"}
+var Shims = []string{"xclip", "xsel", "wl-paste", "wl-copy", "xdg-open"}
 
 func Binary(arch string) ([]byte, error) {
 	b, err := bins.ReadFile("bin/bento-agent-linux-" + normalize(arch))

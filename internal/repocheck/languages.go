@@ -218,6 +218,7 @@ func (c *checker) needs() {
 			c.add(id, n.File, n.File+" needs Python: the space's tools have none",
 				"Add puts Python latest in the space's tools: bento installs it at the next start. bento never installs from "+n.File+".", false,
 				Fix{Kind: FixAddTool, Label: "Add Python", Tool: "python", Spec: "latest"})
+			c.tool("python", n.File+" needs it")
 		case "maven":
 			if c.hasTool("maven") {
 				continue
@@ -225,6 +226,7 @@ func (c *checker) needs() {
 			c.add(id, n.File, "pom.xml needs Maven: the repository has no mvnw and the space has none",
 				"Add puts Maven latest in the space's tools: bento installs it at the next start.", false,
 				Fix{Kind: FixAddTool, Label: "Add maven", Tool: "maven", Spec: "latest"})
+			c.tool("maven", "pom.xml needs it; the repository has no mvnw")
 		case "dotnet":
 			what := ".NET SDK"
 			if n.Version != "" {
@@ -239,6 +241,7 @@ func (c *checker) needs() {
 			c.add(id, n.File, n.File+" needs PHP: the space's packages have none",
 				"Add puts the Debian 13 packages php-cli and composer in the space's packages"+c.checks("php-cli")+"; new agents get them.", false,
 				Fix{Kind: FixAddPackage, Label: "Add php-cli and composer", Tool: "php-cli", Also: []string{"composer"}})
+			c.tool("php", n.File+" needs it, with composer")
 		case "swift":
 			if c.hasPackage("swiftlang") {
 				continue
@@ -272,6 +275,7 @@ func (c *checker) needs() {
 			c.add(id, n.File, wants+": the space's packages have none",
 				"Add puts the Debian 13 package swiftlang, Swift "+debian+", in the space's packages"+c.checks("swiftlang")+orMac, false,
 				Fix{Kind: FixAddPackage, Label: label, Tool: "swiftlang"})
+			c.tool("swift", wants)
 		case "cmake", "meson":
 			if c.hasPackage(n.Tool) || c.hasTool(n.Tool) {
 				continue
@@ -279,6 +283,7 @@ func (c *checker) needs() {
 			c.add(id, n.File, n.File+" needs "+n.Tool+": bento's image has gcc, g++ and make",
 				"Add puts the Debian 13 package "+n.Tool+" in the space's packages"+c.checks(n.Tool)+"; new agents get it.", false,
 				Fix{Kind: FixAddPackage, Label: "Add " + n.Tool, Tool: n.Tool})
+			c.tool(n.Tool, n.File+" needs it")
 		}
 	}
 }

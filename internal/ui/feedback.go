@@ -10,6 +10,7 @@ import (
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
@@ -17,12 +18,23 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 type feedbackView struct {
-	open             bool
+	opened           bool
+	bare             bool
+	focus            bool
+	leaveSettings    bool
+	signedIn         bool
+	pictures         []core.PostedFile
+	problem          string
+	picked           chan pathAnswer
+	titlePaste       uiview.WritePreview
+	rest             int
+	headH            int
 	facts            core.FeedbackFacts
 	place            core.FeedbackPlace
 	loaded, waited   bool
@@ -36,7 +48,6 @@ type feedbackView struct {
 	typed            time.Time
 	lastTitle        string
 	searched         core.FeedbackSearched
-	frame            feedbackFrame
 	more             menus.Menu
 	btn              feedbackButtons
 	similar          [3]widget.Clickable
@@ -52,8 +63,6 @@ type feedbackView struct {
 	seen             core.SetFeedbackDraft
 	sinceOpened      time.Time
 	posting          time.Time
-	stopper          byte
-	touch            byte
 	body             widget.List
 }
 
@@ -70,20 +79,25 @@ type feedbackRowUI struct {
 }
 
 type feedbackButtons struct {
-	more, close, discard, discardLine, post, signIn, cont, again, copyReport, notSecret widget.Clickable
-	another, copyLink, openBento, openGitHub, done                                      widget.Clickable
+	more, close, choose, write, openIssue, window, discard, discardLine, post, signIn, cont, again, copyReport, notSecret widget.Clickable
+	another, copyLink, openBento, openGitHub, done                                                                        widget.Clickable
 }
-
-const (
-	feedbackWidth    = 540
-	feedbackMinWidth = 460
-)
 
 const feedbackPressShows = 600 * time.Millisecond
 
 func (u *UI) SetFeedbackSource(s uiview.FeedbackSource) { u.feedbackSrc = s }
 
-func (u *UI) FeedbackOpen() bool { return u.fb.open }
+func (u *UI) FeedbackOpen() bool {
+	if tab, ok := u.state.ActiveTab(); ok {
+		return tab.Kind() == core.PaneFeedback
+	}
+	return u.feedbackBare()
+}
+
+func (u *UI) feedbackBare() bool {
+	_, ok := u.state.ActiveWorktree()
+	return u.fb.bare && !ok
+}
 
 func (u *UI) OpenShareFeedback(place core.FeedbackPlace, facts func(*core.FeedbackFacts)) {
 	f := u.feedbackFacts()
@@ -99,14 +113,20 @@ func (u *UI) openFeedbackWith(place core.FeedbackPlace, f core.FeedbackFacts, fr
 
 func (u *UI) openFeedbackDrafted(place core.FeedbackPlace, f core.FeedbackFacts, fresh bool, drafted *core.FeedbackToReview) {
 	v := &u.fb
-	if v.open && !fresh {
+	inFront := u.FeedbackOpen()
+	if !fresh {
 		u.pushFeedbackDraft()
 	}
 	waited := u.state.FeedbackWaits() && !fresh
-	if v.open && v.loaded && !fresh {
+	if inFront && v.loaded && !fresh {
 		waited = v.waited
 	}
-	*v = feedbackView{open: true, facts: f, place: place, waited: waited, frame: v.frame, sinceOpened: u.now, reviewing: v.reviewing, drafted: drafted}
+	_, inWorktree := u.state.ActiveWorktree()
+	*v = feedbackView{opened: true, bare: !inWorktree, facts: f, place: place, waited: waited, sinceOpened: u.now, reviewing: v.reviewing, drafted: drafted,
+		signedIn: u.feedbackSignedIn(), leaveSettings: settingsview.SettingsWindow(u.dialog.kind) && !u.dialog.isDraft()}
+	if v.signedIn && !inFront {
+		u.fbWindow = true
+	}
 	v.title.SingleLine, v.title.Submit = true, true
 	v.title.MaxLen = core.FeedbackTitleMax
 	v.body.Axis = layout.Vertical
@@ -114,7 +134,7 @@ func (u *UI) openFeedbackDrafted(place core.FeedbackPlace, f core.FeedbackFacts,
 	if u.feedbackSrc != nil {
 		u.feedbackSrc.FeedbackOpened()
 	}
-	u.focusArea = uiview.AreaFeedback
+	u.focusArea = uiview.AreaPane
 	u.WakeAt(u.now)
 }
 
@@ -142,26 +162,43 @@ func (u *UI) feedbackFacts() core.FeedbackFacts {
 	return f
 }
 
+func (u *UI) TakeFeedbackWindow() bool {
+	take := u.fbWindow
+	u.fbWindow = false
+	return take
+}
+
+func (u *UI) tickFeedback() {
+	v := &u.fb
+	if v.leaveSettings {
+		v.leaveSettings = false
+		if settingsview.SettingsWindow(u.dialog.kind) {
+			u.CloseDialog()
+		}
+	}
+	if r := u.state.FeedbackReview; r != nil && v.reviewing != r {
+		v.reviewing = r
+		u.openFeedbackReview(*r)
+	}
+	if !u.FeedbackOpen() {
+		u.pushFeedbackDraft()
+	}
+}
+
 func (u *UI) closeFeedback() {
 	v := &u.fb
-	if !v.open {
-		return
-	}
 	if u.state.FeedbackRun.Posted != nil {
 		u.sink.Push(core.FeedbackDone{})
 	} else {
 		u.pushFeedbackDraft()
 		u.sink.Push(core.CloseFeedback{})
 	}
-	v.open, v.loaded = false, false
-	if u.focusArea == uiview.AreaFeedback {
-		u.focusArea = uiview.AreaPane
-		u.leaveField = true
-	}
+	*v = feedbackView{reviewing: v.reviewing}
+	u.leaveField = true
 }
 
 func (u *UI) feedbackEscape() bool {
-	if !u.fb.open || u.focusArea != uiview.AreaFeedback {
+	if !u.feedbackBare() {
 		return false
 	}
 	u.closeFeedback()
@@ -170,7 +207,7 @@ func (u *UI) feedbackEscape() bool {
 
 func (u *UI) feedbackDraftNow() core.SetFeedbackDraft {
 	v := &u.fb
-	d := core.SetFeedbackDraft{Title: v.title.Text(), Text: v.text.Text(), Rows: slices.Clone(v.rows), Offered: slices.Clone(v.offered), Caret: v.pushed.Caret}
+	d := core.SetFeedbackDraft{Title: v.title.Text(), Text: v.text.Text(), Rows: slices.Clone(v.rows), Offered: slices.Clone(v.offered), Pictures: slices.Clone(v.pictures), Caret: v.pushed.Caret}
 	switch v.caretIn {
 	case caretTitle:
 		at, _ := v.title.Selection()
@@ -184,7 +221,7 @@ func (u *UI) feedbackDraftNow() core.SetFeedbackDraft {
 
 func (u *UI) pushFeedbackDraft() {
 	v := &u.fb
-	if !v.open || !v.loaded {
+	if !v.loaded || u.state.Feedback == nil {
 		return
 	}
 	d := u.feedbackDraftNow()
@@ -197,7 +234,7 @@ func (u *UI) pushFeedbackDraft() {
 }
 
 func feedbackSame(a, b core.SetFeedbackDraft) bool {
-	return a.Title == b.Title && a.Text == b.Text && a.Caret == b.Caret && slices.Equal(a.Rows, b.Rows) && slices.Equal(a.Offered, b.Offered)
+	return a.Title == b.Title && a.Text == b.Text && a.Caret == b.Caret && slices.Equal(a.Rows, b.Rows) && slices.Equal(a.Offered, b.Offered) && slices.Equal(a.Pictures, b.Pictures)
 }
 
 func (u *UI) loadFeedback(gtx layout.Context) {
@@ -210,10 +247,10 @@ func (u *UI) loadFeedback(gtx layout.Context) {
 	v.title.SetText(d.Title)
 	v.text.SetText(d.Text)
 	v.lastTitle = strings.TrimSpace(d.Title)
-	v.rows, v.offered = slices.Clone(d.Rows), slices.Clone(d.Offered)
+	v.rows, v.offered, v.pictures = slices.Clone(d.Rows), slices.Clone(d.Offered), slices.Clone(d.Pictures)
 	v.rowUI, v.offeredUI = make([]feedbackRowUI, len(v.rows)), make([]feedbackRowUI, len(v.offered))
 	v.preview.Preview = d.By != ""
-	v.pushed = core.SetFeedbackDraft{Title: d.Title, Text: d.Text, Caret: d.Caret, Rows: slices.Clone(d.Rows), Offered: slices.Clone(d.Offered)}
+	v.pushed = core.SetFeedbackDraft{Title: d.Title, Text: d.Text, Caret: d.Caret, Rows: slices.Clone(d.Rows), Offered: slices.Clone(d.Offered), Pictures: slices.Clone(d.Pictures)}
 	v.seen = v.pushed
 	ed := &v.title
 	if d.Caret.InText {
@@ -228,8 +265,22 @@ func (u *UI) loadFeedback(gtx layout.Context) {
 	if ed == &v.text {
 		v.caretIn = caretText
 	}
-	if !v.preview.Preview {
-		gtx.Execute(key.FocusCmd{Tag: ed})
+	v.focus = true
+}
+
+func (u *UI) focusFeedback(gtx layout.Context, form bool) {
+	v := &u.fb
+	if !v.focus {
+		return
+	}
+	v.focus = false
+	switch {
+	case !form || v.preview.Preview:
+		gtx.Execute(key.FocusCmd{Tag: &u.rootTag})
+	case v.caretIn == caretText:
+		gtx.Execute(key.FocusCmd{Tag: &v.text})
+	default:
+		gtx.Execute(key.FocusCmd{Tag: &v.title})
 	}
 }
 
@@ -285,14 +336,32 @@ func (u *UI) feedbackLogin() string {
 	return u.pulls.GitHubAuth().Login
 }
 
-func (u *UI) feedbackIssue() (title, body string) {
+func (u *UI) feedbackNow() core.FeedbackDraft {
 	v := &u.fb
 	d := u.feedbackDraftNow()
-	draft := core.FeedbackDraft{Title: d.Title, Text: d.Text, Rows: d.Rows, Offered: d.Offered, Version: v.facts.Release}
+	draft := core.FeedbackDraft{Title: d.Title, Text: d.Text, Rows: d.Rows, Offered: d.Offered, Pictures: d.Pictures, Version: v.facts.Release}
 	if s := u.state.Feedback; s != nil {
-		draft.Place, draft.Version = s.Place, s.Version
+		draft.Place, draft.Version, draft.Window = s.Place, s.Version, s.Window
 	}
-	return core.FeedbackIssue(&draft, v.facts.Release)
+	return draft
+}
+
+func (u *UI) feedbackIssue() (title, body string) {
+	draft := u.feedbackNow()
+	return core.FeedbackIssue(&draft, u.fb.facts.Release)
+}
+
+func (u *UI) feedbackPosted() (title, body string, files []core.PostedFile) {
+	draft := u.feedbackNow()
+	files = draft.Files()
+	draft.Text = core.FeedbackTextWith(draft.Text, files)
+	title, body = core.FeedbackIssue(&draft, u.fb.facts.Release)
+	return title, body, files
+}
+
+func (u *UI) feedbackInBrowser() bool {
+	draft := u.feedbackNow()
+	return len(draft.Files()) > 0 && (u.feedbackSrc == nil || !u.feedbackSrc.FeedbackUploads())
 }
 
 func (u *UI) feedbackReport() string {
@@ -325,41 +394,78 @@ func (u *UI) feedbackPostWhy() string {
 	if u.state.FeedbackRun.Secret != nil {
 		return "Edit the key out, or press Not a Secret"
 	}
-	if bold, _ := core.FeedbackTooLong(u.feedbackIssue()); bold != "" {
+	if u.feedbackTooLong() {
 		return "GitHub takes no more in one issue"
 	}
+	if u.feedbackPictureBad() {
+		return "Take out the picture that can't go"
+	}
 	return ""
+}
+
+func (u *UI) feedbackPictureBad() bool {
+	if u.pulls == nil {
+		return false
+	}
+	draft := u.feedbackNow()
+	return slices.ContainsFunc(draft.Files(), func(f core.PostedFile) bool {
+		pic, ok := u.pulls.AttachmentPicture("", f.Path)
+		return ok && pic.Err != ""
+	})
 }
 
 func (u *UI) continueOnGitHub() {
 	v := &u.fb
 	u.pushFeedbackDraft()
 	title, body := u.feedbackIssue()
-	link := core.FeedbackLinkOf(title, body)
-	if link.Clipboard != "" {
-		u.pendingCopy = link.Clipboard
-		v.clipboarded = true
+	u.openFeedbackLink(title, body)
+	draft := u.feedbackNow()
+	if files := draft.Files(); len(files) > 0 {
+		paths := make([]string, len(files))
+		for i, f := range files {
+			paths[i] = f.Path
+		}
+		u.sink.Push(core.ShowInFinder{Paths: paths})
 	}
 	v.continued = true
-	u.sink.Push(core.OpenURL{URL: link.URL})
 	u.WakeAt(u.now)
 }
 
-func (u *UI) discardFeedback() {
-	v := &u.fb
+func (u *UI) openFeedbackLink(title, body string) {
+	link := core.FeedbackLinkOf(title, body)
+	u.fb.clipboarded = link.Clipboard != ""
+	if link.Clipboard != "" {
+		u.pendingCopy = link.Clipboard
+	}
+	u.sink.Push(core.OpenURL{URL: link.URL})
+}
+
+func (u *UI) writeFeedbackOnGitHub() {
 	u.pushFeedbackDraft()
-	u.sink.Push(core.DiscardFeedback{})
-	v.open, v.loaded = false, false
-	if u.focusArea == uiview.AreaFeedback {
-		u.focusArea = uiview.AreaPane
-		u.leaveField = true
+	switch d := u.state.Feedback; {
+	case u.fb.loaded && u.feedbackNowWaits():
+		u.continueOnGitHub()
+	case d.Waits():
+		u.openFeedbackLink(core.FeedbackIssue(d, u.feedbackFacts().Release))
+	default:
+		u.openFeedbackLink("", "")
 	}
 }
 
+func (u *UI) feedbackNowWaits() bool {
+	d := u.feedbackNow()
+	return d.Waits()
+}
+
+func (u *UI) discardFeedback() {
+	u.pushFeedbackDraft()
+	u.sink.Push(core.DiscardFeedback{})
+	u.fb = feedbackView{reviewing: u.fb.reviewing}
+	u.leaveField = true
+}
+
 func (u *UI) writeAnother() {
-	v := &u.fb
-	place, facts := v.place, v.facts
-	u.sink.Push(core.FeedbackDone{})
+	place, facts := u.fb.place, u.fb.facts
 	u.openFeedbackWith(place, facts, true)
 }
 
@@ -375,18 +481,25 @@ func (u *UI) feedbackFrom() core.FeedbackFrom {
 	return core.FeedbackFromKey
 }
 
-func (u *UI) feedbackButton(gtx layout.Context, c *kit.ActionClick) layout.Dimensions {
+const feedbackWord = "Feedback"
+
+const feedbackWordMin unit.Dp = 900
+
+func (u *UI) feedbackButton(gtx layout.Context, c *kit.ActionClick, word bool) layout.Dimensions {
 	waits := u.state.FeedbackWaits()
 	tip := "Share Feedback"
 	if waits {
 		tip = "Share Feedback · a draft waits"
 	}
 	dims := u.ButtonTip(gtx, "btn:share-feedback", tip, c, keymap.ShareFeedback, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
-		return u.IconButton(gtx, &c.Clickable, "btn:share-feedback", u.icons.Megaphone, u.fb.open, 28)
+		if word {
+			return u.WordIconButton(gtx, &c.Clickable, "btn:share-feedback", u.icons.Feedback, feedbackWord, u.FeedbackOpen(), 28)
+		}
+		return u.IconButton(gtx, &c.Clickable, "btn:share-feedback", u.icons.Feedback, u.FeedbackOpen(), 28)
 	})
 	if waits {
 		d := gtx.Dp(7)
-		at := image.Pt(dims.Size.X-d-gtx.Dp(3), gtx.Dp(3))
+		at := image.Pt(min(dims.Size.X, gtx.Dp(28))-d-gtx.Dp(3), gtx.Dp(3))
 		kit.FillRoundRectAt(gtx, image.Rectangle{Min: at, Max: at.Add(image.Pt(d, d))}, theme.Accent, d/2)
 		kit.LabelledBox("btn:share-feedback:dot", func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: image.Pt(1, 1)} })(gtx)
 	}
@@ -394,11 +507,22 @@ func (u *UI) feedbackButton(gtx layout.Context, c *kit.ActionClick) layout.Dimen
 }
 
 func (u *UI) toggleShareFeedback() {
-	if u.fb.open {
+	if !u.FeedbackOpen() {
+		u.OpenShareFeedback(core.FeedbackPlace{From: core.FeedbackFromIcon}, nil)
+		return
+	}
+	if u.feedbackBare() {
 		u.closeFeedback()
 		return
 	}
-	u.OpenShareFeedback(core.FeedbackPlace{From: core.FeedbackFromIcon}, nil)
+	u.pushFeedbackDraft()
+	if _, ok := u.state.NavNext(-1); ok {
+		u.NavGo(core.NavigateBack{})
+		return
+	}
+	if tab, ok := u.state.ActiveTab(); ok {
+		u.CloseTab(tab)
+	}
 }
 
 func (u *UI) feedbackIconMenu() []menus.MenuItem {
@@ -431,7 +555,7 @@ func (u *UI) FeedbackAbout(gtx layout.Context, id string, fl core.FeedbackFailur
 	}
 	label := "feedback-about:" + id
 	return u.TipWith(gtx, label, feedbackAboutWords, "", kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
-		return u.IconButton(gtx, c, label, u.icons.Megaphone, false, 28)
+		return u.IconButton(gtx, c, label, u.icons.Feedback, false, 28)
 	})
 }
 

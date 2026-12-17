@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 	"sync"
@@ -187,12 +188,18 @@ func (a *App) readChanges(wt core.ID) {
 		a.changes.mu.Unlock()
 		committed := before != "" && commit != before && parent == before
 		place := a.commitWhere(sp, dir)
+		gone := err != nil && a.folderGone(dir)
 		a.post(func() {
-			_, cur, _ := a.worktreeOf(wt)
+			if now, ok := a.worktreeDir(wt); ok && now != dir {
+				a.readChanges(wt)
+				return
+			}
+			_, cur, known := a.worktreeOf(wt)
+			going := !known || cur.Removing || gone && a.isSetAside(cur)
 			a.changes.mu.Lock()
 			w := a.changes.get(wt)
 			w.loading = false
-			say := err != nil && !w.failed
+			say := err != nil && !w.failed && !going
 			w.failed, w.readAt = err != nil, a.now()
 			if err == nil {
 				candidates := w.missed
@@ -241,6 +248,15 @@ func (a *App) readChanges(wt core.ID) {
 			}
 		})
 	})
+}
+
+func (a *App) folderGone(dir string) bool {
+	_, err := a.Files.Lstat(dir)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+func (a *App) isSetAside(wt core.Worktree) bool {
+	return slices.ContainsFunc(a.State.SetAside, func(f core.SetAsideFolder) bool { return f.RemEnv == wt.RemEnv && f.Path == wt.Path })
 }
 
 func (a *App) forgetUserEdits(wtID core.ID, ch gitdiff.Changes) {
@@ -750,7 +766,7 @@ func (a *App) readInsights(wt core.ID, ch gitdiff.Changes) {
 		ctx, r := context.Background(), a.gitAt(dir)
 		head := ch.Head
 		if now := a.now(); !cache.covers(head, ch.Files, now) {
-			hist, err := gitdiff.History(ctx, r, now.AddDate(-1, 0, 0))
+			hist, err := gitdiff.HistoryAt(ctx, r, head, now.AddDate(-1, 0, 0))
 			if err != nil {
 				hist = map[string]gitdiff.PathHistory{}
 			}

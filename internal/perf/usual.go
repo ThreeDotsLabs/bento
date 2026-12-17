@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 )
 
@@ -56,7 +57,7 @@ func (u *Usual) Add(place, op string, took time.Duration, end time.Time) {
 		u.dirty = true
 		if !u.writing {
 			u.writing, u.wrote = true, make(chan struct{})
-			go u.write()
+			crash.Go("writing the usual durations", u.write)
 		}
 	}
 	u.mu.Unlock()

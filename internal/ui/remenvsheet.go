@@ -583,13 +583,13 @@ func (u *UI) layoutAddRemEnv(gtx layout.Context) {
 		switch {
 		case s.viaTerminal != "" && !running:
 			children = append(children, kit.Vspace(10), layout.Rigid(u.para("add-remenv:via-terminal",
-				"ssh asks in a tab of its own, \"ssh "+s.viaTerminal+"\", in the window. Once ssh got in there, Connect again here: bento goes through that connection.", theme.Text)))
+				"ssh prompted in a new tab, \"ssh "+s.viaTerminal+"\". Once connected there, press Connect again here to go through it.", theme.Text)))
 		case hasConn && !running:
 			children = append(children, kit.Vspace(10), layout.Rigid(u.connectProblem(conn)))
 		}
 		children = append(children, kit.Vspace(14), layout.Rigid(kit.Hline(theme.BorderLight)), kit.Vspace(10),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				hint := "↑↓ pick · " + keymap.KeyWord(key.NameReturn) + " connects"
+				hint := ""
 				if running {
 					hint = connectingWords(conn, gtx.Now)
 					gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second)})
@@ -774,9 +774,9 @@ func (u *UI) layoutAskSheet(gtx layout.Context, q remenv.Question) {
 			gtx.Execute(key.FocusCmd{Tag: &s.answer})
 		}
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		title, whose := q.RemEnv+" asks", "These are "+q.RemEnv+"'s words, as its ssh server sent them; what you type goes to "+q.RemEnv+"."
+		title, whose := q.RemEnv+" asks", "Verbatim from "+q.RemEnv+"'s ssh server; your input goes to "+q.RemEnv+"."
 		if k := q.Kind(); k == remenv.AsksHostKey || k == remenv.AsksPassphrase {
-			title, whose = "ssh asks, connecting to "+q.RemEnv, "These are ssh's own words; what you type goes to ssh on this Mac and nowhere else."
+			title, whose = "ssh asks, connecting to "+q.RemEnv, "Verbatim from ssh; your input stays on this Mac."
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(u.Area("remenv-asks:title", u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, title).Layout)),

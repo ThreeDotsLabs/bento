@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
@@ -20,6 +23,7 @@ type Policy struct {
 	Home           string
 	Reads          []string
 	Writes         []string
+	Own            []string
 	ReadFiles      []string
 	WriteFiles     []string
 	Deny           []string
@@ -119,10 +123,9 @@ func Profile(p Policy) string {
 	}
 	line("(allow file-read*%s)", paths("subpath", reads))
 	line(`(allow file-read* (literal "/"))`)
-	files := []string{path.Join(p.Home, ".gitconfig"), path.Join(p.Home, ".gitignore"), path.Join(p.Home, ".gitignore_global"), path.Join(p.Home, ".gitattributes"), path.Join(p.Home, ".CFUserTextEncoding")}
-	files = append(files, p.ReadFiles...)
+	files := append(HomeFiles(p.Home), p.ReadFiles...)
 	line("(allow file-read*%s)", paths("literal", files))
-	line("(allow file-read*%s)", paths("subpath", []string{path.Join(p.Home, ".config", "git")}))
+	line("(allow file-read*%s)", paths("subpath", []string{GitConfigDir(p.Home)}))
 	line("")
 	line(";; Writes: the worktree, the space's caches, temp.")
 	writes := append([]string{p.Worktree}, p.Writes...)
@@ -192,7 +195,52 @@ func Profile(p Policy) string {
 		}
 		line("(allow file-read* file-write*%s)", paths("subpath", folders))
 	}
+	if pins := pinned(writes, p.BentoWrites, p.Own); len(pins) > 0 {
+		line("")
+		line(";; What it writes in stays where it is: never removed, renamed or replaced.")
+		line("(deny file-write-unlink%s)", paths("literal", pins))
+	}
 	return b.String()
+}
+
+func HomeFiles(home string) []string {
+	return []string{path.Join(home, ".gitconfig"), path.Join(home, ".gitignore"), path.Join(home, ".gitignore_global"), path.Join(home, ".gitattributes"), path.Join(home, ".CFUserTextEncoding")}
+}
+
+func GitConfigDir(home string) string { return path.Join(home, ".config", "git") }
+
+func pinned(writes, bento, own []string) []string {
+	all := uniq(append(append([]string(nil), writes...), bento...)...)
+	var out []string
+	add := func(w string) {
+		if w != "" && !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	for _, w := range all {
+		if w == "" {
+			continue
+		}
+		if !slices.Contains(own, w) {
+			add(w)
+		}
+		for _, o := range all {
+			if o == "" || !below(w, o) {
+				continue
+			}
+			for d := path.Dir(w); below(d, o); d = path.Dir(d) {
+				add(d)
+			}
+		}
+	}
+	return out
+}
+
+func below(p, dir string) bool { return Below(p, dir) }
+
+func Below(p, dir string) bool {
+	p, dir = norm.NFC.String(p), norm.NFC.String(dir)
+	return len(p) > len(dir) && p[len(dir)] == '/' && strings.EqualFold(p[:len(dir)], dir)
 }
 
 var MainCheckoutNames = []string{

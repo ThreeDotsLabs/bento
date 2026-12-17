@@ -50,7 +50,13 @@ func newPC(desktop string) *pc {
 	pairs := append([]string{
 		"Finder", files,
 		"Keychain", keys,
+		"the Keychain item", "the " + strings.TrimPrefix(keys, "the ") + " item",
 	}, pcPairs...)
+	if bare, ok := strings.CutPrefix(keys, "the "); ok {
+		for _, before := range []string{"the ", "The ", "your ", "Your ", "a ", "A ", "login ", "'s "} {
+			pairs = append(pairs, before+"Keychain", before+bare)
+		}
+	}
 	for i, n := 0, len(pairs); i < n; i += 2 {
 		if strings.HasSuffix(pairs[i], "Mac") {
 			pairs = append(pairs, pairs[i]+" sandbox", pairs[i]+" sandbox", pairs[i]+" Sandbox", pairs[i]+" Sandbox")
@@ -105,7 +111,7 @@ func (p *pc) say(s string) string {
 	return out
 }
 
-var macNames = []string{"Mac", "macOS", "Finder", "Keychain", "Library/Logs", "OrbStack", "System Settings", "afplay", "faster tests", "brew install", "Activity Monitor"}
+var macNames = []string{"Mac", "macOS", "Finder", "Keychain", "Library/Logs", "OrbStack", "System Settings", "faster tests", "brew install", "Activity Monitor"}
 
 func namesTheMac(s string) bool {
 	for _, n := range macNames {
@@ -170,7 +176,7 @@ var pcPairs = []string{
 	"Not allowed yet: answer macOS's question, or allow bento in System Settings.", "Not allowed yet: allow bento in your desktop's notification settings.",
 	"macOS shows these as Script Editor. None arriving? Allow Script Editor in Notifications.", "None arriving? Look for bento in your desktop's notification settings.",
 	"if macOS lets it", "if your desktop lets it",
-	"Any file afplay can play (wav, mp3, aiff).", "Any file paplay or aplay can play (wav).",
+	"Any sound file macOS plays, up to 30 seconds (wav, mp3, aiff).", "Any file paplay or aplay can play (wav).",
 	"Sandboxes can't reach this Mac's Keychain, where claude keeps the sign-in you already have,", "Sandboxes can't read ~/.claude, where claude keeps the sign-in you already have,",
 	"Sandboxes can't reach this Mac's Keychain, where claude keeps its sign-ins on this Mac,", "Sandboxes can't read ~/.claude, where claude keeps its sign-ins on this computer,",
 	" macOS only.", " Linux has no secure input: it does nothing here.",
@@ -178,7 +184,7 @@ var pcPairs = []string{
 	"Same build speed, faster tests, ready in a fraction of a second.", "The same speed as outside it, ready in a fraction of a second.",
 	"Tests after an edit, faster than on the Mac", "Tests after an edit, as fast as outside it",
 	"Shares your Mac's Docker VM with other containers", "Shares your computer's Docker with other containers, and its kernel where Docker runs in no VM",
-	"Auto, Light or Dark. Auto follows macOS (System Settings › Appearance) and switches while bento runs.", "Auto, Light or Dark. Bento doesn't read the desktop's appearance on Linux yet, so Auto is Light.",
+	"Auto follows macOS appearance.", "Bento doesn't read the desktop's appearance on Linux yet, so Auto is Light.",
 	"Light or dark, or as macOS is.", "Light or dark; Auto is Light on Linux, where Bento doesn't read the desktop's appearance yet.",
 	"no sandbox, the macOS sandbox, Docker or a Private VM", "no sandbox, Docker or a Private VM",
 	"native modules built for macOS break on Linux, and the other way round", "native modules built for this computer's system can break on the container's Debian, and the other way round",

@@ -9,6 +9,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/prop"
+
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 )
 
 const (
@@ -129,7 +131,7 @@ func Start(conn *dbus.Conn, o Options) (*Tray, error) {
 	t.mu.Unlock()
 
 	t.wg.Add(1)
-	go t.run(initial)
+	crash.Go("the tray item", func() { t.run(initial) })
 	return t, nil
 }
 

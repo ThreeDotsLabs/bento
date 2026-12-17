@@ -207,7 +207,10 @@ func (m Mise) Lock(ctx context.Context, t Tool, version string) (Locked, error) 
 		return Locked{}, err
 	}
 	defer m.Files.RemoveAll(dir)
-	conf := fmt.Sprintf("[tools]\n%s = %q\n", quoteKey(t.miseKey()), t.Prefix+version)
+	if Templated(t.miseKey()) || Templated(version) {
+		return Locked{}, fmt.Errorf("%s %s has {{, {%% or {#, which mise would run as a template", t.Name, version)
+	}
+	conf := "[tools]\n" + tomlKey(t.miseKey()) + " = " + tomlString(t.Prefix+version) + "\n"
 	if err := m.Files.WriteFile(filepath.Join(dir, "mise.toml"), []byte(conf), 0o644); err != nil {
 		return Locked{}, err
 	}
@@ -292,34 +295,37 @@ func InstallFiles(lock Lock, names []string, p Platform) (conf, lockText []byte,
 		if !ok || !known || IsGo(name) {
 			continue
 		}
+		if Unwritable(name, e) != "" {
+			continue
+		}
 		v := t.Prefix + e.Version
-		key := quoteKey(t.miseKey())
+		key := tomlKey(t.miseKey())
 		if e.Own != nil {
 			own.WriteString(ownConf(t, e))
 		} else {
-			fmt.Fprintf(&c, "%s = %q\n", key, v)
+			fmt.Fprintf(&c, "%s = %s\n", key, tomlString(v))
 		}
-		fmt.Fprintf(&l, "\n[[tools.%s]]\nversion = %q\n", key, v)
+		fmt.Fprintf(&l, "\n[[tools.%s]]\nversion = %s\n", key, tomlString(v))
 		if g := e.Graph; g != nil && FromNpm(name, e) {
 			dir := graphDir(name, e.Version)
-			fmt.Fprintf(&l, "aube = { path = %q, digest = %q }\n", dir, g.Digest)
+			fmt.Fprintf(&l, "aube = { path = %s, digest = %s }\n", tomlString(dir), tomlString(g.Digest))
 			if side == nil {
 				side = map[string]string{}
 			}
 			side[dir+"/package.json"], side[dir+"/aube-lock.yaml"] = g.Manifest, g.Lock
 		}
 		if e.Backend != "" {
-			fmt.Fprintf(&l, "backend = %q\n", backendOf(t, e))
+			fmt.Fprintf(&l, "backend = %s\n", tomlString(backendOf(t, e)))
 		}
 		if e.Own != nil {
-			fmt.Fprintf(&l, "\n[tools.%s.options]\nstrip_components = %q\n", key, itoa(e.Own.Strip))
+			fmt.Fprintf(&l, "\n[tools.%s.options]\nstrip_components = %s\n", key, tomlString(itoa(e.Own.Strip)))
 		}
 		if f, ok := e.Files[p]; ok {
-			fmt.Fprintf(&l, "\n[tools.%s.%q]\n", key, "platforms."+string(p))
+			fmt.Fprintf(&l, "\n[tools.%s.%s]\n", key, tomlString("platforms."+string(p)))
 			if f.Checksum != "" {
-				fmt.Fprintf(&l, "checksum = %q\n", f.Checksum)
+				fmt.Fprintf(&l, "checksum = %s\n", tomlString(f.Checksum))
 			}
-			fmt.Fprintf(&l, "url = %q\n", f.URL)
+			fmt.Fprintf(&l, "url = %s\n", tomlString(f.URL))
 		}
 	}
 	for rel, text := range goBuildFiles(lock, names) {
@@ -337,17 +343,6 @@ func backendOf(t Tool, e Entry) string {
 	}
 	return e.Backend
 }
-
-func quoteKey(k string) string {
-	for _, r := range k {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
-			return quote(k)
-		}
-	}
-	return k
-}
-
-func quote(s string) string { return strconv.Quote(s) }
 
 func itoa(n int) string { return strconv.Itoa(n) }
 
@@ -367,6 +362,9 @@ func (m Mise) Install(ctx context.Context, store string, lock Lock, names []stri
 		return err
 	}
 	defer m.Files.RemoveAll(dir)
+	if err := CheckWritable(lock, names); err != nil {
+		return err
+	}
 	conf, lk, side := InstallFiles(lock, names, p)
 	for rel, text := range side {
 		at := filepath.Join(dir, filepath.FromSlash(rel))

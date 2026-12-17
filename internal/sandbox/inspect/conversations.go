@@ -30,6 +30,14 @@ func Conversations(fsys files.FS, in ConversationsIn) ([]sandbox.ConversationFol
 	if in.Space < 0 || in.Space >= len(in.Spaces) {
 		return nil, fmt.Errorf("space %d isn't among the %d spaces, so which conversations are its own isn't known", in.Space, len(in.Spaces))
 	}
+	if err := fsys.MkdirAll(in.Projects, 0o700); err != nil {
+		return nil, err
+	}
+	root, err := files.OpenFenced(fsys, in.Projects)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
 	seen := map[string]bool{}
 	var out []sandbox.ConversationFolder
 	made := func(dir string, of sandbox.ConversationsOf) error {
@@ -38,15 +46,18 @@ func Conversations(fsys files.FS, in ConversationsIn) ([]sandbox.ConversationFol
 			return nil
 		}
 		path := filepath.Join(in.Projects, name)
-		if err := fsys.MkdirAll(path, 0o700); err != nil {
+		notFolder := fmt.Errorf("%s is a link or a file, not a folder: bento doesn't follow it", path)
+		if err := root.MkdirAll(name, 0o700); errors.Is(err, files.ErrFenced) {
+			return notFolder
+		} else if err != nil {
 			return err
 		}
-		if st, err := fsys.Lstat(path); err != nil {
+		if st, err := root.Lstat(name); err != nil {
 			return err
 		} else if !st.IsDir() {
-			return fmt.Errorf("%s is a link or a file, not a folder: bento doesn't follow it", path)
+			return notFolder
 		}
-		if err := keep(fsys, path); err != nil {
+		if err := keep(root, name); err != nil {
 			return err
 		}
 		seen[name] = true
@@ -64,10 +75,7 @@ func Conversations(fsys files.FS, in ConversationsIn) ([]sandbox.ConversationFol
 	if in.Mode == core.WorktreesHidden {
 		return out, nil
 	}
-	entries, err := fsys.ReadDir(in.Projects)
-	if errors.Is(err, fs.ErrNotExist) {
-		return out, nil
-	}
+	entries, err := files.ReadDirIn(root, ".")
 	if err != nil {
 		return nil, err
 	}
@@ -76,6 +84,7 @@ func Conversations(fsys files.FS, in ConversationsIn) ([]sandbox.ConversationFol
 	for _, p := range slices.Concat(own.Mains, own.Worktrees) {
 		worktrees[sandbox.ProjectDirName(p)] = true
 	}
+	owners := sandbox.NewFolderOwners(in.Spaces)
 	var rest []sandbox.ConversationFolder
 	for _, e := range entries {
 		name := e.Name()
@@ -83,7 +92,7 @@ func Conversations(fsys files.FS, in ConversationsIn) ([]sandbox.ConversationFol
 			continue
 		}
 		dir := filepath.Join(in.Projects, name)
-		if sandbox.FolderOwner(in.Spaces, name, func() []sandbox.Cwd { return TranscriptCwds(fsys, dir) }) != in.Space {
+		if owners.Of(name, func() []sandbox.Cwd { return transcriptCwdsIn(fsys, root, name) }) != in.Space {
 			continue
 		}
 		of := sandbox.OfARemovedWorktree
@@ -98,8 +107,8 @@ func Conversations(fsys files.FS, in ConversationsIn) ([]sandbox.ConversationFol
 
 const KeepFile = ".bento-keep"
 
-func keep(fsys files.FS, dir string) error {
-	f, err := fsys.OpenFile(filepath.Join(dir, KeepFile), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+func keep(root files.Root, name string) error {
+	f, err := root.OpenFile(filepath.Join(name, KeepFile), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, fs.ErrExist) {
 		return nil
 	}
@@ -116,10 +125,20 @@ const (
 )
 
 func TranscriptCwds(fsys files.FS, dir string) []sandbox.Cwd {
-	entries, err := fsys.ReadDir(dir)
+	root, err := files.OpenFenced(fsys, filepath.Dir(dir))
 	if err != nil {
 		return nil
 	}
+	defer root.Close()
+	return transcriptCwdsIn(fsys, root, filepath.Base(dir))
+}
+
+func transcriptCwdsIn(fsys files.FS, root files.Root, name string) []sandbox.Cwd {
+	entries, err := files.ReadDirIn(root, name)
+	if err != nil {
+		return nil
+	}
+	afterTranscriptList()
 	var out []sandbox.Cwd
 	read := 0
 	for _, e := range entries {
@@ -130,18 +149,20 @@ func TranscriptCwds(fsys files.FS, dir string) []sandbox.Cwd {
 			continue
 		}
 		read++
-		cwd := headCwd(fsys, filepath.Join(dir, e.Name()))
+		cwd := headCwd(root, filepath.Join(name, e.Name()))
 		if cwd == "" {
 			continue
 		}
-		_, err := fsys.Stat(cwd)
+		_, err := fsys.Lstat(cwd)
 		out = append(out, sandbox.Cwd{Path: cwd, Exists: !errors.Is(err, fs.ErrNotExist)})
 	}
 	return out
 }
 
-func headCwd(fsys files.FS, file string) string {
-	f, err := fsys.Open(file)
+var afterTranscriptList = func() {}
+
+func headCwd(root files.Root, name string) string {
+	f, err := files.OpenPlain(root, name)
 	if err != nil {
 		return ""
 	}

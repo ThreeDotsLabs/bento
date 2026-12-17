@@ -37,6 +37,10 @@ const SelfRestartWakeWords = "You are back after the restart you asked for with 
 
 const SelfRestartLine = "bento: you are back after the restart you asked for. Go on from where you were."
 
+const RestartCutWakeWords = "A restart cut your turn off: go on from where you stopped. If you were waiting on the user, ask again."
+
+const RestartCutLine = "bento: a restart cut your turn off. Go on from where you stopped; if you were waiting on the user, ask again."
+
 type CancelRestart struct{ PaneID ID }
 
 type ResumeConversation struct {
@@ -209,8 +213,8 @@ func (a *applier) restartAgents(c RestartAgents) error {
 		if p == nil || ag == nil || p.Kind != PaneAgent {
 			return NotFoundError{"agent", id}
 		}
-		if p.StartUnderway() {
-			return ValidationError{a.s.agentTitle(ag) + " is starting: there is nothing to restart yet"}
+		if p.StartUnderway() && (c.Fresh || c.Sandbox != RestartKeepsSandbox) {
+			return ValidationError{a.s.agentTitle(ag) + " is starting: it can only start again as it was"}
 		}
 		who := ""
 		if len(c.PaneIDs) > 1 {
@@ -243,6 +247,12 @@ func (a *applier) restartAgents(c RestartAgents) error {
 			}
 			p.EngineWait = ""
 		}
+		if p.StartUnderway() {
+			if err := a.apply(RestartPane{PaneID: id, Retry: true}); err != nil {
+				return err
+			}
+			continue
+		}
 		if c.Later && ag.InTurn() {
 			p.RestartNext = &how
 			a.emit(PaneChanged{id})
@@ -272,6 +282,7 @@ type restarted struct {
 
 func (a *applier) restartNow(p *Pane, ag *Agent, how PendingRestart) restarted {
 	p.RestartNext = nil
+	cut := ag.InTurn()
 	r := restarted{pane: p.ID, undo: ResumeConversation{PaneID: p.ID, SessionID: p.SessionID, Saved: p.Saved,
 		Repick: how.Sandbox != RestartKeepsSandbox, Pick: p.SandboxPick, Left: p.LeftInSandbox}}
 	sb, kind := a.s.RestartCrossing(p.ID, how.Sandbox)
@@ -312,8 +323,12 @@ func (a *applier) restartNow(p *Pane, ag *Agent, how PendingRestart) restarted {
 	a.setStatus(ag, Idle)
 	p.stopLeftGone()
 	a.stoppedRunsAgain(p)
-	if how.Wake && r.out != newConversation {
+	switch {
+	case r.out == newConversation:
+	case how.Wake:
 		a.rewakeAgent(ag, a.s.paneKind(p.ID), SelfRestartWakeWords, SelfRestartLine)
+	case cut:
+		a.rewakeAgent(ag, a.s.paneKind(p.ID), RestartCutWakeWords, RestartCutLine)
 	}
 	a.emit(PaneRestartRequested{PaneID: p.ID, Fresh: r.out == newConversation, Carry: carry})
 	return r

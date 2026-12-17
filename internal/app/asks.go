@@ -328,8 +328,8 @@ func (a *App) newSpaceByHand(rows []core.ApprovalItem, home core.Space, callerRa
 			continue
 		}
 		name := rows[i].Params[core.ParamAskedFor]
-		why := fmt.Sprintf("%s will be a new space whose agents run %s (your default for a new space) until you choose its sandbox, looser than %s's %s, so an agent in %s can't start one in it. Approve clones it and adds the space; then Open New Worktree… starts its agent with this prompt.",
-			name, core.RunsWords(def), home.Name, home.Sandbox.Type.Name(), home.Name)
+		why := fmt.Sprintf("New spaces default to %s (looser than %s's %s), so %s can't start an agent in %s. Approve adds the space; use Open New Worktree… afterward to start the agent.",
+			core.RunsWords(def), home.Name, home.Sandbox.Type.Name(), home.Name, name)
 		rows[i].Params[core.ParamByHand], rows[i].Params[core.ParamByHandWhy] = "true", why
 		rows[i].TickWhy = why
 	}

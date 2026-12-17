@@ -251,7 +251,7 @@ func (a *App) settleCutMove(ev core.MoveSettleAsked) {
 				_ = a.Dispatch(a.now(), core.SetMoveSettled{Move: ev.Move})
 				a.apply(a.now(), core.AddNotice{Notice: core.Notice{
 					Title:   "bento quit while " + agent + " moved to " + to + " and can't tell how far it got",
-					Body:    to + " doesn't answer. Nothing is removed on either side until it does. Try Again asks now.",
+					Body:    to + " isn't responding. Nothing has been removed on either side.",
 					Actions: []core.NoticeAction{{Label: "Try Again", Cmd: core.SettleCutMove{Move: ev.Move}}}}})
 			case runs || grew:
 				a.logMove(run, "settle after a cut: it works there", nil)
@@ -336,7 +336,7 @@ func (a *App) settleUndo(cut core.ContinueDidntRun, to string) {
 				_ = a.Dispatch(a.now(), core.SetMoveSettled{Move: cut.Continue.ID})
 				a.apply(a.now(), core.AddNotice{Notice: core.Notice{
 					Title:   "Couldn't undo " + cut.Agent + "'s move to " + to + ": " + to + " didn't confirm " + cut.Agent + " stopped there",
-					Body:    stopWhy(err) + ". Nothing changed on either side. Try Again asks " + to + " once more.",
+					Body:    stopWhy(err) + ". Nothing changed on either side.",
 					Actions: []core.NoticeAction{{Label: "Try Again", Cmd: core.SettleCutMove{Move: cut.Continue.ID}}}}})
 				return
 			}

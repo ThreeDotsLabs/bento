@@ -493,9 +493,13 @@ func (u *SettingsView) captureBody(gtx layout.Context) layout.Dimensions {
 			kit.Vspace(8),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if !conflict {
-					keys := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("↩ assign · ⌫ remove current · Esc cancel · a prefix shortcut: the prefix key first"))
-					keys.MaxLines = 0
-					return u.Area("capture:keys-line", keys.Layout)(gtx)
+					keys := []kit.FootKey{{ID: "remove", Keys: keymap.KeyWord(key.NameDeleteBackward), Word: "Remove"}}
+					if prefix := km.Hint(keymap.Prefix); prefix != "" {
+						keys = append(keys, kit.FootKey{ID: "prefix", Keys: prefix, Word: "First for a Prefix Shortcut"})
+					}
+					return u.Area("capture:keys-line", func(gtx layout.Context) layout.Dimensions {
+						return u.FootKeysOf(gtx, "capture", keys)
+					})(gtx)
 				}
 				other, _ := keymap.Lookup(conflictAction)
 				return u.Area("capture:conflict", u.NoteColour(km.Format(c.Chord)+" is already assigned to "+other.Label+". Reassign it to "+info.Label+" and leave "+other.Label+" without a shortcut?", theme.StatusColor(core.Working)))(gtx)

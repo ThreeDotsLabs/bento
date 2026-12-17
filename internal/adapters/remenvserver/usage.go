@@ -1,9 +1,12 @@
 package remenvserver
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"slices"
@@ -20,6 +23,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/intercept"
+	"github.com/ThreeDotsLabs/bento/internal/modelroute"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi/remenvv1"
 )
@@ -33,6 +37,10 @@ const maxReportTokens = remenv.MaxReportTokens
 const maxReportLimits = remenv.MaxReportLimits
 
 var usagePingEvery = 10 * time.Second
+
+var usageHoldWaitFor = core.HoldWaitFor
+
+var holdSayAgain = time.Minute
 
 type usageBook struct {
 	mu       sync.Mutex
@@ -118,6 +126,9 @@ func sameTotal(t, r *remenvv1.UsageReport) bool {
 }
 
 func (d *deviceUsage) fold(r *remenvv1.UsageReport) {
+	if r.GetHold() != remenvv1.HoldWord_HOLD_WORD_UNSPECIFIED {
+		return
+	}
 	if r.GetSeq() <= d.sent {
 		d.lost++
 		return
@@ -155,7 +166,10 @@ type allowance struct {
 	limitless bool
 	left      float64
 	atLimit   string
+	ended     string
 	open      chan struct{}
+	over      bool
+	gaveUp    bool
 }
 
 func checkReport(r *remenvv1.UsageReport) bool {
@@ -171,6 +185,17 @@ func (u *usageBook) record(device string, r *remenvv1.UsageReport) {
 	if device == "" || r.GetAnswers() > 0 || !checkReport(r) {
 		return
 	}
+	u.keep(device, r)
+}
+
+func (u *usageBook) sayHold(device, term string, word remenvv1.HoldWord, at time.Time) {
+	if device == "" {
+		return
+	}
+	u.keep(device, &remenvv1.UsageReport{TerminalId: term, At: timestamppb.New(at), Hold: word})
+}
+
+func (u *usageBook) keep(device string, r *remenvv1.UsageReport) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.by == nil {
@@ -301,12 +326,17 @@ func (u *usageBook) setAllowance(term string, a allowance) allowance {
 	old := u.allow[term]
 	a.open = make(chan struct{})
 	if a.held || !a.limitless && a.left <= 0 {
-		a.held = true
-		if a.sentence == "" {
-			a.sentence = a.atLimit
+		if !a.held {
+			a.held = true
+			if a.sentence == "" {
+				a.sentence = a.atLimit
+			}
+			if a.ended == "" {
+				a.ended = core.HeldEndSentence(a.sentence)
+			}
 		}
 		if old != nil && old.held {
-			a.open = old.open
+			a.open, a.over, a.gaveUp = old.open, old.over, old.gaveUp
 		}
 	} else {
 		if old != nil && old.held {
@@ -325,7 +355,32 @@ func (u *usageBook) spendLocked(term string, weight float64) {
 	}
 	a.left -= weight
 	if a.left <= 0 {
-		a.held, a.sentence = true, a.atLimit
+		a.held, a.sentence, a.ended = true, a.atLimit, core.HeldEndSentence(a.atLimit)
+	}
+}
+
+type heldGate struct {
+	sentence, ended string
+	open            <-chan struct{}
+	over, gaveUp    bool
+}
+
+func (u *usageBook) held(term string) (heldGate, bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	a := u.allow[term]
+	if a == nil || !a.held {
+		return heldGate{}, false
+	}
+	return heldGate{sentence: a.sentence, ended: a.ended, open: a.open, over: a.over, gaveUp: a.gaveUp}, true
+}
+
+func (u *usageBook) markHold(term string, open <-chan struct{}, over, gaveUp bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if a := u.allow[term]; a != nil && a.held && a.open == open {
+		a.over = a.over || over
+		a.gaveUp = a.gaveUp || gaveUp
 	}
 }
 
@@ -381,7 +436,7 @@ func (s *Server) countedAnswers(device string, owner *modelOwner, account string
 			inner.ServeHTTP(w, r)
 			return
 		}
-		pinged, reserved, ok := s.usage.wait(r.Context(), term, w, r)
+		pinged, reserved, ok := s.usage.wait(r.Context(), device, term, w, r)
 		if !ok {
 			return
 		}
@@ -407,6 +462,7 @@ func (s *Server) countedAnswers(device string, owner *modelOwner, account string
 		}
 		tw = &tapWriter{ResponseWriter: w, tap: tap, headed: pinged, left: -1, whole: func() { counted(nil) }}
 		inner.ServeHTTP(tw, r)
+		tw.finish()
 		var err error
 		if r.Context().Err() != nil {
 			err = intercept.ErrAgentLeft
@@ -415,17 +471,38 @@ func (s *Server) countedAnswers(device string, owner *modelOwner, account string
 	})
 }
 
-func (u *usageBook) wait(ctx context.Context, term string, w http.ResponseWriter, r *http.Request) (pinged, reserved, ok bool) {
+func (u *usageBook) wait(ctx context.Context, device, term string, w http.ResponseWriter, r *http.Request) (pinged, reserved, ok bool) {
 	var t *time.Ticker
 	var flush *http.ResponseController
+	responses := strings.Contains(r.URL.Path, "/responses")
 	ping := []byte("event: ping\ndata: {\"type\": \"ping\"}\n\n")
-	if strings.Contains(r.URL.Path, "/responses") {
+	if responses {
 		ping = []byte(": ping\n\n")
+	}
+	var waitsOn <-chan struct{}
+	var since, said time.Time
+	broke := func(over bool) {
+		u.markHold(term, waitsOn, over, responses)
+		u.sayHold(device, term, remenvv1.HoldWord_HOLD_WORD_BROKE, time.Now())
 	}
 	for {
 		open, reserved := u.admit(term)
 		if open == nil {
 			return pinged, reserved, true
+		}
+		g, held := u.held(term)
+		if held && g.open != waitsOn {
+			if !pinged && (g.over || responses && g.gaveUp || !streams(r)) {
+				sentence := g.sentence
+				if g.over && g.ended != "" {
+					sentence = g.ended
+				}
+				refuseHeld(w, responses, sentence)
+				u.sayHold(device, term, remenvv1.HoldWord_HOLD_WORD_REFUSED, time.Now())
+				return false, false, false
+			}
+			waitsOn, since, said = g.open, time.Now(), time.Now()
+			u.sayHold(device, term, remenvv1.HoldWord_HOLD_WORD_WAITS, since)
 		}
 		if !pinged {
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -439,17 +516,73 @@ func (u *usageBook) wait(ctx context.Context, term string, w http.ResponseWriter
 		for {
 			select {
 			case <-ctx.Done():
+				if held {
+					broke(false)
+				}
 				return true, false, false
 			case <-open:
 				break waiting
 			case <-t.C:
 				if _, err := w.Write(ping); err != nil {
+					if held {
+						broke(false)
+					}
 					return true, false, false
 				}
 				_ = flush.Flush()
+				if !held {
+					continue
+				}
+				now := time.Now()
+				if g, ok := u.held(term); ok && g.open == waitsOn && g.ended != "" && now.Sub(since) >= usageHoldWaitFor {
+					kind := "rate_limit_error"
+					if responses {
+						kind = "permission_error"
+					}
+					modelroute.StreamError(w, nil, kind, g.ended)
+					broke(true)
+					return true, false, false
+				}
+				if now.Sub(said) >= holdSayAgain {
+					said = now
+					u.sayHold(device, term, remenvv1.HoldWord_HOLD_WORD_WAITS, since)
+				}
 			}
 		}
 	}
+}
+
+const holdRetryAfter = "3600"
+
+func refuseHeld(w http.ResponseWriter, responses bool, sentence string) {
+	if responses {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write(modelroute.ResponsesRefusal("permission_error", sentence))
+		return
+	}
+	w.Header().Set("Retry-After", holdRetryAfter)
+	modelroute.Refuse(w, http.StatusTooManyRequests, "rate_limit_error", sentence)
+}
+
+const maxHeldBody = 256 << 20
+
+func streams(r *http.Request) bool {
+	if r.Body == nil {
+		return false
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxHeldBody))
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	if err != nil {
+		return true
+	}
+	var req struct {
+		Stream *bool `json:"stream"`
+	}
+	if json.Unmarshal(body, &req) != nil {
+		return true
+	}
+	return req.Stream != nil && *req.Stream
 }
 
 type tapWriter struct {
@@ -460,7 +593,11 @@ type tapWriter struct {
 	tapHeader http.Header
 	left      int64
 	whole     func()
+	refused   *bytes.Buffer
+	code      int
 }
+
+const maxRefusedBody = 64 << 10
 
 func (t *tapWriter) WriteHeader(code int) {
 	if t.wrote {
@@ -477,7 +614,19 @@ func (t *tapWriter) WriteHeader(code int) {
 	}
 	if !t.headed {
 		t.ResponseWriter.WriteHeader(code)
+		return
 	}
+	if code >= http.StatusBadRequest {
+		t.refused, t.code = &bytes.Buffer{}, code
+	}
+}
+
+func (t *tapWriter) finish() {
+	if t.refused == nil {
+		return
+	}
+	modelroute.StreamError(t.ResponseWriter, t.refused.Bytes(), "api_error", fmt.Sprintf("bento: the model's answer was %d %s", t.code, http.StatusText(t.code)))
+	t.refused = nil
 }
 
 func (t *tapWriter) passedWhole() {
@@ -506,6 +655,12 @@ func (t *tapWriter) Write(p []byte) (int, error) {
 		if t.left -= int64(len(p)); t.left <= 0 {
 			t.passedWhole()
 		}
+	}
+	if t.refused != nil {
+		if room := maxRefusedBody - t.refused.Len(); room > 0 {
+			t.refused.Write(p[:min(len(p), room)])
+		}
+		return len(p), nil
 	}
 	return t.ResponseWriter.Write(p)
 }
@@ -572,10 +727,10 @@ func (x accountsService) SetAllowance(_ context.Context, r *remenvv1.Allowance) 
 	if !ok || c.device != dev {
 		return nil, status.Error(codes.NotFound, "no agent of this Mac's in that terminal")
 	}
-	if math.IsNaN(r.GetLeft()) || math.IsInf(r.GetLeft(), 0) || len(r.GetSentence()) > 500 || len(r.GetAtLimit()) > 500 {
+	if math.IsNaN(r.GetLeft()) || math.IsInf(r.GetLeft(), 0) || len(r.GetSentence()) > 500 || len(r.GetAtLimit()) > 500 || len(r.GetEnded()) > 500 {
 		return nil, status.Error(codes.InvalidArgument, "an allowance is a number and two sentences")
 	}
-	a := x.s.usage.setAllowance(r.GetTerminalId(), allowance{held: r.GetHeld(), sentence: r.GetSentence(), limitless: r.GetLimitless(), left: r.GetLeft(), atLimit: r.GetAtLimit()})
+	a := x.s.usage.setAllowance(r.GetTerminalId(), allowance{held: r.GetHeld(), sentence: r.GetSentence(), limitless: r.GetLimitless(), left: r.GetLeft(), atLimit: r.GetAtLimit(), ended: r.GetEnded()})
 	return &remenvv1.AllowanceSet{Left: a.left, Held: a.held}, nil
 }
 
@@ -597,6 +752,9 @@ type handAllowance struct {
 	Limitless bool    `json:"limitless,omitempty"`
 	Left      float64 `json:"left"`
 	AtLimit   string  `json:"atLimit,omitempty"`
+	Ended     string  `json:"ended,omitempty"`
+	Over      bool    `json:"over,omitempty"`
+	GaveUp    bool    `json:"gaveUp,omitempty"`
 }
 
 func (u *usageBook) hand() *handUsage {
@@ -621,7 +779,8 @@ func (u *usageBook) hand() *handUsage {
 		h.Devices[dev] = hd
 	}
 	for term, a := range u.allow {
-		h.Allowances[term] = handAllowance{Held: a.held, Sentence: a.sentence, Limitless: a.limitless, Left: a.left, AtLimit: a.atLimit}
+		h.Allowances[term] = handAllowance{Held: a.held, Sentence: a.sentence, Limitless: a.limitless, Left: a.left, AtLimit: a.atLimit,
+			Ended: a.ended, Over: a.over, GaveUp: a.gaveUp}
 	}
 	return h
 }
@@ -660,6 +819,7 @@ func (u *usageBook) restore(h *handUsage) {
 		if math.IsNaN(a.Left) || math.IsInf(a.Left, 0) {
 			continue
 		}
-		u.allow[term] = &allowance{held: a.Held, sentence: a.Sentence, limitless: a.Limitless, left: a.Left, atLimit: a.AtLimit, open: make(chan struct{})}
+		u.allow[term] = &allowance{held: a.Held, sentence: a.Sentence, limitless: a.Limitless, left: a.Left, atLimit: a.AtLimit,
+			ended: a.Ended, over: a.Over, gaveUp: a.GaveUp, open: make(chan struct{})}
 	}
 }

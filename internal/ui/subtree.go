@@ -99,10 +99,35 @@ func parentName(sp *core.Space, id core.ID) string {
 }
 
 func (u *UI) NestedFrom(sp *core.Space, wt *core.Worktree) string {
-	if name := parentName(sp, wt.Parent); name != "" {
+	name := parentName(sp, wt.Parent)
+	if name == "" {
+		return u.nest.from[wt.ID]
+	}
+	if ancestorsThere(sp, wt) > nestDepthMax {
 		return name
 	}
-	return u.nest.from[wt.ID]
+	return ""
+}
+
+func ancestorsThere(sp *core.Space, wt *core.Worktree) int {
+	n := 0
+	for id := wt.Parent; id != "" && n <= nestDepthMax; n++ {
+		p := worktreeOf(sp, id)
+		if p == nil {
+			break
+		}
+		id = p.Parent
+	}
+	return n
+}
+
+func worktreeOf(sp *core.Space, id core.ID) *core.Worktree {
+	for i := range sp.Worktrees {
+		if sp.Worktrees[i].ID == id {
+			return &sp.Worktrees[i]
+		}
+	}
+	return nil
 }
 
 func (h *nestHold) remember(child core.ID, parent string) {

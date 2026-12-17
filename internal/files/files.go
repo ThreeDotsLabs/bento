@@ -66,6 +66,12 @@ type File interface {
 
 type Root interface {
 	Open(name string) (File, error)
+	OpenFile(name string, flag int, perm fs.FileMode) (File, error)
+	Lstat(name string) (fs.FileInfo, error)
+	MkdirAll(name string, perm fs.FileMode) error
+	Symlink(target, link string) error
+	Rename(from, to string) error
+	Remove(name string) error
 	FS() fs.FS
 	Close() error
 }
@@ -79,6 +85,12 @@ func (r osRoot) Open(name string) (File, error) {
 	}
 	return f, nil
 }
+
+func (r osRoot) OpenFile(name string, flag int, perm fs.FileMode) (File, error) {
+	return fileOf(r.Root.OpenFile(name, flag, perm))
+}
+
+func (r osRoot) Symlink(target, link string) error { return r.Root.Symlink(target, link) }
 
 func fileOf(f *os.File, err error) (File, error) {
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -122,6 +123,9 @@ func LikelyGoogle(serverURL string) bool {
 func ChooseApp(typed, kept, config *App) *App {
 	pick := func(a *App) *App {
 		c := *a
+		if c.Port == 0 {
+			c.Port = WayBackPort(kept, config)
+		}
 		return &c
 	}
 	switch {
@@ -144,6 +148,29 @@ func ChooseApp(typed, kept, config *App) *App {
 		return pick(kept)
 	}
 	return nil
+}
+
+func WayBackPort(kept, config *App) int {
+	if kept.Usable() && kept.Port != 0 {
+		return kept.Port
+	}
+	if config.Usable() {
+		return config.Port
+	}
+	return 0
+}
+
+func LinkWayBackPort(link string) int {
+	u, err := url.Parse(link)
+	if err != nil {
+		return 0
+	}
+	back, err := url.Parse(u.Query().Get("redirect_uri"))
+	if err != nil {
+		return 0
+	}
+	port, _ := strconv.Atoi(back.Port())
+	return port
 }
 
 type Refusal struct {

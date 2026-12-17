@@ -219,17 +219,6 @@ func (u *UI) linkPickPanel(gtx layout.Context, c *linkPick, more bool) layout.Di
 			}),
 		)
 	}
-	verb := "open"
-	if what == "folders" {
-		verb = "show in Files"
-	}
-	children = append(children,
-		layout.Rigid(kit.Hline(theme.BorderLight)),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12, Top: 5, Bottom: 5}.Layout(gtx,
-				u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("↑↓ move · ↩ ")+verb+" · type to filter · Esc close").Layout)
-		}),
-	)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
@@ -295,8 +284,6 @@ func (u *UI) OpenLinkPick(pane core.ID, link term.Link, found core.LinkTargets, 
 }
 
 func (u *UI) HasLinkSource() bool { return u.links != nil }
-
-func (u *UI) SplitDragging() bool { return u.main.pane.dragging() || u.terminal.pane.dragging() }
 
 func (u *UI) OpenOverviewNewTab() {
 	u.LookForAgents()
@@ -435,7 +422,9 @@ func (u *UI) layoutOverviewNew(gtx layout.Context) {
 			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx,
-					u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "type finds a worktree · "+p.recentNumberHint()+keymap.Spell(" picks · ↑↓ move · ↩ picks · Esc closes")).Layout)
+					func(gtx layout.Context) layout.Dimensions {
+						return u.FootKeysOf(gtx, "overview-new", []kit.FootKey{{ID: "digits", Keys: p.recentNumberHint(), Word: "Pick"}})
+					})
 			}),
 		)
 	})

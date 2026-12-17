@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"strings"
 	"time"
 	"unicode"
@@ -53,10 +54,11 @@ func modelFactor(model string) float64 {
 }
 
 func (l UsageLimit) DrawnOnBy(model string) bool {
-	if l.Scope == "" {
+	name := l.ScopeName()
+	if name == "" {
 		return true
 	}
-	scope := nameWords(l.Scope)
+	scope := nameWords(name)
 	return scope != "-" && strings.Contains(nameWords(model), scope)
 }
 
@@ -116,6 +118,9 @@ func (a *applier) applyUsageTokens(cmd Command) error {
 			a.emit(AccountUsageChanged{AccountID: c.AccountID})
 		}
 		return nil
+	}
+	if ag != nil {
+		ag.notePace(weight, cmp.Or(c.At, a.now))
 	}
 	spend := a.s.spendOf(c.AccountID, ag, weight)
 	a.s.Usage.addSpend(a.s, spend, c.Model)

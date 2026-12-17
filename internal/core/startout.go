@@ -117,7 +117,7 @@ func (s *State) CancelStartRefused(paneID ID) string {
 func (s *State) StartSandbox(paneID ID) SandboxType {
 	sp, wt, p, _ := s.Pane(paneID)
 	switch {
-	case wt.RemEnv != "":
+	case s.WorktreePlace(wt).SandboxIsAContainer():
 		return SandboxDocker
 	case p.SandboxPick != nil:
 		return *p.SandboxPick
@@ -165,7 +165,7 @@ func (s *State) MoveStartRefused(paneID, remEnv ID, sandbox *SandboxType, now ti
 func (s *State) CancelledFootWords(paneID ID) string {
 	_, wt, p, _ := s.Pane(paneID)
 	words := "Cancelled on " + s.placeName(wt.RemEnv)
-	if wt.RemEnv != "" && s.startRemEnvSilent(wt.RemEnv, p) {
+	if s.WorktreePlace(wt).StartIsItsServers() && s.startRemEnvSilent(wt.RemEnv, p) {
 		words += " · its worktree goes when it answers"
 	}
 	return words
@@ -173,7 +173,7 @@ func (s *State) CancelledFootWords(paneID ID) string {
 
 func (s *State) CancelledStartFoot(req NewWorktree) string {
 	words := "Cancelled on " + s.placeName(req.RemEnv)
-	if req.RemEnv == "" {
+	if !s.PlaceIn(req.RemEnv).StartIsItsServers() {
 		return words
 	}
 	left := s.StartLeftOn(req.RemEnv)
@@ -259,7 +259,7 @@ func (a *applier) endStart(paneID ID, by string, moving bool) (*NewWorktree, err
 		}
 		req = &r
 	}
-	silent := wt.RemEnv != "" && a.s.startRemEnvSilent(wt.RemEnv, p)
+	silent := a.s.WorktreePlace(wt).StartIsItsServers() && a.s.startRemEnvSilent(wt.RemEnv, p)
 	a.emit(StartCancelled{PaneID: paneID, RemEnv: wt.RemEnv})
 	if err := a.closePane(ClosePane{PaneID: paneID, Now: true}); err != nil {
 		return nil, err
@@ -274,7 +274,7 @@ func (a *applier) endStart(paneID ID, by string, moving bool) (*NewWorktree, err
 	if moving {
 		by = "the start's Move"
 	}
-	if wt.RemEnv == "" {
+	if a.s.WorktreePlace(wt).FoldersOnThisMac() {
 		_ = a.removeStartWorktree(left, req, by)
 		return req, nil
 	}
@@ -329,7 +329,7 @@ func (a *applier) moveStart(c MoveStart) error {
 		moved = nil
 	}
 	pick := c.Sandbox
-	if c.RemEnv != "" || pick != nil && *pick == sp.Sandbox.Type {
+	if a.s.PlaceIn(c.RemEnv).SandboxIsAContainer() || pick != nil && *pick == sp.Sandbox.Type {
 		pick = nil
 	}
 	if c.RemEnv == wt.RemEnv {

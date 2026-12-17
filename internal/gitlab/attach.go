@@ -16,6 +16,13 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
 
+func CheckAttachment(path string, _ int64) error {
+	if _, _, ok := forge.AttachmentType(path); !ok {
+		return fmt.Errorf("%s: bento attaches PNG, JPEG, GIF, WebP, SVG, MP4, MOV and WebM", filepath.Base(path))
+	}
+	return nil
+}
+
 func (c *Client) UploadAttachment(fsys files.FS, ctx context.Context, repoID int64, path string) (string, error) {
 	if c.token() == "" {
 		return "", notSignedIn(false)

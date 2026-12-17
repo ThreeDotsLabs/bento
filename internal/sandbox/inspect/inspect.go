@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -150,7 +151,7 @@ func parts(fsys files.FS, claudeDir string, names []string) []sandbox.HomeEntry 
 	return out
 }
 
-func Skills(fsys files.FS, dir, at string) (sandbox.SkillsFolder, bool) {
+func Skills(fsys files.FS, dir, at string, roots []string) (sandbox.SkillsFolder, bool) {
 	real, err := fsys.EvalSymlinks(dir)
 	if err != nil {
 		return sandbox.SkillsFolder{}, false
@@ -158,7 +159,44 @@ func Skills(fsys files.FS, dir, at string) (sandbox.SkillsFolder, bool) {
 	if st, err := fsys.Stat(real); err != nil || !st.IsDir() {
 		return sandbox.SkillsFolder{}, false
 	}
-	return sandbox.SkillsFolder{At: at, Source: real, Links: Links(fsys, real)}, true
+	within := InSkills(fsys, append([]string{real}, roots...))
+	links := Links(fsys, real)
+	for i := range links {
+		links[i].ReadOnly = !within(links[i].Source)
+	}
+	return sandbox.SkillsFolder{At: at, Source: real, Links: links}, true
+}
+
+func InSkills(fsys files.FS, roots []string) func(real string) bool {
+	home, _ := realHome(fsys)
+	var within []string
+	for _, r := range roots {
+		if rr, err := fsys.EvalSymlinks(r); err == nil && !tooOpen(home, rr) {
+			within = append(within, rr)
+		}
+	}
+	return func(real string) bool {
+		return slices.ContainsFunc(within, func(r string) bool { return below(real, r) })
+	}
+}
+
+func SkillsRoots(claudeHome, codexHome, macHome string) []string {
+	var out []string
+	if claudeHome != "" {
+		out = append(out, filepath.Join(claudeHome, "skills"))
+	}
+	if macHome != "" {
+		out = append(out, filepath.Join(macHome, ".agents", "skills"))
+	}
+	if codexHome != "" {
+		out = append(out, filepath.Join(codexHome, "skills"))
+	}
+	return out
+}
+
+func below(p, dir string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func Links(fsys files.FS, dir string) []sandbox.HomeLink {
@@ -166,7 +204,7 @@ func Links(fsys files.FS, dir string) []sandbox.HomeLink {
 	if err != nil {
 		return nil
 	}
-	home, err := fsys.UserHomeDir()
+	home, err := realHome(fsys)
 	if err != nil {
 		return nil
 	}
@@ -187,6 +225,17 @@ func Links(fsys files.FS, dir string) []sandbox.HomeLink {
 		out = append(out, sandbox.HomeLink{Name: e.Name(), To: to, Source: real})
 	}
 	return out
+}
+
+func realHome(fsys files.FS) (string, error) {
+	home, err := fsys.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	if real, err := fsys.EvalSymlinks(home); err == nil {
+		return real, nil
+	}
+	return home, nil
 }
 
 func tooOpen(home, p string) bool {
@@ -368,7 +417,7 @@ func Tilde(macHome, p string) string {
 }
 
 func TooOpen(fsys files.FS, p string) bool {
-	home, err := fsys.UserHomeDir()
+	home, err := realHome(fsys)
 	if err != nil {
 		return true
 	}

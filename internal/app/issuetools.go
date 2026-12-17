@@ -66,19 +66,24 @@ func (a *App) issueTool(ctx context.Context, caller concierge.Caller, t concierg
 		seen.repo = r
 		seen.token = a.tokenOfRepo(r)
 	}
-	if !a.readsPulls(seen.repo.Host) {
+	f := a.forgeFor(seen.repo)
+	if !f.Supported() {
 		return nil, fmt.Errorf("%s's repository is on %s, which bento doesn't read yet", seen.space.Name, seen.repo.Host)
 	}
-	seen.words = a.repoWords(seen.repo)
+	seen.words = f.Words()
 	seen.place.repo, seen.place.words = seen.repo, seen.words
 	if seen.token == "" {
 		if err := a.signedInOutside(ctx, seen.repo); err != nil {
 			return nil, err
 		}
-		seen.token = a.tokenOfRepo(seen.repo)
+		seen.token = f.Token()
 	}
 	issues := t.Kind == core.KindOpenIssue
-	if err := a.refuseWrites(ctx, a.remEnvClient(seen.repo, seen.token), seen.repo, issues); err != nil {
+	c, err := f.ClientWithToken(seen.token)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.refuseWrites(ctx, c, seen.repo, issues); err != nil {
 		return nil, err
 	}
 	var row core.ApprovalItem
@@ -186,7 +191,10 @@ func (a *App) updateIssueRow(ctx context.Context, seen issueSeen, args issueArgs
 	if args.Number <= 0 && p[core.CommentParamOn] == "" {
 		return row, errors.New("number is required: the issue (or pull request, for labels, assignees and milestone); or on: open_issue")
 	}
-	c := a.remEnvClient(seen.repo, seen.token)
+	c, err := a.forgeFor(seen.repo).ClientWithToken(seen.token)
+	if err != nil {
+		return row, err
+	}
 	var d forge.IssueDetail
 	known := false
 	if args.Number > 0 {
@@ -420,7 +428,11 @@ func (a *App) openIssueRow(ctx context.Context, seen issueSeen, args issueArgs) 
 	}
 	row := core.ApprovalItem{Params: p, Detail: seen.place.detail(seen.repo)}
 	if len(args.Labels)+len(args.Assignees) > 0 || args.Milestone != nil && strings.TrimSpace(*args.Milestone) != "" {
-		choices, err := a.remEnvClient(seen.repo, seen.token).Choices(ctx, seen.repo)
+		c, err := a.forgeFor(seen.repo).ClientWithToken(seen.token)
+		if err != nil {
+			return row, err
+		}
+		choices, err := c.Choices(ctx, seen.repo)
 		if err != nil {
 			return row, fmt.Errorf("%s can't list %s's labels, people and milestones: %w", seen.words.Site, seen.repo, err)
 		}

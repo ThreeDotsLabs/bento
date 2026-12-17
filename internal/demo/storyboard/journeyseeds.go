@@ -27,10 +27,12 @@ var (
 
 const TaskJ = "only the best percent coupon applies (#38)"
 
-func made(j job) Seed {
+func made(j job) Seed { return madeAgo(j, 2*time.Minute) }
+
+func madeAgo(j job, ago time.Duration) Seed {
 	return func(s *Stage) {
 		sp, _ := s.State.SpaceByName("acme-shop")
-		at := s.Now.Add(-2 * time.Minute)
+		at := s.Now.Add(-ago)
 		s.DoAt(at, core.NewWorktree{SpaceID: sp.ID, Branch: j.branch, Issue: j.issue, Repo: "acme/shop"})
 		sp, _ = s.State.SpaceByName("acme-shop")
 		found := make([]core.WorktreeInfo, 0, len(sp.Worktrees)+1)
@@ -63,11 +65,18 @@ func working(branch, activity string) Seed {
 	}
 }
 
-var twoJobs = []Seed{made(job52), made(job39),
+var idleJobs = []Seed{
+	madeAgo(job{branch: "bump-go-modules", title: "Bump the Go modules"}, 26*time.Hour),
+	madeAgo(job{branch: "checkout-button-copy", issue: "acme/shop#31", title: "Shorter checkout button labels"}, 5*time.Hour),
+	madeAgo(job{branch: "orders-csv-export", issue: "acme/shop#34", title: "Export orders as CSV"}, 3*time.Hour),
+	madeAgo(job{branch: "search-forgives-typos", issue: "acme/shop#36", title: "Search forgives typos"}, 90*time.Minute),
+}
+
+var twoJobs = []Seed{idleJobs[0], idleJobs[1], idleJobs[2], idleJobs[3], made(job52), made(job39),
 	working(job52.branch, "Running go test ./cart/..."), working(job39.branch, "Reading cart/money.go"),
 	front("main")}
 
-var threeJobs = []Seed{made(job52), made(job39), made(job38),
+var threeJobs = []Seed{idleJobs[0], idleJobs[1], idleJobs[2], idleJobs[3], made(job52), made(job39), made(job38),
 	working(job38.branch, "Running go test ./cart/..."), working(job52.branch, "Running go test ./cart/..."), working(job39.branch, "Reading cart/money.go"),
 	front("main")}
 

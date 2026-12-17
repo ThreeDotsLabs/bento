@@ -35,7 +35,7 @@ func (s *removedSettings) row(id core.ID) *removedRowBtns {
 
 const removedNameRunes = 28
 
-const removedEmpty = "Nothing removed waits here. A removed worktree's files stay 7 days in bento's trash."
+const removedEmpty = "No removed worktrees. Deleted worktrees stay in trash for 7 days."
 
 type removedRow struct {
 	ID                       core.ID
@@ -268,13 +268,13 @@ func (u *UI) removedWorktreesRows(b *settingsview.PageRows, rows []removedRow) {
 	if len(waiting) > 0 {
 		b.Group("removed-waiting", "Waiting in bento's trash", nil)
 		for _, r := range waiting {
-			b.Row(u.removedLookRow(r), "A removed worktree whose files wait in bento's trash: Restore brings it back with its tabs; Delete Now… ends its files before their 7 days.")
+			b.Row(u.removedLookRow(r), "Kept in trash for 7 days. Restore brings it back with its tabs, or delete it now.")
 		}
 	}
 	if len(branch) > 0 {
 		b.Group("removed-branch", "Come back from their branch", nil)
 		for _, r := range branch {
-			b.Row(u.removedLookRow(r), "A removed worktree whose files are gone: Restore makes it again from its branch, with its tabs.")
+			b.Row(u.removedLookRow(r), "Files are gone; Restore recreates it from its branch with its tabs.")
 		}
 	}
 }

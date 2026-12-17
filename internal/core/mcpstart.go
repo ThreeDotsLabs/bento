@@ -2,6 +2,7 @@ package core
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/semver"
 )
@@ -27,27 +28,33 @@ func MCPPlanChanges(started, now []MCPRoute) []string {
 		if i < 0 || started[i] == n {
 			continue
 		}
-		out = append(out, n.Name+" "+mcpRouteWords(n.Route))
+		out = append(out, mcpChangeWords(n.Name, n.Route))
 	}
 	return out
 }
 
-func mcpRouteWords(route string) string {
+const mcpServerWord = " MCP server"
+
+func mcpChangeWords(name, route string) string {
 	switch route {
 	case "bento":
-		return "through bento"
+		return name + mcpServerWord + " through bento"
 	case "agent":
-		return "direct"
+		return name + mcpServerWord + " on its own"
 	case "beside":
-		return "beside the agent"
-	case "not-here":
-		return "not in this sandbox"
-	case "off":
-		return "waiting for you"
-	case "turned-off":
-		return "turned off"
+		return name + mcpServerWord + " beside the agent"
+	case "not-here", "off", "turned-off":
+		return "no " + name + mcpServerWord
 	}
-	return route
+	return name + mcpServerWord + " " + route
+}
+
+func mcpChangeTakes(words string) string {
+	name, ok := strings.CutPrefix(words, "no ")
+	if !ok || !strings.HasSuffix(name, mcpServerWord) {
+		return ""
+	}
+	return "the " + name
 }
 
 func (a *applier) setPaneMCPPlan(p *Pane, uses []MCPServerUse, kept bool) {
@@ -72,7 +79,7 @@ func (a *applier) setPaneMCPPlan(p *Pane, uses []MCPServerUse, kept bool) {
 func mcpLacks(p *Pane) []Change {
 	out := make([]Change, 0, len(p.MCPLacks))
 	for _, w := range p.MCPLacks {
-		out = append(out, Change{For: ForAgents, Words: w})
+		out = append(out, Change{For: ForAgents, Words: w, Without: mcpChangeTakes(w)})
 	}
 	return out
 }

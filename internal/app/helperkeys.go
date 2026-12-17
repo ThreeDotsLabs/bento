@@ -149,7 +149,7 @@ func (a *App) helperMCPWants(pane core.ID, term string) []keyWant {
 	var wants []keyWant
 	for _, name := range names {
 		t := pm.targets[name]
-		if t.GitHub {
+		if t.GitHub || t.Server.Source == mcp.FromSandbox {
 			continue
 		}
 		w := &mcpWant{t: t}
@@ -186,7 +186,7 @@ func (a *App) keptKeys(ctx context.Context, wants []keyWant) helper.KeptKeys {
 			kk.MCP = append(kk.MCP, helper.KeptMCP{Term: w.term, Name: w.mcp.t.Server.Name, URL: url, Headers: headers, Tools: w.mcp.tools})
 			continue
 		}
-		if w.kind == "" {
+		if w.kind == "" || w.b.refused != nil {
 			continue
 		}
 		acc, g := w.b.account, w.b.account.Gateway

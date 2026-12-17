@@ -13,6 +13,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/lang"
 	"github.com/ThreeDotsLabs/bento/internal/search/grep"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -74,7 +75,7 @@ func (u *FindView) fileRow(gtx layout.Context, s *Search, i int, row resultRow, 
 			if gone {
 				ink = theme.TextFaint
 			}
-			right := kit.Plural(g.n, "match", "matches")
+			right := s.counted(g.n)
 			rightInk := theme.TextDim
 			switch {
 			case g.wt != "" && !u.worktreeThere(core.ID(g.wt)):
@@ -116,7 +117,12 @@ func (u *FindView) hitRow(gtx layout.Context, s *Search, i int, row resultRow, c
 					gtx.Constraints.Min.X = gtx.Dp(44)
 					return u.Label(theme.FontMono, theme.TextSizeSmall, kit.RowInk(gtx, theme.TextFaint), fmt.Sprint(m.Line)).Layout(gtx)
 				}),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return u.matchLine(gtx, m) }),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					if s.problems() && row.match < len(s.severity) {
+						return u.problemLine(gtx, m, s.severity[row.match])
+					}
+					return u.matchLine(gtx, m)
+				}),
 			}
 			if gone {
 				children[1] = layout.Flexed(1, u.Label(theme.FontMono, theme.TextSizeMono, kit.RowInk(gtx, theme.TextFaint), strings.TrimLeft(m.Text, " \t")).Layout)
@@ -124,6 +130,24 @@ func (u *FindView) hitRow(gtx layout.Context, s *Search, i int, row resultRow, c
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 		})
 	})
+}
+
+func (u *FindView) problemLine(gtx layout.Context, m grep.Match, s lang.Severity) layout.Dimensions {
+	ink := theme.Caution
+	if s == lang.Error {
+		ink = theme.Danger
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Dp(58)
+			return u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, ink), s.String()).Layout(gtx)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUI, theme.TextSize, kit.RowInk(gtx, theme.Text), m.Text)
+			l.MaxLines = 1
+			return l.Layout(gtx)
+		}),
+	)
 }
 
 func (u *FindView) pathLabel(gtx layout.Context, wt, dir, name, line string, most int) layout.Dimensions {

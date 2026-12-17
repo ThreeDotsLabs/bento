@@ -37,7 +37,7 @@ type standing struct {
 	err         error
 }
 
-func (a *App) readStanding(ctx context.Context, spID core.ID, wt core.Worktree, dir, chosen string, merged map[string]forge.MergedPR, fetchedAt time.Time, fetchErr string) standing {
+func (a *App) readStanding(ctx context.Context, spID core.ID, wt core.Worktree, at core.Place, dir, chosen string, merged map[string]forge.MergedPR, fetchedAt time.Time, fetchErr string) standing {
 	base := chosen
 	if base == "" {
 		base = worktree.DefaultBranch(a.gitAt(dir))
@@ -55,7 +55,7 @@ func (a *App) readStanding(ctx context.Context, spID core.ID, wt core.Worktree, 
 		if s := gitdiff.StoppedOf(h); s.Stops() {
 			f.Open, f.OpenWhy = s.What, s.Refusal(branch)
 		}
-		f.StackNote = gitdiff.StackNoteNow(ctx, a.Files, r, h, stackLockAlive(a.State.WorktreePlace(wt)))
+		f.StackNote = gitdiff.StackNoteNow(ctx, a.Files, r, h, stackLockAlive(at))
 	}
 	var g gitdiff.Freshness
 	if err == nil {
@@ -68,6 +68,9 @@ func (a *App) readStanding(ctx context.Context, spID core.ID, wt core.Worktree, 
 	f.Ref = shortRef(g.Main)
 	f.Ahead, f.Behind, f.Contained, f.OwnCommits = g.Ahead, g.Behind, g.Contained, g.OwnCommits
 	f.Pushed, f.PushedHead, f.PushedAhead, f.PushedAt = g.Pushed, g.PushedHead, g.PushedAhead, g.PushedAt
+	if g.Ahead > 0 && g.Behind > 0 {
+		f.OwnMerges, _ = gitdiff.HasMerges(ctx, r, g.Main, g.Head)
+	}
 	if g.Behind > 0 {
 		if commits, err := gitdiff.Log(ctx, r, g.Head, g.Main); err == nil && len(commits) > 0 {
 			f.OldestMissing = commits[len(commits)-1].When
@@ -139,6 +142,16 @@ func (a *App) checkUpdate(ctx context.Context, dir string, st standing) *core.Pu
 	return checkVerdict(st.refAt, v.Conflicts, err)
 }
 
+func (a *App) checkOnto(ctx context.Context, dir, onto, tip string) *core.PullCheck {
+	c := a.checkerAt(dir)
+	if merges, err := gitdiff.HasMerges(ctx, a.gitAt(dir), onto, tip); err == nil && merges {
+		_, conflicts, err := c.MergeTree(ctx, git.Oid(tip), git.Oid(onto))
+		return checkVerdict(onto, conflicts, err)
+	}
+	v, err := c.RebaseCheck(ctx, git.RebaseCheck{Onto: git.Oid(onto), Upstream: git.Oid(onto), Tip: git.Oid(tip)})
+	return checkVerdict(onto, v.Conflicts, err)
+}
+
 func checkVerdict(onto string, conflicts []string, err error) *core.PullCheck {
 	var old *git.NoReplayError
 	switch {
@@ -154,8 +167,8 @@ func checkVerdict(onto string, conflicts []string, err error) *core.PullCheck {
 	return &core.PullCheck{Verdict: core.PullClean, Onto: onto}
 }
 
-func (a *App) freshStanding(ctx context.Context, spID core.ID, wt core.Worktree, dir string) standing {
-	st := a.readStanding(ctx, spID, wt, dir, wt.PR.Branch.Base, nil, time.Time{}, "")
+func (a *App) freshStanding(ctx context.Context, spID core.ID, wt core.Worktree, at core.Place, dir string) standing {
+	st := a.readStanding(ctx, spID, wt, at, dir, wt.PR.Branch.Base, nil, time.Time{}, "")
 	a.readUncommitted(ctx, dir, &st)
 	if st.err == nil && checkDue(st.f) {
 		st.f.Check = a.checkUpdate(ctx, dir, st)

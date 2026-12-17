@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -58,17 +59,42 @@ func (a *App) macClaudeJSON() string {
 }
 
 func privateFolder(fsys files.FS, dir string) error {
-	if err := fsys.MkdirAll(dir, 0o700); err != nil {
+	if err := fsys.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
 	}
-	return fsys.Chmod(dir, 0o700)
+	r, rel, err := inOwn(fsys, dir)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	return privateIn(r, rel)
+}
+
+func privateIn(r files.Root, rel string) error {
+	if st, err := r.Lstat(rel); err == nil && st.Mode()&os.ModeSymlink != 0 {
+		if err := r.Remove(rel); err != nil {
+			return err
+		}
+	}
+	if err := r.MkdirAll(rel, 0o700); err != nil {
+		return err
+	}
+	return files.ChmodIn(r, rel, 0o700)
 }
 
 func composeClaudeHome(fsys files.FS, macDir, macJSON, home string) error {
-	if err := privateFolder(fsys, home); err != nil {
+	if err := fsys.MkdirAll(filepath.Dir(home), 0o755); err != nil {
 		return fmt.Errorf("making an account's Claude folder: %w", err)
 	}
-	if err := dropDeadLinks(fsys, macDir, home); err != nil {
+	r, rel, err := inOwn(fsys, home)
+	if err != nil {
+		return fmt.Errorf("making an account's Claude folder: %w", err)
+	}
+	defer r.Close()
+	if err := privateIn(r, rel); err != nil {
+		return fmt.Errorf("making an account's Claude folder: %w", err)
+	}
+	if err := dropDeadLinks(fsys, r, macDir, rel); err != nil {
 		return err
 	}
 	entries, err := fsys.ReadDir(macDir)
@@ -80,22 +106,22 @@ func composeClaudeHome(fsys files.FS, macDir, macJSON, home string) error {
 		if claudeKeptApart[name] || strings.HasSuffix(name, ".lock") {
 			continue
 		}
-		src, dst := filepath.Join(macDir, name), filepath.Join(home, name)
-		if _, err := fsys.Lstat(dst); err == nil {
+		src, dst := filepath.Join(macDir, name), filepath.Join(rel, name)
+		if _, err := r.Lstat(dst); err == nil {
 			continue
 		}
 		if _, err := fsys.Stat(src); err != nil {
 			continue
 		}
-		if err := fsys.Symlink(src, dst); err != nil {
+		if err := r.Symlink(src, dst); err != nil {
 			return fmt.Errorf("linking %s into an account's Claude folder: %w", name, err)
 		}
 	}
-	return seedClaudeJSON(fsys, macJSON, filepath.Join(home, ".claude.json"))
+	return seedClaudeJSON(fsys, macJSON, r, filepath.Join(rel, ".claude.json"))
 }
 
-func dropDeadLinks(fsys files.FS, macDir, home string) error {
-	entries, err := fsys.ReadDir(home)
+func dropDeadLinks(fsys files.FS, r files.Root, macDir, home string) error {
+	entries, err := files.ReadDirIn(r, home)
 	if err != nil {
 		return fmt.Errorf("reading an account's Claude folder: %w", err)
 	}
@@ -104,12 +130,12 @@ func dropDeadLinks(fsys files.FS, macDir, home string) error {
 			continue
 		}
 		link := filepath.Join(home, e.Name())
-		target, err := fsys.Readlink(link)
+		target, err := files.ReadlinkIn(r, link)
 		if err != nil || filepath.Dir(target) != macDir {
 			continue
 		}
 		if _, err := fsys.Lstat(target); errors.Is(err, fs.ErrNotExist) {
-			if err := fsys.Remove(link); err != nil {
+			if err := r.Remove(link); err != nil {
 				return fmt.Errorf("removing the link of %s, gone from %s: %w", e.Name(), macDir, err)
 			}
 		}
@@ -117,8 +143,8 @@ func dropDeadLinks(fsys files.FS, macDir, home string) error {
 	return nil
 }
 
-func seedClaudeJSON(fsys files.FS, from, to string) error {
-	if _, err := fsys.Lstat(to); err == nil {
+func seedClaudeJSON(fsys files.FS, from string, r files.Root, to string) error {
+	if _, err := r.Lstat(to); err == nil {
 		return nil
 	}
 	b, err := fsys.ReadFile(from)
@@ -132,7 +158,15 @@ func seedClaudeJSON(fsys files.FS, from, to string) error {
 	if err != nil {
 		return fmt.Errorf("seeding an account's .claude.json from %s: %w", from, err)
 	}
-	if err := fsys.WriteFile(to, seeded, 0o600); err != nil {
+	f, err := r.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err == nil {
+		_, err = f.Write(seeded)
+		err = errors.Join(err, f.Close())
+	}
+	if err != nil {
 		return fmt.Errorf("writing an account's .claude.json: %w", err)
 	}
 	return nil

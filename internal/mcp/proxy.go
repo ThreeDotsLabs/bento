@@ -64,6 +64,7 @@ type Proxy struct {
 	Forbidden   func(t Target, r Refusal)
 	Log         func(t Target, e Entry)
 	HTTP        *http.Client
+	ClientFor   func(Target) *http.Client
 	Now         func() time.Time
 	Every       time.Duration
 	Within      time.Duration
@@ -149,12 +150,21 @@ type session struct {
 	signed   chan struct{}
 }
 
-func (p *Proxy) client() *http.Client {
+func (p *Proxy) client(t Target) *http.Client {
+	if p.ClientFor != nil {
+		if c := p.ClientFor(t); c != nil {
+			return c
+		}
+	}
 	if p.HTTP != nil {
 		return p.HTTP
 	}
 	return http.DefaultClient
 }
+
+type OutOfReach struct{ Words string }
+
+func (e *OutOfReach) Error() string { return e.Words }
 
 func (p *Proxy) now() time.Time {
 	if p.Now != nil {
@@ -183,6 +193,10 @@ func (p *Proxy) replyTo(w http.ResponseWriter, req *http.Request, m message) *re
 
 func (p *Proxy) unreachable(t Target, err error) {
 	var op *net.OpError
+	var out *OutOfReach
+	if errors.As(err, &out) {
+		return
+	}
 	if p.Unreachable != nil && errors.As(err, &op) && op.Op == "dial" {
 		p.Unreachable(t.Server.URL, err)
 	}
@@ -192,6 +206,10 @@ func (p *Proxy) failed(t Target, err error) string {
 	var refused *KeyRefused
 	if errors.As(err, &refused) {
 		return refused.Told()
+	}
+	var out *OutOfReach
+	if errors.As(err, &out) {
+		return out.Words
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return t.Server.Name + " at " + t.Server.Host() + " didn't answer in " + durationWords(p.within()) + ": bento stopped waiting for it."
@@ -273,6 +291,10 @@ func (p *Proxy) Serve(w http.ResponseWriter, req *http.Request, t Target) {
 	var m message
 	if err := json.Unmarshal(body, &m); err != nil {
 		writeMessage(w, message{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcError{Code: -32700, Message: err.Error()}})
+		return
+	}
+	if k := repeatedKey(body); k != "" {
+		writeMessage(w, message{JSONRPC: "2.0", ID: m.ID, Error: &rpcError{Code: -32600, Message: "bento's proxy takes no message that gives a key twice: " + strconv.Quote(k) + " comes again, in some letter case"}})
 		return
 	}
 	if s != nil && !p.attach(ctx, s) {
@@ -1076,7 +1098,7 @@ func (p *Proxy) send(ctx context.Context, t Target, method string, body []byte, 
 		for k, v := range h {
 			out.Header[k] = v
 		}
-		resp, err := p.client().Do(out)
+		resp, err := p.client(t).Do(out)
 		if err != nil {
 			return nil, err
 		}

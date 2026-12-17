@@ -6,8 +6,6 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 
-	"github.com/ThreeDotsLabs/bento/internal/forge"
-
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -40,7 +38,7 @@ func (u *UI) ActionGroup(gtx layout.Context, id, name, site string, buttons ...l
 func (u *UI) HostMark(gtx layout.Context, site string, size unit.Dp, c kit.Colour) layout.Dimensions {
 	mark, label := githubMark, "icon:github"
 	switch site {
-	case forge.GitHubWords.Site:
+	case uiview.GitHubSite:
 	case uiview.GitLabSite:
 		mark, label = gitlabMark, "icon:gitlab"
 	default:

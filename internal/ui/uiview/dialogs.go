@@ -87,7 +87,7 @@ type ConfirmChoice struct {
 	Rewords        map[string]RowWords
 }
 
-type RowWords struct{ Name, What, Greyed string }
+type RowWords struct{ Name, What, Kind, Greyed string }
 
 func (c ConfirmSpec) Picked(i int) ConfirmSpec {
 	if i < 0 || i >= len(c.Choices) {
@@ -104,6 +104,9 @@ func (c ConfirmSpec) Picked(i int) ConfirmSpec {
 			c.Rows[j].Left = slices.Contains(ch.Leaves, c.Rows[j].Id)
 			if w, ok := ch.Rewords[c.Rows[j].Id]; ok {
 				c.Rows[j].Name, c.Rows[j].What = w.Name, w.What
+				if w.Kind != "" {
+					c.Rows[j].Kind = w.Kind
+				}
 				if w.Greyed != "" {
 					c.Rows[j].On, c.Rows[j].Greyed = false, w.Greyed
 				}

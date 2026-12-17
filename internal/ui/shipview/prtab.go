@@ -29,8 +29,9 @@ import (
 func (v *PrTabView) ReadKey(e key.Event) bool { return v.read.Key(&v.List.List, e) }
 
 type PrTabView struct {
-	gears   [3]widget.Clickable
-	gearFor func(section string) layout.Widget
+	hostState HostStateView
+	gears     [3]widget.Clickable
+	gearFor   func(section string) layout.Widget
 	mergeBox
 	List                        widget.List
 	read                        kit.ReadingList
@@ -191,9 +192,12 @@ func (v *PrTabView) Layout(u *ShipView, gtx layout.Context, wt core.Worktree, nu
 	v.frame++
 	v.methodMenu.Area.Activation = pointer.ButtonPrimary
 	if u.Pulls() == nil {
-		return u.EmptyHint(gtx, "GitHub is not connected.")
+		return u.EmptyHint(gtx, "Code host is not connected.")
 	}
 	w := u.WordsOf(wt.ID)
+	if st := u.hostStateOf(wt.ID); unreadable(st) {
+		return v.hostState.Layout(u, gtx, "pr-tab", st)
+	}
 	if !u.HostAuthOf(wt.ID).LoggedIn {
 		return u.EmptyHint(gtx, "Sign in to "+w.Site+" in the "+w.PRsTitle+" tool window.")
 	}
@@ -269,7 +273,7 @@ func (v *PrTabView) Layout(u *ShipView, gtx layout.Context, wt core.Worktree, nu
 		}
 		blocks = append(blocks, func(gtx layout.Context) layout.Dimensions { return v.item(u, gtx, wt, d, it) })
 		v.anchors = append(v.anchors, at)
-		text, md := itemText(it)
+		text, md := itemText(it, w)
 		texts, prose = append(texts, text), append(prose, md)
 	}
 	v.findBack()
@@ -675,6 +679,7 @@ func (v *PrTabView) linesIn(u *ShipView, wt core.Worktree, d forge.Detail) bool 
 	in := u.linesIn("pr-lines", wt, uiview.FileSource{Number: n})
 	in.Files, in.Scores, in.Read, in.Count = ch.Files, ins.Scores, read, d.PR.ChangedFiles
 	in.Size = LinesSize{Added: d.PR.Additions, Deleted: d.PR.Deletions, Files: d.PR.ChangedFiles}
+	in.Counted = d.PR.ChangedFiles == 0 && read && len(ch.Files) > 0
 	in.Of = LinesOf{Worktree: wtID, Number: n}
 	if !read {
 		w := u.WordsOf(wtID)
@@ -849,8 +854,6 @@ func (v *PrTabView) item(u *ShipView, gtx layout.Context, wt core.Worktree, d fo
 	return layout.Dimensions{}
 }
 
-func eventText(e forge.Event) string { return eventTextIn(e, forge.GitHubWords) }
-
 func eventTextIn(e forge.Event, w forge.Words) string {
 	this := "this " + w.PR
 	switch e.Kind {
@@ -1016,7 +1019,7 @@ func (u *ShipView) LayoutGitHubThread(gtx layout.Context, wt core.Worktree, d fo
 												}),
 												kit.Hspace(theme.PadSmall),
 												layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-													return u.TipWith(gtx, "tip:gh-review:"+id, "Pending on "+site+": only you see it until you submit the review", uiview.SubmitHint(), kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
+													return u.TipWith(gtx, "tip:gh-review:"+id, "Only you see it until you submit the review", uiview.SubmitHint(), kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
 														return u.BusyButton(gtx, &w.review, "gh-thread-review:"+id, "Add review comment", true, replying && w.runPending)
 													})
 												}),
@@ -1379,7 +1382,7 @@ func (v *PrTabView) stack(u *ShipView, gtx layout.Context, wt core.Worktree, d f
 	})
 }
 
-func (v *mergeBox) afterMerge(u *ShipView, gtx layout.Context, d forge.Detail) layout.Dimensions {
+func (v *mergeBox) afterMerge(u *ShipView, gtx layout.Context, d forge.Detail, w forge.Words) layout.Dimensions {
 	if d.MergeOID == "" {
 		return layout.Dimensions{}
 	}
@@ -1413,7 +1416,7 @@ func (v *mergeBox) afterMerge(u *ShipView, gtx layout.Context, d forge.Detail) l
 					if len(d.MergeChecks) == 0 {
 						return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "no checks have started").Layout(gtx)
 					}
-					return u.tally(gtx, "pr-merge-checks:summary", t, 0)
+					return u.tallyOn(gtx, "pr-merge-checks:summary", t, 0, 0, w.Site)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if !quiet || len(d.MergeChecks) == 0 {

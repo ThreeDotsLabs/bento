@@ -14,9 +14,15 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/files"
 )
 
+const maxGitFile = 256 << 20
+
+func readGitFile(fsys files.FS, path string) ([]byte, error) {
+	return files.ReadPlainFile(fsys, path, maxGitFile)
+}
+
 func (r *repo) Head(ctx context.Context) (Head, error) {
 	var h Head
-	b, err := r.fsys.ReadFile(filepath.Join(r.gitDir, "HEAD"))
+	b, err := readGitFile(r.fsys, filepath.Join(r.gitDir, "HEAD"))
 	if err != nil {
 		return Head{}, err
 	}
@@ -55,7 +61,7 @@ func (r *repo) autostash(op Operation) Oid {
 		names = []string{"MERGE_AUTOSTASH"}
 	}
 	for _, name := range names {
-		if b, err := r.fsys.ReadFile(filepath.Join(r.gitDir, name)); err == nil {
+		if b, err := readGitFile(r.fsys, filepath.Join(r.gitDir, name)); err == nil {
 			if oid := strings.TrimSpace(string(b)); len(oid) >= 40 && strings.Trim(oid, "0123456789abcdef") == "" {
 				return Oid(oid)
 			}
@@ -69,7 +75,7 @@ func (r *repo) rebaseFrom(op Operation) Oid {
 		return ""
 	}
 	for _, dir := range []string{"rebase-merge", "rebase-apply"} {
-		b, err := r.fsys.ReadFile(filepath.Join(r.gitDir, dir, "orig-head"))
+		b, err := readGitFile(r.fsys, filepath.Join(r.gitDir, dir, "orig-head"))
 		if oid := strings.TrimSpace(string(b)); err == nil && len(oid) >= 40 && strings.Trim(oid, "0123456789abcdef") == "" {
 			return Oid(oid)
 		}
@@ -79,7 +85,7 @@ func (r *repo) rebaseFrom(op Operation) Oid {
 
 func (r *repo) openWith(op Operation) (mergeHead, onto Oid) {
 	read := func(p string) Oid {
-		b, err := r.fsys.ReadFile(filepath.Join(r.gitDir, p))
+		b, err := readGitFile(r.fsys, filepath.Join(r.gitDir, p))
 		if err != nil {
 			return ""
 		}
@@ -105,14 +111,14 @@ func (r *repo) refFile(ref string) (Oid, bool) {
 	if _, err := r.fsys.Stat(filepath.Join(r.common, "reftable")); err == nil {
 		return "", false
 	}
-	if b, err := r.fsys.ReadFile(filepath.Join(r.common, filepath.FromSlash(ref))); err == nil {
+	if b, err := readGitFile(r.fsys, filepath.Join(r.common, filepath.FromSlash(ref))); err == nil {
 		oid := strings.TrimSpace(string(b))
 		if len(oid) >= 40 && strings.Trim(oid, "0123456789abcdef") == "" {
 			return Oid(oid), true
 		}
 		return "", false
 	}
-	b, err := r.fsys.ReadFile(filepath.Join(r.common, "packed-refs"))
+	b, err := readGitFile(r.fsys, filepath.Join(r.common, "packed-refs"))
 	if err != nil {
 		return "", false
 	}
@@ -152,7 +158,7 @@ func (r *repo) open() Operation {
 }
 
 func (r *repo) sequencerReverts() bool {
-	b, err := r.fsys.ReadFile(filepath.Join(r.gitDir, "sequencer", "todo"))
+	b, err := readGitFile(r.fsys, filepath.Join(r.gitDir, "sequencer", "todo"))
 	if err != nil {
 		return false
 	}
@@ -169,7 +175,7 @@ func (r *repo) rebaseCount(op Operation) (done, of int) {
 		return 0, 0
 	}
 	num := func(path string) int {
-		b, err := r.fsys.ReadFile(filepath.Join(r.gitDir, path))
+		b, err := readGitFile(r.fsys, filepath.Join(r.gitDir, path))
 		if err != nil {
 			return 0
 		}
@@ -230,8 +236,40 @@ func (r *repo) Resolve(ctx context.Context, refs ...Ref) (map[Ref]Oid, error) {
 	return out, nil
 }
 
+func (r *repo) CommitsByPrefix(ctx context.Context, prefix string) ([]Oid, error) {
+	if !hexPrefix(prefix) {
+		return nil, fmt.Errorf("%q is no commit id: %w", prefix, ErrNotFound)
+	}
+	out, err := r.read(ctx, "rev-parse", "--disambiguate="+strings.ToLower(prefix))
+	if err != nil {
+		return nil, err
+	}
+	ids := lines(out)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	text, err := r.input(ctx, strings.NewReader(strings.Join(ids, "\n")+"\n"), nil, "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return nil, err
+	}
+	var commits []Oid
+	for _, l := range lines(text) {
+		if oid, kind, ok := strings.Cut(l, " "); ok && kind == "commit" {
+			commits = append(commits, Oid(oid))
+		}
+	}
+	return commits, nil
+}
+
+func hexPrefix(s string) bool {
+	if len(s) < 4 || len(s) > 64 {
+		return false
+	}
+	return strings.Trim(strings.ToLower(s), "0123456789abcdef") == ""
+}
+
 func (r *repo) Refs(ctx context.Context, prefixes ...string) ([]RefInfo, error) {
-	args := append([]string{"for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream)%00%(symref)"}, prefixes...)
+	args := append([]string{"for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream)%00%(symref)", "--end-of-options"}, prefixes...)
 	out, err := r.read(ctx, args...)
 	if err != nil {
 		return nil, err
@@ -251,7 +289,7 @@ func (r *repo) Compare(ctx context.Context, a, b Oid) (Comparison, error) {
 	if a == "" || b == "" {
 		return Comparison{}, fmt.Errorf("compare %q with %q: %w", a, b, ErrNotFound)
 	}
-	out, err := r.read(ctx, "rev-list", "--left-right", "--count", string(a)+"..."+string(b), "--")
+	out, err := r.read(ctx, "rev-list", "--left-right", "--count", "--end-of-options", string(a)+"..."+string(b), "--")
 	if err != nil {
 		return Comparison{}, err
 	}
@@ -262,7 +300,7 @@ func (r *repo) Compare(ctx context.Context, a, b Oid) (Comparison, error) {
 	var c Comparison
 	c.OnlyA, _ = strconv.Atoi(f[0])
 	c.OnlyB, _ = strconv.Atoi(f[1])
-	base, _, code, err := r.exit(ctx, "merge-base", string(a), string(b))
+	base, _, code, err := r.exit(ctx, "merge-base", "--end-of-options", string(a), string(b))
 	if err != nil {
 		return Comparison{}, err
 	}
@@ -276,7 +314,7 @@ func (r *repo) MergeBase(ctx context.Context, a, b Oid) (Oid, error) {
 	if a == "" || b == "" {
 		return "", fmt.Errorf("merge base of %q and %q: %w", a, b, ErrNotFound)
 	}
-	out, stderr, code, err := r.exit(ctx, "merge-base", string(a), string(b))
+	out, stderr, code, err := r.exit(ctx, "merge-base", "--end-of-options", string(a), string(b))
 	switch {
 	case err != nil:
 		return "", err
@@ -289,7 +327,7 @@ func (r *repo) MergeBase(ctx context.Context, a, b Oid) (Oid, error) {
 }
 
 func (r *repo) IsAncestor(ctx context.Context, ancestor, of Oid) (bool, error) {
-	_, stderr, code, err := r.exit(ctx, "merge-base", "--is-ancestor", string(ancestor), string(of))
+	_, stderr, code, err := r.exit(ctx, "merge-base", "--is-ancestor", "--end-of-options", string(ancestor), string(of))
 	switch {
 	case err != nil:
 		return false, err
@@ -306,7 +344,7 @@ func (r *repo) Reflog(ctx context.Context, ref Ref, limit int) ([]ReflogEntry, e
 	if limit > 0 {
 		args = append(args, "-n", strconv.Itoa(limit))
 	}
-	out, err := r.read(ctx, append(args, string(ref), "--")...)
+	out, err := r.read(ctx, append(args, "--end-of-options", string(ref), "--")...)
 	if err != nil {
 		return nil, err
 	}

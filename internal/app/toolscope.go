@@ -164,6 +164,9 @@ func (a *App) noWriteUp(sc toolScope, targetRank int, target string) error {
 }
 
 func (a *App) stillInScope(sc toolScope, it core.ApprovalItem) error {
+	if w := a.rowWaits(it); w != nil {
+		return fmt.Errorf("Not started: %w", w)
+	}
 	p := it.Params
 	space := func(id string) (core.Space, error) {
 		sp, ok := a.State.Space(core.ID(id))

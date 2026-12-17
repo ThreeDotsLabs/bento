@@ -125,9 +125,13 @@ func (c SettingsChange) UndoWhy() string {
 	case strings.HasPrefix(c.Key, "mac.scripts."):
 		return "a script's Always is changed on the space's Runs on your Mac page"
 	case strings.HasPrefix(c.Key, "mac.team-kept."):
-		return "Keep Mine is taken back with the team bar's Undo, or by Allow"
+		return "a Don't Allow or a Revoke is taken back with Allow… on the space's Overview"
+	case strings.HasPrefix(c.Key, "mac.team-undone."):
+		return "what waits again is answered on the space's Overview"
+	case c.Key == RepoTrustKey:
+		return "it is the Repository row on the space's Overview: Trust… or Revoke"
 	case strings.HasPrefix(c.Key, "github.grants."):
-		return "it is changed in the space's Tools and permissions › github"
+		return "it is changed in the space's MCP and permissions › github"
 	case IsAgentSettingsKey(c.Key):
 		return "it is the agent program's own file: set it back there, or with its /model or /config"
 	case IsRemEnvServerKey(c.Key):
@@ -135,7 +139,7 @@ func (c SettingsChange) UndoWhy() string {
 	case c.By == SetByItself:
 		return ""
 	case c.Side == SideMac:
-		return "it is changed on the space's Tools and permissions page"
+		return "it is changed on the space's MCP and permissions page"
 	}
 	return ""
 }
@@ -204,7 +208,7 @@ func (a *applier) applySettingsHistory(cmd Command) error {
 			return ValidationError{"that change is no longer in History"}
 		}
 		if why := a.s.SettingsUndoWhy(ch); why != "" {
-			return ValidationError{"Undo This can't take it back: " + why}
+			return ValidationError{"Can't undo this change: " + why}
 		}
 		if ch.SpaceID != "" && a.s.space(ch.SpaceID) == nil {
 			return ValidationError{"the space " + ch.SpaceName + " isn't open any more"}
@@ -367,6 +371,8 @@ func ScriptKey(kind ScriptKind, name string) string {
 }
 
 func TeamKeptKey(key string) string { return "mac.team-kept." + key }
+
+func TeamUndoneKey(key string) string { return "mac.team-undone." + key }
 
 func GitHubGrantKey(repo string, area GitHubArea) string {
 	return "github.grants." + repo + "." + string(area)

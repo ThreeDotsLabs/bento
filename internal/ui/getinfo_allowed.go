@@ -101,7 +101,7 @@ func (u *UI) infoAllowedBody(gtx layout.Context, c *infoPanel, sp core.Space, pa
 		children = append(children, u.shellGrantRow(c, g))
 	}
 	if len(own) == 0 && len(shells) == 0 {
-		children = append(children, layout.Rigid(u.Area("info-allowed:none", u.NoteColour("Nothing of its own: an Allow Until You Close This Tab on its prompt, or a read a start card allows its task, is listed here with Revoke.", theme.TextDim))))
+		children = append(children, layout.Rigid(u.Area("info-allowed:none", u.NoteColour("No tab-specific permissions yet. Grants from Allow Until You Close This Tab or a start card appear here with Revoke.", theme.TextDim))))
 	}
 	for _, g := range own {
 		k := settingsview.StandingKey(g)

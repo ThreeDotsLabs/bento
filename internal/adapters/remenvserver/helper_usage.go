@@ -30,12 +30,12 @@ func (s *Server) SetHelperAllowances(as []*remenvv1.KeptAllowance) {
 	in := map[string]bool{}
 	for _, a := range as {
 		term := a.GetTerminalId()
-		if term == "" || math.IsNaN(a.GetLeft()) || math.IsInf(a.GetLeft(), 0) || len(a.GetSentence()) > 500 || len(a.GetAtLimit()) > 500 {
+		if term == "" || math.IsNaN(a.GetLeft()) || math.IsInf(a.GetLeft(), 0) || len(a.GetSentence()) > 500 || len(a.GetAtLimit()) > 500 || len(a.GetEnded()) > 500 {
 			continue
 		}
 		in[term] = true
 		left := a.GetLeft() - s.usage.pendingWeight(helperDevice, term)
-		s.usage.setAllowance(term, allowance{held: a.GetHeld(), sentence: a.GetSentence(), limitless: a.GetLimitless(), left: left, atLimit: a.GetAtLimit()})
+		s.usage.setAllowance(term, allowance{held: a.GetHeld(), sentence: a.GetSentence(), limitless: a.GetLimitless(), left: left, atLimit: a.GetAtLimit(), ended: a.GetEnded()})
 	}
 	s.usage.mu.Lock()
 	var gone []string

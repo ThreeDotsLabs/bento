@@ -7,9 +7,10 @@ import (
 )
 
 type ShellRun struct {
-	Argv  []string  `json:"argv,omitempty"`
-	At    time.Time `json:"at,omitzero"`
-	Piped bool      `json:"piped,omitempty"`
+	Argv       []string  `json:"argv,omitempty"`
+	At         time.Time `json:"at,omitzero"`
+	Piped      bool      `json:"piped,omitempty"`
+	FullScreen bool      `json:"fullScreen,omitempty"`
 }
 
 func (r ShellRun) None() bool { return len(r.Argv) == 0 }
@@ -69,9 +70,10 @@ func (r Rerun) None() bool { return r.Line == "" }
 func (r Rerun) IsZero() bool { return r.None() }
 
 type ShellRunning struct {
-	PaneID ID
-	Argv   []string
-	Piped  bool
+	PaneID     ID
+	Argv       []string
+	Piped      bool
+	FullScreen bool
 }
 
 type ShellsRestarted struct{}
@@ -92,14 +94,15 @@ func (a *applier) applyRerun(cmd Command) error {
 		if p == nil || p.Kind != PaneShell {
 			return nil
 		}
-		if slices.Equal(p.Running.Argv, c.Argv) && (p.Running.Piped || !c.Piped) {
+		same := slices.Equal(p.Running.Argv, c.Argv)
+		if same && (p.Running.Piped || !c.Piped) && (p.Running.FullScreen || !c.FullScreen) {
 			return nil
 		}
-		run := ShellRun{Argv: slices.Clone(c.Argv), At: a.now, Piped: c.Piped}
+		run := ShellRun{Argv: slices.Clone(c.Argv), At: a.now, Piped: c.Piped, FullScreen: c.FullScreen}
 		if len(c.Argv) == 0 {
 			run = ShellRun{}
-		} else if slices.Equal(p.Running.Argv, c.Argv) {
-			run.At = p.Running.At
+		} else if same {
+			run.At, run.FullScreen = p.Running.At, p.Running.FullScreen || c.FullScreen
 		}
 		p.Running = run
 		a.emit(PaneChanged{c.PaneID})

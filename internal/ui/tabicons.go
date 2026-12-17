@@ -45,7 +45,7 @@ func (u *UI) KnownPR(wt core.ID, number int) (forge.PR, bool) {
 
 func (u *UI) diffGlyph(wt core.Worktree) uiview.TabGlyph {
 	switch {
-	case wt.PR.Branch.InDiff && wt.PR.Branch.Open:
+	case wt.PR.Branch.InDiff:
 		return u.branchGlyph()
 	case wt.PR.InDiff && wt.PR.Number > 0:
 		return u.prGlyph(wt.ID, wt.PR.Number)
@@ -68,10 +68,14 @@ func (u *UI) tabGlyphFor(wt core.Worktree, tab core.Tab) (uiview.TabGlyph, bool)
 		return uiview.TabGlyph{Name: "github", Icon: ic, Colour: theme.TextDim}, true
 	case core.PaneDiff:
 		return u.diffGlyph(wt), true
+	case core.PaneCommit:
+		return uiview.TabGlyph{Name: "commit", Icon: u.icons.Commit, Colour: theme.TextDim}, true
 	case core.PanePerf:
 		return uiview.TabGlyph{Name: "perf", Icon: u.icons.Perf(), Colour: theme.TextDim}, true
 	case core.PaneUsage:
 		return uiview.TabGlyph{Name: "usage", Icon: u.icons.Trend, Colour: theme.TextDim}, true
+	case core.PaneFeedback:
+		return uiview.TabGlyph{Name: "feedback", Icon: u.icons.Feedback, Colour: theme.TextDim}, true
 	case core.PanePushed:
 		return uiview.TabGlyph{Name: "pushed", Icon: u.icons.Up, Colour: theme.StatusColor(core.Done)}, true
 	case core.PaneShip:

@@ -26,6 +26,7 @@ type ringTip struct {
 	out   bool
 	at    image.Rectangle
 	row   bool
+	held  bool
 }
 
 func (u *Kit) KeyRowTip(t *Tooltip, keyed bool) { t.ring.row = keyed }
@@ -47,7 +48,7 @@ func (u *Kit) KeyRowArea(gtx layout.Context, t *Tooltip, keyed bool, w layout.Wi
 
 func (t *Tooltip) RingShowing(now time.Time) bool {
 	r := &t.ring
-	return r.on && !r.out && !now.Before(r.since.Add(TooltipRingRest))
+	return r.on && !r.out && !r.held && !now.Before(r.since.Add(TooltipRingRest))
 }
 
 func (u *Kit) noteRing(gtx layout.Context, t *Tooltip) {
@@ -55,7 +56,12 @@ func (u *Kit) noteRing(gtx layout.Context, t *Tooltip) {
 		return
 	}
 	r := &t.ring
+	r.held = false
 	frame := u.Strokes.Frame
+	keys := gtx.Source.KeyPresses()
+	if keys != u.keysSeen {
+		u.keysSeen, u.keyFrame, u.keyEver = keys, frame, true
+	}
 	row := r.row && !u.Away
 	r.row = false
 	var at image.Rectangle
@@ -70,9 +76,11 @@ func (u *Kit) noteRing(gtx layout.Context, t *Tooltip) {
 		}
 		return
 	}
-	keys := gtx.Source.KeyPresses()
 	if !r.on || r.frame+1 < frame || r.at != at {
 		r.since, r.keys, r.out, r.at = gtx.Now, keys, false, at
+		if row && !(u.keyEver && u.keyFrame+2 >= frame) {
+			r.out = true
+		}
 	}
 	r.on, r.frame = true, frame
 	if keys != r.keys {
@@ -87,7 +95,7 @@ func (u *Kit) noteRing(gtx layout.Context, t *Tooltip) {
 		u.WakeAt(due)
 		return
 	}
-	if !t.pointerShowing(gtx.Now) {
+	if !t.pointerShowing(gtx.Now) && u.ringTakes(gtx, t) {
 		u.ringTipNow, u.ringTipRow = t, row
 	}
 }

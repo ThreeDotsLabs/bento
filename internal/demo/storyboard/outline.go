@@ -183,7 +183,6 @@ func (s *show) within(r image.Rectangle, t scene.Target, none bool) bool {
 
 const (
 	markDrawOn = 450 * time.Millisecond
-	markBoil   = 3 * filmFrame
 	markHand   = 1.25
 )
 
@@ -302,7 +301,7 @@ func (s *show) drawMarks(gtx layout.Context, k Keyframe, p placing, dim float32,
 		for _, h := range d.holes {
 			d.subject = d.subject.Union(h)
 		}
-		dimAround(gtx, s.area, d.holes, uint8(dimAlpha*dim))
+		dimAround(gtx, s.area, d.holes, markUnit(gtx), uint8(dimAlpha*dim))
 		for i, h := range d.holes {
 			if slices.ContainsFunc(d.marks, func(m image.Rectangle) bool { return m.Overlaps(h) }) {
 				continue
@@ -505,23 +504,42 @@ func apart(h, w, o image.Rectangle) image.Rectangle {
 
 const dimAlpha = 200
 
-func dimAround(gtx layout.Context, area image.Rectangle, holes []image.Rectangle, alpha uint8) {
+func dimAround(gtx layout.Context, area image.Rectangle, holes []image.Rectangle, unit float32, alpha uint8) {
 	var path clip.Path
 	path.Begin(gtx.Ops)
-	box := func(r image.Rectangle, back bool) {
-		pts := []image.Point{r.Min, {X: r.Max.X, Y: r.Min.Y}, r.Max, {X: r.Min.X, Y: r.Max.Y}}
-		if back {
-			pts[1], pts[3] = pts[3], pts[1]
-		}
-		path.MoveTo(f32.Pt(float32(pts[0].X), float32(pts[0].Y)))
-		for _, q := range pts[1:] {
-			path.LineTo(f32.Pt(float32(q.X), float32(q.Y)))
+	pt := func(x, y float64) f32.Point { return f32.Pt(float32(x), float32(y)) }
+	box := func(r image.Rectangle, rad float64, back bool) {
+		l, t, rt, b := float64(r.Min.X), float64(r.Min.Y), float64(r.Max.X), float64(r.Max.Y)
+		k := rad * (1 - 0.5523)
+		if !back {
+			path.MoveTo(pt(l+rad, t))
+			path.LineTo(pt(rt-rad, t))
+			path.CubeTo(pt(rt-k, t), pt(rt, t+k), pt(rt, t+rad))
+			path.LineTo(pt(rt, b-rad))
+			path.CubeTo(pt(rt, b-k), pt(rt-k, b), pt(rt-rad, b))
+			path.LineTo(pt(l+rad, b))
+			path.CubeTo(pt(l+k, b), pt(l, b-k), pt(l, b-rad))
+			path.LineTo(pt(l, t+rad))
+			path.CubeTo(pt(l, t+k), pt(l+k, t), pt(l+rad, t))
+		} else {
+			path.MoveTo(pt(l+rad, t))
+			path.CubeTo(pt(l+k, t), pt(l, t+k), pt(l, t+rad))
+			path.LineTo(pt(l, b-rad))
+			path.CubeTo(pt(l, b-k), pt(l+k, b), pt(l+rad, b))
+			path.LineTo(pt(rt-rad, b))
+			path.CubeTo(pt(rt-k, b), pt(rt, b-k), pt(rt, b-rad))
+			path.LineTo(pt(rt, t+rad))
+			path.CubeTo(pt(rt, t+k), pt(rt-k, t), pt(rt-rad, t))
 		}
 		path.Close()
 	}
-	box(area, false)
+	box(area, 0, false)
 	for _, h := range holes {
-		box(h.Intersect(area), true)
+		h = h.Intersect(area)
+		if h.Empty() {
+			continue
+		}
+		box(h, loopRadius(float64(h.Dx()), float64(h.Dy()), unit), true)
 	}
 	paint.FillShape(gtx.Ops, color.NRGBA{A: alpha}, clip.Outline{Path: path.End()}.Op())
 }

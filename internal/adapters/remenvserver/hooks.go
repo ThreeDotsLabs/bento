@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/hookevent"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
@@ -33,9 +34,13 @@ func hookWait(event string) time.Duration {
 		return 24 * time.Hour
 	case hookevent.Typed:
 		return typedWait
+	case hookevent.Rewake:
+		return rewakeAppWait
 	}
 	return 3 * time.Second
 }
+
+const rewakeAppWait = 20 * time.Second
 
 type hookRequest struct {
 	Event string          `json:"event"`
@@ -215,6 +220,13 @@ const maxPendingHooks = 32
 
 func waitsForApp(event string) bool { return event == hookevent.PermissionRequest }
 
+func (h *agentHooks) waitsForAnApp(event string) bool {
+	if event == hookevent.Rewake && h.starter != "" {
+		return !slices.ContainsFunc(h.apps, func(a *hookApp) bool { return a.device == h.starter })
+	}
+	return len(h.apps) == 0 && (waitsForApp(event) || event == hookevent.Rewake)
+}
+
 func hookStatus(event string) string { return hookevent.Status(event) }
 
 func (s *Server) hub(id string) *agentHooks {
@@ -379,7 +391,7 @@ func (h *agentHooks) call(event string, body []byte) []byte {
 
 func (h *agentHooks) ask(event string, body []byte, deadline time.Time) (_ []byte, again bool) {
 	h.mu.Lock()
-	if len(h.apps) == 0 && waitsForApp(event) {
+	for h.waitsForAnApp(event) {
 		if h.attached == nil {
 			h.attached = make(chan struct{})
 		}
@@ -655,7 +667,7 @@ func AgentHook(event string, in io.Reader, out io.Writer) error {
 func StatusLine(l statusline.Line, in io.Reader, out io.Writer) {
 	home, _ := os.UserHomeDir()
 	statusline.Run{
-		Line: l, Home: home, Shell: "/bin/sh", Stat: os.Stat, LookPath: exec.LookPath,
+		Line: l, Home: home, Shell: spawn.Shell("/bin/sh", os.Environ()), Stat: os.Stat, LookPath: exec.LookPath,
 		Report: func(body []byte, out io.Writer) {
 			_ = AgentHook("statusline", bytes.NewReader(body), out)
 		},

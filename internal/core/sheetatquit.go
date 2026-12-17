@@ -1,11 +1,14 @@
 package core
 
 type SheetAtQuit struct {
-	Request   NewWorktree `json:"request"`
-	Draft     string      `json:"draft,omitempty"`
-	Again     bool        `json:"again,omitempty"`
-	Edited    bool        `json:"edited,omitempty"`
-	Cancelled string      `json:"cancelled,omitempty"`
+	Request      NewWorktree `json:"request"`
+	Draft        string      `json:"draft,omitempty"`
+	Again        bool        `json:"again,omitempty"`
+	Edited       bool        `json:"edited,omitempty"`
+	Back         bool        `json:"back,omitempty"`
+	Cancelled    string      `json:"cancelled,omitempty"`
+	ProposalCard ID          `json:"proposalCard,omitempty"`
+	ProposalRow  ID          `json:"proposalRow,omitempty"`
 }
 
 type KeepSheetAtQuit struct{ Sheet *SheetAtQuit }

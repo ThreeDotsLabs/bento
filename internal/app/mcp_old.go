@@ -60,7 +60,7 @@ func (a *App) RemoveMCPOldSignIn(key string) {
 }
 
 func readNoFollow(fsys files.FS, path string) ([]byte, error) {
-	f, err := fsys.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := fsys.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}

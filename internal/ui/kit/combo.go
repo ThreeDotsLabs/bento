@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"gioui.org/gesture"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -24,6 +25,7 @@ type Combo struct {
 	List       widget.List
 	Toggle     int
 	Dismiss    int
+	ToggleOver gesture.Hover
 	Set        string
 	Picked     bool
 	Invalid    bool

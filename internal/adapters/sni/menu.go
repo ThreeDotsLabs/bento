@@ -6,6 +6,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/introspect"
+
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 )
 
 const (
@@ -173,7 +175,7 @@ func (m *menuObj) Event(id int32, eventID string, _ dbus.Variant, _ uint32) *dbu
 		return unknownID(id)
 	}
 	if eventID == "clicked" && !n.disabled && !n.separator && n.click != nil {
-		go n.click()
+		crash.Go("a tray menu row clicked", n.click)
 	}
 	return nil
 }

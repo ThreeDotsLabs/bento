@@ -54,7 +54,7 @@ func (a *App) remEnvRunsLang(w core.Worktree, l lang.Language) bool {
 	return true
 }
 
-func (a *App) remEnvLangStatus(st lang.Status, w core.Worktree, l lang.Language) lang.Status {
+func (a *App) remEnvLangStatus(st lang.Status, w core.Worktree, path string, l lang.Language) lang.Status {
 	st.RemEnv = hostName(a.State, w.RemEnv)
 	if !a.remEnvRunsLang(w, l) {
 		return st
@@ -78,6 +78,9 @@ func (a *App) remEnvLangStatus(st lang.Status, w core.Worktree, l lang.Language)
 		st.State, st.Detail, st.Folders = s.state, s.detail, len(s.folders)
 		st.Output, st.ServerOlder = s.output, s.older
 		st.Since, st.Typical, st.Forecast = a.langWaitLocked(s)
+		a.langStatusProblemLocked(&st, s)
+		a.langSetupLocked(&st, s, w, path)
+		st.Code = s.diagCountLocked(w.ID)
 		if v, why := remEnvServerOld(sp.Sandbox, st.Server); why != "" && !a.lang.remKept[lang.Head(l).ID] {
 			st.State, st.Version, st.Detail = "outdated", v, why
 		}
@@ -133,7 +136,7 @@ func (a *App) remEnvLangOpen(s *langSession, sp core.Space) (string, func(contex
 	if len(pkgs) > 0 {
 		spec.Image = image.PackagesTag(image.Tag(), pkgs)
 	}
-	settings := a.State.Sandboxing
+	settings := settingsSnapshot(a.State.Sandboxing)
 	detail := func(text string) {
 		a.post(func() {
 			a.lang.mu.Lock()
@@ -166,11 +169,13 @@ func (a *App) remEnvLangOpen(s *langSession, sp core.Space) (string, func(contex
 			return nil, err
 		}
 		detail("")
-		conn, err := link.AttachProgram(ctx, h.Name, h.Target, h.Revision, spec)
+		stderr := &lsp.LineWriter{Line: hs.Stderr}
+		conn, err := link.AttachProgram(ctx, h.Name, h.Target, h.Revision, spec, stderr)
 		if err != nil {
+			stderr.Flush()
 			return nil, err
 		}
-		return lsp.StartConn(ctx, remEnvProgramConn{ReadWriteCloser: conn, program: remEnvLangProgram(spec.Server)}, hs), nil
+		return lsp.StartConn(ctx, remEnvProgramConn{ReadWriteCloser: conn, program: remEnvLangProgram(spec.Server), stderr: stderr}, hs), nil
 	}
 	return root, open, true
 }
@@ -185,10 +190,14 @@ func remEnvLangProgram(server string) string {
 type remEnvProgramConn struct {
 	io.ReadWriteCloser
 	program string
+	stderr  *lsp.LineWriter
 }
 
 func (c remEnvProgramConn) Read(b []byte) (int, error) {
 	n, err := c.ReadWriteCloser.Read(b)
+	if err != nil {
+		c.stderr.Flush()
+	}
 	return n, remEnvProgramEnd(c.program, err)
 }
 
@@ -221,8 +230,13 @@ func (d detailWriter) Write(p []byte) (int, error) {
 }
 
 func (a *App) locationsOf(s *langSession, locs []lsp.Location) []lang.Location {
+	out, _ := a.locationsOfFrom(s, locs)
+	return out
+}
+
+func (a *App) locationsOfFrom(s *langSession, locs []lsp.Location) ([]lang.Location, []int) {
 	if s == nil || s.remEnv == "" {
-		return a.locations(locs)
+		return a.locationsFrom(locs)
 	}
 	a.lang.mu.Lock()
 	var roots []string
@@ -232,7 +246,8 @@ func (a *App) locationsOf(s *langSession, locs []lsp.Location) []lang.Location {
 	a.lang.mu.Unlock()
 	prefix := remenv.RemEnvPrefix(string(s.remEnv))
 	var kept []lsp.Location
-	for _, l := range locs {
+	var keptFrom []int
+	for i, l := range locs {
 		p := lsp.Path(l.URI)
 		if !path.IsAbs(p) {
 			continue
@@ -250,8 +265,13 @@ func (a *App) locationsOf(s *langSession, locs []lsp.Location) []lang.Location {
 		}
 		l.URI = lsp.URI(prefix + p)
 		kept = append(kept, l)
+		keptFrom = append(keptFrom, i)
 	}
-	return a.locations(kept)
+	out, from := a.locationsFrom(kept)
+	for i, k := range from {
+		from[i] = keptFrom[k]
+	}
+	return out, from
 }
 
 func outsideOnRemEnv(s *langSession, kind lang.Kind, locs []lsp.Location, out []lang.Location) []lang.Location {

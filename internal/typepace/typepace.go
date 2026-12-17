@@ -29,8 +29,14 @@ type Typing struct {
 	LateMs   scrollpace.Spread `json:"lateMs,omitzero"`
 }
 
+type Target struct {
+	Pane string
+	Out  uint64
+}
+
 type typed struct {
 	left, taken time.Time
+	to          Target
 }
 
 type Recorder struct {
@@ -39,6 +45,8 @@ type Recorder struct {
 	mu      sync.Mutex
 	atOnce  bool
 	refresh time.Duration
+
+	lastOut time.Time
 
 	last, prev            time.Time
 	lastKey, keyed, asked bool
@@ -96,17 +104,7 @@ func (r *Recorder) Key(now time.Time, age time.Duration) {
 func (r *Recorder) Output(now time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.sent) > 0 {
-		for _, k := range r.sent {
-			if now.Sub(k.taken) > echoWait {
-				r.lates = append(r.lates, now.Sub(k.left))
-				continue
-			}
-			r.echoes = append(r.echoes, now.Sub(k.left))
-			r.echoed = append(r.echoed, k)
-		}
-		r.sent = r.sent[:0]
-	}
+	r.lastOut = now
 	if !r.atOnce || r.asked {
 		return false
 	}
@@ -123,12 +121,13 @@ func (r *Recorder) Output(now time.Time) bool {
 	return true
 }
 
-func (r *Recorder) FrameStart(now time.Time) {
+func (r *Recorder) FrameStart(now time.Time, to Target) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.prev, r.last = r.last, now
 	r.lastKey, r.keyed, r.asked = r.keyed, false, false
 	r.inFrame = false
+	r.answer(now, to)
 	if len(r.waiting) == 0 {
 		r.endIfOver(now)
 	}
@@ -139,11 +138,38 @@ func (r *Recorder) FrameStart(now time.Time) {
 	r.cur.Frames++
 	for _, k := range r.waiting {
 		r.takens = append(r.takens, now.Sub(k.left))
-		k.taken = now
+		if to.Pane == "" {
+			continue
+		}
+		k.taken, k.to = now, to
 		r.sent = append(r.sent, k)
 	}
 	r.waiting = r.waiting[:0]
 	r.drawing, r.echoed = append(r.drawing[:0], r.echoed...), r.echoed[:0]
+}
+
+func (r *Recorder) answer(now time.Time, to Target) {
+	left := r.sent[:0]
+	for _, k := range r.sent {
+		switch {
+		case k.to.Pane != to.Pane:
+			continue
+		case to.Out == k.to.Out:
+			left = append(left, k)
+			continue
+		}
+		at := now
+		if r.lastOut.After(k.taken) {
+			at = r.lastOut
+		}
+		if at.Sub(k.taken) > echoWait {
+			r.lates = append(r.lates, at.Sub(k.left))
+			continue
+		}
+		r.echoes = append(r.echoes, at.Sub(k.left))
+		r.echoed = append(r.echoed, k)
+	}
+	r.sent = left
 }
 
 func (r *Recorder) FrameEnd(now time.Time) {

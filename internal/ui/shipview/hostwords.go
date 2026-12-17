@@ -1,9 +1,7 @@
 package shipview
 
 import (
-	"cmp"
 	"slices"
-	"strings"
 
 	"gioui.org/layout"
 	"gioui.org/text"
@@ -20,10 +18,16 @@ func (u *ShipView) HostOf(wt core.ID) forge.HostView { return uiview.HostOf(u.Pu
 func (u *ShipView) WordsOf(wt core.ID) forge.Words { return u.HostOf(wt).Words }
 
 func (u *ShipView) hostOfSpace(id core.ID) forge.HostView {
-	if sp, ok := u.State().Space(id); ok && len(sp.Worktrees) > 0 {
-		return u.HostOf(sp.Worktrees[0].ID)
+	return uiview.HostOfSpace(u.Pulls(), u.State(), id)
+}
+
+func (u *ShipView) asWhomOnGitHub() string {
+	if u.Pulls() != nil {
+		if login := u.Pulls().GitHubAuth().Login; login != "" {
+			return login + " on GitHub"
+		}
 	}
-	return forge.GitHubView
+	return "you on GitHub"
 }
 
 func (u *ShipView) asWhomOn(space core.ID) string {
@@ -40,54 +44,15 @@ func (u *ShipView) asWhomOn(space core.ID) string {
 }
 
 func (u *ShipView) hostOfItem(it core.ApprovalItem) forge.HostView {
-	if it.PRWords().SiteName() != forge.GitHubWords.Site && u.Pulls() != nil {
-		return u.Pulls().GitLabView()
-	}
-	if it.Step != nil && it.Step.Worktree != "" {
-		return u.HostOf(it.Step.Worktree)
-	}
-	if sp := core.ID(it.Param("space")); sp != "" {
-		if _, ok := u.State().Space(sp); ok {
-			return u.hostOfSpace(sp)
-		}
-	}
-	return u.hostOfLink(cmp.Or(it.Param(core.CommentParamRepo), core.PostContextOf(it.Param).OnURL))
+	return uiview.HostOfItem(u.Pulls(), u.State(), it)
 }
 
 func (u *ShipView) hostOfLink(link string) forge.HostView {
-	host := linkHost(link)
-	if host == "" || host == "github.com" || u.Pulls() == nil {
-		return forge.GitHubView
-	}
-	return u.Pulls().GitLabView()
-}
-
-func linkHost(link string) string {
-	rest, ok := strings.CutPrefix(link, "https://")
-	if !ok {
-		return ""
-	}
-	host, _, _ := strings.Cut(rest, "/")
-	return host
+	return uiview.HostOfLink(u.Pulls(), link)
 }
 
 func (u *ShipView) itemAuth(it core.ApprovalItem) forge.AuthState {
-	if u.Pulls() == nil {
-		return forge.AuthState{}
-	}
-	if uiview.OnGitHub(u.hostOfItem(it).Words) {
-		return u.Pulls().GitHubAuth()
-	}
-	if sp, ok := u.State().Space(core.ID(it.Param("space"))); ok && len(sp.Worktrees) > 0 {
-		return u.HostAuthOf(sp.Worktrees[0].ID)
-	}
-	host := linkHost(cmp.Or(it.Param(core.CommentParamRepo), core.PostContextOf(it.Param).OnURL))
-	for _, in := range u.Pulls().GitLabSignIns() {
-		if in.Host == host {
-			return in.Auth
-		}
-	}
-	return forge.AuthState{}
+	return uiview.ItemAuth(u.Pulls(), u.State(), it)
 }
 
 func (u *ShipView) postsAsOn(it core.ApprovalItem) string {
@@ -107,7 +72,7 @@ func (u *ShipView) postsAsOn(it core.ApprovalItem) string {
 
 func (u *ShipView) leavesAppTo(it core.ApprovalItem) string {
 	s := it.Kind.LeavesApp()
-	if rest, ok := strings.CutPrefix(s, "posts to "); ok && rest == forge.GitHubWords.Site {
+	if s == "posts to code host" {
 		return "posts to " + u.hostOfItem(it).Words.Site
 	}
 	return s
@@ -124,13 +89,7 @@ func (u *ShipView) cardSites(card core.ApprovalCard) string {
 }
 
 func (u *ShipView) HostAuthOf(wt core.ID) forge.AuthState {
-	if u.Pulls() == nil {
-		return forge.AuthState{}
-	}
-	if uiview.OnGitHub(u.WordsOf(wt)) {
-		return u.Pulls().GitHubAuth()
-	}
-	return uiview.GitLabAuthOf(u.Pulls(), wt)
+	return uiview.HostAuthOf(u.Pulls(), wt)
 }
 
 func (u *ShipView) signInLabel(wt core.ID) string {
@@ -149,17 +108,7 @@ func (u *ShipView) StartSignIn(wt core.ID) {
 }
 
 func signInToCreate(w forge.Words) string {
-	if uiview.OnGitHub(w) {
-		return signInToCreatePR
-	}
 	return "bento isn't signed in to " + w.Site + ": sign in first"
-}
-
-func signInWhyOn(w forge.Words, loggedIn bool) string {
-	if loggedIn {
-		return ""
-	}
-	return signInToCreate(w)
 }
 
 func openOnTitle(w forge.Words) string {

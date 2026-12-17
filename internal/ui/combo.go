@@ -5,7 +5,6 @@ import (
 	"slices"
 
 	"gioui.org/io/event"
-	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -101,9 +100,14 @@ func (u *UI) comboBoxSized(id string, c *kit.Combo, hint string, look comboLook)
 					if len(c.Options) == 0 {
 						return layout.Dimensions{Size: size, Baseline: size.Y}
 					}
+					if c.ToggleOver.Update(gtx.Source) {
+						side, out := size.X+gtx.Dp(4), gtx.Dp(2)
+						top := (size.Y - side) / 2
+						kit.FillRoundRectAt(gtx, image.Rect(-out, top, size.X+out, top+side), kit.ToolFill(false, false), kit.ButtonRadius(gtx))
+					}
 					defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
 					event.Op(gtx.Ops, &c.Toggle)
-					pointer.CursorPointer.Add(gtx.Ops)
+					c.ToggleOver.Add(gtx.Ops)
 					gtx.Constraints = layout.Exact(size)
 					dims := kit.Labelled("combo-toggle:"+id, func(gtx layout.Context) layout.Dimensions {
 						return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

@@ -84,6 +84,16 @@ func (u *CodeView) mdPostFiles(gtx layout.Context, text layout.Widget, f PostFil
 }
 
 func (u *CodeView) GithubPaste(gtx layout.Context, ed *widget.Editor, wp *uiview.WritePreview) {
+	u.GithubPasteTo(gtx, ed, wp, func(p string, fromClipboard bool) {
+		name := core.PastedName(p, fromClipboard, func(n string) bool {
+			return slices.ContainsFunc(wp.Files, func(f core.PostedFile) bool { return f.Name == n })
+		})
+		wp.Files = append(wp.Files, core.PostedFile{Name: name, Path: p})
+		ed.Insert(pastedText(name))
+	})
+}
+
+func (u *CodeView) GithubPasteTo(gtx layout.Context, ed *widget.Editor, wp *uiview.WritePreview, take func(path string, fromClipboard bool)) {
 	wp.Pastes = true
 	area := clip.Rect{}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &wp.PasteTag)
@@ -121,11 +131,7 @@ func (u *CodeView) GithubPaste(gtx layout.Context, ed *widget.Editor, wp *uiview
 			u.Pulls().PasteAttachment(text, func(paths []string, fromClipboard bool, problem string) {
 				wp.Problem = problem
 				for _, p := range paths {
-					name := core.PastedName(p, fromClipboard, func(n string) bool {
-						return slices.ContainsFunc(wp.Files, func(f core.PostedFile) bool { return f.Name == n })
-					})
-					wp.Files = append(wp.Files, core.PostedFile{Name: name, Path: p})
-					ed.Insert(pastedText(name))
+					take(p, fromClipboard)
 				}
 			}, typeText)
 		default:

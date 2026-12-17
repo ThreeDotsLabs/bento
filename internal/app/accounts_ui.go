@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/httpsroute"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
@@ -132,6 +133,9 @@ func (a *App) TestAccount(acc core.Account, token string) {
 		id = DraftAccount
 	}
 	b := keyBinding{account: acc}
+	if acc.ID != "" && !core.IsCardTestID(acc.ID) {
+		b.refused = a.accountRefused(acc)
+	}
 	if sp, ok := a.State.Space(acc.SpaceID); ok {
 		b.dir = expandPath(a.Files, sp.Path)
 		if sc, ok := keyScript(a.Files, sp, acc); !ok || a.scriptAllowed(sp, sc) || acc.ID == "" || core.IsCardTestID(acc.ID) {
@@ -266,7 +270,7 @@ func (a *App) askClaudeAsAgent(ctx context.Context, acc core.Account, b keyBindi
 		return testFailed("bento's HTTPS proxy is off in this build: no agent on this account gets its key", func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
 	}
 	binding := a.testBinding()
-	b.proxy, b.test, b.given = true, true, key
+	b.proxy, b.test, b.given, b.net = true, true, key, httpsroute.Anywhere
 	a.bindKey(binding, b)
 	defer func() {
 		a.unbindKey(binding)

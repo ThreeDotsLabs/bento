@@ -156,6 +156,8 @@ const RevisingBlocked = "waits for the new proposal"
 
 var kindNewSpace = ApprovalKind("new_space")
 
+var kindShowCommit = ApprovalKind("show_commit")
+
 var kindAddSetting = ApprovalKind("add_setting")
 
 func (k ApprovalKind) Verb(n int) string {
@@ -271,6 +273,8 @@ func (k ApprovalKind) Verb(n int) string {
 		one, many = "Remove bento's Server", "Remove bento's Server from %d Remote Environments"
 	case kindNewSpace:
 		one, many = "Add 1 Space", "Add %d Spaces"
+	case kindShowCommit:
+		one, many = "Show Commit", "Show %d Commits"
 	default:
 		return fmt.Sprintf("Approve %d", n)
 	}
@@ -391,6 +395,13 @@ func (c ApprovalCard) actionWords() []string {
 		switch i := slices.IndexFunc(verbs, func(v verb) bool { return v.text == "" && v.kind == it.Kind }); {
 		case it.Off, it.Result == ResultDone:
 		case it.Kind == KindMergeOn && MergeWhen(it.Param("when")) == MergeLeave:
+		case TeamAllows(it):
+			if !slices.ContainsFunc(verbs, func(x verb) bool { return x.text == TeamAllowVerb }) {
+				verbs = append(verbs, verb{text: TeamAllowVerb})
+			}
+		case it.Kind == KindChangeSetting && it.Param(ChangeParamKey) == RepoTrustKey && it.Param(ChangeParamValue) == RepoTrustTrusted && c.Ticked() == 1:
+			sp, _ := c.TrustsOnly()
+			verbs = append(verbs, verb{text: "Trust " + sp})
 		case ProposesSpace(it):
 			if j := slices.IndexFunc(verbs, func(v verb) bool { return v.text == "" && v.kind == kindNewSpace }); j >= 0 {
 				verbs[j].n++
@@ -400,6 +411,12 @@ func (c ApprovalCard) actionWords() []string {
 		case it.Kind == KindUseSpace:
 			if v := UseVerb(it.Param(UseParamPick)); v != "" && !slices.ContainsFunc(verbs, func(x verb) bool { return x.text == v }) {
 				verbs = append(verbs, verb{text: v})
+			}
+		case ShowsCommit(it):
+			if j := slices.IndexFunc(verbs, func(v verb) bool { return v.text == "" && v.kind == kindShowCommit }); j >= 0 {
+				verbs[j].n++
+			} else {
+				verbs = append(verbs, verb{kind: kindShowCommit, n: 1})
 			}
 		case IsCommand(it) && it.Param(RunParamDanger) != "":
 			if !slices.ContainsFunc(verbs, func(x verb) bool { return x.text == RunAnyway }) {
@@ -539,6 +556,7 @@ type SuggestChange struct {
 type ApproveCard struct {
 	CardID       ID
 	AllowSession bool
+	AllowShow    bool
 	At           time.Time
 }
 
@@ -743,6 +761,9 @@ func (a *applier) applyCards(cmd Command) error {
 		if err != nil {
 			return err
 		}
+		if c.Off && TeamAllows(*it) {
+			return ValidationError{"one Allow answers all of " + it.Param(ChangeParamSpaceName) + "'s space.yml: its rows go together"}
+		}
 		if c.Off {
 			a.untick(card, it.RefOf(), "")
 		} else {
@@ -903,6 +924,12 @@ func (a *applier) applyCards(cmd Command) error {
 					a.s.SessionAllow[it.Kind] = true
 					a.grantMade(GrantRef{Scope: ScopeSession, Caller: CallerConcierge, Kind: it.Kind}, true, "on the Concierge's card")
 				}
+			}
+		}
+		if c.AllowShow {
+			if _, ok := a.s.ShowAllowOffer(*card); ok {
+				a.giveShow(card.Caller, c.At)
+				card.GaveShow = a.s.ShowsWithoutAsking(card.Caller)
 			}
 		}
 		card.State, card.Decided, card.Large = CardApplying, c.At, false
@@ -1278,7 +1305,7 @@ func (a *applier) runNext(card *ApprovalCard, at time.Time) {
 	if slices.ContainsFunc(card.Items, func(it ApprovalItem) bool { return it.Result == ResultRunning }) {
 		return
 	}
-	stop := slices.IndexFunc(card.Items, func(it ApprovalItem) bool { return it.Result == ResultFailed })
+	stop := slices.IndexFunc(card.Items, func(it ApprovalItem) bool { return it.Result == ResultFailed && !ShowsOnly(it) })
 	for i := range card.Items {
 		it := &card.Items[i]
 		if it.Result != ResultPending {

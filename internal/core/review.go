@@ -90,6 +90,7 @@ const (
 	ContextPR      ContextKind = "pr"
 	ContextFile    ContextKind = "file"
 	ContextCard    ContextKind = "card"
+	ContextCommit  ContextKind = "commit"
 )
 
 type ThreadContext struct {
@@ -102,7 +103,12 @@ type ThreadContext struct {
 	Field  string      `json:"field,omitempty"`
 }
 
-func (c ThreadContext) Same(o ThreadContext) bool { return c.Kind == o.Kind && c.PR == o.PR }
+func (c ThreadContext) Same(o ThreadContext) bool {
+	if c.Kind == ContextCommit {
+		return o.Kind == ContextCommit && c.Commit == o.Commit
+	}
+	return c.Kind == o.Kind && c.PR == o.PR
+}
 
 func (t Thread) batchGroup(ownPR int) int {
 	if t.Shared(ownPR) || t.Context.Kind != ContextPR {
@@ -144,6 +150,9 @@ func (t Thread) Shared(ownPR int) bool {
 }
 
 func (c ThreadContext) OwnCode(ownPR int) bool {
+	if c.Kind == ContextCommit {
+		return false
+	}
 	return c.Kind != ContextPR || (ownPR != 0 && c.PR == ownPR)
 }
 
@@ -1142,6 +1151,8 @@ func (a *applier) reveal(sp *Space, wt *Worktree, t Thread) error {
 		}
 		wt.PR.Selected, wt.PR.InDiff, wt.PR.Branch.InDiff = t.Path, true, false
 		a.emit(PRChanged{wt.ID})
+	case ContextCommit:
+		return a.apply(OpenCommit{WorktreeID: wt.ID, OID: t.Context.Commit, Path: t.Path})
 	case ContextBranch:
 		if !wt.PR.Branch.Open {
 			wt.PR.Branch.Open = true
@@ -1287,7 +1298,7 @@ func RenderMessageWith(wt *Worktree, threads []Thread, instruction string, src M
 		case t.OnCard():
 			b.WriteString("Note on " + CardPlaceWords(t.Context))
 		case t.Source == SourceGitHub:
-			fmt.Fprintf(&b, "GitHub review thread on %s:%s%s", t.Path, lineSpan(t.Start, t.End), oldSide(t))
+			fmt.Fprintf(&b, "Review thread on %s:%s%s", t.Path, lineSpan(t.Start, t.End), oldSide(t))
 			if t.URL != "" {
 				fmt.Fprintf(&b, " (%s)", t.URL)
 			}
@@ -1392,6 +1403,8 @@ func contextNote(wt *Worktree, c ThreadContext, many bool) string {
 		at = ", in commit " + c.Range
 	}
 	switch c.Kind {
+	case ContextCommit:
+		return "commit " + shortSHA(c.Commit)
 	case ContextBranch:
 		base := c.Base
 		if base == "" {

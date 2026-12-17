@@ -59,6 +59,9 @@ func (a *App) planReported(pane core.ID, r remenv.UsageReport) {
 }
 
 func (a *App) countReport(pane, from core.ID, r remenv.UsageReport) bool {
+	if r.Hold != remenv.HoldNone {
+		return a.sayServerHold(pane, r)
+	}
 	if remenv.CheckUsageReport(r) != nil || pane == "" {
 		return false
 	}
@@ -70,7 +73,7 @@ func (a *App) countReport(pane, from core.ID, r remenv.UsageReport) bool {
 	if i := slices.IndexFunc(accs, func(id core.ID) bool { return remEnvKeyID(id) == r.Account }); i >= 0 {
 		acc = accs[i]
 	}
-	if windows := remenv.SoundWindows(r, a.now()); from == "" && len(windows) > 0 {
+	if windows := remenv.SoundWindows(r, a.now()); len(windows) > 0 && (from == "" || r.Account == remEnvKeyID(acc)) {
 		limits := make([]core.UsageLimit, 0, len(windows))
 		for _, l := range windows {
 			limits = append(limits, core.UsageLimit{Kind: l.Kind, Scope: l.Scope, Percent: l.Percent, ResetsAt: l.ResetsAt})
@@ -152,7 +155,7 @@ func (a *App) sendAllowances() {
 						continue
 					}
 					c := a.State.RemEnvAllowance(ag.ID, a.now())
-					al := remenv.Allowance{TerminalID: p.RemEnvTerm, Held: c.Held, Sentence: c.Sentence, Limitless: c.Limitless, Left: math.Round(c.Left), AtLimit: c.AtLimit}
+					al := remenv.Allowance{TerminalID: p.RemEnvTerm, Held: c.Held, Sentence: c.Sentence, Limitless: c.Limitless, Left: math.Round(c.Left), AtLimit: c.AtLimit, Ended: c.Ended}
 					st.mu.Lock()
 					was, sent := st.allowSent[p.ID]
 					st.mu.Unlock()
@@ -234,4 +237,28 @@ func (a *App) stopRemEnvWatches(remEnv core.ID) {
 			w.stop()
 		}
 	}
+}
+
+func (a *App) sayServerHold(pane core.ID, r remenv.UsageReport) bool {
+	if pane == "" {
+		return false
+	}
+	now := a.clock()
+	at := r.At
+	if at.IsZero() || at.After(now) {
+		at = now
+	}
+	var cmd core.Command
+	switch r.Hold {
+	case remenv.HoldWaits:
+		cmd = core.HoldRequestWaits{PaneID: pane, At: at}
+	case remenv.HoldBroke:
+		cmd = core.HoldWaitBroke{PaneID: pane, At: at}
+	case remenv.HoldRefused:
+		cmd = core.HoldRequestRefused{PaneID: pane, At: at}
+	default:
+		return false
+	}
+	a.apply(now, cmd)
+	return true
 }

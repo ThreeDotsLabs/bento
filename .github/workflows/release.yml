@@ -1,0 +1,374 @@
+name: release
+# Builds, signs and publishes a release from a vX.Y.Z tag: the server
+# for remote environments with its manifest signed by the release key,
+# Bento.app signed with the Developer ID and notarized, the Linux
+# archives and packages (.deb, .rpm, .AppImage) with the signed indexes
+# of the apt and dnf repositories, a GitHub release with build provenance
+# for each file, the Homebrew cask in ThreeDotsLabs/homebrew-tap, and
+# bento-bin in the AUR.
+#
+# People download none of it from GitHub directly: bento.threedots.tech
+# streams the release's files under /dl, /apt, /rpm and /install.sh, and
+# the cask under /brew.
+#
+# A tag push releases. Run by hand (Actions › release › Run workflow) it
+# is a dry run: everything is built, signed and notarized with the real
+# secrets, the files are kept as the run's artifacts, and nothing is
+# published: no GitHub release, and the tap's push only with --dry-run.
+# The secrets are in the environment "release"; a tag ruleset lets only
+# the maintainers create v* tags.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version the dry run builds as
+        default: 0.0.0
+
+defaults:
+  run:
+    # bash -eo pipefail: a failing command anywhere, also inside a pipe,
+    # stops the step and with it the release.
+    shell: bash
+
+env:
+  # The Apple team whose Developer ID must sign Bento.app.
+  TEAM_ID: 73R7RBM63J
+  # vX.Y.Z: the tag, or the dry run's version.
+  RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || format('v{0}', inputs.version) }}
+  DRY_RUN: ${{ github.event_name != 'push' }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    environment: release
+    outputs:
+      public-key: ${{ steps.key.outputs.public }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build the server and sign its manifest
+        id: key
+        env:
+          RELEASE_KEY: ${{ secrets.BENTO_RELEASE_KEY }}
+        run: |
+          # The modules downloaded are the ones go.sum names, byte for byte.
+          go mod download && go mod verify
+          version=${RELEASE_TAG#v}
+          make server SERVER_VERSION="$version"
+          key=$RUNNER_TEMP/release-key.pem
+          printf '%s\n' "$RELEASE_KEY" >"$key"
+          go run ./cmd/serversign sign internal/remenvapi/serverbin/bin "$key"
+          echo "public=$(go run ./cmd/serversign public "$key")" >>"$GITHUB_OUTPUT"
+          rm -f "$key"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server
+          path: internal/remenvapi/serverbin/bin/
+          if-no-files-found: error
+
+  mac:
+    needs: server
+    runs-on: macos-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server
+          path: internal/remenvapi/serverbin/bin/
+      - name: Put the Developer ID into a keychain of this run
+        env:
+          CERT_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          kc=$RUNNER_TEMP/release.keychain-db
+          kcpass=$(openssl rand -hex 24)
+          printf '%s' "$CERT_P12" | base64 --decode >"$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$kcpass" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kcpass" "$kc"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kcpass" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+      - name: Build Bento.app
+        env:
+          PUBLIC_KEY: ${{ needs.server.outputs.public-key }}
+        run: |
+          version=${RELEASE_TAG#v}
+          commit=$(git rev-parse --short HEAD)
+          go mod download && go mod verify
+          make helper
+          go build -trimpath -ldflags "-s -w -X main.appVersion=$version -X main.appCommit=$commit -X github.com/ThreeDotsLabs/bento/internal/remenvapi/serverbin.ReleaseKey=$PUBLIC_KEY" -o "$RUNNER_TEMP/bento" ./cmd/bento
+          "$RUNNER_TEMP/bento" server-build
+          go run ./cmd/notices -o "$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt"
+          NOTICES=$RUNNER_TEMP/THIRD_PARTY_NOTICES.txt RELEASE=1 VERSION="$version" REGISTER=no scripts/macos-app.sh "$RUNNER_TEMP/bento" "$RUNNER_TEMP/Bento.app"
+      - name: Notarize
+        env:
+          NOTARY_KEY: ${{ secrets.NOTARY_API_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_API_ISSUER }}
+        run: |
+          key=$RUNNER_TEMP/notary.p8
+          printf '%s\n' "$NOTARY_KEY" >"$key"
+          ditto -c -k --keepParent "$RUNNER_TEMP/Bento.app" "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --wait --output-format json >"$RUNNER_TEMP/notary.json" || true
+          status=$(plutil -extract status raw -o - "$RUNNER_TEMP/notary.json" 2>/dev/null || true)
+          if [ "$status" != Accepted ]; then
+            echo "notarization says \"${status:-no answer}\"" >&2
+            cat "$RUNNER_TEMP/notary.json" >&2
+            if id=$(plutil -extract id raw -o - "$RUNNER_TEMP/notary.json" 2>/dev/null); then
+              xcrun notarytool log "$id" --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" >&2 || true
+            fi
+            rm -f "$key"
+            exit 1
+          fi
+          rm -f "$key"
+          xcrun stapler staple "$RUNNER_TEMP/Bento.app"
+          mkdir -p dist
+          ditto -c -k --keepParent "$RUNNER_TEMP/Bento.app" "dist/Bento-${RELEASE_TAG#v}-arm64.zip"
+          # The same zip under a name without the version: what the page's
+          # Download for macOS takes, /dl/latest/Bento-arm64.zip.
+          cp "dist/Bento-${RELEASE_TAG#v}-arm64.zip" dist/Bento-arm64.zip
+      - name: Check the signature, on the app and on the zip people download
+        run: |
+          check() {
+            app=$1
+            fail() { echo "::error::$app: $1" >&2; exit 1; }
+            codesign --verify --deep --strict --verbose=2 "$app" || fail "codesign --verify --deep --strict fails"
+            info=$(codesign -dvv "$app" 2>&1)
+            echo "$info"
+            grep -qx "TeamIdentifier=$TEAM_ID" <<<"$info" || fail "not signed by team $TEAM_ID"
+            grep -q "^Authority=Developer ID Application: .*($TEAM_ID)\$" <<<"$info" || fail "not a Developer ID Application certificate of $TEAM_ID"
+            grep -q '^Timestamp=' <<<"$info" || fail "no secure timestamp"
+            grep -q 'flags=.*runtime' <<<"$info" || fail "no hardened runtime"
+            xcrun stapler validate "$app" || fail "no notarization ticket stapled"
+            gk=$(spctl --assess --type execute -vv "$app" 2>&1) || fail "Gatekeeper refuses it: $gk"
+            echo "$gk"
+            grep -q 'source=Notarized Developer ID' <<<"$gk" || fail "Gatekeeper does not see it as notarized: $gk"
+          }
+          check "$RUNNER_TEMP/Bento.app"
+          unzipped=$(mktemp -d)
+          ditto -x -k "dist/Bento-${RELEASE_TAG#v}-arm64.zip" "$unzipped"
+          check "$unzipped/Bento.app"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac
+          path: dist/
+          if-no-files-found: error
+
+  linux:
+    needs: server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server
+          path: internal/remenvapi/serverbin/bin/
+      - run: make release-linux packages-linux VERSION="${RELEASE_TAG#v}"
+      # The report format of this version, which the analytics server
+      # reads its reports with (backend/analytics/internal/format): it
+      # goes up with the archives, so a release never sends a report the
+      # server can't read.
+      - run: go run ./cmd/reportformat -o dist/report-format.binpb
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: dist/
+          if-no-files-found: error
+
+  # Each package installed in clean containers of the systems it is for,
+  # on both architectures.
+  packages:
+    needs: linux
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            images: debian:12 debian:13 ubuntu:22.04 ubuntu:24.04 ubuntu:26.04
+          - runner: ubuntu-latest
+            images: fedora:latest almalinux:9 opensuse/tumbleweed archlinux:base
+          - runner: ubuntu-24.04-arm
+            images: debian:13 ubuntu:24.04 fedora:latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux
+          path: dist/
+      - env:
+          IMAGES: ${{ matrix.images }}
+        run: scripts/linux/check-packages.sh dist $IMAGES
+
+  publish:
+    needs: [mac, linux, packages]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist/
+          merge-multiple: true
+      - name: Sign the packages and their repositories, then update from them
+        env:
+          PACKAGES_GPG_KEY: ${{ secrets.PACKAGES_GPG_KEY }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends apt-utils createrepo-c gnupg rpm
+          export GNUPGHOME=$RUNNER_TEMP/gnupg
+          mkdir -m 700 "$GNUPGHOME"
+          printf '%s\n' "$PACKAGES_GPG_KEY" | gpg --batch --import
+          scripts/linux/repos.sh "${RELEASE_TAG#v}" dist "$RUNNER_TEMP/repo"
+          gpgconf --kill gpg-agent || true
+          rm -rf "$GNUPGHOME"
+          # With the key and the addresses the packages themselves carry: a
+          # signature apt or dnf would refuse stops here.
+          TREE=$RUNNER_TEMP/repo scripts/linux/check-packages.sh dist debian:13 ubuntu:22.04 fedora:latest almalinux:9
+          # What bento.threedots.tech/install.sh serves.
+          cp scripts/linux/install.sh dist/
+          # What Arch builds bento-bin from, with or without the AUR.
+          scripts/linux/aur.sh "${RELEASE_TAG#v}" dist "$RUNNER_TEMP/arch"
+          cp "$RUNNER_TEMP/arch/PKGBUILD" dist/
+      - name: Sign the Linux checksums, then install from them as a user will
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          key=$RUNNER_TEMP/signing-key
+          printf '%s\n' "$RELEASE_SIGNING_KEY" >"$key"
+          chmod 600 "$key"
+          ssh-keygen -Y sign -f "$key" -n bento-release dist/bento-linux-checksums.txt </dev/null
+          rm -f "$key"
+          # install.sh checks the signature with the key written in it: a
+          # release it would refuse stops here, before anything goes out.
+          BENTO_BASE="file://$PWD/dist" BENTO_BIN_DIR="$RUNNER_TEMP/bin" sh scripts/linux/install.sh
+          test -x "$RUNNER_TEMP/bin/bento"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: env.DRY_RUN != 'true'
+        with:
+          subject-path: dist/*
+      - name: Create the GitHub release
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/$GITHUB_REF_NAME" --jq .object.sha >"$RUNNER_TEMP/tag-sha"
+          # The tag's message, without the signature git appends to it.
+          gh api "repos/$GITHUB_REPOSITORY/git/tags/$(cat "$RUNNER_TEMP/tag-sha")" --jq .message |
+            sed '/^-----BEGIN SSH SIGNATURE-----$/,$d' >"$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "bento ${RELEASE_TAG#v}" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
+      - name: Update the Homebrew cask
+        env:
+          TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
+        run: |
+          version=${RELEASE_TAG#v}
+          sha=$(sha256sum "dist/Bento-$version-arm64.zip" | cut -d' ' -f1)
+          url="https://bento.threedots.tech/dl/v#{version}/Bento-#{version}-arm64.zip"
+          sed -e "s|@VERSION@|$version|" -e "s|@SHA@|$sha|" -e "s|@URL@|$url|" -e "s|@REPO@|$GITHUB_REPOSITORY|" \
+            .github/cask.rb.in >"$RUNNER_TEMP/bento.rb"
+          # The tap's deploy key: write access to that one repository only.
+          key=$RUNNER_TEMP/tap-key
+          printf '%s\n' "$TAP_DEPLOY_KEY" >"$key"
+          chmod 600 "$key"
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' >"$RUNNER_TEMP/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o StrictHostKeyChecking=yes"
+          tap=$RUNNER_TEMP/tap
+          git clone --depth 1 --quiet git@github.com:ThreeDotsLabs/homebrew-tap.git "$tap"
+          cp "$RUNNER_TEMP/bento.rb" "$tap/Casks/bento.rb"
+          cp .github/tap-install.sh "$tap/install.sh"
+          cd "$tap"
+          git config user.name "bento release"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/bento.rb install.sh
+          git commit --quiet -m "bento $version"
+          if [ "$DRY_RUN" = true ]; then
+            git show --stat HEAD
+            git "push" --dry-run
+          else
+            git "push" --quiet
+          fi
+          rm -f "$key"
+
+  # The AUR is its own: a push it refuses, or its servers down, leaves the
+  # release as it is. Run this job again (Re-run failed jobs). Without the
+  # secret it does nothing: there is no account there yet.
+  aur:
+    needs: publish
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux
+          path: dist/
+      - name: Update bento-bin
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+        run: |
+          if [ -z "$AUR_SSH_KEY" ]; then
+            echo "::notice::no AUR_SSH_KEY: bento-bin is not updated"
+            exit 0
+          fi
+          version=${RELEASE_TAG#v}
+          key=$RUNNER_TEMP/aur-key
+          printf '%s\n' "$AUR_SSH_KEY" >"$key"
+          chmod 600 "$key"
+          # aur.archlinux.org's host key, SHA256:RFzBCUItH9LZS0cKB5UE6ceAYhBD5C8GeOBip8Z11+4 on its home page.
+          echo 'aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN' >"$RUNNER_TEMP/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts -o StrictHostKeyChecking=yes"
+          aur=$RUNNER_TEMP/aur
+          git clone --quiet ssh://aur@aur.archlinux.org/bento-bin.git "$aur"
+          scripts/linux/aur.sh "$version" dist "$aur"
+          cd "$aur"
+          git config user.name "bento release"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "bento-bin is at $version already"
+            exit 0
+          fi
+          git commit --quiet -m "bento $version"
+          if [ "$DRY_RUN" = true ]; then
+            git show --stat HEAD
+            git "push" --dry-run origin HEAD:master
+          else
+            git "push" --quiet origin HEAD:master
+          fi
+          rm -f "$key"

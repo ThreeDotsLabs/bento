@@ -2,7 +2,6 @@ package app
 
 import (
 	"errors"
-	"io/fs"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -49,15 +48,24 @@ func (a *App) deleteTreeFiles(ev core.TreeDeleteRequested) {
 			a.waitForSaves(ev.WorktreeID, p, renameSaveWait)
 		}
 		var done []core.TrashedFile
-		var err error
 		var failed string
+		r, err := treeRoot(a.Files, root)
+		if err != nil && len(ev.Paths) > 0 {
+			failed = ev.Paths[0]
+		}
 		for _, p := range ev.Paths {
+			if err != nil {
+				break
+			}
 			var to string
-			if to, err = tr.Trash(filepath.Join(root, filepath.FromSlash(p))); err != nil {
+			if to, err = trashHeld(tr, r, root, filepath.FromSlash(p)); err != nil {
 				failed = p
 				break
 			}
 			done = append(done, core.TrashedFile{Path: p, Trashed: to})
+		}
+		if r != nil {
+			r.Close()
 		}
 		a.post(func() {
 			now := a.now()
@@ -80,18 +88,23 @@ func (a *App) restoreDeleted(ev core.RestoreRequested) {
 	a.background(func() {
 		var errs []error
 		var back []string
+		r, rerr := treeRoot(a.Files, root)
+		if rerr == nil {
+			defer r.Close()
+		}
+		tr := a.placeTrasher()
 		for _, f := range ev.Files {
-			to := filepath.Join(root, filepath.FromSlash(f.Path))
-			if _, err := a.Files.Lstat(to); !errors.Is(err, fs.ErrNotExist) {
-				errs = append(errs, errors.New(f.Path+"'s name is taken again: it stays in the Trash."))
+			rel := filepath.FromSlash(f.Path)
+			if rerr != nil {
+				errs = append(errs, errors.New("Could not restore "+f.Path+" from the Trash. "+errWords(pathless(rerr))))
 				continue
 			}
-			if err := a.Files.MkdirAll(filepath.Dir(to), 0o755); err != nil {
-				errs = append(errs, errors.New(f.Path+" could not come back from the Trash. "+errWords(pathless(err))))
+			if _, err := r.Lstat(rel); err == nil {
+				errs = append(errs, errors.New(f.Path+" already exists, so it stays in the Trash."))
 				continue
 			}
-			if err := a.placeTrasher().Restore(f.Trashed, to); err != nil {
-				errs = append(errs, errors.New(f.Path+" could not come back from the Trash. "+errWords(pathless(err))))
+			if err := tr.RestoreIn(f.Trashed, r, root, rel); err != nil {
+				errs = append(errs, errors.New("Could not restore "+f.Path+" from the Trash. "+errWords(pathless(err))))
 				continue
 			}
 			back = append(back, f.Path)

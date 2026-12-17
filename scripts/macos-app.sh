@@ -5,7 +5,9 @@
 #
 # usage: macos-app.sh <binary> <bundle path>
 # VERSION sets the bundle's version (1.0 by default). RELEASE=1 signs it
-# for other Macs (scripts/sign.sh). The usage sentences in Info.plist go
+# for other Macs (scripts/sign.sh). NOTICES names the file cmd/notices
+# wrote, which goes into Resources as THIRD_PARTY_NOTICES.txt; a release
+# needs it. The usage sentences in Info.plist go
 # with scripts/bento.entitlements: macOS shows them when a program in a
 # bento tab asks for what the hardened runtime keeps. REGISTER=no leaves
 # the bundle out of Launch Services, for a bundle that is only zipped
@@ -17,6 +19,11 @@ app=$2
 name=$(basename "$app" .app)
 id=com.threedotslabs.bento
 version=${VERSION:-1.0}
+
+if [ "${RELEASE:-}" = 1 ] && [ -z "${NOTICES:-}" ]; then
+	echo "macos-app.sh: a release needs NOTICES, the file go run ./cmd/notices writes" >&2
+	exit 1
+fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -37,6 +44,11 @@ iconutil -c icns "$set_" -o "$app/Contents/Resources/icon.icns"
 # The binary lives in the bundle: macOS ties a process to the bundle its
 # executable is in, and gives notifications only to a bundled app.
 cp "$bin" "$app/Contents/MacOS/bento"
+
+# The licences of what bento is built with, before the bundle is signed.
+if [ -n "${NOTICES:-}" ]; then
+	cp "$NOTICES" "$app/Contents/Resources/THIRD_PARTY_NOTICES.txt"
+fi
 
 # bento is the bundle's main executable, with no script before it:
 # Gatekeeper then checks one program, with the notarization ticket

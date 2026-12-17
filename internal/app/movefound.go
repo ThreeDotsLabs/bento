@@ -36,10 +36,15 @@ type placeLook struct {
 	besideBranch string
 }
 
+func (a *App) noRepoYet(repo string) bool {
+	_, err := a.Files.Lstat(filepath.Join(repo, ".git"))
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, remenv.ErrOutside)
+}
+
 func (a *App) lookAtPlace(ctx context.Context, repo, path, branch string, form placeForm) (placeLook, error) {
 	list, err := a.gitAt(repo).List(ctx)
 	if err != nil {
-		if _, lerr := a.Files.Lstat(filepath.Join(repo, ".git")); errors.Is(lerr, fs.ErrNotExist) || errors.Is(lerr, remenv.ErrOutside) {
+		if a.noRepoYet(repo) {
 			return placeLook{kind: placeFree}, nil
 		}
 		return placeLook{}, err

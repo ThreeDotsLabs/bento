@@ -159,6 +159,8 @@ type Sidebar struct {
 	AgentsHideSaid    bool      `json:"agentsHideSaid,omitempty"`
 	AgentsHideIdle    bool      `json:"agentsHideIdle,omitempty"`
 	AgentsHideWorking bool      `json:"agentsHideWorking,omitempty"`
+	AgentsHideAsleep  bool      `json:"agentsHideAsleep,omitempty"`
+	AgentsHideIdleDay bool      `json:"agentsHideIdleDay,omitempty"`
 	AgentsFolded      []ID      `json:"agentsFolded,omitempty"`
 	SpacesHeight      int       `json:"spacesHeight,omitempty"`
 }
@@ -169,6 +171,27 @@ func (sb Sidebar) AgentsGroupFolded(space ID) bool {
 
 func (sb Sidebar) HidesStatus(st Status) bool {
 	return st == Idle && sb.AgentsHideIdle || st == Working && sb.AgentsHideWorking
+}
+
+const IdleDay = 24 * time.Hour
+
+func (sb Sidebar) HidesAny() bool {
+	return sb.AgentsHideIdle || sb.AgentsHideWorking || sb.AgentsHideAsleep || sb.AgentsHideIdleDay
+}
+
+func (sb Sidebar) HidesAgent(st Status, ag *Agent, now time.Time) bool {
+	if sb.HidesStatus(st) {
+		return true
+	}
+	if st != Idle {
+		return false
+	}
+	return sb.AgentsHideAsleep && ag.Asleep || sb.AgentsHideIdleDay && IdleOverADay(ag, now)
+}
+
+func IdleOverADay(ag *Agent, now time.Time) bool {
+	since := ag.IdleSince()
+	return !since.IsZero() && now.Sub(since) >= IdleDay
 }
 
 type RightSidebar struct {
@@ -222,6 +245,7 @@ type Settings struct {
 	MCP                   MCPSettingsApp        `json:"mcp,omitzero"`
 	Permissions           PermissionSettings    `json:"permissions,omitzero"`
 	Clone                 CloneSettings         `json:"clone,omitzero"`
+	HostKinds             map[string]ForgeKind  `json:"hostKinds,omitempty"`
 	GitLabHosts           []string              `json:"gitLabHosts,omitempty"`
 	ViewedSyncOff         bool                  `json:"viewedSyncOff,omitempty"`
 	KeymapPreset          string                `json:"keymapPreset,omitempty"`
@@ -292,6 +316,7 @@ type Settings struct {
 	FixedShellTitles      bool                  `json:"fixedShellTitles,omitempty"`
 	FixedAgentTitles      bool                  `json:"fixedAgentTitles,omitempty"`
 	FeedbackIconOff       bool                  `json:"feedbackIconOff,omitempty"`
+	SidebarOff            []string              `json:"sidebarOff,omitempty"`
 	InterruptWorking      bool                  `json:"interruptWorking,omitempty"`
 	AfterRestart          string                `json:"afterRestart,omitempty"`
 	ResumePrompt          string                `json:"resumePrompt,omitempty"`
@@ -334,7 +359,9 @@ type Settings struct {
 	PRShowGenerated       bool                  `json:"prShowGenerated,omitempty"`
 	PRShowIdentical       bool                  `json:"prShowIdentical,omitempty"`
 	PRTree                bool                  `json:"prTree,omitempty"`
+	FilesHideUnchanged    bool                  `json:"filesHideUnchanged,omitempty"`
 	ChangedLinesShown     bool                  `json:"changedLinesShown,omitempty"`
+	CommitsShown          bool                  `json:"commitsShown,omitempty"`
 	Channels              bool                  `json:"channels,omitempty"`
 	Editor                EditorSettings        `json:"editor,omitzero"`
 	BatchIntroDone        bool                  `json:"batchIntroDone,omitempty"`
@@ -409,12 +436,16 @@ type Space struct {
 	Name               string               `json:"name"`
 	Path               string               `json:"path"`
 	RepoPath           string               `json:"repoPath,omitempty"`
+	ForgeKind          ForgeKind            `json:"forgeKind,omitempty"`
+	ForgeHost          string               `json:"forgeHost,omitempty"`
 	Collapsed          bool                 `json:"collapsed"`
 	Worktrees          []Worktree           `json:"worktrees"`
 	LegacyAgentCommand string               `json:"agentCommand,omitempty"`
 	AgentRuns          AgentKind            `json:"agentRuns,omitempty"`
 	Sandbox            Sandbox              `json:"sandbox,omitzero"`
 	Team               TeamSettings         `json:"team,omitzero"`
+	Own                map[string]string    `json:"own,omitempty"`
+	LocalFinding       *LocalFinding        `json:"localFinding,omitempty"`
 	SandboxFiled       bool                 `json:"sandboxFiled,omitempty"`
 	SandboxFrom        SandboxSource        `json:"sandboxFrom,omitempty"`
 	SandboxRepo        *Sandbox             `json:"sandboxRepo,omitempty"`
@@ -425,6 +456,7 @@ type Space struct {
 	TaskDraftImages    []PromptImage        `json:"taskDraftImages,omitempty"`
 	TaskDraftAt        time.Time            `json:"taskDraftAt,omitzero"`
 	CancelledStart     *NewWorktree         `json:"cancelledStart,omitempty"`
+	StartBack          *StartBack           `json:"startBack,omitempty"`
 	TaskModels         map[AgentKind]string `json:"taskModels,omitempty"`
 	TaskPlace          ID                   `json:"taskPlace,omitempty"`
 	TaskPlaceKept      bool                 `json:"taskPlaceKept,omitempty"`
@@ -459,6 +491,7 @@ type Notice struct {
 	BodyList         int
 	Code             string
 	Retry            Command
+	RetryBeside      bool `json:",omitempty"`
 	SpacePath        string
 	Open             Command
 	OpenLabel        string
@@ -628,6 +661,7 @@ type Pane struct {
 	Carry                  *TypedCarry       `json:"carry,omitempty"`
 	StartedUnder           PlaceVersion      `json:"startedUnder,omitzero"`
 	TypedUnder             PlaceVersion      `json:"typedUnder,omitzero"`
+	Reach                  *SandboxReach     `json:"reach,omitempty"`
 	MCPStarted             []MCPRoute        `json:"mcpStarted,omitempty"`
 	MCPLacks               []string          `json:"mcpLacks,omitempty"`
 	ResumeTyped            bool              `json:"resumeTyped,omitempty"`
@@ -641,7 +675,10 @@ type Pane struct {
 	PastBento              *PastBento        `json:"-"`
 	PR                     int               `json:"pr,omitempty"`
 	Link                   string            `json:"link,omitempty"`
+	LinkKind               ForgeKind         `json:"linkKind,omitempty"`
 	Pushed                 *Pushed           `json:"pushed,omitempty"`
+	Commit                 string            `json:"commit,omitempty"`
+	Unseen                 bool              `json:"unseen,omitempty"`
 	Path                   string            `json:"path,omitempty"`
 	Pinned                 bool              `json:"pinned,omitempty"`
 	Line                   int               `json:"line,omitempty"`
@@ -681,6 +718,7 @@ type Pane struct {
 	StartErrorFile         string            `json:"-"`
 	StartErrorConversation bool              `json:"-"`
 	StartErrorTools        bool              `json:"-"`
+	StartErrorWaits        bool              `json:"-"`
 	StartErrorAttach       bool              `json:"-"`
 	StartErrorStopped      bool              `json:"-"`
 	StartErrorOutput       string            `json:"-"`
@@ -689,6 +727,8 @@ type Pane struct {
 	StartCause             string            `json:"-"`
 	StartTries             int               `json:"-"`
 	HeldCommand            string            `json:"-"`
+	HeldFrom               string            `json:"-"`
+	HeldIn                 string            `json:"-"`
 	ManagedMCP             bool              `json:"-"`
 	NoEffort               string            `json:"-"`
 	MCP                    []MCPServerUse    `json:"-"`
@@ -726,6 +766,8 @@ type Pane struct {
 	MovingFrom             ID                `json:"movingFrom,omitempty"`
 	Grants                 []PaneGrant       `json:"grants,omitempty"`
 	Allows                 map[string]int    `json:"allows,omitempty"`
+	ShowRevoked            bool              `json:"-"`
+	OpenedBy               ID                `json:"openedBy,omitempty"`
 }
 
 type WorktreeInfo struct {
@@ -824,6 +866,7 @@ type Agent struct {
 	Hold            *UsageHold         `json:"hold,omitempty"`
 	LastHeld        *HeldSpan          `json:"lastHeld,omitempty"`
 	UsageSaid       *UsageSaid         `json:"usageSaid,omitempty"`
+	Pace            []PaceSlot         `json:"pace,omitempty"`
 	Uncounted       *Uncounted         `json:"uncounted,omitempty"`
 }
 

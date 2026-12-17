@@ -32,17 +32,19 @@ func (a *App) saidOnPaste(now time.Time, title, body string) {
 }
 
 func writeAtomic(fsys files.FS, name string, b []byte, mode os.FileMode) error {
-	if err := fsys.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+	dir := filepath.Dir(name)
+	if err := fsys.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
 	}
-	tmp := name + ".bento"
-	if err := fsys.WriteFile(tmp, b, mode); err != nil {
+	r, rel, err := inOwn(fsys, dir)
+	if err != nil {
 		return err
 	}
-	if err := fsys.Chmod(tmp, mode); err != nil {
+	defer r.Close()
+	if err := r.MkdirAll(rel, 0o755); err != nil {
 		return err
 	}
-	return fsys.Rename(tmp, name)
+	return files.Replace(r, filepath.Join(rel, filepath.Base(name)), b, mode)
 }
 
 func (a *App) copyFromSandbox(ev agent.Event) {

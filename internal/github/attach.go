@@ -43,6 +43,9 @@ func (c *Client) uploads() string {
 }
 
 func (c *Client) RepoID(ctx context.Context, repo forge.Repo) (int64, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return 0, err
+	}
 	var out struct {
 		ID int64 `json:"id"`
 	}
@@ -117,11 +120,17 @@ func (c *Client) UploadAttachment(fsys files.FS, ctx context.Context, repoID int
 }
 
 func (c *Client) UpdatePRBody(ctx context.Context, repo forge.Repo, number int, body string) error {
+	if err := c.checkRepo(repo); err != nil {
+		return err
+	}
 	_, err := c.REST(ctx, http.MethodPatch, fmt.Sprintf("/repos/%s/%s/pulls/%d", repo.Owner, repo.Name, number), map[string]any{"body": body}, nil)
 	return err
 }
 
 func (c *Client) PRBody(ctx context.Context, repo forge.Repo, number int) (string, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return "", err
+	}
 	var out struct {
 		Body string `json:"body"`
 	}

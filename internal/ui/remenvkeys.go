@@ -217,8 +217,8 @@ func keyClick(m *map[string]*widget.Clickable, id string) *widget.Clickable {
 	return (*m)[id]
 }
 
-func (u *UI) stepKeyRows(gtx layout.Context, h core.RemEnv, k *remEnvKeyState) []layout.FlexChild {
-	var out []layout.FlexChild
+func (u *UI) stepKeyWellRows(gtx layout.Context, h core.RemEnv, k *remEnvKeyState) []layout.Widget {
+	var out []layout.Widget
 	for _, r := range u.stepGrantRows(h) {
 		r := r
 		b := k.boxOf(r.ID)
@@ -233,15 +233,24 @@ func (u *UI) stepKeyRows(gtx layout.Context, h core.RemEnv, k *remEnvKeyState) [
 			u.sink.Push(r.Tick(b.Value))
 		}
 		id := "remenv-grant:" + r.ID
-		out = append(out, kit.Vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(u.Checkbox("check:"+id, b, r.Box)),
-				kit.Hspace(6),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Caution(gtx, id+":caution", 14) }),
-			)
-		}), kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: CheckboxTextLeft(gtx)}.Layout(gtx, u.grantLines(id, r))
-		}))
+		out = append(out, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: 12, Right: 12, Top: 9, Bottom: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, u.Checkbox("check:"+id, b, r.Box)),
+							kit.Hspace(6),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Caution(gtx, id+":caution", 14) }),
+						)
+					}),
+					kit.Vspace(3),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: CheckboxTextLeft(gtx)}.Layout(gtx, u.grantLines(id, r))
+					}),
+				)
+			})
+		})
 	}
 	return out
 }

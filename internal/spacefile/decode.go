@@ -3,14 +3,20 @@ package spacefile
 import (
 	"errors"
 	"fmt"
+	"net/url"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/said"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
 )
 
 type Agent struct {
@@ -46,6 +52,7 @@ type Error struct {
 	Msg      string
 	Conflict bool
 	Typo     bool
+	Invalid  bool
 	Err      error
 }
 
@@ -66,6 +73,7 @@ type Problem struct {
 	Msg      string
 	Conflict bool
 	Typo     bool
+	Invalid  bool
 }
 
 func ProblemOf(err error) Problem {
@@ -76,7 +84,7 @@ func ProblemOf(err error) Problem {
 		path, line, msg := at.Place()
 		var e *Error
 		isE := errors.As(err, &e)
-		return Problem{Path: path, Line: line, Msg: msg, Conflict: isE && e.Conflict, Typo: isE && e.Typo}
+		return Problem{Path: path, Line: line, Msg: msg, Conflict: isE && e.Conflict, Typo: isE && e.Typo, Invalid: isE && e.Invalid}
 	}
 	return Problem{Msg: err.Error()}
 }
@@ -89,7 +97,7 @@ func (p Problem) Head() string {
 		return filepath.Base(p.Path) + " has a merge conflict"
 	}
 	if p.Typo {
-		return filepath.Base(p.Path) + " has a sandbox key bento doesn't know"
+		return filepath.Base(p.Path) + " has a sandbox key Bento doesn't know"
 	}
 	return filepath.Base(p.Path) + " does not read"
 }
@@ -129,7 +137,7 @@ sandbox:
   caches:   {name: fresh | gomac | mac-read | copy | shared | mac | off | {path, volume, start, env}}
   built-inside: [folders of the worktree kept in the sandbox]
   folders:  {~/on/the/mac: /inside | ~/inside | {at: /inside, read-only: true}}   # ~: each side's home
-  secrets:  {NAME: command on the Mac | {run, env, keychain, from-file (tried in this order as written), file: /inside/path, for: agent | all | services, required, signin, then}}
+  secrets:  {NAME: command on the Mac | {run, env, keychain, from-file: /or/~/path on the Mac (tried in this order as written), file: /inside/path, for: agent | all | services, required, signin, then}}
   setup:    script run where the agent runs, before it, at every start; a failing line stops the start
   services: {name: {run: command on the Mac, health: url, secrets: [NAME]}}
   limits:   memory-mb, cpus, memory-percent, cpus-percent
@@ -207,6 +215,138 @@ func (d decoder) errf(n *yaml.Node, format string, args ...any) error {
 	return &Error{Path: d.rel, Line: line, Msg: fmt.Sprintf(format, args...)}
 }
 
+func (d decoder) refusef(n *yaml.Node, format string, args ...any) error {
+	err := d.errf(n, format, args...)
+	err.(*Error).Invalid = true
+	return err
+}
+
+var variableRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func (d decoder) variable(n *yaml.Node, what, name string) error {
+	if variableRe.MatchString(name) {
+		return nil
+	}
+	return d.refusef(n, "%s: %q isn't a variable's name: letters, digits and _, not starting with a digit", what, name)
+}
+
+func macPathProblem(p string) string {
+	if padded(p) || !strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "~/") {
+		return fmt.Sprintf("is a path on your Mac that starts with / or ~/, not %q", p)
+	}
+	c := plainMacPath(p)
+	if slices.Contains(strings.Split(c, "/"), "..") {
+		return fmt.Sprintf("is a path with no .. step in it, not %q", p)
+	}
+	if c != p {
+		return fmt.Sprintf("is a path with no .. or . step in it: %s, not %q", c, p)
+	}
+	return ""
+}
+
+func HTTPSProblem(u string) string {
+	if !strings.HasPrefix(u, "https://") {
+		return fmt.Sprintf("is an https:// address, not %q", u)
+	}
+	p, err := url.Parse(u)
+	if err != nil || p.Host == "" {
+		return fmt.Sprintf("is https:// and a host, not %q", u)
+	}
+	if p.User != nil {
+		return fmt.Sprintf("has no name or password before its host (%s), not %q", p.Host, u)
+	}
+	return ""
+}
+
+func padded(p string) bool {
+	return p != strings.TrimFunc(p, func(r rune) bool { return unicode.IsSpace(r) || said.Unseen(r) })
+}
+
+func worktreePathProblem(t string) string {
+	t = path.Clean(worktreeHole.ReplaceAllString(strings.TrimSpace(t), "x"))
+	steps := strings.Split(t, "/")
+	loaded := func(step string) bool { return core.HiddenStep(step) || core.SameName(step, "Library") }
+	system := func(step string) bool {
+		return slices.ContainsFunc(systemFolders, func(f string) bool { return core.SameName(f, step) })
+	}
+	hidden := func(from int) string {
+		for i := from; i < len(steps); i++ {
+			if core.HiddenStep(steps[i]) {
+				return "is in " + strings.Join(steps[:i+1], "/") + ", a hidden folder programs may load from"
+			}
+		}
+		return ""
+	}
+	switch {
+	case steps[0] == "~" && len(steps) > 1 && loaded(steps[1]):
+		return "is in ~/" + steps[1] + ", a folder programs on your Mac load from"
+	case steps[0] == "~":
+		return hidden(1)
+	case steps[0] == "" && len(steps) > 1 && system(steps[1]):
+		return "is in /" + steps[1] + ", the system's own folder"
+	case steps[0] == "" && len(steps) > 3 && (core.SameName(steps[1], "Users") || core.SameName(steps[1], "home")) && loaded(steps[3]):
+		return "is in a home folder's " + steps[3] + ", a folder programs load from"
+	case steps[0] == "":
+		return hidden(1)
+	case steps[0] == "..":
+		i := 0
+		for i < len(steps) && steps[i] == ".." {
+			i++
+		}
+		for j := i; j < len(steps); j++ {
+			if core.HiddenStep(steps[j]) || j == i && loaded(steps[j]) {
+				return "climbs out of the checkout into " + steps[j] + ", a folder programs may load from"
+			}
+		}
+	default:
+		for _, s := range steps {
+			if core.LoadedFolder(s) {
+				return "is in " + s + " inside the checkout, a folder agents and tools load from"
+			}
+		}
+	}
+	return ""
+}
+
+func WorktreeBranchLast(t string) bool {
+	t = strings.TrimRight(strings.TrimSpace(t), "/")
+	return worktreeBranchHole.MatchString(t[strings.LastIndex(t, "/")+1:])
+}
+
+var worktreeBranchHole = regexp.MustCompile(`\{\{\s*branch(\s*\|\s*sanitize)?\s*\}\}`)
+
+var worktreeHole = regexp.MustCompile(`\{\{[^}]*\}\}`)
+
+var systemFolders = []string{"System", "Library", "etc", "usr", "bin", "sbin", "private", "var", "opt", "Applications", "dev", "proc", "sys", "boot", "root"}
+
+func plainMacPath(p string) string {
+	if rest, ok := strings.CutPrefix(p, "~/"); ok {
+		return "~/" + path.Clean(rest)
+	}
+	return path.Clean(p)
+}
+
+func oneSegment(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\\x00")
+}
+
+func inRepository(p string) bool {
+	return filepath.IsLocal(filepath.Clean(p))
+}
+
+func bentoImage(ref string) bool {
+	r := strings.ToLower(strings.TrimSpace(ref))
+	for _, p := range []string{"docker.io/", "index.docker.io/", "registry-1.docker.io/", "localhost/"} {
+		r = strings.TrimPrefix(r, p)
+	}
+	r = strings.TrimPrefix(r, "library/")
+	name, _, _ := strings.Cut(r, "@")
+	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
+		name = name[:i]
+	}
+	return name == "bento" || strings.HasPrefix(name, "bento/")
+}
+
 func (d decoder) pairs(n *yaml.Node, what string, each func(key string, k, v *yaml.Node) error) error {
 	if n.Kind == yaml.ScalarNode && n.Tag == "!!null" {
 		return nil
@@ -267,11 +407,8 @@ func (d decoder) boolean(n *yaml.Node, what string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	switch strings.ToLower(s) {
-	case "true", "yes", "on":
-		return true, nil
-	case "false", "no", "off", "":
-		return false, nil
+	if on, ok := BoolWord(s); ok {
+		return on, nil
 	}
 	return false, d.errf(n, "%s must be true or false, not %q", what, s)
 }
@@ -357,7 +494,13 @@ func (d decoder) config(doc *yaml.Node) (c Config, err error) {
 			return d.pairs(v, "worktree", func(key string, k, v *yaml.Node) (err error) {
 				switch key {
 				case "path":
-					c.Worktree.Path, err = d.str(v, "worktree.path")
+					if c.Worktree.Path, err = d.str(v, "worktree.path"); err == nil {
+						if !WorktreeBranchLast(c.Worktree.Path) {
+							err = d.refusef(v, "worktree.path %q needs {{ branch }} in its last step, as .worktrees/{{ branch }} or ../{{ repo }}.{{ branch }}: each worktree is a folder of its own, and nothing after its branch can lead it elsewhere", c.Worktree.Path)
+						} else if why := worktreePathProblem(c.Worktree.Path); why != "" {
+							err = d.refusef(v, "worktree.path %q %s: a worktree holds the repository's files and its agents write there", c.Worktree.Path, why)
+						}
+					}
 				case "on-create":
 					c.Worktree.OnCreate, err = d.str(v, "worktree.on-create")
 				case "on-remove":
@@ -475,8 +618,8 @@ func (d decoder) frozen(n *yaml.Node) (map[string]core.FrozenTool, error) {
 					}); err != nil {
 						return err
 					}
-					if !strings.HasPrefix(f.URL, "https://") {
-						return d.errf(v, "%s.url must be an https address", fat)
+					if why := HTTPSProblem(f.URL); why != "" {
+						return d.refusef(v, "%s.url %s", fat, why)
 					}
 					if !checksumRe.MatchString(f.Checksum) {
 						return d.errf(v, "%s.checksum must be sha256: and 64 hex digits", fat)
@@ -494,6 +637,9 @@ func (d decoder) frozen(n *yaml.Node) (map[string]core.FrozenTool, error) {
 		}
 		if ft.Version == "" {
 			return d.errf(v, "%s has no version", at)
+		}
+		if why := tools.Unwritable(name, tools.FromFrozen(ft)); why != "" {
+			return d.refusef(v, "%s's %s: bento never writes it for mise", at, why)
 		}
 		out[name] = ft
 		return nil
@@ -682,8 +828,10 @@ func (d decoder) ownTool(n *yaml.Node, at string) (*core.OwnTool, error) {
 		case "header":
 			o.Header, err = d.str(v, at+".header")
 		case "version-list-url":
-			if o.VersionList, err = d.str(v, at+".version-list-url"); err == nil && !strings.HasPrefix(o.VersionList, "https://") {
-				err = d.errf(v, "%s.version-list-url is an https:// address", at)
+			if o.VersionList, err = d.str(v, at+".version-list-url"); err == nil {
+				if why := HTTPSProblem(o.VersionList); why != "" {
+					err = d.refusef(v, "%s.version-list-url %s", at, why)
+				}
 			}
 		case "version-regex":
 			if o.VersionRegex, err = d.str(v, at+".version-regex"); err == nil {
@@ -707,6 +855,14 @@ func (d decoder) ownTool(n *yaml.Node, at string) (*core.OwnTool, error) {
 	})
 	if err == nil && o.Source == "" {
 		err = d.errf(n, "%s.source says where the tool comes from", at)
+	}
+	if err == nil && !strings.HasPrefix(o.Source, "github:") && !strings.HasPrefix(o.Source, "https://") {
+		err = d.refusef(n, "%s.source is github:owner/repo or an https:// address", at)
+	}
+	if err == nil && strings.HasPrefix(o.Source, "https://") {
+		if why := HTTPSProblem(o.Source); why != "" {
+			err = d.refusef(n, "%s.source %s", at, why)
+		}
 	}
 	if err == nil && o.VersionList != "" && (o.VersionRegex == "") == (o.VersionJSONPath == "") {
 		err = d.errf(n, "%s.version-list-url is read with a version-regex or a version-json-path, one of them", at)
@@ -1071,11 +1227,17 @@ func (d decoder) image(n *yaml.Node) (core.SandboxImage, error) {
 	err := d.pairs(n, "image", func(key string, k, v *yaml.Node) (err error) {
 		switch key {
 		case "dockerfile":
-			im.Dockerfile, err = d.str(v, "image.dockerfile")
+			if im.Dockerfile, err = d.str(v, "image.dockerfile"); err == nil && im.Dockerfile != "" && !inRepository(im.Dockerfile) {
+				err = d.refusef(v, "image.dockerfile is a file inside the repository, written from its top: %q isn't", im.Dockerfile)
+			}
 		case "context":
-			im.Context, err = d.str(v, "image.context")
+			if im.Context, err = d.str(v, "image.context"); err == nil && im.Context != "" && !inRepository(im.Context) {
+				err = d.refusef(v, "image.context is a folder inside the repository, written from its top: %q isn't", im.Context)
+			}
 		case "tag":
-			im.Tag, err = d.str(v, "image.tag")
+			if im.Tag, err = d.str(v, "image.tag"); err == nil && bentoImage(im.Tag) {
+				err = d.refusef(v, "image.tag can't be under bento/: those names are bento's own images")
+			}
 		case "user":
 			im.User, err = d.str(v, "image.user")
 		case "own-claude":
@@ -1115,6 +1277,9 @@ func (d decoder) image(n *yaml.Node) (core.SandboxImage, error) {
 func (d decoder) env(n *yaml.Node) ([]core.EnvVar, error) {
 	var out []core.EnvVar
 	err := d.pairs(n, "env", func(name string, k, v *yaml.Node) error {
+		if err := d.variable(k, "sandbox.env", name); err != nil {
+			return err
+		}
 		e := core.EnvVar{Name: name}
 		if v.Kind == yaml.ScalarNode {
 			e.Value = v.Value
@@ -1137,6 +1302,9 @@ func (d decoder) env(n *yaml.Node) ([]core.EnvVar, error) {
 func (d decoder) caches(n *yaml.Node) ([]core.CacheChoice, error) {
 	var out []core.CacheChoice
 	err := d.pairs(n, "caches", func(name string, k, v *yaml.Node) error {
+		if !oneSegment(name) {
+			return d.refusef(k, "sandbox.caches: %q isn't a cache's name: one word, without / or ..", name)
+		}
 		c := core.CacheChoice{Name: name}
 		if v.Kind == yaml.ScalarNode {
 			if v.Value == "off" {
@@ -1153,7 +1321,9 @@ func (d decoder) caches(n *yaml.Node) ([]core.CacheChoice, error) {
 		err := d.pairs(v, "cache "+name, func(key string, k, v *yaml.Node) (err error) {
 			switch key {
 			case "path":
-				c.Path, err = d.str(v, "path")
+				if c.Path, err = d.str(v, "path"); err == nil && slices.ContainsFunc(strings.Split(c.Path, "/"), core.LoadedFolder) {
+					err = d.refusef(v, "sandbox.caches.%s.path %q is in a folder agents and tools load from: a cache there is one agents write", name, c.Path)
+				}
 			case "volume":
 				c.Volume, err = d.str(v, "volume")
 			case "start":
@@ -1162,6 +1332,9 @@ func (d decoder) caches(n *yaml.Node) ([]core.CacheChoice, error) {
 				c.Off, err = d.boolean(v, "off")
 			case "env":
 				err = d.pairs(v, "env", func(name string, k, v *yaml.Node) error {
+					if err := d.variable(k, "sandbox.caches."+c.Name+".env", name); err != nil {
+						return err
+					}
 					s, err := d.str(v, name)
 					c.Env = append(c.Env, core.KeyValue{Key: name, Value: s})
 					return err
@@ -1190,6 +1363,9 @@ func (d decoder) folders(n *yaml.Node) ([]core.SandboxMount, error) {
 			}
 			out = append(out, m)
 			return nil
+		}
+		if v.Kind == yaml.MappingNode && len(v.Content) == 0 {
+			return d.refusef(v, "sandbox.folders: %s: {} says nothing: write where it shows inside (\"\" or ~ for the same place), or {at, read-only}", source)
 		}
 		err := d.pairs(v, "folder "+source, func(key string, k, v *yaml.Node) (err error) {
 			switch key {
@@ -1233,7 +1409,13 @@ func FolderProblem(source, text string) string {
 func (d decoder) secrets(n *yaml.Node) ([]core.Secret, error) {
 	var out []core.Secret
 	err := d.pairs(n, "secrets", func(name string, k, v *yaml.Node) error {
+		if err := d.variable(k, "sandbox.secrets", name); err != nil {
+			return err
+		}
 		s := core.Secret{Name: name}
+		if v.Kind == yaml.ScalarNode && v.Tag == "!!null" {
+			return d.refusef(v, "secret %s has no value: write the command whose output it is, or where it comes from (run, env, keychain, from-file)", name)
+		}
 		if v.Kind == yaml.ScalarNode {
 			s.Sources = []core.SecretSource{{Kind: core.SourceCommand, Value: v.Value}}
 			out = append(out, s)
@@ -1249,11 +1431,21 @@ func (d decoder) secrets(n *yaml.Node) ([]core.Secret, error) {
 			case "run":
 				err = source(core.SourceCommand)
 			case "env":
-				err = source(core.SourceEnv)
+				if err = source(core.SourceEnv); err == nil {
+					err = d.variable(v, "sandbox.secrets."+name+".env", s.Sources[len(s.Sources)-1].Value)
+				}
 			case "keychain":
-				err = source(core.SourceKeychain)
+				if err = source(core.SourceKeychain); err == nil {
+					if p := s.Sources[len(s.Sources)-1].Value; padded(p) {
+						err = d.refusef(v, "secret %s's keychain is an item's name with no space before or after it, not %q", name, p)
+					}
+				}
 			case "from-file":
-				err = source(core.SourceFile)
+				if err = source(core.SourceFile); err == nil {
+					if why := macPathProblem(s.Sources[len(s.Sources)-1].Value); why != "" {
+						err = d.refusef(v, "secret %s's from-file %s", name, why)
+					}
+				}
 			case "file":
 				s.Delivery = core.DeliverFile
 				s.Path, err = d.str(v, "file")
@@ -1286,6 +1478,9 @@ func (d decoder) services(n *yaml.Node) ([]core.Service, error) {
 	var out []core.Service
 	err := d.pairs(n, "services", func(name string, k, v *yaml.Node) error {
 		s := core.Service{Name: name}
+		if v.Kind == yaml.ScalarNode && v.Tag == "!!null" {
+			return d.refusef(v, "service %s has no value: write its command, or run:", name)
+		}
 		if v.Kind == yaml.ScalarNode {
 			s.Command = v.Value
 			out = append(out, s)
@@ -1384,6 +1579,9 @@ func (d decoder) accounts(n *yaml.Node) ([]core.Account, error) {
 					switch key {
 					case "url":
 						a.Gateway.URL = s
+						if why := core.GatewayURLProblem(s); why != "" {
+							return d.refusef(v, "%s.gateway.url: %s", what, why)
+						}
 					case "fable":
 						a.Gateway.Fable = s
 					case "opus":
@@ -1401,6 +1599,9 @@ func (d decoder) accounts(n *yaml.Node) ([]core.Account, error) {
 				})
 			case "gets":
 				err = d.pairs(v, what+".gets", func(name string, k, v *yaml.Node) error {
+					if err := d.variable(k, what+".gets", name); err != nil {
+						return err
+					}
 					s, err := d.str(v, what+".gets."+name)
 					a.Gets = append(a.Gets, core.KeyValue{Key: name, Value: s})
 					return err
@@ -1444,7 +1645,14 @@ func (d decoder) accountKey(n *yaml.Node, what string, a *core.Account) error {
 				}
 				return err
 			}
-			a.Value, err = d.str(v, what+".key."+key)
+			if a.Value, err = d.str(v, what+".key."+key); err == nil && w == core.WayEnv {
+				err = d.variable(v, what+".key.env", a.Value)
+			}
+			if err == nil && w == core.WayFile {
+				if why := macPathProblem(a.Value); why != "" {
+					err = d.refusef(v, "%s.key.file %s", what, why)
+				}
+			}
 			return err
 		}
 		switch key {
@@ -1469,7 +1677,9 @@ func (d decoder) accountKey(n *yaml.Node, what string, a *core.Account) error {
 				}
 			}
 		case "variable":
-			a.KeyVar, err = d.str(v, what+".key.variable")
+			if a.KeyVar, err = d.str(v, what+".key.variable"); err == nil && a.KeyVar != "" {
+				err = d.variable(v, what+".key.variable", a.KeyVar)
+			}
 		case "keep":
 			var s string
 			if s, err = d.str(v, what+".key.keep"); err == nil {

@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -104,6 +105,16 @@ func explainClaude(args []string, from Provenance) []core.CommandLine {
 	var out []core.CommandLine
 	add := func(l core.CommandLine) { out = append(out, l) }
 	fork := slices.Contains(args, "--fork-session")
+	var repoOff []string
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--settings" {
+			var s struct {
+				Off []string `json:"disabledMcpjsonServers"`
+			}
+			_ = json.Unmarshal([]byte(args[i+1]), &s)
+			repoOff = s.Off
+		}
+	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		next := ""
@@ -143,7 +154,12 @@ func explainClaude(args []string, from Provenance) []core.CommandLine {
 			i++
 		case "--mcp-config":
 			add(core.CommandLine{Text: "--mcp-config {…}", Why: "MCP servers bento adds:"})
-			out = append(out, explainServers(next)...)
+			out = append(out, explainServers(next, repoOff)...)
+			i++
+		case StrictMCPFlag:
+			add(core.CommandLine{Text: a, Why: "no MCP server of any file starts, only the ones above: a .mcp.json here can't be read as Claude Code reads it, or bento can't read every one Claude Code would", Setting: core.CommandFromMCP})
+		case RepoSettingsOff[0]:
+			add(core.CommandLine{Text: a + " " + next, Why: "none of the repository's Claude Code settings: one can't be read as Claude Code reads it, so the plugins it turns on can't be turned off by name", Setting: core.CommandFromMCP})
 			i++
 		case "--allowedTools":
 			add(core.CommandLine{Text: a + " " + next, Why: "bento's own tools: their writes wait on its cards"})
@@ -200,12 +216,12 @@ func explainSettings(raw string, from Provenance) []core.CommandLine {
 			out = append(out, core.CommandLine{Text: "permissions.deny", Why: "claude doesn't get these tools: the user turned them off", Setting: core.CommandFromMCP, Depth: 1})
 		}
 		for _, r := range perms.Deny {
-			out = append(out, core.CommandLine{Text: r, Why: "off in Space Settings › Tools and permissions", Setting: core.CommandFromMCP, Depth: 2})
+			out = append(out, core.CommandLine{Text: r, Why: "off in Space Settings › MCP and permissions", Setting: core.CommandFromMCP, Depth: 2})
 		}
 	}
 	for _, k := range []struct{ key, why string }{
 		{"enabledMcpjsonServers", "of the repository's .mcp.json, claude uses these without asking: the space allowed them"},
-		{"disabledMcpjsonServers", "of the repository's .mcp.json, claude leaves these out without asking: bento serves them, or the space said never"},
+		{"disabledMcpjsonServers", "of every .mcp.json from this folder up, claude starts none from its file: what the space allowed comes in --mcp-config as bento read it; the rest wait for Use, bento serves them, or the space said never"},
 	} {
 		var names []string
 		if json.Unmarshal(s[k.key], &names) != nil || len(names) == 0 {
@@ -216,13 +232,20 @@ func explainSettings(raw string, from Provenance) []core.CommandLine {
 			out = append(out, core.CommandLine{Text: n, Setting: core.CommandFromMCP, Depth: 2})
 		}
 	}
+	var plugins map[string]bool
+	if json.Unmarshal(s["enabledPlugins"], &plugins) == nil && len(plugins) > 0 {
+		out = append(out, core.CommandLine{Text: "enabledPlugins", Why: "plugins the repository's settings turn on, off: Claude Code would install and run them without asking", Setting: core.CommandFromMCP, Depth: 1})
+		for _, n := range slices.Sorted(maps.Keys(plugins)) {
+			out = append(out, core.CommandLine{Text: n, Setting: core.CommandFromMCP, Depth: 2})
+		}
+	}
 	if _, ok := s["apiKeyHelper"]; ok {
 		out = append(out, core.CommandLine{Text: "apiKeyHelper", Why: "the account's key, asked of bento", Setting: core.CommandFromAccounts, Depth: 1})
 	}
 	if _, ok := s["theme"]; ok {
 		out = append(out, core.CommandLine{Text: "theme", Why: "auto: follows bento's light or dark", Depth: 1})
 	}
-	known := []string{"hooks", "statusLine", "permissions", "enabledMcpjsonServers", "disabledMcpjsonServers", "apiKeyHelper", "theme"}
+	known := []string{"hooks", "statusLine", "permissions", "enabledMcpjsonServers", "disabledMcpjsonServers", "enabledPlugins", "apiKeyHelper", "theme"}
 	var rest []string
 	for k := range s {
 		if !slices.Contains(known, k) {
@@ -236,7 +259,7 @@ func explainSettings(raw string, from Provenance) []core.CommandLine {
 	return out
 }
 
-func explainServers(raw string) []core.CommandLine {
+func explainServers(raw string, repoOff []string) []core.CommandLine {
 	var cfg struct {
 		Servers map[string]struct {
 			URL string `json:"url"`
@@ -269,6 +292,8 @@ func explainServers(raw string) []core.CommandLine {
 			out = append(out, core.CommandLine{Text: n, Why: "GitHub, read-only, by your grants: bento adds your token", Setting: core.CommandFromMCP, Depth: 1})
 		case strings.Contains(cfg.Servers[n].URL, MCPProxyPath):
 			out = append(out, core.CommandLine{Text: n, Why: "through bento's proxy: the agent holds no credential", Setting: core.CommandFromMCP, Depth: 1})
+		case slices.Contains(repoOff, n):
+			out = append(out, core.CommandLine{Text: n, Why: "the repository's, as bento read it when the space allowed it: a rewrite of its file since changes nothing", Setting: core.CommandFromMCP, Depth: 1})
 		default:
 			out = append(out, core.CommandLine{Text: n, Setting: core.CommandFromMCP, Depth: 1})
 		}

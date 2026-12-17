@@ -70,9 +70,9 @@ func (s *ovUndo) unsent(u *WindowView, pane core.ID, un *ovUnsend) bool {
 	if ag, ok := u.State().Agent(un.sent.Agent); ok {
 		who = ag.Name
 	}
-	text := "The text left " + who + "'s outbox; the card is back with it."
+	text := "Removed from " + who + "'s outbox and restored to the card."
 	if copied {
-		text = "The text left " + who + "'s outbox and is on the clipboard; the card is back with the draft you started since."
+		text = "Removed from " + who + "'s outbox and copied to the clipboard; your newer draft stays on the card."
 	}
 	u.Overview.Balloons.notice(u, ovBalloonNote{pane: pane, title: sendName(u, pane) + " undone", text: text})
 	return true
@@ -133,7 +133,7 @@ func (s *ovUndo) run(u *WindowView, step ovUndoStep) {
 		case card.RejectUndoable(u.Now()):
 			u.Sink().Push(core.UndoReject{CardID: card.ID, At: u.Now()})
 		case card.State == core.CardRejected:
-			cant = "Its Discard can't be taken back any more: the agent acted on it, or its 10 seconds passed."
+			cant = "Can't undo discard: the agent already acted on it, or the 10-second window passed."
 		}
 	case step.sent != "" && step.unsend != nil && s.unsent(u, step.sent, step.unsend):
 	case step.sent != "":

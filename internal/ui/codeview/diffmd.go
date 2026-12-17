@@ -1142,26 +1142,26 @@ func (u *CodeView) mdMarker(gtx layout.Context, id string, st *MdStyle, r MdRow,
 		if st.MarkerEnd > 0 {
 			x = max(end-side, 0)
 		}
+		tick := u.MdRef().tick
+		var click *kit.ActionClick
+		if tick != nil {
+			click = u.StripButton("md-task", fmt.Sprintf("%s/%d", id, i))
+		}
 		box := kit.LabelledBox(fmt.Sprintf("md-task:%s/%d:%t", id, i, *it.Task), func(gtx layout.Context) layout.Dimensions {
 			defer op.Offset(image.Pt(x, max(run.Lead.Px-side, 0)/2)).Push(gtx.Ops).Pop()
 			return layout.UniformInset(1).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.CheckFace(gtx, u.Icons().Tick, *it.Task, false, false)
+				return u.CheckFace(gtx, u.Icons().Tick, *it.Task, click != nil && click.Hovered(), false)
 			})
 		})
 		gtx.Constraints.Min = image.Point{}
-		tick := u.MdRef().tick
 		if tick == nil {
 			box(gtx)
 			return 0
 		}
-		click := u.StripButton("md-task", fmt.Sprintf("%s/%d", id, i))
 		if click.Clicked(gtx) {
 			tick(it.From)
 		}
-		click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			pointer.CursorPointer.Add(gtx.Ops)
-			return box(gtx)
-		})
+		click.Layout(gtx, box)
 		return 0
 	case list.Ordered:
 		sp.Text = markdown.OrderedMark(list.Nested, list.Start+i)

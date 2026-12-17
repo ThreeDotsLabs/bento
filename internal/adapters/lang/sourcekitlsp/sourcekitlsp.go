@@ -32,7 +32,7 @@ func (a Adapter) goos() string {
 
 func (a Adapter) needs() *server.Needs {
 	if a.goos() == "darwin" {
-		return &server.Needs{How: "comes with", What: "Xcode or its Command Line Tools", Short: "Xcode", Found: "neither is on this Mac", Command: "xcode-select --install"}
+		return &server.Needs{How: "comes with", What: "Xcode or its Command Line Tools", Short: "Xcode", Found: "neither is on this Mac", Command: "xcode-select --install", Button: "Install Command Line Tools"}
 	}
 	return &server.Needs{How: "comes with", What: "a Swift toolchain from swift.org", Short: "Swift", Found: "no swift on this computer's PATH"}
 }

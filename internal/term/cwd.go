@@ -1,5 +1,7 @@
 package term
 
+import "github.com/ThreeDotsLabs/bento/internal/procargs"
+
 func (s *Session) Cwd() (dir string, ok bool) {
 	p := s.process()
 	if p == nil {
@@ -10,7 +12,7 @@ func (s *Session) Cwd() (dir string, ok bool) {
 		return "", false
 	default:
 	}
-	dir, err := processDir(p.Pid)
+	dir, err := procargs.Dir(p.Pid)
 	if err != nil || dir == "" {
 		return "", false
 	}

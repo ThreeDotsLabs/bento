@@ -71,7 +71,7 @@ func (a *App) VerifySandbox(spaceID core.ID) {
 	dir := expandHome(a.Files, wt.Path)
 	s := &sandboxStart{
 		kind: sandbox.KindVerify, paneID: core.ID("verify-" + string(spaceID)), sp: startSpace(sp), wt: wt, sb: sb,
-		worktree: dir, startDir: dir, settings: a.State.Sandboxing, det: a.sbx.detection, detected: a.sbx.detected,
+		worktree: dir, startDir: dir, settings: settingsSnapshot(a.State.Sandboxing), det: a.sbx.detection, detected: a.sbx.detected,
 		vmBusy: sb.Type == core.SandboxVM && a.vmRunsOthers(sp, core.ID("verify-"+string(spaceID))),
 	}
 	if a.hooks != nil {
@@ -165,7 +165,7 @@ func (a *App) runVerify(ctx context.Context, s *sandboxStart, tools verifyTools,
 	if err != nil {
 		return probe.Result{}, err
 	}
-	if pending := sandbox.Ungranted(s.sb, s.sp, fingerprint, s.settings); len(pending) > 0 {
+	if pending := sandbox.Ungranted(s.sb, s.sp, fingerprint, s.settings, sandboxAllowed(s.sp, s.settings)); len(pending) > 0 {
 		return probe.Result{}, notApproved(pending[0])
 	}
 	if err := a.ensureImage(ctx, eng, imgRef, build, fingerprint, func(func(*core.PaneSandbox)) {}); err != nil {
@@ -262,6 +262,8 @@ func (a *App) runVerify(ctx context.Context, s *sandboxStart, tools verifyTools,
 	if err != nil {
 		return probe.Result{}, err
 	}
+	var binds bindCheck
+	plan.Mounts, binds, _ = heldBinds(a.Files, plan.Mounts)
 	if s.sb.Type == core.SandboxVM {
 		if plan, err = a.vmCover(ctx, s, plan); err != nil {
 			return probe.Result{}, err
@@ -282,7 +284,10 @@ func (a *App) runVerify(ctx context.Context, s *sandboxStart, tools verifyTools,
 		noSocket = errorText(err)
 	}
 	name := fmt.Sprintf("bento-verify-%d", a.now().UnixMilli()%100000)
-	id, err := eng.Create(ctx, name, plan, sandbox.TermSize{Cols: 80, Rows: 24})
+	if err := binds.again(a.Files, plan.Mounts); err != nil {
+		return probe.Result{}, err
+	}
+	id, err := eng.Create(ctx, name, binds.forEngine(plan, s.sb.Type == core.SandboxVM), sandbox.TermSize{Cols: 80, Rows: 24})
 	if err != nil {
 		return probe.Result{}, failedThen("The check's container wasn't created."+oswords.Say(docker.Hint(err)), sandboxSaidErr("docker", err))
 	}

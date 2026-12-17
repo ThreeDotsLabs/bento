@@ -176,6 +176,12 @@ func (v *SpacesView) toolbar(u *WindowView, gtx layout.Context) layout.Dimension
 			return fv.hideButton(u, gtx, button)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if len(u.State().Spaces) == 0 {
+				return layout.Dimensions{}
+			}
+			return v.locateButton(u, gtx)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.ButtonTip(gtx, "spaces:filter", "Filter Worktrees", &fv.search, keymap.FilterFiles, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
 				return u.IconButton(gtx, &fv.search.Clickable, "spaces:filter", u.Icons().Search, u.NamesFilter().Open, button)
 			})
@@ -290,7 +296,7 @@ func (v *SpacesView) layoutHiddenRow(u *WindowView, gtx layout.Context, r uiview
 					if r.HiddenOpen || r.Dirty == 0 {
 						return layout.Dimensions{}
 					}
-					return u.DirtyCountTip(gtx, "dirty-hidden:"+r.Space.Name, core.Dirty{Known: true, Files: int(r.Dirty)}.Label(), kit.Plural(int(r.Dirty), "file", "files")+" not committed in the hidden worktrees")
+					return u.DirtyCountTip(gtx, "dirty-hidden:"+r.Space.Name, kit.Plural(int(r.Dirty), "file", "files")+" not committed in the hidden worktrees")
 				}),
 				kit.Hspace(theme.PadSmall),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return uiview.SmallIcon(gtx, chevron, theme.IconChevron) }),

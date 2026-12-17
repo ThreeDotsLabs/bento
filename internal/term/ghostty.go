@@ -41,6 +41,7 @@ type Ghostty struct {
 	busy                 bool
 	copied               *string
 	dark                 bool
+	rp                   repaintWatch
 
 	gesture              *gh.SelectionGesture
 	press, drag, release *gh.SelectionGestureEvent
@@ -301,7 +302,7 @@ func (g *Ghostty) ClearScreen() bool {
 		return false
 	}
 	seq := "\x1b[3J"
-	if y > 0 {
+	if y > 0 && !g.drawnBelow(int(y)) {
 		seq += "\x1b[H\x1b[" + itoa(int(y)) + "M\x1b[1;" + itoa(int(x)+1) + "H"
 	}
 	_, _ = g.t.Write([]byte(seq))
@@ -312,6 +313,7 @@ func (g *Ghostty) ClearScreen() bool {
 
 func (g *Ghostty) Reset() {
 	g.ClearSelection()
+	g.stopRepaint()
 	g.t.Reset()
 	g.motionCol, g.motionRow = 0, 0
 	g.viewDirty = true
@@ -437,7 +439,14 @@ func (g *Ghostty) Paste(text string) error {
 
 func (g *Ghostty) Write(p []byte) (int, error) {
 	g.wrote = true
-	return g.t.Write(p)
+	if g.rp.armed && !g.rp.on {
+		g.watchRepaint(p)
+	}
+	n, err := g.t.Write(p)
+	if g.rp.on && !g.syncing() {
+		g.endRepaint()
+	}
+	return n, err
 }
 
 func (g *Ghostty) Busy() bool { return g.busy }
@@ -471,6 +480,7 @@ func (g *Ghostty) Resize(cols, rows int) {
 	}
 	g.cols, g.rows = cols, rows
 	_ = g.t.Resize(uint16(cols), uint16(rows), 8, 16)
+	g.armRepaint(rows)
 }
 
 var asciiText = func() (t [128]string) {
@@ -832,6 +842,7 @@ func mapKey(name key.Name) (gh.Key, rune) {
 }
 
 func (g *Ghostty) Close() error {
+	g.stopRepaint()
 	for _, e := range []**gh.SelectionGestureEvent{&g.press, &g.drag, &g.release} {
 		if *e != nil {
 			(*e).Close()

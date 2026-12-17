@@ -129,7 +129,7 @@ func (u *ShipView) prPageNav(gtx layout.Context, f *PrForm, c *ShipCtx) layout.D
 	btns := []*widget.Clickable{&e.conversation, &e.files}
 	labels := []string{"Conversation", "Files " + uiview.Itoa(sum.Files)}
 	ids := []string{"conversation", "files"}
-	tips := []string{"The pull request as it will open", kit.Plural(sum.Files, "file", "files") + " the ship carries, in the list of steps"}
+	tips := []string{"Pull request conversation", kit.Plural(sum.Files, "changed file", "changed files")}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.SegmentedTips(gtx, kit.ButtonSmall, "ship:pr:nav", btns, labels, ids, tips, 0)

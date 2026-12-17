@@ -2,11 +2,11 @@ package kit
 
 import (
 	"image"
+	"image/color"
 	"strings"
 
 	"gioui.org/gesture"
 	"gioui.org/io/key"
-	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -177,8 +177,9 @@ func (u *Kit) footKey(gtx layout.Context, place string, k FootKey) layout.Dimens
 			return u.Label(theme.FontUI, theme.TextSizeNote, wordInk, k.Word).Layout(gtx)
 		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-			layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeNote, keyInk, k.Keys).Layout),
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, wordInk, " "+k.Word).Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return footCap(gtx, u, k.Keys, keyInk) }),
+			layout.Rigid(layout.Spacer{Width: footCapGap}.Layout),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, wordInk, k.Word).Layout),
 		)
 	}
 	switch {
@@ -206,10 +207,42 @@ func (u *Kit) footKey(gtx layout.Context, place string, k FootKey) layout.Dimens
 	}
 	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
 	semantic.LabelOp(id).Add(gtx.Ops)
-	pointer.CursorPointer.Add(gtx.Ops)
 	c.Add(gtx.Ops)
 	call.Add(gtx.Ops)
 	return dims
+}
+
+const (
+	footCapSide unit.Dp = 4
+	footCapRise unit.Dp = 2
+	footCapGap  unit.Dp = 5
+)
+
+func footCap(gtx layout.Context, u *Kit, keys string, ink color.NRGBA) layout.Dimensions {
+	m := op.Record(gtx.Ops)
+	lg := gtx
+	lg.Constraints.Min = image.Point{}
+	label := u.Label(theme.FontUIMedium, theme.TextSizeNote, ink, keys)
+	label.MaxLines = 1
+	dims := label.Layout(lg)
+	call := m.Stop()
+	side, rise := gtx.Dp(footCapSide), gtx.Dp(footCapRise)
+	size := image.Pt(dims.Size.X+2*side, dims.Size.Y+2*rise)
+	size.X = max(size.X, size.Y)
+	KeyFace(gtx, size)
+	at := op.Offset(image.Pt((size.X-dims.Size.X)/2, rise)).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	at.Pop()
+	return layout.Dimensions{Size: size, Baseline: rise + dims.Baseline}
+}
+
+func (u *Kit) FootHeight(gtx layout.Context) int {
+	m := op.Record(gtx.Ops)
+	free := gtx
+	free.Constraints = layout.Constraints{Max: image.Pt(1<<20, gtx.Constraints.Max.Y)}
+	dims := footCap(free, u, keymap.KeyWord(key.NameReturn), theme.Text)
+	m.Stop()
+	return dims.Size.Y
 }
 
 func (u *Kit) footBtn(id string) *gesture.Click {

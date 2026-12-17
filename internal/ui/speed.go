@@ -431,7 +431,7 @@ func speedFootnotes(m core.SandboxMeasurement) []string {
 	}
 	out = append(out, line)
 	if base, ok := m.Of(string(measure.Tests), core.SandboxNone); ok && base.Check >= 0.3 {
-		out = append(out, "macOS's check is on for programs bento starts. Adding bento under System Settings › Privacy & Security › Developer Tools is reported to switch it off (not verified yet).")
+		out = append(out, "macOS's check is on for programs bento starts. Adding bento under System Settings › Privacy & Security › Developer Tools turns it off.")
 	}
 	if folded := foldedSteps(m); len(folded) > 0 {
 		var said []string

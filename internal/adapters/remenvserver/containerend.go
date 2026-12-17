@@ -37,10 +37,30 @@ func (s *Server) removeContainer(which, name string, limit time.Duration) bool {
 	if err == nil || strings.Contains(strings.ToLower(string(out)), "no such container") {
 		return true
 	}
+	if strings.Contains(strings.ToLower(string(out)), "is already in progress") && s.endsWhileRemoved(ctx, which, name) {
+		return true
+	}
 	if ctx.Err() != nil {
 		s.logf("container %s of an ended agent: not removed in %s; it may still run", name, limit)
 		return false
 	}
 	s.logf("container %s of an ended agent: not removed, it may still run: %s", name, remenv.Line(strings.TrimSpace(string(out))+" "+err.Error(), remenv.MaxDetail))
 	return false
+}
+
+const inspectEvery = 100 * time.Millisecond
+
+func (s *Server) endsWhileRemoved(ctx context.Context, which, name string) bool {
+	for {
+		out, err := s.dockerCmd(ctx, which, "inspect", "--type", "container", "--format", "{{.State.Running}}", name).CombinedOutput()
+		said := strings.ToLower(strings.TrimSpace(string(out)))
+		if err == nil && said == "false" || err != nil && strings.Contains(said, "no such") {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(inspectEvery):
+		}
+	}
 }

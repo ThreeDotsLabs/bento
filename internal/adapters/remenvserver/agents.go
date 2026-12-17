@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi/remenvv1"
 	"github.com/ThreeDotsLabs/bento/internal/said"
@@ -322,7 +323,7 @@ func (s *Server) startAgent(ctx context.Context, r *remenvv1.StartAgentRequest) 
 	if !strings.HasPrefix(common, home+string(filepath.Separator)) {
 		return "", fmt.Errorf("%s's git folder %s is outside the account's home", wt, common)
 	}
-	if err := os.MkdirAll(filepath.Join(common, "logs"), 0o755); err != nil {
+	if err := makeLogs(common); err != nil {
 		return "", err
 	}
 	which, iu := r.GetDocker(), r.GetImageUser()
@@ -460,18 +461,18 @@ func (s *Server) startAgent(ctx context.Context, r *remenvv1.StartAgentRequest) 
 		return "", err
 	}
 	args = append(args, toolsArgs...)
-	fileArgs, files, err := s.startFiles(r)
+	fileArgs, ownFiles, err := s.startFiles(r)
 	if err != nil {
 		done()
 		hooksDone()
 		return "", err
 	}
-	if files != "" {
+	if ownFiles != "" {
 		before := done
-		done = func() { before(); _ = os.RemoveAll(files) }
+		done = func() { before(); _ = os.RemoveAll(ownFiles) }
 	}
 	args = append(args, fileArgs...)
-	for _, shim := range remenv.ClipboardShims {
+	for _, shim := range append(slices.Clone(remenv.ClipboardShims), remenv.BrowserShim) {
 		args = append(args, "--mount", "type=bind,src="+s.Program+",dst="+remenv.ShimDir+"/"+shim+",readonly")
 	}
 	plan := ""
@@ -553,7 +554,7 @@ func (s *Server) startAgent(ctx context.Context, r *remenvv1.StartAgentRequest) 
 	}
 	route.owner.set(t.id)
 	s.containers[t.id] = agentContainer{name: cname, docker: which, cfg: cfg, modelPort: modelPort, device: device, netPort: netPort, toolsPort: r.GetToolsPort(), agent: r.GetAgent(),
-		uid: uid, wt: wt, common: common, image: image, signIn: r.GetAccount().GetKind(), files: files, shell: r.GetShell()}
+		uid: uid, wt: wt, common: common, image: image, signIn: r.GetAccount().GetKind(), files: ownFiles, shell: r.GetShell()}
 	s.socks.belong(t.id, hooksSock, modelSock, toolsSock, controlSock, mountSrc(netRun, AgentNetSocket))
 	s.mu.Unlock()
 	s.unlistAtFinish(t)
@@ -579,10 +580,33 @@ func (s *Server) startAgent(ctx context.Context, r *remenvv1.StartAgentRequest) 
 			}
 		}
 		if profile != "" {
-			_ = os.Remove(filepath.Join(cfg, "codex", profile+".config.toml"))
+			if err := removeCodexProfile(cfg, profile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				s.Log.Printf("removing agent %s's Codex profile: %v", t.id, err)
+			}
 		}
 	}()
 	return t.id, nil
+}
+
+func makeLogs(common string) error {
+	r, err := files.OpenFenced(files.OS{}, common)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	return r.MkdirAll("logs", 0o755)
+}
+
+func removeCodexProfile(cfg, profile string) error {
+	if !codexProfileRe.MatchString(profile) {
+		return fmt.Errorf("%q is no profile of bento's", profile)
+	}
+	r, err := files.OpenFenced(files.OS{}, cfg)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	return r.Remove(filepath.Join("codex", profile+".config.toml"))
 }
 
 func (s *Server) unlistAtFinish(t *terminal) {
@@ -958,7 +982,7 @@ func codexEnv(base []string) []string {
 		k, _, _ := strings.Cut(kv, "=")
 		switch {
 		case k == "OPENAI_API_KEY", k == "CODEX_API_KEY", k == codexStandInVar, k == "BENTO_KEY_KIND",
-			strings.HasPrefix(k, "BENTO_MODEL_"), strings.HasPrefix(k, "ANTHROPIC_"), k == "CLAUDE_CODE_OAUTH_TOKEN":
+			strings.HasPrefix(k, "BENTO_MODEL_"), anthropicKeyVar(k), k == "CLAUDE_CODE_OAUTH_TOKEN":
 			continue
 		case k == "PATH":
 			_, p, _ := strings.Cut(kv, "=")
@@ -983,7 +1007,7 @@ func agentEnv(base []string, addr, keyKind string) []string {
 		case anthropicOpenedVar:
 			continue
 		}
-		if !strings.HasPrefix(kv, "CLAUDE_CODE_OAUTH_TOKEN=") && !strings.HasPrefix(kv, "ANTHROPIC_") {
+		if k != "CLAUDE_CODE_OAUTH_TOKEN" && !anthropicKeyVar(k) {
 			env = append(env, kv)
 		}
 	}
@@ -998,10 +1022,15 @@ func agentEnv(base []string, addr, keyKind string) []string {
 	env = append(env, "ANTHROPIC_AUTH_TOKEN="+AgentStandIn, "ANTHROPIC_BASE_URL=http://"+addr)
 	for _, m := range [][2]string{{"ANTHROPIC_DEFAULT_OPUS_MODEL", models["BENTO_MODEL_OPUS"]}, {"ANTHROPIC_DEFAULT_SONNET_MODEL", models["BENTO_MODEL_SONNET"]}, {"ANTHROPIC_DEFAULT_HAIKU_MODEL", models["BENTO_MODEL_HAIKU"]}} {
 		if m[1] != "" {
+			env = slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, m[0]+"=") })
 			env = append(env, m[0]+"="+m[1])
 		}
 	}
 	return env
+}
+
+func anthropicKeyVar(name string) bool {
+	return name == "ANTHROPIC_API_KEY" || name == "ANTHROPIC_AUTH_TOKEN" || name == "ANTHROPIC_BASE_URL"
 }
 
 const anthropicOpenedVar = "BENTO_ANTHROPIC_OPENED"

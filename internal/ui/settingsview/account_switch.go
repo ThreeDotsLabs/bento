@@ -43,7 +43,19 @@ func (u *SettingsView) AtLimit(paneID core.ID) bool {
 	if !ok {
 		return false
 	}
+	model := ""
+	if ag, ok := u.State().AgentForPane(paneID); ok {
+		model = ag.Model
+	}
+	if model == "" {
+		if _, _, pane, ok := u.State().Pane(paneID); ok {
+			model = pane.Model
+		}
+	}
 	for _, l := range u.State().AccountMeter(acc.ID).Limits {
+		if model == "" && l.ScopeName() != "" || model != "" && !l.DrawnOnBy(model) {
+			continue
+		}
 		if usage.LiveLimit(l, u.Now()).Percent >= 100 {
 			return true
 		}

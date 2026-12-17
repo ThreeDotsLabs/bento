@@ -22,7 +22,9 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
+	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 )
 
 func (a *App) chooseSpace(ctx context.Context, caller concierge.Caller, raw json.RawMessage) (any, error) {
@@ -45,6 +47,11 @@ func (a *App) chooseSpace(ctx context.Context, caller concierge.Caller, raw json
 	}
 	if strings.TrimSpace(args.Reason) == "" {
 		return nil, errors.New("reason is required: the user reads why you picked it")
+	}
+	if _, contained, err := a.containedOffLoop(ctx, caller); err != nil {
+		return nil, err
+	} else if contained {
+		return nil, errOwnSpaceOnly
 	}
 	var seen intakeSeen
 	if err := a.onLoop(ctx, func() { seen = a.intakeSnapshot() }); err != nil {
@@ -437,7 +444,7 @@ func (a *App) startClone(now time.Time, req cloneRequest, done rowDone) {
 				done.onErr(aerr)
 				return
 			}
-			body := "Its scripts on your Mac ask the first time they would run, each with its text."
+			body := cloneScriptsAsk
 			if factsErr != nil {
 				body += "\n" + noSandboxWords(factsErr)
 			}
@@ -452,22 +459,53 @@ func (a *App) startClone(now time.Time, req cloneRequest, done rowDone) {
 				}
 				body += "\nIts agents run " + a.State.AgentWordName(mine) + ", the " + core.NewSpaceAgentLabel + "."
 			case command == "":
-			case command == req.guard && req.pick == core.GuardIts:
-				a.apply(now, core.AllowScripts{Repo: canonRepo(a.Files, path), Scripts: []core.Script{{Kind: core.ScriptAgent, Key: "agent.command", Text: command}}})
-				body += "\nIts agents start with its command, as you picked: " + command
-			case command == req.guard && req.pick == core.GuardPlain:
+			case command == req.guard && (req.pick == core.GuardIts || req.pick == core.GuardPlain):
+				answers := a.onlyCommandWaits(id, command)
+				if req.pick == core.GuardIts {
+					if answers {
+						a.apply(now, core.AllowTeamChanges{SpaceID: id, Keys: []string{"agent.command"}})
+						body += "\nIts agents start with its command, as you picked: " + command
+					} else {
+						body += "\nIts files ask to start agents with: " + command
+					}
+					break
+				}
+				if answers {
+					a.apply(now, core.KeepMineTeamChanges{SpaceID: id, Keys: []string{"agent.command"}})
+				}
 				if err := a.saveSpaceConfig(core.SpaceConfigSaveRequested{Path: path, Command: spaceconfig.DefaultCommand, CommandOnly: true}); err != nil {
 					body += "\n" + commandNotWritten(spaceconfig.DefaultCommand, a.State.PlaceNameOfPath(path), path, err)
 				}
 				body += "\nIts agents start plain claude, as you picked."
+			case a.fileWaits(id) != nil:
+				body += "\nIts files ask to start agents with: " + command
 			default:
 				a.apply(now, core.HoldAgentCommand{SpaceID: id, Command: command, Why: heldWhy(req)})
 				body += "\nIts files ask to start agents with: " + command + "\nIts agent waits in its tab for you to choose."
+			}
+			if w := a.fileWaits(id); w != nil {
+				body = strings.Replace(body, cloneScriptsAsk, oswords.Say(core.FileWaitsWords(w.Rows)), 1)
 			}
 			a.cloneEnded(now, run, core.Notice{Title: "Cloned " + repo + " to " + path, Body: body, Info: true, Until: now.Add(DoneCreateFor)})
 			done(rowResult{Out: map[string]string{"space": string(id)}, Note: clonedNote(a.Files, path, now.Sub(run.started), res)})
 		})
 	})
+}
+
+const cloneScriptsAsk = "Its scripts on your Mac ask the first time they would run, each with its text."
+
+func (a *App) onlyCommandWaits(id core.ID, command string) bool {
+	sp, ok := a.State.Space(id)
+	if !ok {
+		return false
+	}
+	asking := sp.Team.Asking()
+	if len(asking) != 1 || asking[0].Key != "agent.command" {
+		return false
+	}
+	v, ok := spacefile.ValueOf(asking[0].Now)
+	s, isText := v.(string)
+	return ok && isText && strings.TrimSpace(s) == command
 }
 
 func heldWhy(req cloneRequest) string {
@@ -778,11 +816,9 @@ func (a *App) addRemoteTo(sp core.Space, name string, repo forge.Repo, staged st
 	dir := expandPath(a.Files, sp.Path)
 	actor := cmp.Or(a.actor, analytics.Bento)
 	a.background(func() {
-		ssh := false
-		if u, err := a.remoteURLOf(dir, "origin"); err == nil {
-			ssh = isSSH(u)
-		}
-		url := cmp.Or(staged, a.cloneURL(repo, ssh))
+		origin, _ := a.remoteURLOf(dir, "origin")
+		a.sshHostOf(origin)
+		url := cmp.Or(staged, a.cloneURL(repo, origin))
 		var err error
 		if have, gerr := a.remoteRepo(dir, name); gerr == nil {
 			if !sameRepo(have, repo) {

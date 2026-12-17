@@ -12,10 +12,10 @@ func (u *UI) switcherEntries() []uiview.SwitcherEntry {
 	var entries []uiview.SwitcherEntry
 	for _, id := range u.docks.order {
 		spec := &toolWindows[id]
-		if spec.icon == nil || !u.toolWindowAvailable(id) {
+		if !u.buttonStands(&u.docks, id) {
 			continue
 		}
-		entries = append(entries, uiview.SwitcherEntry{Id: "tool:" + spec.key(), Label: spec.title, Detail: u.Hint(spec.action), Strip: spec.icon})
+		entries = append(entries, uiview.SwitcherEntry{Id: "tool:" + spec.key(), Label: u.windowTitle(id), Detail: u.Hint(u.windowKey(id)), Strip: u.stripGlyph(id)})
 	}
 	wt, ok := u.state.ActiveWorktree()
 	if !ok {

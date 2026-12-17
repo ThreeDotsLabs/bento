@@ -222,7 +222,7 @@ func (u *SettingsView) vmPanel(gtx layout.Context, f *SandboxForm) layout.Dimens
 					})
 				}),
 				kit.Vspace(8),
-				u.Para("vm-note", theme.TextDim, "The Docker sandbox below runs in a Lima VM of this space: the Docker setting gives the VM's own Docker, never your Mac's, and the VM sees only the folders the sandbox mounts. CPUs, memory and disk are ceilings, not reservations: an idle VM costs next to nothing, memory is taken as used and comes back when the VM stops, the disk file grows as written. CPUs go up to max, every CPU of the Mac the VM runs on, so the file says it for Macs of every size. A larger disk grows the VM at its next start; a disk never shrinks. Edits you make on the Mac don't wake file watchers inside the VM."),
+				u.Para("vm-note", theme.TextDim, "Runs this space's Docker sandbox in a dedicated Lima VM with its own Docker daemon and mounted folders only. Limits are upper bounds; disk size only grows. Mac file edits don't wake VM file watchers."),
 			)
 		})
 	})(gtx)

@@ -185,21 +185,22 @@ const StoreDir = "/opt/bento/tools"
 
 const containerScript = `set -eu
 umask 022
-M="` + StoreDir + `/.mise/$BENTO_MISE_VERSION/mise"
-if [ ! -x "$M" ]; then
-  mkdir -p "$(dirname "$M")"
-  cd /tmp
-  curl -fsSL -o bento-mise.tar.gz "$BENTO_MISE_URL"
-  if ! echo "$BENTO_MISE_SHA256  bento-mise.tar.gz" | sha256sum -c - >/dev/null 2>&1; then
+K="` + StoreDir + `/.mise/$BENTO_MISE_VERSION/mise.tar.gz"
+mkdir -p /tmp/bento-mise "$(dirname "$K")"
+cp "$K" /tmp/bento-mise/mise.tar.gz 2>/dev/null || true
+if ! echo "$BENTO_MISE_SHA256  /tmp/bento-mise/mise.tar.gz" | sha256sum -c - >/dev/null 2>&1; then
+  curl -fsSL -o /tmp/bento-mise/mise.tar.gz "$BENTO_MISE_URL"
+  if ! echo "$BENTO_MISE_SHA256  /tmp/bento-mise/mise.tar.gz" | sha256sum -c - >/dev/null 2>&1; then
     echo "mise $BENTO_MISE_VERSION doesn't match its checksum: not used" >&2
-    rm -f bento-mise.tar.gz
+    rm -f /tmp/bento-mise/mise.tar.gz
     exit 3
   fi
-  tar -xzf bento-mise.tar.gz mise/bin/mise
-  install -m 0755 mise/bin/mise "$M.part"
-  mv "$M.part" "$M"
-  rm -rf bento-mise.tar.gz mise
+  cp /tmp/bento-mise/mise.tar.gz "$K.part"
+  mv "$K.part" "$K"
 fi
+rm -f "` + StoreDir + `/.mise/$BENTO_MISE_VERSION/mise"
+tar -xzf /tmp/bento-mise/mise.tar.gz -C /tmp/bento-mise mise/bin/mise
+M=/tmp/bento-mise/mise/bin/mise
 mkdir -p /tmp/bento-tools "$MISE_CONFIG_DIR"
 cd /tmp/bento-tools
 printf '%s' "$BENTO_MISE_TOML" > mise.toml

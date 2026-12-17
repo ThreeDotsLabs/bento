@@ -125,7 +125,7 @@ func (u *ShipView) reviewPushed(wt core.ID, base string, scope core.CommitScope)
 	u.Sink().Push(core.OpenBranchReview{WorktreeID: wt})
 	u.Sink().Push(core.SetBranchBase{WorktreeID: wt, Base: base})
 	u.Sink().Push(core.SetCommitScope{WorktreeID: wt, Branch: true, Scope: scope})
-	u.ShowToolWindow(uiview.TwPulls)
+	u.ShowToolWindow(uiview.TwBranch)
 }
 
 func (u *ShipView) pushedTitle(p core.Pushed) layout.Widget {

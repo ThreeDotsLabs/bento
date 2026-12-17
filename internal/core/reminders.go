@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -56,6 +57,14 @@ func (w RemindWhen) Label() string {
 		return "Tomorrow at 9:00"
 	}
 	return ""
+}
+
+func (w RemindWhen) HideLabel() string {
+	label := w.Label()
+	if w != RemindTomorrow {
+		label = strings.ToLower(label[:1]) + label[1:]
+	}
+	return "Remind Me " + label
 }
 
 const RemindMeLabel = "Remind Me…"

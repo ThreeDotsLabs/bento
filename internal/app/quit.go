@@ -27,6 +27,7 @@ func NewQuitting(now func() time.Time, restart bool) *Quitting {
 
 func (a *App) StartQuitting(restart bool) *Quitting {
 	a.closeDone()
+	a.shutAnswers()
 	return NewQuitting(a.now, restart)
 }
 

@@ -18,6 +18,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/term"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 type linkWay struct {
@@ -75,8 +76,12 @@ func (v *TermPane) linkWays(u *WindowView, st *TermTag) []linkWay {
 	if st.Hover.Kind == term.LinkPath {
 		return pathWays(u, st.hoverFound, cmd, alt)
 	}
-	if _, pull := u.PullNewWorktree(v.paneOf(st), st.hoverTarget); pull {
-		return []linkWay{{keys: cmd, name: "Create Pull Request"}, {keys: alt, name: "GitHub"}}
+	if st.Hover.Kind == term.LinkHash {
+		return []linkWay{{keys: cmd, name: "Show Commit"}}
+	}
+	if wt, pull := u.PullNewWorktree(v.paneOf(st), st.hoverTarget); pull {
+		w := uiview.WordsOf(u.Pulls(), wt.ID)
+		return []linkWay{{keys: cmd, name: "Create " + w.PRTitle}, {keys: alt, name: w.Site}}
 	}
 	return urlWays(st.hoverTarget, st.Hover.Kind == term.LinkHyperlink, cmd, alt)
 }

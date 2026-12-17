@@ -139,9 +139,9 @@ func (a *App) tickKept(now time.Time) {
 }
 
 func (a *App) endExpiredKept(now time.Time) {
-	for _, r := range a.State.KeptCheckouts() {
+	for _, r := range a.State.ExpiredKept(now) {
 		id := r.Worktree.ID
-		if !r.Gone || r.KeptUntil.IsZero() || now.Before(r.KeptUntil) || a.removals.kept[id] != nil || a.removals.discarding[id] {
+		if a.removals.kept[id] != nil || a.removals.discarding[id] {
 			continue
 		}
 		if a.State.WorktreePlace(r.Worktree).GoneWhy() != "" || a.removals.endRefused[id] {

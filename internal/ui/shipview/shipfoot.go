@@ -189,7 +189,7 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 		case c.Behind && c.newer.ID != "":
 			why, calm = uiview.ShowFirst(c.newer), true
 		case c.Behind:
-			why, calm = "A newer proposal arrived: show it first", true
+			why, calm = "A newer proposal is available — show it first", true
 		case card.Revising():
 			why, calm = uiview.UpperFirst(core.RevisingBlocked), true
 		case card.PullResolving() || pullChecking(card) || pullInTab(card):
@@ -337,7 +337,7 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 		}
 	case card.State == core.CardRevising:
 		children = []layout.FlexChild{
-			sentence("ship:revising", "The proposal waits for "+c.Callee+"'s next one, which shows what changed.", theme.TextDim),
+			sentence("ship:revising", "Waiting for "+c.Callee+"'s revised proposal.", theme.TextDim),
 			btn(&st.Reject, "ship:reject", "Discard", kit.ButtonPlain, ""),
 		}
 	default:

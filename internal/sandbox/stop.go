@@ -36,17 +36,17 @@ func ToolStop(space, name, spec string, side core.ChangeSide, p tools.Problem, f
 		pick, _ := tools.Find(n.Pick)
 		remove.Label = "Remove " + name
 		if n.Have == "" {
-			st.Title = n.For + " needs " + pick.Title + ", and " + space + " has none"
-			st.Say = name + " installs the command " + n.For + ", a " + pick.Title + " script (its first line names " + n.Command + ")."
+			st.Title = n.For + " needs " + pick.Title + ", which isn't in " + space
+			st.Say = name + " installs " + n.For + ", a " + pick.Title + " script (uses " + n.Command + ")."
 			if n.Range != "" {
-				st.Say += " The package asks for " + pick.Title + " " + n.Range + "."
+				st.Say += " Requires " + pick.Title + " " + n.Range + "."
 			}
-			st.Say += " " + space + "'s tools have no " + pick.Title + "."
+			st.Say += " " + space + " doesn't include " + pick.Title + "."
 			st.Fixes = []core.StopFix{{Kind: core.FixSet, Label: "Add " + pick.Title + " " + n.Use, Key: "tools." + n.Pick, Value: n.Use}, remove, open}
 			break
 		}
-		st.Title = name + " doesn't take " + pick.Title + " " + n.Have
-		st.Say = name + " asks for " + pick.Title + " " + n.Range + ". " + space + "'s tools have " + pick.Title + " " + n.Have + "."
+		st.Title = name + " doesn't support " + pick.Title + " " + n.Have
+		st.Say = name + " requires " + pick.Title + " " + n.Range + ", but " + space + " has " + pick.Title + " " + n.Have + "."
 		if n.Use != "" {
 			st.Title = n.For + " needs a newer " + pick.Title
 			st.Fixes = append(st.Fixes, core.StopFix{Kind: core.FixSet, Label: "Use " + pick.Title + " " + n.Use, Key: "tools." + n.Pick, Value: n.Use})
@@ -54,7 +54,7 @@ func ToolStop(space, name, spec string, side core.ChangeSide, p tools.Problem, f
 		st.Fixes = append(st.Fixes, open, remove)
 	case tools.NoSuchVersion:
 		st.Title = title + " " + spec + " doesn't exist"
-		st.Say = space + "'s tools ask for " + title + " " + spec + "."
+		st.Say = space + " requests " + title + " " + spec + "."
 		if p.Newest != "" {
 			st.Say += " The newest " + title + " is " + p.Newest + "."
 			st.Fixes = append(st.Fixes, core.StopFix{Kind: core.FixSet, Label: "Use " + title + " " + p.Newest, Key: key, Value: p.Newest})
@@ -76,10 +76,10 @@ func ToolStop(space, name, spec string, side core.ChangeSide, p tools.Problem, f
 			st.Say = has + rule + " bento found " + name + " there (" + find.Backend + "): " + strings.TrimRight(find.Why, ".") + ". Add it as your own tool in Image and Tools."
 			st.Fixes = []core.StopFix{open, remove}
 		default:
-			st.Title = "bento knows no tool named " + name
-			st.Say = has + " It isn't one of bento's picks (" + strings.Join(tools.Titles()[:3], ", ") + ", …) or an npm package (npm:<package>)"
+			st.Title = "Unknown tool: " + name
+			st.Say = space + " lists " + name + ", which isn't one of bento's picks (" + strings.Join(tools.Titles()[:3], ", ") + ", …) or an npm package (npm:<package>)"
 			if find.Looked {
-				st.Say += ", and mise's registry has no tool by that name"
+				st.Say += ", and wasn't found in mise's registry"
 			}
 			st.Say += "."
 			st.Fixes = []core.StopFix{open, remove}
@@ -172,7 +172,7 @@ func PackageStop(space, pkg string, side core.ChangeSide) core.StartStop {
 	return core.StartStop{Step: StepPackages, Cause: core.CauseSetting,
 		Setting: &core.StopSetting{Key: "packages", Value: pkg, Label: "Packages", Side: side},
 		Title:   "Debian has no package " + pkg,
-		Say:     space + "'s packages have " + pkg + ", and Debian 13 has no package by that name: the space's packages can't be built.",
+		Say:     space + " lists package " + pkg + ", which isn't in Debian 13, so the space's packages can't be built.",
 		Fixes: []core.StopFix{
 			{Kind: core.FixSet, Label: "Remove " + pkg, Key: "packages", Tool: pkg},
 			{Kind: core.FixOpen, Label: "Open Image and Tools"},

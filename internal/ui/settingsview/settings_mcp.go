@@ -23,6 +23,7 @@ type mcpSettings struct {
 	rows      map[string]*mcpSignInRow
 	spaces    map[core.ID]*widget.Clickable
 	used      map[string]*widget.Clickable
+	sw        mcpSwitch
 }
 
 type mcpSignInRow struct {
@@ -90,7 +91,7 @@ func (u *SettingsView) McpPlan(space core.ID) (mcp.SpacePlan, bool) {
 
 func useOf(x mcp.Use) core.MCPServerUse {
 	return core.MCPServerUse{Name: x.Name, Hash: x.Hash(), Host: x.Host(), Source: string(x.Source), Route: string(x.Route), Hold: string(x.Hold), Why: x.Why,
-		URL: x.URL, Command: x.CommandLine(), Sends: x.Sends()}
+		URL: x.URL, Command: x.CommandLine(), Sends: x.Sends(), File: x.File}
 }
 
 func mcpValueFrom(sp core.Space, key string, set bool) string {
@@ -140,7 +141,7 @@ func (u *SettingsView) mcpKeptURLs() []mcpKept {
 			continue
 		}
 		for _, x := range plan.Uses {
-			if x.Source == mcp.FromBento || !x.Remote() || mcpLocal(x.URL) || mcp.Route(x.Route) != mcp.ThroughBento {
+			if x.Source == mcp.FromBento || !x.Remote() || mcpLocal(x.Source, x.URL) || mcp.Route(x.Route) != mcp.ThroughBento {
 				continue
 			}
 			add(x.URL, x.Name, sp, x.Sends())
@@ -243,12 +244,13 @@ func (u *SettingsView) mcpPage(gtx layout.Context) layout.Dimensions {
 func (u *SettingsView) mcpRows(b *PageRows) {
 	s := &u.Settings.mcp
 	s.seed(u.State())
+	u.mcpSwitchRows(b)
 	kept := u.mcpKeptURLs()
 	b.Group("mcp-sign-ins", "Kept by bento", nil)
 	const keptHelp = "What bento keeps for MCP servers on this Mac, in the Keychain as \"bento MCP\", one per server address. Agents in a sandbox never see these: bento's proxy adds them to each call."
 	if len(kept) == 0 {
 		b.Row(LookRow{ID: "settings:mcp-kept-none", Label: "Servers", Control: u.plainWords("", "Nothing yet", true),
-			Line: "A server bento holds for a sandboxed agent asks for its sign-in when a call needs one."}, keptHelp)
+			Line: "Servers bento manages for sandboxed agents ask to sign in when first called."}, keptHelp)
 	}
 	for _, k := range kept {
 		k := k
@@ -395,7 +397,15 @@ func (u *SettingsView) mcpKeptRow(gtx layout.Context, k mcpKept, r *mcpSignInRow
 			)
 		}
 	}
-	used := func(gtx layout.Context) layout.Dimensions {
+	used := func(gtx layout.Context) layout.Dimensions { return u.mcpKeptUsed(gtx, k) }
+	return u.LookRowView(gtx, LookRow{ID: "mcp-kept:" + host, Label: host, Mono: true, Sub: strings.Join(k.names, ", "),
+		Control: besides(status, action), LineW: used, More: more})
+}
+
+func (u *SettingsView) mcpKeptUsed(gtx layout.Context, k mcpKept) layout.Dimensions {
+	s := &u.Settings.mcp
+	host := HostOf(k.url)
+	{
 		if len(k.uses) == 0 {
 			return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "no space uses it now").Layout(gtx)
 		}
@@ -416,8 +426,6 @@ func (u *SettingsView) mcpKeptRow(gtx layout.Context, k mcpKept, r *mcpSignInRow
 		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, children...)
 	}
-	return u.LookRowView(gtx, LookRow{ID: "mcp-kept:" + host, Label: host, Mono: true, Sub: strings.Join(k.names, ", "),
-		Control: besides(status, action), LineW: used, More: more})
 }
 
 const mcpNeedsSignInWords = "Needs a sign-in"
@@ -447,7 +455,7 @@ func (u *SettingsView) mcpSpaceRows(b *PageRows) {
 				return u.LookRowView(gtx, LookRow{ID: "mcp-space:" + sp.Name, Label: sp.Name, Control: control, Line: line})
 			})(gtx)
 		})
-		b.found("link:mcp-space-open:"+sp.Name, core.PermissionsPage(sp.Name), counts+". Which tools agents may call is set per space, on its own Tools and permissions page. When a space has no setting of its own, bento holds its servers' sign-ins and keys, and their writes wait for a card.")
+		b.found("link:mcp-space-open:"+sp.Name, core.PermissionsPage(sp.Name), counts+". Which tools agents may call is set per space, on its own MCP and permissions page. When a space has no setting of its own, bento holds its servers' sign-ins and keys, and their writes wait for a card.")
 	}
 }
 

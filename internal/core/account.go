@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"maps"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -224,7 +225,7 @@ func AgentTypeIn(types []AgentType, command string) AgentKind {
 	if k := AgentKindOf(command); k != AgentClaude {
 		return k
 	}
-	for _, word := range strings.Fields(command) {
+	for word := range strings.FieldsSeq(command) {
 		base := filepath.Base(strings.Trim(word, `"'`))
 		for _, t := range types {
 			if t.Command != "" && base == t.Command {
@@ -660,9 +661,8 @@ func (s *State) ValidateAccount(a Account) error {
 		}
 	}
 	if a.Kind == AccountGateway {
-		u := strings.TrimSpace(a.Gateway.URL)
-		if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
-			return ValidationError{"a gateway's address starts with https://"}
+		if why := GatewayURLProblem(a.Gateway.URL); why != "" {
+			return ValidationError{why}
 		}
 		if err := checkGatewayModels(a.Gateway); err != nil {
 			return err
@@ -674,6 +674,9 @@ func (s *State) ValidateAccount(a Account) error {
 	for _, kv := range a.Gets {
 		if !variableName(kv.Key) {
 			return ValidationError{fmt.Sprintf("%q is not a variable name", kv.Key)}
+		}
+		if EnvClassOf(kv.Key) == EnvBentoSets {
+			return ValidationError{"Bento sets " + kv.Key + " for the agent itself: agents never get this one"}
 		}
 	}
 	for _, other := range s.MacAccounts(a.Agent) {
@@ -1000,3 +1003,20 @@ func checkGatewayModels(g Gateway) error {
 	}
 	return nil
 }
+
+func GatewayURLProblem(u string) string {
+	u = strings.TrimSpace(u)
+	if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
+		return "a gateway's address starts with https://"
+	}
+	p, err := url.Parse(u)
+	if err != nil || p.Host == "" {
+		return "a gateway's address is https:// and a host"
+	}
+	if p.User != nil {
+		return "a gateway's address has no name or password before its host (" + p.Host + ")"
+	}
+	return ""
+}
+
+func (a Account) AgentGets() []KeyValue { return AgentVars(a.Gets) }

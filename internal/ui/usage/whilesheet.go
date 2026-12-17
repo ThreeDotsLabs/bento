@@ -131,7 +131,7 @@ func parseWhileTime(text string, now time.Time) (time.Time, bool) {
 const whileTimeWhy = "Type a time as 18:30, or a day and a time as Fri 18:30."
 
 func whilePercentWhy(good int) string {
-	return fmt.Sprintf("A budget for a while is between 1 and 100%% of a week. It stays at %d%% until this reads.", good)
+	return fmt.Sprintf("Enter a number between 1 and 100%%. Keeps %d%% until valid.", good)
 }
 
 func readPercent(text string) (int, bool) {
@@ -266,9 +266,9 @@ func (t *Tab) whileToStart(gtx layout.Context, s *whileSheet, until time.Time, u
 	labels := []string{morningWords(now), "in 4 hours", "the week resets", "a time…"}
 	tips := []string{"", "until " + core.UsageClock(now.Add(4*time.Hour), now), "", ""}
 	if hasReset {
-		tips[2] = "until " + core.UsageClock(reset, now) + ", the soonest week's reset"
+		tips[2] = "until " + core.UsageClock(reset, now) + " (soonest weekly reset)"
 	}
-	ends := "At " + core.UsageClock(until, now) + " it ends by itself."
+	ends := "Ends automatically at " + core.UsageClock(until, now) + "."
 	if !untilOK {
 		ends = ""
 	}
@@ -317,7 +317,7 @@ func (t *Tab) whileToStart(gtx layout.Context, s *whileSheet, until time.Time, u
 		return t.whileAccounts(gtx, s.preview, "budget-while:account:")
 	}))
 	body = append(body, kit.Vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Counts what bento's agents use from now. Reached: every agent on that account is held before its next request, and one ask for all of them waits for you. "+t.whileUnlimited()+ends)
+		l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Tracks agent usage from now. When reached, agents on that account pause before their next request until you approve. "+t.whileUnlimited()+ends)
 		l.MaxLines = 0
 		return t.Area("budget-while:explain", l.Layout)(gtx)
 	}))
@@ -379,7 +379,7 @@ func (t *Tab) whileRunning(gtx layout.Context, s *whileSheet, st core.WhileStatu
 					}),
 					kit.Vspace(10),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "One runs at a time. End Now lets every agent it holds go on; its balloon has Undo. At "+core.UsageClock(st.Until, now)+" it ends by itself.")
+						l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Ends automatically at "+core.UsageClock(st.Until, now)+", or click End Now to resume paused agents.")
 						l.MaxLines = 0
 						return l.Layout(gtx)
 					}),
@@ -498,7 +498,7 @@ func (t *Tab) untilControl(gtx layout.Context, s *whileSheet, labels, tips []str
 				})
 			}
 			if off {
-				return t.Tipped(gtx, "tooltip:"+id+":off", "No week has been read yet: there is no reset to end at.", kit.LabelledBox(id+":off", seg))
+				return t.Tipped(gtx, "tooltip:"+id+":off", "No weekly usage data yet, so reset time is unknown.", kit.LabelledBox(id+":off", seg))
 			}
 			btn := func(gtx layout.Context) layout.Dimensions { return s.untils[i].Layout(gtx, kit.Labelled(id, seg)) }
 			if tips[i] != "" {

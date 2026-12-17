@@ -10,7 +10,6 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
-	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/search"
@@ -51,6 +50,7 @@ func (u *UI) popupRow(gtx layout.Context, click *widget.Clickable, id string, se
 	}
 	return u.ClickRowKeyed(gtx, click, id, selected, theme.Popup, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			row := gtx.Constraints.Max.X
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if look.keyWidth == 0 {
@@ -75,7 +75,14 @@ func (u *UI) popupRow(gtx layout.Context, click *widget.Clickable, id string, se
 					return u.popupRowName(gtx, id, e, labelColor)
 				}),
 				kit.Hspace(theme.Pad),
-				layout.Rigid(kit.LabelledBox("detail:"+id, uiview.MarkedLabel(u.Label(theme.FontUI, theme.TextSizeSmall, detailColor, e.Detail), e.DetailMarks))),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if look.spaceColumn {
+						gtx.Constraints.Max.X -= gtx.Dp(kit.SpaceTileSide + theme.Pad)
+					}
+					gtx.Constraints.Max.X = max(0, min(gtx.Constraints.Max.X, row*detailShare/100))
+					gtx.Constraints.Min.X = 0
+					return kit.LabelledBox("detail:"+id, uiview.MarkedLabel(u.Label(theme.FontUI, theme.TextSizeSmall, detailColor, e.Detail), e.DetailMarks))(gtx)
+				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if !look.spaceColumn {
 						return layout.Dimensions{}
@@ -91,6 +98,8 @@ func (u *UI) popupRow(gtx layout.Context, click *widget.Clickable, id string, se
 		})
 	})
 }
+
+const detailShare = 60
 
 func (u *UI) popupRowIcon(gtx layout.Context, id string, look popupRowLook, e uiview.SwitcherEntry, ground color.NRGBA) layout.Dimensions {
 	if !e.Dot && e.Tile == nil && e.Glyph == nil && e.Strip == nil && e.Path == "" && !look.iconColumn && !look.spaceColumn {
@@ -158,12 +167,9 @@ func (u *UI) popupRowName(gtx layout.Context, id string, e uiview.SwitcherEntry,
 func (u *UI) popupRowTile(gtx layout.Context, id string, e uiview.SwitcherEntry, ground color.NRGBA) layout.Dimensions {
 	t := *e.Tile
 	return kit.LabelledBox("tile:"+id+":"+t.Name(), func(gtx layout.Context) layout.Dimensions {
-		if t.Busy {
-			return layout.Center.Layout(gtx, u.Loader(theme.StatusColor(core.Working), uiview.LoaderSmall))
-		}
 		draw := func(gtx layout.Context) layout.Dimensions {
 			dot := kit.LabelledBox("dot:"+id+":"+dotLabel(e), u.DotWidget(e.Status, e.NoAgent))
-			return u.programTile(gtx, "", t.Agent, ground, dot)
+			return u.programTile(gtx, "", t, ground, dot)
 		}
 		if !e.Dim {
 			return draw(gtx)

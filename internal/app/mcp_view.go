@@ -17,6 +17,7 @@ import (
 )
 
 type mcpViews struct {
+	google       googleFiles
 	creds        map[string]mcp.CredentialInfo
 	credsAt      map[string]time.Time
 	reading      map[string]bool
@@ -199,6 +200,7 @@ func (a *App) planMCPSpace(space core.ID, kind core.AgentKind) {
 	sandboxed := sp.Sandbox.On() && (kind == core.AgentClaude || kind == core.AgentCodex)
 	own := !sandboxed || sp.Sandbox.Type != core.SandboxMac && sp.Sandbox.Home == core.HomeShared
 	st := a.mcpStartFor("", sp, wt, kind, expandPath(a.Files, wt.Path), sandboxed, own)
+	st.macLocalhost = sp.Sandbox.Type == core.SandboxMac
 	if st.managed {
 		st.sandboxed = false
 	}

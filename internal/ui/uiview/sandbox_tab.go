@@ -29,6 +29,7 @@ type SandboxTab struct {
 	RemEnvCancel, RemEnvTryNow widget.Clickable
 	StartCancel, MovedUndo     widget.Clickable
 	EditRetry                  widget.Clickable
+	HeldRetry                  widget.Clickable
 	RemEnvUpdate               widget.Clickable
 	LogOpen                    bool
 	LogList                    widget.List

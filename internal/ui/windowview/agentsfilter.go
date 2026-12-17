@@ -160,6 +160,7 @@ func (v *AgentsView) toolbar(u *WindowView, gtx layout.Context) layout.Dimension
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.foldAllButtons(u, gtx) }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.sortButton(u, gtx) }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.locateButton(u, gtx) }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.ButtonTip(gtx, "agents:filter", "", &v.search, keymap.FilterAgents, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
 				return u.IconButton(gtx, &v.search.Clickable, "agents:filter", u.Icons().Search, u.AgentsFilter().Open, 24)

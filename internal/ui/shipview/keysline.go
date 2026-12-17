@@ -14,9 +14,10 @@ func (u *ShipView) CommitRowOn() (on, folds bool) {
 
 func (u *ShipView) PullsHeaderOn() bool {
 	wt, ok := u.DockWorktree()
-	if !ok || !u.Prs.TreeShown() {
+	v := u.Review()
+	if !ok || !v.TreeShown() {
 		return false
 	}
-	_, header := u.Prs.headerFiles(wt)
+	_, header := v.headerFiles(wt)
 	return header
 }

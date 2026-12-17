@@ -99,7 +99,7 @@ func (a *App) countShells(id core.ID, s *session) {
 				if a.sessions.get(id) == s {
 					if err != nil && !s.codexShellProblem {
 						s.codexShellProblem = true
-						a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Background process information is unavailable", Body: errThen(err, "The last known count is retained.")}})
+						a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Couldn't check background processes", Body: errThen(err, "Keeping the last known count.")}})
 					} else if err == nil {
 						s.codexShellProblem = false
 					}
@@ -150,7 +150,7 @@ func (a *App) containerProcs(id core.ID) func(context.Context) ([]sandbox.Runnin
 
 func (a *App) remEnvProcs(id core.ID) func(context.Context) ([]sandbox.RunningProc, error) {
 	_, wt, p, ok := a.State.Pane(id)
-	if !ok || wt.RemEnv == "" || !inRemEnvContainer(p) {
+	if !ok || !inRemEnvContainer(p) {
 		return nil
 	}
 	h, known := a.State.RemEnv(wt.RemEnv)
@@ -258,23 +258,38 @@ func (a *App) nextBackgroundWake() (t time.Time, ok bool) {
 }
 
 func (a *App) followSubagent(ev agent.Event, ag core.Agent) (cmds []core.Command, own bool) {
-	if ev.AgentID == "" {
+	if ev.AgentID == "" && ev.SubagentEnded == "" {
 		return nil, false
 	}
 	s := a.sessions.get(ev.PaneID)
 	if s == nil {
-		return nil, true
+		return nil, ev.AgentID != ""
 	}
-	if ev.Hook == agent.HookSubagentStop {
-		delete(s.subagents, ev.AgentID)
-	} else {
+	if ev.SubagentEnded != "" {
+		s.endSubagent(ev.SubagentEnded)
+	}
+	switch {
+	case ev.AgentID == "":
+	case ev.Hook == agent.HookSubagentStop:
+		s.endSubagent(ev.AgentID)
+		cmds = a.subagentStatus(ev, ag, s)
+	case ev.Hook != agent.HookSubagentStart && s.ended[ev.AgentID]:
+	default:
 		s.seeSubagent(ev)
+		cmds = a.subagentStatus(ev, ag, s)
 	}
-	cmds = a.subagentStatus(ev, ag, s)
 	if list := s.subagentList(); len(list) != ag.Subagents || !slices.Equal(list, ag.SubagentList) {
 		cmds = append(cmds, core.AgentSetSubagents{AgentID: ag.ID, Subagents: len(list), List: list})
 	}
-	return cmds, true
+	return cmds, ev.AgentID != ""
+}
+
+func (s *session) endSubagent(id string) {
+	delete(s.subagents, id)
+	if s.ended == nil {
+		s.ended = map[string]bool{}
+	}
+	s.ended[id] = true
 }
 
 type runningSubagent struct {
@@ -286,6 +301,7 @@ func (s *session) seeSubagent(ev agent.Event) {
 	if s.subagents == nil {
 		s.subagents = map[string]runningSubagent{}
 	}
+	delete(s.ended, ev.AgentID)
 	sub, ok := s.subagents[ev.AgentID]
 	if !ok {
 		sub.Since, sub.StartMissed = ev.At, ev.Hook != agent.HookSubagentStart

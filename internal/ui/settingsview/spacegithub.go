@@ -231,9 +231,9 @@ func (b *PageRows) flex(gtx layout.Context) layout.Dimensions {
 func (u *SettingsView) spaceGitHubReadRows(b *PageRows, f *SpaceGitHubForm, sp core.Space) {
 	own := u.githubOwnRepo(sp)
 	b.Widget(0, u.Area("perms-head:github", u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "github").Layout))
-	b.Widget(2, u.NoteColour("bento's own: GitHub's hosted server, read-only, with your sign-in, which agents never see. Kept by bento on this Mac, not in the space's files.", theme.TextDim))
+	b.Widget(2, u.NoteColour("bento's built-in GitHub server: read-only using your sign-in (hidden from agents), stored in bento rather than the space's files.", theme.TextDim))
 	if u.githubReplaced(sp) {
-		b.Widget(4, u.Area("perms-github-replaced", u.NoteColour("Replaced by bento's github: your own github server gives way in bento's agents, the same GitHub, read-only, by these rows; writes go through cards.", theme.TextDim)))
+		b.Widget(4, u.Area("perms-github-replaced", u.NoteColour("Replaced by bento's built-in github server: bento agents use this read-only GitHub server under the rules below; writes still ask on cards.", theme.TextDim)))
 	}
 	b.Widget(10, u.NoteColour(githubReadsSentence(sp.Name, own), theme.Text))
 	b.aside("The rows below decide before that.")
@@ -294,7 +294,7 @@ func (u *SettingsView) spaceGitHubReadRows(b *PageRows, f *SpaceGitHubForm, sp c
 			layout.Rigid(add),
 		)
 	})
-	b.aside("A row's areas start as Ask. Rows are checked top to bottom: the first that names the repository decides, and Every other repo is last; a repository no row names follows the sentence above. Always Allow in " + sp.Name + " on an agent's prompt adds the repository's own row at the top.")
+	b.aside("Rows default to Ask and are checked top to bottom; the first matching repository wins, with Every other repo last. Always Allow in " + sp.Name + " from an agent prompt adds a row for that repository at the top.")
 
 	b.Section("github-tasks", "One agent each, until its worktree is removed")
 	any := false
@@ -306,7 +306,7 @@ func (u *SettingsView) spaceGitHubReadRows(b *PageRows, f *SpaceGitHubForm, sp c
 		}
 	}
 	if !any {
-		b.Note("None. A read an agent's prompt allows for its task alone is listed here, until its worktree is removed.")
+		b.Note("None. Task-only read permissions granted from an agent prompt appear here until the worktree is removed.")
 	}
 
 	b.Section("github-check", "Check a repo")
@@ -318,12 +318,12 @@ func (u *SettingsView) spaceGitHubReadRows(b *PageRows, f *SpaceGitHubForm, sp c
 	b.Widget(4, func(gtx layout.Context) layout.Dimensions {
 		repo := strings.TrimSpace(f.check.Text())
 		if !strings.Contains(repo, "/") {
-			return u.NoteColour("What an agent in "+sp.Name+" that reads it would meet, area by area.", theme.TextDim)(gtx)
+			return u.NoteColour("What an agent in "+sp.Name+" can access when reading this repository, by area.", theme.TextDim)(gtx)
 		}
 		return u.Area("github-check-answer", u.NoteColour(CheckRepo(f.shown(), repo), theme.Text))(gtx)
 	})
 	b.Widget(16, kit.Hline(theme.Border))
-	b.aside("Anything not listed asks. None of these allows a write: comments, reviews, pushes and merges always ask on a card. Revoke holds from the agent's next read; its balloon has Undo for 10 seconds.")
+	b.aside("Anything unlisted asks. Writes (comments, reviews, pushes, and merges) always ask on a card. Revoking takes effect on the agent's next read, with 10 seconds to undo.")
 }
 
 func (u *SettingsView) githubReplaced(sp core.Space) bool {
@@ -476,10 +476,11 @@ const githubAreaColumn unit.Dp = 150
 const githubAddRow unit.Dp = 440
 
 func (u *SettingsView) githubCheckRows(b *PageRows, f *SpaceGitHubForm, sp core.Space) {
-	title := "What " + sp.Name + " can do on GitHub"
+	site := uiview.HostOfSpace(u.Pulls(), u.State(), sp.ID).Words.Site
+	title := "What " + sp.Name + " can do on " + site
 	if u.GhChecker == nil {
 		b.Group("github-checks", title, nil)
-		b.Row(LookRow{ID: "github-checks:none", Label: "Not read", Control: u.PlainValue("bento hasn't read what this space can do on GitHub", true)}, "")
+		b.Row(LookRow{ID: "github-checks:none", Label: "Not read", Control: u.PlainValue("bento hasn't read what this space can do on "+site, true)}, "")
 		return
 	}
 	facts, at, ok := u.GhChecker.GitHubChecks(sp.ID)
@@ -487,7 +488,7 @@ func (u *SettingsView) githubCheckRows(b *PageRows, f *SpaceGitHubForm, sp core.
 		since, checking := u.GhChecker.GitHubChecking(sp.ID)
 		var load kit.Load
 		if checking {
-			load = kit.Load{What: "git and GitHub are checking what " + sp.Name + " can do", Op: "github/checks", Since: since}
+			load = kit.Load{What: "git and " + site + " are checking what " + sp.Name + " can do", Op: "github/checks", Since: since}
 		}
 		said := u.ShortLoad(gtx, "github-checks-wait", load)
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,

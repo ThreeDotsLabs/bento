@@ -38,6 +38,7 @@ type Event struct {
 	Hook            string
 	AgentID         string
 	AgentType       string
+	SubagentEnded   string
 	Notification    string
 	Prompt          string
 	Source          string
@@ -1032,13 +1033,14 @@ func (r *Receiver) pushDenial(ev Event) []byte {
 
 const (
 	HookClipboard = hookevent.Clipboard
+	HookBrowser   = hookevent.Browser
 	HookBlocked   = "blocked"
 	HookPassword  = hookevent.Password
 )
 
 func parse(event string, body []byte) (Event, error) {
 	ev := Event{Hook: event, ContextUsed: -1}
-	if event == HookClipboard || event == HookBlocked || event == HookPassword {
+	if event == HookClipboard || event == HookBrowser || event == HookBlocked || event == HookPassword {
 		ev.Prompt = string(body)
 		return ev, nil
 	}
@@ -1150,6 +1152,7 @@ func parse(event string, body []byte) (Event, error) {
 	if Schedules(p.ToolName) {
 		ev.ToolResponse = p.ToolResponse
 	}
+	ev.SubagentEnded = subagentEnded(ev.Hook, p.ToolName, p.ToolResponse)
 	for _, bt := range p.BackgroundTasks {
 		if bt.Status != "running" {
 			continue
@@ -1190,6 +1193,20 @@ func (e Event) MayHaveFailed() bool {
 }
 
 const ToolOutputMax = 16 << 10
+
+func subagentEnded(hook, tool string, response json.RawMessage) string {
+	if hook != HookPostToolUse || tool != "Agent" && tool != "Task" || len(response) == 0 {
+		return ""
+	}
+	var r struct {
+		Status  string `json:"status"`
+		AgentID string `json:"agentId"`
+	}
+	if json.Unmarshal(response, &r) != nil || r.Status != "completed" {
+		return ""
+	}
+	return r.AgentID
+}
 
 func toolOutput(raw json.RawMessage) string {
 	if len(raw) == 0 {

@@ -2,6 +2,7 @@ package machelper
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"fmt"
 	"io"
@@ -69,6 +70,7 @@ func (r *relay) serveResponses(c net.Conn, br *bufio.Reader, path string, k help
 		}
 		answerWith(w, resp)
 	})
+	req.Body = io.NopCloser(bytes.NewReader(body))
 	req.URL.Path, req.URL.RawPath = path, ""
 	r.counted(k, true, send).ServeHTTP(&connWriter{c: c}, req.WithContext(ctx))
 }

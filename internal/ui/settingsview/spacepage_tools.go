@@ -11,6 +11,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/repocheck"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/catalog"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
@@ -529,7 +530,7 @@ func (u *SettingsView) toolSuggestions(gtx layout.Context, p *SpacePage) {
 	repo := u.State().SpaceRepo(p.Sp.ID)
 	dismissed := u.Live().Sandboxing.DismissedIn(repo)
 	var found []repocheck.Finding
-	quiet := repocheck.Quiet(repocheck.Check(files, f.Sb), dismissed)
+	quiet := repocheck.Quiet(repocheck.Check(files.For(u.repoAgentOf(p)), f.Sb), dismissed)
 	inLanguages := map[string]bool{}
 	for _, l := range repocheck.LanguagesOf(files, f.Sb, quiet) {
 		for _, x := range l.Missing {
@@ -827,7 +828,7 @@ func (u *SettingsView) betaToolWord(p *SpacePage, key, name, title string, froze
 		case frozen:
 			out = append(out, menus.MenuItem{Id: "btn:tool-source:" + name, Label: "Source…", Line: toolSourceLine(name, frozen, ft), Action: func() { u.openSourcePanel(p, name, ft) }})
 		case here:
-			out = append(out, menus.MenuItem{Id: "btn:tool-write-frozen:" + name, Label: "Write to space.yml", Line: "teammates get the same files; it goes with your next commit", Action: func() {
+			out = append(out, menus.MenuItem{Id: "btn:tool-write-frozen:" + name, Label: "Write to space.yml", Line: "Shares these frozen files with teammates on your next commit.", Action: func() {
 				u.ToolsSrc.WriteFrozen(p.Sp.ID, name)
 				u.Settings.Win.nextWhat = "This Mac's files of " + title + " written to " + spacefile.SharedName
 			}})
@@ -835,7 +836,7 @@ func (u *SettingsView) betaToolWord(p *SpacePage, key, name, title string, froze
 			out = append(out, menus.MenuItem{Id: "tool-source-line:" + name, Label: toolSourceLine(name, frozen, ft), Disabled: true})
 		}
 		out = append(out, u.toolUpdateItems(p, name, title, f.Sb.Toolchains[name], f.Sb.ToolUpdates[name], frozen && ft.Own != nil)...)
-		return append(out, menus.MenuItem{Id: "btn:tool-remove:" + name, Label: "Remove", Line: "take " + title + " and its frozen files out of " + p.Sp.Name, Action: func() {
+		return append(out, menus.MenuItem{Id: "btn:tool-remove:" + name, Label: "Remove", Line: "Removes " + title + " and its frozen files from " + p.Sp.Name, Action: func() {
 			f.Sb.Toolchains = withTool(f.Sb.Toolchains, name, "")
 			f.Sb.Frozen = withFrozen(f.Sb.Frozen, name, nil)
 			delete(w.image.seen, name)
@@ -1115,11 +1116,11 @@ func (u *SettingsView) toolUpdateItems(p *SpacePage, name, title, spec, mode str
 	scope := "Every agent of " + p.Sp.Name + ", from its next start, until you choose Ask Before Each Update here. "
 	items := []menus.MenuItem{
 		{Id: "btn:tool-updates-ask:" + name, Label: "Ask Before Each Update", Radio: true, Ticked: mode == "",
-			Line: "a newer release is offered on this row 3 days after it comes out; its files are frozen in space.yml", Action: set("")},
+			Line: "Offers newer releases 3 days after release; frozen files stay in space.yml.", Action: set("")},
 		{Id: "btn:tool-updates-wait:" + name, Label: "Update by Itself, 3 Days After a Release", Radio: true, Ticked: mode == core.ToolUpdatesAfterWait, Caution: true,
-			Line: scope + "Only releases from where its files come today; each Mac keeps its own hashes, and every move is in Settings › History.", Action: set(core.ToolUpdatesAfterWait)},
+			Line: scope + oswords.Say("Only uses releases from its current source; each Mac keeps its own hashes, and updates appear in Settings › History."), Action: set(core.ToolUpdatesAfterWait)},
 		{Id: "btn:tool-updates-now:" + name, Label: "Update by Itself, at Once", Radio: true, Ticked: mode == core.ToolUpdatesAtOnce, Caution: true,
-			Line: scope + "The same, the day a release comes out: a bad release reaches the agents before anyone pulls it.", Action: set(core.ToolUpdatesAtOnce)},
+			Line: scope + "Updates the same day a release comes out (earlier exposure to bad releases).", Action: set(core.ToolUpdatesAtOnce)},
 	}
 	if why != "" {
 		for i := 1; i < len(items); i++ {

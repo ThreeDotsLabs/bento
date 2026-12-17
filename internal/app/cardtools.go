@@ -12,6 +12,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 )
 
 func rowActs(it core.ApprovalItem) string {
@@ -182,7 +183,7 @@ func rowOut(card core.ApprovalCard, it core.ApprovalItem) cardRowOut {
 	}
 	if why := it.Param(core.UseParamGuardUnread); why != "" && it.Kind == core.KindUseSpace && it.Param(core.UseParamGuard) == "" {
 		if pick, _ := core.ParseUsePick(it.Param(core.UseParamPick)); pick.Clone {
-			r.CloneUnread = core.GuardUnreadWords(why) + " " + core.GuardUnreadAsks
+			r.CloneUnread = core.GuardUnreadWords(why) + " " + oswords.Say(core.GuardUnreadAsks)
 		}
 	}
 	for _, n := range it.Needs {

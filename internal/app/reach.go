@@ -322,7 +322,7 @@ func (a *App) rowsMissed(wtID core.ID, err error) bool {
 		return false
 	}
 	_, wt, ok := a.worktreeOf(wtID)
-	if !ok || wt.RemEnv == "" || a.State.RemEnvGone(wt) {
+	if !ok || a.State.RemEnvGone(wt) {
 		return false
 	}
 	h, ok := a.State.RemEnv(wt.RemEnv)

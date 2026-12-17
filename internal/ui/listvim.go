@@ -23,7 +23,7 @@ func (u *UI) vimListHere() bool {
 		return false
 	}
 	switch u.focusArea {
-	case uiview.AreaSpaces, uiview.AreaAgents, uiview.AreaCommit, uiview.AreaPulls, uiview.AreaFiles, uiview.AreaCompose, uiview.AreaFind:
+	case uiview.AreaSpaces, uiview.AreaAgents, uiview.AreaCommit, uiview.AreaPulls, uiview.AreaBranch, uiview.AreaFiles, uiview.AreaCompose, uiview.AreaFind:
 		return true
 	case uiview.AreaPane:
 		r, ok := u.readingFront()
@@ -134,8 +134,8 @@ func (u *UI) moveList(m vimMove) {
 		u.moveSpacesSelection(m.rows(&u.Spaces.List.List))
 	case uiview.AreaCommit:
 		u.StepCommit(m.rows(&u.Commit.List.List))
-	case uiview.AreaPulls:
-		u.StepPulls(m.rows(&u.Prs.List.List))
+	case uiview.AreaPulls, uiview.AreaBranch:
+		u.StepPulls(m.rows(u.Review().ShownList()))
 	case uiview.AreaFiles:
 		u.clearTreeMulti(u.WindowFileHost().Key)
 		u.stepFiles(m.rows(&u.files.list.List))
@@ -159,7 +159,7 @@ func (u *UI) vimLine() bool {
 	}
 	if u.popup.Kind == uiview.PopupKeys {
 		switch u.line.place {
-		case placeSpaces, placeAgents, placeCommit, placePulls, placeFiles, placeCompose, placeFind:
+		case placeSpaces, placeAgents, placeCommit, placePulls, placeBranch, placeFiles, placeCompose, placeFind:
 			return true
 		}
 		return false
@@ -182,6 +182,10 @@ func (u *UI) vimEntries(entries []lineEntry) []lineEntry {
 			e.typed, e.keys = false, []key.Name{"/"}
 			w := strings.TrimPrefix(e.word, "to ")
 			e.word = strings.ToUpper(w[:1]) + w[1:]
+			if e.vimWord != "" {
+				e.word, e.name = e.vimWord, e.vimName
+				e.lit, e.press = nil, nil
+			}
 		}
 		out[i] = e
 	}

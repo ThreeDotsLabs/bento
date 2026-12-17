@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -46,6 +47,7 @@ func (a *App) ReadMCPServerFacts(space, worktree core.ID, use core.MCPServerUse)
 	root := expandPath(a.Files, wt.Path)
 	dirs := []string{root, expandPath(a.Files, sp.Path)}
 	config := a.ClaudeConfig
+	_, consented := a.State.MCPConsented(sp.ID, wt.ID, use.Name, use.Hash)
 	var server mcp.Server
 	if plan, ok := v.spaces[sp.ID]; ok {
 		for _, u := range plan.Uses {
@@ -55,15 +57,15 @@ func (a *App) ReadMCPServerFacts(space, worktree core.ID, use core.MCPServerUse)
 		}
 	}
 	a.background(func() {
-		f := readServerFacts(a.Files, a.gitAt, root, dirs, config, use.Name, use.Hash)
+		f := readServerFacts(a.Files, a.gitAt, root, dirs, config, use.File, use.Name, use.Hash)
 		if server.Name == "" {
-			for _, s := range mcp.ParseMCPJSON(readMCPJSON(a.Files, root, root)) {
-				if s.Name == use.Name {
+			for _, s := range mcp.ParseMCPJSONFiles(readMCPJSON(a.Files, root, "", "").mcp) {
+				if s.Name == use.Name && s.Hash() == use.Hash {
 					server = s
 				}
 			}
 		}
-		if server.Remote() {
+		if server.Remote() && (server.Source != mcp.FromProject || consented) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			tools, err := a.listMCPTools(ctx, "", sp.ID, wt.ID, server)
 			cancel()
@@ -86,10 +88,19 @@ func (a *App) ReadMCPServerFacts(space, worktree core.ID, use core.MCPServerUse)
 	})
 }
 
-func readServerFacts(fsys files.FS, gitAt func(string) git.Repo, root string, dirs []string, config, name, hash string) mcp.ServerFacts {
+func readServerFacts(fsys files.FS, gitAt func(string) git.Repo, root string, dirs []string, config, file, name, hash string) mcp.ServerFacts {
 	var f mcp.ServerFacts
-	if !worktree.GitAt(fsys, root) {
-	} else if head, ok := headBytes(gitAt(root), ".mcp.json"); ok {
+	rel := ".mcp.json"
+	if file != "" {
+		r, err := filepath.Rel(root, file)
+		if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			rel = ""
+		} else {
+			rel = filepath.ToSlash(r)
+		}
+	}
+	if rel == "" || !worktree.GitAt(fsys, root) {
+	} else if head, ok := headBytes(gitAt(root), rel); ok {
 		for _, s := range mcp.ParseMCPJSON(head) {
 			if s.Name == name && s.Hash() == hash {
 				f.Committed = true
@@ -97,7 +108,7 @@ func readServerFacts(fsys files.FS, gitAt func(string) git.Repo, root string, di
 		}
 	}
 	if f.Committed {
-		out, err := gitcmd.Run(fsys, root, "log", "-1", "--format=%h%x00%an%x00%at", "-S", strconv.Quote(name), "--", ".mcp.json")
+		out, err := gitcmd.Run(fsys, root, "log", "-1", "--format=%h%x00%an%x00%at", "-S", strconv.Quote(name), "--", rel)
 		if parts := strings.Split(strings.TrimSpace(out), "\x00"); err == nil && len(parts) == 3 {
 			f.Commit, f.Author = parts[0], parts[1]
 			if sec, err := strconv.ParseInt(parts[2], 10, 64); err == nil {

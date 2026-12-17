@@ -17,10 +17,7 @@ const (
 	SignInFromSignOut
 )
 
-const (
-	SignInChangedKind = "plan-sign-in-changed"
-	SignedOutKind     = "plan-signed-out"
-)
+const SignedOutKind = "plan-signed-out"
 
 type KeepSignInEmail struct {
 	Account ID
@@ -68,76 +65,65 @@ func (a *applier) signInChanged(acc Account, c ReportSignIn, old SignInReading, 
 	}
 	switch {
 	case r.SignedIn && r.Email != "":
-		a.emailSignedIn(acc, c, old)
+		a.emailSignedIn(acc, r.Email, old)
 	case !r.SignedIn && had && old.SignedIn:
 		a.signedOut(acc, c)
 	}
 }
 
-func (a *applier) emailSignedIn(acc Account, c ReportSignIn, old SignInReading) {
-	email := c.Reading.Email
-	was := a.s.accountEmail(acc)
-	if was == "" || sameEmail(was, email) {
-		if acc.SignedInAs == "" {
-			acc.SignedInAs = email
-			a.putAccount(acc)
-		}
+func (a *applier) emailSignedIn(acc Account, email string, old SignInReading) {
+	own := sameEmail(a.s.accountEmail(acc), email)
+	if !own && acc.ID != TerminalAccountID(acc.Agent) {
 		return
 	}
-	if old.SignedIn && sameEmail(old.Email, email) {
+	if !own && old.SignedIn && sameEmail(old.Email, email) {
 		return
 	}
-	n := Notice{Kind: SignInChangedKind, AccountID: acc.ID, SignInPlace: c.Place}
-	where := a.s.SignInPlaceWords(c.Place)
-	typed := a.s.typedIn(c)
-	agents := a.s.PanesOnIn(acc.ID, c.Place)
+	if sameEmail(acc.SignedInAs, email) {
+		return
+	}
+	acc.SignedInAs = email
+	a.putAccount(acc)
+}
+
+type SignInAnswer struct {
+	Label string
+	Cmd   Command
+	Line  string
+}
+
+func (s *State) signInAnswers(acc Account, place SignInPlace) (answers []SignInAnswer, known ID) {
+	was, differs := s.SignInDiffers(acc.ID, place)
+	if !differs {
+		return nil, ""
+	}
+	r, _ := s.SignInAt(acc.ID, place)
+	if k, ok := s.accountSignedInAs(r.Email, acc.ID); ok {
+		return nil, k.ID
+	}
 	if acc.ID == TerminalAccountID(acc.Agent) {
-		acc.SignedInAs = email
-		a.putAccount(acc)
-		n.Info = true
-		n.Title = acc.Name + " is now signed in as " + email + " " + where
-		n.Body = "It was " + was + "." + typed
-		a.putSignInNotice(n)
-		return
+		return nil, ""
 	}
-	if known, ok := a.s.accountSignedInAs(email, acc.ID); ok {
-		n.Title = acc.Name + " is now signed in as " + email + ", the account of " + known.Name
-		n.Body = "It was " + was + "." + typed
-		move := NoticeAction{Label: "Move Its " + agentWord(len(agents)) + " to " + known.Name, Cmd: RestartOnAccount{PaneIDs: agents, AccountID: known.ID},
-			Line: forCount(len(agents), "It restarts; its conversation resumes.", "Each restarts; its conversation resumes.")}
-		if len(agents) == 0 {
-			move.Off = acc.Name + " has no agent " + where
-		}
-		n.Actions = []NoticeAction{move, {Label: "Sign In to " + acc.Name + " Again…", Cmd: SignInPlan{Account: acc.ID, Place: c.Place, Asker: AskedFromBalloon}, Plain: true}}
-		a.putSignInNotice(n)
-		return
-	}
-	n.Title = acc.Name + " is now signed in as " + email + " " + where
-	n.Body = "It was " + was + "." + typed
-	if len(agents) > 0 {
-		n.Body += " " + acc.Name + "'s " + agentsCount(len(agents)) + " " + a.s.agentsPlaceWords(c.Place) + " run as " + email + " from their next request."
-	}
-	update := acc.Name + " is " + email + " " + where + "."
-	for _, other := range a.s.signInPlacesOf(acc.ID) {
-		if r, _ := a.s.SignInAt(acc.ID, other); other != c.Place && r.SignedIn && sameEmail(r.Email, was) {
-			update += " " + a.s.signInPlaceName(other) + " it stays " + was + " until you sign in there."
+	where := s.SignInPlaceWords(place)
+	update := acc.Name + " is " + r.Email + " " + where + "."
+	for _, other := range s.signInPlacesOf(acc.ID) {
+		if o, _ := s.SignInAt(acc.ID, other); other != place && o.SignedIn && sameEmail(o.Email, was) {
+			update += " " + s.signInPlaceName(other) + " it stays " + was + " until you sign in there."
 		}
 	}
-	split := email + " gets this sign-in"
-	switch len(agents) {
+	split := r.Email + " gets this sign-in"
+	switch n := len(s.PanesOnIn(acc.ID, place)); n {
 	case 0:
 	case 1:
 		split += " and this agent"
 	default:
-		split += " and these " + fmt.Sprint(len(agents)) + " agents"
+		split += " and these " + fmt.Sprint(n) + " agents"
 	}
 	split += ". " + acc.Name + " stays in the list, signed out " + where + "."
-	n.Actions = []NoticeAction{
-		{Label: "Update " + acc.Name, Cmd: KeepSignInEmail{Account: acc.ID, Place: c.Place}, Line: update},
-		{Label: "Add as a New Account", Cmd: SplitSignIn{Account: acc.ID, Place: c.Place}, Line: split, Plain: true},
-	}
-	n.NoNotNow = true
-	a.putSignInNotice(n)
+	return []SignInAnswer{
+		{Label: "Update " + acc.Name, Cmd: KeepSignInEmail{Account: acc.ID, Place: place}, Line: update},
+		{Label: "Add as a New Account", Cmd: SplitSignIn{Account: acc.ID, Place: place}, Line: split},
+	}, ""
 }
 
 func (a *applier) signedOut(acc Account, c ReportSignIn) {
@@ -177,16 +163,6 @@ func (a *applier) dropSignInNotices(account ID, place SignInPlace, kinds ...stri
 	}
 }
 
-func (s *State) typedIn(c ReportSignIn) string {
-	if c.Cause != SignInAfterPrompt {
-		return ""
-	}
-	if p, ok := s.paneWords(c.Pane); ok {
-		return " You signed in with /login in " + p + "."
-	}
-	return ""
-}
-
 func (s *State) PaneWords(pane ID) (string, bool) { return s.paneWords(pane) }
 
 func (s *State) AgentTitleOfPane(pane ID) string {
@@ -205,13 +181,6 @@ func (s *State) paneWords(pane ID) (string, bool) {
 	return s.agentTitle(ag) + " in " + sp.Name, true
 }
 
-func (s *State) agentsPlaceWords(p SignInPlace) string {
-	if p == SignInSandboxes {
-		return "in sandboxes on this Mac"
-	}
-	return s.SignInPlaceWords(p)
-}
-
 func (s *State) signInPlaceName(p SignInPlace) string {
 	switch p {
 	case SignInSandboxes:
@@ -220,13 +189,6 @@ func (s *State) signInPlaceName(p SignInPlace) string {
 		return "On this Mac"
 	}
 	return "On " + strings.TrimPrefix(s.SignInPlaceWords(p), "on ")
-}
-
-func agentWord(n int) string {
-	if n == 1 {
-		return "Agent"
-	}
-	return fmt.Sprintf("%d Agents", n)
 }
 
 func (s *State) PanesOnIn(account ID, place SignInPlace) []ID {
@@ -254,7 +216,6 @@ func (a *applier) keepSignInEmail(c KeepSignInEmail) error {
 	}
 	acc.SignedInAs = r.Email
 	a.putAccount(acc)
-	a.dropSignInNotices(acc.ID, c.Place, SignInChangedKind)
 	a.endOtherEmail(acc.ID, c.Place)
 	return nil
 }
@@ -298,7 +259,6 @@ func (a *applier) splitSignIn(c SplitSignIn) error {
 		a.emit(PaneAccountChanged{PaneID: id})
 		a.emit(PaneSignInHanded{PaneID: id})
 	}
-	a.dropSignInNotices(acc.ID, c.Place, SignInChangedKind)
 	a.endOtherEmail(acc.ID, c.Place)
 	return nil
 }
@@ -334,12 +294,8 @@ func (s *State) SignInDiffers(account ID, place SignInPlace) (want string, diffe
 }
 
 func (s *State) LimitsCountFrom(account ID, place SignInPlace) bool {
-	if _, differs := s.SignInDiffers(account, place); !differs {
-		return true
-	}
-	return slices.ContainsFunc(s.Notices, func(n Notice) bool {
-		return n.Kind == SignInChangedKind && n.AccountID == account && n.SignInPlace == place
-	})
+	_, differs := s.SignInDiffers(account, place)
+	return !differs
 }
 
 type SignInReadTroubleKind int

@@ -202,7 +202,7 @@ func (u *CodeView) TickCloses() {
 func (u *CodeView) notClosed(st *EditorState) { u.NotDone(st, "closed") }
 
 func (u *CodeView) NotDone(st *EditorState, verb string) {
-	u.editorKept(path.Base(st.Path)+" was not "+verb, "It changed on disk while you had unsaved edits. Answer the strip above its text first.")
+	u.editorKept(path.Base(st.Path)+" was not "+verb, "It changed on disk while you had unsaved edits. Resolve the conflict banner above first.")
 }
 
 func (u *CodeView) diffBuffersOf(wts []core.ID) (bufs []*EditorState, ok bool) {

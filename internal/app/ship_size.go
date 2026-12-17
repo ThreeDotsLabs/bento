@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"sync/atomic"
 	"time"
 
@@ -111,7 +110,7 @@ func readShipSize(fsys files.FS, ctx context.Context, g git.Repo, dir string, se
 		}
 		head := ""
 		if f.Kind != gitdiff.Deleted {
-			head = review.GeneratedHeader(fsys, filepath.Join(dir, filepath.FromSlash(p)))
+			head = review.GeneratedHeader(fsys, dir, p)
 		}
 		add(f, head)
 	}
@@ -167,15 +166,16 @@ type githubLimitsOut struct {
 	Source           string `json:"source"`
 }
 
-func sizeOut(size shipSize) *shipSizeOut {
+func sizeOut(size shipSize, f resolvedForge) *shipSizeOut {
 	out := &shipSizeOut{Files: size.Files, Lines: size.Lines, Commits: size.Commits, ByKind: map[shipKind]sizeOfKind{},
 		GitHub: githubLimitsOut{DiffFiles: githubDiffFiles, DiffLines: githubDiffLines, FileLines: githubFileLines,
 			FileLinesAtFirst: githubFileAutoLines, Commits: githubListedCommits, Source: githubLimitsURL}}
 	for _, k := range shipKinds {
 		out.ByKind[k] = size.Kinds[k]
 	}
-	if size.Files > githubDiffFiles {
-		out.Over = append(out.Over, fmt.Sprintf("%s files: GitHub's pull request page shows %d of them", core.Thousands(size.Files), githubDiffFiles))
+	if maxDiff := f.Limits().MaxDiffFiles; maxDiff > 0 && size.Files > maxDiff {
+		w := f.Words()
+		out.Over = append(out.Over, fmt.Sprintf("%s files: %s's %s page shows %d of them", core.Thousands(size.Files), w.Site, w.PR, maxDiff))
 	}
 	if size.Lines > githubDiffLines {
 		out.Over = append(out.Over, fmt.Sprintf("%s changed lines: the page loads at most %s", core.Thousands(size.Lines), core.Thousands(githubDiffLines)))

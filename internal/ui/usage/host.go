@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"image/color"
 	"time"
 
@@ -20,6 +21,8 @@ type Usage struct {
 	accounts                     widget.List
 	accountsKeys, accountsFollow int
 	asking                       moveAsk
+	newAgents                    menus.Menu
+	openNewAgents                bool
 }
 
 type moveAsk struct{ pane, account core.ID }
@@ -40,6 +43,8 @@ type Host interface {
 	ClosePopup()
 	Escape()
 	FocusArea() uiview.FocusArea
+	Icons() kit.IconSet
+	MenusOf() *menus.Menus
 	Modal() string
 	Now() time.Time
 	OpenSettingsAt(p uiview.SettingsPage)

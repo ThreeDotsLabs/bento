@@ -71,6 +71,8 @@ func billingPath(p string) bool {
 }
 
 const (
+	NetOpen    = "open"
+	NetHost    = "host"
 	NetNoLocal = "nolocal"
 	NetListed  = "listed"
 )
@@ -81,30 +83,60 @@ type TunnelRule struct {
 	Ports  []int
 }
 
-var LocalRanges = func() []*net.IPNet {
+var Anywhere = TunnelRule{Mode: NetOpen}
+
+var LocalRanges = cidrs("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "198.18.0.0/15", "0.250.250.0/24",
+	"fc00::/7", "fe80::/10")
+
+var neverRanges = cidrs("0.0.0.0/8", "224.0.0.0/4", "240.0.0.0/4",
+	"::/96", "ff00::/8", "2002::/16", "2001::/32", "100::/64")
+
+var nat64Ranges = cidrs("64:ff9b::/96", "64:ff9b:1::/48")
+
+func cidrs(rs ...string) []*net.IPNet {
 	var out []*net.IPNet
-	for _, r := range []string{
-		"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "198.18.0.0/15", "0.250.250.0/24",
-		"fc00::/7", "fe80::/10",
-	} {
-		_, n, _ := net.ParseCIDR(r)
+	for _, r := range rs {
+		_, n, err := net.ParseCIDR(r)
+		if err != nil {
+			panic(err)
+		}
 		out = append(out, n)
 	}
 	return out
-}()
+}
+
+var OwnAddresses = func() []net.IP {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	var out []net.IP
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok {
+			out = append(out, n.IP)
+		}
+	}
+	return out
+}
 
 func (r TunnelRule) Allows(ip net.IP, port int) bool {
 	if ip == nil {
 		return false
 	}
 	switch r.Mode {
+	case NetOpen, NetHost:
+		return true
 	case NetListed:
 		if port == 443 {
 			return true
 		}
 		return ip.IsLoopback() && containsInt(r.Ports, port)
 	case NetNoLocal:
-		if !ip.IsLoopback() && !ip.IsUnspecified() && !inRanges(ip) {
+		ip = unwrapNAT64(ip)
+		if !ip.IsLoopback() && inRanges(neverRanges, ip) {
+			return false
+		}
+		if !ip.IsLoopback() && !ip.IsUnspecified() && !inRanges(LocalRanges, ip) && !own(ip) {
 			return true
 		}
 		for _, e := range r.Except {
@@ -114,12 +146,28 @@ func (r TunnelRule) Allows(ip net.IP, port int) bool {
 		}
 		return false
 	}
-	return true
+	return false
 }
 
-func inRanges(ip net.IP) bool {
-	for _, n := range LocalRanges {
+func inRanges(ranges []*net.IPNet, ip net.IP) bool {
+	for _, n := range ranges {
 		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func unwrapNAT64(ip net.IP) net.IP {
+	if ip16 := ip.To16(); ip16 != nil && ip.To4() == nil && inRanges(nat64Ranges, ip16) {
+		return net.IPv4(ip16[12], ip16[13], ip16[14], ip16[15])
+	}
+	return ip
+}
+
+func own(ip net.IP) bool {
+	for _, o := range OwnAddresses() {
+		if o.Equal(ip) {
 			return true
 		}
 	}

@@ -379,9 +379,9 @@ func (v *mergeBox) mergeButtons(u *ShipView, gtx layout.Context, st *mergeStep, 
 	if st.run.Refused {
 		verb = "Try Again"
 	}
-	keys := keymap.Chord{Mods: keymap.Shortcut(), Name: key.NameReturn}.String() + " " + verb + " · Esc Cancel"
+	keys := keymap.Chord{Mods: keymap.Shortcut(), Name: key.NameReturn}.String() + " " + verb
 	if moved {
-		keys = "Esc Cancel"
+		keys = ""
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -389,7 +389,7 @@ func (v *mergeBox) mergeButtons(u *ShipView, gtx layout.Context, st *mergeStep, 
 			case running:
 				return u.BusyButton(gtx, &st.confirm, "btn:pr-merge-confirm", busy, true, true)
 			case moved:
-				return u.DisabledButton(gtx, "btn:pr-merge-confirm", label, "New commits arrived on the "+kit.CmpOr(k.pr, "pull request")+" since you opened this: Read Again to merge what is there now")
+				return u.DisabledButton(gtx, "btn:pr-merge-confirm", label, "New commits were pushed to the "+kit.CmpOr(k.pr, "pull request")+" since you opened this. Click Read Again to refresh.")
 			}
 			return u.BusyButton(gtx, &st.confirm, "btn:pr-merge-confirm", label, true, false)
 		}),
@@ -503,7 +503,7 @@ func mergeWhat(d forge.Detail, k stepKind, head, email string) whatParts {
 		if k.method == "REBASE" {
 			text = ""
 		}
-		return whatParts{tail: fmt.Sprintf("%s %s by itself%s once the required reviews and checks are in. Nobody is asked again.", kit.CmpOr(k.site, "GitHub"), verb, text)}
+		return whatParts{tail: fmt.Sprintf("%s %s automatically%s once required reviews and checks pass.", kit.CmpOr(k.site, "GitHub"), verb, text)}
 	}
 	if k.stacked {
 		each := "with a merge commit"
@@ -543,7 +543,7 @@ func mergeTextSource(info forge.RepoInfo, method string) string {
 }
 
 func mergeTextSourceOn(site string, info forge.RepoInfo, method string) string {
-	if site != "" && site != forge.GitHubWords.Site {
+	if site != "" && !uiview.OnGitHub(forge.Words{Site: site}) {
 		return site + "'s text for this project"
 	}
 	title, message := info.SquashTitle, info.SquashMessage

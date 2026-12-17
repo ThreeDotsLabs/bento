@@ -2,6 +2,8 @@ package spacesettings
 
 import (
 	"fmt"
+	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -77,7 +79,7 @@ func LetsOf(c LetsChange) Lets {
 		if !looser {
 			return Lets{}
 		}
-		return Lets{"new agents in " + c.Space, "start with " + quoteCmd(scriptText(c.New)) + " inside their sandbox, over Command", ""}
+		return Lets{"new agents in " + c.Space, "start with " + quoteCmd(scriptText(c.New)) + " inside their sandbox, instead of Command", ""}
 	case "run":
 		if !looser {
 			return Lets{}
@@ -87,7 +89,7 @@ func LetsOf(c LetsChange) Lets {
 		if !looser {
 			return Lets{}
 		}
-		return Lets{"bento", "runs account " + name + "'s key script on your Mac for agents in " + c.Space, ""}
+		return accountLets(c.Space, name, c.New)
 	case "sandbox.runs-in":
 		return runsInLets(agents, word(r, c.Old), word(r, c.New), looser)
 	case "sandbox.network":
@@ -103,7 +105,7 @@ func LetsOf(c LetsChange) Lets {
 		if c.Runs == core.SandboxVM {
 			return Lets{agents, "run Docker on the VM's own engine: docker, compose and tests that start containers work", "never your Mac's"}
 		}
-		return Lets{agents, "control your Docker engine, which can mount any folder on your Mac: the same as no sandbox for what they do with Docker", ""}
+		return Lets{agents, "control your Docker engine, which can mount any folder on your Mac (equivalent to no sandbox for Docker actions)", ""}
 	case "sandbox.allow-sudo":
 		if !looser {
 			return Lets{agents, "no longer run sudo inside their container", ""}
@@ -132,11 +134,18 @@ func LetsOf(c LetsChange) Lets {
 		return Lets{agents, "get the secret " + name + ": its value goes to your Keychain and the file names the item", "the Concierge never sees it"}
 	case "sandbox.setup":
 		return setupLets(c)
+	case "actions":
+		return Lets{"bento", "keeps actions as written: this Bento reads nothing of it", ""}
+	case "review.patterns":
+		if !looser {
+			return Lets{}
+		}
+		return patternsLets(c.Space, c.Key, c.New)
 	case "sandbox.services.*":
 		if !looser {
 			return Lets{}
 		}
-		return Lets{"bento", "starts " + quoteCmd(scriptText(serviceRun(c.New))) + " on your Mac, as you, when agents in " + c.Space + " need " + name + " and it doesn't answer", ""}
+		return serviceLets(c.Space, c.Key, c.New)
 	case "sandbox.extras":
 		return extrasLets(agents, c.Old, c.New, looser)
 	case "sandbox.caches.*":
@@ -158,7 +167,7 @@ func LetsOf(c LetsChange) Lets {
 		if !looser {
 			return Lets{}
 		}
-		return Lets{"bento", "builds the image of agents in " + c.Space + " in " + scriptText(c.New) + ": the build reads everything in that folder", ""}
+		return Lets{"bento", "builds the image of agents in " + c.Space + " from the folder " + scriptText(c.New) + " of " + c.Space + "'s repository: the build reads everything in it", ""}
 	case "sandbox.image.args.*":
 		if !looser {
 			return Lets{}
@@ -166,7 +175,7 @@ func LetsOf(c LetsChange) Lets {
 		if run := argRun(c.New); run != "" {
 			return Lets{"bento", "runs " + quoteCmd(run) + " on your Mac to get " + name + " for the image of agents in " + c.Space, ""}
 		}
-		return Lets{"bento", "builds the image of agents in " + c.Space + " with " + name + "=" + clip(scriptText(c.New), 40), ""}
+		return Lets{"bento", "builds the image of agents in " + c.Space + " with " + name + "=" + valueWhole(scriptText(c.New)), ""}
 	case "mcp.through", "mcp.servers.*.through":
 		what := "MCP servers"
 		if r.Key != "mcp.through" {
@@ -187,7 +196,7 @@ func LetsOf(c LetsChange) Lets {
 		return Lets{agents, "run " + whose + " tools that change or delete without asking you first", ""}
 	case "mcp.read-only", "mcp.not-marked", "mcp.destructive",
 		"mcp.servers.*.read-only", "mcp.servers.*.not-marked", "mcp.servers.*.destructive", "mcp.servers.*.tools.*":
-		return ruleLets(agents, parts, word(r, c.Old), word(r, c.New))
+		return ruleLets(agents, parts, ruleWord(r, c.Old), ruleWord(r, c.New))
 	case "worktree.on-create":
 		if !looser {
 			return Lets{"bento", "no longer runs a script on your Mac when a worktree of " + c.Space + " is made", ""}
@@ -207,6 +216,36 @@ func LetsOf(c LetsChange) Lets {
 		}
 	case core.NewWorktreesOnKey:
 		return Lets{"bento", "starts " + c.Space + "'s new worktrees on " + c.New + " when no other place is picked", ""}
+	case "account":
+		if !looser || strings.TrimSpace(c.New) == "" {
+			return Lets{}
+		}
+		return Lets{agents, "use the account " + scriptText(c.New) + ": its key goes with every request they send", ""}
+	case "sandbox.image.tag":
+		if !looser || strings.TrimSpace(c.New) == "" {
+			return Lets{}
+		}
+		return Lets{"bento", "runs agents in " + c.Space + " in the image " + scriptText(c.New) + " on your engine: one there by that name is used as it is", ""}
+	case "sandbox.image.user":
+		if !looser || strings.TrimSpace(c.New) == "" {
+			return Lets{}
+		}
+		return Lets{agents, "run as " + scriptText(c.New) + " inside their image", "never as you on your Mac"}
+	case "sandbox.image.own-claude":
+		if !looser {
+			return Lets{}
+		}
+		return Lets{agents, "run the image's own Claude Code, not the one bento installs", ""}
+	case "worktree.path":
+		if !looser || strings.TrimSpace(c.New) == "" {
+			return Lets{}
+		}
+		return worktreePathLets(c.Space, scriptText(c.New))
+	case "tools.*":
+		if !looser {
+			return Lets{}
+		}
+		return Lets{agents, "get " + name + " " + scriptText(c.New) + ", installed where they run", ""}
 	case "mac.agent-tools":
 		if !looser {
 			return Lets{agents, "no longer notify you or propose worktrees", ""}
@@ -219,6 +258,7 @@ func LetsOf(c LetsChange) Lets {
 var NoLets = map[string]string{
 	"mac.server-reviews": "kept by bento on this Mac and set by a server's review or propose_permission, whose card says the server: never a change row",
 	"mac.script-consent": "bento's record of the scripts you allowed, set by your own Allow on a script's prompt: never a change row",
+	core.RepoTrustKey:    "its row carries the grant's own line, not a who-does-what sentence: who else, how long, what ends it and the risk (core.RepoTrustLine, core.RepoTrustRisk), put on the change where it is staged",
 }
 
 func agentsIn(space string) string { return "agents in " + space }
@@ -478,13 +518,13 @@ func worktreesLets(agents, now string, looser bool) Lets {
 func homeLets(agents, now string, looser bool) Lets {
 	switch {
 	case looser && now == "live":
-		return Lets{agents, "read ~/.claude on your Mac as it is now: CLAUDE.md, agents, commands, plugins, keybindings.json, rules, a safe part of settings.json and the scripts its status line names there", "read-only; skills as Skills from your home folder says"}
+		return Lets{agents, "read your Mac's ~/.claude config (CLAUDE.md, rules, plugins, and safe settings) live", "read-only; skills follow the Skills from your home folder setting"}
 	case looser && now == "shared":
-		return Lets{agents, "get one copy of ~/.claude for every agent of the space, made once at the first start", "not ~/.claude as it is now"}
+		return Lets{agents, "get a one-time copy of ~/.claude shared by the space's agents", "not ~/.claude as it is now"}
 	case !looser && now == "none":
-		return Lets{agents, "no longer get anything of ~/.claude but the skills: they start with an empty config", ""}
+		return Lets{agents, "no longer get ~/.claude config (other than skills): they start with an empty config", ""}
 	case !looser && now == "shared":
-		return Lets{agents, "get one copy of ~/.claude made once instead of ~/.claude as it is now", ""}
+		return Lets{agents, "get a one-time copy of ~/.claude instead of live access", ""}
 	}
 	return Lets{}
 }
@@ -492,9 +532,9 @@ func homeLets(agents, now string, looser bool) Lets {
 func skillsLets(agents, now string, looser bool) Lets {
 	switch {
 	case looser && now == "write":
-		return Lets{agents, "change, add and delete skills in your home folder: ~/.claude/skills and where its links lead, ~/.agents/skills and ~/.codex/skills; Claude Code and Codex on your Mac use what they change", "the rest of ~/.claude stays as Home config says"}
+		return Lets{agents, "edit skills in your home folder (~/.claude/skills, ~/.agents/skills, ~/.codex/skills)", "the rest of ~/.claude stays as Home config says"}
 	case looser && now == "read":
-		return Lets{agents, "read the skills in your home folder as they are now: ~/.claude/skills and where its links lead, ~/.agents/skills and ~/.codex/skills", "they can't change them"}
+		return Lets{agents, "read skills in your home folder (~/.claude/skills, ~/.agents/skills, ~/.codex/skills)", "they can't change them"}
 	case !looser && now == "off":
 		return Lets{agents, "no longer get the skills in your home folder", "the project's own skills stay"}
 	case !looser && now == "read":
@@ -510,7 +550,7 @@ func toolsLets(agents, space, now string, looser bool) Lets {
 	case looser && now == "space":
 		return Lets{agents, "put commits, pushes, pull requests and new worktrees on a card for you, and read " + space + "'s Agents list", "other spaces only as Your other spaces lets them"}
 	case !looser && now == "off":
-		return Lets{agents, "no longer use bento's MCP: no cards from them (commit, push, pull request, new worktree) and no reading of your Agents list; they work in their files and terminal only", ""}
+		return Lets{agents, "no longer use bento's MCP (no action cards or reading the Agents list; files and terminal only)", ""}
 	case !looser && now == "space":
 		return Lets{agents, "no longer know every other space nor see what is in progress there; they know only what Your other spaces ticks", ""}
 	}
@@ -534,7 +574,7 @@ func otherSpacesLets(agents, name, old, now string) Lets {
 		gets = append(gets, "read the files of "+where+", uncommitted work and ignored files included, from their next restart")
 	}
 	if len(gets) > 0 {
-		return Lets{agents, strings.Join(gets, "; "), "never change a file there, nor its agents or settings"}
+		return Lets{agents, strings.Join(gets, "; "), "can't change files, agents, or settings there"}
 	}
 	var lose []string
 	if was.Read && !r.Read {
@@ -544,7 +584,7 @@ func otherSpacesLets(agents, name, old, now string) Lets {
 		lose = append(lose, "see what is in progress there")
 	}
 	if was.Know && !r.Know {
-		lose = append(lose, "know it exists: they learn of it only if you name it")
+		lose = append(lose, "know it exists: only if you mention it")
 	}
 	if len(lose) == 0 {
 		return Lets{}
@@ -557,11 +597,14 @@ func envLets(agents, name, now string, looser bool) Lets {
 		return Lets{agents, "no longer get the variable " + name, ""}
 	}
 	if m, ok := decode(now).(map[string]any); ok {
-		if fromMac, _ := m["from-mac"].(bool); fromMac {
-			return Lets{agents, "get " + name + " from your Mac's environment, its value as yours", ""}
+		if fromMac, _ := spacefile.BoolOf(m["from-mac"]); fromMac {
+			return Lets{agents, "get " + name + " from your Mac's environment", ""}
 		}
 	}
-	return Lets{agents, "get the variable " + name + "=" + clip(scriptText(now), 40), ""}
+	if core.EnvClassOf(name) == core.EnvBentoSets {
+		return Lets{agents, "don't get " + name + ": Bento sets it for the agent itself, and leaves the file's value out", ""}
+	}
+	return Lets{agents, "get the variable " + varSaid(name, scriptText(now)), ""}
 }
 
 func folderLets(agents, source, now string, looser bool) Lets {
@@ -574,7 +617,7 @@ func folderLets(agents, source, now string, looser bool) Lets {
 		at = v
 	case map[string]any:
 		at, _ = v["at"].(string)
-		readOnly, _ = v["read-only"].(bool)
+		readOnly, _ = spacefile.BoolOf(v["read-only"])
 	}
 	where := source + " of your Mac"
 	if at != "" && at != source {
@@ -637,7 +680,7 @@ func cacheLets(agents, name, now string, looser bool) Lets {
 	switch v := decode(now).(type) {
 	case map[string]any:
 		if p, ok := v["path"].(string); ok && p != "" {
-			return Lets{agents, "keep the " + name + " cache in " + p + " of your Mac, writable", ""}
+			return Lets{agents, "keep the " + name + " cache at " + p + " where they run, in a folder Bento keeps for it between starts", "no folder of your Mac"}
 		}
 		if vol, ok := v["volume"].(string); ok && vol != "" {
 			return Lets{agents, "keep the " + name + " cache in the volume " + vol, ""}
@@ -660,6 +703,14 @@ func cacheLets(agents, name, now string, looser bool) Lets {
 		}
 	}
 	return Lets{}
+}
+
+func ruleWord(r Row, text string) string {
+	w := word(r, text)
+	if rl, ok := core.ParseMCPRule(w); ok {
+		return string(rl)
+	}
+	return w
 }
 
 func ruleLets(agents string, parts []string, old, now string) Lets {
@@ -760,14 +811,34 @@ func argRun(text string) string {
 	return ""
 }
 
-func quoteCmd(cmd string) string { return "“" + clip(strings.TrimSpace(cmd), 60) + "”" }
+func quoteCmd(cmd string) string { return "“" + strings.TrimSpace(cmd) + "”" }
 
-func clip(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
+func varSaid(name, value string) string {
+	if core.ValueRunsCommand(value) && core.EnvClassOf(name) != core.EnvRunsEach {
+		return name + "=" + quoteCmd(value) + " (it holds a command: a shell that expands it runs it)"
 	}
-	return string(r[:n-1]) + "…"
+	return name + "=" + valueWhole(value) + varDoes(name)
+}
+
+func varDoes(name string) string {
+	switch core.EnvClassOf(name) {
+	case core.EnvRunsEach:
+		return " (it runs code in each command they run)"
+	case core.EnvSendsOut:
+		return " (it can send what they do, their prompts too, to another host)"
+	case core.EnvLoadsCode:
+		return " (it makes the programs they start load or run code)"
+	case core.EnvMoves:
+		return " (it changes where their requests or their settings come from)"
+	case core.EnvFamily:
+		if core.EnvAgentOwn(name) {
+			return " (it changes how " + core.EnvProgramOf(name) + " itself works, where its requests go too)"
+		}
+		return " (it may make " + core.EnvProgramOf(name) + " run code)"
+	case core.EnvUnknown:
+		return " (it may make a program they start run code)"
+	}
+	return ""
 }
 
 func plural(n int, one, many string) string {
@@ -788,4 +859,66 @@ func scriptConsentLets(space, script, now string) Lets {
 		return Lets{"bento", "no longer runs " + what + " on your Mac", ""}
 	}
 	return Lets{}
+}
+
+func serviceLets(space, key, text string) Lets {
+	parts := spacefile.SplitPath(key)
+	name := parts[len(parts)-1]
+	c, err := spacefile.ParseAt(key, text)
+	if err != nil || len(c.Sandbox.Services) != 1 {
+		return Lets{"bento", "starts " + quoteCmd(scriptText(serviceRun(text))) + " on your Mac, as you, when agents in " + space + " need " + name + " and it isn't responding", ""}
+	}
+	sv := c.Sandbox.Services[0]
+	what := "starts " + quoteCmd(sv.Command) + " on your Mac, as you"
+	if len(sv.Secrets) > 0 {
+		what += ", with " + plural(len(sv.Secrets), "the secret ", "the secrets ") + AndJoin(sv.Secrets) + " of " + space + " in its environment"
+	}
+	if sv.Health == "" {
+		return Lets{"bento", what + ", when agents in " + space + " need " + name + " and it isn't responding", ""}
+	}
+	return Lets{"bento", what + ", when agents in " + space + " need " + name + " and " + sv.Health + " doesn't answer; Bento asks that address from your Mac at each start of an agent in " + space, ""}
+}
+
+func patternsLets(space, key, text string) Lets {
+	c, err := spacefile.ParseAt(key, text)
+	if err != nil {
+		return Lets{}
+	}
+	var runs []string
+	for _, p := range c.Review.Patterns {
+		if p.Is == "generated" && strings.TrimSpace(p.Command) != "" {
+			runs = append(runs, quoteCmd(p.Command)+" for "+p.Glob)
+		}
+	}
+	if len(runs) == 0 {
+		return Lets{}
+	}
+	return Lets{"bento", "runs " + AndJoin(runs) + " on your Mac, as you, in a worktree of " + space + " when you press Regenerate and Compare", ""}
+}
+
+func worktreePathLets(space, p string) Lets {
+	at := worktreeExample(p)
+	if WorktreeOutside(p) {
+		return Lets{"bento", "makes new worktrees of " + space + " on your Mac, outside its checkout: a branch feat/login goes to " + at + "; each holds the repository's files, and agents in " + space + " write there", ""}
+	}
+	return Lets{"bento", "makes new worktrees of " + space + " inside its main checkout: a branch feat/login goes to " + at, ""}
+}
+
+var worktreeExampleHole = regexp.MustCompile(`\{\{\s*branch(\s*\|\s*sanitize)?\s*\}\}`)
+
+func worktreeExample(p string) string {
+	p = worktreeExampleHole.ReplaceAllString(strings.TrimSpace(p), "feat-login")
+	if rest, ok := strings.CutPrefix(p, "~/"); ok {
+		return "~/" + path.Clean(rest)
+	}
+	return path.Clean(p)
+}
+
+func WorktreeOutside(p string) bool {
+	p = strings.TrimSpace(p)
+	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, "~/") {
+		return true
+	}
+	c := path.Clean(p)
+	return c == ".." || strings.HasPrefix(c, "../")
 }

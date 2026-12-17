@@ -76,7 +76,8 @@ func (v *PullsView) layoutMergedList(u *ShipView, gtx layout.Context, wt core.Wo
 			v.keys.add(id, i, &v.state(id).click)
 		}
 	}
-	return kit.LayoutList(gtx, &v.List.List, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+	v.mergedList.Axis = layout.Vertical
+	return kit.LayoutList(gtx, &v.mergedList.List, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		r := rows[i]
 		if r.header != "" {
 			return kit.Hbar(gtx, 22, color.NRGBA{}, func(gtx layout.Context) layout.Dimensions {
@@ -93,7 +94,7 @@ func (v *PullsView) layoutMergedRow(u *ShipView, gtx layout.Context, active core
 	st := v.state(id)
 	open := func() {
 		u.Sink().Push(core.OpenPR{WorktreeID: active.ID, Number: m.number, Title: m.title, As: core.TabPR})
-		u.SetFocusArea(uiview.AreaPulls)
+		u.SetFocusArea(v.Area())
 	}
 	if st.click.Clicked(gtx) {
 		open()
@@ -102,10 +103,11 @@ func (v *PullsView) layoutMergedRow(u *ShipView, gtx layout.Context, active core
 	if m.head == active.Branch {
 		backing, backed = active, true
 	}
-	items := []menus.MenuItem{{Id: "pr-open", Label: "Open in PR Tab", Action: open}}
+	w := u.WordsOf(active.ID)
+	items := []menus.MenuItem{{Id: "pr-open", Label: "Open in " + w.Short + " Tab", Action: open}}
 	if m.url != "" && u.Pulls() != nil {
 		url := m.url
-		items = append(items, menus.MenuItem{Id: "pr-open-on-github", Label: "Open on GitHub", Of: keymap.OpenOnGitHub, Local: true, Action: func() { u.Pulls().OpenURL(url) }},
+		items = append(items, menus.MenuItem{Id: "pr-open-on-github", Label: uiview.OpenOn(w), Of: keymap.OpenOnGitHub, Local: true, Action: func() { u.Pulls().OpenURL(url) }},
 			menus.MenuItem{Id: "pr-copy-url", Label: "Copy URL", Action: func() { u.SetPendingCopy(url) }})
 	}
 	if backed {
@@ -113,12 +115,15 @@ func (v *PullsView) layoutMergedRow(u *ShipView, gtx layout.Context, active core
 			u.RemoveWorktree(u.SpaceOfWorktree(backing.ID), backing)
 		}})
 	}
+	if v.keys.lights(id) {
+		v.keyRow = keyRowPR{frame: v.Frame, wt: active, pr: forge.PR{Number: m.number, Title: m.title, HeadRef: m.head, URL: m.url}, merged: true, menu: func() []menus.MenuItem { return items }}
+	}
 	by := m.by
 	if by != "" && by == viewer {
 		by = "you"
 	}
 	return st.menu.Layout(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.ClickRowInAt(gtx, &st.click, id, v.keys.lights(id), u.FocusArea() == uiview.AreaPulls, 46, func(gtx layout.Context) layout.Dimensions {
+		return u.ClickRowInAt(gtx, &st.click, id, v.keys.lights(id), u.FocusArea() == v.Area(), 46, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {

@@ -38,7 +38,7 @@ func (u *SettingsView) agentsRows(b *PageRows) {
 		{id: "24h", words: "1 day"},
 	}
 	b.Row(u.macRow("agents.sleep_after", LookRow{ID: "settings:sleep-after", Label: "Idle agents sleep after", Control: u.enumPopUp("settings:sleep-after", &s.sleepAfter, sleep)}),
-		fmt.Sprintf("An agent idle off screen this long has its process ended, its sandbox's container with it, but the %d most recently active stay awake (a third of this Mac's memory in GB), unless macOS says memory is short. Its tab keeps its last screen; a key typed into it or a prompt sent to it wakes it, its conversation resumed. One that works, asks, or left something running never sleeps, and takes none of the %[1]d places. A launch leaves such agents asleep. Never: every agent runs, and all of them start at a launch.", keepAwake()))
+		fmt.Sprintf("Stops idle background agents (and their containers) after this delay, keeping the %d most recent awake unless memory is low. Typing in a sleeping tab resumes it.", keepAwake()))
 
 	b.Group("restart", "After Bento restarts", nil)
 	after := []popItem{
@@ -47,12 +47,12 @@ func (u *SettingsView) agentsRows(b *PageRows) {
 		{id: "idle", words: "Comes back idle"},
 	}
 	b.Row(u.macRow("restart.working_agent", LookRow{ID: "settings:after-restart", Label: "A working agent", Control: u.enumPopUp("settings:after-restart", &s.afterRestart, after)}),
-		"An agent that was working when Bento quit. Quitting Bento ends the process of every agent that runs inside Bento; the ones that go on in the background work on, and this doesn't touch them. Each session is resumed at the next start and waits at its prompt, but a turn that was running is gone. Is marked Interrupted and waits for Resume, is resumed at once (types the prompt below without asking), or comes back idle, with no mark.")
+		"Applies to agents running inside bento when bento quits (background agents keep running untouched). Sessions resume at the prompt on restart, though an interrupted turn is lost.")
 	prompt := LookRow{ID: "settings:resume-prompt", Label: "Resume prompt", Control: u.resumePromptField, Problem: s.bad["settings:resume-prompt"]}
 	if s.afterRestart.Value != "resume" {
 		prompt.Grey = "Used when a working agent is resumed at once."
 	}
-	b.Row(u.macRow("restart.resume_prompt", prompt), "Typed into the session as you would type it.")
+	b.Row(u.macRow("restart.resume_prompt", prompt), "Prompt sent automatically when resuming an interrupted agent.")
 	if rolling, ok := u.RollingRowWords(""); ok {
 		b.Row(LookRow{ID: "settings:mac-rolling", Label: "Version", Control: func(gtx layout.Context) layout.Dimensions {
 			if s.macRollingNow.Clicked(gtx) {
@@ -66,12 +66,12 @@ func (u *SettingsView) agentsRows(b *PageRows) {
 					})
 				}),
 			)
-		}}, "What went on in the background through Bento's update restarts, each when it is idle, to get what the update gives a start.")
+		}}, "Background tabs kept across an update restart once idle to pick up the new version.")
 	}
 
 	if waits := u.HelperWaitsWords(); waits != "" {
 		b.Row(LookRow{ID: "settings:helper-waits", Label: "Daemon update", Control: u.Area("settings:helper-waits-words", u.Label(theme.FontUI, theme.TextSize, theme.Batch, waits).Layout)},
-			"Bento's daemon of an older Bento can't hand what it keeps to this one: replacing it restarts every agent and shell tab it keeps, so When Idle waits until none of them works.")
+			"An older bento daemon can't hand off its tabs to this version: replacing it restarts kept agent and shell tabs, so When Idle waits until all agents are idle.")
 	}
 
 	u.daemonRows(b)
@@ -79,17 +79,17 @@ func (u *SettingsView) agentsRows(b *PageRows) {
 	b.Group("agent-tabs", "Agent tabs", nil)
 	stop := LookRow{ID: "settings:close-interrupt", Label: "Stop a working agent when its tab closes", Control: u.boolSwitch("settings:close-interrupt", &s.closeInterrupt)}
 	if !s.closeInterrupt.Value {
-		stop.Line = "Off: it works on until the process is let go."
+		stop.Line = "When off, the agent continues in the background."
 	}
-	b.Row(u.macRow("tabs.stop_working_agent", stop), "It is sent Esc.")
+	b.Row(u.macRow("tabs.stop_working_agent", stop), "Sends Esc to interrupt the agent.")
 	b.Row(u.macRow("tabs.agent_titles", LookRow{ID: "settings:fixed-agent-titles", Label: "Name agent tabs after the agent", Control: u.boolSwitch("settings:fixed-agent-titles", &s.fixedAgent)}),
-		"claude, codex: not the session.")
+		"Shows the agent name (e.g., claude, codex) instead of the session title.")
 
 	b.Group("overview", "Overview", nil)
 	b.Row(u.macRow("overview.send_pause", LookRow{ID: "settings:send-pause", Label: "Card stays after a send", Control: u.pausePopUp("settings:send-pause", &s.sendPause)}),
-		"After a send in the Overview the card stays a moment, fading, so you can type more: a key or a click in it keeps it. 0 s: it leaves at once.")
+		"Keeps the Overview card open briefly after sending, so you can add more. Typing or clicking keeps it open; 0 closes it immediately.")
 	b.Row(u.macRow("overview.working_pause", LookRow{ID: "settings:working-pause", Label: "…while the agent works", Control: u.pausePopUp("settings:working-pause", &s.workingPause), Line: "Claude queues what you send while it works."}),
-		"How long the card stays after a send to a working agent.")
+		"")
 }
 
 func (u *SettingsView) pausePopUp(id string, staged *time.Duration) layout.Widget {

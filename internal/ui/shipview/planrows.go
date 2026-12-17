@@ -115,13 +115,7 @@ func (u *ShipView) PlanRow(gtx layout.Context, card core.ApprovalCard, it core.A
 					if !card.Open() {
 						return layout.Dimensions{}
 					}
-					return u.Ringed(gtx, &r.Tick, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
-						return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
-							return layout.UniformInset(1).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return u.CheckFace(gtx, u.Icons().Tick, !it.Off, r.Tick.Hovered(), false)
-							})
-						}))
-					})
+					return u.TickBox(&r.Tick, id+":tick", !it.Off).Layout(gtx)
 				})
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

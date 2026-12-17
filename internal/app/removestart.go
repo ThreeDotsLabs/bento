@@ -125,8 +125,8 @@ func (a *App) settleSeen(seen []removalSeen) {
 		switch {
 		case !s.r.Gone && s.atPlace && s.inTrash:
 			a.apply(now, core.AddNotice{Notice: core.Notice{
-				Title:    k.name + " on " + k.place + " was being removed when bento quit: there is a folder both at its place and in bento's trash",
-				Body:     "bento moved neither: " + k.path + " and " + k.trash + ". Move the one at its place away, then Try Again brings back the one in the trash.",
+				Title:    "Couldn't finish removing " + k.name + " on " + k.place,
+				Body:     "Folders exist at both " + k.path + " and " + k.trash + ". Move " + k.path + " aside, then Try Again restores the trashed copy.",
 				Actions:  []core.NoticeAction{{Label: "Try Again", Cmd: core.PutBackCutShort{ID: id}}},
 				NoNotNow: true,
 			}})

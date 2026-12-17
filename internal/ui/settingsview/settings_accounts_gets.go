@@ -55,6 +55,14 @@ func newGetsRow(kv core.KeyValue) agentGetsRow {
 	return r
 }
 
+func getsRowNote(name string) string {
+	name = strings.TrimSpace(name)
+	if core.EnvClassOf(name) != core.EnvBentoSets {
+		return ""
+	}
+	return "Bento sets " + name + " for the agent itself, so agents don't get this value: remove it to save the account."
+}
+
 func planGetsNote(a core.Account) string {
 	noSandbox := a.Name + "'s sign-in on this Mac"
 	if a.ID == core.TerminalAccountID(a.Agent) {
@@ -174,11 +182,11 @@ func (u *SettingsView) agentGetsSheet(gtx layout.Context) layout.Dimensions {
 	case claudeKey:
 		keyNote = "No agent gets it, sandbox or not: bento adds it to each request on the way out; the agent, and everything it runs, holds a stand-in that works only through bento."
 	case own && g.key == 1:
-		keyNote = "bento knows no command of " + a.Agent.Name() + "'s for its key: it gets " + a.KeyVariable() + " when it starts."
+		keyNote = "bento has no command for " + a.Agent.Name() + "'s key, so it receives " + a.KeyVariable() + " when it starts."
 	case g.key == 0:
-		keyNote = u.State().AgentTypeName(a.Agent) + " asks bento at start, when the time below is up and after a refusal. As a variable it would be " + a.KeyVariable() + ", fixed until a restart."
+		keyNote = u.State().AgentTypeName(a.Agent) + " requests the key from bento at startup, when the duration below expires, and after a refusal. As an environment variable, " + a.KeyVariable() + " stays fixed until restart."
 	default:
-		keyNote = a.KeyVariable() + " is set when the agent starts and stays until it restarts; every command the agent runs inherits it."
+		keyNote = a.KeyVariable() + " is set when the agent starts and stays fixed until restart; commands run by the agent inherit it."
 	}
 	labels := []string{"Asked for when needed", "As a variable"}
 	if own {
@@ -232,7 +240,7 @@ func (u *SettingsView) agentGetsSheet(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, row...)
 				}),
 				kit.Vspace(4),
-				layout.Rigid(u.detailNote("bento fetches it again before then, so an agent never waits on it.")),
+				layout.Rigid(u.detailNote("bento refreshes the key before it expires so agents don't wait.")),
 			)
 		}))
 	}
@@ -242,7 +250,7 @@ func (u *SettingsView) agentGetsSheet(gtx layout.Context) layout.Dimensions {
 			var rows []layout.FlexChild
 			if len(g.rows) == 0 {
 				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return accountListCell(gtx, layout.Inset{Left: 12, Right: 12, Top: 9, Bottom: 9}, u.detailNote("Nothing else. Add a variable for anything this account needs."))
+					return accountListCell(gtx, layout.Inset{Left: 12, Right: 12, Top: 9, Bottom: 9}, u.detailNote("No extra variables. Add any environment variables this account needs."))
 				}))
 			}
 			for i := range g.rows {
@@ -268,6 +276,11 @@ func (u *SettingsView) agentGetsSheet(gtx layout.Context) layout.Dimensions {
 						)
 					})
 				}))
+				if note := getsRowNote(r.name.Text()); note != "" {
+					rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return accountListCell(gtx, layout.Inset{Left: 12, Right: 12, Top: 0, Bottom: 7}, u.detailNote(note))
+					}))
+				}
 			}
 			if !a.Project() {
 				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {

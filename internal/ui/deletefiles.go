@@ -85,7 +85,10 @@ func (u *UI) deleteSelectedCommitFiles(wt core.Worktree) {
 }
 
 func (u *UI) DeleteTreeFiles(wt core.Worktree, files []uiview.PrFileRow) {
-	v := &u.Prs
+	v := u.Review()
+	if !v.BranchFilesDeletable() {
+		v = &u.Br
+	}
 	if !v.BranchFilesDeletable() {
 		return
 	}

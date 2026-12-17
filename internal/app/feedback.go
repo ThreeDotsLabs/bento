@@ -1,10 +1,14 @@
 package app
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -14,7 +18,9 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
+	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/secrets"
 )
@@ -26,12 +32,12 @@ const feedbackSimilarShown = 3
 const feedbackReadLimit = 10 * time.Second
 
 type feedbackRT struct {
-	vis       core.FeedbackVisibility
-	visGen    int
-	found     forge.IssueSearch
-	searching bool
-	shown     bool
-	searchGen int
+	uploads    bool
+	uploadsGen int
+	found      forge.IssueSearch
+	searching  bool
+	shown      bool
+	searchGen  int
 }
 
 func (a *App) FeedbackOpened() {
@@ -39,35 +45,32 @@ func (a *App) FeedbackOpened() {
 	r := &a.feedback
 	r.found, r.searching, r.shown = forge.IssueSearch{}, false, false
 	r.searchGen++
-	r.visGen++
-	gen := r.visGen
+	a.ReadFeedbackUploads()
+}
+
+func (a *App) ReadFeedbackUploads() {
+	r := &a.feedback
+	r.uploadsGen++
+	r.uploads = false
+	gen := r.uploadsGen
 	token := a.currentToken()
 	if token == "" {
-		r.vis = core.FeedbackUnread
 		return
 	}
 	cl := a.client(token)
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), feedbackReadLimit)
 		defer cancel()
-		private, err := cl.Private(ctx, feedbackRepo.Owner+"/"+feedbackRepo.Name)
+		f, err := cl.Repository(ctx, feedbackRepo)
 		a.post(func() {
-			if r.visGen != gen {
-				return
-			}
-			switch {
-			case err != nil:
-				r.vis = core.FeedbackUnread
-			case private:
-				r.vis = core.FeedbackPrivate
-			default:
-				r.vis = core.FeedbackPublic
+			if r.uploadsGen == gen {
+				r.uploads = err == nil && f.CanPush
 			}
 		})
 	})
 }
 
-func (a *App) FeedbackVisibility() core.FeedbackVisibility { return a.feedback.vis }
+func (a *App) FeedbackUploads() bool { return a.feedback.uploads }
 
 func (a *App) SearchFeedback(title string) {
 	token := a.currentToken()
@@ -116,9 +119,19 @@ func (a *App) postFeedback(ev core.FeedbackPostAsked) {
 			a.post(func() { a.apply(a.now(), core.FeedbackSecretFound{Secret: s}) })
 			return
 		}
+		body := ev.Body
+		if len(ev.Files) > 0 {
+			var err error
+			if body, err = uploadPosted(a, cl, feedbackRepo, ev.Body, ev.Files); err != nil {
+				a.post(func() {
+					a.apply(a.now(), core.FeedbackPostFailed{Failed: feedbackUploadFailure(err, who, string(auth.Source))})
+				})
+				return
+			}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), core.FeedbackPostLimit)
 		defer cancel()
-		n, url, err := cl.CreateIssue(ctx, feedbackRepo, forge.NewIssue{Title: ev.Title, Body: ev.Body})
+		n, url, err := cl.CreateIssue(ctx, feedbackRepo, forge.NewIssue{Title: ev.Title, Body: body})
 		a.post(func() {
 			now := a.now()
 			if err != nil {
@@ -141,6 +154,72 @@ func feedbackSecret(ev core.FeedbackPostAsked) (core.FeedbackSecret, bool) {
 		}
 	}
 	return core.FeedbackSecret{}, false
+}
+
+func feedbackUploadFailure(err error, who, source string) core.FeedbackFailed {
+	if errors.Is(err, forge.ErrUnauthorized) {
+		return feedbackFailure(err, who, source)
+	}
+	return core.FeedbackFailed{Why: core.FeedbackUnanswered, Bold: "The issue wasn't posted.", Rest: " " + upperFirst(err.Error()) + ". Your text is kept."}
+}
+
+const keepFeedbackPictures = 100
+
+func (a *App) feedbackPicturesDir() string {
+	return filepath.Join(a.sandboxCache(), "feedback-pictures")
+}
+
+func (a *App) KeepFeedbackWindow(img image.Image) {
+	if img == nil {
+		return
+	}
+	now, dir := a.now(), a.feedbackPicturesDir()
+	a.background(func() {
+		var b bytes.Buffer
+		if err := png.Encode(&b, img); err != nil || b.Len() > github.AttachmentImageLimit {
+			return
+		}
+		path, err := savePicture(a.Files, dir, b.Bytes(), now, 0, "")
+		if err != nil {
+			return
+		}
+		prunePictures(a.Files, dir, keepFeedbackPictures)
+		a.post(func() { a.apply(a.now(), core.FeedbackWindowTaken{Path: path, At: now}) })
+	})
+}
+
+func (a *App) CheckFeedbackPicture(path string, then func(problem string)) {
+	check := a.forgeFor(feedbackRepo).CheckAttachment
+	a.background(func() {
+		problem := ""
+		if info, err := a.Files.Stat(path); err != nil {
+			problem = filepath.Base(path) + " can't be read."
+		} else if err := check(path, info.Size()); err != nil {
+			problem = upperFirst(err.Error()) + "."
+		}
+		a.post(func() { then(problem) })
+	})
+}
+
+func copyFeedbackPictures(a *App, src, dir string, paths []string, now time.Time) ([]core.PostedFile, error) {
+	var out []core.PostedFile
+	for i, p := range paths {
+		rel := filepath.FromSlash(p)
+		b, err := files.ReadUnder(a.Files, src, rel, github.AttachmentVideoPaidLimit)
+		if err != nil {
+			return nil, fmt.Errorf("%s can't be read: %w", p, worktreeFileErr(err))
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", p, err)
+		}
+		path, err := savePicture(a.Files, dir, b, now, i, filepath.Base(rel))
+		if err != nil {
+			return nil, fmt.Errorf("%s couldn't be copied: %s", p, said.Of(err))
+		}
+		out = append(out, core.PostedFile{Name: core.FeedbackPictureName(path, out), Path: path})
+	}
+	prunePictures(a.Files, dir, keepFeedbackPictures)
+	return out, nil
 }
 
 func feedbackFailure(err error, who, source string) core.FeedbackFailed {
@@ -181,9 +260,10 @@ func (a *App) StateUnsaved() string {
 }
 
 type shareFeedbackArgs struct {
-	Title string `json:"title"`
-	Text  string `json:"text"`
-	Why   string `json:"why"`
+	Title    string   `json:"title"`
+	Text     string   `json:"text"`
+	Why      string   `json:"why"`
+	Pictures []string `json:"pictures"`
 }
 
 func (a *App) shareFeedbackTool(ctx context.Context, caller concierge.Caller, t concierge.Tool, raw []byte) (any, error) {
@@ -203,6 +283,27 @@ func (a *App) shareFeedbackTool(ctx context.Context, caller concierge.Caller, t 
 	if n := utf8.RuneCountInString(args.Text); n > core.FeedbackBodyMax {
 		return nil, fmt.Errorf("the text has %d characters: GitHub takes %d in one issue", n, core.FeedbackBodyMax)
 	}
+	var pictures []string
+	var place gitPlace
+	if len(args.Pictures) > 0 {
+		var err error
+		var check func(string, int64) error
+		if lerr := a.onLoop(ctx, func() {
+			place, err = a.gitPlaceOf(a.scopeOf(caller.ID), "")
+			check = a.forgeFor(feedbackRepo).CheckAttachment
+		}); lerr != nil {
+			return nil, lerr
+		}
+		if err != nil {
+			return nil, err
+		}
+		if place.wt.ID == "" {
+			return nil, errors.New("pictures are files of a worktree: the Concierge has none")
+		}
+		if pictures, err = checkAttachments(a.Files, expandHome(a.Files, place.wt.Path), args.Pictures, check); err != nil {
+			return nil, err
+		}
+	}
 	var out any
 	var err error
 	if lerr := a.onLoop(ctx, func() {
@@ -211,6 +312,11 @@ func (a *App) shareFeedbackTool(ctx context.Context, caller concierge.Caller, t 
 		by, in, kind := a.feedbackCaller(caller.ID)
 		row.Params[feedbackParamBy], row.Params[feedbackParamIn], row.Params[feedbackParamAgent] = by, in, string(kind)
 		row.Params[feedbackParamPane] = string(caller.ID)
+		if len(pictures) > 0 {
+			row.Params[core.ParamAttachments] = core.JoinAttachments(pictures)
+			row.Params[core.ParamAttachmentsIn] = string(place.wt.ID)
+			row.Editable = append(row.Editable, core.ParamAttachments)
+		}
 		out, err = a.stageBuilt(a.now(), caller, t, []core.ApprovalItem{row})
 	}); lerr != nil {
 		return nil, lerr
@@ -246,9 +352,33 @@ func (a *App) executeShareFeedback(it core.ApprovalItem, done rowDone) {
 	p := it.Params
 	ask := core.FeedbackToReview{Title: p[core.FeedbackParamTitle], Text: p[core.FeedbackParamText], By: p[feedbackParamBy], In: p[feedbackParamIn],
 		Agent: core.AgentKind(p[feedbackParamAgent]), Pane: core.ID(p[feedbackParamPane])}
-	if err := a.applyOne(a.now(), core.ReviewAgentFeedback{Ask: ask}); err != nil {
-		done.onErr(err)
+	review := func() {
+		if err := a.applyOne(a.now(), core.ReviewAgentFeedback{Ask: ask}); err != nil {
+			done.onErr(err)
+			return
+		}
+		done(rowResult{Note: core.FeedbackReviewTook})
+	}
+	paths := core.SplitAttachments(it.Param(core.ParamAttachments))
+	if len(paths) == 0 {
+		review()
 		return
 	}
-	done(rowResult{Note: core.FeedbackReviewTook})
+	src, ok := a.worktreeDir(core.ID(it.Param(core.ParamAttachmentsIn)))
+	if !ok {
+		done.onErr(errors.New("the worktree the pictures are in is gone"))
+		return
+	}
+	dir, now := a.feedbackPicturesDir(), a.now()
+	a.background(func() {
+		files, err := copyFeedbackPictures(a, src, dir, paths, now)
+		a.post(func() {
+			if err != nil {
+				done.onErr(err)
+				return
+			}
+			ask.Pictures = files
+			review()
+		})
+	})
 }

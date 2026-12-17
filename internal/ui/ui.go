@@ -284,6 +284,7 @@ type UI struct {
 	planSignInSheet planSignInSheetState
 	changes         uiview.ChangesSource
 	pulls           uiview.PullSource
+	fbWindow        bool
 	fb              feedbackView
 	fbAbout         map[string]*widget.Clickable
 	fbBeta          map[core.BetaFeature]*[2]widget.Clickable
@@ -309,11 +310,14 @@ type UI struct {
 	promptImages                PromptImageSource
 	wakeBoxes                   map[core.ID]*wakeBox
 	history                     uiview.HistorySource
+	commits                     uiview.CommitSource
+	commitTab                   commitTabView
 	diagrams                    uiview.DiagramSource
 	diagramOps                  diagramOps
 	windowFocused, reduceMotion bool
 	noticesHeight               int
 	noticeBoxMax                int
+	rollingRowsAt               map[string]*rollingRowState
 	mainX                       int
 	footAsks                    []image.Rectangle
 	rightOfMain                 int
@@ -322,16 +326,19 @@ type UI struct {
 	atOnceDrawn uint64
 	nest        nestHold
 
-	pressAt     time.Time
-	held        heldKeys
-	heldFilters []event.Filter
-	handsAt     time.Time
-	keyAt       time.Time
-	buttons     pointer.Buttons
-	line        keysLine
-	resize      resizeMode
-	resizeKeys  []event.Filter
-	pressMods   key.Modifiers
+	pressAt      time.Time
+	held         heldKeys
+	heldFilters  []event.Filter
+	handsAt      time.Time
+	proposalSeen map[core.ID]bool
+	goProposal   *proposalGo
+	proposalOpen map[core.ID]*widget.Clickable
+	keyAt        time.Time
+	buttons      pointer.Buttons
+	line         keysLine
+	resize       resizeMode
+	resizeKeys   []event.Filter
+	pressMods    key.Modifiers
 
 	dangerIDs []string
 
@@ -359,6 +366,7 @@ type UI struct {
 	pingBtns            map[core.ID]*shipview.PingButtons
 	pingsDrawn          []core.ID
 	pingMore            widget.Clickable
+	settingsWaiting     int
 	noticeMore          widget.Clickable
 	balloonKeys         balloonKeys
 	pingDismissAll      widget.Clickable
@@ -448,6 +456,7 @@ func New(th *theme.Theme, state *core.State, sink *uiview.Sink, shells uiview.Sh
 	u.sides = newSides()
 	u.rowLines = newRowLines()
 	u.Prs.List.Axis = layout.Vertical
+	u.Br.Branch = true
 	u.PrTab.List.Axis = layout.Vertical
 	u.Spaces.List.Axis = layout.Vertical
 	u.Agents.List.Axis = layout.Vertical
@@ -555,6 +564,9 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 			u.line.pressCame()
 			if e.Buttons == pointer.ButtonSecondary {
 				u.diff.MenuRow = -1
+				if u.commitTab.diff != nil {
+					u.commitTab.diff.MenuRow = -1
+				}
 				for k, sc := range u.ShipSteps {
 					if sc != nil {
 						u.shipPanes[k].MenuRow = -1
@@ -625,11 +637,12 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	u.PollPushDialog()
 	u.pollRemoveAsk()
 	u.pollSheetAgain()
+	u.pollProposals()
 	u.pollStartFromAsk()
 	u.pollEndHelper()
 	u.pollRestartEngine()
 	u.containOver(gtx, "the approval card", u.LayoutApprovalSheet, nil)
-	u.layoutFeedback(gtx)
+	u.tickFeedback()
 	u.containOver(gtx, "the budget for a while", u.layoutBudgetWhileSheet, func() { u.usageTab.CloseSheet() })
 	u.containOver(gtx, "the popup", u.layoutPopup, func() { u.popup = popupState{} })
 	u.containOver(gtx, "the quit's wait", u.layoutQuitWait, func() { u.quitWait = nil })

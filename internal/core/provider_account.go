@@ -105,8 +105,8 @@ func (s *State) OwnSignInDefault(p Provider) bool {
 }
 
 func (s *State) ProviderAccountFor(paneID ID, p Provider) (Account, AccountSource, bool) {
-	sp, wt, pane, ok := s.Pane(paneID)
-	sandboxed := ok && (wt.RemEnv != "" || s.RunsSandboxed(paneID))
+	sp, _, pane, ok := s.Pane(paneID)
+	sandboxed := ok && s.OpencodeBoxed(paneID)
 	if ok {
 		if id := pane.ProviderPicks[p]; id != "" {
 			if id == OpencodeOwnSignIn && !sandboxed {
@@ -280,11 +280,10 @@ func (s *State) CanMoveAccount(paneID ID) bool {
 	if !s.OpencodePane(paneID) {
 		return len(s.SwitchAccounts(paneID)) >= 2
 	}
-	_, wt, _, ok := s.Pane(paneID)
-	if !ok {
+	if _, _, _, ok := s.Pane(paneID); !ok {
 		return false
 	}
-	own := !s.RunsSandboxed(paneID) && wt.RemEnv == ""
+	own := !s.OpencodeBoxed(paneID)
 	for _, p := range Providers {
 		n := len(s.SwitchProviderAccounts(paneID, p))
 		if own {

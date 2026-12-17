@@ -167,7 +167,7 @@ func (a *App) ownConversations(pane core.ID) string {
 }
 
 func (a *App) readClaudeImages(conv string, from int64) ([]agent.ClaudeImage, int64, error) {
-	f, err := a.Files.Open(conv)
+	f, err := openTranscript(a.Files, conv)
 	if err != nil {
 		return nil, from, err
 	}
@@ -345,7 +345,7 @@ func (a *App) openTokenImage(pane core.ID, key string, system bool) {
 	open := func(path string) {
 		a.afterReads(func(l *pathLook) {
 			if system || !a.openInEditor(l, pane, path, "") {
-				a.openInSystem(l, path)
+				a.openInSystem(l, path, func(string) {})
 			}
 		})
 	}

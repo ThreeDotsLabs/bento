@@ -53,7 +53,7 @@ func (k ApprovalKind) LeavesApp() string {
 	case KindSendPrompt:
 		return "leaves the app"
 	case KindReply, KindComment, KindReview, KindOpenPR, KindMergeOn, KindShipReply, KindRequestReview, KindUpdatePR, KindRunCI, KindUpdateIssue, KindOpenIssue, KindStarBento:
-		return "posts to GitHub"
+		return "posts to code host"
 	case KindPush:
 		return "leaves the Mac"
 	case KindMCPCall:
@@ -64,7 +64,7 @@ func (k ApprovalKind) LeavesApp() string {
 
 func (it ApprovalItem) LeavesApp() string {
 	s := it.Kind.LeavesApp()
-	if s == "posts to GitHub" {
+	if s == "posts to code host" {
 		return "posts to " + it.PRWords().SiteName()
 	}
 	return s
@@ -295,6 +295,7 @@ type ApprovalCard struct {
 	Caller            ID                `json:"caller"`
 	CallerName        string            `json:"callerName,omitempty"`
 	Items             []ApprovalItem    `json:"items"`
+	GaveShow          bool              `json:"gaveShow,omitempty"`
 	Waiting           bool              `json:"waiting,omitempty"`
 	WaitingSince      time.Time         `json:"waitingSince,omitzero"`
 	Away              bool              `json:"away,omitempty"`
@@ -436,7 +437,10 @@ func (c ApprovalCard) Summary() string {
 	if n == 1 {
 		text = "1 change"
 	}
-	if n > 0 && c.Items[0].Kind != "" {
+	switch {
+	case n > 0 && TeamAllows(c.Items[0]):
+		text += " · allow " + c.Items[0].Param(ChangeParamSpaceName) + "'s space.yml"
+	case n > 0 && c.Items[0].Kind != "":
 		text += " · " + c.Items[0].Kind.Label()
 	}
 	return text

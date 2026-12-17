@@ -30,15 +30,22 @@ type ignoredRowWords struct {
 func (w ignoredRowWords) said(goes bool, to, staysOn string) string {
 	switch {
 	case w.keys && goes:
-		return w.size + " · keys or tokens: they go to " + to
+		return "to " + to + " · keys or tokens · " + w.size
 	case w.keys:
-		return w.size + " · keys or tokens · stays on " + staysOn
+		return "on " + staysOn + " · keys or tokens · " + w.size
 	case goes:
-		return w.size + " · goes to " + to
+		return "to " + to + " · " + w.size
 	case w.over:
-		return w.size + ", so it starts unticked · stays on " + staysOn + " · tick it to send it too"
+		return "on " + staysOn + " · " + w.size + ", so it starts unticked · tick it to send it too"
 	}
-	return w.size + " · stays on " + staysOn
+	return "on " + staysOn + " · " + w.size
+}
+
+func goesKind(goes bool) string {
+	if goes {
+		return "Goes"
+	}
+	return "Stays"
 }
 
 func (m movedIgnored) rewords(t sheetTicks, on []bool) map[string]uiview.RowWords {
@@ -48,7 +55,7 @@ func (m movedIgnored) rewords(t sheetTicks, on []bool) map[string]uiview.RowWord
 	out := make(map[string]uiview.RowWords, len(m.words))
 	for _, w := range m.words {
 		goes := m.mode == core.IgnoredAll || t.on(on, w.id)
-		out[w.id] = uiview.RowWords{Name: w.name, What: w.said(goes, m.to, m.staysOn)}
+		out[w.id] = uiview.RowWords{Name: w.name, What: w.said(goes, m.to, m.staysOn), Kind: goesKind(goes)}
 	}
 	return out
 }
@@ -127,17 +134,18 @@ func ignoredRowsChose(spec *uiview.ConfirmSpec, f core.MoveFacts, remEnv core.ID
 		if ig.Over {
 			sz = "big (over " + sizeWords(core.MoveIgnoredCap) + ")"
 		}
-		row := uiview.ConfirmRow{Id: prefix + ig.Path, Kind: "Ignored", Name: middle(ig.Path, 52), Tick: true, On: c.Starts(ig.Path, ig.Over)}
+		row := uiview.ConfirmRow{Id: prefix + ig.Path, Name: middle(ig.Path, 52), Tick: true, On: c.Starts(ig.Path, ig.Over), KindAccent: true}
 		w := ignoredRowWords{id: row.Id, name: row.Name, size: sz, keys: keys, over: ig.Over}
 		switch {
 		case keys && keep.TakesNoKeys():
 			row.Greyed, row.On, row.What = "stays on "+staysOn+": "+keep.NoKeysWhy(), false, sz
+			row.Kind = goesKind(false)
 			m.keysStay = append(m.keysStay, ig.Path)
 		case keys:
 			row.Warn = true
 			fallthrough
 		default:
-			row.What = w.said(row.On, to, staysOn)
+			row.What, row.Kind = w.said(row.On, to, staysOn), goesKind(row.On)
 			m.words = append(m.words, w)
 		}
 		spec.Rows = append(spec.Rows, row)
@@ -164,7 +172,7 @@ func (m movedIgnored) foldedLine(spec *uiview.ConfirmSpec, f core.MoveFacts) {
 		if restN > restOn {
 			what += ", " + kit.Plural(restN-restOn, "big one (over 200 MB) stays", "big ones (over 200 MB) stay")
 		}
-		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-ignored-more", Kind: "Ignored", Name: kit.Plural(restN, "more folder git ignores", "more folders git ignores") + " · " + sizeWords(restSize), What: what, Prose: true})
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-ignored-more", Kind: goesKind(restOn > 0), KindAccent: restOn > 0, Name: kit.Plural(restN, "more folder git ignores", "more folders git ignores") + " · " + sizeWords(restSize), What: what, Prose: true})
 	}
 }
 

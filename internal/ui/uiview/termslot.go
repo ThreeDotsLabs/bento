@@ -151,4 +151,8 @@ type SlotView struct {
 
 const InSheetWords = "Shown larger above"
 
+const InFieldWords = "In the New Worktree field above"
+
+const FieldComingWords = "Opens in New Worktree when you pause"
+
 const ManagedMCPWords = "Your organisation manages MCP on this Mac: bento's tools aren't available here"

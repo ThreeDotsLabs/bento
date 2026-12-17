@@ -49,6 +49,8 @@ type File struct {
 	HasSandbox           bool
 	Hash                 string
 	Mine                 map[string]bool
+	Closed               string
+	MineText             []byte
 }
 
 func (f File) IsMine(section, key string) bool { return f.Mine[section+"."+key] }
@@ -58,7 +60,7 @@ func (f File) AccountMine() bool { return f.Mine["account"] }
 func (f File) SandboxTypo() *Error {
 	for _, u := range f.Unknown {
 		if strings.HasPrefix(u.Key, "sandbox.") {
-			return &Error{Path: u.Path, Line: u.Line, Msg: u.Key + " isn't a sandbox key bento knows", Typo: true}
+			return &Error{Path: u.Path, Line: u.Line, Msg: u.Key + " isn't a sandbox key Bento knows", Typo: true}
 		}
 	}
 	return nil
@@ -91,7 +93,7 @@ func setTop(fsys files.FS, root string, l Layer, key, value string, read func(Co
 	}
 	value = strings.TrimSpace(value)
 	if l == Mine && value != "" {
-		if b, err := fsys.ReadFile(filepath.Join(root, Project.Rel())); err == nil {
+		if b, err := ReadIn(fsys, root, filepath.Join(root, Project.Rel())); err == nil {
 			if c, err := Parse(Project.Rel(), b); err == nil && read(c) == value {
 				value = ""
 			}
@@ -108,8 +110,11 @@ func setTop(fsys files.FS, root string, l Layer, key, value string, read func(Co
 
 func editTop(fsys files.FS, root string, l Layer, key, value string, read func(Config) string) error {
 	rel := l.Rel()
-	path := filepath.Join(root, rel)
-	b, err := fsys.ReadFile(path)
+	path, err := layerFile(root, l)
+	if err != nil {
+		return err
+	}
+	b, err := ReadIn(fsys, root, path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return &Error{Path: rel, Msg: err.Error(), Err: err}
 	}
@@ -161,13 +166,13 @@ func editTop(fsys files.FS, root string, l Layer, key, value string, read func(C
 	if read(c) != value {
 		return &Error{Path: rel, Msg: "can't edit " + key + " automatically; change it in the file"}
 	}
-	if err := fsys.MkdirAll(filepath.Join(root, Dir), 0o755); err != nil {
-		return &Error{Path: Dir, Msg: err.Error(), Err: err}
+	if err := onlySet(l, b, []byte(out), []string{key}); err != nil {
+		return err
 	}
 	if err := EnsureGitignore(fsys, root); err != nil {
 		return err
 	}
-	if err := WriteAtomic(fsys, path, []byte(out)); err != nil {
+	if err := writeOwn(fsys, root, path, []byte(out), []string{key}); err != nil {
 		return &Error{Path: rel, Msg: err.Error(), Err: err}
 	}
 	return nil
@@ -194,7 +199,11 @@ type Texts [2][]byte
 func ReadTexts(fsys files.FS, root string) (Texts, error) {
 	var texts Texts
 	for _, l := range []Layer{Project, Mine} {
-		b, err := fsys.ReadFile(filepath.Join(root, l.Rel()))
+		p := LayerPath(fsys, root, l)
+		if p == "" {
+			continue
+		}
+		b, err := ReadIn(fsys, root, p)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -210,13 +219,17 @@ func ReadTexts(fsys files.FS, root string) (Texts, error) {
 }
 
 func FromTexts(root string, texts Texts) (File, error) {
-	if texts[Project] != nil {
-		texts[Project] = held(root, texts[Project])
+	if texts[Project] == nil || len(Held(root)) == 0 {
+		return FromText(texts[Project], texts[Mine])
 	}
-	return FromText(texts[Project], texts[Mine])
+	return fromText(texts[Project], texts[Mine], func(doc *yaml.Node) string { return holdDoc(root, doc) }, Held(root))
 }
 
 func FromText(project, mine []byte) (File, error) {
+	return fromText(project, mine, nil, nil)
+}
+
+func fromText(project, mine []byte, hold func(*yaml.Node) string, heldKeys map[string]string) (File, error) {
 	var f File
 	docs := make([]*yaml.Node, 2)
 	var rules [2][]core.MCPToolRule
@@ -232,7 +245,14 @@ func FromText(project, mine []byte) (File, error) {
 		}
 		fmt.Fprintf(h, "%d:%d:", l, len(b))
 		h.Write(b)
-		doc, c, err := parse(l.Rel(), b)
+		var hook func(*yaml.Node)
+		if l == Project && hold != nil {
+			hook = func(doc *yaml.Node) { f.Closed = hold(doc) }
+			for _, k := range sortedKeys(heldKeys) {
+				fmt.Fprintf(h, "held:%s=%s;", k, heldKeys[k])
+			}
+		}
+		doc, c, err := parseWith(l.Rel(), b, hook)
 		if err != nil {
 			return f, err
 		}
@@ -249,7 +269,7 @@ func FromText(project, mine []byte) (File, error) {
 		if l == Project {
 			f.Shared, f.Project = true, c
 		} else {
-			f.Local = true
+			f.Local, f.MineText = true, b
 		}
 	}
 	f.Hash = hex.EncodeToString(h.Sum(nil))
@@ -292,6 +312,10 @@ func Parse(rel string, b []byte) (Config, error) {
 }
 
 func parse(rel string, b []byte) (*yaml.Node, Config, error) {
+	return parseWith(rel, b, nil)
+}
+
+func parseWith(rel string, b []byte, hook func(*yaml.Node)) (*yaml.Node, Config, error) {
 	if line := conflictLine(b); line > 0 {
 		return nil, Config{}, &Error{Path: rel, Line: line, Msg: "a merge conflict starts here: resolve it in the file", Conflict: true}
 	}
@@ -305,6 +329,12 @@ func parse(rel string, b []byte) (*yaml.Node, Config, error) {
 			}
 		}
 		return nil, Config{}, &Error{Path: rel, Line: line, Msg: msg}
+	}
+	if m := mergeKey(&doc); m != nil {
+		return nil, Config{}, &Error{Path: rel, Line: m.Line, Msg: "a YAML merge (<<) isn't read here: write its keys out"}
+	}
+	if hook != nil {
+		hook(&doc)
 	}
 	c, err := decoder{rel: rel}.config(&doc)
 	return &doc, c, err
@@ -549,7 +579,8 @@ func SetSandbox(fsys files.FS, root string, l Layer, sb core.Sandbox, keys []str
 func setToolchains(fsys files.FS, root string, l Layer, want map[string]string) error {
 	read := func(l Layer) map[string]string {
 		out := map[string]string{}
-		b, _ := fsys.ReadFile(filepath.Join(root, l.Rel()))
+		p, _ := layerFile(root, l)
+		b, _ := ReadIn(fsys, root, p)
 		for k, at := range Lookup(b, "tools.*") {
 			var v string
 			if yaml.Unmarshal([]byte(at.Text), &v) != nil {
@@ -638,6 +669,14 @@ func SetFrozenPackages(fsys files.FS, root string, l Layer, fp *core.FrozenPacka
 	if fp == nil {
 		return SetValue(fsys, root, l, "frozen-packages", "")
 	}
+	b, err := yaml.Marshal(frozenPackagesNode(*fp))
+	if err != nil {
+		return err
+	}
+	return SetValue(fsys, root, l, "frozen-packages", string(b))
+}
+
+func frozenPackagesNode(fp core.FrozenPackages) *yaml.Node {
 	m := mapping()
 	put(m, "snapshot", str(fp.Snapshot))
 	for _, name := range slices.Sorted(maps.Keys(fp.Packages)) {
@@ -651,11 +690,7 @@ func SetFrozenPackages(fsys files.FS, root string, l Layer, fp *core.FrozenPacka
 		put(pm, "sha256", sm)
 		put(m, name, pm)
 	}
-	b, err := yaml.Marshal(m)
-	if err != nil {
-		return err
-	}
-	return SetValue(fsys, root, l, "frozen-packages", string(b))
+	return m
 }
 
 func frozenNode(ft core.FrozenTool) *yaml.Node {
@@ -764,7 +799,7 @@ func setPackages(fsys files.FS, root string, l Layer, want []string) error {
 		text = "[" + strings.Join(quoted, ", ") + "]"
 	}
 	if l == Mine && text != "" {
-		if b, err := fsys.ReadFile(filepath.Join(root, Project.Rel())); err == nil {
+		if b, err := ReadIn(fsys, root, filepath.Join(root, Project.Rel())); err == nil {
 			if at, ok := Lookup(b, "packages")["packages"]; ok && SameValue(at.Text, text) {
 				text = ""
 			}
@@ -780,7 +815,7 @@ func setPackages(fsys files.FS, root string, l Layer, want []string) error {
 }
 
 func offOverProject(fsys files.FS, root string, set map[string]*yaml.Node, read func(Config) map[string]*yaml.Node) func(Config) map[string]*yaml.Node {
-	b, err := fsys.ReadFile(filepath.Join(root, Project.Rel()))
+	b, err := ReadIn(fsys, root, filepath.Join(root, Project.Rel()))
 	if err != nil {
 		return read
 	}
@@ -887,7 +922,11 @@ func editMCP(fsys files.FS, root string, l Layer, change func(*core.MCPSettings)
 	if st, err := fsys.Stat(root); err != nil || !st.IsDir() {
 		return &Error{Path: root, Msg: "repository directory not found"}
 	}
-	b, err := fsys.ReadFile(filepath.Join(root, l.Rel()))
+	path, err := layerFile(root, l)
+	if err != nil {
+		return err
+	}
+	b, err := ReadIn(fsys, root, path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return &Error{Path: l.Rel(), Msg: err.Error(), Err: err}
 	}
@@ -911,7 +950,7 @@ func write(fsys files.FS, root string, l Layer, section string, set map[string]*
 		return &Error{Path: root, Msg: "repository directory not found"}
 	}
 	if l == Mine {
-		if b, err := fsys.ReadFile(filepath.Join(root, Project.Rel())); err == nil {
+		if b, err := ReadIn(fsys, root, filepath.Join(root, Project.Rel())); err == nil {
 			if c, err := Parse(Project.Rel(), b); err == nil {
 				project := read(c)
 				for k, v := range set {
@@ -961,8 +1000,11 @@ func withoutProjects(v, project *yaml.Node) *yaml.Node {
 
 func edit(fsys files.FS, root string, l Layer, section string, set map[string]*yaml.Node, read func(Config) map[string]*yaml.Node) error {
 	rel := l.Rel()
-	path := filepath.Join(root, rel)
-	b, err := fsys.ReadFile(path)
+	path, err := layerFile(root, l)
+	if err != nil {
+		return err
+	}
+	b, err := ReadIn(fsys, root, path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return &Error{Path: rel, Msg: err.Error(), Err: err}
 	}
@@ -986,18 +1028,21 @@ func edit(fsys files.FS, root string, l Layer, section string, set map[string]*y
 		return fmt.Errorf("can't edit %s automatically: %w", rel, err)
 	}
 	got := read(c)
+	keys := make([]string, 0, len(set))
 	for k, v := range set {
 		if text(k, got[k]) != text(k, v) {
 			return &Error{Path: rel, Msg: fmt.Sprintf("can't edit %s.%s automatically; change it in the file", section, k)}
 		}
+		keys = append(keys, JoinPath(section, k))
 	}
-	if err := fsys.MkdirAll(filepath.Join(root, Dir), 0o755); err != nil {
-		return &Error{Path: Dir, Msg: err.Error(), Err: err}
+	slices.Sort(keys)
+	if err := onlySet(l, b, []byte(out), keys); err != nil {
+		return err
 	}
 	if err := EnsureGitignore(fsys, root); err != nil {
 		return err
 	}
-	if err := WriteAtomic(fsys, path, []byte(out)); err != nil {
+	if err := writeOwn(fsys, root, path, []byte(out), keys); err != nil {
 		return &Error{Path: rel, Msg: err.Error(), Err: err}
 	}
 	return nil
@@ -1041,7 +1086,7 @@ const gitignoreContent = "# Written by the app: personal space settings stay out
 func EnsureGitignore(fsys files.FS, root string) error {
 	rel := filepath.Join(Dir, ".gitignore")
 	path := filepath.Join(root, rel)
-	b, err := fsys.ReadFile(path)
+	b, err := ReadIn(fsys, root, path)
 	switch {
 	case err == nil && bytes.Contains(b, []byte("*.local.yml")):
 		return nil
@@ -1050,51 +1095,49 @@ func EnsureGitignore(fsys files.FS, root string) error {
 	case err != nil && !errors.Is(err, os.ErrNotExist):
 		return &Error{Path: rel, Msg: err.Error(), Err: err}
 	}
-	if err := fsys.MkdirAll(filepath.Join(root, Dir), 0o755); err != nil {
-		return &Error{Path: Dir, Msg: err.Error(), Err: err}
-	}
-	if err := fsys.WriteFile(path, []byte(gitignoreContent), 0o644); err != nil {
+	if err := ReplaceIn(fsys, root, path, []byte(gitignoreContent)); err != nil {
 		return &Error{Path: rel, Msg: err.Error(), Err: err}
 	}
 	return nil
 }
 
 func WriteAtomic(fsys files.FS, path string, b []byte) error {
-	before, _ := fsys.ReadFile(path)
-	if err := writeAtomic(fsys, path, b); err != nil {
+	return writeOwn(fsys, "", path, b, nil)
+}
+
+func WriteIn(fsys files.FS, root, path string, b []byte) error {
+	return writeOwn(fsys, root, path, b, nil)
+}
+
+func writeOwn(fsys files.FS, root, path string, b []byte, set []string) error {
+	before, _ := ReadIn(fsys, root, path)
+	if err := ReplaceIn(fsys, root, path, b); err != nil {
 		return err
 	}
-	noteOwn(path, before, b)
+	if _, carried := fsys.(carriedFS); !carried {
+		noteOwn(path, before, b, set)
+	}
 	return nil
 }
 
-func writeAtomic(fsys files.FS, path string, b []byte) error {
-	mode := os.FileMode(0o644)
-	if st, err := fsys.Stat(path); err == nil {
-		mode = st.Mode().Perm()
+func Carried(fsys files.FS) files.FS {
+	if _, ok := fsys.(carriedFS); ok {
+		return fsys
 	}
-	f, err := fsys.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	return carriedFS{fsys}
+}
+
+type carriedFS struct{ files.FS }
+
+func WriteNew(fsys files.FS, root string, l Layer, header string, c Config) error {
+	path, err := layerFile(root, l)
 	if err != nil {
 		return err
 	}
-	defer fsys.Remove(f.Name())
-	if _, err := f.Write(b); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Chmod(mode); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return fsys.Rename(f.Name(), path)
-}
-
-func WriteNew(fsys files.FS, root string, l Layer, header string, c Config) error {
-	path := filepath.Join(root, l.Rel())
-	if _, err := fsys.Stat(path); err == nil {
+	if there, err := ExistsIn(fsys, root, path); there || err != nil {
+		if err != nil {
+			return &Error{Path: l.Rel(), Msg: err.Error(), Err: err}
+		}
 		return nil
 	}
 	b := Render(header, c)
@@ -1104,13 +1147,26 @@ func WriteNew(fsys files.FS, root string, l Layer, header string, c Config) erro
 	if _, err := Parse(l.Rel(), b); err != nil {
 		return err
 	}
-	if err := fsys.MkdirAll(filepath.Join(root, Dir), 0o755); err != nil {
-		return &Error{Path: Dir, Msg: err.Error(), Err: err}
-	}
 	if err := EnsureGitignore(fsys, root); err != nil {
 		return err
 	}
-	return WriteAtomic(fsys, path, b)
+	return WriteIn(fsys, root, path, b)
 }
 
 func stripCommentBytes(b []byte) []byte { return []byte(stripComments(string(b))) }
+
+func mergeKey(n *yaml.Node) *yaml.Node {
+	if n.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if k := n.Content[i]; k.Kind == yaml.ScalarNode && k.ShortTag() == "!!merge" {
+				return k
+			}
+		}
+	}
+	for _, c := range n.Content {
+		if m := mergeKey(c); m != nil {
+			return m
+		}
+	}
+	return nil
+}

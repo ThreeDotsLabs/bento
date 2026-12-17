@@ -590,13 +590,32 @@ func ownFolder(fsys files.FS, dir string) (tree, error) {
 		return tree{}, err
 	}
 	defer parent.close()
-	name := filepath.Base(dir)
-	if st, err := parent.stat(name); err == nil && kindOf(st) == unix.S_IFLNK {
-		if err := unix.Unlinkat(parent.fd, name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
-			return tree{}, &fs.PathError{Op: "remove", Path: dir, Err: err}
+	return parent.own(filepath.Base(dir))
+}
+
+func (t tree) own(name string) (tree, error) {
+	if st, err := t.stat(name); err == nil && kindOf(st) == unix.S_IFLNK {
+		if err := unix.Unlinkat(t.fd, name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+			return tree{}, &fs.PathError{Op: "remove", Path: filepath.Join(t.path, name), Err: err}
 		}
 	}
-	return parent.walk(true, name)
+	return t.walk(true, name)
+}
+
+func ownWritable(fsys files.FS, dir string) error {
+	t, err := ownFolder(fsys, dir)
+	if err != nil {
+		return err
+	}
+	defer t.close()
+	var st unix.Stat_t
+	if err := unix.Fstat(t.fd, &st); err != nil {
+		return &fs.PathError{Op: "stat", Path: dir, Err: err}
+	}
+	if int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("%s isn't yours: bento doesn't give it to a sandbox", dir)
+	}
+	return nil
 }
 
 func (t tree) relink(name, source string) error {

@@ -157,11 +157,7 @@ func (u *ShipView) TeamCommitOnCard(gtx layout.Context, card core.ApprovalCard, 
 	head := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return r.Tick.Layout(gtx, kit.Labelled(x.SecID("tick", ""), func(gtx layout.Context) layout.Dimensions {
-					return layout.UniformInset(1).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.CheckFace(gtx, u.Icons().Tick, !it.Off, r.Tick.Hovered(), false)
-					})
-				}))
+				return u.TickBox(&r.Tick, x.SecID("tick", ""), !it.Off).Layout(gtx)
 			}),
 			kit.Hspace(8),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.StepNumber(gtx, StepOf(card, it), theme.TextDim) }),

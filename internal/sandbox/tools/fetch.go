@@ -30,8 +30,9 @@ func FetchSigned(ctx context.Context, fsys files.FS, client *http.Client, dir, u
 	if err := fsys.MkdirAll(dir, 0o700); err != nil {
 		return "", 0, release.NotKept(what, err)
 	}
-	if client == nil {
-		client = &http.Client{Timeout: 10 * time.Minute}
+	c := http.Client{Timeout: 10 * time.Minute}
+	if client != nil {
+		c = *client
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -44,8 +45,9 @@ func FetchSigned(ctx context.Context, fsys files.FS, client *http.Client, dir, u
 			v = scheme + " " + token
 		}
 		req.Header.Set(name, v)
+		c.CheckRedirect = release.KeepSignIn([]string{name})
 	}
-	res, err := client.Do(req)
+	res, err := c.Do(req)
 	if err != nil {
 		return "", 0, notFetched{text: "its download didn't come (" + strings.TrimSuffix(said.Of(err), ".") + ")", err: err}
 	}

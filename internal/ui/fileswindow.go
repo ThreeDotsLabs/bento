@@ -32,6 +32,7 @@ type filesView struct {
 	refreshed      map[core.ID]time.Time
 	retry, copyErr widget.Clickable
 	selSeen        [2]selSeen
+	hide           filesHide
 }
 
 func (u *UI) activeWorktreeRow() (*core.Space, int, *core.Worktree, bool) {
@@ -55,7 +56,11 @@ func (v *filesView) rows(u *UI) []uiview.TreeRow {
 	if !ok {
 		return nil
 	}
-	if f := u.projectFilter("files", wt.ID); f.Active() {
+	f := u.projectFilter("files", wt.ID)
+	if u.hidesUnchanged() && !sp.NoGit {
+		return u.changedFileRows(nil, sp, idx, wt, f)
+	}
+	if f.Active() {
 		return u.FilteredFileRows(nil, sp, idx, wt, f)
 	}
 	return u.AllFileRows(nil, sp, idx, wt)
@@ -97,6 +102,9 @@ func (v *filesView) layout(u *UI) layout.Widget {
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return v.hideButton(u, gtx, sp, wt, 22)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.ButtonTip(gtx, "files:locate", "Select Opened File", &v.locate, keymap.SelectOpenedFile, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
 						return u.IconButton(gtx, &v.locate.Clickable, "files:locate", u.icons.Locate, false, 22)
 					})
@@ -113,14 +121,18 @@ func (v *filesView) layout(u *UI) layout.Widget {
 				return u.EmptyHint(gtx, "No worktree open.")
 			}
 			return u.layoutFilesStatus(gtx, *wt, func(gtx layout.Context) layout.Dimensions {
-				return v.layoutBody(u, gtx, wt, flt)
+				return v.layoutBody(u, gtx, sp, wt, flt)
 			})
 		})
 	}
 }
 
-func (v *filesView) layoutBody(u *UI, gtx layout.Context, wt *core.Worktree, flt *uiview.TreeFilter) layout.Dimensions {
+func (v *filesView) layoutBody(u *UI, gtx layout.Context, sp *core.Space, wt *core.Worktree, flt *uiview.TreeFilter) layout.Dimensions {
+	if v.hide.showAll.Clicked(gtx) {
+		u.sink.Push(core.SetFilesHideUnchanged{On: false})
+	}
 	v.track(u, wt.ID)
+	v.updateHold(u, gtx, wt.ID)
 	u.TreeFilterInput(gtx, flt, uiview.TreeFilterNav{
 		Step: func(n int) {
 			if stepFileMatch(v.rows(u), wt.ID, &u.FilesSelFile, n) {
@@ -130,9 +142,21 @@ func (v *filesView) layoutBody(u *UI, gtx layout.Context, wt *core.Worktree, flt
 		Open: func() { u.openFileMatch(v.rows(u), wt.ID, &u.FilesSelFile) },
 	})
 	rows := v.rows(u)
+	v.keepSelection(u, rows, wt.ID)
+	hiding := u.hidesUnchanged() && !sp.NoGit
+	foot := func(gtx layout.Context) layout.Dimensions {
+		if !hiding {
+			return layout.Dimensions{}
+		}
+		return v.layoutHideFoot(u, gtx, wt.ID, flt)
+	}
 	if flt.Open {
 		count, none := "", false
-		if flt.Active() && flt.Project != nil {
+		if hiding && flt.Active() {
+			if n, ok := u.changedCount(wt.ID, flt); ok {
+				count, none = filesWord(n), n == 0
+			}
+		} else if flt.Active() && flt.Project != nil {
 			count, none = projectFilterCount(flt.Project), flt.Project.Total == 0
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -142,18 +166,34 @@ func (v *filesView) layoutBody(u *UI, gtx layout.Context, wt *core.Worktree, flt
 				})
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if hiding && len(rows) == 0 {
+					return v.layoutHideEmpty(u, gtx, wt.ID, flt)
+				}
 				if flt.Active() && len(rows) == 0 {
 					return u.TreeFilterEmpty(gtx, flt, "files")
 				}
 				return v.layoutRows(u, gtx, rows, wt.ID)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if hiding {
+					return u.TreeFilterFoot(gtx, flt, "files")
+				}
 				return u.projectFilterFoot(gtx, flt, "files", *wt, theme.Pad)
 			}),
+			layout.Rigid(foot),
 		)
+	}
+	if hiding && len(rows) == 0 {
+		return v.layoutHideEmpty(u, gtx, wt.ID, flt)
 	}
 	if len(rows) == 0 {
 		return u.EmptyHint(gtx, "No files.")
+	}
+	if hiding {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return v.layoutRows(u, gtx, rows, wt.ID) }),
+			layout.Rigid(foot),
+		)
 	}
 	return v.layoutRows(u, gtx, rows, wt.ID)
 }
@@ -189,6 +229,12 @@ func (v *filesView) layoutRows(u *UI, gtx layout.Context, rows []uiview.TreeRow,
 	u.FileDragArea(gtx, h.Key)
 	defer u.LayoutFileDragChip(gtx, h.Key)
 	spare := max(gtx.Constraints.Max.Y-len(rows)*gtx.Dp(theme.RowHeight), 0)
+	return v.hide.hover.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return v.layoutList(u, gtx, rows, wt, h, spare)
+	})
+}
+
+func (v *filesView) layoutList(u *UI, gtx layout.Context, rows []uiview.TreeRow, wt core.ID, h uiview.FileHost, spare int) layout.Dimensions {
 	return kit.LayoutList(gtx, &v.list.List, len(rows)+1, func(gtx layout.Context, i int) layout.Dimensions {
 		if i < len(rows) {
 			return u.LayoutFileRow(gtx, rows[i], h)
@@ -250,6 +296,7 @@ func (v *filesView) track(u *UI, wt core.ID) {
 	}
 	for dir := path.Dir(p); dir != "." && dir != ""; dir = path.Dir(dir) {
 		u.DirOpen.Set(uiview.DirKey(wt, dir), true)
+		delete(u.ChangedFolds, uiview.DirKey(wt, dir))
 	}
 	u.FilesSelFile = uiview.DirKey(wt, p)
 	v.scrollTo = true
@@ -305,7 +352,9 @@ func (u *UI) navigateFiles(e key.Event) bool {
 	case key.NameDownArrow:
 		u.stepFiles(1)
 	case key.NameLeftArrow, key.NameRightArrow:
-		if i >= 0 {
+		if i >= 0 && e.Name == key.NameRightArrow && rows[i].File.OwnFold && rows[i].File.ForcedOpen {
+			u.stepFiles(1)
+		} else if i >= 0 {
 			u.FoldFileRow(rows[i], e.Name == key.NameRightArrow, &u.FilesSelFile)
 			u.files.scrollTo = true
 		}

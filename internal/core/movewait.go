@@ -209,6 +209,8 @@ func (s *State) MoveWaitSays(paneID ID, now time.Time) (when, buttons string, ok
 			host = s.placeName(wt.RemEnv)
 		}
 		return "once " + cmpOr(host, "its remote environment") + " answers", "Cancel or Try Now", true
+	case ag != nil && pc.Now && s.turnHeld(p, ag) && pc.NowSince.IsZero() && s.moveNowHeld(p):
+		return MoveNowHeldWords(s.moveToName(*pc)) + ", then its turn stops", "Cancel", true
 	case ag != nil && pc.Now && s.turnHeld(p, ag) && !pc.NowSince.IsZero():
 		if p.MoveNoEsc || !now.IsZero() && !now.Before(pc.NowSince.Add(MoveNowAfter)) {
 			return "though it didn't stop at Esc", "Cancel or Stop " + agent + " and Move", true
@@ -372,6 +374,7 @@ const (
 	MoveNowOwnerSilent
 	MoveNowOwnerLost
 	MoveNowStopHeld
+	MoveNowHeld
 )
 
 func (st MoveNowState) Offers() bool {
@@ -402,11 +405,17 @@ func (s *State) MoveNowStateOf(paneID ID, now time.Time) MoveNowState {
 	if pc == nil {
 		pc = p.MoveBegun
 	}
-	if pc == nil || !pc.Moves || !pc.Now || pc.Starting || pc.NowSince.IsZero() || p.RemEnvLinkDown {
+	if pc == nil || !pc.Moves || !pc.Now || pc.Starting || p.RemEnvLinkDown {
 		return MoveNowNone
 	}
 	ag := s.agentByPane(paneID)
 	if ag == nil || !s.turnHeld(p, ag) {
+		return MoveNowNone
+	}
+	if pc.NowSince.IsZero() {
+		if s.moveNowHeld(p) {
+			return MoveNowHeld
+		}
 		return MoveNowNone
 	}
 	switch {
@@ -455,6 +464,7 @@ func (a *applier) stopForMoveAsked(c StopForMove) error {
 	}
 	_, wt, _, _ := a.s.Pane(p.ID)
 	p.MoveStop = &MoveStop{Move: pc.ID, Since: a.now, Helper: helperEnds(wt, *p, nil)}
+	a.moveEndBegins(p)
 	a.emit(PaneChanged{p.ID})
 	a.emit(MoveStopAsked{PaneID: c.PaneID})
 	return nil
@@ -487,6 +497,7 @@ func (a *applier) moveStopAnswered(c MoveStopEnded) error {
 		next := p.ContinueNext.clone()
 		next.Ended = true
 		p.ContinueNext = &next
+		a.moveEndAnswered(p)
 	}
 	a.emit(PaneChanged{p.ID})
 	ag := a.s.agentByPane(c.PaneID)
@@ -594,6 +605,7 @@ func (a *applier) moveEndsItsProgramFirst(p *Pane, ag *Agent) bool {
 		pc = p.ContinueNext
 	}
 	p.MoveStop = &MoveStop{Move: pc.ID, Since: a.now, Helper: helperEnds(wt, *p, nil)}
+	a.moveEndBegins(p)
 	a.emit(PaneChanged{p.ID})
 	a.emit(MoveStopAsked{PaneID: p.ID})
 	return true

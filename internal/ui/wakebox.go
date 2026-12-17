@@ -102,8 +102,8 @@ func (u *UI) WakeBoxGone(gtx layout.Context, pane core.ID, term event.Tag) {
 			send = true
 		}
 	}
-	if ag, ok := u.wakeDraftOf(pane); ok {
-		u.tellWakeDraft(pane, b, send || ag.WakeDraft.Send)
+	if ag, ok := u.wakeDraftOf(pane); ok && !(ag.WakeDraft.Empty() && b.sent != "") {
+		u.tellWakeDraft(pane, b, send || wakeSends(ag.WakeDraft))
 	}
 	if gtx.Focused(&b.words) {
 		gtx.Execute(key.FocusCmd{Tag: term})
@@ -114,7 +114,7 @@ func (u *UI) WakeBoxGone(gtx layout.Context, pane core.ID, term event.Tag) {
 func (u *UI) tellWakeDraft(pane core.ID, b *wakeBox, send bool) {
 	text := b.words.Text()
 	ag, _ := u.wakeDraftOf(pane)
-	if text == b.sent && send == ag.WakeDraft.Send {
+	if text == b.sent && send == wakeSends(ag.WakeDraft) {
 		return
 	}
 	b.sent = text
@@ -122,6 +122,13 @@ func (u *UI) tellWakeDraft(pane core.ID, b *wakeBox, send bool) {
 		text, send = "", false
 	}
 	u.sink.Push(core.SetWakeDraft{PaneID: pane, Text: text, Images: b.images.images, Send: send})
+}
+
+func wakeSends(d core.WakeDraft) bool {
+	if d.Handing {
+		return d.NextSend
+	}
+	return d.Send
 }
 
 func (u *UI) hideWakeBox(gtx layout.Context, pane core.ID, b *wakeBox, term event.Tag) {
@@ -132,7 +139,7 @@ func (u *UI) hideWakeBox(gtx layout.Context, pane core.ID, b *wakeBox, term even
 
 func (u *UI) wakeBoxKeys(gtx layout.Context, pane core.ID, b *wakeBox, kind core.AgentKind, term event.Tag) {
 	ag, _ := u.wakeDraftOf(pane)
-	sending := ag.WakeDraft.Send
+	sending := wakeSends(ag.WakeDraft)
 	u.promptPasteKeys(gtx, &b.words, &b.images, kind, func() bool { return u.wakeBoxes[pane] == b && b.open })
 	for {
 		ev, ok := gtx.Event(key.Filter{Focus: &b.words, Name: key.NameEscape})
@@ -190,7 +197,7 @@ func (u *UI) WakeBox(gtx layout.Context, pane core.Pane, term event.Tag) layout.
 		b.focusNow = false
 		gtx.Execute(key.FocusCmd{Tag: &b.words})
 	}
-	sending := ag.WakeDraft.Send
+	sending := wakeSends(ag.WakeDraft)
 	refused := ""
 	if ag.Asleep {
 		refused = u.state.WakeRefused(pane.ID)
@@ -318,7 +325,7 @@ func WakeBoxWords(word, to string, sending bool) string {
 	if sending {
 		return "Sends as soon as " + word + " is up" + on + " · " + keymap.Spell("Esc to keep writing")
 	}
-	return "Goes into " + word + "'s prompt" + on + " as soon as it's up · " + keymap.Spell("⇧Return new line · Esc hides, keeps your words · ⌘V images")
+	return "Goes into " + word + "'s prompt" + on + " as soon as it's up · " + keymap.Spell("⇧Return new line · Esc hides the box · ⌘V images")
 }
 
 func (u *UI) wakeBoxTo(pane core.Pane) string {

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/lang/langkit"
+	"github.com/ThreeDotsLabs/bento/internal/adapters/lang/runtimes"
 	"github.com/ThreeDotsLabs/bento/internal/lang/server"
 )
 
@@ -41,9 +42,11 @@ var JREs = langkit.Pins{
 
 type Adapter struct {
 	langkit.Source
-	JREPins  langkit.Pins
-	JavaHome string
-	MacStub  string
+	JREPins   langkit.Pins
+	JavaHome  string
+	MacStub   string
+	JDKs      []runtimes.JDK
+	GradleJDK string
 }
 
 func New() Adapter { return Adapter{} }
@@ -262,6 +265,17 @@ func (a Adapter) Install(ctx context.Context, env server.Env, progress func(stri
 	return server.Binary{Path: jar, Runtime: java.Path, Version: PinnedVersion, Managed: true, Data: env.DataDir, Env: env.CommandEnv()}, nil
 }
 
+func (a Adapter) Fit(_ context.Context, env server.Env, rootDir string) server.Fitted {
+	a.JDKs = runtimes.JDKs(env)
+	jdk, need, why := runtimes.GradleJDK(env.Files, rootDir, a.JDKs)
+	if jdk != nil {
+		a.GradleJDK = jdk.Home
+	}
+	return server.Fitted{Adapter: a, Need: need, Why: why}
+}
+
+func (Adapter) StartFiles() []string { return []string{runtimes.GradleWrapper} }
+
 func (a Adapter) configDir() string {
 	switch a.On() {
 	case langkit.DarwinARM64:
@@ -303,11 +317,45 @@ func (a Adapter) Command(bin server.Binary, rootDir string) *exec.Cmd {
 		"-configuration", configArea(bin.Data),
 		"-data", data,
 	}
-	return langkit.Command(server.Binary{Path: bin.Runtime, Env: bin.Env}, rootDir, args...)
+	env := bin.Env
+	if len(a.JDKs) > 0 && env != nil {
+		homes := make([]string, len(a.JDKs))
+		for i, j := range a.JDKs {
+			homes[i] = j.Home
+		}
+		env = append(append([]string{}, env...), "ORG_GRADLE_PROJECT_org.gradle.java.installations.paths="+strings.Join(homes, ","))
+	}
+	return langkit.Command(server.Binary{Path: bin.Runtime, Env: env}, rootDir, args...)
 }
 
-func (Adapter) InitializationOptions() any { return map[string]any{} }
-func (Adapter) Settings() any              { return map[string]any{} }
+func (a Adapter) InitializationOptions() any {
+	out := map[string]any{
+		"extendedClientCapabilities": map[string]any{"classFileContentsSupport": true},
+	}
+	conf := map[string]any{"updateBuildConfiguration": "automatic"}
+	java := map[string]any{"configuration": conf}
+	if len(a.JDKs) > 0 {
+		var list []map[string]any
+		for i, j := range a.JDKs {
+			if i > 0 && a.JDKs[i-1].Major == j.Major {
+				continue
+			}
+			name := "JavaSE-" + strconv.Itoa(j.Major)
+			if j.Major <= 8 {
+				name = "JavaSE-1." + strconv.Itoa(j.Major)
+			}
+			list = append(list, map[string]any{"name": name, "path": j.Home})
+		}
+		conf["runtimes"] = list
+	}
+	if a.GradleJDK != "" {
+		java["import"] = map[string]any{"gradle": map[string]any{"java": map[string]any{"home": a.GradleJDK}}}
+	}
+	out["settings"] = map[string]any{"java": java}
+	return out
+}
+
+func (Adapter) Settings() any { return map[string]any{} }
 
 func (Adapter) Capabilities() server.Capabilities {
 	return server.Capabilities{TypeHierarchy: true, SemanticTokens: true}

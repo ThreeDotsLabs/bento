@@ -162,13 +162,13 @@ func (u *SettingsView) editorRows(b *PageRows) {
 		openLine = "Every file gets a tab of its own."
 	}
 	b.Row(u.macRow("editor.open_in", LookRow{ID: "settings:editor-open", Label: "Open files in", Control: open, Line: openLine}),
-		"Preview tab or New tab. A preview tab is replaced by the next file you open; typing in it or double-clicking the file pins it. New tab gives every file its own.")
+		"Preview tabs reuse one tab until edited or double-clicked.")
 	var autosave []popItem
 	for _, m := range core.AutosaveModes {
 		autosave = append(autosave, popItem{id: kitOr(m, "default"), words: core.AutosaveLabel(m)})
 	}
 	b.Row(u.macRow("editor.autosave", LookRow{ID: "settings:editor-autosave", Label: "Autosave", Control: u.autosavePopUp(f, autosave),
-		Line: u.Hint(keymap.EditorSave) + " always saves; undo survives a save."}),
+		Line: u.Hint(keymap.EditorSave) + " always saves; undo history survives saves."}),
 		fmt.Sprintf("The idle wait is %d seconds.", int(uiview.AutosaveIdle.Seconds())))
 	sw("editor.hide_unsaved_dot", "settings:editor-mark-off", &f.MarkOff, "Hide the unsaved dot on tabs", "")
 
@@ -206,7 +206,7 @@ func (u *SettingsView) editorRows(b *PageRows) {
 	b.Row(u.macRow("editor.wrap_patterns", patterns), "The names Files matching wraps, separated by semicolons.")
 	sw("editor.wrap_indent", "settings:editor-wrap-indent", &f.WrapIndent, "Indent wrapped rows under the text", "")
 	b.Row(u.macRow("editor.word_count", LookRow{ID: "settings:editor-words", Label: "Show the word count", Named: "Show the word count of Markdown and text files", Control: u.boolSwitch("settings:editor-words", &f.Words),
-		Line: "Of Markdown and text files, in the status bar."}), "The file's words, and the selection's while text is selected.")
+		Line: "Shown in the status bar for Markdown and text files."}), "The file's words, and the selection's while text is selected.")
 
 	b.Group("markdown", "Markdown", nil)
 	view := func(gtx layout.Context) layout.Dimensions {
@@ -221,10 +221,10 @@ func (u *SettingsView) editorRows(b *PageRows) {
 		faces = append(faces, uiview.MdFaceNames[face])
 	}
 	b.Row(u.macRow("markdown.face", LookRow{ID: "settings:editor-md-face", Label: "Rendered text", Control: u.enumTrack("settings:editor-md-face", &f.MdFace, core.MDFaces, faces)}),
-		"Quiet, Book or Writer. Quiet is the interface's font. Book is Literata, a serif made for reading on screens; tables stay in the interface's font. Writer is IBM Plex Sans with IBM Plex Mono for code, and headings barely larger than the text.")
+		"Quiet (interface font), Book (Literata serif for reading), or Writer (IBM Plex Sans and Mono).")
 	b.InGroup(func(gtx layout.Context) layout.Dimensions {
 		return u.LookRowView(gtx, LookRow{ID: "settings:editor-md-size-auto", Label: "Follow the display", Control: u.boolSwitch("settings:editor-md-size-auto", &f.MdAuto),
-			Line: fmt.Sprintf("%d pixels on the Mac's own display, %d on a large one beside it. Now: %d.", uiview.MdBodyDefault, uiview.MdBodyLarge, int(u.MdBodySize()))})
+			Line: fmt.Sprintf("%d px on a built-in display, %d px on a large external display (currently %d px).", uiview.MdBodyDefault, uiview.MdBodyLarge, int(u.MdBodySize()))})
 	})
 	b.Entry("settings:editor-md-size-auto", "Follow the display")
 	mdSize := LookRow{ID: "settings:editor-md-size", Label: "Size", Named: "Size of Rendered text (pixels)",
@@ -247,13 +247,13 @@ func (u *SettingsView) editorRows(b *PageRows) {
 	sw("markdown.renumber", "settings:editor-md-renumber", &f.MdRenum, "Renumber the items after a new one", "Only in a list that counts on; one numbered 1. all the way down stays so.")
 	sw("markdown.close_pairs", "settings:editor-md-pairs", &f.MdPairs, "Close [ ( and \" with their other half", keymap.Spell("Typing one adds the other, or wraps the selection. The closing one steps over the one already there, ⌫ between an empty pair takes both."))
 	sw("markdown.wrap_selection", "settings:editor-md-wrap", &f.MdWrap, "Typing * _ ` ~ over a selection wraps it", "")
-	sw("markdown.paste_link", "settings:editor-md-paste-link", &f.MdPaste, "A pasted address over a selection links it", "Pasting a web address over a selection makes it a link.")
+	sw("markdown.paste_link", "settings:editor-md-paste-link", &f.MdPaste, "A pasted address over a selection links it", "")
 
 	b.Group("blame", "Git blame", nil)
 	sw("editor.inline_blame", "settings:editor-inline-blame", &f.InlineBlame, "Show who last changed the caret's line", "Author and age in grey, after the line. The whole file's blame is one right-click away: Annotate with Git Blame.")
 
 	b.Group("results", "Results", nil)
-	sw("editor.usages_popup", "settings:editor-usages-popup", &f.UsagesPop, "Usages in a popup at the caret", "Usages open in a popup at the caret instead of the Find window.")
+	sw("editor.usages_popup", "settings:editor-usages-popup", &f.UsagesPop, "Usages in a popup at the caret", "Opens usages inline instead of in the Find window.")
 	sw("editor.find_panel", "settings:editor-find-panel", &f.FindPanel, "Find in Files opens in the Find window", u.Hint(keymap.FindInFiles)+" puts the keyboard in the Find window's query instead of opening the dialog.")
 
 	b.Group("servers", "Language servers", nil)
@@ -261,7 +261,7 @@ func (u *SettingsView) editorRows(b *PageRows) {
 		id := "settings:editor-server-" + l.ID
 		st, _ := u.serverStatus(l)
 		row := LookRow{ID: id, Label: lang.GroupName(l), Named: appsettings.ServerRowLabel(l),
-			Sub:     strings.TrimSpace(lang.TitleOf(l.Server) + " " + lang.PinnedOf(l.Server)),
+			Sub:     strings.TrimSpace(lang.TitleOf(l.Server) + " " + kitOr(st.Pinned, lang.PinnedOf(l.Server))),
 			Control: u.serverControl(f, l, st), Line: u.serverLine(f, l, st)}
 		if st.State == "needs" && f.Servers[l.ID].Value {
 			row.LineW = u.Area("setting-line:"+id, u.NoteColour(row.Line, theme.Caution))
@@ -279,11 +279,35 @@ func (u *SettingsView) editorRows(b *PageRows) {
 			keymap.Spell("⌘B, implementations and usages come from these. Each installs into bento's data folder only after you say so on the strip above a file, or here; an update to a newer version waits here too. Off hides the strip and the chooser for that language. What agents get for a language in a sandbox is in a space's Settings › Image and tools › Languages."))
 	}
 	b.OnPage(8, u.Area("settings:editor-servers-note", u.NoteColour(ServersNote, theme.TextDim)))
+	u.downloadRows(b)
 
 	b.Group("vim", "Vim", nil)
 	sw("editor.vim", "settings:editor-vim", &f.Vim, "Vim motions", vimHelp())
 	sw("editor.vim_yanks_only", "settings:editor-vim-yanks", &f.YanksOnly, "Only yanks go to the clipboard", "Deletes stay in the unnamed register, not the macOS clipboard.")
 	sw("editor.vim_hints_off", "settings:editor-vim-hints-off", &f.HintsOff, "Hide the key hints after g, z and operators", "")
+}
+
+func (u *SettingsView) downloadRows(b *PageRows) {
+	if !u.LangSourceSet() {
+		return
+	}
+	list := u.LangDownloads()
+	if len(list) == 0 {
+		return
+	}
+	b.Group("downloads", "Downloaded for projects", nil)
+	for _, d := range list {
+		id := "settings:editor-download-" + string(d.Runtime.Kind) + "-" + d.Runtime.Version
+		c := u.StripButton("settings", id)
+		b.Row(LookRow{ID: id, Label: d.Title, Sub: d.Full,
+			Line: "Got for " + d.For + ", " + d.Size + ". Every project that needs it uses it; a project that needs it after Remove offers it again.",
+			Control: func(gtx layout.Context) layout.Dimensions {
+				if c.Clicked(gtx) {
+					u.RemoveLangDownload(d.Runtime)
+				}
+				return u.smallButton(&c.Clickable, id, "Remove")(gtx)
+			}}, "Java and .NET versions bento downloaded for the language servers, in bento's data folder; nothing else on this Mac uses them.")
+	}
 }
 
 func (u *SettingsView) autosavePopUp(f *uiview.EditorSettingsForm, items []popItem) layout.Widget {
@@ -301,7 +325,7 @@ func (u *SettingsView) autosavePopUp(f *uiview.EditorSettingsForm, items []popIt
 }
 
 func mdListsNote(chord string) string {
-	s := keymap.Spell("↩ in a list item or a quote starts the next one (the same bullet, the next number, an empty task box) and ends it when there is no text. Tab and ⇧Tab move an item a level in and out, ⌫ after a marker takes the marker. [ at an item's start opens a task box; x or a space typed in a box sets it and moves past it")
+	s := keymap.Spell("↩ continues lists and quotes; Tab and ⇧Tab indent or outdent; ⌫ after a marker clears it. Type [ at the start of an item to add a task box; type x or space inside to toggle it")
 	if chord != "" {
 		return s + "; " + chord + " ticks it."
 	}
@@ -313,15 +337,15 @@ func wrapNote(chord string) string {
 	if chord != "" {
 		where = chord + " or " + where
 	}
-	return "Soft-Wrap Lines (" + where + ") flips one tab, and the tab remembers it."
+	return "Toggle per tab with Soft-Wrap Lines (" + where + ")."
 }
 
 func mdViewNote(chord string) string {
-	how := "the switch at the right end of the bar over the file"
+	how := "the switch at the right end of the editor bar"
 	if chord != "" {
 		how = chord + " or " + how
 	}
-	return "A tab keeps the layout you pick in it with " + how + "."
+	return "Remembered per tab via " + how + "."
 }
 
 func vimHelp() string {
@@ -329,5 +353,5 @@ func vimHelp() string {
 	if keymap.Current() == keymap.PC {
 		keys = "Ctrl+R, Ctrl+D and the other plain Ctrl keys are vim's; bento's shortcuts with Shift or Alt keep working."
 	}
-	return "Normal, insert and visual modes, operators, text objects, dot repeat. " + keys + " The chip in the editor's status bar turns it on and off too."
+	return "Normal, insert, and visual modes with operators, text objects, and dot repeat. " + keys + " Also toggleable from the editor status bar."
 }

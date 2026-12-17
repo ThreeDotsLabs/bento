@@ -57,8 +57,8 @@ func (a *App) pageRefOf(link string) (string, bool) {
 }
 
 func (a *App) rereadPages(repo forge.Repo, number int) {
-	p := a.providerFor(repo.Host)
-	for _, link := range []string{p.IssueURL(repo, number), p.PRURL(repo, number)} {
+	f := a.forgeFor(repo)
+	for _, link := range []string{f.IssueURL(repo, number), f.PRURL(repo, number)} {
 		if ref, ok := a.pageRefOf(link); ok {
 			if _, open := a.ghPages[ref]; open {
 				a.ReadGitHubPage(ref, a.ghPages[ref].page.PR != nil)

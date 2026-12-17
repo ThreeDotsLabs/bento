@@ -302,7 +302,7 @@ func (u *SettingsView) permissionsRows(b *PageRows) {
 		return u.SmallButton(gtx, &s.add, "link:perms-add-everywhere", label, false)
 	}
 	b.Group("permissions-everywhere", "Every agent in every space", add)
-	b.Entries[len(b.Entries)-1].hint = "Rules here hold in every space. A space's own rule for a tool, or for its group on the server, wins over them (its own Tools and permissions page). A prompt's Always Allow Everywhere sets one only for a tool its server marks as only reading, and for a read; here any tool can be set, a write with its warning."
+	b.Entries[len(b.Entries)-1].hint = "Rules here hold in every space. A space's own rule for a tool, or for its group on the server, wins over them (its own MCP and permissions page). A prompt's Always Allow Everywhere sets one only for a tool its server marks as only reading, and for a read; here any tool can be set, a write with its warning."
 	b.Entry("link:perms-add-everywhere", "Add a rule for every space")
 	rows := s.everywhereRows(u.State())
 	if len(rows) == 0 && !s.adding {

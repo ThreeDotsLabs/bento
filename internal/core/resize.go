@@ -46,6 +46,7 @@ var SizedWindows = []SizedWindow{
 	{"spaces", "Spaces", DockLeftTop},
 	{"agents", "Agents", DockLeftBottom},
 	{"commit", "Commit", DockLeftBottom},
+	{"branch", "Branch", DockLeftBottom},
 	{"pulls", "Pull Requests", DockLeftBottom},
 	{"find-window", "Find", DockBottomRight},
 	{"files", "Worktree", DockRightTop},

@@ -942,6 +942,75 @@ func (r memRoot) Open(name string) (File, error) {
 	return r.m.Open(p)
 }
 
+func (r memRoot) at(op, name string, last bool) (string, error) {
+	if !filepath.IsLocal(name) {
+		return "", &fs.PathError{Op: op, Path: name, Err: errors.New("path escapes from parent")}
+	}
+	p := filepath.Join(r.dir, name)
+	r.m.mu.Lock()
+	resolved, err := r.m.resolve(op, p, last)
+	r.m.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	if !under(resolved, r.dir) {
+		return "", &fs.PathError{Op: op, Path: name, Err: errors.New("path escapes from parent")}
+	}
+	return p, nil
+}
+
+func (r memRoot) OpenFile(name string, flag int, perm fs.FileMode) (File, error) {
+	p, err := r.at("openat", name, true)
+	if err != nil {
+		return nil, err
+	}
+	return r.m.OpenFile(p, flag, perm)
+}
+
+func (r memRoot) Lstat(name string) (fs.FileInfo, error) {
+	p, err := r.at("lstatat", name, false)
+	if err != nil {
+		return nil, err
+	}
+	return r.m.Lstat(p)
+}
+
+func (r memRoot) MkdirAll(name string, perm fs.FileMode) error {
+	p, err := r.at("mkdirat", name, true)
+	if err != nil {
+		return err
+	}
+	return r.m.MkdirAll(p, perm)
+}
+
+func (r memRoot) Symlink(target, link string) error {
+	p, err := r.at("symlinkat", link, false)
+	if err != nil {
+		return err
+	}
+	return r.m.Symlink(target, p)
+}
+
+func (r memRoot) Rename(from, to string) error {
+	f, err := r.at("renameat", from, false)
+	if err != nil {
+		return err
+	}
+	t, err := r.at("renameat", to, false)
+	if err != nil {
+		return err
+	}
+	return r.m.Rename(f, t)
+}
+
+func (r memRoot) Remove(name string) error {
+	p, err := r.at("unlinkat", name, false)
+	if err != nil {
+		return err
+	}
+	return r.m.Remove(p)
+}
+
 func (r memRoot) FS() fs.FS    { return memRootFS(r) }
 func (r memRoot) Close() error { return nil }
 
@@ -963,4 +1032,102 @@ func (r memRootFS) ReadDir(name string) ([]fs.DirEntry, error) {
 		return nil, &fs.PathError{Op: "readdir", Path: name, Err: fs.ErrInvalid}
 	}
 	return r.m.ReadDir(filepath.Join(r.dir, filepath.FromSlash(name)))
+}
+
+func (r memRoot) Fenced(deny ...string) (Root, error) {
+	return fencedMem{memRoot: r, deny: deny}, nil
+}
+
+type fencedMem struct {
+	memRoot
+	deny []string
+}
+
+func (r fencedMem) check(op, name string, plain bool) (string, error) {
+	if !filepath.IsLocal(name) {
+		return "", &fs.PathError{Op: op, Path: name, Err: errors.New("path escapes from parent")}
+	}
+	name = filepath.Clean(name)
+	parts := strings.Split(name, string(filepath.Separator))
+	at := r.dir
+	for i, p := range parts {
+		at = filepath.Join(at, p)
+		if IsGitName(p) {
+			return "", &fs.PathError{Op: op, Path: at, Err: ErrFenced}
+		}
+		for _, d := range r.deny {
+			if at == filepath.Clean(d) || under(at, filepath.Clean(d)) {
+				return "", &fs.PathError{Op: op, Path: at, Err: ErrFenced}
+			}
+		}
+		info, err := r.m.Lstat(at)
+		if err != nil {
+			break
+		}
+		last := i == len(parts)-1
+		if info.Mode()&fs.ModeSymlink != 0 && (!last || plain) {
+			return "", &fs.PathError{Op: op, Path: at, Err: fmt.Errorf("a link: %w", ErrFenced)}
+		}
+		if last && plain && !info.Mode().IsRegular() {
+			return "", &fs.PathError{Op: op, Path: at, Err: fmt.Errorf("not a plain file: %w", ErrFenced)}
+		}
+	}
+	return filepath.Join(r.dir, name), nil
+}
+
+func (r fencedMem) Open(name string) (File, error) { return r.OpenFile(name, os.O_RDONLY, 0) }
+
+func (r fencedMem) OpenFile(name string, flag int, perm fs.FileMode) (File, error) {
+	p, err := r.check("openat", name, true)
+	if err != nil {
+		return nil, err
+	}
+	return r.m.OpenFile(p, flag, perm)
+}
+
+func (r fencedMem) Lstat(name string) (fs.FileInfo, error) {
+	p, err := r.check("lstatat", name, false)
+	if err != nil {
+		return nil, err
+	}
+	return r.m.Lstat(p)
+}
+
+func (r fencedMem) MkdirAll(name string, perm fs.FileMode) error {
+	p, err := r.check("mkdirat", name, false)
+	if err != nil {
+		return err
+	}
+	if info, err := r.m.Lstat(p); err == nil && !info.IsDir() {
+		return &fs.PathError{Op: "mkdirat", Path: p, Err: fmt.Errorf("not a folder: %w", ErrFenced)}
+	}
+	return r.m.MkdirAll(p, perm)
+}
+
+func (r fencedMem) Symlink(target, link string) error {
+	p, err := r.check("symlinkat", link, false)
+	if err != nil {
+		return err
+	}
+	return r.m.Symlink(target, p)
+}
+
+func (r fencedMem) Rename(from, to string) error {
+	f, err := r.check("renameat", from, false)
+	if err != nil {
+		return err
+	}
+	t, err := r.check("renameat", to, false)
+	if err != nil {
+		return err
+	}
+	return r.m.Rename(f, t)
+}
+
+func (r fencedMem) Remove(name string) error {
+	p, err := r.check("unlinkat", name, false)
+	if err != nil {
+		return err
+	}
+	return r.m.Remove(p)
 }

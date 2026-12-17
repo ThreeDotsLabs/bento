@@ -574,6 +574,7 @@ func (a *App) pullInTerminal(now time.Time, ev core.PullInTerminalRequested) {
 	a.background(func() {
 		ctx := context.Background()
 		start, serr := gitdiff.StartOfPull(ctx, a.gitAt(dir))
+		u.how = gitdiff.RebaseRunsAs(ctx, a.gitAt(dir), u.ref, u.how)
 		err := a.lookBefore(ctx, a.gitAt(dir), u.ref, u.how)
 		a.post(func() {
 			now := a.now()

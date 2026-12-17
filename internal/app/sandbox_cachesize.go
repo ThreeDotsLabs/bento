@@ -36,7 +36,7 @@ func (a *App) cacheJob(spaceID core.ID, empty bool) {
 		st.Doing = "Emptying"
 	}
 	a.sbx.caches[spaceID] = st
-	s := &sandboxStart{sp: startSpace(sp), sb: sp.Sandbox, settings: a.State.Sandboxing, det: a.sbx.detection, detected: a.sbx.detected}
+	s := &sandboxStart{sp: startSpace(sp), sb: sp.Sandbox, settings: settingsSnapshot(a.State.Sandboxing), det: a.sbx.detection, detected: a.sbx.detected}
 	mac := a.macDirs(spaceID)
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -112,23 +112,40 @@ func folderBytes(fsys files.FS, dirs []string) int64 {
 
 func emptyFolders(fsys files.FS, dirs []string) error {
 	for _, dir := range dirs {
-		entries, err := fsys.ReadDir(dir)
+		r, err := files.OpenFenced(fsys, filepath.Dir(dir))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
 			return err
 		}
-		_ = fsys.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-			if err == nil && d.IsDir() {
-				_ = fsys.Chmod(p, 0o755)
-			}
-			return nil
-		})
-		for _, e := range entries {
-			if err := fsys.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
-				return err
-			}
+		err = emptyIn(r, filepath.Base(dir))
+		r.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func emptyIn(r files.Root, name string) error {
+	info, err := r.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return r.Remove(name)
+	}
+	entries, err := files.ReadDirIn(r, name)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := files.RemoveAllIn(r, filepath.Join(name, e.Name())); err != nil {
+			return err
 		}
 	}
 	return nil

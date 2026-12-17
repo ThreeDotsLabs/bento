@@ -20,8 +20,16 @@ var meterItems = []Choice{
 }
 
 func debugRows() []Row {
+	meter := switchRow("debug.meter", pageDebug, meterGroup, "", AtOnce, switchNeutral,
+		func(st core.Settings) bool { return st.Perf.Meter },
+		func(s *core.State, b bool) core.Command {
+			p := s.Settings.Perf
+			p.Meter = b
+			return core.SetPerfSettings{Settings: p}
+		})
+	meter.AgentHelp = "Shows a compact meter of bento's own resource use in the status bar."
 	out := []Row{
-		choiceRow("debug.keep", pageDebug, "Keep", "How much of the Performance charts' history is kept in memory.", AtOnce, choiceNeutral,
+		choiceRow("debug.keep", pageDebug, "Keep", "How much Performance chart history to keep in memory.", AtOnce, choiceNeutral,
 			choices("15", "15 min", "60", "1 h", "240", "4 h"),
 			func(s *core.State) string { return strconv.Itoa(keepOf(s.Settings.Perf)) },
 			func(s *core.State, v string) core.Command {
@@ -29,21 +37,17 @@ func debugRows() []Row {
 				p.Keep, _ = strconv.Atoi(v)
 				return core.SetPerfSettings{Settings: p}
 			}),
-		switchRow("debug.meter", pageDebug, meterGroup, "Show a small meter of bento's own use in the status bar.", AtOnce, switchNeutral,
-			func(st core.Settings) bool { return st.Perf.Meter },
-			func(s *core.State, b bool) core.Command {
-				p := s.Settings.Perf
-				p.Meter = b
-				return core.SetPerfSettings{Settings: p}
-			}),
+		meter,
 	}
 	for _, item := range meterItems {
-		out = append(out, grouped(meterGroup, switchRow("debug.meter_shows."+item.Value, pageDebug, item.Label, "Whether the status bar's meter shows "+item.Label+".", AtOnce, switchNeutral,
+		r := grouped(meterGroup, switchRow("debug.meter_shows."+item.Value, pageDebug, item.Label, "", AtOnce, switchNeutral,
 			func(st core.Settings) bool { return st.Perf.Shows(item.Value) },
-			func(s *core.State, b bool) core.Command { return meterShows(s.Settings.Perf, item.Value, b) })))
+			func(s *core.State, b bool) core.Command { return meterShows(s.Settings.Perf, item.Value, b) }))
+		r.AgentHelp = "Whether the status bar meter shows " + item.Label + "."
+		out = append(out, r)
 	}
 	return append(out,
-		choiceRow("debug.cpu_marks", pageDebug, "Mark agents and worktrees that use more than", "An orange chip on the rows whose programs use more than this share of the whole Mac.", AtOnce, choiceNeutral,
+		choiceRow("debug.cpu_marks", pageDebug, "Mark agents and worktrees that use more than", "Shows an orange chip on rows exceeding this share of the whole Mac.", AtOnce, choiceNeutral,
 			heatChoices(),
 			func(s *core.State) string {
 				switch h := s.Settings.Perf.HeatShare; h {
@@ -67,14 +71,14 @@ func debugRows() []Row {
 				}
 				return core.SetPerfSettings{Settings: p}
 			}),
-		switchRow("debug.mac_busy", pageDebug, "Say in the status bar when the Mac is busy", "Mac busy in the status bar while its cores are above 85%.", AtOnce, switchNeutral,
+		switchRow("debug.mac_busy", pageDebug, "Say in the status bar when the Mac is busy", "Shown while CPU cores are above 85%.", AtOnce, switchNeutral,
 			func(st core.Settings) bool { return !st.Perf.BusyOff },
 			func(s *core.State, b bool) core.Command {
 				p := s.Settings.Perf
 				p.BusyOff = !b
 				return core.SetPerfSettings{Settings: p}
 			}),
-		switchRow("debug.scroll_at_once", pageDebug, "Draw a scroll the moment it arrives", "Draw a scroll when its events arrive, not on the display's next tick.", AtOnce, switchNeutral,
+		switchRow("debug.scroll_at_once", pageDebug, "Draw a scroll the moment it arrives", "Instead of waiting for the display's next tick.", AtOnce, switchNeutral,
 			func(st core.Settings) bool { return !st.Perf.ScrollOnTick },
 			func(s *core.State, b bool) core.Command {
 				p := s.Settings.Perf

@@ -16,6 +16,8 @@ const (
 type SearchPopup struct {
 	TabClicks [6]widget.Clickable
 	MenuActs  []SearchItem
+	NamedActs []SearchItem
+	NamedFor  string
 	Ranked    []SearchItem
 	RankedFor RankKey
 	Setting   SettingWidgets

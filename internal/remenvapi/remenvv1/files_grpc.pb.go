@@ -19,6 +19,7 @@ const (
 	Files_Remove_FullMethodName          = "/bento.remenv.v1.Files/Remove"
 	Files_RemoveNoFollow_FullMethodName  = "/bento.remenv.v1.Files/RemoveNoFollow"
 	Files_Rename_FullMethodName          = "/bento.remenv.v1.Files/Rename"
+	Files_Fenced_FullMethodName          = "/bento.remenv.v1.Files/Fenced"
 	Files_Roots_FullMethodName           = "/bento.remenv.v1.Files/Roots"
 	Files_ReadMany_FullMethodName        = "/bento.remenv.v1.Files/ReadMany"
 	Files_Watch_FullMethodName           = "/bento.remenv.v1.Files/Watch"
@@ -34,6 +35,7 @@ type FilesClient interface {
 	Remove(ctx context.Context, in *RemoveFileRequest, opts ...grpc.CallOption) (*FilePath, error)
 	RemoveNoFollow(ctx context.Context, in *RemoveNoFollowRequest, opts ...grpc.CallOption) (*FilePath, error)
 	Rename(ctx context.Context, in *RenameFileRequest, opts ...grpc.CallOption) (*FileInfo, error)
+	Fenced(ctx context.Context, in *FencedRequest, opts ...grpc.CallOption) (*FencedReply, error)
 	Roots(ctx context.Context, in *RootsRequest, opts ...grpc.CallOption) (*RootsReply, error)
 	ReadMany(ctx context.Context, in *ReadManyRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ManyFile], error)
 	Watch(ctx context.Context, in *WatchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchBatch], error)
@@ -137,6 +139,16 @@ func (c *filesClient) Rename(ctx context.Context, in *RenameFileRequest, opts ..
 	return out, nil
 }
 
+func (c *filesClient) Fenced(ctx context.Context, in *FencedRequest, opts ...grpc.CallOption) (*FencedReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(FencedReply)
+	err := c.cc.Invoke(ctx, Files_Fenced_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *filesClient) Roots(ctx context.Context, in *RootsRequest, opts ...grpc.CallOption) (*RootsReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RootsReply)
@@ -193,6 +205,7 @@ type FilesServer interface {
 	Remove(context.Context, *RemoveFileRequest) (*FilePath, error)
 	RemoveNoFollow(context.Context, *RemoveNoFollowRequest) (*FilePath, error)
 	Rename(context.Context, *RenameFileRequest) (*FileInfo, error)
+	Fenced(context.Context, *FencedRequest) (*FencedReply, error)
 	Roots(context.Context, *RootsRequest) (*RootsReply, error)
 	ReadMany(*ReadManyRequest, grpc.ServerStreamingServer[ManyFile]) error
 	Watch(*WatchRequest, grpc.ServerStreamingServer[WatchBatch]) error
@@ -227,6 +240,9 @@ func (UnimplementedFilesServer) RemoveNoFollow(context.Context, *RemoveNoFollowR
 }
 func (UnimplementedFilesServer) Rename(context.Context, *RenameFileRequest) (*FileInfo, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Rename not implemented")
+}
+func (UnimplementedFilesServer) Fenced(context.Context, *FencedRequest) (*FencedReply, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method Fenced not implemented")
 }
 func (UnimplementedFilesServer) Roots(context.Context, *RootsRequest) (*RootsReply, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Roots not implemented")
@@ -413,6 +429,24 @@ func _Files_Rename_Handler(srv interface{}, ctx context.Context, dec func(interf
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Files_Fenced_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(FencedRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(FilesServer).Fenced(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Files_Fenced_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(FilesServer).Fenced(ctx, req.(*FencedRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Files_Roots_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(RootsRequest)
 	if err := dec(in); err != nil {
@@ -490,6 +524,10 @@ var Files_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Rename",
 			Handler:    _Files_Rename_Handler,
+		},
+		{
+			MethodName: "Fenced",
+			Handler:    _Files_Fenced_Handler,
 		},
 		{
 			MethodName: "Roots",

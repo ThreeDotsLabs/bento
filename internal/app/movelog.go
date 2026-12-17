@@ -46,7 +46,9 @@ func (a *App) logMoveOnUsersWord(ev core.MoveOnUsersWord) {
 	a.logWaitingMove(ev.PaneID, "moved on the user's word: "+ev.Place+" listed nothing")
 }
 
-func (a *App) logWaitingMove(pane core.ID, step string) {
+func (a *App) logWaitingMove(pane core.ID, step string) { a.logWaitingMoveErr(pane, step, nil) }
+
+func (a *App) logWaitingMoveErr(pane core.ID, step string, err error) {
 	run := a.continues[pane]
 	if run == nil {
 		_, _, p, ok := a.State.MovePane(pane)
@@ -55,7 +57,7 @@ func (a *App) logWaitingMove(pane core.ID, step string) {
 		}
 		run = &continueRun{caller: pane, pc: *p.ContinueNext, agent: a.callerAgentName(pane)}
 	}
-	a.logMove(run, step, nil)
+	a.logMove(run, step, err)
 }
 
 func (a *App) moveLogEntry(run *continueRun, step string, err error) MoveLogEntry {

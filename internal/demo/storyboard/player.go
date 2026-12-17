@@ -85,6 +85,7 @@ type Player struct {
 	glide                                      glide
 	glideFor                                   time.Duration
 	target                                     camera
+	rasterZ                                    float64
 	hand                                       struct{ x, y spring }
 	handOn                                     bool
 	pull                                       spring
@@ -258,12 +259,7 @@ func (p *Player) ringed(k Keyframe) []scene.Target {
 	return out
 }
 
-func (p *Player) markSeed() uint32 {
-	if p.still {
-		return 0
-	}
-	return uint32(p.t / markBoil)
-}
+func (p *Player) markSeed() uint32 { return 0 }
 
 func (p *Player) markTime() markTime {
 	if p.still {
@@ -585,6 +581,17 @@ func (p *Player) Pull() float64 { return p.pull.x }
 
 func (p *Player) Camera() (f32.Point, float32) {
 	return f32.Pt(float32(p.cam.cx.x), float32(p.cam.cy.x)), float32(p.cam.z.x)
+}
+
+func (p *Player) rasterZoom() float32 {
+	z := p.cam.z
+	want := max(z.x, z.target)
+	if p.glide.on || abs64(z.x-z.target) > 1e-3 || abs64(z.v) > 1e-3 {
+		p.rasterZ = max(p.rasterZ, want)
+	} else {
+		p.rasterZ = want
+	}
+	return float32(p.rasterZ)
 }
 
 func (p *Player) enter() error {
@@ -1287,6 +1294,7 @@ func (p *Player) layoutAt(gtx layout.Context, user *ui.UI) ui.DemoAction {
 	if cam.z == 0 {
 		cam = camera{c: cam.half, z: 1, half: cam.half}
 	}
+	cam.raster = p.rasterZoom()
 	pl := s.placingOf(cam, pull)
 	s.recordYours(gtx, pull > 0 && pull < 1)
 	look := k.Look

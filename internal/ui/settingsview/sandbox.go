@@ -3,6 +3,7 @@ package settingsview
 import (
 	"image/color"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -181,6 +182,9 @@ type SandboxForm struct {
 	nets                   [4]widget.Clickable
 	rows                   map[sandbox.Option]*widget.Clickable
 	grants                 []core.GrantSandbox
+	skillLinks             []core.SkillLink
+	takeLinks              bool
+	chooseLinks            widget.Clickable
 	Confirm                *sandboxConfirm
 	macRead                time.Time
 	netVerify, comparePage widget.Clickable
@@ -220,11 +224,22 @@ func (f *SandboxForm) loadSource(repo sandbox.RepoFile, repoErr error) {
 func (f *SandboxForm) following() bool { return f.repo.Shared }
 
 func (f *SandboxForm) edited() bool {
-	return !sameSandbox(f.Sb, f.Loaded) || len(f.grants) > 0
+	return !sameSandbox(f.Sb, f.Loaded) || len(f.grants) > 0 || f.takeLinks
+}
+
+func (f *SandboxForm) takeSkillLinks(links []core.SkillLink) {
+	f.skillLinks, f.takeLinks = slices.Clone(links), true
 }
 
 func (f *SandboxForm) Ready() bool {
 	return !f.Sb.On() || f.Sb.Network != core.NetUnset
+}
+
+func (f *SandboxForm) NetworkHeld() bool {
+	if !f.Sb.Type.Containers() || f.Sb.Network != core.NetUnset {
+		return false
+	}
+	return f.Loaded.Type != f.Sb.Type || f.Loaded.Network != core.NetUnset
 }
 
 func (f *SandboxForm) SetType(t core.SandboxType, usual core.NetworkMode) {
@@ -279,10 +294,16 @@ func (f *SandboxForm) grant(kind core.GrantKind, value string) {
 }
 
 func (f *SandboxForm) commands(spaceID core.ID) []core.Command {
+	if f.NetworkHeld() {
+		return nil
+	}
 	var out []core.Command
 	for _, g := range f.grants {
 		g.SpaceID = spaceID
 		out = append(out, g)
+	}
+	if f.takeLinks {
+		out = append(out, core.TakeSkillLinks{SpaceID: spaceID, Links: slices.Clone(f.skillLinks)})
 	}
 	if !sameSandbox(f.Sb, f.Loaded) {
 		out = append(out, core.SetSpaceSandbox{SpaceID: spaceID, Sandbox: f.Sb, Project: f.forProject})

@@ -22,12 +22,17 @@ import (
 
 func (u *UI) navWindow(p core.NavPlace) {
 	show := func(on, off uiview.ToolWindowID) {
+		if !u.keptInSidebar(on) && !u.docks.shown(on) {
+			return
+		}
 		u.docks.hide(off)
 		u.docks.show(on)
 	}
 	switch {
-	case p.Kind == core.PanePR, p.Kind == core.PaneDiff && (p.PR > 0 || p.Branch):
+	case p.Kind == core.PanePR, p.Kind == core.PaneDiff && p.PR > 0:
 		show(uiview.TwPulls, uiview.TwCommit)
+	case p.Kind == core.PaneDiff && p.Branch:
+		show(uiview.TwBranch, uiview.TwCommit)
 	case p.Kind == core.PaneDiff:
 		show(uiview.TwCommit, uiview.TwPulls)
 	}

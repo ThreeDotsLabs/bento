@@ -8,8 +8,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 )
 
-func (a *App) finishStacks(ctx context.Context, spID core.ID, wt core.Worktree, dir string) {
-	ends, _, err := gitdiff.FinishStackRecords(ctx, a.Files, a.realAt(dir), a.realAt, stackLockAlive(a.State.WorktreePlace(wt)))
+func (a *App) finishStacks(ctx context.Context, spID core.ID, wt core.Worktree, at core.Place, dir string) {
+	ends, _, err := gitdiff.FinishStackRecords(ctx, a.Files, a.realAt(dir), a.realAt, stackLockAlive(at))
 	if err != nil || len(ends) == 0 {
 		return
 	}

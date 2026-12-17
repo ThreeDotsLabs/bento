@@ -79,9 +79,9 @@ func (u *ShipView) shipPullVerdict(gtx layout.Context, c *ShipCtx, it core.Appro
 	switch p.Verdict {
 	case core.PullClean:
 		if p.DuringRun {
-			return quiet("git expects no conflicts: bento rebased the branch onto them in memory.")
+			return quiet("No conflicts expected.")
 		}
-		return quiet("git expects no conflicts: bento rebased the branch and the commit to be onto them in memory.")
+		return quiet("No conflicts expected (checked against incoming commits).")
 	case core.PullChecking:
 		who, place := "git", c.Wt.RemEnv
 		if place != "" {
@@ -94,13 +94,13 @@ func (u *ShipView) shipPullVerdict(gtx layout.Context, c *ShipCtx, it core.Appro
 		if p.Onto != "" {
 			onto = p.Onto
 		}
-		load := kit.Load{What: who + " is rebasing the commit to be onto " + onto + " in memory", Op: "ship/pull-check", Place: string(place), Since: p.Since}
+		load := kit.Load{What: who + " is checking for conflicts against " + onto, Op: "ship/pull-check", Place: string(place), Since: p.Since}
 		return u.UnderLoad(gtx, "ship:pull:checking-wait", load, layout.Inset{}, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(u.Loader(theme.Accent, uiview.LoaderRegular)),
 				kit.Hspace(theme.PadSmall),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return quiet("Checking whether the pull is clean: bento rebases the commit to be onto them in memory.")
+					return quiet("Checking for conflicts…")
 				}),
 			)
 		})

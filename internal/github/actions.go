@@ -30,11 +30,17 @@ func (c *Client) CancelRun(ctx context.Context, repo forge.Repo, runID int64) er
 }
 
 func (c *Client) actionsPost(ctx context.Context, repo forge.Repo, what string, body any) error {
+	if err := c.checkRepo(repo); err != nil {
+		return err
+	}
 	_, err := c.REST(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/%s/actions/%s", repo.Owner, repo.Name, what), body, nil)
 	return err
 }
 
 func (c *Client) DispatchWorkflows(ctx context.Context, repo forge.Repo, ref string) ([]forge.Workflow, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return nil, err
+	}
 	var out struct {
 		Workflows []struct {
 			ID    int64  `json:"id"`
@@ -65,6 +71,9 @@ func (c *Client) DispatchWorkflows(ctx context.Context, repo forge.Repo, ref str
 }
 
 func (c *Client) FileAt(ctx context.Context, repo forge.Repo, path, ref string) (string, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return "", err
+	}
 	p := fmt.Sprintf("/repos/%s/%s/contents/%s", repo.Owner, repo.Name, refPath(path))
 	if ref != "" {
 		p += "?ref=" + url.QueryEscape(ref)
@@ -165,6 +174,9 @@ func mapValue(n *yaml.Node, key string) *yaml.Node {
 }
 
 func (c *Client) DispatchWorkflow(ctx context.Context, repo forge.Repo, workflow, ref string, inputs map[string]string) error {
+	if err := c.checkRepo(repo); err != nil {
+		return err
+	}
 	in := map[string]any{"ref": ref}
 	if len(inputs) > 0 {
 		in["inputs"] = inputs
@@ -188,6 +200,9 @@ func (r restRun) run() forge.Run {
 }
 
 func (c *Client) RunOf(ctx context.Context, repo forge.Repo, runID int64) (forge.Run, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return forge.Run{}, err
+	}
 	var out restRun
 	if _, err := c.REST(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/%s/actions/runs/%d", repo.Owner, repo.Name, runID), nil, &out); err != nil {
 		return forge.Run{}, err
@@ -196,6 +211,9 @@ func (c *Client) RunOf(ctx context.Context, repo forge.Repo, runID int64) (forge
 }
 
 func (c *Client) JobOf(ctx context.Context, repo forge.Repo, jobID int64) (forge.Job, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return forge.Job{}, err
+	}
 	var out struct {
 		ID         int64  `json:"id"`
 		RunID      int64  `json:"run_id"`
@@ -211,6 +229,9 @@ func (c *Client) JobOf(ctx context.Context, repo forge.Repo, jobID int64) (forge
 }
 
 func (c *Client) DispatchedRun(ctx context.Context, repo forge.Repo, workflow, ref string, after time.Time) (forge.Run, bool, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return forge.Run{}, false, err
+	}
 	q := url.Values{"event": {"workflow_dispatch"}, "per_page": {"5"}}
 	if ref != "" {
 		q.Set("branch", ref)

@@ -132,7 +132,7 @@ func remEnvOwnConfig(ctx context.Context, api remenv.API, h core.RemEnv, worktre
 	ours, theirs := settings[0], settings[len(settings)-1]
 	own := strings.TrimSpace(out[theirs+1])
 	unread := func(why string) error {
-		return fmt.Errorf("Claude Code on %s doesn't start: %s, and Claude Code reads one --settings. bento's alone would drop your rules; yours alone, the asks bento holds for MCP servers and the switch that keeps the account's claude.ai connectors from running unasked there. Give your settings as JSON in the space's agent command, or as a file in the worktree", h.Name, why)
+		return fmt.Errorf("can't start Claude Code on %s: %s. Claude Code reads one --settings flag, so bento must merge yours with its own (hooks, MCP prompts, and keeping claude.ai connectors off). Pass your settings as inline JSON or a file in the worktree", h.Name, why)
 	}
 	if !strings.HasPrefix(own, "{") {
 		if strings.HasPrefix(own, "~") {

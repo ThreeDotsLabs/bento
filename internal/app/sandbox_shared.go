@@ -52,7 +52,12 @@ func (a *App) sharedConfig(ctx context.Context, claudeHome string, macEng sandbo
 	if err := a.Files.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	entries, err := a.Files.ReadDir(dir)
+	dr, err := files.OpenFenced(a.Files, dir)
+	if err != nil {
+		return "", err
+	}
+	defer dr.Close()
+	entries, err := files.ReadDirIn(dr, ".")
 	if err != nil {
 		return "", err
 	}
@@ -74,7 +79,7 @@ func (a *App) sharedConfig(ctx context.Context, claudeHome string, macEng sandbo
 		return dir, nil
 	}
 	for _, e := range entries {
-		if err := a.Files.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+		if err := files.RemoveAllIn(dr, e.Name()); err != nil {
 			return "", err
 		}
 	}
@@ -83,30 +88,35 @@ func (a *App) sharedConfig(ctx context.Context, claudeHome string, macEng sandbo
 		return "", fmt.Errorf("moving the claude_config volume to %s: %w", dir, err)
 	}
 	if !moved {
-		for _, name := range inspect.SeedNames {
-			if err := copyLinks(a.Files, filepath.Join(claudeHome, name), filepath.Join(dir, name)); err != nil {
-				return "", fmt.Errorf("filling %s from %s: %w", dir, claudeHome, err)
-			}
+		if err := copySeed(a.Files, claudeHome, dr); err != nil {
+			return "", fmt.Errorf("filling %s from %s: %w", dir, claudeHome, err)
 		}
 	}
 	record := sharedLine{Command: line.command, Need: line.need}
 	for _, s := range line.Mount {
-		to := filepath.Join(dir, filepath.FromSlash(s.Rel))
-		if !noLinkOnTheWay(a.Files, dir, s.Rel) {
+		to := filepath.FromSlash(s.Rel)
+		if !filepath.IsLocal(to) {
 			continue
 		}
-		if _, err := a.Files.Lstat(to); err == nil {
+		if _, err := dr.Lstat(to); err == nil {
 			record.Scripts = append(record.Scripts, s.Rel)
 			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			continue
 		}
-		if err := a.Files.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+		if err := dr.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+			if errors.Is(err, files.ErrFenced) {
+				continue
+			}
 			return "", err
 		}
-		st, err := a.Files.Stat(s.Source)
+		in, err := a.Files.Open(s.Source)
 		if err != nil {
 			continue
 		}
-		if err := copyRegular(a.Files, s.Source, to, st.Mode().Perm()); err != nil {
+		err = copyOpen(in, dr, to)
+		in.Close()
+		if err != nil {
 			return "", fmt.Errorf("filling %s from %s: %w", dir, claudeHome, err)
 		}
 		record.Scripts = append(record.Scripts, s.Rel)
@@ -116,21 +126,6 @@ func (a *App) sharedConfig(ctx context.Context, claudeHome string, macEng sandbo
 		return "", err
 	}
 	return dir, a.Files.WriteFile(ready, []byte(a.now().Format(time.RFC3339)+"\n"), 0o600)
-}
-
-func noLinkOnTheWay(fsys files.FS, dir, rel string) bool {
-	p := dir
-	for _, part := range strings.Split(rel, "/") {
-		p = filepath.Join(p, part)
-		st, err := fsys.Lstat(p)
-		if errors.Is(err, fs.ErrNotExist) {
-			return true
-		}
-		if err != nil || st.Mode()&fs.ModeSymlink != 0 {
-			return false
-		}
-	}
-	return true
 }
 
 type sharedFill struct {
@@ -200,43 +195,73 @@ func moveVolume(ctx context.Context, eng sandbox.Engine, volume, image, dir stri
 	return err == nil, err
 }
 
-func copyLinks(fsys files.FS, from, to string) error {
-	return fsys.WalkDir(from, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			if p == from && errors.Is(err, fs.ErrNotExist) {
-				return filepath.SkipAll
-			}
-			return err
-		}
-		rel, _ := filepath.Rel(from, p)
-		dst := filepath.Join(to, rel)
-		switch {
-		case d.Type()&fs.ModeSymlink != 0:
-			target, err := fsys.Readlink(p)
-			if err != nil {
-				return err
-			}
-			return fsys.Symlink(target, dst)
-		case d.IsDir():
-			return fsys.Mkdir(dst, 0o700)
-		case d.Type().IsRegular():
-			info, err := d.Info()
-			if err != nil {
-				return err
-			}
-			return copyRegular(fsys, p, dst, info.Mode().Perm())
-		}
+func copySeed(fsys files.FS, claudeHome string, dst files.Root) error {
+	or, err := fsys.OpenRoot(claudeHome)
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
-	})
-}
-
-func copyRegular(fsys files.FS, from, to string, mode fs.FileMode) error {
-	in, err := fsys.Open(from)
+	}
 	if err != nil {
 		return err
 	}
-	defer in.Close()
-	out, err := fsys.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	src, err := files.Fence(or)
+	if err != nil {
+		or.Close()
+		return err
+	}
+	defer src.Close()
+	for _, name := range inspect.SeedNames {
+		if err := copyLinks(src, name, dst); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyLinks(src files.Root, name string, dst files.Root) error {
+	info, err := src.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	switch {
+	case info.Mode()&fs.ModeSymlink != 0:
+		target, err := files.ReadlinkIn(src, name)
+		if err != nil {
+			return err
+		}
+		return dst.Symlink(target, name)
+	case info.IsDir():
+		if err := dst.MkdirAll(name, 0o700); err != nil {
+			return err
+		}
+		entries, err := files.ReadDirIn(src, name)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if err := copyLinks(src, filepath.Join(name, e.Name()), dst); err != nil {
+				return err
+			}
+		}
+	case info.Mode().IsRegular():
+		in, err := src.Open(name)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		return copyOpen(in, dst, name)
+	}
+	return nil
+}
+
+func copyOpen(in files.File, dst files.Root, name string) error {
+	st, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	out, err := dst.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, st.Mode().Perm())
 	if err != nil {
 		return err
 	}
@@ -254,7 +279,7 @@ func (a *App) macEngine(ctx context.Context, s *sandboxStart, eng sandbox.Engine
 	if a.Sandbox.MacEngine != nil {
 		return a.Sandbox.MacEngine
 	}
-	e, ok := s.det.Engine(s.settings.Engine)
+	e, _, ok := a.engineFound(ctx, s)
 	if !ok {
 		return nil
 	}

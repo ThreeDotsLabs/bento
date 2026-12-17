@@ -58,7 +58,7 @@ func (u *UI) startResize() {
 }
 
 func (u *UI) sayNothingToResize() {
-	u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "Nothing to resize here: a tab of one pane fills its place. Split it, or go to a tool window."}})
+	u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "Nothing to resize — split the tab or focus a tool window."}})
 }
 
 func (u *UI) resizeToolWindow(id uiview.ToolWindowID) {
@@ -88,7 +88,7 @@ func (u *UI) resizeWidth(wider bool) {
 	r := resizeMode{win: win, pane: pane}
 	h, _ := u.resizeAxes(r)
 	if !h.can {
-		u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "Nothing to resize here: no pane stands beside this one. Split it side by side, or go to a tool window."}})
+		u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "No adjacent pane to resize horizontally. Split side by side or focus a tool window."}})
 		return
 	}
 	k := h.grows

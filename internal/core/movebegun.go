@@ -17,7 +17,16 @@ func isMoveStopStep(s StartStep) bool {
 	return strings.HasPrefix(s.Name, "Stop ") && strings.HasSuffix(s.Name, "'s turn")
 }
 
-func IsMoveStopStep(name string) bool { return isMoveStopStep(StartStep{Name: name}) }
+func MoveEndStep(agent string) string { return "End " + agent + "'s program" }
+
+func isMoveEndStep(s StartStep) bool {
+	return strings.HasPrefix(s.Name, "End ") && strings.HasSuffix(s.Name, "'s program")
+}
+
+func IsMoveStopStep(name string) bool {
+	s := StartStep{Name: name}
+	return isMoveStopStep(s) || isMoveEndStep(s)
+}
 
 type ContinueMaking struct {
 	PaneID      ID
@@ -112,9 +121,6 @@ func (a *applier) beginMove(p *Pane, pc PendingContinue) {
 	if pc.Moves && pc.ID == "" {
 		pc.ID = a.s.newID("mv")
 	}
-	if pc.Now {
-		pc.NowSince = a.now
-	}
 	p.MoveBegun = &pc
 	p.ContinueStopped = nil
 	a.emit(PaneChanged{p.ID})
@@ -133,7 +139,7 @@ func (a *applier) moveStopBegins(p *Pane) {
 			return pc
 		}
 		next := pc.clone()
-		next.Steps = append([]StartStep{step}, next.Steps...)
+		next.Steps = append(next.Steps, step)
 		return &next
 	}
 	switch {
@@ -167,6 +173,43 @@ func (a *applier) moveStopEnded(p *Pane) {
 	if p.ContinueNext != nil && p.ContinueNext.Moves {
 		p.ContinueNext = settle(p.ContinueNext, false)
 	}
+	a.moveEndBegins(p)
+}
+
+func (a *applier) moveEndBegins(p *Pane) {
+	name := a.s.agentNameOfPaneOr(p.ID)
+	add := func(pc *PendingContinue) *PendingContinue {
+		if slices.ContainsFunc(pc.Steps, func(s StartStep) bool { return s.State == StepNow && IsMoveStopStep(s.Name) }) {
+			return pc
+		}
+		next := pc.clone()
+		next.Steps = append(next.Steps, StartStep{Name: MoveEndStep(name), State: StepNow, Began: a.now})
+		return &next
+	}
+	switch {
+	case p.MoveStop == nil:
+	case p.ContinueNext != nil && p.ContinueNext.ID == p.MoveStop.Move:
+		p.ContinueNext = add(p.ContinueNext)
+	case p.MoveBegun != nil && p.MoveBegun.ID == p.MoveStop.Move:
+		p.MoveBegun = add(p.MoveBegun)
+	}
+}
+
+func (a *applier) moveEndAnswered(p *Pane) {
+	if p.ContinueNext == nil {
+		return
+	}
+	i := slices.IndexFunc(p.ContinueNext.Steps, func(s StartStep) bool { return isMoveEndStep(s) && s.State == StepNow })
+	if i < 0 {
+		return
+	}
+	next := p.ContinueNext.clone()
+	if next.Unconfirmed {
+		next.Steps = slices.Delete(next.Steps, i, i+1)
+	} else {
+		next.Steps[i].State, next.Steps[i].Took = StepDone, a.now.Sub(next.Steps[i].Began)
+	}
+	p.ContinueNext = &next
 }
 
 func (a *applier) begunWorktreeStep(pc *PendingContinue) string {
@@ -190,6 +233,8 @@ func (a *applier) moveMaking(paneID ID, branch string) bool {
 
 func (a *applier) applyMoveBegun(cmd Command) error {
 	switch c := cmd.(type) {
+	case MoveTargetReady:
+		return a.moveTargetReady(c)
 	case ContinueMaking:
 		p := a.s.pane(c.PaneID)
 		if p == nil {

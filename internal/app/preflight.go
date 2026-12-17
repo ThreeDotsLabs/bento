@@ -226,22 +226,23 @@ func (a *App) preflight(ctx context.Context, token, viewer string, s preflightSe
 	if s.repo.Name == "" && s.dir != "" {
 		s.repo, _ = a.remoteRepo(s.dir, "origin")
 	}
-	onGitHub := s.repo.Name == "" || a.readsPulls(s.repo.Host)
+	rf := a.forgeFor(s.repo)
+	onGitHub := s.repo.Name == "" || rf.Supported()
 	if onGitHub && s.repo.Name != "" {
-		token = a.tokenOr(s.repo.Host, token)
-		if a.otherHost(s.repo.Host) {
+		token = rf.TokenOr(token)
+		if rf.isOther() {
 			viewer = a.HostAuth(s.repo.Host).Login
 		}
 	}
-	w := a.repoWords(s.repo)
+	w := rf.Words()
 	reach := core.WorkReach{Agent: s.agent, Viewer: viewer, SignedIn: token != "", Repo: s.repo.String(), PRWords: coreWords(w)}
 	if !onGitHub {
 		reach.Host = s.repo.Host
 		add(core.RowFact{Kind: core.FactRemEnv, Text: s.repo.Host + " isn't supported yet: the agent can commit and push, with no pull request", Warn: true})
 	}
 	switch {
-	case token == "" && onGitHub && a.otherHost(s.repo.Host):
-		add(core.RowFact{Kind: core.FactSignIn, Text: upperFirst(a.notSignedIn(s.repo.Host)) + ": the agent can work and commit here, but bento can't read the issue, open the " + w.PR + " or merge until you sign in (Settings › " + w.Site + ")", Warn: true})
+	case token == "" && onGitHub && rf.isOther():
+		add(core.RowFact{Kind: core.FactSignIn, Text: upperFirst(rf.NotSignedIn()) + ": the agent can work and commit here, but bento can't read the issue, open the " + w.PR + " or merge until you sign in (Settings › " + w.Site + ")", Warn: true})
 	case token == "" && onGitHub:
 		add(core.RowFact{Kind: core.FactSignIn, Text: "Not signed in to GitHub: the agent can work and commit here, but bento can't read the issue, open the pull request or merge until you sign in", Warn: true, Offer: core.OfferSignIn})
 	}
@@ -272,10 +273,8 @@ func (a *App) preflight(ctx context.Context, token, viewer string, s preflightSe
 			add(f)
 			reach.Remotes = append(reach.Remotes, core.RemoteReach{Name: rem.Name, Repo: rem.Repo, Tried: true, Pushes: !f.Warn, Why: why})
 		}
-		ssh := false
-		if u, err := a.remoteURLOf(s.dir, "origin"); err == nil {
-			ssh = isSSH(u)
-		}
+		origin, _ := a.remoteURLOf(s.dir, "origin")
+		a.sshHostOf(origin)
 		for _, add := range s.added {
 			if slices.ContainsFunc(reach.Remotes, func(r core.RemoteReach) bool { return r.Name == add.Name }) {
 				continue
@@ -284,7 +283,7 @@ func (a *App) preflight(ctx context.Context, token, viewer string, s preflightSe
 			if !ok {
 				continue
 			}
-			_, why := dryRunFact(ctx, a.gitAt(s.dir), s.dir, a.cloneURL(repo, ssh), remoteFact{Name: add.Name, Repo: add.Repo}, s.branch, a.signInSite(repo.Host))
+			_, why := dryRunFact(ctx, a.gitAt(s.dir), s.dir, a.cloneURL(repo, origin), remoteFact{Name: add.Name, Repo: add.Repo}, s.branch, a.signInSite(repo.Host))
 			add.Tried, add.Pushes, add.Why = true, why == "", why
 			reach.Remotes = append(reach.Remotes, add)
 		}
@@ -299,7 +298,7 @@ func (a *App) preflight(ctx context.Context, token, viewer string, s preflightSe
 	}
 	var c forge.API
 	if token != "" && onGitHub && s.repo.Name != "" {
-		c = a.remEnvClient(s.repo, token)
+		c, _ = rf.ClientWithToken(token)
 	}
 	if c != nil {
 		g := a.githubFacts(ctx, c, s.repo, add)
@@ -308,14 +307,17 @@ func (a *App) preflight(ctx context.Context, token, viewer string, s preflightSe
 	read := s.read
 	if s.issue != "" {
 		l, err := a.parseLink(s.issue)
+		lf := a.forgeFor(l.Repo)
 		switch {
 		case err != nil:
 			add(core.RowFact{Kind: core.FactIssueAuthor, Text: "The issue isn't a link bento reads: " + err.Error(), Warn: true})
 		case c == nil && token == "":
-		case !a.readsPulls(l.Repo.Host):
+		case !lf.Supported():
 			add(core.RowFact{Kind: core.FactRemEnv, Text: l.Repo.Host + " isn't supported yet: bento can't read the issue", Warn: true})
 		default:
-			a.issueFacts(ctx, a.remEnvClient(l.Repo, a.tokenOr(l.Repo.Host, token)), l, &r, add)
+			if ic, ierr := lf.ClientWithToken(lf.TokenOr(token)); ierr == nil {
+				a.issueFacts(ctx, ic, l, &r, add)
+			}
 			if !s.readGiven {
 				read = append(read, l.Repo.String())
 			}
@@ -496,13 +498,14 @@ func porcelainFlag(out string) string {
 var rejectedFlag = regexp.MustCompile(`\[rejected\] \(([^)]+)\)`)
 
 func (a *App) signInSite(host string) string {
-	if host == "" || !a.otherHost(host) {
-		if host == "" || host == "github.com" {
-			return "GitHub"
-		}
+	if host == "" {
+		return "GitHub"
+	}
+	f := a.forgeForHost(host)
+	if !f.Supported() {
 		return ""
 	}
-	return a.providerFor(host).View().Words.Site
+	return f.Words().Site
 }
 
 type githubReach struct {

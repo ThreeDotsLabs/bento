@@ -16,9 +16,10 @@ import (
 )
 
 type camera struct {
-	c    f32.Point
-	z    float32
-	half f32.Point
+	c      f32.Point
+	z      float32
+	half   f32.Point
+	raster float32
 }
 
 func (c Camera) withAlso(anchorOf func(scene.Target) (image.Rectangle, bool)) Camera {

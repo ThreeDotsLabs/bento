@@ -9,6 +9,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/diffimage"
+	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 )
 
@@ -94,7 +95,7 @@ func (a *App) FileImage(wt core.ID, path, version string) (pic diffimage.Picture
 	a.background(func() {
 		p := diffimage.Picture{Err: "the worktree is gone"}
 		if found {
-			b, err := a.Files.ReadFile(full)
+			b, err := files.ReadPlainFile(a.Files, full, maxEditorFile)
 			switch {
 			case err == nil:
 				p = diffimage.Decode(b, false)

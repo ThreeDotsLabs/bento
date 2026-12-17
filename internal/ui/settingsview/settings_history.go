@@ -3,6 +3,7 @@ package settingsview
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"time"
 
 	"gioui.org/io/semantic"
@@ -89,6 +90,12 @@ func historyWhen(now, t time.Time) string {
 }
 
 func HistoryWho(c core.SettingsChange) string {
+	switch {
+	case c.Key == core.RepoTrustKey && c.By == core.SetByHand && c.Why != "":
+		return c.Why
+	case c.Why == core.UnaskedWhy:
+		c.Why = ""
+	}
 	var w string
 	quote := true
 	switch c.By {
@@ -156,6 +163,14 @@ func HistoryNoteWords(c core.SettingsChange, now time.Time) string {
 }
 
 func historyWhere(c core.SettingsChange) string {
+	switch {
+	case c.Why == core.UnaskedWhy:
+		return c.SpaceName + "'s space.yml applied without asking"
+	case c.Key == core.RepoTrustKey:
+		return c.SpaceName + "'s repository set to " + trustWord(c.After)
+	case isTeamAnswerKey(c.Key):
+		return c.SpaceName + "'s space.yml › " + c.Label
+	}
 	if core.IsForwardKey(c.Key) {
 		return c.Label
 	}
@@ -180,6 +195,12 @@ func historyWhat(c core.SettingsChange) string {
 		}
 		return "added · at " + c.After
 	}
+	switch {
+	case c.Key == core.RepoTrustKey:
+		return trustWord(c.Before) + " → " + trustWord(c.After)
+	case c.Why == core.UnaskedWhy:
+		return c.Label + ": " + cmp.Or(c.BeforeWords(), "not set") + " → " + cmp.Or(c.AfterWords(), "not set")
+	}
 	before, after := c.BeforeWords(), c.AfterWords()
 	if c.Kind == core.ChangeOfPermission {
 		before, after = levelAlias(before), levelAlias(after)
@@ -198,8 +219,8 @@ func levelAlias(w string) string {
 }
 
 const (
-	HistoryPageNote = "Every change of a setting, a space or a permission: who made it and why. Undo This makes a change back as a new change. Kept 90 days."
-	HistoryPageHelp = "What you allow for one tab, one task or until bento quits is listed too. Not listed: such a grant ending by itself, with its tab, its task or bento's quit; its entry says until when. A row's last change stays whatever its age."
+	HistoryPageNote = "Every change of a setting, a space or a permission: who made it and why. Undo This changes it back, as a new change. Kept 90 days."
+	HistoryPageHelp = "What you allow for one tab, one task or until bento quits is listed too. A grant ending by itself, when its tab closes, its task ends or bento quits, isn't listed; the grant's entry says until when. Each row's latest change is kept after 90 days, so the row can show who set it."
 )
 
 func historySideWord(c core.SettingsChange) string {
@@ -216,6 +237,10 @@ func historySideWord(c core.SettingsChange) string {
 
 func historyWidened(c core.SettingsChange) bool {
 	switch {
+	case c.Why == core.UnaskedWhy:
+		return true
+	case c.Key == core.RepoTrustKey:
+		return strings.EqualFold(c.After, core.RepoTrustTrusted)
 	case core.IsForwardKey(c.Key):
 		return c.After != ""
 	case c.Grant != nil:
@@ -418,4 +443,18 @@ func (u *SettingsView) filterChipFace(gtx layout.Context, c *widget.Clickable, l
 			},
 		)
 	}))
+}
+
+func trustWord(v string) string {
+	switch {
+	case strings.EqualFold(v, core.RepoTrustTrusted):
+		return "Trusted"
+	case strings.EqualFold(v, core.RepoTrustRestricted):
+		return "Restricted"
+	}
+	return v
+}
+
+func isTeamAnswerKey(key string) bool {
+	return strings.HasPrefix(key, core.TeamKeptKey("")) || strings.HasPrefix(key, core.TeamUndoneKey(""))
 }

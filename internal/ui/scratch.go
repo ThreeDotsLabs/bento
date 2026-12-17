@@ -115,7 +115,7 @@ func (u *UI) layoutScratchPicker(gtx layout.Context) {
 			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx,
-					u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("saved in bento's scratches folder, shared by every space · ↩ creates · Esc closes")).Layout)
+					u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("saved in bento's scratches folder, shared by every space")).Layout)
 			}),
 		)
 	})

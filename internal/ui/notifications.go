@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1136,6 +1137,27 @@ func (u *UI) notifIcon(gtx layout.Context, e core.HistoryEntry, dim bool) layout
 	return layout.Dimensions{Size: image.Pt(box, box)}
 }
 
+func (u *UI) bellCount(gtx layout.Context, bell image.Point, n int) {
+	m := op.Record(gtx.Ops)
+	l := u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextOnAccent, strconv.Itoa(n))
+	text := layout.Inset{Left: 4, Right: 4}.Layout(gtx, l.Layout)
+	call := m.Stop()
+	h := max(gtx.Dp(13), text.Size.Y)
+	size := image.Pt(max(h, text.Size.X), h)
+	ring := gtx.Dp(1.5)
+	at := image.Pt(bell.X-size.X+gtx.Dp(3), 0)
+	t := op.Offset(at).Push(gtx.Ops)
+	defer t.Pop()
+	kit.LabelledBox("notifications:balloons-waiting", func(gtx layout.Context) layout.Dimensions {
+		kit.FillRoundRectAt(gtx, image.Rect(-ring, -ring, size.X+ring, size.Y+ring), theme.Surface, size.Y/2+ring)
+		kit.FillRoundRectAt(gtx, image.Rectangle{Max: size}, theme.Accent, size.Y/2)
+		c := op.Offset(image.Pt((size.X-text.Size.X)/2, (size.Y-text.Size.Y)/2)).Push(gtx.Ops)
+		call.Add(gtx.Ops)
+		c.Pop()
+		return layout.Dimensions{Size: size}
+	})(gtx)
+}
+
 func (u *UI) notifBell(gtx layout.Context, c *widget.Clickable) layout.Dimensions {
 	n, waiting := u.state.HistoryNew()
 	muted := u.state.Settings.Muted(gtx.Now)
@@ -1158,6 +1180,10 @@ func (u *UI) notifBell(gtx layout.Context, c *widget.Clickable) layout.Dimension
 	}
 	if muted {
 		kit.LabelledBox("notifications:muted", func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} })(gtx)
+	}
+	if n := u.settingsWaiting; n > 0 && u.SettingsOpen() {
+		u.bellCount(gtx, dims.Size, n)
+		return dims
 	}
 	if state == "" {
 		return dims

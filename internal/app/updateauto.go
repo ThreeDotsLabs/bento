@@ -58,6 +58,7 @@ func (a *App) autoUpdateOn(now time.Time, wtID core.ID, onto updateOnto, row boo
 	}})
 	noticeID := a.State.Notices[len(a.State.Notices)-1].ID
 	var steps []core.ProgressStep
+	at := a.State.WorktreePlace(wt)
 	dir := expandHome(a.Files, wt.Path)
 	a.background(func() {
 		ctx, r := context.Background(), a.gitAt(dir)
@@ -94,7 +95,7 @@ func (a *App) autoUpdateOn(now time.Time, wtID core.ID, onto updateOnto, row boo
 		case upstream:
 			st = a.upstreamStanding(ctx, wt, dir, onto.target)
 		default:
-			st = a.freshStanding(ctx, sp.ID, wt, dir)
+			st = a.freshStanding(ctx, sp.ID, wt, at, dir)
 		}
 		a.post(func() {
 			if upstream {
@@ -187,6 +188,9 @@ func (a *App) upstreamStanding(ctx context.Context, wt core.Worktree, dir string
 	}
 	if err == nil {
 		st.f.Behind, err = gitdiff.CommitsAhead(ctx, r, st.head, st.refAt)
+	}
+	if err == nil && st.f.Ahead > 0 && st.f.Behind > 0 {
+		st.f.OwnMerges, err = gitdiff.HasMerges(ctx, r, st.refAt, st.head)
 	}
 	if err != nil {
 		st.f.Err, st.err = said.Of(err), err

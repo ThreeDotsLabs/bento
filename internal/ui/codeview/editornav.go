@@ -20,8 +20,10 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/editor/highlight"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/lang"
+	"github.com/ThreeDotsLabs/bento/internal/lang/server"
 	"github.com/ThreeDotsLabs/bento/internal/search/grep"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -35,6 +37,14 @@ type LangSource interface {
 	UseOutdated(langID string)
 	RestartServer(wt core.ID, path string)
 	StopServer(wt core.ID, path string)
+	GetRuntime(wt core.ID, path string)
+	CancelRuntime(wt core.ID, path string)
+	LangRuntimes() []lang.Download
+	RemoveRuntime(r server.Runtime)
+	AnswerServer(wt core.ID, path, title string)
+	DismissProblem(wt core.ID, path, source string)
+	Diagnostics(wt core.ID, path string) []lang.Diagnostic
+	WorktreeDiagnostics(wt core.ID, path string) []lang.Diagnostic
 	OpenDocument(wt core.ID, path, text string)
 	ChangeDocument(wt core.ID, path, text string)
 	SavedDocument(wt core.ID, path string)
@@ -42,7 +52,7 @@ type LangSource interface {
 	Navigate(kind lang.Kind, wt core.ID, path string, line, col int) int
 	NavResult(id int) (locs []lang.Location, done bool, errMsg string)
 	Symbols(query string) int
-	SymbolResult(id int) ([]lang.Location, bool)
+	SymbolResult(id int) ([]lang.Location, bool, string)
 	SelectionLadder(wt core.ID, path string, version uint64, line, col int) (lang.Ladder, bool)
 	SemanticSpans(wt core.ID, path string, version uint64) ([][]highlight.Span, bool)
 	Arrows(wt core.ID, path string, version uint64) (map[int]lang.Arrow, bool)
@@ -114,12 +124,22 @@ func langText(s lang.Status) string {
 	if s.Version != "" {
 		name += " " + s.Version
 	}
+	if s.Fix != nil && s.Fix.Busy != "" {
+		if s.Fix.Command != "" {
+			return s.Server + " · " + s.Fix.Title + " runs"
+		}
+		_, far, _ := strings.Cut(s.Fix.Busy, ": ")
+		return strings.TrimSuffix(s.Server+" · getting "+s.Fix.Title+" · "+strings.TrimPrefix(far, "downloading "), " · ")
+	}
 	switch s.State {
 	case "none":
 		if s.RemEnv != "" {
 			return s.Server + " · " + remEnvNone(s)
 		}
 	case "ready":
+		if s.Problem != "" {
+			return name + " · problem"
+		}
 		return name + " · ready"
 	case "loading":
 		if s.Detail != "" {
@@ -213,6 +233,9 @@ func NoServerWords(s lang.Status) (title, body string) {
 	case "off":
 		return s.Server + " is off", settings + " turns it on."
 	case "failed":
+		if LangExpired(s) {
+			return s.Server + " has expired", upperFirst(langExpiredWhy(s))
+		}
 		body := cmp.Or(s.Detail, LangText(s))
 		if s.ServerOlder != "" {
 			if !strings.HasSuffix(body, ".") {
@@ -236,9 +259,21 @@ func (u *CodeView) noServer(st *EditorState, s lang.Status) {
 	case s.State == "missing":
 		n.Kind = core.LangServerNoticeKind
 		n.Actions = []core.NoticeAction{{Label: "Install", Cmd: core.LangServerAction{Op: core.LangServerInstall, LangID: lang.ForPath(st.Path).ID}}}
+	case s.State == "needs" && s.Needs != nil && s.Needs.Button != "":
+		n.Kind = core.LangServerNoticeKind
+		n.Actions = []core.NoticeAction{{Label: s.Needs.Button, Cmd: core.LangServerAction{Op: core.LangServerInstall, LangID: lang.ForPath(st.Path).ID}}}
 	case s.State == "failed":
 		n.Kind = core.LangServerNoticeKind
-		n.Actions = []core.NoticeAction{{Label: "Restart", Cmd: core.LangServerAction{Op: core.LangServerRestart, WorktreeID: st.Wt, Path: st.Path}}}
+		update := core.NoticeAction{Label: LangUpdateLabel(s), Cmd: core.LangServerAction{Op: core.LangServerInstall, LangID: lang.ForPath(st.Path).ID}}
+		restart := core.NoticeAction{Label: "Restart", Cmd: core.LangServerAction{Op: core.LangServerRestart, WorktreeID: st.Wt, Path: st.Path}}
+		switch {
+		case LangExpired(s) && s.Managed:
+			n.Actions = []core.NoticeAction{update}
+		case s.Newer != "":
+			n.Actions = []core.NoticeAction{update, restart}
+		default:
+			n.Actions = append(fixNotice(st.Wt, st.Path, s.Fix), restart)
+		}
 	case s.State == "off", s.State == "needs", s.State == "none" && !strings.EqualFold(s.Language, lang.Plain.Name):
 		n.Kind = core.LangServerNoticeKind
 	}
@@ -323,12 +358,17 @@ func (v *EditorPane) layoutLangStrips(u *CodeView, gtx layout.Context, st *Edito
 			return u.langStrip(gtx, theme.Caution, text, []uiview.StripAction{install, check, notNow})
 		}
 		text += " · " + n.Command
-		copyCmd := uiview.StripAction{Id: "editor:lsp-copy-" + group, Label: "Copy Command", Tip: "Copies " + n.Command + ": run it in a terminal, then Check Again.",
+		copyCmd := uiview.StripAction{Id: "editor:lsp-copy-" + group, Label: "Copy Command", Tip: "Run in a terminal, then Check Again",
 			Do: func() { u.SetPendingCopy(n.Command); u.langCopied = gtx.Now; u.WakeAt(gtx.Now.Add(copiedFor)) }}
 		if !u.langCopied.IsZero() && gtx.Now.Sub(u.langCopied) < copiedFor {
 			copyCmd.Label = "Copied"
 		}
-		return u.langStrip(gtx, theme.Caution, text, []uiview.StripAction{copyCmd, check, notNow})
+		actions := []uiview.StripAction{copyCmd, check, notNow}
+		if n.Button != "" {
+			install.Label, install.Tip = n.Button, "Opens its installer; Check Again when it is done"
+			actions = append([]uiview.StripAction{install}, actions...)
+		}
+		return u.langStrip(gtx, theme.Caution, text, actions)
 	case "locating":
 		if !s.Again || s.Declined {
 			return layout.Dimensions{}
@@ -351,15 +391,207 @@ func (v *EditorPane) layoutLangStrips(u *CodeView, gtx layout.Context, st *Edito
 			{Id: "editor:lsp-keep", Label: "Keep", Do: func() { u.LangSrc.UseOutdated(l.ID) }},
 		})
 	case "failed":
-		lines := 1
-		if s.ServerOlder != "" {
-			lines = 3
-		}
-		return u.stripBarLines(gtx, "editor:lsp-failed", theme.Danger, LangFailedText(s), []uiview.StripAction{
-			{Id: "editor:lsp-restart", Label: "Restart", Primary: true, Do: func() { u.LangSrc.RestartServer(st.Wt, st.Path) }},
-		}, false, lines)
+		return v.layoutLangFailed(u, gtx, st, s, l)
+	case "starting", "loading", "ready":
+		return v.layoutLangProblem(u, gtx, st, s)
 	}
 	return layout.Dimensions{}
+}
+
+func (v *EditorPane) layoutLangProblem(u *CodeView, gtx layout.Context, st *EditorState, s lang.Status) layout.Dimensions {
+	if s.Problem == "" {
+		return layout.Dimensions{}
+	}
+	actions, text := u.fixActions(st, s)
+	text = strings.TrimSpace(s.Problem + " " + text)
+	if s.Fix != nil && (s.Fix.Busy != "" || s.Fix.Failed != "") {
+		_, text = u.fixActions(st, s)
+	}
+	for i, title := range s.ProblemAsk {
+		actions = append(actions, uiview.StripAction{Id: "editor:lsp-answer-" + title, Label: title, Primary: i == 0,
+			Do: func() { u.LangSrc.AnswerServer(st.Wt, st.Path, title) }})
+	}
+	actions = append(actions, u.showLogActions(st, s)...)
+	if s.Fix == nil || s.Fix.Busy == "" {
+		actions = append(actions, uiview.StripAction{Id: "editor:lsp-problem-close", Label: "×", Tip: "Close until " + s.Server + " says something else",
+			Do: func() { u.LangSrc.DismissProblem(st.Wt, st.Path, s.ProblemSource) }})
+	}
+	tone := theme.Caution
+	if s.Fix != nil && s.Fix.Busy != "" {
+		tone = theme.Accent
+	} else if s.Fix != nil && s.Fix.Failed != "" {
+		tone = theme.Danger
+	}
+	return u.stripBarLines(gtx, "editor:lsp-problem", tone, text, actions, false, 3)
+}
+
+func (u *CodeView) fixActions(st *EditorState, s lang.Status) ([]uiview.StripAction, string) {
+	f := s.Fix
+	if f == nil {
+		return nil, ""
+	}
+	get := uiview.StripAction{Id: "editor:lsp-fix", Label: f.Label, Primary: true, Do: func() { u.LangSrc.GetRuntime(st.Wt, st.Path) }}
+	var tab []uiview.StripAction
+	if f.Tab != "" {
+		tab = []uiview.StripAction{{Id: "editor:lsp-fix-tab", Label: "Show Tab", Do: func() { u.Sink().Push(core.SelectTab{ID: core.ID(f.Tab)}) }}}
+	}
+	switch {
+	case f.Busy != "" && f.Command != "":
+		return tab, f.Busy + "."
+	case f.Busy != "":
+		return []uiview.StripAction{{Id: "editor:lsp-fix-cancel", Label: "Cancel", Do: func() { u.LangSrc.CancelRuntime(st.Wt, st.Path) }}}, f.Busy + "."
+	case f.Failed != "":
+		get.Label = "Retry"
+		return append([]uiview.StripAction{get}, tab...), f.Failed
+	case f.None != "":
+		return nil, f.None + "."
+	}
+	if f.Command != "" {
+		return []uiview.StripAction{get}, f.Note + "."
+	}
+	return []uiview.StripAction{get}, f.Label + " " + f.Note + "."
+}
+
+func fixNotice(wt core.ID, path string, f *lang.Fix) []core.NoticeAction {
+	if f == nil || f.Busy != "" || f.None != "" {
+		return nil
+	}
+	return []core.NoticeAction{{Label: f.Label, Cmd: core.LangServerAction{Op: core.LangServerFix, WorktreeID: wt, Path: path}}}
+}
+
+func (u *CodeView) showLogActions(st *EditorState, s lang.Status) []uiview.StripAction {
+	if s.Log == "" {
+		return nil
+	}
+	return []uiview.StripAction{{Id: "editor:lsp-log", Label: "Show Log", Of: keymap.ServerLog, Do: func() { u.ShowServerLog(st.Wt, s) }}}
+}
+
+func (u *CodeView) ShowServerLog(wt core.ID, s lang.Status) {
+	if s.Log == "" {
+		u.editorSaid("No log yet", cmp.Or(s.Server, "This file's language server")+" hasn't started, so it has said nothing.")
+		return
+	}
+	u.Sink().Push(core.OpenFile{WorktreeID: wt, Path: s.Log, Scratch: true, Pin: true, ReadOnly: true, Title: s.Server + " Log"})
+}
+
+func (u *CodeView) LangMenu(st *EditorState, s lang.Status) []menus.MenuItem {
+	items := []menus.MenuItem{
+		{Id: "lsp-log", Label: "Show " + s.Server + " Log", Of: keymap.ServerLog, Disabled: s.Log == "", Action: func() { u.ShowServerLog(st.Wt, s) }},
+	}
+	if word, _ := ProblemsWord(s); word != "" {
+		items = append(items, menus.MenuItem{Id: "lsp-problems", Label: "Show Problems in Code", Of: keymap.CodeProblems, Action: func() { u.ShowCodeProblems(st) }})
+	}
+	if f := s.Fix; f != nil && f.Busy == "" && f.None == "" {
+		items = append(items, menus.MenuItem{Id: "lsp-fix", Label: f.Label, Action: func() { u.LangSrc.GetRuntime(st.Wt, st.Path) }})
+	}
+	switch s.State {
+	case "starting", "loading", "ready", "failed", "stopped":
+		items = append(items, menus.MenuItem{Id: "lsp-restart", Label: "Restart " + s.Server, Action: func() { u.LangSrc.RestartServer(st.Wt, st.Path) }})
+	}
+	return items
+}
+
+func LangTone(s lang.Status) color.NRGBA {
+	switch {
+	case s.State == "failed":
+		return theme.Danger
+	case s.Problem != "":
+		return theme.Caution
+	}
+	return theme.TextDim
+}
+
+func (v *EditorPane) layoutLangFailed(u *CodeView, gtx layout.Context, st *EditorState, s lang.Status, l lang.Language) layout.Dimensions {
+	group := lang.ServerGroup(l)
+	update := uiview.StripAction{Id: "editor:lsp-update", Label: LangUpdateLabel(s), Primary: true, Do: func() { u.LangSrc.InstallServer(l.ID) }}
+	restart := uiview.StripAction{Id: "editor:lsp-restart", Label: "Restart", Primary: true, Do: func() { u.LangSrc.RestartServer(st.Wt, st.Path) }}
+	if LangExpired(s) {
+		text := LangExpiredText(s)
+		switch {
+		case s.Managed && s.Failed != "":
+			update.Label = "Try Again"
+			return u.stripBarLines(gtx, "editor:lsp-failed", theme.Danger, text, []uiview.StripAction{update}, false, 2)
+		case s.Managed:
+			return u.stripBarLines(gtx, "editor:lsp-failed", theme.Danger, text, []uiview.StripAction{update}, false, 2)
+		}
+		actions := []uiview.StripAction{restart}
+		if cmd := langUpgradeCommand(s); cmd != "" {
+			restart.Primary = false
+			copyCmd := uiview.StripAction{Id: "editor:lsp-copy-" + group, Label: "Copy Command", Primary: true, Tip: "Run in a terminal, then Restart",
+				Do: func() { u.SetPendingCopy(cmd); u.langCopied = gtx.Now; u.WakeAt(gtx.Now.Add(copiedFor)) }}
+			if !u.langCopied.IsZero() && gtx.Now.Sub(u.langCopied) < copiedFor {
+				copyCmd.Label = "Copied"
+			}
+			actions = []uiview.StripAction{copyCmd, restart}
+		}
+		return u.stripBarLines(gtx, "editor:lsp-failed", theme.Danger, text, actions, false, 2)
+	}
+	lines := 2
+	if s.ServerOlder != "" {
+		lines = 3
+	}
+	actions := []uiview.StripAction{restart}
+	if s.Newer != "" {
+		restart.Primary = false
+		actions = []uiview.StripAction{update, restart}
+	}
+	text := LangFailedText(s)
+	if fix, more := u.fixActions(st, s); more != "" {
+		restart.Primary = false
+		actions[len(actions)-1] = restart
+		actions = append(fix, actions...)
+		text, lines = strings.TrimSuffix(text, ".")+". "+more, 3
+		if s.Fix.Busy != "" || s.Fix.Failed != "" {
+			text = more
+		}
+	}
+	actions = append(actions, u.showLogActions(st, s)...)
+	return u.stripBarLines(gtx, "editor:lsp-failed", theme.Danger, text, actions, false, lines)
+}
+
+func LangExpired(s lang.Status) bool {
+	return s.State == "failed" && !s.InASpacesImage() &&
+		(strings.Contains(s.Detail, "has expired") || strings.Contains(s.Output, "has expired"))
+}
+
+func LangUpdateLabel(s lang.Status) string {
+	if s.Newer != "" {
+		return "Update to " + s.Newer
+	}
+	return "Update"
+}
+
+func langExpiredWhy(s lang.Status) string {
+	why := "its builds stop working about a month after they're built."
+	switch {
+	case !s.Managed:
+		if cmd := langUpgradeCommand(s); cmd != "" {
+			return why + " It isn't bento's install: " + cmd + " updates it."
+		}
+		return why + " It isn't bento's install: update it where it came from, " + s.Where + "."
+	case s.Install != "":
+		return why + " Update " + strings.TrimSuffix(s.Install, ".") + "."
+	}
+	return why
+}
+
+func LangExpiredText(s lang.Status) string {
+	who := strings.TrimSpace(s.Server + " " + s.Version)
+	if s.Managed && s.Failed != "" {
+		failed := s.Failed
+		if !strings.HasSuffix(failed, ".") {
+			failed += "."
+		}
+		return who + " has expired. " + failed
+	}
+	return who + " has expired: " + langExpiredWhy(s)
+}
+
+func langUpgradeCommand(s lang.Status) string {
+	if strings.Contains(s.Where, "/homebrew/") || strings.HasPrefix(s.Where, "/usr/local/") {
+		return "brew upgrade " + s.Server
+	}
+	return ""
 }
 
 func RemEnvAddLabel(s lang.Status) string {
@@ -382,9 +614,12 @@ func (v *EditorPane) layoutRemEnvLangStrip(u *CodeView, gtx layout.Context, st *
 		if s.ServerOlder != "" {
 			lines = 3
 		}
-		return u.stripBarLines(gtx, "editor:lsp-failed", theme.Danger, LangFailedText(s), []uiview.StripAction{
+		return u.stripBarLines(gtx, "editor:lsp-failed", theme.Danger, LangFailedText(s), append([]uiview.StripAction{
 			{Id: "editor:lsp-restart", Label: "Restart", Primary: true, Do: func() { u.LangSrc.RestartServer(st.Wt, st.Path) }},
-		}, false, lines)
+		}, u.showLogActions(st, s)...), false, lines)
+	}
+	if dims := v.layoutLangProblem(u, gtx, st, s); dims.Size.Y > 0 {
+		return dims
 	}
 	text := RemEnvLangStripText(s)
 	if text == "" || s.Declined && s.State != "outdated" {
@@ -427,6 +662,14 @@ func LangFailedText(s lang.Status) string {
 }
 
 func (u *CodeView) nothingFound(st *EditorState, at buffer.Pos, title, word string) {
+	if s := u.LangStatus(st); s.Problem != "" {
+		n := core.Notice{Title: title + " for " + word, Body: s.Problem, Line: core.NoticeLineFailed, Kind: core.LangServerNoticeKind, Until: u.Now().Add(EditorBalloonTime)}
+		if s.Log != "" {
+			n.Actions = append(fixNotice(st.Wt, st.Path, s.Fix), core.NoticeAction{Label: "Show Log", Cmd: core.LangServerAction{Op: core.LangServerShowLog, WorktreeID: st.Wt, Path: st.Path}})
+		}
+		u.Sink().Push(core.AddNotice{Notice: n})
+		return
+	}
 	if hint := u.LangSrc.NavHint(st.Wt, st.Path); hint != "" {
 		u.saidAtCaret(st, at, title+" for "+word, hint)
 		return
@@ -631,6 +874,7 @@ type navChooser struct {
 	title    string
 	Locs     []lang.Location
 	headings bool
+	failed   string
 }
 
 func (u *CodeView) openNavChooser(v *EditorPane, st *EditorState, req navRequest, locs []lang.Location) {
@@ -724,8 +968,6 @@ func (u *CodeView) LayoutNavChooser(gtx layout.Context) {
 				return layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(kit.LabelledBox("nav:title", u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, c.title).Layout)),
-						layout.Flexed(1, layout.Spacer{}.Layout),
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("↑↓ ↩ · Esc")).Layout),
 					)
 				})
 			}),
@@ -781,6 +1023,21 @@ func (u *CodeView) openSymbols() {
 	u.PopupList().Query.SingleLine, u.PopupList().Query.Submit = true, true
 }
 
+func (u *CodeView) symbolsProblem(gtx layout.Context, st *EditorState, s lang.Status, why string) layout.Dimensions {
+	actions, more := u.fixActions(st, s)
+	for i := range actions {
+		actions[i].Id = strings.Replace(actions[i].Id, "editor:", "symbols:", 1)
+	}
+	why = strings.TrimSpace(why + " " + more)
+	if s.Log != "" {
+		actions = append(actions, uiview.StripAction{Id: "symbols:lsp-log", Label: "Show Log", Of: keymap.ServerLog, Do: func() {
+			u.Escape()
+			u.ShowServerLog(st.Wt, s)
+		}})
+	}
+	return u.stripBarLines(gtx, "symbols:lsp-problem", theme.Caution, why, actions, false, 3)
+}
+
 func (u *CodeView) LayoutSymbols(gtx layout.Context) {
 	p := u.NavPopupRef()
 	c := p.Nav
@@ -817,8 +1074,9 @@ func (u *CodeView) LayoutSymbols(gtx layout.Context) {
 		}
 	}
 	if p.symID != 0 {
-		locs, done := u.LangSrc.SymbolResult(p.symID)
+		locs, done, failed := u.LangSrc.SymbolResult(p.symID)
 		if done {
+			c.failed = failed
 			c.Locs, p.symID, p.Selected, p.Scroll = locs, 0, 0, 0
 		} else {
 			u.WakeAt(gtx.Now.Add(40 * time.Millisecond))
@@ -917,6 +1175,11 @@ func (u *CodeView) LayoutSymbols(gtx layout.Context) {
 				msg = "searching…"
 			} else if q != "" {
 				msg = "nothing found"
+				if s := u.LangStatus(st); !c.headings && (s.Problem != "" || c.failed != "") {
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.symbolsProblem(gtx, st, s, cmp.Or(s.Problem, c.failed))
+					}))
+				}
 			}
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12, Top: 10, Bottom: 10}.Layout(gtx, kit.LabelledBox("symbols:empty", u.Label(theme.FontUI, theme.TextSize, theme.TextDim, msg).Layout))
@@ -935,7 +1198,7 @@ func (v *EditorPane) semanticSpans(u *CodeView, st *EditorState) [][]highlight.S
 		return st.Spans
 	}
 	version := st.docVersion
-	if st.semVer == version && st.semSpansVer == st.spansVer && st.sem != nil {
+	if st.semVer == version && st.semSpansGen == st.spansGen && st.sem != nil {
 		return st.sem
 	}
 	sem, ok := u.LangSrc.SemanticSpans(st.Wt, st.Path, version)
@@ -943,7 +1206,7 @@ func (v *EditorPane) semanticSpans(u *CodeView, st *EditorState) [][]highlight.S
 		return st.Spans
 	}
 	st.sem = mergeSpans(st.Spans, sem)
-	st.semVer, st.semSpansVer = version, st.spansVer
+	st.semVer, st.semSpansGen = version, st.spansGen
 	return st.sem
 }
 

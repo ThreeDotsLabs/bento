@@ -1435,7 +1435,7 @@ func (b *OvBoard) gutter(u *WindowView, gtx layout.Context, g *ovGutter) {
 func (b *OvBoard) quiet(u *WindowView, gtx layout.Context) {
 	defer op.Offset(b.GridR.Min).Push(gtx.Ops).Pop()
 	gtx.Constraints = layout.Exact(b.GridR.Size())
-	layout.Center.Layout(gtx, u.Area("overview:quiet", u.Label(theme.FontUI, theme.TextSizeTitle, theme.TextDim, "Nothing works or waits for you").Layout))
+	layout.Center.Layout(gtx, u.Area("overview:quiet", u.Label(theme.FontUI, theme.TextSizeTitle, theme.TextDim, "No active agents").Layout))
 }
 
 func (b *OvBoard) revealSelected(id core.ID) bool {
@@ -1722,6 +1722,7 @@ func (w *ovTileW) afterSigns(u *WindowView, gtx layout.Context) layout.Dimension
 func agentNowLine(u *WindowView, gtx layout.Context, label, now string, ink kit.Colour) layout.Dimensions {
 	return layout.Inset{Left: theme.Pad + theme.Dot + theme.Pad, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min = image.Point{}
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, u.rowTextWidth(gtx, theme.FontUI, theme.TextSizeNote, now)+gtx.Dp(2))
 		l := u.Label(theme.FontUI, theme.TextSizeNote, ink, now)
 		l.MaxLines = 1
 		return u.Area(label, l.Layout)(gtx)
@@ -2094,7 +2095,7 @@ func (b *OvBoard) nowLine(u *WindowView, s *OvShown, now time.Time) (string, kit
 	case t.Kind == core.TurnResult && ag.LeftLine != "":
 		return ag.LeftLine, theme.TextDim
 	case t.Kind == core.TurnResult && t.Why == core.ResultStopped:
-		return "Stopped by you: it waits for your next word", theme.TextDim
+		return "Stopped by you — waiting for your next message", theme.TextDim
 	case t.Kind == core.TurnResult && t.Why == core.ResultCut:
 		return "Cut off by a restart", theme.TextDim
 	case ag.Status == core.Working && s.Scan != "":

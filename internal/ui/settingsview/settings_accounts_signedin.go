@@ -20,7 +20,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-const PlanSignInNote = "A Claude plan signs in where it runs: claude keeps the sign-in there and renews it. An API key needs none of this: bento hands it over."
+const PlanSignInNote = "A Claude plan signs in where it runs: claude stores and refreshes the session there. An API key doesn't need per-environment sign-ins."
 
 type signInTone int
 
@@ -37,6 +37,7 @@ type SignInRowLook struct {
 	Primary             bool
 	Off                 string
 	Sub                 string
+	Answers             []core.SignInAnswer
 }
 
 func UnreachedSignInWords(r core.SignInRow) string {
@@ -90,16 +91,20 @@ func SignInRowLookOf(s *core.State, acc core.Account, r core.SignInRow) SignInRo
 		}
 	case r.Differs:
 		l.Email, l.Words, l.Tone, l.Button = r.Reading.Email, ", not "+r.Want, toneBad, "Sign In Again…"
+		l.Answers = r.Answers
+		if known, ok := s.Account(r.Known); ok {
+			l.Sub = r.Reading.Email + " is the account of " + known.Name + "."
+		}
 	case r.SignedIn():
 		l.Email, l.Tone, l.Button = r.Reading.Email, toneOK, "Sign Out"
 		if l.Email == "" {
 			l.Words = "signed in"
 		}
 		if r.Place == core.SignInSandboxes {
-			l.Sub = "Every agent on " + acc.Name + " in a Docker, VM or Mac sandbox on this Mac uses it. It is kept in a folder those sandboxes read."
+			l.Sub = "Used by every agent on " + acc.Name + " in Docker, VM, or Mac sandboxes on this Mac; stored in a folder readable by those sandboxes."
 		}
 		if _, remote := r.Place.RemEnv(); remote {
-			l.Sub = "Every agent on " + acc.Name + " on " + r.Words + " uses it. It is kept in a folder on " + r.Words + ": an agent there can read it."
+			l.Sub = "Used by every agent on " + acc.Name + " on " + r.Words + "; stored in a folder on " + r.Words + " readable by agents there."
 		}
 	default:
 		l.Words, l.Button, l.Tone = "not signed in", "Sign In…", toneOff
@@ -154,7 +159,7 @@ func (u *SettingsView) planSignedInBox(a core.Account) layout.Widget {
 		}
 		if len(rows) == 0 {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 9, Bottom: 9}.Layout(gtx, u.Area("account-sign-in:none", u.detailNote("Not signed in anywhere yet: claude signs in where its first agent runs, or here.")))
+				return layout.Inset{Left: 12, Right: 12, Top: 9, Bottom: 9}.Layout(gtx, u.Area("account-sign-in:none", u.detailNote("Not signed in anywhere yet; claude signs in when its first agent starts, or you can sign in here.")))
 			}))
 		}
 		if else_ := u.State().SignInSomewhereElse(a.ID); len(else_) > 0 {
@@ -224,6 +229,7 @@ func (u *SettingsView) planSignInRow(a core.Account, r core.SignInRow) layout.Wi
 			}
 			return u.SmallButton(gtx, c, "btn:"+id, l.Button, l.Primary)
 		}
+		answers := u.signInAnswers(r.Place, l.Answers)
 		narrow := gtx.Constraints.Max.X < gtx.Dp(signInRowsFold)
 		return layout.Inset{Left: 12, Right: 10, Top: 7, Bottom: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			if narrow {
@@ -234,6 +240,7 @@ func (u *SettingsView) planSignInRow(a core.Account, r core.SignInRow) layout.Wi
 				if l.Sub != "" {
 					lines = append(lines, kit.Vspace(3), layout.Rigid(u.Area(id+":sub", u.detailNote(l.Sub))))
 				}
+				lines = append(lines, layout.Rigid(answers))
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -256,8 +263,37 @@ func (u *SettingsView) planSignInRow(a core.Account, r core.SignInRow) layout.Wi
 					}
 					return layout.Inset{Left: signInPlaceColumn + 8, Top: 3}.Layout(gtx, u.Area(id+":sub", u.detailNote(l.Sub)))
 				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: signInPlaceColumn + 8}.Layout(gtx, answers)
+				}),
 			)
 		})
+	}
+}
+
+func (u *SettingsView) signInAnswers(place core.SignInPlace, answers []core.SignInAnswer) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		p := &u.Settings.acc
+		var lines []layout.FlexChild
+		for _, a := range answers {
+			id := "btn:account-sign-in-keep:" + string(place)
+			if _, split := a.Cmd.(core.SplitSignIn); split {
+				id = "btn:account-sign-in-split:" + string(place)
+			}
+			c := p.signInAnswerButton(id)
+			if c.Clicked(gtx) && !u.HeldInProposal() {
+				if err := u.dispatchNow(a.Cmd); err != nil {
+					p.err = err.Error()
+				}
+			}
+			lines = append(lines, kit.Vspace(8),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = 0
+					return u.SmallButton(gtx, c, id, a.Label, false)
+				}),
+				kit.Vspace(3), layout.Rigid(u.Area(id+":line", u.detailNote(a.Line))))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
 	}
 }
 
@@ -423,6 +459,18 @@ func (p *accountsPage) signInButton(place core.SignInPlace) *widget.Clickable {
 	if c == nil {
 		c = &widget.Clickable{}
 		p.signInBtns[place] = c
+	}
+	return c
+}
+
+func (p *accountsPage) signInAnswerButton(id string) *widget.Clickable {
+	if p.signInAnswerBtns == nil {
+		p.signInAnswerBtns = map[string]*widget.Clickable{}
+	}
+	c := p.signInAnswerBtns[id]
+	if c == nil {
+		c = &widget.Clickable{}
+		p.signInAnswerBtns[id] = c
 	}
 	return c
 }

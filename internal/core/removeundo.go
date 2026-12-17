@@ -538,12 +538,14 @@ func (s *State) CutShortRemovals() []RemovedWorktree {
 	return out
 }
 
-func (s *State) KeptCheckouts() []RemovedWorktree {
+func (s *State) ExpiredKept(now time.Time) []RemovedWorktree {
 	var out []RemovedWorktree
-	for _, r := range s.Removed {
-		if r.Trash != "" {
-			out = append(out, r)
+	for i := range s.Removed {
+		r := &s.Removed[i]
+		if r.Trash == "" || !r.Gone || r.KeptUntil.IsZero() || now.Before(r.KeptUntil) {
+			continue
 		}
+		out = append(out, *r)
 	}
 	return out
 }

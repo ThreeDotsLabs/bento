@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 )
 
 type AgentAuth struct {
@@ -29,6 +31,8 @@ type AgentAuth struct {
 	mu    sync.Mutex
 	codes map[string]agentCode
 }
+
+const SwitchSentence = "MCP servers go through bento on this Mac: Settings › MCP Sign-ins › MCP servers, in bento. Choose Each agent on its own there to have agents sign in themselves."
 
 var ErrSignInUnderWay = errors.New("the sign-in goes on in bento")
 
@@ -118,7 +122,8 @@ func (a *AgentAuth) authorize(w http.ResponseWriter, req *http.Request, t Target
 		w.Header().Set("Retry-After", "2")
 		page(w, http.StatusAccepted, "Sign in to "+t.Server.Name+" in bento", req.URL.String(),
 			"Switch to bento: its sign-in to "+t.Server.Name+" waits on the agent's tab. Once you've signed in there, this page goes back to the agent by itself.",
-			"Why in bento: the agent reaches "+t.Server.Name+" through bento, which keeps the sign-in in this Mac's Keychain and adds it to each call, so the agent never holds your token. bento renews it, and the same sign-in serves every agent and sandbox.")
+			"Why in bento: the agent reaches "+t.Server.Name+" through bento, which keeps the sign-in in this Mac's Keychain and adds it to each call, so the agent never holds your token. bento renews it, and the same sign-in serves every agent and sandbox.",
+			SwitchSentence)
 		return
 	case err != nil:
 		toClient(w, req, back, q.Get("state"), url.Values{"error": {"access_denied"}, "error_description": {err.Error()}})
@@ -261,10 +266,10 @@ func (p *Proxy) ReadyFor(ctx context.Context, t Target) error {
 	}
 	p.readying[key] = run
 	p.mu.Unlock()
-	go func() {
+	crash.Go("signing an agent in", func() {
+		defer close(run.done)
 		run.err = p.Holder.SignIn(context.WithoutCancel(ctx), t, "", func(string) {})
-		close(run.done)
-	}()
+	})
 	select {
 	case <-run.done:
 		p.mu.Lock()

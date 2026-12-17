@@ -12,6 +12,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 )
 
+const maxStackRecord = 1 << 20
+
 type StackRecord struct {
 	Path    string
 	Began   string
@@ -59,17 +61,22 @@ func (s StackRecord) Entry(branch string) (StackEntry, bool) {
 
 func ReadStackRecords(fsys files.FS, common, branch string) ([]StackRecord, error) {
 	dir := filepath.Join(common, StackRecordsDir)
-	es, err := fsys.ReadDir(dir)
+	root, err := files.OpenFenced(fsys, common)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	es, err := files.ReadDirIn(root, StackRecordsDir)
 	if err != nil {
 		return nil, err
 	}
 	var out []StackRecord
 	for _, e := range es {
 		n := e.Name()
-		if e.IsDir() || strings.HasSuffix(n, ".lock") || strings.HasSuffix(n, ".new") {
+		if !e.Type().IsRegular() || strings.HasSuffix(n, ".lock") || strings.HasSuffix(n, ".new") {
 			continue
 		}
-		b, err := fsys.ReadFile(filepath.Join(dir, n))
+		b, err := files.ReadIn(root, filepath.Join(StackRecordsDir, n), maxStackRecord)
 		if err != nil {
 			continue
 		}
@@ -128,15 +135,15 @@ func StackSideOf(read func(args ...string) (string, error), old, new Oid) (Stack
 		}
 		return m, nil
 	}
-	changed, err := lines("diff", "--name-only", "-z", "--no-renames", string(old), string(new))
+	changed, err := lines("diff", "--name-only", "-z", "--no-renames", "--end-of-options", string(old), string(new))
 	if err != nil {
 		return 0, err
 	}
-	notNew, err := lines("diff-index", "--cached", "--name-only", "-z", "--no-renames", string(new), "--")
+	notNew, err := lines("diff-index", "--cached", "--name-only", "-z", "--no-renames", "--end-of-options", string(new), "--")
 	if err != nil {
 		return 0, err
 	}
-	notOld, err := lines("diff-index", "--cached", "--name-only", "-z", "--no-renames", string(old), "--")
+	notOld, err := lines("diff-index", "--cached", "--name-only", "-z", "--no-renames", "--end-of-options", string(old), "--")
 	if err != nil {
 		return 0, err
 	}
@@ -220,12 +227,12 @@ func (r *repo) noteOf(ctx context.Context, h Head, rec StackRecord, e StackEntry
 		}
 		return strconv.Itoa(n) + " " + changes + " with a Rebase Stack that was cut (" + rec.Began + "), not from you. " + why + ": " + way + "."
 	}
-	if _, err := r.read(ctx, "cat-file", "-e", string(e.New)+"^{commit}"); err != nil {
+	if _, err := r.read(ctx, "cat-file", "-e", "--end-of-options", string(e.New)+"^{commit}"); err != nil {
 		return say(len(names("diff-index", "--cached", "--name-only", "-z", "--no-renames", "HEAD", "--")), "Its commits are no longer in the repository", "discard them in Changes, or commit them as yours")
 	}
-	changed := names("diff", "--name-only", "-z", "--no-renames", string(e.Old), string(e.New))
-	notNew := names("diff-index", "--cached", "--name-only", "-z", "--no-renames", string(e.New), "--")
-	notOld := names("diff-index", "--cached", "--name-only", "-z", "--no-renames", string(e.Old), "--")
+	changed := names("diff", "--name-only", "-z", "--no-renames", "--end-of-options", string(e.Old), string(e.New))
+	notNew := names("diff-index", "--cached", "--name-only", "-z", "--no-renames", "--end-of-options", string(e.New), "--")
+	notOld := names("diff-index", "--cached", "--name-only", "-z", "--no-renames", "--end-of-options", string(e.Old), "--")
 	staged := names("diff-index", "--cached", "--name-only", "-z", "--no-renames", "HEAD", "--")
 	n := 0
 	for _, p := range changed {
@@ -279,7 +286,7 @@ func (r *repo) noteOf(ctx context.Context, h Head, rec StackRecord, e StackEntry
 
 func (r *repo) halfWay(ctx context.Context, e StackEntry, changed []string) (written int, mine string) {
 	blobs := func(at Oid) map[string]string {
-		out, err := r.read(ctx, append([]string{"--literal-pathspecs", "ls-tree", "-z", "--full-tree", string(at), "--"}, changed...)...)
+		out, err := r.read(ctx, append([]string{"--literal-pathspecs", "ls-tree", "-z", "--full-tree", "--end-of-options", string(at), "--"}, changed...)...)
 		m := map[string]string{}
 		if err != nil {
 			return m
@@ -343,7 +350,7 @@ func (r *repo) bisecting() bool {
 }
 
 func (r *repo) WrittenOnDisk(ctx context.Context, from, to Oid) (bool, error) {
-	out, err := r.read(ctx, "diff", "--name-only", "-z", "--no-renames", string(from), string(to))
+	out, err := r.read(ctx, "diff", "--name-only", "-z", "--no-renames", "--end-of-options", string(from), string(to))
 	if err != nil {
 		return false, err
 	}

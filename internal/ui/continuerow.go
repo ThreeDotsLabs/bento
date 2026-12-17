@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"gioui.org/io/pointer"
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -335,10 +334,7 @@ func (u *UI) rowTickLine(gtx layout.Context, x *uiview.RowView, sec string, on b
 				if !open {
 					return u.Area(x.SecID(sec, "tick-"+state), tick)(gtx)
 				}
-				return x.R.OpenTick.Layout(gtx, kit.Labelled(x.Id+":"+sec+":"+state, func(gtx layout.Context) layout.Dimensions {
-					pointer.CursorPointer.Add(gtx.Ops)
-					return tick(gtx)
-				}))
+				return x.R.OpenTick.Layout(gtx, kit.Labelled(x.Id+":"+sec+":"+state, tick))
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if why == "" {

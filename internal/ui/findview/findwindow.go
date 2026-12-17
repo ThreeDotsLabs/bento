@@ -1,6 +1,7 @@
 package findview
 
 import (
+	"strings"
 	"time"
 
 	"gioui.org/io/key"
@@ -8,6 +9,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/lang"
 	"github.com/ThreeDotsLabs/bento/internal/search/grep"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -303,6 +305,30 @@ func (u *FindView) NavigateFind(now time.Time, e key.Event) bool {
 }
 
 func (u *FindView) ShowUsages(word string, matches []grep.Match) {
+	u.showList("Usages of "+word, word, matches, nil)
+}
+
+func (u *FindView) ShowProblems(title string, list []lang.Diagnostic) {
+	var matches []grep.Match
+	var severity []lang.Severity
+	for _, d := range list {
+		words, _, _ := strings.Cut(d.Message, "\n")
+		matches = append(matches, grep.Match{Worktree: d.WorktreeID, Path: d.Path, Line: d.Line + 1, Col: d.Col, Text: words})
+		severity = append(severity, d.Severity)
+	}
+	u.showList(title, "", matches, severity)
+}
+
+func (s *Search) counted(n int) string {
+	if s.problems() {
+		return kit.Plural(n, "problem", "problems")
+	}
+	return kit.Plural(n, "match", "matches")
+}
+
+func (s *Search) problems() bool { return s.usages != "" && s.severity != nil }
+
+func (u *FindView) showList(title, query string, matches []grep.Match, severity []lang.Severity) {
 	f := &u.Find
 	s := &f.Window
 	s.init(windowID, u.State())
@@ -312,10 +338,10 @@ func (u *FindView) ShowUsages(word string, matches []grep.Match) {
 	s.folder.close()
 	s.Mask.SetText("")
 	s.Mask.Ed.SetText("")
-	kit.SetEditorText(&s.Query, word)
+	kit.SetEditorText(&s.Query, query)
 	s.lastQ, s.lastWTs = s.query(), fmtWTs(u.worktrees(s))
 	s.due, s.Stale = time.Time{}, false
-	s.usages = "Usages of " + word
+	s.usages, s.severity = title, severity
 	var order []core.ID
 	files := map[string]bool{}
 	for _, m := range matches {

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -21,9 +22,11 @@ func FindToken(fsys files.FS, host string) (string, forge.TokenSource) {
 }
 
 func (p Provider) FindToken(fsys files.FS, host string) (string, forge.TokenSource) {
-	for _, k := range []string{"GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"} {
-		if v := strings.TrimSpace(fsys.Getenv(k)); v != "" {
-			return v, forge.SourceEnv
+	if strings.EqualFold(host, envHost(fsys)) {
+		for _, k := range []string{"GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"} {
+			if v := strings.TrimSpace(fsys.Getenv(k)); v != "" {
+				return v, forge.SourceEnv
+			}
 		}
 	}
 	text, ok := glabConfig(fsys)
@@ -51,6 +54,21 @@ func (p Provider) FindToken(fsys files.FS, host string) (string, forge.TokenSour
 		}
 	}
 	return "", forge.SourceNone
+}
+
+func envHost(fsys files.FS) string {
+	for _, k := range []string{"GITLAB_HOST", "GL_HOST"} {
+		if v := strings.TrimSpace(fsys.Getenv(k)); v != "" {
+			if !strings.Contains(v, "://") {
+				v = "https://" + v
+			}
+			if u, err := url.Parse(v); err == nil && u.Hostname() != "" {
+				return u.Hostname()
+			}
+			return ""
+		}
+	}
+	return "gitlab.com"
 }
 
 type Keyring func(fsys files.FS, service string) (string, error)

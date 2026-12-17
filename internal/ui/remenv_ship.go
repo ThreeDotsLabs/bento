@@ -22,7 +22,6 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
-	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/findview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -171,8 +170,11 @@ func (u *UI) ShipCardEnd(card core.ApprovalCard, now time.Time, w *shipview.Card
 const cardDiffRows = 40
 
 type cardDiff struct {
-	v     codeview.DiffPane
-	split bool
+	v       codeview.DiffPane
+	split   bool
+	all     bool
+	showAll widget.Clickable
+	whole   bool
 }
 
 func (u *UI) cardDiffOf(id string) *cardDiff {
@@ -207,7 +209,14 @@ func (d *cardDiff) layout(u *UI, gtx layout.Context, id, path string, fd gitdiff
 	if len(v.Rows) == 0 {
 		return u.Area(id, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "no change: the text is the same").Layout)(gtx)
 	}
-	n := min(len(v.Rows), cardDiffRows)
+	if d.showAll.Clicked(gtx) {
+		d.all = !d.all
+	}
+	n := len(v.Rows)
+	if !d.all {
+		n = min(n, cardDiffRows)
+	}
+	d.whole = n == len(v.Rows)
 	rows := make([]layout.FlexChild, 0, n+1)
 	for i := range n {
 		i := i
@@ -215,9 +224,20 @@ func (d *cardDiff) layout(u *UI, gtx layout.Context, id, path string, fd gitdiff
 			return v.LayoutRow(&u.CodeView, gtx, core.Worktree{}, path, i)
 		}))
 	}
-	if rest := len(v.Rows) - n; rest > 0 {
+	if len(v.Rows) > cardDiffRows {
+		words, link := "Shows "+core.Thousands(n)+" of "+core.Thousands(len(v.Rows))+" lines of the change · ", "Show All"
+		if d.all {
+			words, link = "All "+core.Thousands(len(v.Rows))+" lines of the change · ", "Show Less"
+		}
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 2}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "and "+kit.Plural(rest, "more line", "more lines")+" of the change").Layout)
+			return layout.Inset{Top: 2, Bottom: 2, Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, words).Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.LinkSized(gtx, &d.showAll, id+":show-all", link, theme.TextSizeSmall)
+					}),
+				)
+			})
 		}))
 	}
 	return u.Area(id, func(gtx layout.Context) layout.Dimensions {
@@ -364,200 +384,6 @@ func (u *UI) NotePromptRow(id, label, line string, off bool) {
 
 func (u *UI) AskApprovedOn(card core.ID) bool { return u.AskApproved[card] }
 
-func (u *UI) TeamWaitBar(gtx layout.Context, p *settingsview.SpacePage, asking []core.TeamChange) layout.Dimensions {
-	sp := p.Sp
-	a := TeamAsk(sp, asking, gtx.Now)
-	u.teamAskKeys(gtx, sp)
-	dims, press := u.AskSheet(gtx, &a)
-	switch press.Kind {
-	case asksheet.PressYes:
-		u.teamAnswer(sp, true)
-	case asksheet.PressNo:
-		u.teamAnswer(sp, false)
-	case asksheet.PressDots:
-		if press.ID == "show-commit" {
-			u.showTeamCommit(sp, asking)
-		}
-	}
-	return dims
-}
-
-func TeamAsk(sp core.Space, asking []core.TeamChange, now time.Time) asksheet.Ask {
-	a := asksheet.Ask{ID: "team-wait", Title: shipview.TeamAskTitle(sp.Name, asking), Caution: true,
-		No:  asksheet.Button{Label: "Don't Allow"},
-		Yes: asksheet.Button{Label: "Allow", Chord: keymap.Spell("⌘↩"), Kind: kit.ButtonPrimary}}
-	if len(asking) > 0 {
-		from := asking[0].From
-		switch {
-		case from.Subject != "" && from.Hash != "":
-			a.Reason, a.By = from.Subject, strings.TrimPrefix(from.By+", "+from.Hash, ", ")
-		default:
-			a.Fact = shipview.TeamFrom(from, now)
-		}
-		show := asksheet.Item{ID: "show-commit", Label: "Show the Commit"}
-		if from.Hash == "" {
-			show.Label = "Open " + spacefile.SharedName
-		}
-		a.Dots = append(a.Dots, show)
-	}
-	for _, c := range asking {
-		r := asksheet.Row{ID: c.Key, Kind: c.Label, Value: shipview.ChangeValue(c.Now), Mono: true}
-		if c.Script {
-			r.Kind = "Script"
-			r.Sub = "on your Mac, as you, " + kit.LowerFirst(c.Label)
-		} else {
-			r.Aside = "was " + shipview.ChangeValue(c.Was)
-		}
-		a.Rows = append(a.Rows, r)
-	}
-	return a
-}
-
-func (u *UI) teamAskKeys(gtx layout.Context, sp core.Space) {
-	for {
-		ev, ok := gtx.Event(key.Filter{Name: key.NameReturn, Required: keymap.Shortcut()})
-		if !ok {
-			return
-		}
-		if e, ok := ev.(key.Event); ok && e.State == key.Press {
-			u.teamAnswer(sp, true)
-		}
-	}
-}
-
-func (u *UI) teamAnswer(sp core.Space, allow bool) {
-	if allow {
-		u.sink.Push(core.AllowTeamChanges{SpaceID: sp.ID})
-	} else {
-		u.sink.Push(core.KeepMineTeamChanges{SpaceID: sp.ID})
-	}
-	u.ForgetSpaceRead(sp.ID)
-}
-
-func (u *UI) showTeamCommit(sp core.Space, asking []core.TeamChange) {
-	if len(asking) == 0 || len(sp.Worktrees) == 0 {
-		return
-	}
-	from := asking[0].From
-	path := spacefile.Project.Rel()
-	if from.Hash == "" {
-		u.OpenInBento(filepath.Join(sp.Path, path), 0)
-		return
-	}
-	u.sink.Push(core.ShowPast{WorktreeID: sp.Worktrees[0].ID, Path: path, Pin: true,
-		Past: &core.PastRev{Commit: from.Hash, Path: path, Summary: from.Subject}})
-	u.CloseDialog()
-}
-
-func (u *UI) TeamAnswered(gtx layout.Context, sp core.Space) layout.Dimensions {
-	n, ok := u.teamAnswerNotice(sp)
-	if !ok {
-		return layout.Dimensions{}
-	}
-	r := asksheet.Result{ID: "team-answered", What: n.Title, Line: n.Body, Undo: len(n.Actions) > 0}
-	if strings.HasPrefix(n.Title, "Not allowed") {
-		r.Mark = asksheet.ResultNo
-	}
-	gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(asksheet.MaxWidth))
-	var press asksheet.ResultPress
-	dims := asksheet.ResultFrame(&u.Kit, gtx, func(gtx layout.Context) layout.Dimensions {
-		d, p := u.Sheets.ResultOf(r.ID).Layout(u.MenusOf(), gtx, &r)
-		press = p
-		return d
-	})
-	if press.Undo {
-		u.sink.Push(core.DismissNotice{ID: n.ID})
-		u.RunCommand(n.Actions[0].Cmd)
-	}
-	return dims
-}
-
-func (u *UI) TeamAnsweredShown(sp core.Space) bool {
-	_, ok := u.teamAnswerNotice(sp)
-	return ok
-}
-
-func (u *UI) teamAnswerNotice(sp core.Space) (core.Notice, bool) {
-	for _, n := range u.state.Notices {
-		if n.Kind == core.TeamAnswerKind && n.SpaceID == sp.ID && len(n.Actions) > 0 && (n.Held || n.Until.IsZero() || u.now.Before(n.Until)) {
-			return n, true
-		}
-	}
-	return core.Notice{}, false
-}
-
-func (u *UI) FromTheTeam(gtx layout.Context, p *settingsview.SpacePage) {
-	t := p.Sp.Team
-	type item struct {
-		c     core.TeamChange
-		state string
-		allow bool
-	}
-	var items []item
-	for _, c := range t.Waiting {
-		if c.Kept {
-			items = append(items, item{c, "not allowed · agents keep the old", true})
-			continue
-		}
-		items = append(items, item{c, "waits for you", false})
-	}
-	for _, c := range t.Recent {
-		if len(items) >= 8 {
-			break
-		}
-		if c.Allowed {
-			items = append(items, item{c, "allowed", false})
-			continue
-		}
-		items = append(items, item{c, "applied", false})
-	}
-	if len(items) == 0 {
-		return
-	}
-	title := "From the team"
-	if from := shipview.TeamFrom(items[0].c.From, gtx.Now); from != "" {
-		title += ", " + from
-	}
-	p.Heading("from-team", title, "")
-	w := &u.Settings.Win.Sp
-	for _, it := range items {
-		allow := w.Click("btn:team-allow:" + it.c.Key)
-		if it.allow && allow.Clicked(gtx) {
-			u.sink.Push(core.AllowTeamChanges{SpaceID: p.Sp.ID, Keys: []string{it.c.Key}})
-			u.ForgetSpaceRead(p.Sp.ID)
-		}
-		font := theme.FontUI
-		if it.c.Script {
-			font = theme.FontMono
-		}
-		row := settingsview.LookRow{ID: "team-change:" + it.c.Key, Label: it.c.Label,
-			Control: func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(font, theme.TextSizeNote, theme.Text, shipview.ChangeValue(it.c.Was)+" → "+shipview.ChangeValue(it.c.Now))
-						l.MaxLines = 2
-						return layout.Inset{Top: 3}.Layout(gtx, l.Layout)
-					}),
-					kit.Hspace(10),
-					layout.Rigid(u.Area("team-change-state:"+it.c.Key, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, it.state).Layout)),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if !it.allow {
-							return layout.Dimensions{}
-						}
-						return layout.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return u.SmallButton(gtx, allow, "btn:team-allow:"+it.c.Key, "Allow", false)
-						})
-					}),
-				)
-			},
-			Line: shipview.TeamChangeMeans(it.c),
-		}
-		p.InGroup(u.Area("team-change:"+it.c.Key, func(gtx layout.Context) layout.Dimensions {
-			return u.LookRowView(gtx, row)
-		}), "overview.team:"+it.c.Key)
-	}
-}
-
 func (u *UI) teamWaitLine(gtx layout.Context, d *dialogState, sp core.Space) layout.Dimensions {
 	asking := sp.Team.Asking()
 	if len(asking) == 0 || d.spaceTab == uiview.SpaceTabOverview {
@@ -567,7 +393,7 @@ func (u *UI) teamWaitLine(gtx layout.Context, d *dialogState, sp core.Space) lay
 	if c.Clicked(gtx) {
 		u.ShowSpacePage(sp, uiview.SpaceTabOverview)
 	}
-	text := kit.Plural(len(asking), "team change waits", "team changes wait") + " for you: agents keep the old until you answer"
+	text := sp.Name + "'s space.yml waits for you"
 	return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 			layout.Flexed(1, u.Area("settings:team-wait", func(gtx layout.Context) layout.Dimensions {
@@ -577,7 +403,7 @@ func (u *UI) teamWaitLine(gtx layout.Context, d *dialogState, sp core.Space) lay
 			})),
 			kit.Hspace(10),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.Link(gtx, c, "btn:team-wait-review", "Review…")
+				return u.Link(gtx, c, "btn:team-wait-review", "Show…")
 			}),
 		)
 	})
@@ -680,7 +506,28 @@ func (u *UI) SpaceEdits() map[string]string {
 	values := func(c spacefile.Config) map[string]string {
 		return spacesettings.TeamValues(spacefile.Render("", c))
 	}
-	if !d.sandbox.Ready() {
+	f := &d.agent
+	base := f.Cfg.Agent
+	if f.Shared.Value {
+		base = f.Cfg.Project
+	}
+	v := f.Sendable()
+	if v.Command != base.Command {
+		out["agent.command"] = shipview.YamlText(v.Command)
+	}
+	if v.Dir != base.Dir {
+		out["agent.dir"] = shipview.YamlText(v.Dir)
+	}
+	if v.Effort != base.Effort {
+		out["agent.effort"] = shipview.YamlText(v.Effort)
+	}
+	if f.SpaceID != "" && f.RunChanged() {
+		out["run"] = shipview.YamlText(f.RunValue())
+	}
+	if f.AccountChanged() {
+		out["account"] = shipview.YamlText(f.AccountName())
+	}
+	if d.sandbox.NetworkHeld() {
 		return out
 	}
 	was, now := values(spacefile.Config{Sandbox: d.sandbox.Loaded}), values(spacefile.Config{Sandbox: d.sandbox.Sb})
@@ -706,27 +553,6 @@ func (u *UI) SpaceEdits() map[string]string {
 	}
 	if !slices.Equal(d.sandbox.Sb.Packages, d.sandbox.Loaded.Packages) {
 		out["packages"] = shipview.PackagesText(d.sandbox.Sb.Packages)
-	}
-	f := &d.agent
-	base := f.Cfg.Agent
-	if f.Shared.Value {
-		base = f.Cfg.Project
-	}
-	v := f.Values()
-	if v.Command != base.Command {
-		out["agent.command"] = shipview.YamlText(v.Command)
-	}
-	if v.Dir != base.Dir {
-		out["agent.dir"] = shipview.YamlText(v.Dir)
-	}
-	if v.Effort != base.Effort {
-		out["agent.effort"] = shipview.YamlText(v.Effort)
-	}
-	if f.SpaceID != "" && f.RunChanged() {
-		out["run"] = shipview.YamlText(f.RunValue())
-	}
-	if f.AccountChanged() {
-		out["account"] = shipview.YamlText(f.AccountName())
 	}
 	return out
 }
@@ -929,6 +755,9 @@ func (u *UI) NewSpaceProposalItems(gtx layout.Context, p *settingsview.SpacePage
 	}
 
 	status := core.FolderLine
+	if f, ok := row.NewSpaceFactsIn(); ok && f.Inside != "" && !f.Git {
+		status = core.InsideRepoLine(uiview.TildeUI(u.Home(), f.Inside))
+	}
 	if f, ok := row.NewSpaceFactsIn(); ok && f.Git {
 		status = "Git repository"
 		if f.Branch != "" {
@@ -983,8 +812,8 @@ func (u *UI) NewSpaceProposalItems(gtx layout.Context, p *settingsview.SpacePage
 
 	switch {
 	case clone:
-		p.Heading("repo-check", "For "+name+", from its files", "read once it is cloned")
-		p.Text("new-space:check-after-clone", "Approve clones it first; then Sandbox › For "+name+" says what "+uiview.PresetName(d.Sandbox().Sb.Type)+" does with its compose file, .env addresses, lockfiles and tools.")
+		p.Heading("repo-check", settingsview.RepoCheckTitle(true, d.Sandbox().Sb.Type, name), "read once it is cloned")
+		p.Text("new-space:check-after-clone", "Approve clones it first; then Sandbox › "+settingsview.RepoCheckTitle(true, d.Sandbox().Sb.Type, name)+" lists what its compose file, .env addresses, lockfiles and tools need there.")
 	default:
 		u.RepoCheckSection(gtx, p)
 	}

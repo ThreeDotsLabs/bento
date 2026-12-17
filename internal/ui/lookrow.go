@@ -317,7 +317,8 @@ func (u *UI) lookSettingRow(gtx layout.Context, card core.ApprovalCard, it core.
 	words := w.WordsFor(ch)
 	r.Look = asksheet.Row{ID: string(it.ID), Kind: core.SettingKindWord(ch), Faint: it.Off, Facts: r.Look.Facts[:0]}
 	row := &r.Look
-	if cw.LookTicks {
+	team := core.TeamAllows(it)
+	if cw.LookTicks && !team {
 		row.Check = asksheet.Check{Click: &r.Tick, On: !it.Off}
 	}
 	name := ch.Key[strings.LastIndexByte(ch.Key, '.')+1:]
@@ -339,9 +340,21 @@ func (u *UI) lookSettingRow(gtx layout.Context, card core.ApprovalCard, it core.
 		aside = append(aside, "yours")
 	}
 	row.Aside = strings.Join(aside, " · ")
-	row.Caution = cw.LookTicks && !it.Off && (ch.Looser() || ch.Reach == core.ReachOutside || ch.Reach == core.ReachEvery)
+	row.Caution = cw.LookTicks && !it.Off && !team && (ch.Looser() || ch.Reach == core.ReachOutside || ch.Reach == core.ReachEvery)
 	if ch.ThisMac() || ch.Reach != "" || card.Caller == core.CallerConcierge {
 		row.Sub = words.Place
+	}
+	if ch.Key == core.RepoTrustKey && ch.Lets != "" {
+		row.Sub = ch.Lets
+	}
+	if ch.Key == core.RepoTrustKey && ch.Value == core.RepoTrustTrusted && !it.Off {
+		row.Caution = true
+	}
+	if team {
+		row.Sub = it.Param(core.ChangeParamTeamGroup)
+		if ch.Lets != "" {
+			row.Sub = kit.CmpOr(row.Sub+" · ", "") + ch.Lets
+		}
 	}
 	if r, ok := appsettings.Find(ch.Key); ok && ch.ThisMac() && r.CardLineOf(ch.Value) != "" {
 		row.Sub = r.CardLineOf(ch.Value)
@@ -467,6 +480,18 @@ func (u *UI) lookSettingRow(gtx layout.Context, card core.ApprovalCard, it core.
 		row.Sub = ""
 		row.Below = func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, below...)
+		}
+	}
+	if wrote := it.Param(core.ChangeParamTeamWrote); team && wrote != "" && len(below) == 0 {
+		row.Below = func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					layout.Rigid(layout.Spacer{Width: unit.Dp(float32(cw.LookKindW)/gtx.Metric.PxPerDp) + asksheet.KindGap}.Layout),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return u.CautionBefore(gtx, w.At(id, ":wrote"), u.Area(w.At(id, ":wrote"), u.NoteColour(wrote, uiview.SbAmber())))
+					}),
+				)
+			})
 		}
 	}
 	return u.Area(x.SecID("change", ""), func(gtx layout.Context) layout.Dimensions {

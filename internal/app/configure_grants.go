@@ -46,6 +46,9 @@ func grantID(key string) string {
 
 func refKey(r core.GrantRef) string {
 	k := strings.Join([]string{string(r.Scope), string(r.Caller), string(r.WorktreeID), string(r.SpaceID), r.Server, r.Tool, string(r.Kind)}, "\x00")
+	if r.Show {
+		k += "\x00show"
+	}
 	if r.Read != nil {
 		k += "\x00" + strings.ToLower(r.Read.Repo) + "\x00" + string(r.Read.Area) + "\x00" + strconv.Itoa(r.Read.Number)
 	}
@@ -305,7 +308,7 @@ func (a *App) revokeGrantTool(now time.Time, caller concierge.Caller, t concierg
 }
 
 func infinitive(what string) string {
-	for _, v := range []string{"calls ", "reads ", "runs ", "mounts ", "uses "} {
+	for _, v := range []string{"calls ", "reads ", "runs ", "mounts ", "uses ", "shows "} {
 		if strings.HasPrefix(what, v) {
 			return strings.TrimSuffix(v, "s ") + " " + strings.TrimPrefix(what, v)
 		}

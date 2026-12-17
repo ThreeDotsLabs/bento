@@ -3,6 +3,8 @@ package app
 import (
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +18,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/videoframe"
 )
 
-func checkAttachments(fsys files.FS, dir string, paths []string) ([]string, error) {
+func checkAttachments(fsys files.FS, dir string, paths []string, check func(string, int64) error) ([]string, error) {
 	var out []string
 	for _, p := range paths {
 		p = strings.TrimSpace(p)
@@ -34,19 +36,16 @@ func checkAttachments(fsys files.FS, dir string, paths []string) ([]string, erro
 		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return nil, fmt.Errorf("attachment %s is outside the worktree: name a file in it by its path there", p)
 		}
-		if err := insideWorktree(fsys, dir, rel); err != nil {
-			return nil, fmt.Errorf("attachment %s: %w", p, err)
-		}
-		info, err := fsys.Stat(filepath.Join(dir, rel))
+		info, err := statInWorktree(fsys, dir, rel)
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			return nil, fmt.Errorf("attachment %s: no such file in the worktree", p)
+		case errors.Is(err, files.ErrNotAFile):
+			return nil, fmt.Errorf("attachment %s is not a file", p)
 		case err != nil:
 			return nil, fmt.Errorf("attachment %s: %w", p, err)
-		case !info.Mode().IsRegular():
-			return nil, fmt.Errorf("attachment %s is not a file", p)
 		}
-		if err := github.CheckAttachment(rel, info.Size()); err != nil {
+		if err := checkAttachmentWith(check, rel, info.Size()); err != nil {
 			return nil, err
 		}
 		out = append(out, filepath.ToSlash(rel))
@@ -54,19 +53,62 @@ func checkAttachments(fsys files.FS, dir string, paths []string) ([]string, erro
 	return out, nil
 }
 
-func insideWorktree(fsys files.FS, dir, rel string) error {
-	root, err := fsys.EvalSymlinks(dir)
+func statInWorktree(fsys files.FS, dir, rel string) (fs.FileInfo, error) {
+	f, err := files.OpenUnder(fsys, dir, rel)
 	if err != nil {
-		return nil
+		return nil, worktreeFileErr(err)
 	}
-	real, err := fsys.EvalSymlinks(filepath.Join(dir, rel))
+	defer f.Close()
+	return f.Stat()
+}
+
+func worktreeFileErr(err error) error {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, files.ErrNotAFile) || errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	return fmt.Errorf("it leads outside the worktree: name a file in it, not a link (%w)", err)
+}
+
+type worktreeFiles struct {
+	files.FS
+	dir string
+}
+
+func (w worktreeFiles) rel(name string) (string, error) {
+	rel, err := filepath.Rel(w.dir, name)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", &fs.PathError{Op: "open", Path: name, Err: files.ErrLeadsOut}
+	}
+	return rel, nil
+}
+
+func (w worktreeFiles) Open(name string) (files.File, error) {
+	rel, err := w.rel(name)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	if r, err := filepath.Rel(root, real); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
-		return errors.New("it leads outside the worktree: name a file in it, not a link")
+	f, err := files.OpenUnder(w.FS, w.dir, rel)
+	if err != nil {
+		return nil, worktreeFileErr(err)
 	}
-	return nil
+	return f, nil
+}
+
+func (w worktreeFiles) Stat(name string) (fs.FileInfo, error) {
+	rel, err := w.rel(name)
+	if err != nil {
+		return nil, err
+	}
+	return statInWorktree(w.FS, w.dir, rel)
+}
+
+func (w worktreeFiles) ReadFile(name string) ([]byte, error) {
+	f, err := w.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return files.ReadAllMax(f, name, github.AttachmentVideoPaidLimit)
 }
 
 type AttachmentFile = forge.AttachmentFile
@@ -96,27 +138,43 @@ func (a *App) Attachments(wtID core.ID, paths []string) ([]AttachmentFile, bool)
 	if !e.busy && (!e.loaded || a.now().Sub(e.at) >= AttachmentsFor) {
 		e.busy = true
 		dir, found := a.worktreeDir(wtID)
+		var check func(string, int64) error
+		if sp, _, ok := a.spaceOfWorktree(wtID); ok {
+			check = a.forgeForSpace(sp.ID).CheckAttachment
+		}
 		paths := append([]string(nil), paths...)
 		a.background(func() {
-			files := statAttachments(a.Files, dir, found, paths)
+			files := statAttachments(a.Files, dir, found, paths, check)
 			a.post(func() { e.files, e.loaded, e.busy, e.at = files, true, false, a.now() })
 		})
 	}
 	return e.files, e.loaded
 }
 
-func statAttachments(fsys files.FS, dir string, found bool, paths []string) []AttachmentFile {
+func checkAttachmentWith(check func(string, int64) error, path string, size int64) error {
+	if check != nil {
+		return check(path, size)
+	}
+	if _, _, ok := forge.AttachmentType(path); !ok {
+		return fmt.Errorf("%s: bento attaches PNG, JPEG, GIF, WebP, SVG, MP4, MOV and WebM", filepath.Base(path))
+	}
+	return nil
+}
+
+func statAttachments(fsys files.FS, dir string, found bool, paths []string, check func(string, int64) error) []AttachmentFile {
 	out := make([]AttachmentFile, 0, len(paths))
 	for _, p := range paths {
 		f := AttachmentFile{Path: p}
 		_, f.Video, _ = forge.AttachmentType(p)
 		if !found {
 			f.Err = "the worktree is gone"
-		} else if info, err := fsys.Stat(filepath.Join(dir, filepath.FromSlash(p))); err != nil {
+		} else if info, err := statInWorktree(fsys, dir, filepath.FromSlash(p)); errors.Is(err, fs.ErrNotExist) {
 			f.Err = "no such file"
+		} else if err != nil {
+			f.Err = err.Error()
 		} else {
 			f.Size = info.Size()
-			if err := github.CheckAttachment(p, info.Size()); err != nil {
+			if err := checkAttachmentWith(check, p, info.Size()); err != nil {
 				f.Err = err.Error()
 			}
 		}
@@ -147,16 +205,20 @@ func (a *App) AttachmentPicture(wtID core.ID, path string) (diffimage.Attachment
 	if !e.busy && (!e.loaded || a.now().Sub(e.at) >= AttachmentsFor) {
 		e.busy = true
 		dir, found := a.worktreeDir(wtID)
+		var check func(string, int64) error
+		if sp, _, ok := a.spaceOfWorktree(wtID); ok {
+			check = a.forgeForSpace(sp.ID).CheckAttachment
+		}
 		old := e.pic
 		a.background(func() {
-			pic := readAttachmentPicture(a.Files, dir, found, path, old)
+			pic := readAttachmentPicture(a.Files, dir, found, path, old, check)
 			a.post(func() { e.pic, e.loaded, e.busy, e.at = pic, true, false, a.now() })
 		})
 	}
 	return e.pic, e.loaded
 }
 
-func readAttachmentPicture(fsys files.FS, dir string, found bool, path string, old diffimage.AttachmentPicture) diffimage.AttachmentPicture {
+func readAttachmentPicture(fsys files.FS, dir string, found bool, path string, old diffimage.AttachmentPicture, check func(string, int64) error) diffimage.AttachmentPicture {
 	var out diffimage.AttachmentPicture
 	_, out.Video, _ = forge.AttachmentType(path)
 	if !found && !filepath.IsAbs(path) {
@@ -166,21 +228,23 @@ func readAttachmentPicture(fsys files.FS, dir string, found bool, path string, o
 	full := filepath.Join(dir, filepath.FromSlash(path))
 	if filepath.IsAbs(path) {
 		full = path
-	} else if err := insideWorktree(fsys, dir, filepath.FromSlash(path)); err != nil {
-		out.Err = err.Error()
-		return out
+	} else {
+		fsys = worktreeFiles{fsys, dir}
 	}
 	info, err := fsys.Stat(full)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		out.Err = "no such file in the worktree"
+		if filepath.IsAbs(path) {
+			out.Err = "the file is gone"
+		}
 		return out
 	case err != nil:
 		out.Err = err.Error()
 		return out
 	}
 	out.Size = info.Size()
-	if err := github.CheckAttachment(path, out.Size); err != nil {
+	if err := checkAttachmentWith(check, path, out.Size); err != nil {
 		out.Err = err.Error()
 	}
 	if old.Size == out.Size && (old.Pic.Image != nil || old.Length > 0) {
@@ -188,7 +252,7 @@ func readAttachmentPicture(fsys files.FS, dir string, found bool, path string, o
 		return out
 	}
 	if out.Video {
-		f, err := videoframe.Read(full)
+		f, err := videoStillIn(fsys, full)
 		out.Length = f.Length
 		if err != nil {
 			out.Pic = diffimage.Picture{Err: err.Error(), Size: int(out.Size)}
@@ -204,6 +268,37 @@ func readAttachmentPicture(fsys files.FS, dir string, found bool, path string, o
 	}
 	out.Pic = diffimage.Decode(b, false)
 	return out
+}
+
+var videoStill = videoframe.Read
+
+func videoStillIn(fsys files.FS, full string) (videoframe.Frame, error) {
+	if _, ok := fsys.(worktreeFiles); !ok {
+		return videoStill(full)
+	}
+	f, err := fsys.Open(full)
+	if err != nil {
+		return videoframe.Frame{}, err
+	}
+	defer f.Close()
+	dir, err := os.MkdirTemp("", "bento-still-")
+	if err != nil {
+		return videoframe.Frame{}, err
+	}
+	defer os.RemoveAll(dir)
+	copyAt := filepath.Join(dir, "video"+filepath.Ext(full))
+	c, err := os.OpenFile(copyAt, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return videoframe.Frame{}, err
+	}
+	n, err := io.Copy(c, io.LimitReader(f, github.AttachmentVideoPaidLimit+1))
+	if err = errors.Join(err, c.Close()); err != nil {
+		return videoframe.Frame{}, err
+	}
+	if n > github.AttachmentVideoPaidLimit {
+		return videoframe.Frame{}, &fs.PathError{Op: "read", Path: full, Err: files.ErrTooLarge}
+	}
+	return videoStill(copyAt)
 }
 
 func (a *App) AttachmentPath(wtID core.ID, path string) (string, bool) {

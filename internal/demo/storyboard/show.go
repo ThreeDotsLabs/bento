@@ -324,7 +324,7 @@ func (s *show) drawViewFrom(gtx layout.Context, src input.Source, p placing, pul
 	vgtx.Constraints = layout.Exact(s.area.Size())
 	vgtx.Source = src
 	vgtx.Now = s.now
-	if z := p.cam.z * p.scale; z > 1 {
+	if z := max(p.cam.z, p.cam.raster) * p.scale; z > 1 {
 		vgtx = ui.WithRasterScale(vgtx, float32(math.Ceil(float64(z)*8)/8))
 	}
 	cs := op.Affine(p.cam.affine()).Push(vgtx.Ops)

@@ -293,7 +293,11 @@ func (a *App) listToolSuggestions(ctx context.Context, caller concierge.Caller, 
 	if err := a.onLoop(ctx, func() { dismissed = a.State.Sandboxing.DismissedIn(a.State.SpaceRepo(sp.ID)) }); err != nil {
 		return nil, err
 	}
-	files := a.RepoFiles(sp.Path)
+	kind := core.AgentClaude
+	if cfg, err := a.agentConfig(sp); err == nil {
+		kind = core.AgentKindOf(cfg.Command)
+	}
+	files := a.RepoFiles(sp.Path).For(kind)
 	type suggestion struct {
 		Name     string `json:"name"`
 		Uses     string `json:"uses"`
@@ -304,13 +308,14 @@ func (a *App) listToolSuggestions(ctx context.Context, caller concierge.Caller, 
 		WhyNot   string `json:"why_not_one_press,omitempty"`
 		Hint     string `json:"source_hint,omitempty"`
 		Quiet    bool   `json:"dismissed_by_the_user,omitempty"`
+		Notes    bool   `json:"named_only_in_notes,omitempty"`
 	}
 	var out []suggestion
 	for _, f := range repocheck.Check(files, sp.Sandbox) {
 		if !slices.Contains(toolFixes, f.Fix.Kind) {
 			continue
 		}
-		s := suggestion{Name: f.Fix.Tool, Uses: f.Text, Help: f.Help, OnePress: f.Fix.Kind != repocheck.FixOwnTool, Package: f.Fix.Kind == repocheck.FixAddPackage, WhyNot: f.Fix.Why, Hint: sourceHint(f.Fix.Why, f.Fix.Backend), Quiet: slices.Contains(dismissed, f.Key())}
+		s := suggestion{Name: f.Fix.Tool, Uses: f.Text, Help: f.Help, OnePress: f.Fix.Kind != repocheck.FixOwnTool, Package: f.Fix.Kind == repocheck.FixAddPackage, WhyNot: f.Fix.Why, Hint: sourceHint(f.Fix.Why, f.Fix.Backend), Quiet: slices.Contains(dismissed, f.Key()), Notes: f.Weak}
 		if f.Fix.Spec != "latest" {
 			s.Version = f.Fix.Spec
 		}

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -37,7 +36,7 @@ type Space struct {
 
 func Read(fsys files.FS, root string, last *Space, mac Mac) *Space {
 	s := &Space{Root: root}
-	team, you, err := texts(fsys, root)
+	team, you, closed, err := texts(fsys, root)
 	var f spacefile.File
 	if err == nil {
 		f, err = spacefile.FromText(team, you)
@@ -55,6 +54,7 @@ func Read(fsys files.FS, root string, last *Space, mac Mac) *Space {
 		p := spacefile.ProblemOf(typo)
 		s.Problem = &p
 	}
+	s.File.Closed = closed
 	s.Unknown = s.File.Unknown
 	s.Values = values(s.team, s.you, mac)
 	return s
@@ -66,9 +66,13 @@ func (s *Space) Sides() (team, you map[string]string) {
 
 func (s *Space) LastGood() bool { return s.good }
 
-func texts(fsys files.FS, root string) (team, you []byte, err error) {
+func texts(fsys files.FS, root string) (team, you []byte, closed string, err error) {
 	read := func(l spacefile.Layer) ([]byte, error) {
-		b, err := fsys.ReadFile(filepath.Join(root, l.Rel()))
+		p := spacefile.LayerPath(fsys, root, l)
+		if p == "" {
+			return nil, nil
+		}
+		b, err := fsys.ReadFile(p)
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			return nil, nil
@@ -80,13 +84,11 @@ func texts(fsys files.FS, root string) (team, you []byte, err error) {
 		return b, nil
 	}
 	if team, err = read(spacefile.Project); err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
-	if held := spacefile.Held(root); team != nil && len(held) > 0 {
-		team, _ = spacefile.HoldText(team, held)
-	}
+	team, closed = spacefile.InUseText(root, team)
 	you, err = read(spacefile.Mine)
-	return team, you, err
+	return team, you, closed, err
 }
 
 func values(team, you []byte, mac Mac) []Value {

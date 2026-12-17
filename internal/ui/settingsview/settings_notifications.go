@@ -29,18 +29,18 @@ func (u *SettingsView) notificationsRows(b *PageRows) {
 	if u.NotificationLog() != "" {
 		logged = "Every decision is logged in " + u.NotificationLog() + "."
 	}
-	b.Row(u.macRow("notifications.toast", toast), "When the window is in the background. Send a Test, Open Notification Settings. "+logged)
+	b.Row(u.macRow("notifications.toast", toast), "Shown only when bento is in the background. "+logged)
 	b.Entry("settings:notify-test", "Send a Test")
 	b.Entry("settings:notify-os", "Open Notification Settings")
 
 	b.Group("quiet", "Quiet", nil)
 	b.Row(LookRow{ID: "settings:mute", Label: "Mute", Control: u.MuteSetting},
-		"A mute holds back the sound, the notice and the system notification. What came meanwhile waits behind the bell.")
+		"Silences sounds, banners, and system notifications; unread items stay in the bell menu.")
 
 	b.Group("sounds", "Sounds", nil)
 	sound := func(key, id, label string, ed *widget.Editor) {
 		b.Row(u.macRow(key, LookRow{ID: id, Label: label, Control: u.sizedEditor(id, ed, "built-in", 300, true), Problem: s.bad[id]}),
-			"Empty for the built-in sound. Any file afplay can play (wav, mp3, aiff).")
+			"Empty for the built-in sound. Any sound file macOS plays, up to 30 seconds (wav, mp3, aiff).")
 	}
 	sound("notifications.sound_needs_you", "settings:sound-input", "Needs you sound", &s.inputSound)
 	sound("notifications.sound_finished", "settings:sound-done", "Finished sound", &s.doneSound)

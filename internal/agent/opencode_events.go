@@ -296,7 +296,7 @@ func (t *opencodeEvents) feed(raw opencodeRawEvent, snap *SessionSnapshot) (out 
 		return []Event{ev}, false
 	case "form.replied", "form.cancelled":
 		ev := hook(HookPostToolUse)
-		ev.ToolName = "AskUserQuestion"
+		ev.ToolName, ev.Failed = "AskUserQuestion", raw.Type == "form.cancelled"
 		return []Event{ev}, false
 	case "session.usage.updated":
 		if child || session != t.current || d.Cost == nil {

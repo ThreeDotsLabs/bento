@@ -61,6 +61,7 @@ type Known struct {
 	Greyed  string
 	Trap    string
 	Version string
+	NoProof bool
 }
 
 type Lookup func(command string) (Known, bool)
@@ -227,7 +228,7 @@ func readFile(fsys fs.FS, name string, hash map[string]string) ([]byte, bool) {
 	return b, true
 }
 
-var notTools = map[string]bool{"claude": true, "codex": true, "bento": true, "bento-agent": true}
+var notTools = map[string]bool{"bento": true, "bento-agent": true}
 
 func Candidates(tracked []string) []string {
 	var out []string
@@ -684,38 +685,48 @@ func (c *checker) uses() {
 			continue
 		}
 		u := c.f.Commands[name]
-		text := name + ": " + usesWords(u)
-		file := c.f.Taskfile
+		x := Finding{ID: "uses:" + name, File: c.f.Taskfile, Hash: c.f.hash["uses:"+name], Text: name + ": " + usesWords(u), Tool: toolLabel(name, k.Name)}
 		if u.Count == 0 {
-			text = name + ": " + c.f.Taskfile + " is run by task"
+			x.Text = name + ": " + c.f.Taskfile + " is run by task"
+			x.Says = c.f.Taskfile + " needs it"
 		} else {
-			file = u.Files[0].File
+			x.File = u.Files[0].File
+			x.Says, x.Full = runsWords(u)
 		}
-		c.suggest("uses:"+name, file, c.f.hash["uses:"+name], text, k, "latest")
+		x.Also = c.dockerWords(name, k.Name)
+		if c.suggest(x, name, k, "latest") && c.out[len(c.out)-1].Fix.Kind == FixOwnTool {
+			c.out[len(c.out)-1].Weak = notesOnly(u)
+		}
 	}
 }
 
-func (c *checker) suggest(id, file, hash, text string, k Known, spec string) {
+func (c *checker) suggest(x Finding, command string, k Known, spec string) bool {
+	if c.brought(command, k.Name) {
+		return false
+	}
 	checks := strings.Join(k.Checks, ", ")
 	trap := ""
 	if k.Trap != "" {
 		trap = " (" + k.Trap + ")"
 	}
-	var help string
-	var fix Fix
 	switch {
 	case k.Greyed != "":
-		help = k.Name + " in " + k.Source.Title() + trap + ": " + k.Greyed + ". Add as Your Own… sets it up from a release or an address, its files frozen by their hashes."
-		fix = Fix{Kind: FixOwnTool, Label: "Add as Your Own…", Tool: k.Name, Why: k.Greyed, Backend: k.Backend}
+		x.Help = k.Name + " in " + k.Source.Title() + trap + ": " + k.Greyed + ". Add as Your Own… sets it up from a release or an address, its files frozen by their hashes."
+		x.Fix = Fix{Kind: FixOwnTool, Label: "Add as Your Own…", Tool: k.Name, Why: k.Greyed, Backend: k.Backend}
+		x.WhyNot = whyNotWords(k)
 	case k.Source == FromDebian:
-		help = "The Debian 13 package " + k.Name + trap + ": " + checks + " checks it. Add puts it in the space's packages; new agents get it."
-		fix = Fix{Kind: FixAddPackage, Label: "Add " + k.Name, Tool: k.Name}
+		x.Help = "The Debian 13 package " + k.Name + trap + ": " + checks + " checks it. Add puts it in the space's packages; new agents get it."
+		x.Fix = Fix{Kind: FixAddPackage, Label: "Add " + k.Name, Tool: k.Name}
 	case k.Source == FromPicks:
-		help = k.Name + " from bento's picks: " + checks + " checks its file. Add puts it in the space's tools; new agents get it."
-		fix = Fix{Kind: FixAddTool, Label: "Add " + k.Name, Tool: k.Name, Spec: spec}
+		x.Help = k.Name + " from bento's picks: " + checks + " checks its file. Add puts it in the space's tools; new agents get it."
+		x.Fix = Fix{Kind: FixAddTool, Label: "Add " + k.Name, Tool: k.Name, Spec: spec}
 	default:
-		help = k.Name + " from mise's registry (" + k.Backend + ")" + trap + ": " + checks + " confirms its file. Add freezes its files' hashes in space.yml; new agents get it."
-		fix = Fix{Kind: FixFreeze, Label: "Add " + k.Name, Tool: k.Name, Spec: spec, Backend: k.Backend}
+		x.Help = k.Name + " from mise's registry (" + k.Backend + ")" + trap + ": " + checks + " confirms its file. Add freezes its files' hashes in space.yml; new agents get it."
+		x.Fix = Fix{Kind: FixFreeze, Label: "Add " + k.Name, Tool: k.Name, Spec: spec, Backend: k.Backend}
 	}
-	c.out = append(c.out, Finding{ID: id, File: file, Text: text, Help: help, Fix: fix, Hash: hash})
+	if x.Also != "" {
+		x.Help += " " + x.Also
+	}
+	c.out = append(c.out, x)
+	return true
 }

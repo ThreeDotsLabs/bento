@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -15,9 +14,14 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/gitlab"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
-const gitlabTokenService = "bento GitLab"
+const (
+	githubTokenService = "bento GitHub"
+	gitlabTokenService = "bento GitLab"
+)
 
 type tokenStore interface {
 	Get(host string) (string, error)
@@ -25,12 +29,26 @@ type tokenStore interface {
 	Delete(host string) error
 }
 
+func (a *App) githubKeychain() tokenStore {
+	old := a.GitHub.Keychain
+	if old.Files == nil {
+		old.Files = a.Files
+	}
+	if old.Service == "" {
+		old.Service = githubTokenService
+	}
+	if old.Dir != "" {
+		return old
+	}
+	return systemTokens{service: githubTokenService, store: a.secrets(), old: old}
+}
+
 func (a *App) gitlabKeychain() tokenStore {
 	old := github.Keychain{Files: a.Files, Dir: a.GitHub.Keychain.Dir, Service: gitlabTokenService}
 	if a.GitHub.Keychain.Dir != "" {
 		return old
 	}
-	return systemTokens{store: a.secrets(), old: old}
+	return systemTokens{service: gitlabTokenService, store: a.secrets(), old: old}
 }
 
 func (a *App) GitLabTokenStore() string {
@@ -41,12 +59,18 @@ func (a *App) GitLabTokenStore() string {
 }
 
 type systemTokens struct {
-	store secretStore
-	old   github.Keychain
+	service string
+	store   secretStore
+	old     github.Keychain
+}
+
+func (t systemTokens) svc() string {
+	return cmp.Or(t.service, gitlabTokenService)
 }
 
 func (t systemTokens) Get(host string) (string, error) {
-	v, err := t.store.find(gitlabTokenService, host)
+	svc := t.svc()
+	v, err := t.store.find(svc, host)
 	if err == nil && v != "" {
 		return v, nil
 	}
@@ -54,19 +78,19 @@ func (t systemTokens) Get(host string) (string, error) {
 	if oldErr != nil || v == "" {
 		return "", errNoSecret
 	}
-	if t.store.add(gitlabTokenService, host, v) == nil && t.store.where() != "Keychain" {
+	if t.store.add(svc, host, v) == nil && t.store.where() != "Keychain" {
 		_ = t.old.Delete(host)
 	}
 	return v, nil
 }
 
 func (t systemTokens) Set(host, token string) error {
-	return t.store.add(gitlabTokenService, host, token)
+	return t.store.add(t.svc(), host, token)
 }
 
 func (t systemTokens) Delete(host string) error {
 	_ = t.old.Delete(host)
-	return t.store.remove(gitlabTokenService, host)
+	return t.store.remove(t.svc(), host)
 }
 
 func (a *App) Host(worktreeID core.ID) forge.HostView {
@@ -74,75 +98,111 @@ func (a *App) Host(worktreeID core.ID) forge.HostView {
 	if !ok {
 		return forge.GitHubView
 	}
-	a.pulls.mu.Lock()
-	host := a.pulls.space(sp.ID).host
-	a.pulls.mu.Unlock()
-	if !a.otherHost(host) {
-		return forge.GitHubView
+	f := a.forgeForSpace(sp.ID)
+	if f.Host == "" && !f.Kind.Known() {
+		if sp.ForgeHost == "" {
+			return forge.GitHubView
+		}
+		f = a.forgeForHost(sp.ForgeHost)
 	}
-	return a.providerFor(host).View()
+	return f.View()
 }
 
 func (a *App) GitLabSignIns() []forge.HostSignIn {
 	hosts := append([]string{"gitlab.com"}, a.gitlabHosts()...)
 	out := make([]forge.HostSignIn, 0, len(hosts))
 	for _, h := range hosts {
-		a.tokenFor(h)
-		a.pulls.mu.Lock()
-		running := a.pulls.host(h).glabCancel != nil
-		a.pulls.mu.Unlock()
-		out = append(out, forge.HostSignIn{Host: h, Auth: a.HostAuth(h), GlabInstalled: a.glabInstalled, GlabRunning: running})
+		out = append(out, a.hostSignIn(h))
 	}
 	return out
+}
+
+func (a *App) hostSignIn(h string) forge.HostSignIn {
+	a.forgeForHost(h).Token()
+	a.pulls.mu.Lock()
+	running := a.pulls.host(h).glabCancel != nil
+	a.pulls.mu.Unlock()
+	return forge.HostSignIn{Host: h, Auth: a.HostAuth(h), GlabInstalled: a.glabInstalled, GlabRunning: running}
+}
+
+func (a *App) GitLabAdd() forge.GitLabAdd { return a.gitlabAdd.add }
+
+type gitlabAddRun struct {
+	add forge.GitLabAdd
+	gen int
 }
 
 func (a *App) SignInWithToken(address, token string) {
 	host := cmp.Or(core.GitLabHostOf(address), "gitlab.com")
 	token = strings.TrimSpace(token)
-	if !slices.Contains(a.State.Settings.GitLabHosts, host) && host != "gitlab.com" {
-		a.apply(a.now(), core.AddGitLabHost{Host: host})
-		a.publishForges()
+	listed := host == "gitlab.com" || a.resolveHost(host).Kind == forge.KindGitLab
+	a.gitlabAdd.gen++
+	gen := a.gitlabAdd.gen
+	if listed {
+		a.gitlabAdd.add = forge.GitLabAdd{}
+		a.pulls.mu.Lock()
+		h := a.pulls.host(host)
+		h.checking, h.auth.Err = true, ""
+		a.pulls.mu.Unlock()
+	} else {
+		a.gitlabAdd.add = forge.GitLabAdd{Host: host, Checking: true}
 	}
-	a.pulls.mu.Lock()
-	h := a.pulls.host(host)
-	h.checking, h.auth.Err = true, ""
-	a.pulls.mu.Unlock()
 	kc := a.gitlabKeychain()
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		login, err := a.connect(host, token).Viewer(ctx)
+		login, err := a.connectGitLab(host, token).Viewer(ctx)
 		cancel()
 		var saveErr error
 		if err == nil {
 			saveErr = kc.Set(host, token)
 		}
 		a.post(func() {
+			why := ""
+			switch {
+			case errors.Is(err, forge.ErrUnauthorized):
+				why = host + " rejected the token: check it has the api scope and hasn't expired."
+			case err != nil:
+				why = "Could not reach " + host + ": " + said.Of(err)
+			}
+			if gen == a.gitlabAdd.gen {
+				a.gitlabAdd.add = forge.GitLabAdd{}
+				if why != "" && !listed {
+					a.gitlabAdd.add = forge.GitLabAdd{Host: host, Err: why}
+				}
+			}
+			if why != "" {
+				if listed {
+					a.pulls.mu.Lock()
+					h := a.pulls.host(host)
+					h.checking = false
+					h.auth, h.token = AuthState{Checked: true, Err: why}, ""
+					a.pulls.mu.Unlock()
+				}
+				a.signInFailed(err)
+				return
+			}
 			a.pulls.mu.Lock()
 			h := a.pulls.host(host)
 			h.checking = false
-			switch {
-			case errors.Is(err, forge.ErrUnauthorized):
-				h.auth, h.token = AuthState{Checked: true, Err: host + " rejected the token: check it has the api scope and hasn't expired."}, ""
-			case err != nil:
-				h.auth, h.token = AuthState{Checked: true, Err: "Could not reach " + host + ": " + err.Error()}, ""
-			default:
-				h.auth = AuthState{Checked: true, LoggedIn: true, Login: login, Source: forge.SourceKeychain}
-				h.token = token
-				if saveErr != nil {
-					h.auth.Err = secretFailed("Signed in, but the token could not be saved in the Keychain", saveErr)
-				}
+			h.auth = AuthState{Checked: true, LoggedIn: true, Login: login, Source: forge.SourceKeychain}
+			h.token = token
+			if saveErr != nil {
+				h.auth.Err = secretFailed("Signed in, but the token could not be saved in the Keychain", saveErr)
 			}
-			signedIn := h.auth.LoggedIn
 			a.pulls.mu.Unlock()
-			if signedIn {
-				a.Analytics.CountBy(analytics.You, func(u *reportpb.Usage) { u.CodeHostSignIn.SignedIn.Gitlab++ })
-				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Signed in to GitLab", Body: "as " + login + " on " + host, Info: true}})
-				a.refreshPullsOn(host)
-			} else {
-				a.signInFailed(err)
-			}
+			a.apply(a.now(), core.SetHostKind{Host: host, Kind: core.ForgeGitLab})
+			a.Analytics.CountBy(analytics.You, func(u *reportpb.Usage) { u.CodeHostSignIn.SignedIn.Gitlab++ })
+			a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Signed in to GitLab", Body: "as " + login + " on " + host, Info: true}})
+			a.refreshPullsOn(host)
 		})
 	})
+}
+
+func (a *App) connectGitLab(host, token string) forge.API {
+	if a.Forges.Client != nil {
+		return a.Forges.Client(host, token)
+	}
+	return gitlab.Provider{}.Connect(forge.Connection{Host: host, Token: token, Machine: oswords.Say("this Mac")})
 }
 
 const glabTimeout = 10 * time.Minute

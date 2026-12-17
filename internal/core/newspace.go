@@ -19,6 +19,7 @@ type CreateSpace struct {
 	MakeFolder bool
 	Files      SpaceTexts
 	Then       []Command
+	Trusted    bool
 }
 
 type CancelSpaceClone struct {
@@ -51,6 +52,9 @@ func (a *applier) createSpace(c CreateSpace) error {
 		return ValidationError{"a new space needs a folder"}
 	}
 	if err := checkSandbox(c.Space.Sandbox); err != nil {
+		return err
+	}
+	if err := refuseTrustAtCreate(c); err != nil {
 		return err
 	}
 	a.emit(SpaceCreateAsked{Create: c})

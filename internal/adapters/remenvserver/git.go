@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi/remenvv1"
 	"github.com/ThreeDotsLabs/bento/internal/said"
+	"github.com/ThreeDotsLabs/bento/internal/worktree"
 )
 
 var branchName = regexp.MustCompile(`^[A-Za-z0-9._/][A-Za-z0-9._/-]{0,199}$`)
@@ -54,8 +56,10 @@ func (s *Server) addWorktree(ctx context.Context, r *remenvv1.AddWorktreeRequest
 		defer func() { _ = os.Remove(p) }()
 		startSeed = p
 	}
-	if err := validOrigin(r.GetOrigin()); err != nil {
-		return err
+	if r.GetOrigin() != "" {
+		if err := validOrigin(r.GetOrigin()); err != nil {
+			return err
+		}
 	}
 	if err := validBranch(r.GetBranch()); err != nil {
 		return err
@@ -93,6 +97,10 @@ func (s *Server) addWorktree(ctx context.Context, r *remenvv1.AddWorktreeRequest
 		if !strings.HasPrefix(filepath.Clean(d), home+string(filepath.Separator)) {
 			return errors.New(d + " is no folder under the account's home")
 		}
+	}
+	real, why := worktree.Landing(osFiles, home, repo, wt)
+	if why != "" {
+		return errors.New("the worktree's folder " + wt + " " + why)
 	}
 	run := func(step, text string, dir string, args ...string) error {
 		_ = send(&remenvv1.Progress{Step: step, Text: text})
@@ -137,9 +145,13 @@ func (s *Server) addWorktree(ctx context.Context, r *remenvv1.AddWorktreeRequest
 		if err := run("clone", "taking what this Mac sent", repo, "-c", "transfer.fsckObjects=true", "fetch", "--no-tags", "--", seed, seedRefspecs[0], seedRefspecs[1]); err != nil {
 			return err
 		}
-		if err := run("clone", "its origin: "+r.GetOrigin(), repo, "remote", "add", "origin", r.GetOrigin()); err != nil {
-			return err
+		if r.GetOrigin() != "" {
+			if err := run("clone", "its origin: "+r.GetOrigin(), repo, "remote", "add", "origin", r.GetOrigin()); err != nil {
+				return err
+			}
 		}
+	case cloned != nil && r.GetOrigin() == "":
+		return errors.New("the space has no origin, and the Mac sent nothing to make its clone from")
 	case cloned != nil:
 		if err := os.MkdirAll(filepath.Dir(repo), 0o700); err != nil {
 			return err
@@ -156,7 +168,14 @@ func (s *Server) addWorktree(ctx context.Context, r *remenvv1.AddWorktreeRequest
 		if err := run("fetch", "fetching what this Mac sent", repo, "-c", "transfer.fsckObjects=true", "fetch", "--no-tags", "--", seed, seedRefspecs[0], seedRefspecs[1]); err != nil {
 			return err
 		}
+		if err := s.keepOrigin(ctx, repo, r.GetOrigin(), run); err != nil {
+			return err
+		}
+	case r.GetOrigin() == "":
 	default:
+		if err := s.keepOrigin(ctx, repo, r.GetOrigin(), run); err != nil {
+			return err
+		}
 		if err := run("fetch", "fetching origin", repo, "fetch", "--", "origin"); err != nil {
 			return err
 		}
@@ -174,6 +193,11 @@ func (s *Server) addWorktree(ctx context.Context, r *remenvv1.AddWorktreeRequest
 		}
 	}
 	add := append(repoFiltersOff(ctx, filepath.Join(repo, ".git")), "worktree", "add")
+	at, err := worktree.MakeParent(osFiles, real)
+	if err != nil {
+		return fmt.Errorf("the worktree's folder %s can't be made: %w", wt, err)
+	}
+	defer at.Close()
 	if r.GetExisting() {
 		how, err := existingStart(ctx, repo, r.GetBranch(), r.GetStart())
 		if err != nil {
@@ -181,19 +205,22 @@ func (s *Server) addWorktree(ctx context.Context, r *remenvv1.AddWorktreeRequest
 		}
 		switch how {
 		case startAsItIs:
-			add = append(add, "--", wt, r.GetBranch())
+			add = append(add, "--", at.Path, r.GetBranch())
 		case startMoveUp:
-			add = append(add, "--no-track", "-B", r.GetBranch(), "--", wt, start)
+			add = append(add, "--no-track", "-B", r.GetBranch(), "--", at.Path, start)
 		default:
 			if r.GetStart() == "" {
 				start = "origin/" + r.GetBranch()
 			}
-			add = append(add, "-b", r.GetBranch(), "--", wt, start)
+			add = append(add, "-b", r.GetBranch(), "--", at.Path, start)
 		}
 	} else {
-		add = append(add, "--no-track", "-b", r.GetBranch(), "--", wt, start)
+		add = append(add, "--no-track", "-b", r.GetBranch(), "--", at.Path, start)
 	}
 	if err := run("worktree", "adding the worktree", repo, add...); err != nil {
+		return err
+	}
+	if err := landedWhereMade(repo, wt, r.GetBranch(), at); err != nil {
 		return err
 	}
 	if startSeed != "" {
@@ -216,6 +243,16 @@ func (s *Server) addWorktree(ctx context.Context, r *remenvv1.AddWorktreeRequest
 		return err
 	}
 	return send(&remenvv1.Progress{Step: "worktree", Text: "added " + r.GetWorktreeDir(), Finished: true})
+}
+
+func (s *Server) keepOrigin(ctx context.Context, repo, origin string, run func(step, text, dir string, args ...string) error) error {
+	if origin == "" {
+		return nil
+	}
+	if _, err := gitcmd.Run(osFiles, repo, "remote", "get-url", "origin"); err == nil {
+		return nil
+	}
+	return run("clone", "its origin: "+origin, repo, "remote", "add", "origin", origin)
 }
 
 const gitLogLines = 20
@@ -380,3 +417,27 @@ func existingStart(ctx context.Context, repo, branch, start string) (int, error)
 }
 
 var seedRefspecs = [2]string{"+refs/remotes/origin/*:refs/remotes/origin/*", "+refs/heads/*:refs/remotes/origin/*"}
+
+func landedWhereMade(repo, wt, branch string, at *worktree.Parent) error {
+	gitAt := at.Path
+	if out, err := gitcmd.Run(osFiles, repo, "worktree", "list", "--porcelain"); err == nil {
+		cur := ""
+		for _, l := range strings.Split(out, "\n") {
+			if p, ok := strings.CutPrefix(l, "worktree "); ok {
+				cur = p
+			} else if l == "branch refs/heads/"+branch && cur != "" {
+				gitAt = cur
+				break
+			}
+		}
+	}
+	err := at.Landed(osFiles, gitAt)
+	if err == nil {
+		return nil
+	}
+	words := fmt.Sprintf("the worktree's folder %s moved while git made it, through a link put on its way: %v", wt, err)
+	if _, rerr := gitcmd.Run(osFiles, repo, "worktree", "remove", "--force", "--", gitAt); rerr != nil {
+		return fmt.Errorf("%s, and Bento couldn't remove it there (%v): remove %s by hand", words, rerr, gitAt)
+	}
+	return errors.New(words + "; Bento removed it there")
+}

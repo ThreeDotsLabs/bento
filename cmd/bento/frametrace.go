@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"gioui.org/app"
 	"image"
 	"image/png"
 	"path/filepath"
@@ -18,11 +19,13 @@ import (
 )
 
 type frameTracer struct {
-	dir   string
-	log   *bufio.Writer
-	start time.Time
-	last  time.Time
-	own   time.Duration
+	dir     string
+	log     *bufio.Writer
+	start   time.Time
+	last    time.Time
+	own     time.Duration
+	shownN  uint64
+	shownAt float64
 
 	gpu        *headless.Window
 	gpuSize    image.Point
@@ -64,6 +67,7 @@ type frameInfo struct {
 	work          time.Duration
 	layout, after time.Duration
 	submit        time.Duration
+	times         app.FrameTimes
 	dropped       bool
 	panics        int
 	trace         live.Trace
@@ -78,7 +82,28 @@ func (t *frameTracer) frame(f frameInfo, ops *op.Ops) {
 	t.last = f.at
 	tr := f.trace
 	var b strings.Builder
-	fmt.Fprintf(&b, "t=%.3f gap=%.1f own=%.1f work=%.1f lay=%.1f after=%.1f submit=%.1f size=%dx%d scale=%.2f", f.at.Sub(t.start).Seconds(), ms(gap), ms(t.own), ms(f.work), ms(f.layout), ms(f.after), ms(f.submit), f.size.X, f.size.Y, f.scale)
+	fmt.Fprintf(&b, "t=%.3f gap=%.1f own=%.1f work=%.1f lay=%.1f after=%.1f submit=%.1f gpu=%.1f drawable=%.1f size=%dx%d scale=%.2f", f.at.Sub(t.start).Seconds(), ms(gap), ms(t.own), ms(f.work), ms(f.layout), ms(f.after), ms(f.submit), ms(f.times.GPU), ms(f.times.Target), f.size.X, f.size.Y, f.scale)
+	shown, next := app.Shown(t.shownN)
+	t.shownN = next
+	if len(shown) > 0 {
+		b.WriteString(" shown=")
+		for i, at := range shown {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			switch {
+			case at == 0:
+				b.WriteByte('x')
+			case t.shownAt == 0:
+				b.WriteByte('-')
+			default:
+				fmt.Fprintf(&b, "%.1f", (at-t.shownAt)*1000)
+			}
+			if at != 0 {
+				t.shownAt = at
+			}
+		}
+	}
 	switch {
 	case f.booting:
 		b.WriteString(" screen=booting")

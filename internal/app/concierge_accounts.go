@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/httpsroute"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -45,6 +46,7 @@ func (a *App) bindConciergeAccount(acc core.Account) agent.AccountKey {
 			a.unbindKey(core.CallerConcierge)
 		}
 	}
+	a.setTunnelRule(core.CallerConcierge, httpsroute.Anywhere)
 	a.apply(a.clock(), core.SetConciergeAccount{AccountID: acc.ID})
 	return key
 }

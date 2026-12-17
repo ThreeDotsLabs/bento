@@ -69,12 +69,12 @@ func safePart(s string) string {
 	}, s)
 }
 
-func (a *App) mergeMemoryFromRemEnv(ctx context.Context, api remoteFiles, dir, mac, from string) error {
-	_, err := a.mergeMemoryOver(ctx, api, dir, mac, from, nil)
+func (a *App) mergeMemoryFromRemEnv(ctx context.Context, api remoteFiles, dir string, m *macFolder, mac, from string) error {
+	_, err := a.mergeMemoryOver(ctx, api, dir, m, mac, from, nil)
 	return err
 }
 
-func (a *App) mergeMemoryOver(ctx context.Context, api remoteFiles, dir, mac, from string, ours map[string][32]byte) (map[string][32]byte, error) {
+func (a *App) mergeMemoryOver(ctx context.Context, api remoteFiles, dir string, m *macFolder, mac, from string, ours map[string][32]byte) (map[string][32]byte, error) {
 	wrote := map[string][32]byte{}
 	list, err := api.ListDir(ctx, dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -95,10 +95,10 @@ func (a *App) mergeMemoryOver(ctx context.Context, api remoteFiles, dir, mac, fr
 		if err != nil {
 			return wrote, err
 		}
-		if err := a.Files.MkdirAll(mac, 0o700); err != nil {
+		if err := m.MkdirAll(mac); err != nil {
 			return wrote, err
 		}
-		p, err := a.addMemoryFileOver(mac, fi.Name, from, data, ours)
+		p, err := addMemoryFileOver(m, mac, fi.Name, from, data, ours)
 		if err != nil {
 			return wrote, err
 		}
@@ -109,35 +109,35 @@ func (a *App) mergeMemoryOver(ctx context.Context, api remoteFiles, dir, mac, fr
 	return wrote, nil
 }
 
-func (a *App) addMemoryFile(dir, name, from string, data []byte) error {
-	_, err := a.addMemoryFileOver(dir, name, from, data, nil)
+func addMemoryFile(m *macFolder, dir, name, from string, data []byte) error {
+	_, err := addMemoryFileOver(m, dir, name, from, data, nil)
 	return err
 }
 
-func (a *App) addMemoryFileOver(dir, name, from string, data []byte, ours map[string][32]byte) (string, error) {
+func addMemoryFileOver(m *macFolder, dir, name, from string, data []byte, ours map[string][32]byte) (string, error) {
 	p := filepath.Join(dir, name)
 	for n := 0; n < 100; n++ {
 		if n > 0 {
 			p = filepath.Join(dir, keptName(name, from, n))
 		}
-		have, err := a.Files.ReadFile(p)
+		have, err := m.ReadFile(p)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			return p, a.Files.WriteFile(p, data, 0o600)
+			return p, m.WriteFile(p, data)
 		case err != nil:
 			return "", err
 		case bytes.Equal(have, data):
 			return "", nil
 		}
 		if sum, ok := ours[p]; ok && sum == sha256.Sum256(have) {
-			return p, a.Files.WriteFile(p, data, 0o600)
+			return p, m.WriteFile(p, data)
 		}
 	}
 	return "", errors.New("too many copies of " + name + " in " + dir)
 }
 
-func (a *App) sendSessionTree(ctx context.Context, api remoteFilesWhole, mac, dir, from string) error {
-	es, err := a.Files.ReadDir(mac)
+func (a *App) sendSessionTree(ctx context.Context, api remoteFilesWhole, m *macFolder, mac, dir, from string) error {
+	es, err := m.ReadDir(mac)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -156,14 +156,14 @@ func (a *App) sendSessionTree(ctx context.Context, api remoteFilesWhole, mac, di
 		case err != nil || !remEnvFileName.MatchString(e.Name()):
 			continue
 		case info.IsDir():
-			if err := a.sendSessionTree(ctx, api, filepath.Join(mac, e.Name()), path.Join(dir, e.Name()), from); err != nil {
+			if err := a.sendSessionTree(ctx, api, m, filepath.Join(mac, e.Name()), path.Join(dir, e.Name()), from); err != nil {
 				return err
 			}
 			continue
 		case !info.Mode().IsRegular() || info.Size() > maxCopiedFile:
 			continue
 		}
-		data, err := a.Files.ReadFile(filepath.Join(mac, e.Name()))
+		data, err := m.ReadFile(filepath.Join(mac, e.Name()))
 		if err != nil {
 			return err
 		}
@@ -196,8 +196,8 @@ func (a *App) sendSessionTree(ctx context.Context, api remoteFilesWhole, mac, di
 	return nil
 }
 
-func (a *App) mergeMemoryToRemEnv(ctx context.Context, api remoteFiles, mac, dir, from string) error {
-	es, err := a.Files.ReadDir(mac)
+func (a *App) mergeMemoryToRemEnv(ctx context.Context, api remoteFiles, m *macFolder, mac, dir, from string) error {
+	es, err := m.ReadDir(mac)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -219,7 +219,7 @@ func (a *App) mergeMemoryToRemEnv(ctx context.Context, api remoteFiles, mac, dir
 		if n++; n > memoryFiles {
 			return nil
 		}
-		data, err := a.Files.ReadFile(filepath.Join(mac, e.Name()))
+		data, err := m.ReadFile(filepath.Join(mac, e.Name()))
 		if err != nil {
 			return err
 		}
@@ -248,13 +248,13 @@ func (a *App) mergeMemoryToRemEnv(ctx context.Context, api remoteFiles, mac, dir
 
 const apartTail = 4 << 10
 
-func (a *App) wentApart(ctx context.Context, api remoteFiles, p, mac string, have, there int64) (bool, error) {
+func (a *App) wentApart(ctx context.Context, api remoteFiles, m *macFolder, p, mac string, have, there int64) (bool, error) {
 	overlap := min(have, there)
 	n := min(overlap, apartTail)
 	if n == 0 {
 		return false, nil
 	}
-	f, err := a.Files.Open(mac)
+	f, err := m.Open(mac)
 	if err != nil {
 		return false, err
 	}
@@ -280,14 +280,14 @@ func contentHash(b []byte) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-func (a *App) takeThereKeepMac(ctx context.Context, api remoteFiles, p, mac, from string) error {
-	ours, err := a.Files.ReadFile(mac)
+func (a *App) takeThereKeepMac(ctx context.Context, api remoteFiles, m *macFolder, p, mac, from string) error {
+	ours, err := m.ReadFile(mac)
 	if err != nil {
 		return err
 	}
 	k := mac + "." + contentHash(ours) + ".kept"
-	if _, err := a.Files.Lstat(k); errors.Is(err, fs.ErrNotExist) {
-		if err := a.Files.WriteFile(k, ours, 0o600); err != nil {
+	if _, err := m.Lstat(k); errors.Is(err, fs.ErrNotExist) {
+		if err := m.WriteFile(k, ours); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -297,7 +297,7 @@ func (a *App) takeThereKeepMac(ctx context.Context, api remoteFiles, p, mac, fro
 	if err != nil {
 		return err
 	}
-	if err := a.Files.WriteFile(mac, there, 0o600); err != nil {
+	if err := m.WriteFile(mac, there); err != nil {
 		return err
 	}
 	if a.MoveLog != nil {
@@ -307,16 +307,16 @@ func (a *App) takeThereKeepMac(ctx context.Context, api remoteFiles, p, mac, fro
 	return nil
 }
 
-func (a *App) keepApart(ctx context.Context, api remoteFiles, p, mac, from string) error {
+func (a *App) keepApart(ctx context.Context, api remoteFiles, m *macFolder, p, mac, from string) error {
 	k := mac + keptSuffix(from)
 	data, err := readRemote(ctx, api, p)
 	if err != nil {
 		return err
 	}
-	if have, err := a.Files.ReadFile(k); err == nil && contentHash(have) == contentHash(data) {
+	if have, err := m.ReadFile(k); err == nil && contentHash(have) == contentHash(data) {
 		return nil
 	}
-	return a.Files.WriteFile(k, data, 0o600)
+	return m.WriteFile(k, data)
 }
 
 func keepThereApart(ctx context.Context, api remoteFiles, p string, b []byte, place string) error {
@@ -376,15 +376,20 @@ func (a *App) bringMemoryFromRemEnv(ctx context.Context, h core.RemEnv, c remEnv
 		return err
 	}
 	defer release()
-	return a.mergeMemoryFromRemEnv(ctx, api, path.Join(c.cfg, "projects", c.folder, "memory"), filepath.Join(home, "projects", sandbox.ProjectDirName(dst), "memory"), h.Name)
+	m, err := openMacFolder(a.Files, filepath.Join(home, "projects"))
+	if err != nil {
+		return err
+	}
+	defer m.Close()
+	return a.mergeMemoryFromRemEnv(ctx, api, path.Join(c.cfg, "projects", c.folder, "memory"), m, filepath.Join(home, "projects", sandbox.ProjectDirName(dst), "memory"), h.Name)
 }
 
-func (a *App) sameThere(ctx context.Context, api remoteFiles, p, mac string) (bool, error) {
+func (a *App) sameThere(ctx context.Context, api remoteFiles, m *macFolder, p, mac string) (bool, error) {
 	there, err := readRemote(ctx, api, p)
 	if err != nil {
 		return false, err
 	}
-	here, err := a.Files.ReadFile(mac)
+	here, err := m.ReadFile(mac)
 	if err != nil {
 		return false, err
 	}

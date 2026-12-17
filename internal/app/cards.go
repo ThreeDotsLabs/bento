@@ -684,6 +684,9 @@ func (a *App) deliverCard(id core.ID) any {
 		}
 		out.Next = fmt.Sprintf("Applying stopped at row %d of %d: %s. The rows after it did not run; the user can Retry From Here on the card. Tell them the results, briefly.", n, of, what)
 	}
+	if card.GaveShow && card.State == core.CardDone {
+		out.Next = showGivenWords + " " + out.Next
+	}
 	if card.State != core.CardRevising {
 		for _, it := range card.Items {
 			r := itemResult{Change: it.Title, AddedByUser: it.ByUser, Result: string(it.Result), Error: it.Error, Note: it.Note, Made: it.Out}
@@ -910,3 +913,6 @@ func (a *App) recheckPicked(card core.ApprovalCard, useRef string) {
 		})
 	}
 }
+
+const showGivenWords = "The user also allowed you to show commits and pull requests in background tabs without asking, until they close your tab: " +
+	"an open_tabs call whose items are all commits or pull requests without open runs at once, with no card; anything else still asks."

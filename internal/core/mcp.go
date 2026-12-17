@@ -29,6 +29,8 @@ type MCPServerSetting struct {
 }
 
 type MCPSettings struct {
+	Mac     MCPThrough                  `json:"-"`
+	MacKeep []string                    `json:"-"`
 	Through MCPThrough                  `json:"through,omitempty"`
 	NoHold  bool                        `json:"noHold,omitempty"`
 	Servers map[string]MCPServerSetting `json:"servers,omitempty"`
@@ -36,13 +38,31 @@ type MCPSettings struct {
 }
 
 func (m MCPSettings) ThroughFor(server string) MCPThrough {
+	t, _ := m.throughAt(server)
+	return t
+}
+
+func (m MCPSettings) MacSays(server string) bool {
+	_, mac := m.throughAt(server)
+	return mac
+}
+
+func (m MCPSettings) throughAt(server string) (MCPThrough, bool) {
 	if s, ok := m.Servers[server]; ok && s.Through != "" {
-		return s.Through
+		return s.Through, false
 	}
-	if m.Through == "" {
-		return ThroughBento
+	if m.Through != "" {
+		return m.Through, false
 	}
-	return m.Through
+	if m.Mac == ThroughAgent && !slices.Contains(m.MacKeep, server) {
+		return ThroughAgent, true
+	}
+	return ThroughBento, true
+}
+
+func (m MCPSettings) OnMac(app MCPSettingsApp) MCPSettings {
+	m.Mac, m.MacKeep = app.Through, slices.Clone(app.Keep)
+	return m
 }
 
 func (m MCPSettings) HoldsWrites(server string, yours bool) bool {
@@ -262,6 +282,24 @@ func (a *applier) applyMCP(cmd Command) error {
 		p.Started = slices.Clone(c.Lines)
 		a.emit(PaneChanged{p.ID})
 		return nil
+	case SetMCPThrough:
+		if c.Through != "" && c.Through != ThroughBento && c.Through != ThroughAgent {
+			return ValidationError{"MCP servers go through bento or each agent on its own, not " + string(c.Through)}
+		}
+		t := c.Through
+		if t == ThroughBento {
+			t = ""
+		}
+		keep := slices.Clone(c.Keep)
+		slices.Sort(keep)
+		keep = slices.Compact(keep)
+		if t == a.s.Settings.MCP.Through && slices.Equal(keep, a.s.Settings.MCP.Keep) {
+			return nil
+		}
+		a.s.Settings.MCP.Through, a.s.Settings.MCP.Keep = t, keep
+		a.emit(SettingsChanged{})
+		a.emit(MacMCPChanged{})
+		return nil
 	case SetMCPKeyCommand:
 		url := strings.TrimSpace(c.URL)
 		if url == "" {
@@ -281,6 +319,11 @@ func (a *applier) applyMCP(cmd Command) error {
 		a.s.MCP.Requests = slices.DeleteFunc(a.s.MCP.Requests, func(r MCPRequest) bool { return r.Caller == c.Caller })
 		a.s.MCP.Allowed = slices.DeleteFunc(a.s.MCP.Allowed, func(r MCPAllowed) bool { return r.Caller == c.Caller })
 		a.s.MCP.SignIns = slices.DeleteFunc(a.s.MCP.SignIns, func(w MCPSignIn) bool { return w.Caller == c.Caller })
+		for _, b := range slices.Clone(a.s.MCP.Browsers) {
+			if b.Caller == c.Caller {
+				_ = a.applyBrowser(EndBrowserOpen{ID: b.ID})
+			}
+		}
 		a.s.MCP.GitHubReads = slices.DeleteFunc(a.s.MCP.GitHubReads, func(r GitHubRead) bool { return r.Caller == c.Caller })
 		a.endMCPAsks(c.Caller, "")
 		a.emit(MCPChanged{})
@@ -295,6 +338,9 @@ func (a *applier) applyMCP(cmd Command) error {
 	if err := a.applyMCPAsk(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
+	if err := a.applyBrowser(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
 	if err := a.applyLate(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
@@ -302,6 +348,8 @@ func (a *applier) applyMCP(cmd Command) error {
 }
 
 type MCPSettingsApp struct {
+	Through     MCPThrough        `json:"through,omitempty"`
+	Keep        []string          `json:"keep,omitempty"`
 	KeyCommands map[string]string `json:"keyCommands,omitempty"`
 }
 
@@ -314,6 +362,8 @@ func (DismissMCPSignIn) isCommand()   {}
 func (SetPaneMCP) isCommand()         {}
 func (SetMCPKeyCommand) isCommand()   {}
 func (ForgetMCPCaller) isCommand()    {}
+func (SetMCPThrough) isCommand()      {}
+func (MacMCPChanged) isEvent()        {}
 
 func (MCPChanged) isEvent()         {}
 func (MCPServerDecided) isEvent()   {}
@@ -333,6 +383,7 @@ type MCPServerUse struct {
 	URL     string
 	Command string
 	Sends   string
+	File    string
 }
 
 type MCPState struct {
@@ -340,6 +391,7 @@ type MCPState struct {
 	Later       []MCPLater     `json:"later,omitempty"`
 	Requests    []MCPRequest   `json:"-"`
 	SignIns     []MCPSignIn    `json:"signIns,omitempty"`
+	Browsers    []BrowserAsk   `json:"-"`
 	Allowed     []MCPAllowed   `json:"-"`
 	GitHubReads []GitHubRead   `json:"githubReads,omitempty"`
 	Concierge   []GitHubGrant  `json:"-"`
@@ -481,6 +533,13 @@ type SetMCPKeyCommand struct {
 	URL     string
 	Command string
 }
+
+type SetMCPThrough struct {
+	Through MCPThrough
+	Keep    []string
+}
+
+type MacMCPChanged struct{}
 
 type ForgetMCPCaller struct{ Caller ID }
 

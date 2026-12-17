@@ -110,6 +110,9 @@ func (u *UI) wakeForMute(now time.Time) {
 
 func (u *UI) bellTip(gtx layout.Context, w layout.Widget) layout.Dimensions {
 	title, hint := "Notifications", u.Hint(keymap.NotificationHistory)
+	if n := u.settingsWaiting; n > 0 && u.SettingsOpen() {
+		title += " · " + kit.Plural(n, "balloon waits", "balloons wait") + " until you close Settings"
+	}
 	if st := u.state.Settings; st.Muted(gtx.Now) {
 		until, _ := muteState(st, gtx.Now)
 		title += " · m" + until[1:]

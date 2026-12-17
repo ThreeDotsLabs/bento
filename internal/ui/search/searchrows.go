@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -391,37 +392,44 @@ func (u *Search) SearchCommandLine(gtx layout.Context, n int, line CommandLine) 
 
 func (u *Search) SearchFoot(gtx layout.Context) layout.Dimensions {
 	p := u.SearchRef()
-	keys := keymap.Spell("↑↓ move · ↩ opens or runs · Tab next tab · Esc closes")
+	notMeant := kit.FootKey{ID: "alt-return", Keys: keymap.Spell("⌥↩"), Word: "Not What I Meant"}
+	nextTab := kit.FootKey{ID: "tab", Keys: keymap.Spell("Tab"), Word: "Next Tab"}
+	filter := func(keys string, word string) kit.FootKey {
+		return kit.FootKey{ID: "tab", Keys: keys, Word: word}
+	}
+	ret := func(word string) kit.FootKey { return kit.FootKeyOf("act", word, key.NameReturn) }
+	keys := []kit.FootKey{nextTab}
 	if p.Selected >= 0 && p.Selected < len(p.Results) {
 		switch it := p.Results[p.Selected]; {
 		case it.Id == "command:several":
-			keys = keymap.Spell("↩ runs ") + it.Detail + keymap.Spell(", in this order · ⌥↩ not what I meant · Esc runs none · ↑↓ move")
+			keys = []kit.FootKey{ret("Run " + it.Detail + ", in This Order"), notMeant,
+				kit.FootKey{ID: "esc", Keys: keymap.Spell("Esc"), Word: "Run None"}}
 		case it.Id == "command:not-run" || it.Id == "command:problem":
-			keys = "nothing to run · ↑↓ move · Esc closes"
+			keys = []kit.FootKey{kit.FootSays("Nothing to run")}
 		case it.Id == "command:agents":
-			keys = keymap.Spell("↩ or Tab puts this filter on the Agents window · ↑↓ move · Esc closes")
+			keys = []kit.FootKey{filter(keymap.Spell("Tab"), "Filter the Agents Window")}
 		case it.Agent != nil:
-			keys = keymap.Spell("↩ goes to the agent · Tab puts this filter on the Agents window · Esc closes")
+			keys = []kit.FootKey{filter(keymap.Spell("Tab"), "Filter the Agents Window")}
 		case it.Id == "command:count":
-			keys = keymap.Spell("↩ shows them · Esc closes")
+			keys = []kit.FootKey{ret("Show Them")}
 		case it.Kind == SearchSetting && it.Setting != nil && it.Setting.Old == it.Setting.Value:
-			keys = "nothing to apply · ↑↓ move · Esc closes"
+			keys = []kit.FootKey{kit.FootSays("Nothing to apply")}
 		case it.Kind == SearchSetting:
-			keys = keymap.Spell("↩ applies · ⌥↩ not what I meant · ↑↓ move · Esc closes")
+			keys = []kit.FootKey{ret("Apply"), notMeant}
+		case it.Kind == SearchCommit:
+			keys = []kit.FootKey{ret("Show Commit"), nextTab}
 		case it.Kind == SearchCommand:
-			keys = keymap.Spell("↑↓ move · ↩ runs · ⌥↩ not what I meant · Tab next tab · Esc closes")
+			keys = []kit.FootKey{notMeant, nextTab}
 		case it.Kind == SearchAsk && p.Results[0].Id == "command:not-run":
-			keys = keymap.Spell("↩ asks the Concierge (it shows an approval card) · ↑↓ move · Esc closes")
+			keys = []kit.FootKey{ret("Ask the Concierge"), kit.FootSays("It shows an approval card")}
 		case it.Kind == SearchAsk:
-			keys = keymap.Spell("↑↓ move · ↩ asks the Concierge · Tab next tab · Esc closes")
+			keys = []kit.FootKey{ret("Ask the Concierge"), nextTab}
 		}
 	}
 	if digits := SearchDigits(p.Results, p.Query.Text()); digits != "" {
-		keys = digits + " opens · " + keys
+		keys = append([]kit.FootKey{{ID: "digits", Keys: digits, Word: "Open"}}, keys...)
 	}
-	right := []layout.FlexChild{
-		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("opened with ⇧⇧ · Actions tab = ")+u.Hint(keymap.FindAction)).Layout),
-	}
+	var right []layout.FlexChild
 	if read := &u.Command; p.Tab == FilterAll && len(read.Items) > 0 && read.Query == strings.TrimSpace(p.Query.Text()) {
 		ms := max(float64(read.Took.Microseconds())/1000, 0.1)
 		right = []layout.FlexChild{
@@ -430,13 +438,12 @@ func (u *Search) SearchFoot(gtx layout.Context) layout.Dimensions {
 		}
 	}
 	return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		words := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keys)
-		words.MaxLines = 2
+		min := u.FootHeight(gtx)
 		children := append([]layout.FlexChild{
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = 0
-				dims := kit.LabelBox(gtx, "foot:search", words.Layout)
-				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, dims.Size.Y), Baseline: dims.Baseline}
+				dims := u.FootKeysOf(gtx, "search", keys)
+				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, max(dims.Size.Y, min)), Baseline: dims.Baseline}
 			}),
 			kit.Hspace(theme.Pad),
 		}, right...)

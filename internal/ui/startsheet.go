@@ -18,7 +18,9 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
@@ -122,7 +124,7 @@ func (u *UI) OpenLinkInBento(link string) {
 func (u *UI) startAskSubmit(a *startAskState) {
 	link := strings.TrimSpace(a.link.Text())
 	if _, ok := core.IssueRefOf(link); !ok {
-		a.err = "Not a link to a GitHub issue or pull request: github.com/owner/name/issues/N or …/pull/N"
+		a.err = "Not a link to an issue or pull/merge request"
 		return
 	}
 	if a.open {
@@ -158,9 +160,9 @@ func (u *UI) layoutStartAsk(gtx layout.Context, a *startAskState) layout.Dimensi
 		}
 	}
 	u.TextField(&a.link, uiview.AreaConcierge)
-	title, note, button := "Start Work from a Link", "bento reads it: where the work could go, the issue and who wrote it. Nothing starts before you press Start.", "Read the Link"
+	title, note, button := "Start Work from a Link", "bento reads the issue, author, and target space before starting anything.", "Read the Link"
 	if a.open {
-		title, note, button = "Open a Link in bento", "A pull request of one of your spaces opens in its PR tab; any other, and an issue, in a tab read from GitHub. Nothing is changed.", "Open"
+		title, note, button = "Open a Link in bento", "Opens your space's pull/merge requests in a tab, or other ones and issues read-only.", "Open"
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -177,7 +179,7 @@ func (u *UI) layoutStartAsk(gtx layout.Context, a *startAskState) layout.Dimensi
 						}
 						return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min.X = gtx.Constraints.Max.X
-							es := material.Editor(u.Th.Theme, &a.link, "Paste a GitHub issue or pull request link")
+							es := material.Editor(u.Th.Theme, &a.link, "Paste an issue or pull/merge request link")
 							es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontMono, theme.TextSizeNote, theme.Text, theme.TextFaint, theme.TextSelection
 							return u.Area("start-ask:link", es.Layout)(gtx)
 						})
@@ -280,7 +282,7 @@ func (u *UI) startLoading(gtx layout.Context, load core.StartLoad) layout.Dimens
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(u.spinnerSmall(theme.TextDim)),
 					kit.Hspace(8),
-					layout.Rigid(u.Area("start-sheet:reading", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Reading the link: where it could go, the issue and who wrote it…").Layout)),
+					layout.Rigid(u.Area("start-sheet:reading", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Reading the link: target space, issue, and author…").Layout)),
 				)
 			})
 		}),
@@ -332,10 +334,18 @@ func (u *UI) StartCard(gtx layout.Context, card core.ApprovalCard, docked bool, 
 		u.writeWithConcierge(card, row, use)
 	}
 	if s.SignIn.Clicked(gtx) {
-		u.StartLogin()
+		if uiview.OnGitHub(u.startRowHost(row).Words) {
+			u.StartLogin()
+		} else {
+			u.OpenGitLabSignIn(uiview.LinkHost(row.Param(core.ParamLink)))
+		}
 	}
 	if s.HowGitHub.Clicked(gtx) {
-		u.OpenSettingsAt(uiview.PageGitHub)
+		if uiview.OnGitHub(u.startRowHost(row).Words) {
+			u.OpenSettingsAt(uiview.PageGitHub)
+		} else {
+			u.OpenSettingsAt(uiview.PageGitLab)
+		}
 	}
 	cameFrom, came := u.cameFrom(row)
 	if s.OpenIt.Clicked(gtx) && came {
@@ -386,7 +396,7 @@ func (u *UI) StartCard(gtx layout.Context, card core.ApprovalCard, docked bool, 
 		}
 		if folded {
 			rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 20, Right: 20, Top: 4, Bottom: 10}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Work in, Branch, Agent… stay folded until Start Another.").Layout)
+				return layout.Inset{Left: 20, Right: 20, Top: 4, Bottom: 10}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Other options stay folded until Start Another.").Layout)
 			})
 		} else if card.Open() {
 			rows = append(rows, func(gtx layout.Context) layout.Dimensions {
@@ -498,7 +508,7 @@ func (u *UI) ownStartSheet(gtx layout.Context, card core.ApprovalCard, row, use 
 		Reason: row.Param(core.ParamIssueTitle), By: by,
 		No: asksheet.Button{ID: id + ":cancel", Label: "Cancel", Click: &s.Cancel}, FootKeys: "start"}
 	if a.Reason == "" && row.Param(core.ParamIssueAuthor) == "" && signedOut(row) {
-		a.Fact = "Title and author unknown: bento isn't signed in to GitHub."
+		a.Fact = "Title and author unknown: bento isn't signed in to " + u.startRowHost(row).Words.Site + "."
 	}
 	switch {
 	case p.folded:
@@ -510,7 +520,7 @@ func (u *UI) ownStartSheet(gtx layout.Context, card core.ApprovalCard, row, use 
 	s.Dots = s.Dots[:0]
 	if u.ConciergeSrc != nil && !p.folded {
 		s.Dots = append(s.Dots, asksheet.Item{ID: id + ":concierge", Label: "Write It with the Concierge",
-			Line: "The Concierge picks where and how, from what you set here; its card comes back in this shape."})
+			Line: "The Concierge chooses where and how from what you set here and returns a card."})
 	}
 	a.Dots = s.Dots
 	side := unit.Dp(12)
@@ -534,7 +544,7 @@ func (u *UI) ownStartSheet(gtx layout.Context, card core.ApprovalCard, row, use 
 		}
 		if p.folded {
 			rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: side, Right: side, Top: 8, Bottom: 10}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Work in, Branch, Agent… stay folded until Start Another.").Layout)
+				return layout.Inset{Left: side, Right: side, Top: 8, Bottom: 10}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Other options stay folded until Start Another.").Layout)
 			})
 		} else {
 			rows = append(rows, func(gtx layout.Context) layout.Dimensions {
@@ -791,19 +801,24 @@ func (u *UI) StartForm(card core.ApprovalCard, row, use core.ApprovalItem, hasUs
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							l := u.Label(theme.FontUI, theme.TextSizeNote, uiview.SbAmber(), "bento can't read the issue, so its author and text are unknown; "+uiview.StartAgentName(card, row)+" gets the link only.")
+							l := u.Label(theme.FontUI, theme.TextSizeNote, uiview.SbAmber(), "bento can't read this issue; "+uiview.StartAgentName(card, row)+" gets only the link.")
 							l.MaxLines = 0
 							return u.Area(id+":signed-out", l.Layout)(gtx)
 						}),
 						kit.Vspace(8),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							w := u.startRowHost(row).Words
+							signInLabel, howLabel := core.GitHubSignInLabel, "How bento Uses GitHub"
+							if !uiview.OnGitHub(w) {
+								signInLabel, howLabel = uiview.GitLabTokenLabel, w.Site+" Settings"
+							}
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return u.Button(gtx, &s.SignIn, id+":sign-in", core.GitHubSignInLabel, false)
+									return u.Button(gtx, &s.SignIn, id+":sign-in", signInLabel, false)
 								}),
 								kit.Hspace(12),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return u.LinkSized(gtx, &s.HowGitHub, id+":how-github", "How bento Uses GitHub", theme.TextSizeSmall)
+									return u.LinkSized(gtx, &s.HowGitHub, id+":how-github", howLabel, theme.TextSizeSmall)
 								}),
 							)
 						}),
@@ -870,6 +885,13 @@ func issueNoun(row core.ApprovalItem) string {
 		return "Pull request"
 	}
 	return "Issue"
+}
+
+func (u *UI) startRowHost(row core.ApprovalItem) forge.HostView {
+	if link := row.Param(core.ParamLink); link != "" {
+		return uiview.HostOfLink(u.Pulls(), link)
+	}
+	return uiview.HostOfItem(u.Pulls(), u.state, row)
 }
 
 func signedOut(row core.ApprovalItem) bool {
@@ -1031,7 +1053,7 @@ func middleCut(s string, n int) string {
 }
 
 func guardUnreadWords(why string) string {
-	return core.GuardUnreadWords(why) + " " + core.GuardUnreadAsks
+	return core.GuardUnreadWords(why) + " " + oswords.Say(core.GuardUnreadAsks)
 }
 
 func (u *UI) cloneGuard(gtx layout.Context, card core.ApprovalCard, use core.ApprovalItem, s *shipview.StartSheetState, id string) layout.Dimensions {
@@ -1129,29 +1151,18 @@ func (u *UI) startRemote(gtx layout.Context, card core.ApprovalCard, it core.App
 	if r.Tick.Clicked(gtx) && card.Open() {
 		u.sink.Push(core.ToggleApprovalItem{CardID: card.ID, ItemID: it.ID})
 	}
-	return r.Tick.Layout(gtx, kit.Labelled(id+":remote:"+string(it.ID), func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					ic, c := u.icons.Checked, theme.Accent
-					if it.Off {
-						ic, c = u.icons.Unchecked, theme.TextFaint
-					}
-					return kit.SmallIconColour(gtx, ic, 15, c)
-				}),
-				kit.Hspace(8),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					text := it.Title
-					if it.Detail != "" {
-						text += " · " + it.Detail
-					}
-					l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, text)
-					l.MaxLines = 2
-					return l.Layout(gtx)
-				}),
-			)
-		})
-	}))
+	tick := u.TickBox(&r.Tick, id+":remote:"+string(it.ID), !it.Off)
+	tick.Align = layout.Start
+	tick.Words = func(gtx layout.Context) layout.Dimensions {
+		text := it.Title
+		if it.Detail != "" {
+			text += " · " + it.Detail
+		}
+		l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, text)
+		l.MaxLines = 2
+		return l.Layout(gtx)
+	}
+	return layout.Inset{Top: 4}.Layout(gtx, tick.Layout)
 }
 
 func (u *UI) startBranch(gtx layout.Context, card core.ApprovalCard, row, use core.ApprovalItem, wr *uiview.ApprovalRow, id string) layout.Dimensions {

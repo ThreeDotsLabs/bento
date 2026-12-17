@@ -15,13 +15,18 @@ type TabGlyph struct {
 }
 
 type TabTile struct {
-	Agent core.AgentKind
-	Busy  bool
+	Agent   core.AgentKind
+	Tool    string
+	Busy    bool
+	Endless bool
 }
 
 func (t TabTile) Name() string {
-	if t.Agent == "" {
-		return "shell"
+	switch {
+	case t.Agent != "":
+		return string(t.Agent)
+	case t.Tool != "":
+		return t.Tool
 	}
-	return string(t.Agent)
+	return "shell"
 }

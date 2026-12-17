@@ -2,11 +2,15 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,7 +53,10 @@ type macSetup struct {
 	env                         []string
 	reads, writes, readFiles    []string
 	bentoReadFiles, bentoWrites []string
+	own                         []string
+	via                         map[string]string
 	missing                     []string
+	leftOut                     []string
 	setup                       []string
 	ports                       []int
 }
@@ -114,6 +121,7 @@ func (a *App) startSeatbelt(now time.Time, paneID core.ID, kind string, resume b
 		a.holdTask(s)
 	}
 	l := agent.Launch{Files: a.Files, Command: "claude", SessionID: p.SessionID, Resume: resume, MustResume: s.mustResume, PaneID: paneID, Dir: dir, UserSettings: a.UserSettings, Shell: "/bin/sh", PermissionMode: s.mode, NoTrack: s.noTrack}
+	l.OwnSettingsIn = s.worktree
 	if s.forkFrom != "" {
 		l.ForkFrom, l.Resume = s.forkFrom, false
 	}
@@ -152,6 +160,7 @@ func (a *App) startSeatbelt(now time.Time, paneID core.ID, kind string, resume b
 	if kind == sandbox.KindAgent {
 		s.mcp.in = a.mcpStartFor(paneID, sp, wt, s.agentKind(), dir, true, s.sb.Home == core.HomeShared)
 		s.mcp.in.base = l.HookURL
+		s.mcp.in.macLocalhost = true
 	}
 	if kind == sandbox.KindAgent {
 		s.key, s.account = a.registerStart(paneID, sp, startRegs{kind: s.agentKind(), sb: s.sb, resume: resume})
@@ -313,6 +322,9 @@ func macCaches(fsys files.FS, main string, saved []core.CacheChoice, at macCache
 		}
 	}
 	for _, c := range ordered {
+		if c.Name == "" || c.Name == "." || c.Name == ".." || strings.ContainsAny(c.Name, "/\\\x00") {
+			continue
+		}
 		k, known := caches.Lookup(c.Name)
 		mac := ""
 		if known && k.MacPath != nil {
@@ -360,7 +372,7 @@ func macCaches(fsys files.FS, main string, saved []core.CacheChoice, at macCache
 
 func (a *App) macBase(ctx context.Context, s *sandboxStart, secrets bool) (macSetup, error) {
 	var m macSetup
-	if pending := sandbox.Ungranted(s.sb, s.sp, "", s.settings); len(pending) > 0 {
+	if pending := sandbox.Ungranted(s.sb, s.sp, "", s.settings, sandboxAllowed(s.sp, s.settings)); len(pending) > 0 {
 		return m, notApproved(pending[0])
 	}
 	done := s.step("Git")
@@ -370,14 +382,20 @@ func (a *App) macBase(ctx context.Context, s *sandboxStart, secrets bool) (macSe
 		return m, err
 	}
 	m.g, m.d = g, a.macDirs(s.sp.ID)
-	for _, dir := range []string{m.d.gocache, m.d.gomod, m.d.npm, m.d.tmp, m.d.claude, m.d.secrets, m.d.profiles} {
+	for _, dir := range []string{m.d.secrets, m.d.profiles} {
 		if err := a.Files.MkdirAll(dir, 0o700); err != nil {
 			return m, fileFailed(noMacFolders, err)
 		}
 	}
+	for _, dir := range []string{m.d.gocache, m.d.gomod, m.d.npm, m.d.tmp, m.d.claude} {
+		if err := ownWritable(a.Files, dir); err != nil {
+			return m, fileFailed(noMacFolders, err)
+		}
+	}
+	m.own = append(m.own, m.d.tmp)
 	m.home, _ = a.Files.UserHomeDir()
 	if hp := g.HooksPath; hp != "" && strings.HasPrefix(hp, s.worktree+"/") {
-		if err := a.Files.MkdirAll(hp, 0o755); err != nil {
+		if err := makeHooksIn(a.Files, s.worktree, hp); err != nil {
 			return m, fileFailed("bento couldn't make the worktree's hooks folder", err)
 		}
 	}
@@ -396,34 +414,41 @@ func (a *App) macBase(ctx context.Context, s *sandboxStart, secrets bool) (macSe
 		path = standIns + string(filepath.ListSeparator) + strings.Join(t.paths, string(filepath.ListSeparator)) + strings.TrimPrefix(path, standIns)
 		m.reads = append(m.reads, t.store)
 	}
-	m.env = []string{
-		"HOME=" + m.home, "USER=" + a.Files.Getenv("USER"), "LOGNAME=" + a.Files.Getenv("USER"), "SHELL=" + a.Files.Getenv("SHELL"),
-		"LANG=" + firstNonEmpty(a.Files.Getenv("LANG"), "en_US.UTF-8"), "PATH=" + path, "TMPDIR=" + m.d.tmp + "/",
+	defaults := []string{"USER=" + a.Files.Getenv("USER"), "LOGNAME=" + a.Files.Getenv("USER"),
+		"LANG=" + firstNonEmpty(a.Files.Getenv("LANG"), "en_US.UTF-8")}
+	own := []string{
+		"HOME=" + m.home, "SHELL=" + a.Files.Getenv("SHELL"), "PATH=" + path, "TMPDIR=" + m.d.tmp + "/",
 		"CLAUDE_CODE_TMPDIR=" + m.d.tmp,
 		"DISABLE_AUTOUPDATER=1",
 	}
 	for _, dir := range filepath.SplitList(path) {
-		if real, err := a.Files.EvalSymlinks(dir); err == nil {
-			m.reads = append(m.reads, real)
+		if _, err := a.Files.EvalSymlinks(dir); err == nil {
+			m.reads = append(m.reads, dir)
 		}
 	}
 	cs := macCaches(a.Files, expandPath(a.Files, s.sp.Path), s.sb.Caches,
 		macCachePlaces{own: m.d.root, shared: filepath.Join(a.sandboxCache(), "mac-shared", "caches"), home: m.home})
 	for _, dir := range cs.dirs {
-		if err := a.Files.MkdirAll(dir, 0o700); err != nil {
+		if err := ownWritable(a.Files, dir); err != nil {
 			return m, fileFailed(noMacFolders, err)
 		}
 	}
-	m.env = append(m.env, cs.fixed...)
+	m.own = append(m.own, cs.dirs...)
+	for _, w := range cs.writes {
+		if !slices.Contains(cs.dirs, w) {
+			makeMissing(a.Files, w)
+		}
+	}
+	own = append(own, cs.fixed...)
 	done = s.step("Go toolchain")
 	defer func() { done(nil) }()
 	if modCache, private := inspect.Go(a.runOutput); modCache != "" {
 		m.reads = append(m.reads, filepath.Join(filepath.Dir(modCache), "sumdb"))
 		if dl, err := inspect.GoDownloads(a.Files, modCache); err == nil && cs.goMac {
 			m.reads = append(m.reads, modCache)
-			m.env = append(m.env, "GOPROXY=file://"+dl+",https://proxy.golang.org,direct", "GONOPROXY=none")
+			defaults = append(defaults, "GOPROXY=file://"+dl+",https://proxy.golang.org,direct", "GONOPROXY=none")
 			if private != "" {
-				m.env = append(m.env, "GONOSUMDB="+private)
+				defaults = append(defaults, "GONOSUMDB="+private)
 			}
 		}
 		if out, err := a.programs().Command(ctx, "go", "env", "GOROOT").Output(); err == nil {
@@ -433,18 +458,10 @@ func (a *App) macBase(ctx context.Context, s *sandboxStart, secrets bool) (macSe
 		}
 	}
 	if s.sb.Git == core.GitHidden {
-		m.env = append(m.env, "GOFLAGS=-buildvcs=false")
+		defaults = append(defaults, "GOFLAGS=-buildvcs=false")
 	}
-	m.env = append(m.env, s.macTools.env...)
-	for _, e := range s.sb.Env {
-		v := e.Value
-		if e.FromMac {
-			if v = a.Files.Getenv(e.Name); v == "" {
-				continue
-			}
-		}
-		m.env = append(m.env, e.Name+"="+sandbox.ExpandTools(v, s.toolsAt))
-	}
+	own = append(own, s.macTools.env...)
+	m.env = core.StartEnv(defaults, sandbox.SpaceEnv(s.sb, a.Files.Getenv, s.toolsAt), own)
 	reads, writes := macFolders(s.sb.Mounts, m.home)
 	m.reads, m.writes = append(m.reads, reads...), append(m.writes, writes...)
 	m.writes = append(append(m.writes, m.d.tmp), cs.writes...)
@@ -472,15 +489,15 @@ type macSecretSet struct {
 
 func (a *App) macSecrets(ctx context.Context, s *sandboxStart, dir string) (macSecretSet, error) {
 	var out macSecretSet
-	approved := func(cmd string) bool { return s.settings.Granted(core.GrantCommand, s.sp.ID, s.sp.Repo(), cmd) }
+	may := secretsMay(s.sp, s.settings)
 	for _, sec := range s.sb.Secrets {
-		if !sec.InSandbox() || (s.kind != sandbox.KindAgent && sec.Delivery == core.DeliverAgent) {
+		if !sec.InSandbox() || sec.LeftOut() || (s.kind != sandbox.KindAgent && sec.Delivery == core.DeliverAgent) {
 			continue
 		}
 		if sec.Group == core.SecretSignIn || sec.Name == "CLAUDE_CODE_OAUTH_TOKEN" {
 			continue
 		}
-		v, st := a.resolver().Resolve(ctx, s.sp.ID, expandPath(a.Files, s.sp.Path), sec, approved, false)
+		v, st := a.resolver().Resolve(ctx, s.sp.ID, expandPath(a.Files, s.sp.Path), sec, may, false)
 		if v.Empty() {
 			if sec.Required {
 				return out, fmt.Errorf("The secret %s couldn't be read. %s", sec.Name, st.Err)
@@ -519,13 +536,14 @@ func (a *App) macProfile(ctx context.Context, s *sandboxStart, m macSetup, bento
 	ports = append(ports, m.ports...)
 	policy := seatbelt.Policy{
 		Worktree: s.worktree, Git: m.g, Level: s.sb.Git, Worktrees: s.sb.Worktrees, Home: m.home,
-		Reads: m.reads, Writes: m.writes, ReadFiles: m.readFiles,
-		BentoReadFiles: m.bentoReadFiles, BentoWrites: m.bentoWrites,
+		Reads: append(slices.Clip(m.reads), seatbelt.GitConfigDir(m.home)), Writes: m.writes,
+		ReadFiles:      append(slices.Clip(m.readFiles), seatbelt.HomeFiles(m.home)...),
+		BentoReadFiles: m.bentoReadFiles, BentoWrites: m.bentoWrites, Own: m.own,
 		Network: s.sb.Network, BentoPort: bentoPort, Ports: ports, GPU: gpu, WebKit: webkit, Terminals: terminals,
 		UserTemp: inspect.UserTemp(a.Files, a.runOutput),
 		ReadOnly: []string{filepath.Join(expandPath(a.Files, s.sp.Path), sandbox.SettingsDir)},
 	}
-	realPaths(a.Files, &policy)
+	s.heldLeft = realPathsVia(a.Files, &policy, m.via)
 	profile := filepath.Join(m.d.profiles, strings.ToLower(name)+".sb")
 	if err := a.Files.WriteFile(profile, []byte(seatbelt.Profile(policy)), 0o600); err != nil {
 		return "", fileFailed("bento couldn't write the Mac sandbox's profile", err)
@@ -555,7 +573,10 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 	if hasStep(s.steps, stepApprovals) {
 		enter(stepApprovals)
 	}
-	if pending := sandbox.Ungranted(s.sb, s.sp, "", s.settings); len(pending) > 0 {
+	if pending := sandbox.Ungranted(s.sb, s.sp, "", s.settings, sandboxAllowed(s.sp, s.settings)); len(pending) > 0 {
+		if err := sandbox.NotAllowedIn(pending); err != nil {
+			return term.Options{}, core.PaneSandbox{Type: core.SandboxMac, Phase: core.PhaseBlocked, Problem: err.Error(), Began: s.began}, err
+		}
 		return term.Options{}, core.PaneSandbox{Type: core.SandboxMac, Phase: core.PhaseNeedsGrant, Pending: grantItems(pending), Began: s.began}, nil
 	}
 	var svcProblems []string
@@ -604,35 +625,30 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 				a.hooks.SetMCPAliases(s.paneID, agent.CodexMCPAliases(l.MCPConfig, l.ToolsURL))
 			}
 			state := a.codexState(s)
+			if err := ownWritable(a.Files, state); err != nil {
+				return term.Options{}, core.PaneSandbox{}, fileFailed(noMacFolders, err)
+			}
+			m.own = append(m.own, state)
 			back := a.beforeGivingSettings(s, filepath.Join(state, codexBack.file), codexBack)
 			entries, err := codexConfig(a.Files, a.terminalCodexHome(), state, s.sb.Home, s.mcp.out.swapped)
 			if err != nil {
 				return term.Options{}, core.PaneSandbox{}, err
 			}
 			back()
+			if err := linkCodexEntries(a.Files, state, entries); err != nil {
+				return term.Options{}, core.PaneSandbox{}, err
+			}
 			for _, entry := range entries {
-				target := filepath.Join(state, entry.Name)
-				if st, err := a.Files.Lstat(target); err == nil {
-					if st.Mode()&os.ModeSymlink == 0 {
-						return term.Options{}, core.PaneSandbox{}, saidErr{fmt.Errorf("Codex's imported %s is no longer a link. Restore it before restarting.", entry.Name)}
-					}
-					if err := a.Files.Remove(target); err != nil {
-						return term.Options{}, core.PaneSandbox{}, err
-					}
-				}
-				if err := a.Files.Symlink(entry.Source, target); err != nil {
-					return term.Options{}, core.PaneSandbox{}, err
-				}
 				m.reads = append(m.reads, entry.Source)
 				for _, l := range entry.Links {
 					m.reads = append(m.reads, l.Source)
 				}
 			}
-			reads, writes, err := macCodexSkills(a.Files, state, a.terminalCodexHome(), m.home, s.sb.Skills)
+			reads, writes, left, err := macCodexSkills(a.Files, state, a.terminalCodexHome(), m.home, s.sb.Skills, a.skillHoldFor(s.sp, s.sb, s.settings))
 			if err != nil {
 				return term.Options{}, core.PaneSandbox{}, err
 			}
-			m.reads, m.writes = append(m.reads, reads...), append(m.writes, writes...)
+			m.reads, m.writes, m.leftOut = append(m.reads, reads...), append(m.writes, writes...), append(m.leftOut, left...)
 			m.writes = append(m.writes, state)
 			l.Key.Env = codexEnvWithoutHome(l.Key.Env)
 			l.Key.Env = append(l.Key.Env, "CODEX_HOME="+state)
@@ -653,9 +669,7 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 			if f := strings.Fields(l.Command); len(f) > 0 && strings.HasPrefix(f[0], "/") {
 				program = f[0]
 			}
-			if real, err := a.Files.EvalSymlinks(program); err == nil {
-				m.reads = append(m.reads, filepath.Dir(filepath.Dir(real)), filepath.Dir(real), filepath.Dir(program))
-			}
+			m.readProgram(a.programReads(program, m.home), program)
 			break
 		}
 		if s.agentKind() == core.AgentOpencode {
@@ -704,13 +718,17 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 		l.MacSandbox = &line
 		m.readFiles = append(m.readFiles, scripts...)
 		m.writes = append(m.writes, m.d.claude)
+		m.own = append(m.own, m.d.claude)
 		m.writes = append(m.writes, conversations...)
 		if s.key.SignsInItself {
 			if s.sessions, err = a.planSessions(s.account); err != nil {
 				return term.Options{}, core.PaneSandbox{}, err
 			}
 			if s.sessions != "" {
-				m.bentoWrites = append(m.bentoWrites, s.sessions)
+				if err := ownWritable(a.Files, s.sessions); err != nil {
+					return term.Options{}, core.PaneSandbox{}, fileFailed(noMacFolders, err)
+				}
+				m.bentoWrites, m.own = append(m.bentoWrites, s.sessions), append(m.own, s.sessions)
 				m.env = append(m.env, "CLAUDE_SECURESTORAGE_CONFIG_DIR="+s.sessions)
 			}
 			s.macClaude = m.d.claude
@@ -718,17 +736,17 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 				return term.Options{}, core.PaneSandbox{}, err
 			}
 		}
-		reads, writes, err := macClaudeSkills(a.Files, m.d.claude, claudeHome, s.sb.Skills)
+		reads, writes, left, err := macClaudeSkills(a.Files, m.d.claude, claudeHome, a.terminalCodexHome(), m.home, s.sb.Skills, a.skillHoldFor(s.sp, s.sb, s.settings))
 		if err != nil {
 			return term.Options{}, core.PaneSandbox{}, err
 		}
-		m.reads, m.writes = append(m.reads, reads...), append(m.writes, writes...)
+		m.reads, m.writes, m.leftOut = append(m.reads, reads...), append(m.writes, writes...), append(m.leftOut, left...)
 		if s.forkFrom != "" {
 			switch {
 			case claudeTranscriptIn(a.Files, m.d.claude, s.sessionID):
 				l.ForkFrom, l.Resume = "", true
 			case !claudeTranscriptIn(a.Files, m.d.claude, s.forkFrom):
-				return term.Options{}, core.PaneSandbox{}, fmt.Errorf("claude's conversation %s, which this tab goes on with, isn't in this sandbox's home, so it can't go on here; bento starts no new one in its place", s.forkFrom)
+				return term.Options{}, core.PaneSandbox{}, fmt.Errorf("can't resume claude conversation %s: transcript not found in this sandbox's home", s.forkFrom)
 			}
 		}
 		m.env = append(m.env, "CLAUDE_CONFIG_DIR="+m.d.claude)
@@ -737,9 +755,7 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 			program = f[0]
 		}
 		if strings.HasPrefix(program, "/") {
-			if real, err := a.Files.EvalSymlinks(program); err == nil {
-				m.reads = append(m.reads, filepath.Dir(filepath.Dir(real)), filepath.Dir(real), filepath.Dir(program))
-			}
+			m.readProgram(a.programReads(program, m.home), program)
 		}
 	case sandbox.KindShell:
 		for _, rc := range []string{".zshrc", ".zprofile", ".zshenv", ".zlogin", ".bashrc", ".bash_profile", ".profile"} {
@@ -817,6 +833,8 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 		amber = append(amber, "Secret "+name+" didn't resolve")
 	}
 	amber = append(amber, sandbox.MacOtherwise(s.sb, m.home, m.missing)...)
+	amber = append(amber, m.leftOut...)
+	amber = append(amber, s.heldLeft...)
 	facts := []string{macGitFact(s.sb, m.g), sandbox.NetworkName(s.sb.Network) + " network", "your Mac's toolchains"}
 	if s.kind == sandbox.KindAgent && s.sb.Git == core.GitCommit && !m.g.Linked && !m.g.None() {
 		s.mainGitCommon = m.g.Common
@@ -828,12 +846,56 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 	return term.Options{Command: argv[0], Args: argv[1:], Dir: s.startDir, Env: m.env, OnlyEnv: true}, ps, nil
 }
 
-func realPaths(fsys files.FS, p *seatbelt.Policy) {
+func realPaths(fsys files.FS, p *seatbelt.Policy) { realPathsVia(fsys, p, nil) }
+
+func realPathsVia(fsys files.FS, p *seatbelt.Policy, via map[string]string) (left []string) {
+	written := writtenFolders(fsys, p)
+	own := map[string]bool{}
+	for _, o := range p.Own {
+		own[o] = true
+	}
+	leave := func(path, link, what string) {
+		log.Printf("sandbox: %s is left out of the Mac sandbox's %s: a link inside a folder it writes leads there", path, what)
+		left = append(left, heldLeftOut(path, link))
+	}
+	reads := p.Reads[:0]
+	for _, r := range p.Reads {
+		if v, ok := via[r]; ok && linkInWritten(fsys, v, written) {
+			_, link, _ := heldPath(fsys, v, written)
+			leave(r, cmp.Or(link, v), "reads")
+			continue
+		}
+		if held, link, ok := heldPath(fsys, r, written); ok {
+			reads = append(reads, held)
+		} else {
+			leave(r, link, "reads")
+		}
+	}
+	p.Reads = reads
+	for _, list := range []*[]string{&p.Writes, &p.WriteFiles, &p.ReadFiles} {
+		what := "writes"
+		if list == &p.ReadFiles {
+			what = "reads"
+		}
+		kept := (*list)[:0]
+		for _, w := range *list {
+			if own[w] {
+				kept = append(kept, w)
+				continue
+			}
+			if held, link, ok := heldPath(fsys, w, written); ok {
+				kept = append(kept, held)
+			} else {
+				leave(w, link, what)
+			}
+		}
+		*list = kept
+	}
 	real := func(s string) string {
 		if s == "" {
 			return s
 		}
-		if r, err := fsys.EvalSymlinks(s); err == nil {
+		if r, err := fsys.EvalSymlinks(s); err == nil && !own[s] {
 			return r
 		}
 		if r, err := fsys.EvalSymlinks(filepath.Dir(s)); err == nil {
@@ -841,20 +903,221 @@ func realPaths(fsys files.FS, p *seatbelt.Policy) {
 		}
 		return s
 	}
+	saidGit := false
+	gitReal := func(s string) string {
+		if s == "" {
+			return s
+		}
+		if _, link, ok := heldPath(fsys, s, written); !ok {
+			if !saidGit {
+				saidGit = true
+				log.Printf("sandbox: git's folder %s is reached through a link inside a folder the sandbox writes: its rules name no real path", s)
+				left = append(left, "Git left as it is at "+s+": it goes through the link "+link+", in a folder this sandbox writes, which may be an agent's")
+			}
+			return filepath.Clean(s)
+		}
+		return real(s)
+	}
 	p.Worktree, p.Home, p.UserTemp = real(p.Worktree), real(p.Home), real(p.UserTemp)
 	g := &p.Git
-	g.DotGit, g.Common, g.Admin, g.HooksPath = real(g.DotGit), real(g.Common), real(g.Admin), real(g.HooksPath)
+	g.DotGit, g.Common, g.Admin, g.HooksPath = gitReal(g.DotGit), gitReal(g.Common), gitReal(g.Admin), gitReal(g.HooksPath)
 	for i := range g.Nested {
-		g.Nested[i] = real(g.Nested[i])
+		g.Nested[i] = gitReal(g.Nested[i])
 	}
 	for i := range g.Others {
-		g.Others[i].Path, g.Others[i].Hooks = real(g.Others[i].Path), real(g.Others[i].Hooks)
+		g.Others[i].Path, g.Others[i].Hooks = gitReal(g.Others[i].Path), gitReal(g.Others[i].Hooks)
 	}
-	for _, list := range []*[]string{&p.Reads, &p.Writes, &p.ReadFiles, &p.WriteFiles, &p.Deny, &p.ReadOnly, &p.BentoReadFiles, &p.BentoWrites} {
+	for _, list := range []*[]string{&p.Deny, &p.ReadOnly} {
+		var both []string
+		for _, d := range *list {
+			both = append(both, real(d))
+			if _, _, ok := heldPath(fsys, d, written); !ok {
+				both = append(both, filepath.Clean(d))
+			}
+		}
+		*list = both
+	}
+	for _, list := range []*[]string{&p.BentoReadFiles, &p.BentoWrites, &p.Own} {
 		for i := range *list {
 			(*list)[i] = real((*list)[i])
 		}
 	}
+	for _, list := range []*[]string{&p.Writes, &p.WriteFiles} {
+		for i, w := range *list {
+			if own[w] {
+				(*list)[i] = real(w)
+			}
+		}
+	}
+	return left
+}
+
+func makeMissing(fsys files.FS, dir string) {
+	dir = filepath.Clean(dir)
+	var missing []string
+	at := dir
+	for {
+		fi, err := fsys.Lstat(at)
+		if err == nil {
+			if !fi.IsDir() || len(missing) == 0 {
+				return
+			}
+			break
+		}
+		if !errors.Is(err, fs.ErrNotExist) || filepath.Dir(at) == at {
+			return
+		}
+		missing = append([]string{filepath.Base(at)}, missing...)
+		at = filepath.Dir(at)
+	}
+	t, err := openTree(fsys, at, false)
+	if err != nil {
+		return
+	}
+	defer t.close()
+	if made, err := t.walk(true, missing...); err == nil {
+		made.close()
+	}
+}
+
+func heldPath(fsys files.FS, path string, written []string) (string, string, bool) {
+	p := filepath.Clean(path)
+	for range 40 {
+		parts := strings.Split(strings.TrimPrefix(p, "/"), "/")
+		cur, jumped := "/", false
+		for i, part := range parts {
+			if part == "" {
+				continue
+			}
+			next := filepath.Join(cur, part)
+			fi, err := fsys.Lstat(next)
+			if err != nil {
+				return filepath.Join(append([]string{cur}, parts[i:]...)...), "", true
+			}
+			if fi.Mode()&fs.ModeSymlink == 0 {
+				cur = next
+				continue
+			}
+			if insideAny(fsys, next, written) {
+				return "", next, false
+			}
+			t, err := fsys.Readlink(next)
+			if err != nil {
+				return "", next, false
+			}
+			if !filepath.IsAbs(t) {
+				t = filepath.Join(cur, t)
+			}
+			p = filepath.Join(append([]string{t}, parts[i+1:]...)...)
+			jumped = true
+			break
+		}
+		if !jumped {
+			return cur, "", true
+		}
+	}
+	return "", path, false
+}
+
+func heldLeftOut(path, link string) string {
+	return "Left out " + path + ": it goes through the link " + link + ", in a folder this sandbox writes, which may be an agent's"
+}
+
+func insideAny(fsys files.FS, path string, dirs []string) bool {
+	if slices.ContainsFunc(dirs, func(d string) bool { return seatbelt.Below(path, d) }) {
+		return true
+	}
+	var there []fs.FileInfo
+	for _, d := range dirs {
+		if fi, err := fsys.Stat(d); err == nil && fi.IsDir() {
+			there = append(there, fi)
+		}
+	}
+	if len(there) == 0 {
+		return false
+	}
+	for a := filepath.Dir(path); ; a = filepath.Dir(a) {
+		if fi, err := fsys.Stat(a); err == nil {
+			for _, d := range there {
+				if same, known := files.SameFile(fi, d); same && known {
+					return true
+				}
+			}
+		}
+		if a == filepath.Dir(a) {
+			return false
+		}
+	}
+}
+
+func (m *macSetup) readProgram(dirs []string, program string) {
+	if m.via == nil {
+		m.via = map[string]string{}
+	}
+	for _, d := range dirs {
+		m.reads = append(m.reads, d)
+		m.via[d] = program
+	}
+}
+
+func writtenFolders(fsys files.FS, p *seatbelt.Policy) []string {
+	list := append([]string{p.Worktree}, p.Writes...)
+	list = append(list, p.BentoWrites...)
+	if p.Worktrees == core.WorktreesWrite {
+		for _, o := range p.Git.Others {
+			list = append(list, o.Path)
+		}
+	}
+	var out []string
+	for _, w := range list {
+		if w == "" {
+			continue
+		}
+		if r, err := fsys.EvalSymlinks(w); err == nil {
+			w = r
+		}
+		out = append(out, filepath.Clean(w))
+	}
+	return out
+}
+
+func linkInWritten(fsys files.FS, path string, written []string) bool {
+	p := filepath.Clean(path)
+	for range 40 {
+		parts := strings.Split(strings.TrimPrefix(p, "/"), "/")
+		cur, jumped := "/", false
+		for i, part := range parts {
+			if part == "" {
+				continue
+			}
+			next := filepath.Join(cur, part)
+			fi, err := fsys.Lstat(next)
+			if err != nil {
+				return false
+			}
+			if fi.Mode()&fs.ModeSymlink == 0 {
+				cur = next
+				continue
+			}
+			if insideAny(fsys, next, written) {
+				return true
+			}
+			t, err := fsys.Readlink(next)
+			if err != nil {
+				return false
+			}
+			if !filepath.IsAbs(t) {
+				t = filepath.Join(cur, t)
+			}
+			p = filepath.Join(append([]string{t}, parts[i+1:]...)...)
+			jumped = true
+			break
+		}
+		if !jumped {
+			return false
+		}
+	}
+	return true
 }
 
 func setupLine(scripts []string, stop bool) string {
@@ -921,6 +1184,8 @@ func macClaudeConfig(fsys files.FS, dir, claudeHome, home, startDir, mainDir str
 	return reads, nil
 }
 
+const maxClaudeJSON = 64 << 20
+
 func seedMacSignIn(fsys files.FS, dir string, r core.SignInReading, read bool) error {
 	if !read {
 		return nil
@@ -932,7 +1197,7 @@ func seedMacSignIn(fsys files.FS, dir string, r core.SignInReading, read bool) e
 	defer own.close()
 	var cur []byte
 	if f, err := own.open(".claude.json"); err == nil {
-		cur, _ = io.ReadAll(f)
+		cur, _ = files.ReadAllMax(f, ".claude.json", maxClaudeJSON)
 		f.Close()
 	}
 	b, err := withSignIn(cur, r)
@@ -969,9 +1234,10 @@ func skillsFolders(fsys files.FS, kind core.AgentKind, claudeHome, codexHome, ma
 	if kind == core.AgentCodex {
 		places = []place{{filepath.Join(macHome, ".agents", "skills"), ".agents/skills"}, {filepath.Join(codexHome, "skills"), ".codex/skills"}}
 	}
+	roots := inspect.SkillsRoots(claudeHome, codexHome, macHome)
 	var out []sandbox.SkillsFolder
 	for _, p := range places {
-		if s, ok := inspect.Skills(fsys, p.dir, p.at); ok {
+		if s, ok := inspect.Skills(fsys, p.dir, p.at, roots); ok {
 			out = append(out, s)
 		}
 	}
@@ -979,38 +1245,120 @@ func skillsFolders(fsys files.FS, kind core.AgentKind, claudeHome, codexHome, ma
 }
 
 func skillsPaths(folders []sandbox.SkillsFolder, mode core.SkillsMode) (reads, writes []string) {
-	var paths []string
-	for _, s := range folders {
-		paths = append(paths, s.Source)
-		for _, l := range s.Links {
-			paths = append(paths, l.Source)
+	add := func(p string, ro bool) {
+		if ro || mode != core.SkillsWrite {
+			reads = append(reads, p)
+		} else {
+			writes = append(writes, p)
 		}
 	}
-	if mode == core.SkillsWrite {
-		return nil, paths
+	for _, s := range folders {
+		add(s.Source, false)
+		for _, l := range s.Links {
+			add(l.Source, l.ReadOnly)
+		}
 	}
-	return paths, nil
+	return reads, writes
 }
 
 func linkSkills(fsys files.FS, link, source string) (bool, error) {
-	if st, err := fsys.Lstat(link); err == nil {
+	r, rel, err := inOwn(fsys, filepath.Dir(link))
+	if err != nil {
+		return false, err
+	}
+	defer r.Close()
+	name := filepath.Join(rel, filepath.Base(link))
+	if st, err := r.Lstat(name); err == nil {
 		if st.Mode()&os.ModeSymlink == 0 {
 			return false, nil
 		}
-		if err := fsys.Remove(link); err != nil {
+		if err := r.Remove(name); err != nil {
 			return false, err
 		}
 	}
 	if source == "" {
 		return false, nil
 	}
-	return true, fsys.Symlink(source, link)
+	return true, r.Symlink(source, name)
 }
 
-func macClaudeSkills(fsys files.FS, dir, claudeHome string, mode core.SkillsMode) (reads, writes []string, err error) {
+func inOwn(fsys files.FS, dir string) (files.Root, string, error) {
+	r, err := fsys.OpenRoot(filepath.Dir(dir))
+	if err != nil {
+		return nil, "", err
+	}
+	f, err := files.Fence(r)
+	if err != nil {
+		r.Close()
+		return nil, "", err
+	}
+	return f, filepath.Base(dir), nil
+}
+
+func linkCodexEntries(fsys files.FS, state string, entries []sandbox.HomeEntry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	r, rel, err := inOwn(fsys, state)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	for _, entry := range entries {
+		if err := plainName(state, entry.Name); err != nil {
+			return err
+		}
+		target := filepath.Join(rel, entry.Name)
+		if st, err := r.Lstat(target); err == nil {
+			if st.Mode()&os.ModeSymlink == 0 {
+				return saidErr{fmt.Errorf("Codex's imported %s is no longer a link. Restore it before restarting.", entry.Name)}
+			}
+			if err := r.Remove(target); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err := r.Symlink(entry.Source, target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func replaceInOwn(fsys files.FS, dir, name string, b []byte) error {
+	r, rel, err := inOwn(fsys, dir)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	var id [8]byte
+	_, _ = rand.Read(id[:])
+	tmp := filepath.Join(rel, ".bento-"+hex.EncodeToString(id[:]))
+	f, err := r.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = r.Rename(tmp, filepath.Join(rel, name))
+	}
+	if err != nil {
+		_ = r.Remove(tmp)
+	}
+	return err
+}
+
+func macClaudeSkills(fsys files.FS, dir, claudeHome, codexHome, macHome string, mode core.SkillsMode, hold skillHold) (reads, writes, left []string, err error) {
 	var folders []sandbox.SkillsFolder
+	if hold.fsys == nil {
+		hold.fsys = fsys
+	}
 	if mode != core.SkillsOff {
-		folders = skillsFolders(fsys, core.AgentClaude, claudeHome, "", "")
+		folders, left = hold.hold(skillsFolders(fsys, core.AgentClaude, claudeHome, codexHome, macHome))
 	}
 	source := ""
 	if len(folders) > 0 {
@@ -1018,16 +1366,19 @@ func macClaudeSkills(fsys files.FS, dir, claudeHome string, mode core.SkillsMode
 	}
 	linked, err := linkSkills(fsys, filepath.Join(dir, "skills"), source)
 	if err != nil || !linked {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	reads, writes = skillsPaths(folders, mode)
-	return reads, writes, nil
+	return reads, writes, left, nil
 }
 
-func macCodexSkills(fsys files.FS, state, codexHome, macHome string, mode core.SkillsMode) (reads, writes []string, err error) {
+func macCodexSkills(fsys files.FS, state, codexHome, macHome string, mode core.SkillsMode, hold skillHold) (reads, writes, left []string, err error) {
 	var folders []sandbox.SkillsFolder
+	if hold.fsys == nil {
+		hold.fsys = fsys
+	}
 	if mode != core.SkillsOff {
-		folders = skillsFolders(fsys, core.AgentCodex, "", codexHome, macHome)
+		folders, left = hold.hold(skillsFolders(fsys, core.AgentCodex, "", codexHome, macHome))
 	}
 	source := ""
 	for _, s := range folders {
@@ -1036,10 +1387,10 @@ func macCodexSkills(fsys files.FS, state, codexHome, macHome string, mode core.S
 		}
 	}
 	if _, err := linkSkills(fsys, filepath.Join(state, "skills"), source); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	reads, writes = skillsPaths(folders, mode)
-	return reads, writes, nil
+	return reads, writes, left, nil
 }
 
 func claudeTranscriptIn(fsys files.FS, dir, id string) bool {
@@ -1056,7 +1407,7 @@ func mergeJSONIn(t tree, name, keys string) error {
 	}
 	cur := map[string]json.RawMessage{}
 	if f, err := t.open(name); err == nil {
-		b, err := io.ReadAll(f)
+		b, err := files.ReadAllMax(f, name, maxClaudeJSON)
 		f.Close()
 		if err == nil {
 			_ = json.Unmarshal(b, &cur)
@@ -1124,4 +1475,34 @@ func macGitFact(sb core.Sandbox, g sandbox.GitFacts) string {
 		return "git: can commit"
 	}
 	return "git read-only"
+}
+
+func (a *App) programReads(program, home string) []string {
+	real, err := a.Files.EvalSymlinks(program)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, d := range []string{filepath.Dir(filepath.Dir(real)), filepath.Dir(real), filepath.Dir(program)} {
+		d = filepath.Clean(d)
+		switch {
+		case d == "/":
+		case filepath.Dir(d) == "/" && !programFolder(d, program, real):
+		case home != "" && within(d, home):
+		case within(d, filepath.Join(a.sandboxCache(), "mac", "x")):
+		default:
+			if !slices.Contains(out, d) {
+				out = append(out, d)
+			}
+		}
+	}
+	return out
+}
+
+func programFolder(d, program, real string) bool {
+	return filepath.Dir(program) == d || filepath.Dir(real) == d
+}
+
+func within(dir, path string) bool {
+	return dir != "" && (path == dir || strings.HasPrefix(path, dir+"/"))
 }

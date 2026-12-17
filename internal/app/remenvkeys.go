@@ -55,6 +55,7 @@ func (a *App) remEnvKeyBinding(acc core.Account) keyBinding {
 	b.dir = expandPath(a.Files, sp.Path)
 	sc, has := keyScript(a.Files, sp, acc)
 	b.allowed = !has || a.scriptAllowed(sp, sc)
+	b.refused = a.accountRefused(acc)
 	return b
 }
 

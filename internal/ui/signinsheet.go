@@ -152,8 +152,8 @@ func (u *UI) SignInBodyOf(v core.SignInView) SignInBody {
 		done := signInButton{ID: "btn:sign-in-done", Label: "Done", Chord: keymap.Spell("⌘↩"), Primary: true, Do: do(SignIns.CloseSignInSheet)}
 		b = SignInBody{Title: signedInAs(v), Mark: markOK, Line: signInWorksLine(v), Buttons: []signInButton{done}}
 	case core.SignInTimedOut:
-		b = SignInBody{Title: "Nothing came in 10 minutes.", Mark: markBad, Fold: true,
-			Line: "The sign-in page may still be open in your browser; Start Again opens a new one.", Buttons: []signInButton{cancel, startPrimary}}
+		b = SignInBody{Title: "Sign-in timed out after 10 minutes.", Mark: markBad, Fold: true,
+			Line: "The browser sign-in page may still be open.", Buttons: []signInButton{cancel, startPrimary}}
 	case core.SignInNoProgram:
 		b = SignInBody{Title: prog + " isn't installed on this Mac.", Mark: markBad,
 			Line: "bento signs in with " + cmd + "'s own login. Install it, then Try Again:", Command: installCommand(prog)}
@@ -175,7 +175,7 @@ func (u *UI) signInWaitingBody(v core.SignInView, acc, prog, cmd, page string, c
 		b.Title, b.Line, b.Live = "Checking the code…", "You pasted it into "+cmd+"'s screen; "+cmd+" is asking "+page+".", false
 	case core.PhaseBadCode:
 		b.Mark, b.Title, b.ClaudeLine = markBad, cmd+" didn't take the code", v.ClaudeLine
-		b.Line = "Its own words are below. Copy the whole code from " + page + " and paste it again, or Start Again."
+		b.Line = "Copy the full code from " + page + " and paste it again."
 	case core.PhaseStopping:
 		b.Title, b.Line, b.Live, b.Grey = "Stopping the old "+cmd+" login…", cmd+" login listens on port 1455, so the old one ends before the new one starts. Its browser tab stops working.", false, true
 		b.Buttons[0].Off = "the old " + cmd + " login is stopping"
@@ -196,10 +196,10 @@ func signInStoppedBody(v core.SignInView, acc, cmd string) SignInBody {
 		b.Title = "This login ended at " + core.ClockOf(v.EndedAt) + ": its codes don't work any more."
 		b.Line = "Start Again for a new link."
 	case core.EndedAnthropic:
-		b.Title, b.ClaudeLine = "Anthropic's sign-in didn't answer", v.ClaudeLine
-		b.Line = cmd + " reached claude.ai and got an error back. Nothing changed on this Mac; the sign-in bento had is as it was."
+		b.Title, b.ClaudeLine = "Anthropic sign-in returned an error", v.ClaudeLine
+		b.Line = cmd + " got an error from claude.ai. Your existing sign-in wasn't changed."
 		if cmd == "codex" {
-			b.Title, b.Line = "OpenAI's sign-in didn't answer", "codex reached auth.openai.com and got an error back. Nothing changed on this Mac; the sign-in bento had is as it was."
+			b.Title, b.Line = "OpenAI sign-in returned an error", "codex got an error from auth.openai.com. Your existing sign-in wasn't changed."
 		}
 	case core.EndedError:
 		b.Title, b.Line = cmd+"'s login ended with an error", "Its last lines are below, as "+cmd+" printed them."
@@ -207,7 +207,7 @@ func signInStoppedBody(v core.SignInView, acc, cmd string) SignInBody {
 		b = SignInBody{Title: kit.CmpOr(v.Why, "The sign-in stopped"), Mark: markBad, Fold: true,
 			Line: "Nothing was kept: " + acc + " still needs a new sign-in."}
 		if v.Adding {
-			b.Line = "No account was added: " + acc + " comes only with its sign-in."
+			b.Line = "No account was added without signing in."
 		}
 	}
 	return b

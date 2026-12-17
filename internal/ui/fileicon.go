@@ -43,7 +43,7 @@ func (u *UI) diffTabFile(wt core.Worktree, tab core.Tab) string {
 	}
 	var p string
 	switch {
-	case wt.PR.Branch.InDiff && wt.PR.Branch.Open:
+	case wt.PR.Branch.InDiff:
 		p = wt.PR.Branch.Selected
 	case wt.PR.InDiff && wt.PR.Number > 0:
 		p = wt.PR.Selected

@@ -11,6 +11,8 @@ var ErrOutside = errors.New("outside the folders bento's server may reach")
 
 const OutsideReason = "OUTSIDE_ROOTS"
 
+const FencedReason = "FENCED"
+
 const outsideWords = " is in none of the folders bento's server may reach"
 
 type OutsideError struct{ Path string }

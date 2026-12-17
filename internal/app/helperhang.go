@@ -312,7 +312,7 @@ func helperAction(action string) bool {
 
 func (a *App) helperActionRow(sc toolScope, row core.ApprovalItem, p map[string]string) (core.ApprovalItem, error) {
 	if a.State.HelperSilent == nil {
-		return row, errors.New("Bento's daemon answers: there is nothing to try again or to end")
+		return row, errors.New("Bento's daemon is responding; nothing to retry or end")
 	}
 	p["agent"] = ""
 	if ag, ok := a.State.AgentForPane(sc.pane); ok {

@@ -37,6 +37,7 @@ type NoticeButtons struct {
 	shape                  string
 	shapeAt                time.Time
 	Dropped                bool
+	AboutSettings          bool
 	Line                   asksheet.ResultLine
 	Sheet                  asksheet.Sheet
 }

@@ -419,7 +419,7 @@ func (u *ShipView) ShipViewName(c *ShipCtx, v string) (string, string, string) {
 			if u.shipCheckFailed(c) {
 				return "Merge · needs you", v, "A required check failed: send it to the agent, or look at its log"
 			}
-			return "Merge", v, "Where the " + u.WordsOf(c.Wt.ID).PR + " stands, live, with its merge"
+			return "Merge", v, "Live " + u.WordsOf(c.Wt.ID).PR + " status and merge"
 		}
 		return "Steps", v, ""
 	}
@@ -443,7 +443,7 @@ func (u *ShipView) ShipViewName(c *ShipCtx, v string) (string, string, string) {
 	case c.Card.Open() && c.Card.WaitsForCaller():
 		return word + " · waits for " + c.Callee, v, shipWaitsForCallerWhy(c)
 	case shipViewWaits(c.Card, v):
-		return word + " · needs you", v, "A step here waits for you before Approve can run"
+		return word + " · needs you", v, "A step needs your attention before you can approve"
 	case v == core.ShipViewChanges && c.read != nil:
 		if reviewed, total, _ := shipStepsRead(c.listSteps(), c.read); reviewed < total {
 			return word + " · " + uiview.Itoa(total-reviewed) + " to review", v, uiview.Itoa(reviewed) + " of " + kit.Plural(total, "step", "steps") + " reviewed"

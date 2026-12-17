@@ -59,6 +59,11 @@ func (u *ShipView) withRowFiles(id string, rf postRowFiles, ok bool) func() {
 	})
 }
 
+func (u *ShipView) WithRowFiles(id string, card core.ApprovalCard, it core.ApprovalItem, textKey string, editable bool) func() {
+	rf, ok := postRowFilesOf(card, it, textKey, editable)
+	return u.withRowFiles(id, rf, ok)
+}
+
 func (u *ShipView) postFile(gtx layout.Context, rf postRowFiles, p string) layout.Dimensions {
 	dims, remove := u.PostFile(gtx, codeview.PostFileView{ID: postFileID(rf, p), WT: rf.wt, Path: p, Name: path.Base(p), Removable: rf.editable})
 	if remove {

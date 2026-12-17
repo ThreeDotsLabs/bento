@@ -114,8 +114,8 @@ type SelectionRange struct {
 }
 
 type SemanticTokens struct {
-	ResultID string   `json:"resultId,omitempty"`
-	Data     []uint32 `json:"data"`
+	ResultID string `json:"resultId,omitempty"`
+	Data     []int  `json:"data"`
 }
 
 type SemanticTokensLegend struct {

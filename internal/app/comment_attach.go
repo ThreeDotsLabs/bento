@@ -36,7 +36,7 @@ func (a *App) attachToPost(row *core.ApprovalItem, it commentArg, files gitPlace
 		if len(named) == 0 {
 			return nil
 		}
-		paths, err := checkAttachments(a.Files, dir, named)
+		paths, err := checkAttachments(a.Files, dir, named, a.forgeForSpace(files.sp.ID).CheckAttachment)
 		if err != nil {
 			return err
 		}
@@ -106,7 +106,7 @@ func (pt postTexts) place(a *App, ctx context.Context, c forge.API, repo forge.R
 	}
 	line := newUploadLine(pt.site, total, a.now())
 	for _, k := range pt.keys {
-		body, missing, err := uploadAttachments(a.Files, ctx, c, repo, pt.dir, texts[k], pt.files[k], func(_ int, name string) {
+		body, missing, err := a.uploadAttachments(ctx, c, repo, pt.dir, texts[k], pt.files[k], func(_ int, name string) {
 			w := line.took(name, a.now())
 			again := w.Done > 1
 			a.post(func() { a.rowWait(pt.card, pt.item, w, again) })

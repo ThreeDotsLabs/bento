@@ -161,9 +161,9 @@ func (u *SettingsView) editSheet(gtx layout.Context, cancel layout.FlexChild) la
 	case p.draft.Kind == core.AccountGateway:
 		body = append(body, u.addGatewayBody()...)
 	case p.draft.SignsInItself():
-		body = append(body, layout.Rigid(u.detailNote("A Claude plan signs in with claude where it runs: where it is signed in, and Sign In… for each place, are on the account's page.")), kit.Vspace(10), u.addTestRow(), u.addError())
+		body = append(body, layout.Rigid(u.detailNote("Claude plans sign in with claude where agents run; manage per-place sign-ins on the account's page.")), kit.Vspace(10), u.addTestRow(), u.addError())
 	case p.draft.Way == core.WayBrowser:
-		body = append(body, layout.Rigid(u.detailNote("Signed in with the browser. Sign In Again, on the account's page, signs it in once more.")), kit.Vspace(10), u.addTestRow(), u.addError())
+		body = append(body, layout.Rigid(u.detailNote("Signed in via browser. Use Sign In Again on the account's page to refresh.")), kit.Vspace(10), u.addTestRow(), u.addError())
 	default:
 		body = append(body, u.wayRows()...)
 		body = append(body, u.placeRows()...)

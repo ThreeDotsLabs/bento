@@ -345,6 +345,8 @@ func (LangServerAction) isCommand() {}
 const (
 	LangServerInstall = "install"
 	LangServerRestart = "restart"
+	LangServerShowLog = "show-log"
+	LangServerFix     = "fix"
 )
 
 type SetEditorSettings struct{ Editor EditorSettings }

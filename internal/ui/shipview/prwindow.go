@@ -148,7 +148,7 @@ func (u *ShipView) prWindowEvents(gtx layout.Context, wt core.Worktree) bool {
 		u.StashPRDialog(false)
 		u.Sink().Push(core.OpenWorktree{ID: wt.ID})
 		u.Sink().Push(core.OpenBranchReview{WorktreeID: wt.ID})
-		u.ShowToolWindow(uiview.TwPulls)
+		u.ShowToolWindow(uiview.TwBranch)
 		return true
 	}
 	if pr.commit.Clicked(gtx) && !going {
@@ -190,9 +190,7 @@ func (u *ShipView) prHeader(gtx layout.Context, wt core.Worktree) layout.Dimensi
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, filled(u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, u.ShipDialogTitle()).Layout)),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Tipped(gtx, "tooltip:create-pr:hide", "Hide: everything typed is kept", func(gtx layout.Context) layout.Dimensions {
-							return u.IconButton(gtx, &pr.win.hide, "btn:create-pr-hide", u.Icons().Hide, false, 22)
-						})
+						return u.IconButton(gtx, &pr.win.hide, "btn:create-pr-hide", u.Icons().Hide, false, 22)
 					}),
 				)
 			}),

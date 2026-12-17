@@ -14,10 +14,10 @@ const (
 	OpenAgainLabel    = "Open Again"
 	CopyLinkLabel     = "Copy Link"
 	CancelSignInLabel = "Cancel Sign-In"
-	SignInTip         = "Opens the browser; the sign-in is kept in the Keychain as \"bento MCP\", never given to the agent."
-	OpenAgainTip      = "The same sign-in page opens again in your browser: no new sign-in starts."
-	CopyLinkTip       = "Paste it into another browser on this Mac: the sign-in comes back to bento on this Mac only."
-	CancelSignInTip   = "The wait ends: nothing is kept."
+	SignInTip         = "Opens your browser. Credentials stay in Keychain as \"bento MCP\" and aren't shared with agents."
+	OpenAgainTip      = ""
+	CopyLinkTip       = "Paste into another browser on this Mac."
+	CancelSignInTip   = ""
 )
 
 type SignInLook uint8

@@ -20,6 +20,8 @@ type OwnUpdate struct {
 	Onto  string    `json:"onto,omitempty"`
 	Began time.Time `json:"began"`
 	Main  *MainAct  `json:"main,omitempty"`
+	Nonce string    `json:"nonce,omitempty"`
+	Seal  string    `json:"seal,omitempty"`
 }
 
 const (
@@ -72,51 +74,90 @@ func (o OwnUpdate) ownOf(h git.Head) bool {
 	return o.Onto == "" || with == "" || with == o.Onto
 }
 
-func ownUpdatePath(ctx context.Context, r git.Real) (string, error) {
+func ownUpdateRoot(fsys files.FS, ctx context.Context, r git.Real) (root files.Root, place string, err error) {
 	p, err := r.Paths(ctx)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	if p.GitDir == "" {
-		return "", errors.New("git said no folder of its own for the checkout")
+		return nil, "", errors.New("git said no folder of its own for the checkout")
 	}
-	return filepath.Join(p.GitDir, OwnUpdateFile), nil
+	root, err = gitRoot(fsys, p.GitDir)
+	if err != nil {
+		return nil, "", err
+	}
+	return root, recordPlace(root, p.GitDir), nil
+}
+
+func nonceIn(root files.Root) string {
+	data, err := files.ReadIn(root, OwnUpdateFile, maxRecord)
+	if err != nil {
+		return ""
+	}
+	var o OwnUpdate
+	if json.Unmarshal(data, &o) != nil {
+		return ""
+	}
+	return o.Nonce
 }
 
 func keepOwnUpdate(fsys files.FS, ctx context.Context, r git.Real, o OwnUpdate) error {
-	path, err := ownUpdatePath(ctx, r)
+	root, place, err := ownUpdateRoot(fsys, ctx, r)
 	if err != nil {
 		return err
+	}
+	defer root.Close()
+	l := ledger()
+	o.Seal, o.Nonce = "", ""
+	if l != nil {
+		o.Nonce = newNonce()
+		if err := l.Keep(o.Nonce); err != nil {
+			return err
+		}
 	}
 	data, err := json.Marshal(o)
 	if err != nil {
 		return err
 	}
-	tmp := path + ".new"
-	if err := fsys.WriteFile(tmp, data, 0o644); err != nil {
+	if o.Seal = sealOf(place, data); o.Seal != "" {
+		if data, err = json.Marshal(o); err != nil {
+			return err
+		}
+	}
+	was := nonceIn(root)
+	if err := files.Replace(root, OwnUpdateFile, data, 0o644); err != nil {
 		return err
 	}
-	return fsys.Rename(tmp, path)
+	if l != nil && was != "" && was != o.Nonce {
+		l.Drop(was)
+	}
+	return nil
 }
 
 func forgetOwnUpdate(fsys files.FS, ctx context.Context, r git.Real) error {
-	path, err := ownUpdatePath(ctx, r)
+	root, _, err := ownUpdateRoot(fsys, ctx, r)
 	if err != nil {
 		return err
 	}
-	if err := fsys.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	defer root.Close()
+	was := nonceIn(root)
+	if err := root.Remove(OwnUpdateFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
+	}
+	if l := ledger(); l != nil && was != "" {
+		l.Drop(was)
 	}
 	return nil
 }
 
 func readOwnUpdate(fsys files.FS, ctx context.Context, r git.Real) (OwnUpdate, bool, error) {
-	path, err := ownUpdatePath(ctx, r)
+	root, place, err := ownUpdateRoot(fsys, ctx, r)
 	if err != nil {
 		return OwnUpdate{}, false, err
 	}
-	data, err := fsys.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	defer root.Close()
+	data, err := files.ReadIn(root, OwnUpdateFile, maxRecord)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, files.ErrFenced) {
 		return OwnUpdate{}, false, nil
 	}
 	if err != nil {
@@ -124,6 +165,15 @@ func readOwnUpdate(fsys files.FS, ctx context.Context, r git.Real) (OwnUpdate, b
 	}
 	var o OwnUpdate
 	if err := json.Unmarshal(data, &o); err != nil {
+		return OwnUpdate{}, false, nil
+	}
+	seal := o.Seal
+	o.Seal = ""
+	text, err := json.Marshal(o)
+	if err != nil || !sealed(place, text, seal) {
+		return OwnUpdate{}, false, nil
+	}
+	if l := ledger(); l != nil && !l.Live(o.Nonce) {
 		return OwnUpdate{}, false, nil
 	}
 	return o, true, nil

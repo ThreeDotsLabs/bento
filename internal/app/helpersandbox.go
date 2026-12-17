@@ -116,7 +116,7 @@ func (a *App) reclaimKeptContainer(paneID core.ID) {
 	if !ok {
 		return
 	}
-	s := &sandboxStart{settings: a.State.Sandboxing}
+	s := &sandboxStart{settings: settingsSnapshot(a.State.Sandboxing)}
 	worktree := dirOrHome(a.Files, wt.Path)
 	kind := sandbox.KindAgent
 	if p.Kind == core.PaneShell {
@@ -270,7 +270,7 @@ func (a *App) keptPasteTargets(paneID core.ID) (mac, inside string) {
 func (a *App) keptEngine(sp core.Space, p core.Pane) (func(context.Context) (sandbox.Engine, error), bool) {
 	switch keptType(p, a.paneSandbox(sp, p).Type) {
 	case core.SandboxDocker:
-		s := &sandboxStart{settings: a.State.Sandboxing}
+		s := &sandboxStart{settings: settingsSnapshot(a.State.Sandboxing)}
 		return func(ctx context.Context) (sandbox.Engine, error) {
 			eng, _, err := a.engineNow(ctx, s)
 			return eng, err

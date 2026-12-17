@@ -4,15 +4,18 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
+	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -45,6 +48,7 @@ type spaceFileRead struct {
 	diffed         bool
 	was, now       spacefile.Config
 	err            error
+	asks           []core.TeamChange
 }
 
 func (u *UI) spaceFileOfRow(it core.ApprovalItem) *spaceFileRead {
@@ -60,6 +64,7 @@ func (u *UI) spaceFileOfRow(it core.ApprovalItem) *spaceFileRead {
 	r.fd, r.diffed = gitdiff.DiffTexts(rel, old, next)
 	r.was, _ = spacefile.Parse(rel, []byte(old))
 	r.now, r.err = spacefile.Parse(rel, []byte(next))
+	r.asks = spacesettings.FileAsks([]byte(old), []byte(next), it.Param("file") == "mine")
 	u.spaceFiles[it.ID] = r
 	return r
 }
@@ -68,51 +73,57 @@ var spaceFileSections = []rowSection{
 	{name: "diff", opened: true, full: func(u *UI, gtx layout.Context, x *uiview.RowView) layout.Dimensions {
 		f := u.spaceFileOfRow(x.It)
 		rel, next, fd := f.rel, f.next, f.fd
+		head := rel + " · " + shipview.TextDiffStat(fd)
 		if !f.diffed {
-			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "the two texts are too far apart to compare here: the new text is the whole file")
-			return u.Area(x.Id+":diff", l.Layout)(gtx)
+			fd = gitdiff.AddedText(rel, next)
+			head = rel + " · the two texts are too far apart to compare: the new text, whole"
 		}
 		diff := func(gtx layout.Context) layout.Dimensions {
-			u.NoteDrawn(x.Card.ID, x.It.ID, "content", next)
-			return u.cardDiffOf(x.Id+":diff").layout(u, gtx, x.Id+":diff", rel, fd, next)
+			d := u.cardDiffOf(x.Id + ":diff")
+			dims := d.layout(u, gtx, x.Id+":diff", rel, fd, next)
+			if d.whole {
+				u.NoteDrawn(x.Card.ID, x.It.ID, "content", next)
+			}
+			return dims
 		}
-		if x.KindW > 0 {
+		if x.KindW > 0 && f.diffed {
 			return diff(gtx)
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: 4}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, rel+" · "+shipview.TextDiffStat(fd)).Layout)
+				return layout.Inset{Bottom: 4}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, head).Layout)
 			}),
 			layout.Rigid(diff),
 		)
 	}},
-	{name: "commands", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine {
+	{name: "allows", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine {
 		f := u.spaceFileOfRow(x.It)
-		was, now, err := f.was, f.now, f.err
-		if err != nil {
-			return []uiview.MergeLine{uiview.WarnLine("parse", "Commands", "the new text doesn't read: "+err.Error())}
+		if f.err != nil {
+			return []uiview.MergeLine{uiview.WarnLine("parse", "Allows", "the new text doesn't read: "+f.err.Error())}
 		}
-		var lines []uiview.MergeLine
-		say := func(id, name, before, after, what string) {
-			switch {
-			case before == after && after == "":
-			case before == after:
-				lines = append(lines, uiview.FactLine(id, name, after+" · "+what+", as before"))
-			case after == "":
-				lines = append(lines, uiview.FactLine(id, name, "none from now on (was "+before+")"))
-			default:
-				line := uiview.WarnLine(id, name, after+" · "+what)
-				if before != "" {
-					line.Text += " (was " + before + ")"
+		if len(f.asks) == 0 {
+			return []uiview.MergeLine{uiview.OkLine("none", "Allows", "nothing of it would ask for an Allow: nothing runs on your Mac or loosens the sandbox")}
+		}
+		space, sb, remote := u.spaceFilePlace(x.It, f.asks)
+		lines := make([]uiview.MergeLine, 0, len(f.asks))
+		for i, pr := range spacesettings.PromptRows(space, f.asks, sb, remote) {
+			var name, value string
+			if pr.Fold != spacesettings.FoldNone {
+				name, value = pr.Kind, spacesettings.FoldNames(pr)
+			} else {
+				c := pr.Changes[0]
+				name, value = spacesettings.Name(c.Key), spacesettings.PromptValue(c.Now)
+				if pr.Group != spacesettings.GroupRuns {
+					value = spacesettings.PromptValueOf(c.Key, c.Now)
 				}
-				lines = append(lines, line)
 			}
-		}
-		say("agent", "Agent", was.Agent.Command, now.Agent.Command, "the space's agents start with it")
-		say("create", "On create", was.Worktree.OnCreate, now.Worktree.OnCreate, "runs on your Mac in each new worktree")
-		say("remove", "On remove", was.Worktree.OnRemove, now.Worktree.OnRemove, "runs on your Mac before a worktree is removed")
-		if len(lines) == 0 {
-			return []uiview.MergeLine{uiview.OkLine("none", "Commands", "it names no command: nothing of it runs on your Mac")}
+			text := oswords.Say(value + " · " + spacesettings.PromptGroupTitle(pr.Group, space, sb) + ": " + pr.Sub)
+			line := uiview.FactLine("ask:"+uiview.Itoa(i), name, text)
+			if pr.Fold == spacesettings.FoldNone || pr.Caution {
+				line = uiview.WarnLine("ask:"+uiview.Itoa(i), name, text)
+			}
+			line.Max = utf8.RuneCountInString(line.Text)
+			lines = append(lines, line)
 		}
 		return lines
 	}},
@@ -163,6 +174,17 @@ var spaceFileSections = []rowSection{
 		}
 		return lines
 	}},
+}
+
+func (u *UI) spaceFilePlace(it core.ApprovalItem, asks []core.TeamChange) (space string, sb core.SandboxType, remote string) {
+	sp, ok := u.state.Space(core.ID(it.Param("space")))
+	if !ok {
+		return "its space", spacesettings.PromptSandbox(asks, core.SandboxNone), ""
+	}
+	if h, ok := u.state.RemEnv(sp.NewWorktreesOn); ok {
+		remote = h.Name
+	}
+	return sp.Name, spacesettings.PromptSandbox(asks, sp.Sandbox.Type), remote
 }
 
 func secretNames(sb core.Sandbox) []string {

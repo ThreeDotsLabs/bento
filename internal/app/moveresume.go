@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -78,7 +77,7 @@ type ignoredCopy struct {
 
 func (c *ignoredCopy) once(ctx context.Context, a *App, s continueSide) error {
 	if c.cut != "" {
-		if err := a.Files.Remove(filepath.Join(s.dst, c.cut)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := gitdiff.RemoveInside(a.Files, s.dst, c.cut); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		c.made = slices.DeleteFunc(c.made, func(rel string) bool { return rel == c.cut })

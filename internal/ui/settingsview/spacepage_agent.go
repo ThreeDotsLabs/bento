@@ -85,7 +85,7 @@ func (u *SettingsView) AgentPage(gtx layout.Context, p *SpacePage) {
 		u.serversItGet(gtx, p, kind)
 		line := core.AgentToolsLine(sp.Name)
 		if !d.AgentTools().Value {
-			line = "No agent in " + sp.Name + " can notify you or propose new worktrees, until you turn this on here. Each still asks in its own tab and ships its work on a card."
+			line = "Agents in " + sp.Name + " can't notify you or propose new worktrees until enabled here. They can still ask in their own tabs and submit work on cards."
 		}
 		p.Row(uiview.SetRow{Key: "mac.agent-tools", Label: "What agents may ask of you", Help: line, Control: func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -100,7 +100,7 @@ func (u *SettingsView) AgentPage(gtx layout.Context, p *SpacePage) {
 	switch f.SpaceID {
 	case "":
 	case core.DraftSpaceID:
-		p.Text("agent-line:draft", "The full line, with what bento adds, shows here once "+sp.Name+" exists: Create, then Settings › "+sp.Name+" › Agent.")
+		p.Text("agent-line:draft", "The full command line appears after creating "+sp.Name+" under Settings › "+sp.Name+" › Agent.")
 	default:
 		where := "on your Mac"
 		if sp.Sandbox.On() {
@@ -264,7 +264,7 @@ func (u *SettingsView) agentLineBox(gtx layout.Context, p *SpacePage, kind core.
 			kit.Vspace(8),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if shown == nil {
-					return u.Area("space-agent:line-hint", u.NoteColour("The grey parts are bento's. Click one for why.", theme.TextDim))(gtx)
+					return u.Area("space-agent:line-hint", u.NoteColour("Grey parts are set by bento.", theme.TextDim))(gtx)
 				}
 				words := core.CommandSettingWords(shown.setting)
 				if i := strings.LastIndex(words, "› "); i >= 0 {

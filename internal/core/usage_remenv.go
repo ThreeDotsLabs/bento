@@ -11,6 +11,7 @@ type RemEnvAllowance struct {
 	Limitless bool
 	Left      float64
 	AtLimit   string
+	Ended     string
 }
 
 func (s *State) RemEnvAllowance(agentID ID, now time.Time) RemEnvAllowance {
@@ -19,7 +20,7 @@ func (s *State) RemEnvAllowance(agentID ID, now time.Time) RemEnvAllowance {
 		return RemEnvAllowance{Limitless: true}
 	}
 	if ag.Hold.Holds() {
-		return RemEnvAllowance{Held: true, Sentence: ag.Hold.Sentence()}
+		return RemEnvAllowance{Held: true, Sentence: ag.Hold.Sentence(), Ended: ag.Hold.EndSentence()}
 	}
 	b, used, mayUse, ok := s.BudgetUse(agentID, now)
 	if !ok {

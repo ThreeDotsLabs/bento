@@ -10,16 +10,18 @@ const pageAnalytics = "Analytics"
 
 func analyticsRows() []Row {
 	share := switchRow("analytics.share", pageAnalytics, "Share usage counts",
-		"How often you use each part of bento, and where it fails, sent to Three Dots Labs, who make bento. Anonymous: every value is a number, and Settings › Analytics shows each report. Off deletes what bento kept of them.",
+		"Sends anonymous usage counts and error summaries to Three Dots Labs. Off deletes stored reports.",
 		AtOnce, switchNeutral,
 		func(st core.Settings) bool { return !st.AnalyticsOff },
 		func(_ *core.State, on bool) core.Command { return core.SetAnalytics{On: on} })
+	share.AgentHelp = "Every value is a number; Settings › Analytics shows each report."
 	share.AlwaysAsks = true
 	ask := switchRow("analytics.ask_not_to_track", pageAnalytics, "Ask agents not to track",
-		"Sets DO_NOT_TRACK=1 and each agent's own variable (Copilot, Kiro, Qwen, Aider, Goose) for the agents and terminals bento starts after the change, and tells Codex analytics.enabled=false. Claude Code then also turns off its feature flags: /ship, /steward, /restart, claude import and skills synced from claude.ai stop working in it. Cursor, Amp, Gemini, droid and Cline read none of these: their own settings turn theirs off. Off sets none of them, and leaves a DO_NOT_TRACK of your own environment as it is.",
+		"Sets DO_NOT_TRACK=1 and agent telemetry opt-outs for new sessions (disables some Claude Code features like /ship and synced skills).",
 		NewTabs, switchNeutral,
 		func(st core.Settings) bool { return st.AskNotToTrack },
 		func(_ *core.State, on bool) core.Command { return core.SetAskNotToTrack{On: on} })
+	ask.AgentHelp = "Also sets Copilot, Kiro, Qwen, Aider, and Goose opt-out variables and Codex analytics.enabled=false; disables Claude Code /ship, /steward, /restart, claude import, and synced skills. Cursor, Amp, Gemini, droid, and Cline ignore these."
 	ask.AlwaysAsks = true
 	ask.cardLine = func(v string) string {
 		if on, err := strconv.ParseBool(v); err == nil && !on {

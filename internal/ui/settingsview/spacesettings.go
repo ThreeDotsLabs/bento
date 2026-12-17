@@ -170,6 +170,25 @@ func (f *AgentForm) Values() spaceconfig.Agent {
 
 func (f *AgentForm) edited() bool { return f.Values() != f.Cfg.Agent }
 
+func (f *AgentForm) base() spaceconfig.Agent {
+	if f.Shared.Value {
+		return f.Cfg.Project
+	}
+	return f.Cfg.Agent
+}
+
+func (f *AgentForm) DirHeld() bool {
+	return !f.valid() && f.Values().Dir != f.base().Dir
+}
+
+func (f *AgentForm) Sendable() spaceconfig.Agent {
+	v := f.Values()
+	if f.DirHeld() {
+		v.Dir = f.base().Dir
+	}
+	return v
+}
+
 func (f *AgentForm) RunValue() string {
 	v := strings.TrimSpace(f.Run.Text())
 	if v == "" && !f.Shared.Value {
@@ -190,14 +209,11 @@ func (f *AgentForm) runCommand() core.SetSpaceRun {
 }
 
 func (f *AgentForm) changed() bool {
-	if f.Shared.Value {
-		return f.Values() != f.Cfg.Project
-	}
-	return f.edited()
+	return f.Sendable() != f.base()
 }
 
 func (f *AgentForm) settle() {
-	v, run := f.Values(), f.RunValue()
+	v, run := f.Sendable(), f.RunValue()
 	if f.Shared.Value {
 		f.Cfg.Project, f.Cfg.RunProject = v, run
 		if f.Cfg.CommandFrom != spaceconfig.LayerLocal {
@@ -228,7 +244,7 @@ func (f *AgentForm) valid() bool {
 }
 
 func (f *AgentForm) save(path string) core.SaveSpaceConfig {
-	v := f.Values()
+	v := f.Sendable()
 	c := core.SaveSpaceConfig{Path: path, Command: v.Command, Dir: v.Dir, Shared: f.Shared.Value}
 	was := f.Cfg.Agent.Effort
 	if f.Shared.Value {
@@ -320,13 +336,13 @@ func (u *SettingsView) agentSection(gtx layout.Context, f *AgentForm) layout.Dim
 	case edited && f.Shared.Value:
 		dirHint = u.note("Saved to " + f.layerFile() + " on Create. Commit it to share with the team.")
 	case edited:
-		dirHint = u.note("Saved to " + f.layerFile() + " on Create, only for you.")
+		dirHint = u.note("Saved to " + f.layerFile() + " on Create, for you only.")
 	case f.Cfg.DirFrom != spaceconfig.LayerDefault:
 		dirHint = u.note("From " + layerName(f.Cfg.DirFrom) + " · relative to each worktree's root")
 	case f.Cfg.Stored():
 		dirHint = u.note("Relative to each worktree's root.")
 	default:
-		dirHint = u.note("Relative to each worktree's root. Defaults: nothing is saved.")
+		dirHint = u.note("Relative to each worktree's root (default; nothing saved).")
 	}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -466,7 +482,7 @@ func FollowSaveForOf(d SettingsDialog) {
 }
 
 func saveForFileOf(d SettingsDialog) (path, about string) {
-	const mine = "yours alone: git ignores it, and its keys win over the team's, rows the team set included"
+	const mine = "only for you: git-ignored, and overrides team settings"
 	r := d.Sandbox().repo
 	switch {
 	case d.SpaceTab() == uiview.SpaceTabReview && d.SaveFor().Project:
@@ -479,11 +495,11 @@ func saveForFileOf(d SettingsDialog) (path, about string) {
 		}
 		return path, mine
 	case r.Shared && r.By != "":
-		return r.Path, "committed by " + r.By + " " + r.When + " · agents can't change it: .bento is read-only in every sandbox"
+		return r.Path, "committed by " + r.By + " " + r.When + " · read-only to agents in every sandbox"
 	case r.Shared:
-		return r.Path, "not committed yet · agents can't change it: .bento is read-only in every sandbox"
+		return r.Path, "uncommitted · read-only to agents in every sandbox"
 	}
-	return "", "not there yet: a change for the team writes it, to commit"
+	return "", "not created yet · team changes write this file for you to commit"
 }
 
 func unreadOf(d SettingsDialog) error {
@@ -639,11 +655,11 @@ func (u *SettingsView) SpaceAccountWidget(f *AgentForm, withName bool) layout.Wi
 				layout.Rigid(u.detailNote(u.projectScriptNote(f.SpaceID))),
 			)
 		default:
-			about := "This space starts " + kind.Name() + ", so these are " + agentName + "'s accounts."
+			about := "This space runs " + kind.Name() + ", so these are " + agentName + " accounts."
 			if kind.Name() == string(core.AgentClaude) {
-				about += " With codex as its command the row lists Codex's."
+				about += " Spaces using codex list Codex accounts."
 			}
-			about += " Running agents keep theirs until they restart."
+			about += " Running agents keep their current account until restarted."
 			if f.SpaceID == core.DraftSpaceID {
 				about = agentName + "'s accounts, as the space starts " + kind.Name() + ". Its key is added outside the sandbox: agents never see it."
 				if chosen.SignsInItself() {
@@ -828,5 +844,5 @@ func (u *SettingsView) projectAccountBox(a core.Account, test *widget.Clickable)
 }
 
 func (u *SettingsView) projectScriptNote(spaceID core.ID) string {
-	return "Its script runs on your Mac, as you: it asks the first time, for its exact text (Runs on your Mac). To use your own plan here, pick one of your accounts: that is saved for you alone."
+	return "Runs on your Mac as you and asks for confirmation on first run for its exact text (Runs on your Mac). To use your own plan instead, choose one of your personal accounts above."
 }

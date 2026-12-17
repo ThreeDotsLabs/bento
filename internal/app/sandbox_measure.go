@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
-	"os"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
@@ -17,6 +18,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/docker"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/measure"
+	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 )
 
 type measureRuntime struct {
@@ -88,7 +90,7 @@ func (a *App) startMeasure(spaceID core.ID, types []core.SandboxType, auto bool)
 	dir := expandHome(a.Files, wt.Path)
 	s := &sandboxStart{
 		kind: sandbox.KindMeasure, paneID: core.ID("measure-" + string(spaceID)), sp: startSpace(sp), wt: wt, sb: sb,
-		worktree: dir, startDir: dir, settings: a.State.Sandboxing, det: a.sbx.detection, detected: a.sbx.detected,
+		worktree: dir, startDir: dir, settings: settingsSnapshot(a.State.Sandboxing), det: a.sbx.detection, detected: a.sbx.detected,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.sbx.measure.cancel, a.sbx.measure.auto, a.sbx.measure.stopped = cancel, auto, ""
@@ -146,7 +148,7 @@ func (a *App) runMeasure(ctx context.Context, s *sandboxStart, types []core.Sand
 	}
 	scratch := filepath.Join(filepath.Dir(expandPath(a.Files, s.sp.Path)), ".bento-measure-"+newProbeToken()+".noindex")
 	defer a.Files.RemoveAll(scratch)
-	if err := copyTree(a.Files, work, filepath.Join(scratch, "work")); err != nil {
+	if err := copyTreeTo(a.Files, work, filepath.Join(scratch, "work")); err != nil {
 		return m, fileFailed(measureNotCopied, err)
 	}
 	for _, t := range types {
@@ -186,23 +188,34 @@ func (a *App) runMeasure(ctx context.Context, s *sandboxStart, types []core.Sand
 	var vmEng sandbox.Engine
 	var vmPlan sandbox.Plan
 	var vmID, vmScratch string
+	var vmShare files.Root
+	var vmRel string
 	if slices.Contains(types, core.SandboxVM) {
 		stage("Starting the space's VM and a container in it")
 		vs := *s
-		vs.sb = measureVMSandbox(s.sp)
-		vs.sp.Sandbox = vs.sb
+		vs.sp = measureVMSpace(s.sp)
+		vs.sb = vs.sp.Sandbox
 		vs.vmBusy = s.sp.Sandbox.Type == core.SandboxVM && a.vmRunsOthers(s.sp, s.paneID)
 		vs.say = stage
-		vmScratch = filepath.Join(a.vmShare(s.sp.ID), "measure-"+newProbeToken())
+		share := a.vmShare(s.sp.ID)
+		vmRel = "measure-" + newProbeToken()
+		vmScratch = filepath.Join(share, vmRel)
 		defer a.Files.RemoveAll(vmScratch)
-		if err := a.Files.MkdirAll(filepath.Join(vmScratch, "vm"), 0o755); err != nil {
+		if err := a.Files.MkdirAll(share, 0o755); err != nil {
+			return m, fileFailed(measureNotCopiedVM, err)
+		}
+		if vmShare, err = files.OpenFenced(a.Files, share); err != nil {
+			return m, fileFailed(measureNotCopiedVM, err)
+		}
+		defer vmShare.Close()
+		if err := vmShare.MkdirAll(filepath.Join(vmRel, "vm"), 0o755); err != nil {
 			return m, fileFailed(measureNotCopiedVM, err)
 		}
 		stage("Copying the workload and its modules where the VM sees them")
-		if err := copyTree(a.Files, work, filepath.Join(vmScratch, "work")); err != nil {
+		if err := copyTree(a.Files, work, vmShare, filepath.Join(vmRel, "work")); err != nil {
 			return m, fileFailed(measureNotCopiedVM, err)
 		}
-		if err := copyTree(a.Files, gomod, filepath.Join(vmScratch, "gomod")); err != nil {
+		if err := copyTree(a.Files, gomod, vmShare, filepath.Join(vmRel, "gomod")); err != nil {
 			return m, fileFailed(measureNotCopiedVM, err)
 		}
 		var cleanupVM func()
@@ -303,11 +316,11 @@ func (a *App) runMeasure(ctx context.Context, s *sandboxStart, types []core.Sand
 				return m, err
 			}
 		}
-		if err := copyTree(a.Files, vendored, dindDir); err != nil {
+		if err := copyTreeTo(a.Files, vendored, dindDir); err != nil {
 			return m, fileFailed(measureNotCopiedDinD, err)
 		}
 		if vmScratch != "" {
-			if err := copyTree(a.Files, vendored, filepath.Join(vmScratch, "dind")); err != nil {
+			if err := copyTree(a.Files, vendored, vmShare, filepath.Join(vmRel, "dind")); err != nil {
 				return m, fileFailed(measureNotCopiedDinD+" where the VM sees them", err)
 			}
 		}
@@ -506,7 +519,7 @@ func (a *App) scratchContainer(ctx context.Context, s *sandboxStart, scratch, go
 	if err != nil {
 		return nil, plan, "", "", nil, err
 	}
-	if pending := sandbox.Ungranted(s.sb, s.sp, fingerprint, s.settings); len(pending) > 0 {
+	if pending := sandbox.Ungranted(s.sb, s.sp, fingerprint, s.settings, sandboxAllowed(s.sp, s.settings)); len(pending) > 0 {
 		return nil, plan, "", "", nil, notApproved(pending[0])
 	}
 	if err := a.ensureImage(ctx, eng, imgRef, build, fingerprint, func(func(*core.PaneSandbox)) {}); err != nil {
@@ -538,6 +551,8 @@ func (a *App) scratchContainer(ctx context.Context, s *sandboxStart, scratch, go
 	if err != nil {
 		return nil, plan, "", "", nil, err
 	}
+	var binds bindCheck
+	plan.Mounts, binds, _ = heldBinds(a.Files, plan.Mounts)
 	if s.sb.Type == core.SandboxVM {
 		if plan, err = a.vmCover(ctx, s, plan); err != nil {
 			return nil, plan, "", "", nil, err
@@ -570,7 +585,10 @@ func (a *App) scratchContainer(ctx context.Context, s *sandboxStart, scratch, go
 	if err := a.prepareVolumes(ctx, eng, s, plan, who, helper.volume, func(func(*core.PaneSandbox)) {}); err != nil {
 		return nil, plan, "", volume, cleanup, err
 	}
-	id, err = eng.Create(ctx, "bento-"+name+"-"+newProbeToken(), plan, sandbox.TermSize{Cols: 80, Rows: 24})
+	if err := binds.again(a.Files, plan.Mounts); err != nil {
+		return nil, plan, "", volume, cleanup, err
+	}
+	id, err = eng.Create(ctx, "bento-"+name+"-"+newProbeToken(), binds.forEngine(plan, s.sb.Type == core.SandboxVM), sandbox.TermSize{Cols: 80, Rows: 24})
 	if err != nil {
 		return nil, plan, "", volume, cleanup, failedThen("The container wasn't created."+docker.Hint(err), sandboxSaidErr("docker", err))
 	}
@@ -620,7 +638,7 @@ func prepareVendored(fsys files.FS, ctx context.Context, progs Programs, dir, wo
 		return vendored, nil
 	}
 	_ = fsys.RemoveAll(vendored)
-	if err := copyTree(fsys, work, vendored); err != nil {
+	if err := copyTreeTo(fsys, work, vendored); err != nil {
 		return "", fileFailed(workloadNotKept, err)
 	}
 	cmd := progs.Command(ctx, "go", "mod", "vendor")
@@ -635,28 +653,65 @@ func prepareVendored(fsys files.FS, ctx context.Context, progs Programs, dir, wo
 	return vendored, nil
 }
 
-func copyTree(fsys files.FS, from, to string) error {
-	return fsys.Walk(from, func(p string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
+func copyTree(fsys files.FS, from string, dst files.Root, to string) error {
+	src, err := files.OpenFenced(fsys, from)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	return copyTreeIn(src, ".", dst, to)
+}
+
+func copyTreeIn(src files.Root, from string, dst files.Root, to string) error {
+	if err := dst.MkdirAll(to, 0o755); err != nil {
+		return err
+	}
+	entries, err := files.ReadDirIn(src, from)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if files.IsGitName(e.Name()) {
+			continue
 		}
-		rel, _ := filepath.Rel(from, p)
-		if info.IsDir() && info.Name() == ".git" {
-			return filepath.SkipDir
+		s, d := filepath.Join(from, e.Name()), filepath.Join(to, e.Name())
+		switch {
+		case e.IsDir():
+			if err := copyTreeIn(src, s, dst, d); err != nil {
+				return err
+			}
+		case e.Type().IsRegular():
+			f, err := src.Open(s)
+			if err != nil {
+				return err
+			}
+			info, err := f.Stat()
+			var b []byte
+			if err == nil {
+				b, err = files.ReadAllMax(f, s, maxRegenerateFile)
+			}
+			f.Close()
+			if err != nil {
+				return err
+			}
+			if err := files.Replace(dst, d, b, info.Mode().Perm()); err != nil {
+				return err
+			}
 		}
-		dst := filepath.Join(to, rel)
-		if info.IsDir() {
-			return fsys.MkdirAll(dst, 0o755)
-		}
-		if !info.Mode().IsRegular() {
-			return nil
-		}
-		b, err := fsys.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		return fsys.WriteFile(dst, b, info.Mode().Perm())
-	})
+	}
+	return nil
+}
+
+func copyTreeTo(fsys files.FS, from, to string) error {
+	if err := fsys.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		return err
+	}
+	dst, err := files.OpenFenced(fsys, filepath.Dir(to))
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
+	return copyTree(fsys, from, dst, filepath.Base(to))
 }
 
 func measureVMSandbox(sp core.Space) core.Sandbox {
@@ -668,6 +723,22 @@ func measureVMSandbox(sp core.Space) core.Sandbox {
 	sb.Docker = core.DockerSocket
 	sb.Image.OwnClaude, sb.Secrets, sb.Services, sb.Setup = true, nil, nil, nil
 	return sb
+}
+
+func measureVMSpace(sp core.Space) core.Space {
+	vs := sp
+	vs.Sandbox = measureVMSandbox(sp)
+	vs.Own = maps.Clone(sp.Own)
+	if vs.Own == nil {
+		vs.Own = map[string]string{}
+	}
+	has := spacesettings.SandboxValues(sp.Sandbox)
+	for k, v := range spacesettings.SandboxValues(vs.Sandbox) {
+		if was, ok := has[k]; !ok || was != v {
+			vs.Own[k] = v
+		}
+	}
+	return vs
 }
 
 type vmRun struct {

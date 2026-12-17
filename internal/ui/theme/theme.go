@@ -58,7 +58,6 @@ const (
 	DiffLineNoWidth  unit.Dp = 44
 	DiffGutterWidth  unit.Dp = 22
 	DiffFoldHeight   unit.Dp = 18
-	HunkCheckbox     unit.Dp = 12
 )
 
 const (

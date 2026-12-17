@@ -133,7 +133,7 @@ func (u *WindowView) moveToast(gtx layout.Context, size image.Point, pane core.P
 }
 
 func AsleepRowWords(ag core.Agent, now time.Time) (title, sub string) {
-	return "Asleep since " + ClockTime(ag.AsleepAt, now), "Type to wake it · its conversation goes on"
+	return "Asleep since " + ClockTime(ag.AsleepAt, now), "Type to wake it · conversation continues"
 }
 
 const (

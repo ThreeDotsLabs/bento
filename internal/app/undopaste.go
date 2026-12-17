@@ -26,33 +26,28 @@ func (a *App) undoPaste(ev core.UndoPasteRequested) {
 	a.background(func() {
 		var back []core.PastedFile
 		var stuck []string
+		r, rerr := treeRoot(a.Files, root)
+		if rerr == nil {
+			defer r.Close()
+		}
 		files := slices.Clone(ev.Files)
 		slices.Reverse(files)
 		for _, f := range files {
-			at := filepath.Join(root, filepath.FromSlash(f.To))
+			if rerr != nil {
+				stuck = append(stuck, fmt.Sprintf("%s: %v", f.To, rerr))
+				continue
+			}
+			at := filepath.FromSlash(f.To)
 			if ev.Op == core.PasteOpCopy || ev.Op == core.PasteOpDuplicate {
-				if _, err := tr.Trash(at); err != nil {
+				if _, err := trashHeld(tr, r, root, at); err != nil {
 					stuck = append(stuck, fmt.Sprintf("%s: %v", f.To, err))
 					continue
 				}
 				back = append(back, f)
 				continue
 			}
-			home := f.From
-			if f.FromWorktree != "" {
-				home = filepath.Join(rootOf(roots, f.FromWorktree), filepath.FromSlash(f.From))
-			}
-			if taken, err := a.Files.Lstat(home); !errors.Is(err, fs.ErrNotExist) && !sameFile(a.Files, taken, at) {
-				stuck = append(stuck, fmt.Sprintf("%s stays in %s: the name is taken again", path.Base(f.To), placeOf(f.To)))
-				continue
-			}
-			a.waitForSaves(ev.WorktreeID, f.To, renameSaveWait)
-			if err := a.Files.MkdirAll(filepath.Dir(home), 0o755); err != nil {
-				stuck = append(stuck, fmt.Sprintf("%s: %v", f.To, err))
-				continue
-			}
-			if err := movePasted(a.Files, at, home, tr); err != nil {
-				stuck = append(stuck, fmt.Sprintf("%s: %v", f.To, err))
+			if err := a.movePastedBack(r, root, at, f, roots, tr, ev.WorktreeID); err != nil {
+				stuck = append(stuck, err.Error())
 				continue
 			}
 			if f.FromWorktree == ev.WorktreeID {
@@ -65,6 +60,37 @@ func (a *App) undoPaste(ev core.UndoPasteRequested) {
 			a.refreshAfterPaste(ev.WorktreeID, back)
 		})
 	})
+}
+
+func (a *App) movePastedBack(r files.Root, root, at string, f core.PastedFile, roots []wtRoot, tr Trasher, wt core.ID) error {
+	home := f.From
+	if f.FromWorktree != "" {
+		home = filepath.Join(rootOf(roots, f.FromWorktree), filepath.FromSlash(f.From))
+	} else if err := a.Files.MkdirAll(filepath.Dir(home), 0o755); err != nil {
+		return fmt.Errorf("%s: %v", f.To, err)
+	}
+	hr, _, hname, err := heldAt(a.Files, roots, home)
+	if err != nil {
+		return fmt.Errorf("%s: %v", f.To, err)
+	}
+	defer hr.Close()
+	taken, err := hr.Lstat(hname)
+	switch {
+	case err == nil && !sameHeld(r, at, taken):
+		return fmt.Errorf("%s stays in %s: the name is taken again", path.Base(f.To), placeOf(f.To))
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("%s: %v", f.To, err)
+	}
+	a.waitForSaves(wt, f.To, renameSaveWait)
+	if d := filepath.Dir(hname); d != "." {
+		if err := hr.MkdirAll(d, 0o755); err != nil {
+			return fmt.Errorf("%s: %v", f.To, err)
+		}
+	}
+	if err := movePasted(a.Files, r, root, at, hr, hname, tr); err != nil {
+		return fmt.Errorf("%s: %v", f.To, err)
+	}
+	return nil
 }
 
 func rootOf(roots []wtRoot, id core.ID) string {
@@ -83,10 +109,10 @@ func placeOf(p string) string {
 	return "the worktree's root"
 }
 
-func sameFile(fsys files.FS, info fs.FileInfo, p string) bool {
+func sameHeld(r files.Root, p string, info fs.FileInfo) bool {
 	if info == nil {
 		return false
 	}
-	other, err := fsys.Lstat(p)
+	other, err := r.Lstat(p)
 	return err == nil && os.SameFile(info, other)
 }

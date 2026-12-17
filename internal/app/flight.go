@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/ThreeDotsLabs/bento/internal/crash"
@@ -20,6 +21,37 @@ type flightCall struct {
 	waiters int
 	stay    int
 	cancel  context.CancelFunc
+	tags    map[string]int
+}
+
+type flightTagKey struct{}
+
+func withFlightTag(ctx context.Context, tag string) context.Context {
+	return context.WithValue(ctx, flightTagKey{}, tag)
+}
+
+func (f *flight) abandon(tag string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	seen := map[string]bool{tag: true}
+	var others []string
+	for key, c := range f.calls {
+		if c.tags[tag] == 0 {
+			continue
+		}
+		for t, n := range c.tags {
+			if n > 0 && !seen[t] {
+				seen[t] = true
+				others = append(others, t)
+			}
+		}
+		if c.cancel != nil {
+			c.cancel()
+		}
+		delete(f.calls, key)
+	}
+	slices.Sort(others)
+	return others
 }
 
 func (f *flight) do(key string, fn func() (any, error)) (val any, err error) {
@@ -74,6 +106,7 @@ func (f *flight) waiting(key string) int {
 }
 
 func (f *flight) doCtx(ctx context.Context, key string, fn func(context.Context) (any, error)) (any, error) {
+	tag, _ := ctx.Value(flightTagKey{}).(string)
 	f.mu.Lock()
 	c, ok := f.calls[key]
 	if ok {
@@ -98,12 +131,21 @@ func (f *flight) doCtx(ctx context.Context, key string, fn func(context.Context)
 			f.end(key, c)
 		})
 	}
+	if tag != "" {
+		if c.tags == nil {
+			c.tags = map[string]int{}
+		}
+		c.tags[tag]++
+	}
 	f.mu.Unlock()
 	select {
 	case <-c.done:
 		return c.val, c.err
 	case <-ctx.Done():
 		f.mu.Lock()
+		if tag != "" {
+			c.tags[tag]--
+		}
 		c.stay--
 		if c.stay == 0 {
 			c.cancel()

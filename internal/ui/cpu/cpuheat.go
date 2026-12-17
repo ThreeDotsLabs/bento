@@ -3,12 +3,11 @@ package cpu
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"strings"
 	"time"
 
-	"gioui.org/io/pointer"
 	"gioui.org/layout"
-	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -39,10 +38,7 @@ func (u *CPU) cpuMark(gtx layout.Context, click *widget.Clickable, tip *kit.Tool
 	}
 	return u.HoverArea(gtx, tip, func(gtx layout.Context) layout.Dimensions {
 		return click.Layout(gtx, kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
-			dims := u.cpuMarkFace(gtx, m)
-			defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
-			pointer.CursorPointer.Add(gtx.Ops)
-			return dims
+			return u.cpuMarkFace(gtx, m, click.Hovered() || tip.Pinned)
 		}))
 	})
 }
@@ -56,15 +52,19 @@ func (u *CPU) cpuRowTip(gtx layout.Context, ms *CpuMarkState, key, id string, ro
 	}
 }
 
-func (u *CPU) cpuMarkFace(gtx layout.Context, m perf.HeatMark) layout.Dimensions {
+func (u *CPU) cpuMarkFace(gtx layout.Context, m perf.HeatMark, over bool) layout.Dimensions {
+	heat, words := theme.CPUHeat, theme.TextDim
+	if over {
+		heat, words = kit.InkOver(heat), kit.InkOver(words)
+	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			px := gtx.Dp(kit.BadgeGlyph)
-			u.cpuChip(gtx, px)
+			u.cpuChipIn(gtx, px, heat)
 			return layout.Dimensions{Size: image.Pt(px, px)}
 		}),
 		layout.Rigid(layout.Spacer{Width: 3}.Layout),
-		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, macPercent(m.OfMac())).Layout),
+		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, words, macPercent(m.OfMac())).Layout),
 	)
 }
 
@@ -85,15 +85,17 @@ func (u *CPU) TileCPUMark(gtx layout.Context, terminal string) layout.Dimensions
 		return layout.Dimensions{}
 	}
 	return layout.Inset{Left: theme.Pad}.Layout(gtx, kit.LabelledBox("cpu:tile:"+terminal, func(gtx layout.Context) layout.Dimensions {
-		return u.cpuMarkFace(gtx, m)
+		return u.cpuMarkFace(gtx, m, false)
 	}))
 }
 
-func (u *CPU) cpuChip(gtx layout.Context, px int) {
+func (u *CPU) cpuChip(gtx layout.Context, px int) { u.cpuChipIn(gtx, px, theme.CPUHeat) }
+
+func (u *CPU) cpuChipIn(gtx layout.Context, px int, ink color.NRGBA) {
 	w := kit.BadgeStrokeWidth(px)
-	u.Strokes.Glyph(gtx, kit.StrokeChip, px, w, theme.CPUHeat)
-	u.Strokes.Glyph(gtx, kit.StrokeChipPins, px, float32(px)*cpuChipPins/12, theme.CPUHeat)
-	u.Strokes.Glyph(gtx, kit.FillChipDie, px, w, theme.CPUHeat)
+	u.Strokes.Glyph(gtx, kit.StrokeChip, px, w, ink)
+	u.Strokes.Glyph(gtx, kit.StrokeChipPins, px, float32(px)*cpuChipPins/12, ink)
+	u.Strokes.Glyph(gtx, kit.FillChipDie, px, w, ink)
 }
 
 func (u *CPU) terminalCPUTip(terminal string, m perf.HeatMark, click bool) layout.Widget {

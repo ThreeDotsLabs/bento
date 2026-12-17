@@ -50,10 +50,7 @@ func (a *App) tickViewed(now time.Time) {
 		if sp.NoGit {
 			continue
 		}
-		a.pulls.mu.Lock()
-		host := a.pulls.space(sp.ID).host
-		a.pulls.mu.Unlock()
-		if a.otherHost(host) {
+		if a.forgeForSpace(sp.ID).isOther() {
 			continue
 		}
 		for i := range sp.Worktrees {
@@ -114,10 +111,15 @@ func (a *App) syncViewed(now time.Time, sp core.Space, wt core.Worktree, pr forg
 		if repo.Name == "" {
 			repo, err = a.repoOf(dir)
 		}
+		var c forge.API
+		if err == nil {
+			f := a.forgeFor(repo)
+			c, err = f.ClientWithToken(f.TokenOr(token))
+		}
 		var id string
 		var remote map[string]forge.ViewedState
 		if err == nil {
-			id, remote, err = a.remEnvClient(repo, token).FilesViewed(ctx, repo, pr.Number)
+			id, remote, err = c.FilesViewed(ctx, repo, pr.Number)
 		}
 		contents := prContents(context.Background(), a.gitAt(dir), pr)
 		local := func(p string) bool {
@@ -127,7 +129,7 @@ func (a *App) syncViewed(now time.Time, sp core.Space, wt core.Worktree, pr forg
 		if err == nil {
 			plan = planViewed(remote, last, known, local)
 			for p, on := range plan.push {
-				if e := a.remEnvClient(repo, token).MarkFileViewed(ctx, id, p, on); e != nil {
+				if e := c.MarkFileViewed(ctx, id, p, on); e != nil {
 					plan.next[p] = string(remote[p])
 				}
 			}

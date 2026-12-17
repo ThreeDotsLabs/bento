@@ -74,11 +74,11 @@ func (v *OverviewView) noticesBell(u *WindowView, gtx layout.Context) layout.Dim
 	w := &v.noticeWords
 	if w.count == "" || w.n != n {
 		w.n, w.count, w.id = n, strconv.Itoa(n), "overview:notices-count:"+strconv.Itoa(n)
-		w.tip = kit.Plural(n, "notice waits", "notices wait") + " behind the card: click to show them, or put the cards down"
+		w.tip = "Show " + kit.Plural(n, "hidden notice", "hidden notices")
 	}
 	tip := w.tip
 	if v.noticesShown {
-		tip = "Showing " + kit.Plural(n, "notice", "notices") + " over the card: click to hold them back"
+		tip = "Hide " + kit.Plural(n, "notice", "notices")
 	}
 	return u.TipWith(gtx, "overview:notices", tip, "", kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
 		c := &v.noticesBtn

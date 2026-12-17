@@ -133,7 +133,7 @@ func envTools(sb core.Sandbox) []string {
 func envSecrets(sb core.Sandbox, missing []string) []string {
 	var out []string
 	for _, sec := range sb.Secrets {
-		if sec.InSandbox() && !slices.Contains(missing, sec.Name) {
+		if sec.InSandbox() && !sec.LeftOut() && !slices.Contains(missing, sec.Name) {
 			out = append(out, sec.Name)
 		}
 	}

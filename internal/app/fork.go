@@ -38,10 +38,7 @@ func (a *App) forkRow(sc toolScope, row core.ApprovalItem, p map[string]string) 
 	p[core.TabParamFork], p[core.TabParamWorktree] = string(ag.PaneID), string(wt.ID)
 	p[core.HandParamWhere] = sp.Name + " / " + wt.DisplayName() + " · a copy of its conversation, right after its tab"
 	row.Title, row.Verb = "Fork "+name+" in "+wt.DisplayName()+" into a new tab", "Fork"
-	row.Detail = "a copy of its whole conversation, as its turn leaves it; " + name + " stays as it is"
-	if ag.InTurn() {
-		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactWaits, Text: "Starts once " + name + "'s turn ends"})
-	}
+	row.Detail = "a copy of its whole conversation as it is then, a turn under way cut where it stands; " + name + " stays as it is"
 	return row, nil
 }
 

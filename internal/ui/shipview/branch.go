@@ -7,35 +7,26 @@ import (
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-func mergedNote(pr core.MergedPR) string {
-	s := "Merged"
-	if !pr.MergedAt.IsZero() {
-		s += " " + pr.MergedAt.Local().Format("2 Jan")
-	}
-	if pr.By != "" {
-		s += " by " + pr.By
-	}
-	return s + ": nothing was committed after it."
-}
-
 const (
-	baseFieldWidth   = 240
-	baseListWidth    = 300
-	baseOneLineWidth = 440
+	baseFieldWidth         = 240
+	baseListWidth          = 300
+	baseFieldMin   unit.Dp = 72
 )
 
 func (v *PullsView) updateBase(u *ShipView, gtx layout.Context, wt core.Worktree, info gitdiff.BranchInfo) {
 	v.Base.Ed.SingleLine, v.Base.Ed.Submit = true, true
 	v.Base.ListWidth = baseListWidth
-	u.TextField(&v.Base.Ed, uiview.AreaPulls)
+	u.TextField(&v.Base.Ed, v.Area())
 	if bases := u.Branches().BranchBases(wt.ID); !sameSlice(bases, v.baseFrom) || v.baseFor != info.Default+"\x00"+wt.Branch {
 		v.Base.Options, v.baseFrom, v.baseFor = baseOptions(info.Default, wt.Branch, bases), bases, info.Default+"\x00"+wt.Branch
 	}
@@ -83,7 +74,7 @@ func sameSlice(a, b []string) bool {
 	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
 }
 
-func (v *PullsView) branchHeader(u *ShipView, gtx layout.Context, wt core.Worktree, info gitdiff.BranchInfo, review bool) layout.Dimensions {
+func (v *PullsView) branchHeader(u *ShipView, gtx layout.Context, wt core.Worktree, info gitdiff.BranchInfo) layout.Dimensions {
 	state := "not pushed"
 	switch {
 	case info.Pushed:
@@ -91,87 +82,40 @@ func (v *PullsView) branchHeader(u *ShipView, gtx layout.Context, wt core.Worktr
 	case info.OnRemote:
 		state = "pushed, behind"
 	}
-	if review {
-		state = "No pull request"
-	}
 	summary := fmt.Sprintf("%s · %s", kit.Plural(info.Commits, "commit", "commits"), kit.Plural(info.Files, "file", "files"))
 	if merged, ok := u.MergedPR(wt.ID); ok {
-		summary = fmt.Sprintf("Merged via #%d · %s", merged.Number, summary)
-	} else if !review {
-		summary = "No pull request yet · " + summary
+		summary = fmt.Sprintf("Merged via %s · %s", u.WordsOf(wt.ID).Ref(merged.Number), summary)
 	}
 	v.updateBase(u, gtx, wt, info)
+	name := wt.Branch
+	if name == "" || name == "HEAD" {
+		name = uiview.ShortOID(info.Point.Head)
+	}
 	return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad, Top: theme.Pad, Bottom: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				base := func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(baseFieldWidth))
-					return u.ComboBar("branch-base", &v.Base, "Branch to compare with")(gtx)
-				}
-				stacked := func(gtx layout.Context) layout.Dimensions {
-					if u.Pulls() == nil {
-						return layout.Dimensions{}
-					}
-					parent, _, _, ok := u.StackParent(wt.ID, info.Base)
-					if !ok {
-						return layout.Dimensions{}
-					}
-					return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.OutlineTag(gtx, "branch:stacked-on", fmt.Sprintf("Stacked on #%d", parent.Number), theme.Accent)
-					})
-				}
-				wide := gtx.Constraints.Max.X >= gtx.Dp(baseOneLineWidth)
-				first := []layout.FlexChild{
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return kit.SmallIconColour(gtx, u.Icons().Branch, theme.IconInline, theme.Accent)
-					}),
-					kit.Hspace(theme.PadSmall),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if !review {
-							return layout.Dimensions{}
-						}
-						return layout.Inset{Right: theme.PadSmall}.Layout(gtx, u.Label(theme.FontUIBold, theme.TextSize, theme.Text, "Branch").Layout)
-					}),
-					layout.Rigid(u.Area("branch:name", u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, wt.Branch).Layout)),
-					kit.Hspace(theme.PadSmall),
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, "→").Layout),
-				}
-				if wide {
-					first = append(first, kit.Hspace(theme.PadSmall), layout.Rigid(base), layout.Rigid(stacked))
-				}
-				first = append(first,
-					layout.Flexed(1, layout.Spacer{}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if !review {
-							return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, state).Layout(gtx)
-						}
-						return u.Link(gtx, &v.closeReview, "branch:close-review", "Close Review")
-					}),
-				)
-				row := func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, first...)
-				}
-				if wide {
-					return row(gtx)
-				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(row),
-					kit.Vspace(theme.PadSmall),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, layout.Rigid(base), layout.Rigid(stacked))
-					}),
-				)
-			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.branchLine(u, gtx, name) }),
 			kit.Vspace(theme.PadSmall),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if info.Err != "" {
+				if info.Err != "" || info.IsBase {
 					return layout.Dimensions{}
 				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, summary)
-						l.MaxLines = 2
+						l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, summary+" · "+state)
+						l.MaxLines = 1
 						return u.Area("branch:summary", l.Layout)(gtx)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if u.Pulls() == nil {
+							return layout.Dimensions{}
+						}
+						parent, _, _, ok := u.StackParent(wt.ID, info.Base)
+						if !ok {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return u.OutlineTag(gtx, "branch:stacked-on", fmt.Sprintf("Stacked on #%d", parent.Number), theme.Accent)
+						})
 					}),
 					kit.Hspace(theme.PadSmall),
 					layout.Rigid(u.Stats(info.Added, info.Deleted)),
@@ -179,6 +123,42 @@ func (v *PullsView) branchHeader(u *ShipView, gtx layout.Context, wt core.Worktr
 			}),
 		)
 	})
+}
+
+func (v *PullsView) branchLine(u *ShipView, gtx layout.Context, name string) layout.Dimensions {
+	words := func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: theme.PadSmall, Right: theme.PadSmall}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "compared with").Layout)
+	}
+	base := func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(baseFieldWidth))
+		gtx.Constraints.Min.X = 0
+		return u.ComboBar("branch-base", &v.Base, "Branch to compare with")(gtx)
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return kit.SmallIconColour(gtx, u.Icons().Branch, theme.IconInline, theme.Accent)
+		}),
+		kit.Hspace(theme.PadSmall),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			m := op.Record(gtx.Ops)
+			mg := gtx.Disabled()
+			mg.Constraints = layout.Constraints{Max: image.Pt(gtx.Constraints.Max.X, gtx.Constraints.Max.Y)}
+			wd := words(mg)
+			m.Stop()
+			keep := wd.Size.X + gtx.Dp(baseFieldMin)
+			room := max(gtx.Constraints.Max.X-keep, gtx.Dp(baseFieldMin))
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Max.X = room
+					return u.Area("branch:name", func(gtx layout.Context) layout.Dimensions {
+						return u.MiddleCutLabel(gtx, theme.FontMonoBold, theme.TextSizeMono, theme.Text, name)
+					})(gtx)
+				}),
+				layout.Rigid(words),
+				layout.Flexed(1, base),
+			)
+		}),
+	)
 }
 
 func (v *PullsView) uncommittedNote(u *ShipView, gtx layout.Context, wt core.Worktree) layout.Dimensions {
@@ -221,16 +201,10 @@ func (v *PullsView) progress(u *ShipView, gtx layout.Context) layout.Dimensions 
 	if v.total == 0 {
 		return layout.Dimensions{}
 	}
-	return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad, Bottom: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		hide := u.State().Settings.PRHide()
-		v.hide.update(gtx, hide, u.setPRHide)
-		kinds := chipsAll
-		if v.identicalUp {
-			kinds = chipsMain
-		}
-		room := gtx.Constraints.Max.X - v.hide.width(u, gtx, "pulls", hide, v.hideOf, kinds) - gtx.Dp(2*theme.Pad+progressBarMin)
+	return layout.Inset{Left: theme.Pad, Right: theme.Pad, Bottom: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		room := gtx.Constraints.Max.X - gtx.Dp(theme.Pad+progressBarMin)
 		toReview := v.total - v.folded
-		reviewed := fmt.Sprintf("%d of %d reviewed", v.reviewed, toReview)
+		reviewed := fmt.Sprintf("%d of %s reviewed", v.reviewed, kit.Plural(toReview, "file", "files"))
 		texts := []string{reviewed}
 		if v.folded > 0 {
 			texts = append([]string{fmt.Sprintf("%s · %d need no review", reviewed, v.folded)}, texts...)
@@ -269,19 +243,28 @@ func (v *PullsView) progress(u *ShipView, gtx layout.Context) layout.Dimensions 
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.TextTip(gtx, "tree:progress", sentence+".", u.Area("tree:progress", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text).Layout))
 			}),
-			kit.Hspace(theme.Pad),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return v.hide.layout(u, gtx, "pulls", hide, v.hideOf, u.setPRHide, kinds)
-			}),
 		)
 	})
 }
 
-const signInToCreatePR = "bento isn't signed in to GitHub: sign in first"
-
-func signInWhy(loggedIn bool) string {
-	if loggedIn {
-		return ""
-	}
-	return signInToCreatePR
+func (v *PullsView) branchPRLine(u *ShipView, gtx layout.Context, wt core.Worktree, pr forge.PR) layout.Dimensions {
+	w := u.WordsOf(wt.ID)
+	word := PrStateWord(pr)
+	return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad, Bottom: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return kit.SmallIconColour(gtx, u.Icons().Pr, theme.IconInline, PrColour(pr))
+			}),
+			kit.Hspace(theme.PadSmall),
+			layout.Rigid(u.Area("branch:pr:"+w.Ref(pr.Number), u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, w.Ref(pr.Number)).Layout)),
+			kit.Hspace(theme.PadSmall),
+			layout.Rigid(u.Area("branch:pr-state:"+word, func(gtx layout.Context) layout.Dimensions {
+				return u.Pill(gtx, PrColour(pr), theme.TextOnAccent, strings.ToUpper(word[:1])+word[1:])
+			})),
+			layout.Flexed(1, layout.Spacer{}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.Link(gtx, &v.openInHost, "branch:open-in-host", "Open in "+w.Site+" ›")
+			}),
+		)
+	})
 }

@@ -260,7 +260,7 @@ func (u *UI) pasteRootSaw(h core.RemEnv, ls *remEnvLinesState) layout.Widget {
 		case r.Known:
 			reading = u.para("remenv:paste-reading", "✕ "+r.Sentence(), settingsview.SbRed())
 		default:
-			reading = u.dimPara("remenv:paste-reading", "bento doesn't know this one. Ask an Agent… gets it, with what bento read of "+h.Name+".")
+			reading = u.dimPara("remenv:paste-reading", "bento doesn't recognize this error. Ask an Agent… sends what bento read of "+h.Name+".")
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(u.Field("remenv:paste", "", &ls.paste, "Paste the output of the block here", false)),
@@ -533,7 +533,7 @@ func (u *UI) sudoLinesBox(h core.RemEnv, l remenv.RootLines, look []remenv.LineM
 func (u *UI) adminLinesBox(h core.RemEnv, l remenv.RootLines, look []remenv.LineMark, w remenv.LinesWait, docker bool, s *remEnvTabState) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		root := ""
-		say := "Send them to whoever runs " + h.Name + ". Copy gives them as one block that stops at the first line that fails. bento looks again by itself while this tab is open, and Check Again looks now."
+		say := "Send these to whoever runs " + h.Name + ". Copy copies one block that stops at the first failure. bento checks again while this tab is open, or use Check Again."
 		why := remenv.AdminWhy(h.Facts)
 		head := "For an admin of " + h.Name + ", as root · " + why
 		if docker && w.RootKey {

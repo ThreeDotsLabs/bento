@@ -31,14 +31,29 @@ func (s *State) AgentPart(agentID ID, now time.Time) (percent float64, limit Usa
 }
 
 func (s *State) partOn(account, agentID ID, now time.Time) (percent float64, limit UsageLimit, ok bool) {
-	return s.largestPart(account, now, func(l UsageLimit) float64 {
+	return s.largestAgentPart(account, agentID, now, func(l UsageLimit) float64 {
 		return s.partOf(account, l, agentID, now)
 	})
 }
 
+func (s *State) largestAgentPart(account, agentID ID, now time.Time, part func(UsageLimit) float64) (percent float64, limit UsageLimit, ok bool) {
+	if ag := s.agent(agentID); ag != nil && ag.Model != "" {
+		model := ag.Model
+		percent, limit, ok = s.largestPartOf(account, now, func(l UsageLimit) bool { return l.DrawnOnBy(model) }, part)
+		if ok {
+			return percent, limit, ok
+		}
+	}
+	return s.largestPart(account, now, part)
+}
+
 func (s *State) largestPart(account ID, now time.Time, part func(UsageLimit) float64) (percent float64, limit UsageLimit, ok bool) {
+	return s.largestPartOf(account, now, nil, part)
+}
+
+func (s *State) largestPartOf(account ID, now time.Time, in func(UsageLimit) bool, part func(UsageLimit) float64) (percent float64, limit UsageLimit, ok bool) {
 	for _, l := range s.AccountMeter(account).Limits {
-		if !l.Weekly() {
+		if !l.Weekly() || in != nil && !in(l) {
 			continue
 		}
 		if !l.running(now) {
@@ -71,7 +86,13 @@ func (s *State) waitingPart(account ID, limitKey string, agentID ID) float64 {
 			weight += sp.Weight
 		}
 	}
-	return weight / rate
+	part := weight / rate
+	for _, l := range s.AccountMeter(account).Limits {
+		if l.Key() == limitKey {
+			part = min(part, max(0, 100-l.Percent))
+		}
+	}
+	return part
 }
 
 const (
@@ -173,7 +194,7 @@ func (s *State) AgentUsedWithin(agentID ID, window time.Duration, now time.Time)
 }
 
 func (s *State) usedWithinOn(account, agentID ID, window time.Duration, now time.Time) (percent float64, limit UsageLimit, since time.Time, ok bool) {
-	percent, limit, ok = s.largestPart(account, now, func(l UsageLimit) float64 {
+	percent, limit, ok = s.largestAgentPart(account, agentID, now, func(l UsageLimit) float64 {
 		used, _ := s.usedWithin(account, l.Key(), agentID, window, now)
 		return used + s.waitingPart(account, l.Key(), agentID)
 	})

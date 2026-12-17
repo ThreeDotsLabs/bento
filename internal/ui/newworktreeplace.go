@@ -6,11 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"gioui.org/io/key"
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -235,7 +233,7 @@ func (u *UI) PlaceItems(id string, sp core.Space, ticked core.ID, pick func(core
 		it.Action = func() { pick(h.ID) }
 		items = append(items, it)
 	}
-	return append(items, menus.Separator(), menus.MenuItem{Id: id + ":add-remenv", Label: "Add a Remote Environment…", Accent: true, Hint: "↑↓ " + keymap.KeyWord(key.NameReturn) + " or " + keymap.KeyWord(key.NameSpace) + " pick · Esc close",
+	return append(items, menus.Separator(), menus.MenuItem{Id: id + ":add-remenv", Label: "Add a Remote Environment…", Accent: true,
 		Action: func() { u.ClosePopup(); u.OpenAddRemEnv() }})
 }
 

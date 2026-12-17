@@ -52,6 +52,10 @@ func (u *UI) ActionOn(act keymap.Action) bool {
 
 func (u *UI) ActionWhy(act keymap.Action) string {
 	switch act {
+	case keymap.AgentFork, keymap.AgentRestart, keymap.AgentRestartFresh:
+		if _, _, ok := u.ActiveAgent(); !ok {
+			return NoAgentInView
+		}
 	case keymap.RemoveRemEnvServer:
 		if h, ok := u.activeRemEnv(); ok {
 			return u.remEnvServerWhy(h)
@@ -213,3 +217,5 @@ func betaLine(f core.BetaFeature) string {
 	}
 	return ""
 }
+
+const NoAgentInView = "No agent in view: open an agent's tab first"

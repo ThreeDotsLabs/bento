@@ -3,10 +3,12 @@ package tools
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/release"
 )
 
 func ToolOf(name string, e Entry) (Tool, bool) {
@@ -61,15 +63,15 @@ func (t Tool) miseKey() string {
 
 func ownConf(t Tool, e Entry) string {
 	var b strings.Builder
-	key := quoteKey(t.miseKey())
+	key := tomlKey(t.miseKey())
 	b.WriteString("\n[tools." + key + "]\n")
-	b.WriteString("version = " + quote(e.Version) + "\n")
+	b.WriteString("version = " + tomlString(e.Version) + "\n")
 	b.WriteString("strip_components = " + itoa(e.Own.Strip) + "\n")
 	if e.Own.Bin != "" {
-		b.WriteString("bin = " + quote(e.Own.Bin) + "\n")
+		b.WriteString("bin = " + tomlString(e.Own.Bin) + "\n")
 	}
 	if e.Own.BinPath != "" {
-		b.WriteString("bin_path = " + quote(e.Own.BinPath) + "\n")
+		b.WriteString("bin_path = " + tomlString(e.Own.BinPath) + "\n")
 	}
 	if e.Own.SignIn != "" {
 		hname, scheme := SignInHeader(*e.Own)
@@ -77,11 +79,11 @@ func ownConf(t Tool, e Entry) string {
 		if scheme != "" {
 			value = scheme + " " + value
 		}
-		b.WriteString("headers = { " + quote(hname) + " = " + quote(value) + " }\n")
+		b.WriteString("headers = { " + tomlString(hname) + " = " + tomlString(value) + " }\n")
 	}
 	b.WriteString("\n[tools." + key + ".platforms]\n")
 	for _, p := range sortedPlatforms(e.Files) {
-		b.WriteString(string(p) + " = { url = " + quote(e.Files[p].URL) + " }\n")
+		b.WriteString(tomlKey(string(p)) + " = { url = " + tomlString(e.Files[p].URL) + " }\n")
 	}
 	return b.String()
 }
@@ -103,6 +105,15 @@ func SignInHeader(o core.OwnTool) (name, scheme string) {
 	return strings.TrimSpace(name), strings.TrimSpace(scheme)
 }
 
+func NotGitHub(e Entry) string {
+	for _, p := range sortedPlatforms(e.Files) {
+		if u := e.Files[p].URL; !release.GitHubHost(u) {
+			return u
+		}
+	}
+	return ""
+}
+
 func SignInEnv(tool string) string {
 	var b strings.Builder
 	for _, r := range strings.ToUpper(tool) {
@@ -113,4 +124,31 @@ func SignInEnv(tool string) string {
 		}
 	}
 	return "BENTO_DL_" + b.String()
+}
+
+type InstallGroup struct {
+	Names []string
+	Env   []string
+}
+
+var NoScripts = []string{"npm_config_ignore_scripts=true"}
+
+func InstallGroups(lock Lock, names, scripted []string) []InstallGroup {
+	var signed, plain, run []InstallGroup
+	var rest []string
+	for _, n := range names {
+		e := lock[n]
+		switch {
+		case e.Own != nil && e.Own.SignIn != "":
+			signed = append(signed, InstallGroup{Names: []string{n}, Env: NoScripts})
+		case slices.Contains(scripted, n) && FromNpm(n, e):
+			run = append(run, InstallGroup{Names: []string{n}})
+		default:
+			rest = append(rest, n)
+		}
+	}
+	if len(rest) > 0 {
+		plain = []InstallGroup{{Names: rest, Env: NoScripts}}
+	}
+	return slices.Concat(signed, plain, run)
 }

@@ -81,6 +81,10 @@ func (a *App) typedStart(ctx context.Context, pane core.ID, req agent.TypedReque
 	case string(core.AgentOpencode):
 		kind = core.AgentOpencode
 	}
+	if w := a.fileWaits(sp.ID); w != nil {
+		done(agent.TypedLaunch{Stop: true, Note: w.Error() + ", in Settings › " + w.Space + " › Overview"}, nil)
+		return
+	}
 	there := a.typedPlaceOf(pane)
 	if there != nil {
 		if why := there.refuses(kind); why != "" {
@@ -184,6 +188,7 @@ func (a *App) typedStart(ctx context.Context, pane core.ID, req agent.TypedReque
 			done(t, nil)
 		}
 		if sb.On() && sb.Type == core.SandboxMac {
+			l.OwnSettingsIn = dirOrHome(a.Files, wt.Path)
 			macHome, _ := a.Files.UserHomeDir()
 			claudeHome, _ := a.macClaudeHome()
 			a.background(func() {
@@ -326,7 +331,9 @@ func (a *App) typedInContainer(pane core.ID, sp core.Space, wt core.Worktree, sb
 		t.Argv = append(t.Argv, "--session-id", l.SessionID)
 		t.Env = append(t.Env, "BENTO_SESSION_ID="+l.SessionID)
 	}
-	repo := a.spaceRepoAnswers(a.mcpStartFor(pane, sp, wt, kind, wt.Path, true, true))
+	root := expandPath(a.Files, wt.Path)
+	dir, outside := typedPlanDir(l.Dir, root)
+	st := a.mcpStartFor(pane, sp, wt, kind, dir, true, true)
 	if key.Proxy && !key.Ask {
 		t.Note = strings.TrimPrefix(t.Note+"; ", "; ") + "the space's account reaches agent tabs in this sandbox, not a claude typed in its shell: this one uses the sandbox's own sign-in"
 	}
@@ -334,12 +341,25 @@ func (a *App) typedInContainer(pane core.ID, sp core.Space, wt core.Worktree, sb
 	claudeHome, _ := a.macClaudeHome()
 	a.background(func() {
 		line := a.sandboxStatusLine(sp.Name, sb, macHome, claudeHome)
+		repo := a.spaceRepoAnswers(st)
+		repo.Strict = repo.Strict || outside
 		a.post(func() {
 			flags := sandboxAgentFlags(key.Ask, nil, nil, repo, "", false, toolsURL, nil, l.Effort, l.Model, line)
 			t.Argv = append(append(t.Argv, flags...), userArgs...)
 			done(t, nil)
 		})
 	})
+}
+
+func typedPlanDir(dir, root string) (string, bool) {
+	if dir == "" {
+		return root, false
+	}
+	rel, err := filepath.Rel(root, filepath.Clean(dir))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		return root, true
+	}
+	return filepath.Clean(dir), false
 }
 
 func (a *App) typedTokens(p core.Pane, tools bool) (agent.Tokens, string) {

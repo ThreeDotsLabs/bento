@@ -13,8 +13,9 @@ type HoldAgentCommand struct {
 }
 
 type HoldPaneStart struct {
-	PaneID  ID
-	Command string
+	PaneID   ID
+	Command  string
+	From, In string
 }
 
 type StartHeldAgent struct {
@@ -23,7 +24,7 @@ type StartHeldAgent struct {
 }
 
 func (a *applier) freeHeld(p *Pane) {
-	p.HeldCommand = ""
+	p.HeldCommand, p.HeldFrom, p.HeldIn = "", "", ""
 	if ag := a.s.agentByPane(p.ID); ag != nil {
 		ag.StartHeld = false
 		a.emit(AgentWaitingChanged{ag.ID})
@@ -54,7 +55,10 @@ func (a *applier) applyHeldCommand(cmd Command) error {
 		if p == nil {
 			return NotFoundError{"pane", c.PaneID}
 		}
-		p.HeldCommand = c.Command
+		p.HeldCommand, p.HeldFrom, p.HeldIn = c.Command, c.From, c.In
+		if c.Command == "" {
+			p.HeldFrom, p.HeldIn = "", ""
+		}
 		if ag := a.s.agentByPane(c.PaneID); ag != nil {
 			ag.StartHeld = true
 			a.emit(AgentWaitingChanged{ag.ID})

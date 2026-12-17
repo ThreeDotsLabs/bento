@@ -100,7 +100,7 @@ func (v *DiffPane) editable(u *CodeView) bool {
 
 func (v *DiffPane) sourceEditable(u *CodeView) bool {
 	own := v == u.DiffRef() || v.src.Ship != nil && v.src.Ship.Editable
-	return own && u.EditorSrc() != nil && v.Pr == 0 && !v.Branch && v.scope.All() &&
+	return own && u.EditorSrc() != nil && v.ownChanges() && v.scope.All() &&
 		!u.State().Settings.ChangesStaged
 }
 

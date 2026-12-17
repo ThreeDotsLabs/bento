@@ -23,9 +23,11 @@ import (
 )
 
 func FindToken(fsys files.FS, host string) (string, forge.TokenSource) {
-	for _, k := range []string{"GH_TOKEN", "GITHUB_TOKEN"} {
-		if v := strings.TrimSpace(fsys.Getenv(k)); v != "" {
-			return v, forge.SourceEnv
+	if envHost(host) {
+		for _, k := range []string{"GH_TOKEN", "GITHUB_TOKEN"} {
+			if v := strings.TrimSpace(fsys.Getenv(k)); v != "" {
+				return v, forge.SourceEnv
+			}
 		}
 	}
 	if tok := ghToken(fsys, host); tok != "" {
@@ -35,6 +37,11 @@ func FindToken(fsys files.FS, host string) (string, forge.TokenSource) {
 		return tok, forge.SourceKeychain
 	}
 	return "", forge.SourceNone
+}
+
+func envHost(host string) bool {
+	host = strings.ToLower(host)
+	return host == "github.com" || strings.HasSuffix(host, ".ghe.com")
 }
 
 func ghToken(fsys files.FS, host string) string {
@@ -75,6 +82,60 @@ func ghToken(fsys files.FS, host string) string {
 		}
 	}
 	return ""
+}
+
+func GHHosts(fsys files.FS) []string {
+	text, ok := ghHostsConfig(fsys)
+	if !ok {
+		return nil
+	}
+	return parseGHHosts(text)
+}
+
+func ghHostsConfig(fsys files.FS) (string, bool) {
+	if d := fsys.Getenv("GH_CONFIG_DIR"); d != "" {
+		b, err := fsys.ReadFile(filepath.Join(d, "hosts.yml"))
+		return string(b), err == nil
+	}
+	var dirs []string
+	if d := fsys.Getenv("XDG_CONFIG_HOME"); d != "" {
+		dirs = append(dirs, filepath.Join(d, "gh"))
+	}
+	if home, err := fsys.UserHomeDir(); err == nil {
+		dirs = append(dirs, filepath.Join(home, ".config", "gh"))
+	}
+	for _, d := range dirs {
+		if b, err := fsys.ReadFile(filepath.Join(d, "hosts.yml")); err == nil {
+			return string(b), true
+		}
+	}
+	return "", false
+}
+
+func parseGHHosts(text string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " \t"))
+		if indent != 0 || !strings.HasSuffix(trimmed, ":") {
+			continue
+		}
+		key := strings.TrimSpace(strings.TrimSuffix(trimmed, ":"))
+		if len(key) >= 2 && (key[0] == '"' || key[0] == '\'') && key[len(key)-1] == key[0] {
+			key = key[1 : len(key)-1]
+		}
+		h := strings.ToLower(strings.TrimSpace(key))
+		if h == "" || h == "github.com" || seen[h] {
+			continue
+		}
+		seen[h] = true
+		out = append(out, h)
+	}
+	return out
 }
 
 func parseHostsYAML(text, host string) (user, token string) {

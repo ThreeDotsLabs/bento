@@ -696,7 +696,7 @@ func (u *ShipView) HoldForProposal(cmd core.Command) bool {
 	if !u.InProposal() || !WritesSettings(cmd) {
 		return false
 	}
-	u.SaidHeld("That writes at once, so it waits: nothing changes while the proposal is open here · Approve or Discard it first")
+	u.SaidHeld("Approve or discard the open proposal before changing this setting.")
 	return true
 }
 
@@ -704,7 +704,7 @@ func (u *ShipView) HeldInProposal() bool {
 	if !u.InProposal() {
 		return false
 	}
-	u.SaidHeld("That acts at once, so it waits: nothing changes while the proposal is open here · Approve or Discard it first")
+	u.SaidHeld("Approve or discard the open proposal before running this action.")
 	return true
 }
 
@@ -726,7 +726,7 @@ func WritesSettings(cmd core.Command) bool {
 		core.AddAccount, core.RemoveAccount, core.RestoreAccount, core.SetAgentTypes,
 		core.RevokeGrant, core.RevokeGrants, core.RevokeGitHubGrant, core.RevokeSandboxGrant, core.GitHubLogout, core.SetEverywhereRules,
 		core.SetConciergeSettings, core.SetMCPKeyCommand,
-		core.AllowTeamChanges, core.KeepMineTeamChanges, core.UndoTeamAnswer, core.SetTeamSettings,
+		core.AllowTeamChanges, core.KeepMineTeamChanges, core.UndoTeamAnswer, core.RevokeTeamValues, core.SetTeamSettings, core.SetRepoTrust,
 		core.AllowScripts, core.StopAllowingScript, core.AskScriptAgain,
 		core.UndoSettingsChange, core.ClearPRSuggestOff:
 		return true

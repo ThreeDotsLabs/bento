@@ -58,6 +58,7 @@ type toolWindowSpec struct {
 	area      uiview.FocusArea
 	dock      dock
 	action    keymap.Action
+	opens     keymap.Action
 	icon      uiview.StripGlyph
 	badge     func(*UI, layout.Context) layout.Widget
 	badgeTip  func(*UI) string
@@ -107,7 +108,7 @@ func init() {
 			onShow: func(u *UI) { u.Agents.FollowAgain() },
 		},
 		uiview.TwCommit: {
-			strip: "strip:commit", title: "Commit", area: uiview.AreaCommit, dock: dockLeftBottom, action: keymap.ToggleCommit,
+			strip: "strip:commit", title: "Commit", area: uiview.AreaCommit, dock: dockLeftBottom, action: keymap.ToggleCommit, opens: keymap.Commit,
 			shown: func(c *reportpb.Usage) { c.Tabs.ToolWindowShown.Commit++ },
 			icon:  setIcon(func(ic *kit.IconSet) *widget.Icon { return ic.Commit }),
 			body:  func(u *UI) layout.Widget { return u.Commit.Layout(&u.ShipView) },
@@ -125,7 +126,7 @@ func init() {
 			},
 		},
 		uiview.TwPulls: {
-			strip: "strip:pulls", title: "Pull Requests", area: uiview.AreaPulls, dock: dockLeftBottom, action: keymap.TogglePullRequests,
+			strip: "strip:pulls", title: "Pull Requests", label: "pull requests", area: uiview.AreaPulls, dock: dockLeftBottom, action: keymap.TogglePullRequests,
 			shown: func(c *reportpb.Usage) { c.Tabs.ToolWindowShown.PullRequests++ },
 			icon:  setIcon(func(ic *kit.IconSet) *widget.Icon { return ic.Pr }),
 			badge: func(u *UI, gtx layout.Context) layout.Widget { return u.PullsUnread() },
@@ -135,6 +136,11 @@ func init() {
 					u.sink.Push(core.RefreshPRs{WorktreeID: wt.ID})
 				}
 			},
+		},
+		uiview.TwBranch: {
+			strip: "strip:branch", title: shipview.BranchTitle, area: uiview.AreaBranch, dock: dockLeftBottom, action: keymap.ToggleBranch,
+			icon: setIcon(func(ic *kit.IconSet) *widget.Icon { return ic.Branch }),
+			body: func(u *UI) layout.Widget { return u.Br.LayoutBranch(&u.ShipView) },
 		},
 		uiview.TwFind: {
 			strip: "strip:find", saved: "find-window", title: "Find", label: "Find", area: uiview.AreaFind, dock: dockBottomRight, action: keymap.ToggleFind,
@@ -181,7 +187,46 @@ func init() {
 	}
 }
 
-var windowsNotCounted = map[uiview.ToolWindowID]string{}
+var badgeHomes = map[uiview.ToolWindowID]string{
+	uiview.TwPulls:     "a pull request's news: the mark on its worktree's row in Spaces, and its notification",
+	uiview.TwConcierge: "the Concierge's changes waiting for approval: the status bar's Needs you, F2 to the next ask, and the notification",
+	uiview.TwTerminal:  "a shell of the window that failed: its notice in the corner",
+}
+
+var windowsNotCounted = map[uiview.ToolWindowID]string{
+	uiview.TwBranch: "the usage report has no field for the Branch window yet: adding one regenerates the report's protobuf, which needs buf",
+}
+
+func (u *UI) stripGlyph(id uiview.ToolWindowID) uiview.StripGlyph {
+	spec := &toolWindows[id]
+	if id != uiview.TwPulls || spec.icon == nil {
+		return spec.icon
+	}
+	wt, _ := u.DockWorktree()
+	site := u.HostSite(wt.ID)
+	if site == "" {
+		return spec.icon
+	}
+	return func(_ *kit.IconSet, gtx layout.Context, c color.NRGBA) layout.Dimensions {
+		return u.HostMark(gtx, site, unit.Dp(float32(gtx.Constraints.Max.X)/gtx.Metric.PxPerDp), c)
+	}
+}
+
+func (u *UI) windowKey(id uiview.ToolWindowID) keymap.Action {
+	spec := &toolWindows[id]
+	if spec.opens != "" && u.Hint(spec.action) == "" {
+		return spec.opens
+	}
+	return spec.action
+}
+
+func (u *UI) windowTitle(id uiview.ToolWindowID) string {
+	if id == uiview.TwPulls {
+		wt, _ := u.DockWorktree()
+		return u.HostTitle(wt.ID)
+	}
+	return toolWindows[id].title
+}
 
 func setIcon(pick func(*kit.IconSet) *widget.Icon) uiview.StripGlyph {
 	return func(icons *kit.IconSet, gtx layout.Context, c color.NRGBA) layout.Dimensions {
@@ -251,9 +296,14 @@ func (d *docks) load(places []core.ToolWindowPlace) {
 		order = append(order, id)
 	}
 	for id := uiview.TwSpaces; id < uiview.TwCount; id++ {
-		if !slices.Contains(order, id) {
-			order = append(order, id)
+		if slices.Contains(order, id) {
+			continue
 		}
+		at := len(order)
+		if id > uiview.TwSpaces {
+			at = slices.Index(order, id-1) + 1
+		}
+		order = slices.Insert(order, at, id)
 	}
 	d.order = order
 }
@@ -351,6 +401,9 @@ func (u *UI) restoreToolWindows() {
 	}
 	for _, key := range keys {
 		id := windowOfStateKey(key)
+		if id == uiview.TwPulls && u.reviewWasOpen() {
+			id = uiview.TwBranch
+		}
 		if id == uiview.TwNone || !u.toolWindowAvailable(id) {
 			continue
 		}
@@ -359,6 +412,11 @@ func (u *UI) restoreToolWindows() {
 			f(u)
 		}
 	}
+}
+
+func (u *UI) reviewWasOpen() bool {
+	wt, ok := u.state.ActiveWorktree()
+	return ok && wt.PR.Tab == core.TabBranch && wt.PR.Number == 0 && wt.PR.Branch.Open
 }
 
 func (u *UI) ShowToolWindow(id uiview.ToolWindowID) {
@@ -418,9 +476,9 @@ func (u *UI) moveToolWindow(id uiview.ToolWindowID, k dock, before uiview.ToolWi
 
 func (u *UI) toolWindowMenu(id uiview.ToolWindowID) []menus.MenuItem {
 	spec := &toolWindows[id]
-	toggle := menus.MenuItem{Id: "show-" + spec.key(), Label: "Show " + spec.title, Hint: u.Hint(spec.action), Of: spec.action, Action: func() { u.toggleToolWindow(id) }}
+	toggle := menus.MenuItem{Id: "show-" + spec.key(), Label: "Show " + u.windowTitle(id), Hint: u.Hint(u.windowKey(id)), Of: spec.action, Action: func() { u.toggleToolWindow(id) }}
 	if u.docks.shown(id) {
-		toggle.Id, toggle.Label = "hide-"+spec.key(), "Hide "+spec.title
+		toggle.Id, toggle.Label = "hide-"+spec.key(), "Hide "+u.windowTitle(id)
 	} else if sp, ok := u.ActiveNoGit(); ok && uiview.GitWindow(id) {
 		toggle = shipview.NeedsGit(sp, toggle)
 	}
@@ -436,11 +494,22 @@ func (u *UI) toolWindowMenu(id uiview.ToolWindowID) []menus.MenuItem {
 			})
 		}
 	}
-	resize := menus.MenuItem{Id: "resize-" + spec.key(), Label: "Resize…", Hint: u.resizeHint(id), Of: keymap.ResizeMode, Action: func() { u.resizeToolWindow(id) }}
+	resizeKey := u.resizeHint(id)
+	resize := menus.MenuItem{Id: "resize-" + spec.key(), Label: "Resize…", Hint: resizeKey, NoHint: resizeKey == "", Of: keymap.ResizeMode, Action: func() { u.resizeToolWindow(id) }}
 	narrower := menus.MenuItem{Id: "resize-narrower-" + spec.key(), Label: "Resize Narrower", Hint: u.Hint(keymap.ResizeNarrower), Of: keymap.ResizeNarrower, Action: func() { u.resizeToolWindowWidth(id, false) }}
 	wider := menus.MenuItem{Id: "resize-wider-" + spec.key(), Label: "Resize Wider", Hint: u.Hint(keymap.ResizeWider), Of: keymap.ResizeWider, Action: func() { u.resizeToolWindowWidth(id, true) }}
-	return []menus.MenuItem{toggle, menus.Separator(), {Id: "move-to", Label: "Move To", Sub: to}, resize, narrower, wider}
+	return []menus.MenuItem{toggle, menus.Separator(), {Id: "move-to", Label: "Move To", Sub: to}, resize, narrower, wider, menus.Separator(), u.keepInSidebarItem(id)}
 }
+
+func (u *UI) keepInSidebarItem(id uiview.ToolWindowID) menus.MenuItem {
+	spec := &toolWindows[id]
+	kept := u.keptInSidebar(id)
+	return menus.MenuItem{Id: keepInSidebarID + spec.key(), Label: "Keep in Sidebar", Ticked: kept, Action: func() {
+		u.sink.Push(core.SetSidebarWindow{Window: spec.stateKey(), Off: kept, ByHand: true})
+	}}
+}
+
+const keepInSidebarID = "keep-in-sidebar-"
 
 func (u *UI) toggleToolWindow(id uiview.ToolWindowID) {
 	if f := toolWindows[id].toggle; f != nil {
@@ -487,6 +556,14 @@ func (u *UI) hideAllToolWindows() {
 		}
 	})
 	u.focusArea = u.RestArea()
+}
+
+func (u *UI) buttonStands(d *docks, id uiview.ToolWindowID) bool {
+	return toolWindows[id].icon != nil && u.toolWindowAvailable(id) && (u.keptInSidebar(id) || d.shown(id))
+}
+
+func (u *UI) keptInSidebar(id uiview.ToolWindowID) bool {
+	return u.state.Settings.InSidebar(toolWindows[id].stateKey())
 }
 
 func (u *UI) toolWindowAvailable(id uiview.ToolWindowID) bool {

@@ -1,6 +1,7 @@
 package uiview
 
 import (
+	"cmp"
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -23,7 +24,12 @@ func WordsOf(p PullSource, wt core.ID) forge.Words { return HostOf(p, wt).Words 
 
 func OnGitHub(w forge.Words) bool { return w.Site == forge.GitHubWords.Site }
 
-const GitLabSite = "GitLab"
+const (
+	GitHubSite = "GitHub"
+	GitLabSite = "GitLab"
+)
+
+func IsGitHubHost(host string) bool { return host == forge.GitHubView.Host }
 
 func HasHostMark(site string) bool { return site == forge.GitHubWords.Site || site == GitLabSite }
 
@@ -42,7 +48,7 @@ const (
 	GlabAgainLabel   = "Sign In with glab Again…"
 	GlabSignInLine   = "glab opens gitlab.com in your browser; bento signs in when glab does."
 	GlabWaiting      = "Waiting for glab: sign in in the browser it opened…"
-	GlabWaitingLine  = "This changes by itself once you're signed in."
+	GlabWaitingLine  = "Updates automatically once you're signed in."
 )
 
 func GlabMissingLine() string {
@@ -67,7 +73,7 @@ func SecretsKept(where, sentence string) string {
 }
 
 func GlabElsewhereLine(host string) string {
-	return "Signed in with glab there (glab auth login --hostname " + host + ")? bento uses it by itself. Or use a token."
+	return "Signed in with glab there (glab auth login --hostname " + host + ")? bento uses it automatically, or you can use a token."
 }
 
 func GlabOffered(in forge.HostSignIn) bool { return in.Host == "gitlab.com" }
@@ -89,6 +95,93 @@ func GitLabWayLine(in forge.HostSignIn) string {
 		return GlabMissingLine()
 	}
 	return GlabSignInLine
+}
+
+func HostOfSpace(p PullSource, s *core.State, id core.ID) forge.HostView {
+	if s != nil {
+		if sp, ok := s.Space(id); ok && len(sp.Worktrees) > 0 {
+			return HostOf(p, sp.Worktrees[0].ID)
+		}
+	}
+	return forge.GitHubView
+}
+
+func HostOfLink(p PullSource, link string) forge.HostView {
+	host := LinkHost(link)
+	if host == "" || host == forge.GitHubView.Host || p == nil {
+		return forge.GitHubView
+	}
+	return p.GitLabView()
+}
+
+func LinkHost(link string) string {
+	rest, ok := strings.CutPrefix(link, "https://")
+	if !ok {
+		return ""
+	}
+	host, _, _ := strings.Cut(rest, "/")
+	return host
+}
+
+func HostOfItem(p PullSource, s *core.State, it core.ApprovalItem) forge.HostView {
+	if it.PRWords().SiteName() != forge.GitHubWords.Site && p != nil {
+		return p.GitLabView()
+	}
+	if it.Step != nil && it.Step.Worktree != "" {
+		return HostOf(p, it.Step.Worktree)
+	}
+	if sp := core.ID(it.Param("space")); sp != "" && s != nil {
+		if _, ok := s.Space(sp); ok {
+			return HostOfSpace(p, s, sp)
+		}
+	}
+	return HostOfLink(p, cmp.Or(it.Param(core.CommentParamRepo), core.PostContextOf(it.Param).OnURL))
+}
+
+func HostAuthOf(p PullSource, wt core.ID) forge.AuthState {
+	if p == nil {
+		return forge.AuthState{}
+	}
+	if OnGitHub(WordsOf(p, wt)) {
+		return p.GitHubAuth()
+	}
+	return GitLabAuthOf(p, wt)
+}
+
+func ItemAuth(p PullSource, s *core.State, it core.ApprovalItem) forge.AuthState {
+	if p == nil {
+		return forge.AuthState{}
+	}
+	if OnGitHub(HostOfItem(p, s, it).Words) {
+		return p.GitHubAuth()
+	}
+	if s != nil {
+		if sp, ok := s.Space(core.ID(it.Param("space"))); ok && len(sp.Worktrees) > 0 {
+			return HostAuthOf(p, sp.Worktrees[0].ID)
+		}
+	}
+	host := LinkHost(cmp.Or(it.Param(core.CommentParamRepo), core.PostContextOf(it.Param).OnURL))
+	for _, in := range p.GitLabSignIns() {
+		if in.Host == host {
+			return in.Auth
+		}
+	}
+	return forge.AuthState{}
+}
+
+func AnyHostLoggedIn(p PullSource) bool {
+	if p == nil {
+		return false
+	}
+	if p.GitHubAuth().LoggedIn {
+		return true
+	}
+	for _, in := range p.GitLabSignIns() {
+		if in.Auth.LoggedIn {
+			return true
+		}
+	}
+	return false
 }
 
 func GitLabAuthOf(p PullSource, wt core.ID) forge.AuthState {

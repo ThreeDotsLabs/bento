@@ -200,8 +200,13 @@ func (a *App) keepSessionsInStep(acc core.Account, r core.SignInReading) {
 	if err != nil {
 		return
 	}
+	m, err := openMacFolder(a.Files, a.Accounts.ClaudeSessions)
+	if err != nil {
+		return
+	}
+	defer m.Close()
 	path := filepath.Join(dir, ".claude.json")
-	old, err := a.Files.ReadFile(path)
+	old, err := m.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return
 	}
@@ -209,5 +214,5 @@ func (a *App) keepSessionsInStep(acc core.Account, r core.SignInReading) {
 	if err != nil {
 		return
 	}
-	_ = a.Files.WriteFile(path, b, 0o600)
+	_ = m.WriteFile(path, b)
 }

@@ -18,6 +18,9 @@ type actor struct {
 }
 
 func (c *Client) ActivityOf(ctx context.Context, repo forge.Repo, numbers []int) (map[int]forge.Activity, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return nil, err
+	}
 	out := map[int]forge.Activity{}
 	for _, batch := range batches(numbers, activityBatch) {
 		if err := c.activityPage(ctx, repo, batch, out); err != nil {
@@ -161,6 +164,9 @@ func who(a *actor) (login string, bot bool) {
 }
 
 func (c *Client) OutcomesOf(ctx context.Context, repo forge.Repo, numbers []int) (map[int]forge.Outcome, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return nil, err
+	}
 	res := map[int]forge.Outcome{}
 	for _, batch := range batches(numbers, checksBatch) {
 		var body strings.Builder

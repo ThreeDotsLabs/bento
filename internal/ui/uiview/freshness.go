@@ -6,6 +6,9 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
+	"gioui.org/widget"
+
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 )
 
 func FlowRow(gtx layout.Context, gapX, gapY unit.Dp, ws ...layout.Widget) layout.Dimensions {
@@ -72,4 +75,9 @@ func FlowRowMiddle(gtx layout.Context, gapX, gapY unit.Dp, ws ...layout.Widget) 
 	}
 	flush()
 	return layout.Dimensions{Size: image.Pt(width, y)}
+}
+
+type PRMarks struct {
+	Open, Link, Suggest widget.Clickable
+	Tip, WantTip        kit.Tooltip
 }

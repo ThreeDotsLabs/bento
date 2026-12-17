@@ -205,7 +205,7 @@ func (a *App) CleanFullDisk(paneID core.ID) {
 		return
 	}
 	before := f.disk
-	s := &sandboxStart{settings: a.State.Sandboxing, det: a.sbx.detection, detected: a.sbx.detected}
+	s := &sandboxStart{settings: settingsSnapshot(a.State.Sandboxing), det: a.sbx.detection, detected: a.sbx.detected}
 	in := a.fullDiskInputs()
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), diskReadTimeout)

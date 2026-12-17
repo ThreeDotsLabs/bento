@@ -20,6 +20,7 @@ func failed[R any](err error) Op[Event, R] {
 func (b broken) Head(context.Context) (Head, error)                        { return Head{}, b.err }
 func (b broken) Resolve(context.Context, ...Ref) (map[Ref]Oid, error)      { return nil, b.err }
 func (b broken) Refs(context.Context, ...string) ([]RefInfo, error)        { return nil, b.err }
+func (b broken) CommitsByPrefix(context.Context, string) ([]Oid, error)    { return nil, b.err }
 func (b broken) Compare(context.Context, Oid, Oid) (Comparison, error)     { return Comparison{}, b.err }
 func (b broken) MergeBase(context.Context, Oid, Oid) (Oid, error)          { return "", b.err }
 func (b broken) IsAncestor(context.Context, Oid, Oid) (bool, error)        { return false, b.err }
@@ -66,6 +67,7 @@ func (b broken) Untrack(context.Context, ...string) error                   { re
 func (b broken) Move(context.Context, string, string) error                 { return b.err }
 func (b broken) Write(context.Context, ...[]byte) ([]Oid, error)            { return nil, b.err }
 func (b broken) WriteFiles(context.Context, ...string) ([]Oid, error)       { return nil, b.err }
+func (b broken) WriteFrom(context.Context, string, io.Reader) (Oid, error)  { return "", b.err }
 func (b broken) Commit(context.Context, CommitRequest) Op[Event, Oid]       { return failed[Oid](b.err) }
 func (b broken) Reword(context.Context, map[Oid]string) (Oid, error)        { return "", b.err }
 func (b broken) Reset(context.Context, Oid, ResetMode) error                { return b.err }

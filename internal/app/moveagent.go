@@ -211,7 +211,7 @@ func (a *App) ignoredOf(ctx context.Context, dir string) ([]string, error) {
 		return nil, nil
 	}
 	ignored, err := l.Ignored(ctx)
-	return foldIgnored(ignored), err
+	return slices.DeleteFunc(foldIgnored(ignored), gitdiff.InSettings), err
 }
 
 func (a *App) moveFailed(now time.Time, run *continueRun, name string, err error) {
@@ -1009,6 +1009,9 @@ func (a *App) waitingMoveRow(row core.ApprovalItem, ag core.Agent, pane core.Pan
 		return row, fmt.Errorf("%s's move to %s waits for its turn already: when now makes it go now, cancel calls it off", name, to)
 	}
 	p["agent"], p["place"] = string(ag.ID), ""
+	if pc.Now && a.State.MoveNowStateOf(pane.ID, a.now()) == core.MoveNowHeld {
+		return row, fmt.Errorf("%s's move to %s goes now already: %s works on until its worktree on %s is ready, then its turn stops", name, to, name, to)
+	}
 	if pc.Now {
 		since := a.now().Sub(pc.NowSince)
 		if !pane.MoveNoEsc && (!ag.InTurn() || since < core.MoveNowAfter) {
@@ -2106,6 +2109,9 @@ func (a *App) readMoveThereCapped(src, main, branch string, left []git.Oid) (out
 	ref := git.Ref("refs/heads/" + branch)
 	got, err := dst.Resolve(ctx, ref)
 	if err != nil {
+		if a.noRepoYet(main) {
+			return nil, false, ""
+		}
 		return nil, false, why("its tip there", err)
 	}
 	if got[ref] == "" {
@@ -2208,7 +2214,7 @@ func (a *App) copyIgnored(s continueSide, plan []gitdiff.Wrote) error {
 		return nil
 	}
 	if c.cut != "" {
-		_ = a.Files.Remove(filepath.Join(s.dst, c.cut))
+		_ = gitdiff.RemoveInside(a.Files, s.dst, c.cut)
 	}
 	if back, terr := gitdiff.TakeBack(context.Background(), a.Files, nil, s.dst, s.src, c.wrote); terr != nil || back.Stays() {
 		log.Printf("move: of the ignored files copied to %s, these stay: %+v (%v)", s.to, back, terr)

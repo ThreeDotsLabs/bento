@@ -24,19 +24,20 @@ import (
 )
 
 type lineEntry struct {
-	id         string
-	keys       []key.Name
-	action     keymap.Action
-	typed      bool
-	says       func(u *UI) (strong, words string)
-	word, name string
-	wordOf     func(u *UI) string
-	keyText    string
-	sep        string
-	hereOnly   bool
-	lit        func(u *UI) bool
-	hideUnlit  bool
-	press      func(u *UI, gtx layout.Context, k key.Name)
+	id               string
+	keys             []key.Name
+	action           keymap.Action
+	typed            bool
+	says             func(u *UI) (strong, words string)
+	word, name       string
+	vimWord, vimName string
+	wordOf           func(u *UI) string
+	keyText          string
+	sep              string
+	hereOnly         bool
+	lit              func(u *UI) bool
+	hideUnlit        bool
+	press            func(u *UI, gtx layout.Context, k key.Name)
 }
 
 func (e *lineEntry) isLit(u *UI) bool { return e.lit == nil || e.lit(u) }

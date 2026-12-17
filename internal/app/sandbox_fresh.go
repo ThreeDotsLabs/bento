@@ -6,6 +6,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 )
 
 const freshTimeout = 30 * time.Second
@@ -41,7 +42,8 @@ func (a *App) freshValue(ctx context.Context, s *sandboxStart, f core.ImageFresh
 	if ans, ok := a.freshCached(key); ok && now.Sub(ans.at) < sandbox.FreshPeriod(f.Every) {
 		return ans.value
 	}
-	if !s.settings.Granted(core.GrantCommand, s.sp.ID, s.sp.Repo(), f.Run) {
+	if !s.settings.Granted(core.GrantCommand, s.sp.ID, s.sp.Repo(), f.Run) ||
+		spacesettings.AllowedSandbox(s.sp, s.settings, core.Sandbox{Image: core.SandboxImage{Fresh: []core.ImageFresh{f}}}) != nil {
 		ans, _ := a.freshCached(key)
 		return ans.value
 	}

@@ -13,7 +13,7 @@ var gitHubTexts = map[ApprovalKind]GitHubText{
 	KindReply:         {Params: []string{"body"}},
 	KindComment:       {Params: []string{"body"}},
 	KindReview:        {Params: []string{"body", "comment.N.body"}},
-	KindMergeOn:       {Why: "the commit written on main: GitHub shows a commit's message as plain text, not Markdown"},
+	KindMergeOn:       {Why: "the commit written on main: the code host shows a commit's message as plain text, not Markdown"},
 	KindRequestReview: {Why: "a review request names its reviewers and sends no text"},
 	KindUpdatePR:      {Params: []string{GitParamBody}},
 	KindUpdateIssue:   {Params: []string{"body"}},

@@ -144,7 +144,7 @@ func (v *DiffPane) caretInput(u *CodeView, gtx layout.Context, sel string) {
 			u.editorSaid(path.Base(sel)+" is newer on disk", "The commit takes the text you reviewed, not this one. Take Newer in the file's menu in the tree to type here.")
 			continue
 		}
-		u.editorSaid("This diff can't be typed in", "It shows "+v.shownAs(u, sel)+". Jump to Source edits the file in the worktree.")
+		u.editorSaid("This diff is read-only", "It shows "+v.shownAs(u, sel)+". Jump to Source edits the file in the worktree.")
 	}
 	area := clip.Rect{}.Push(gtx.Ops)
 	event.Op(gtx.Ops, tag)
@@ -155,6 +155,8 @@ func (v *DiffPane) shownAs(u *CodeView, sel string) string {
 	switch {
 	case v.src.Ship != nil && v.src.Ship.F.Label != "":
 		return sel + " " + v.src.Ship.F.Label
+	case v.Commit != "":
+		return fmt.Sprintf("%s in commit %s", sel, uiview.ShortOID(v.Commit))
 	case v.Pr > 0:
 		return fmt.Sprintf("%s in pull request #%d", sel, v.Pr)
 	case v.Branch:

@@ -39,6 +39,9 @@ const listQuery = `query($owner:String!,$name:String!,$n:Int!,$after:String){
 }`
 
 func (c *Client) ListPRs(ctx context.Context, repo forge.Repo) (info forge.RepoInfo, prs []forge.PR, viewer string, err error) {
+	if err := c.checkRepo(repo); err != nil {
+		return forge.RepoInfo{}, nil, "", err
+	}
 	var after any
 	for page := 0; page < 5; page++ {
 		var out struct {
@@ -261,6 +264,9 @@ const detailQuery = `query($owner:String!,$name:String!,$number:Int!){
 }`
 
 func (c *Client) PRDetail(ctx context.Context, repo forge.Repo, number int) (forge.Detail, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return forge.Detail{}, err
+	}
 	var out struct {
 		Repository struct {
 			PullRequest struct {
@@ -770,6 +776,9 @@ func (c *Client) CreatePR(ctx context.Context, repoID, base, head, headRepoID, t
 }
 
 func (c *Client) RequestReviewers(ctx context.Context, repo forge.Repo, number int, logins []string) error {
+	if err := c.checkRepo(repo); err != nil {
+		return err
+	}
 	if len(logins) == 0 {
 		return nil
 	}
@@ -778,6 +787,9 @@ func (c *Client) RequestReviewers(ctx context.Context, repo forge.Repo, number i
 }
 
 func (c *Client) Collaborators(ctx context.Context, repo forge.Repo) ([]string, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return nil, err
+	}
 	var out []struct {
 		Login string `json:"login"`
 	}
@@ -793,6 +805,9 @@ func (c *Client) Collaborators(ctx context.Context, repo forge.Repo) ([]string, 
 }
 
 func (c *Client) MergeStackUpTo(ctx context.Context, repo forge.Repo, number int, method string) (uuid string, done bool, err error) {
+	if err := c.checkRepo(repo); err != nil {
+		return "", false, err
+	}
 	var out struct {
 		Status  string `json:"status"`
 		Details struct {
@@ -811,6 +826,9 @@ func (c *Client) MergeStackUpTo(ctx context.Context, repo forge.Repo, number int
 }
 
 func (c *Client) MergeStatus(ctx context.Context, repo forge.Repo, number int, uuid string) (status, message string, err error) {
+	if err := c.checkRepo(repo); err != nil {
+		return "", "", err
+	}
 	var out struct {
 		Status  string `json:"status"`
 		Details struct {
@@ -824,6 +842,9 @@ func (c *Client) MergeStatus(ctx context.Context, repo forge.Repo, number int, u
 }
 
 func (c *Client) CreateStack(ctx context.Context, repo forge.Repo, prs []int) (int, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return 0, err
+	}
 	var out struct {
 		Number int `json:"number"`
 	}
@@ -832,11 +853,17 @@ func (c *Client) CreateStack(ctx context.Context, repo forge.Repo, prs []int) (i
 }
 
 func (c *Client) AddToStack(ctx context.Context, repo forge.Repo, stack int, prs []int) error {
+	if err := c.checkRepo(repo); err != nil {
+		return err
+	}
 	_, err := c.REST(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/%s/stacks/%d/add", repo.Owner, repo.Name, stack), map[string]any{"pull_requests": prs}, nil)
 	return err
 }
 
 func (c *Client) Unstack(ctx context.Context, repo forge.Repo, stack int) error {
+	if err := c.checkRepo(repo); err != nil {
+		return err
+	}
 	_, err := c.REST(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/%s/stacks/%d/unstack", repo.Owner, repo.Name, stack), nil, nil)
 	return err
 }

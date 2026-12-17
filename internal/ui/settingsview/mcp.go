@@ -28,6 +28,7 @@ type MCPSource interface {
 	MCPSignInApp(url string) mcp.AppAsk
 	SignInMCPWith(url string, app mcp.App)
 	KeepMCPApp(url string, app mcp.App)
+	MCPGoogleClients(chosen string) mcp.GoogleClients
 	MCPSpacePlan(space core.ID) (mcp.SpacePlan, bool)
 	RefreshMCPSpacePlan(space core.ID)
 	ListMCPTools(space core.ID, server string)

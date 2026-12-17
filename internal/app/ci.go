@@ -509,7 +509,11 @@ func (a *App) DispatchWorkflows(wt core.ID, ref string) ([]forge.Workflow, strin
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		flows, err := a.remEnvClient(repo, token).DispatchWorkflows(ctx, repo, ref)
+		c, err := a.forgeFor(repo).ClientWithToken(token)
+		var flows []forge.Workflow
+		if err == nil {
+			flows, err = c.DispatchWorkflows(ctx, repo, ref)
+		}
 		a.post(func() {
 			a.pulls.mu.Lock()
 			defer a.pulls.mu.Unlock()

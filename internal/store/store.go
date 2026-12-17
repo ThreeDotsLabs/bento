@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
 
@@ -355,6 +356,7 @@ func decode(b []byte) (*core.State, error) {
 	s.MigrateAgentAccess()
 	s.MigrateNewSpaceAgent()
 	s.MigrateOverviewSpace()
+	s.MigrateHostKinds()
 	s.PruneSettingsHistory(core.Now())
 	s.Removed = slices.DeleteFunc(s.Removed, func(r core.RemovedWorktree) bool {
 		return r.Gone && r.Trash == "" && (r.Worktree.Branch == "" || r.Worktree.Branch == "HEAD")
@@ -403,16 +405,19 @@ type Behind struct {
 	write func(state, cards []byte, synced bool) error
 
 	mu           sync.Mutex
-	pending      *snapshots
+	pending      *core.State
 	running      bool
 	err          error
 	idle         *sync.Cond
 	waiters      []syncWaiter
 	saved, wrote uint64
 	synced       bool
-	spare        *snapshots
+	spare        *core.State
+	took         time.Duration
 
-	encMu    sync.Mutex
+	copyMu sync.Mutex
+	copier *copier
+
 	out      snapshot
 	enc      *json.Encoder
 	cardsOut snapshot
@@ -420,8 +425,6 @@ type Behind struct {
 	kept     []core.ApprovalCard
 	gone     []placedCard
 }
-
-type snapshots struct{ state, cards []byte }
 
 type snapshot struct{ buf []byte }
 
@@ -433,7 +436,7 @@ func (s *snapshot) Write(p []byte) (int, error) {
 func NewBehind(inner *JSON) *Behind { return newBehind(inner, inner.writeSynced) }
 
 func newBehind(inner *JSON, write func(state, cards []byte, synced bool) error) *Behind {
-	b := &Behind{inner: inner, write: write}
+	b := &Behind{inner: inner, write: write, copier: newStateCopier()}
 	b.idle = sync.NewCond(&b.mu)
 	return b
 }
@@ -446,44 +449,27 @@ func (b *Behind) Load() (*core.State, error) {
 }
 
 func (b *Behind) Save(s *core.State) error {
-	data, err := b.encode(s)
-	if err != nil {
-		return err
-	}
+	data := b.copied(s)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.pending != nil {
-		b.spare = b.pending
-	}
-	b.pending = data
-	b.saved++
-	if !b.running {
-		b.running = true
-		crash.Go("saving the state", b.drain)
-	}
+	b.hand(data, false)
 	return b.err
 }
 
 func (b *Behind) SaveSynced(s *core.State) func() error {
-	data, err := b.encode(s)
-	if err != nil {
-		return func() error { return err }
-	}
-	b.mu.Lock()
-	if b.pending != nil {
-		b.spare = b.pending
-	}
-	b.pending = data
-	b.saved++
-	b.synced = true
+	data := b.copied(s)
 	done := make(chan error, 1)
+	b.mu.Lock()
+	b.hand(data, true)
 	b.waiters = append(b.waiters, syncWaiter{seq: b.saved, done: done})
-	if !b.running {
-		b.running = true
-		crash.Go("saving the state", b.drain)
-	}
 	b.mu.Unlock()
 	return func() error { return <-done }
+}
+
+func (b *Behind) EncodeTook() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.took
 }
 
 type syncWaiter struct {
@@ -491,16 +477,34 @@ type syncWaiter struct {
 	done chan error
 }
 
-func (b *Behind) encode(s *core.State) (*snapshots, error) {
-	b.encMu.Lock()
-	defer b.encMu.Unlock()
+func (b *Behind) copied(s *core.State) *core.State {
+	b.copyMu.Lock()
+	defer b.copyMu.Unlock()
 	b.mu.Lock()
-	spare := b.spare
+	data := b.spare
 	b.spare = nil
 	b.mu.Unlock()
-	if spare == nil {
-		spare = &snapshots{}
+	if data == nil {
+		data = &core.State{}
 	}
+	b.copier.state(data, s)
+	return data
+}
+
+func (b *Behind) hand(data *core.State, synced bool) {
+	if b.pending != nil {
+		b.spare = b.pending
+	}
+	b.pending = data
+	b.saved++
+	b.synced = b.synced || synced
+	if !b.running {
+		b.running = true
+		crash.Go("saving the state", b.drain)
+	}
+}
+
+func (b *Behind) encode(s *core.State) (state, cards []byte, err error) {
 	if b.enc == nil {
 		b.enc = json.NewEncoder(&b.out)
 		b.cardsEnc = json.NewEncoder(&b.cardsOut)
@@ -509,20 +513,19 @@ func (b *Behind) encode(s *core.State) (*snapshots, error) {
 		b.gone = []placedCard{}
 	}
 	b.kept, b.gone = splitCards(s.Approvals, b.kept[:0], b.gone[:0])
-	b.out.buf = spare.state[:0]
+	defer func() {
+		clear(b.kept)
+		clear(b.gone)
+	}()
+	b.out.buf = b.out.buf[:0]
 	if err := b.enc.Encode(&shownState{State: s, Approvals: b.kept}); err != nil {
-		return nil, fmt.Errorf("encoding state: %w", err)
+		return nil, nil, fmt.Errorf("encoding state: %w", err)
 	}
-	b.cardsOut.buf = spare.cards[:0]
+	b.cardsOut.buf = b.cardsOut.buf[:0]
 	if err := b.cardsEnc.Encode(b.gone); err != nil {
-		return nil, fmt.Errorf("encoding the decided cards: %w", err)
+		return nil, nil, fmt.Errorf("encoding the decided cards: %w", err)
 	}
-	clear(b.kept)
-	clear(b.gone)
-	spare.state = bytes.TrimSuffix(b.out.buf, []byte("\n"))
-	spare.cards = bytes.TrimSuffix(b.cardsOut.buf, []byte("\n"))
-	b.out.buf, b.cardsOut.buf = nil, nil
-	return spare, nil
+	return bytes.TrimSuffix(b.out.buf, []byte("\n")), bytes.TrimSuffix(b.cardsOut.buf, []byte("\n")), nil
 }
 
 func (b *Behind) drain() {
@@ -531,9 +534,9 @@ func (b *Behind) drain() {
 		data, seq, synced := b.pending, b.saved, b.synced
 		b.pending, b.synced = nil, false
 		b.mu.Unlock()
-		err := b.safeWrite(data.state, data.cards, synced)
+		took, err := b.safeWrite(data, synced)
 		b.mu.Lock()
-		b.err, b.wrote = err, seq
+		b.err, b.wrote, b.took = err, seq, took
 		b.spare = data
 		waiting := b.waiters[:0]
 		for _, w := range b.waiters {
@@ -551,13 +554,19 @@ func (b *Behind) drain() {
 	b.mu.Unlock()
 }
 
-func (b *Behind) safeWrite(state, cards []byte, synced bool) (err error) {
+func (b *Behind) safeWrite(data *core.State, synced bool) (took time.Duration, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("saving the state: %v", r)
 		}
 	}()
-	return b.write(state, cards, synced)
+	start := time.Now()
+	state, cards, err := b.encode(data)
+	took = time.Since(start)
+	if err != nil {
+		return took, err
+	}
+	return took, b.write(state, cards, synced)
 }
 
 func (b *Behind) Wait() error {

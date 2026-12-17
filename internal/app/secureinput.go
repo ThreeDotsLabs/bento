@@ -50,3 +50,18 @@ func (a *App) releaseSecureInput() {
 		a.secure.held = false
 	}
 }
+
+func (a *App) KeysOutput() (pane core.ID, out uint64) {
+	pane = a.State.SecureInput.KeysIn
+	if pane == "" {
+		return "", 0
+	}
+	s, ok := a.sessions.lookup(pane)
+	if !ok {
+		return "", 0
+	}
+	if out, ok = s.outBytes(); !ok {
+		return "", 0
+	}
+	return pane, out
+}

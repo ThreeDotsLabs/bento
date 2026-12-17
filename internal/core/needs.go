@@ -61,6 +61,11 @@ func (s *State) signInOf(caller ID) (MCPSignIn, bool) {
 			return w, true
 		}
 	}
+	for _, b := range s.MCP.Browsers {
+		if b.Caller == caller && b.Phase != BrowserTimedOut {
+			return MCPSignIn{Caller: caller, Server: b.Host, URL: b.URL, At: b.At}, true
+		}
+	}
 	return MCPSignIn{}, false
 }
 
@@ -128,6 +133,9 @@ func (s *State) waitingFor(ag *Agent) Waiting {
 	case WaitStart:
 		if ask, ok := s.ScriptHolding(ag.PaneID); ok && !ag.StartHeld {
 			return Waiting{Kind: WaitStart, Detail: "whether " + ask.Script.Name + "'s key script runs"}
+		}
+		if _, _, p, ok := s.Pane(ag.PaneID); ok && p.HeldIn != "" {
+			return Waiting{Kind: WaitStart, Detail: "its command " + p.HeldIn}
 		}
 		return Waiting{Kind: WaitStart, Detail: "its command on your Mac"}
 	}

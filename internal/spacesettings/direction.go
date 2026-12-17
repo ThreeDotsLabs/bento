@@ -1,23 +1,26 @@
 package spacesettings
 
 import (
+	"cmp"
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 )
 
 func decode(text string) any {
-	var v any
-	if yaml.Unmarshal([]byte(text), &v) != nil {
-		return nil
-	}
+	v, _ := spacefile.ValueOf(text)
 	return v
+}
+
+func readable(text string) bool {
+	_, ok := spacefile.ValueOf(text)
+	return ok
 }
 
 func word(r Row, text string) string {
@@ -27,10 +30,7 @@ func word(r Row, text string) string {
 	if s, ok := decode(text).(string); ok {
 		return s
 	}
-	switch v := decode(text).(type) {
-	case bool:
-		return strconv.FormatBool(v)
-	case nil:
+	if decode(text) == nil {
 		return ""
 	}
 	return strings.TrimSpace(text)
@@ -83,8 +83,8 @@ func reachChange(_ Row, old, new string) Direction {
 
 func onLooser(r Row, old, new string) Direction {
 	on := func(t string) bool {
-		w := word(r, t)
-		return w == "true" || w == "yes" || w == "on"
+		on, ok := spacefile.BoolWord(word(r, t))
+		return on || !ok
 	}
 	switch a, b := on(old), on(new); {
 	case b && !a:
@@ -96,22 +96,110 @@ func onLooser(r Row, old, new string) Direction {
 }
 
 func rule(r Row, old, new string) Direction {
-	asks := func(t string) string {
+	word := func(t string) string {
 		if strings.TrimSpace(t) == "" {
-			return "asks"
+			return ""
 		}
-		return t
+		s, _ := decode(t).(string)
+		if rl, ok := core.ParseMCPRule(s); ok {
+			return string(rl)
+		}
+		return string(core.MCPRuleAsks)
 	}
-	return ranked("off", "asks", "runs")(r, asks(old), asks(new))
+	a, b := word(old), word(new)
+	if strings.HasPrefix(r.Key, "mcp.servers.") {
+		switch {
+		case a == b:
+			return Neutral
+		case a == "" && b == string(core.MCPRuleOff), b == "" && a == string(core.MCPRuleRuns):
+			return Tighter
+		case a == "" || b == "":
+			return Looser
+		}
+	} else {
+		def := string(core.MCPRuleAsks)
+		if r.Key == "mcp."+string(core.GroupReadOnly) {
+			def = string(core.MCPRuleRuns)
+		}
+		a, b = cmp.Or(a, def), cmp.Or(b, def)
+	}
+	return ranked("off", "asks", "runs")(r, a, b)
 }
 
 func neutral(Row, string, string) Direction { return Neutral }
 
-func script(_ Row, old, new string) Direction {
+func script(r Row, old, new string) Direction { return valued(r, old, new) }
+
+func valued(_ Row, _, new string) Direction {
 	if strings.TrimSpace(new) == "" {
 		return Tighter
 	}
 	return Looser
+}
+
+var plainAgents = []string{"claude", "codex", "opencode"}
+
+func plainAgent(text string) bool {
+	s := text
+	if v, ok := decode(text).(string); ok {
+		s = v
+	}
+	s = strings.TrimSpace(s)
+	return s == "" || slices.Contains(plainAgents, s)
+}
+
+func agentCommand(_ Row, old, new string) Direction {
+	switch {
+	case !plainAgent(new):
+		return Looser
+	case !plainAgent(old):
+		return Tighter
+	}
+	return Neutral
+}
+
+func mountOf(text string) (at string, readOnly bool) {
+	switch v := decode(text).(type) {
+	case string:
+		at = v
+	case map[string]any:
+		at, _ = v["at"].(string)
+		switch ro := v["read-only"].(type) {
+		case bool:
+			readOnly = ro
+		case string:
+			readOnly = slices.Contains([]string{"true", "yes", "on"}, strings.ToLower(ro))
+		}
+	}
+	return at, readOnly
+}
+
+func folder(_ Row, old, new string) Direction {
+	if strings.TrimSpace(new) == "" {
+		return Tighter
+	}
+	if strings.TrimSpace(old) == "" {
+		return Looser
+	}
+	a, aro := mountOf(old)
+	b, bro := mountOf(new)
+	switch {
+	case a == b && aro == bro:
+		return Neutral
+	case a == b && bro:
+		return Tighter
+	}
+	return Looser
+}
+
+func patterns(_ Row, old, new string) Direction {
+	was := patternCommands(old)
+	for _, c := range patternCommands(new) {
+		if !slices.Contains(was, c) {
+			return Looser
+		}
+	}
+	return Neutral
 }
 
 func grows(_ Row, old, new string) Direction {
@@ -155,19 +243,31 @@ func cache(r Row, old, new string) Direction {
 		case string:
 			return v
 		case map[string]any:
-			if off, _ := v["off"].(bool); off {
+			if _, ok := v["path"]; ok {
+				return "own"
+			}
+			if _, ok := v["volume"]; ok {
+				return "own"
+			}
+			if _, ok := v["env"]; ok {
+				return "own"
+			}
+			if off, ok := spacefile.BoolOf(v["off"]); off || !ok {
+				if !ok {
+					return "own"
+				}
 				return "off"
 			}
 			if s, ok := v["start"].(string); ok {
 				return s
 			}
-			if v["path"] != nil || v["volume"] != nil {
-				return "own"
-			}
 		}
 		return "fresh"
 	}
 	a, b := strategy(old), strategy(new)
+	if strings.TrimSpace(old) == "" && b != "off" {
+		return Looser
+	}
 	for _, s := range []*string{&a, &b} {
 		if *s == "mac-read" {
 			*s = "gomac"

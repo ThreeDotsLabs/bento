@@ -16,6 +16,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/spaceicon"
@@ -376,7 +377,7 @@ func (a *App) spaceChange(sp core.Space, key, side string, value any, hasValue b
 			return core.SettingChange{}, fmt.Errorf("%s is a This Mac setting, not %s's: omit space", key, sp.Name)
 		}
 		if group, ok := spacesettings.Find(key + ".x"); ok && group.Key == key+".*" {
-			return core.SettingChange{}, fmt.Errorf("%s is one row per name: %s.<name> (%s), one item each, with its value", key, key, group.Help)
+			return core.SettingChange{}, fmt.Errorf("%s is one row per name: %s.<name> (%s), one item each, with its value", key, key, group.HelpForAgent())
 		}
 		return core.SettingChange{}, fmt.Errorf("no setting %q in %s: use the keys get_settings returns for it", key, sp.Name)
 	}
@@ -492,9 +493,20 @@ func (a *App) macChange(sp core.Space, r spacesettings.Row, key, side string, va
 	if spacefile.SameValue(old, text) {
 		return core.SettingChange{}, fmt.Errorf("%s's %s is %s already: nothing to change", sp.Name, key, cmp.Or(text, "not set"))
 	}
-	return core.SettingChange{Key: key, SpaceID: sp.ID, SpaceName: sp.Name, Side: core.SideMac, Label: spacesettings.Name(key), Why: why,
+	ch := core.SettingChange{Key: key, SpaceID: sp.ID, SpaceName: sp.Name, Side: core.SideMac, Label: spacesettings.Name(key), Why: why,
 		Old: old, OldLabel: r.ValueLabel(old), Value: text, ValueLabel: r.ValueLabel(text),
-		Direction: r.Direction(old, text).String(), Effect: r.Effect.Line()}, nil
+		Direction: r.Direction(old, text).String(), Effect: r.Effect.Line()}
+	if key == core.RepoTrustKey {
+		ch.Lets = repoTrustLets(sp.Name, text)
+	}
+	return ch, nil
+}
+
+func repoTrustLets(space, value string) string {
+	if value == core.RepoTrustTrusted {
+		return oswords.Say(core.RepoTrustLine(space) + " " + core.RepoTrustRisk)
+	}
+	return "What " + space + "'s space.yml sets now stays allowed; its next change that loosens waits for you."
 }
 
 func (a *App) judgeCommand(caller core.ID, ch core.SettingChange, call []core.SettingChange) (core.SettingChange, bool) {
@@ -551,6 +563,9 @@ func (a *App) atOnce(ch core.SettingChange) bool {
 func settingWhere(ch core.SettingChange) string {
 	if ch.ThisMac() {
 		return "This Mac › " + ch.Label
+	}
+	if ch.Key == core.RepoTrustKey {
+		return "Settings › " + ch.SpaceName + " › Overview › Repository"
 	}
 	page := "Sandbox"
 	if r, ok := spacesettings.Find(ch.Key); ok {
@@ -755,7 +770,7 @@ func (a *App) proposeSettings(now time.Time, caller concierge.Caller, t concierg
 		ref := a.stagedRef(caller.ID, row.Ref)
 		note := "it loosens: staged for the user's approval"
 		if ch.Lets != "" {
-			note = "it loosens: " + ch.Lets + "; staged for the user's approval"
+			note = "it loosens: " + strings.TrimSuffix(ch.Lets, ".") + "; staged for the user's approval"
 		}
 		switch {
 		case ch.Secret:
@@ -784,7 +799,7 @@ func (a *App) proposeSettings(now time.Time, caller concierge.Caller, t concierg
 		case !ch.Looser():
 			note = "staged for the user's approval"
 		}
-		if ch.Looser() && ch.Lets != "" && !strings.Contains(note, ch.Lets) {
+		if ch.Looser() && ch.Lets != "" && !strings.Contains(note, strings.TrimSuffix(ch.Lets, ".")) {
 			note += "; it loosens: " + ch.Lets
 		}
 		if slices.Contains(listRows, ch.Key) && strings.TrimSpace(ch.Value) != "" {
@@ -1011,7 +1026,7 @@ func (a *App) appRowOut(r appsettings.Row, key string, fresh *core.State, full b
 	if !full {
 		return o
 	}
-	o.Type, o.Reach, o.Help = typeWords[r.Type], r.Effect.Line(), r.Help
+	o.Type, o.Reach, o.Help = typeWords[r.Type], r.Effect.Line(), r.HelpForAgent()
 	for _, c := range r.ValuesOn(a.State, key) {
 		o.Values = append(o.Values, settingChoiceOut{Value: c, Label: r.ValueLabel(c), FromNow: directionWord(r.Direction(v, c))})
 	}
@@ -1041,7 +1056,7 @@ func spaceRowOut(set *spacesettings.Space, v spacesettings.Value, full bool) set
 	if !full {
 		return o
 	}
-	o.Reach, o.Help = r.Effect.Line(), r.Help
+	o.Reach, o.Help = r.Effect.Line(), r.HelpForAgent()
 	cur := v.Text
 	if v.Source == spacesettings.Default {
 		cur = ""
@@ -1059,11 +1074,7 @@ func spaceRowOut(set *spacesettings.Space, v spacesettings.Value, full bool) set
 	case strings.HasPrefix(r.Key, "sandbox.secrets."):
 		o.Direction = "adding a secret loosens"
 	case r.Key == "agent.command":
-		if set.Direction(v.Key, cur, cur+" --x") == spacesettings.Neutral {
-			o.Direction = "neutral: it runs inside the space's sandbox"
-		} else {
-			o.Direction = "loosens: with no sandbox it is a script on the Mac"
-		}
+		o.Direction = "plain claude, codex or opencode are neutral; any other command (a wrapper, a flag, a path) loosens and waits for the user, in a sandbox too"
 	case r.Script():
 		o.Direction = "any new or changed value loosens: it runs on the Mac; removing it tightens"
 	case r.Direction("[a, b]", "[a]") == spacesettings.Tighter:
@@ -1099,7 +1110,7 @@ func templateOut(r spacesettings.Row) settingRowOut {
 	if r.Key == "sandbox.secrets.*" {
 		key = "sandbox.secrets.<NAME>"
 	}
-	o := settingRowOut{Key: key, Label: r.Label, Page: r.Page(), Reach: r.Effect.Line(), Help: r.Help, Source: "Default"}
+	o := settingRowOut{Key: key, Label: r.Label, Page: r.Page(), Reach: r.Effect.Line(), Help: r.HelpForAgent(), Source: "Default"}
 	if strings.HasSuffix(r.Key, "*") {
 		prefix := strings.TrimSuffix(r.Key, "*")
 		o.Name = "write the name after " + prefix + " as it is; one with a dot may be quoted, as Settings writes it: " + prefix + "\"<name>\""
@@ -1213,10 +1224,24 @@ func (a *App) getSettings(caller concierge.Caller, raw json.RawMessage, draft *d
 		fresh := core.NewState()
 		for _, r := range appsettings.Rows {
 			if strings.Contains(r.Key, "*") {
-				for k := range appsettings.Values(a.State) {
+				keys := slices.Collect(maps.Keys(appsettings.Values(a.State)))
+				if r.Key == appsettings.CodeHostKindKey("*") {
+					keys = a.codeHostKeys(keys, want)
+				}
+				for _, k := range keys {
 					if r2, ok := appsettings.Find(k); ok && r2.Key == r.Key && (want[k] || len(terms) > 0) {
-						take(a.appRowOut(r, k, fresh, filtered), r.Was)
+						o := a.appRowOut(r, k, fresh, filtered)
+						if r.Key == appsettings.CodeHostKindKey("*") {
+							o = a.codeHostOut(o, k)
+						}
+						take(o, r.Was)
 					}
+				}
+				if r.Key == appsettings.CodeHostKindKey("*") && len(terms) > 0 {
+					o := a.appRowOut(r, appsettings.CodeHostKindKey("<host>"), fresh, true)
+					o.Value, o.ValueLabel, o.Source = "", "", "Default"
+					o.Name = "write the server's bare host name after code_hosts.kind. (code_hosts.kind.git.corp.internal)"
+					take(o, r.Was)
 				}
 				continue
 			}
@@ -1334,13 +1359,55 @@ func (a *App) getSettings(caller concierge.Caller, raw json.RawMessage, draft *d
 	return answer, nil
 }
 
+func (a *App) codeHostKeys(keys []string, want map[string]bool) []string {
+	seen := map[string]bool{}
+	for _, k := range keys {
+		seen[k] = true
+	}
+	for _, h := range a.codeHostNames() {
+		seen[appsettings.CodeHostKindKey(h)] = true
+	}
+	for k := range want {
+		if r, ok := appsettings.Find(k); ok && r.Key == appsettings.CodeHostKindKey("*") {
+			seen[k] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen))
+}
+
+func (a *App) codeHostOut(o settingRowOut, key string) settingRowOut {
+	if o.Value != "" {
+		return o
+	}
+	host := strings.TrimPrefix(key, strings.TrimSuffix(appsettings.CodeHostKindKey("*"), "*"))
+	st := a.hostState(host)
+	what := "not known yet"
+	if st.Kind.Known() {
+		what = core.ForgeKind(st.Kind).Label()
+	}
+	switch {
+	case st.Source == HostSourceCLI && st.Kind == forge.KindGitLab:
+		what += " (glab's config names it)"
+	case st.Source == HostSourceCLI:
+		what += " (gh's config names it)"
+	case st.Source == HostSourceDetected:
+		what += " (its server said so)"
+	case st.Probing:
+		what += ": Bento is asking the server now"
+	case st.ProbeErr != "":
+		what += ": " + st.ProbeErr
+	}
+	o.ValueLabel = "Detected by Bento: " + what
+	return o
+}
+
 func macRowsFitting(terms []string, best int) []string {
 	var out []string
 	for _, r := range appsettings.Rows {
 		if strings.Contains(r.Key, "*") {
 			continue
 		}
-		if n := matchWords(terms, r.Key+" "+r.Page+" "+r.Was+" "+r.Label+" "+r.Help); n == len(terms) && n >= best {
+		if n := matchWords(terms, r.Key+" "+r.Page+" "+r.Was+" "+r.Label+" "+r.HelpForAgent()); n == len(terms) && n >= best {
 			out = append(out, r.Key+" ("+appsettings.Name(r.Key)+")")
 			if len(out) == 3 {
 				break

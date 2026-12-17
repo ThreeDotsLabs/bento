@@ -185,13 +185,13 @@ func (v *TermPane) PastBentoBar(u *WindowView, gtx layout.Context, pane core.Pan
 	})(gtx)
 }
 
-const pastBentoHooks = "(bento's hooks aren't on a claude started from that path, so this tab, its row in Agents and its Overview card won't show what it does: no working, no waiting for you, no asks.)"
+const pastBentoHooks = "bento can't track status or asks for this session."
 
 func pastBentoWhy(b core.PastBento) string {
 	c := b.Cause
 	switch c.Kind {
 	case core.PastBentoPath:
-		return fmt.Sprintf("Why: a %s started in this tab read %s without bento. This line of it puts %s first on PATH, so %s is %s, not bento's, which sits after it.", b.Shell, c.File, c.Dir, b.Program, c.Program)
+		return fmt.Sprintf("%s puts %s ahead of bento on PATH, so %s ran directly (%s).", c.File, c.Dir, b.Program, c.Program)
 	case core.PastBentoAlias:
 		return fmt.Sprintf("Why: %s here is an alias of yours, so it runs %s straight, not bento's:", b.Program, c.Program)
 	case core.PastBentoFullPath:
@@ -207,7 +207,7 @@ func pastBentoNote(b core.PastBento) string {
 	case b.AddErr != "":
 		return b.AddErr
 	case primaryOf(b) == pastBentoAdd:
-		return "Outside bento it does nothing: only bento's tabs set $BENTO_TYPED_DIR. It counts from the next shell you open; this " + b.Program + " keeps running as it is."
+		return "Only affects bento shells, starting with new tabs. This " + b.Program + " keeps running as is."
 	}
 	var lead string
 	switch {
@@ -219,7 +219,7 @@ func pastBentoNote(b core.PastBento) string {
 		lead = fmt.Sprintf("%s has bento's line already, line %d: a shell that reads it in a bento tab puts bento's %s first.", b.Cause.FixFile, b.Cause.FixLine, b.Program)
 	}
 	if primaryOf(b) == pastBentoRestart {
-		restart := "Restart Through bento stops this " + b.Program + " and goes on with its conversation in a claude tab beside this one, as bento's agent. A reply it is writing right now is cut off."
+		restart := "Restarts this conversation in a managed tab (interrupts any active reply)."
 		if lead == "" {
 			return restart
 		}

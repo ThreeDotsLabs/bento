@@ -155,6 +155,7 @@ func (u *SettingsView) FixedEntries(p uiview.SettingsPage) []SettingEntry {
 			at("settings:preset", "Keymap preset", strings.Join(keymap.PresetNames(), ", "), nil),
 			at("settings:reset-all", "Reset All to Default", "", nil),
 			at("settings:key-tips", "Key tips", keymap.KeyTipsLine, nil),
+			at("settings:held-keys", keymap.HeldKeysLabel(), keymap.HeldKeysLine(), nil),
 			at("settings:keys-as", "Show keys as", "Words or symbols: "+keysAsLine(), nil),
 		}
 	case uiview.PageAccounts:
@@ -162,7 +163,7 @@ func (u *SettingsView) FixedEntries(p uiview.SettingsPage) []SettingEntry {
 			at("settings:new-space-agent", core.NewSpaceAgentLabel, "The agent new spaces and the Concierge start on: Claude Code, Codex or an agent of your own.", nil),
 			at("btn:account-add", "Add Account", "A plan, an API key or a gateway such as OpenRouter, for Claude Code, Codex or an agent of your own.", nil),
 			at("btn:account-test-all", "Test All accounts", "Get each key its way and ask the agent with it.", nil),
-			at("", "Use for New Agents", "Which account new agents of each type start with.", nil),
+			at("settings:new-agents:"+NewAgentsKey(core.AgentClaude), "Use for New Agents", "New agents: the default account each agent type starts on, Claude Code, Codex or your own.", nil),
 			at("", "How the key reaches Claude Code", "Asked for when needed, or as a variable.", nil),
 		}
 	case uiview.PageDebug:

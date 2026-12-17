@@ -14,8 +14,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 )
 
-func GeneratedHeader(fsys files.FS, file string) string {
-	f, err := fsys.Open(file)
+func GeneratedHeader(fsys files.FS, dir, rel string) string {
+	f, err := files.OpenUnder(fsys, dir, rel)
 	if err != nil {
 		return ""
 	}

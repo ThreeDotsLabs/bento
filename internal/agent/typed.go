@@ -46,7 +46,12 @@ type TypedLaunch struct {
 	Env         []string `json:"env,omitempty"`
 	KeyVariable string   `json:"keyVariable,omitempty"`
 	Note        string   `json:"note,omitempty"`
+	Stop        bool     `json:"stop,omitempty"`
 }
+
+type TypedStopped struct{ Agent, Why string }
+
+func (e *TypedStopped) Error() string { return e.Agent + " didn't start: " + e.Why }
 
 var (
 	claudeNotSessions = []string{"mcp", "config", "update", "upgrade", "doctor", "install", "setup-token", "plugin", "plugins", "migrate-installer", "auth", "agents", "attach", "auto-mode", "gateway", "import", "logs", "project", "respawn", "rm", "stop", "kill", "ultrareview"}
@@ -191,6 +196,9 @@ func RunTyped(agent string, args []string, run TypedRun) error {
 		sayNotStarted(run.Stderr, agent, err)
 		return plain()
 	}
+	if l.Stop {
+		return &TypedStopped{Agent: agent, Why: l.Note}
+	}
 	if l.Note != "" {
 		fmt.Fprintln(run.Stderr, "bento: "+l.Note)
 	}
@@ -277,6 +285,10 @@ func (e *TypedNotStarted) Error() string { return e.Agent + " didn't start: " + 
 func (e *TypedNotStarted) Unwrap() error { return e.Err }
 
 func TypedFailedLine(agent string, err error) string {
+	var stopped *TypedStopped
+	if errors.As(err, &stopped) {
+		return "bento: " + stopped.Error() + "."
+	}
 	var e *TypedNotStarted
 	if errors.As(err, &e) {
 		return "bento: " + e.Error() + ". Run it again."

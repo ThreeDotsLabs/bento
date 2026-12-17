@@ -95,7 +95,7 @@ func (a *App) startRemEnvOpencode(now time.Time, paneID core.ID, wt core.Worktre
 	envIn := agentStartEnvIn{kind: sandbox.KindAgent, agent: core.AgentOpencode, pane: paneID, session: p.SessionID, sb: sp.Sandbox,
 		noTrack: a.State.Settings.AskNotToTrack}
 	if acc, _, ok := a.State.AccountFor(paneID, core.AgentOpencode); ok {
-		envIn.gets = acc.Gets
+		envIn.gets = acc.AgentGets()
 	}
 	if receiver != nil {
 		launch.DecidePermission = receiver.DecidePermission

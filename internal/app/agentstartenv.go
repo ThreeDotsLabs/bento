@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
@@ -45,14 +46,18 @@ func agentStartEnvOf(in agentStartEnvIn) agentStartEnv {
 		"BENTO_PANE_ID=" + string(in.pane),
 		"BENTO_SESSION_ID=" + in.session,
 		"BENTO_AGENT=" + in.agent.Name(),
+		"BROWSER=" + sandbox.HelperDir + "/" + mcp.BrowserShim,
 	}
+	var gets []core.KeyValue
+	var own []string
 	if in.kind == sandbox.KindAgent {
 		if in.agent.Name() == string(core.AgentClaude) && in.held {
-			e.Own = append(e.Own, "CLAUDE_ENABLE_STREAM_WATCHDOG=0")
+			own = append(own, "CLAUDE_ENABLE_STREAM_WATCHDOG=0")
 		}
-		e.Own = append(e.Own, kvEnv(in.gets)...)
+		gets = in.gets
 	}
-	e.Own = append(e.Own, core.NoTrackEnv(in.noTrack)...)
+	own = append(own, core.NoTrackEnv(in.noTrack)...)
+	e.Own = core.StartEnv(nil, gets, own)
 	return e
 }
 
@@ -124,7 +129,7 @@ func remEnvStartHello(ctx context.Context, api remenv.API, h core.RemEnv) (remen
 
 func startEnvIn(s *sandboxStart, f sandbox.Facts) agentStartEnvIn {
 	return agentStartEnvIn{kind: s.kind, agent: s.agentKind(), pane: s.paneID, session: s.sessionID, sb: s.sb, facts: f,
-		gets: s.account.Gets, held: s.key.Proxy, noTrack: s.noTrack}
+		gets: s.account.AgentGets(), held: s.key.Proxy, noTrack: s.noTrack}
 }
 
 func (a *App) remEnvEnvFacts(in agentStartEnvIn, start remenv.AgentSpec) agentStartEnvIn {

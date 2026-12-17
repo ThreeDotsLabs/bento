@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image/color"
 	"path"
 	"strings"
 
@@ -42,11 +43,22 @@ func (u *UI) searchEntry(it search.SearchItem, words []*fuzzy.Filter) uiview.Swi
 				e.Dot, e.Status, e.NoAgent = true, u.state.SpaceStatus(sp.ID), len(sp.Worktrees) == 0
 			}
 		}
+	case search.SearchCommit:
+		g := uiview.TabGlyph{Name: "commit", Icon: u.icons.Commit, Colour: theme.TextDim}
+		e.Glyph = &g
 	case search.SearchFile:
 		e.Path, e.Detail = it.Title, ""
 	case search.SearchAsk:
 		e.Strip = func(_ *kit.IconSet, gtx layout.Context, c kit.Colour) layout.Dimensions {
 			return kit.ConciergeMark(gtx, gtx.Constraints.Max.X, c)
+		}
+	}
+	if it.Off {
+		e.Dim = true
+	}
+	if it.Ticked {
+		e.Strip = func(icons *kit.IconSet, gtx layout.Context, c color.NRGBA) layout.Dimensions {
+			return kit.SmallIconColour(gtx, icons.Tick, theme.IconInline, theme.Accent)
 		}
 	}
 	e.LabelMarks, e.DetailMarks = searchMarks(words, e)

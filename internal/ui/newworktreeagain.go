@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strings"
+	"time"
 
 	"gioui.org/layout"
 
@@ -19,9 +20,12 @@ type sheetAgain struct {
 }
 
 type keptSheet struct {
-	f    *taskField
-	at   *windowview.NewTabPlace
-	seen bool
+	f                 *taskField
+	at                *windowview.NewTabPlace
+	seen              bool
+	startedAt, failed time.Time
+	notice            core.ID
+	comes             bool
 }
 
 type waitingSheet struct {
@@ -40,7 +44,7 @@ func (u *UI) keepStartedSheet(f *taskField, branch string) {
 	if s.kept == nil {
 		s.kept = map[string]keptSheet{}
 	}
-	k := keptSheet{f: f}
+	k := keptSheet{f: f, startedAt: u.now}
 	if at := u.popup.at; at != nil {
 		place := *at
 		k.at = &place
@@ -73,6 +77,7 @@ func (u *UI) HoldForSheetAgain(cmd core.Command) bool {
 }
 
 func (u *UI) pollSheetAgain() {
+	u.sheetBackDue()
 	s := &u.sheetAgain
 	if len(s.kept) > 0 && len(s.waiting) == 0 {
 		for key, k := range s.kept {
@@ -85,7 +90,7 @@ func (u *UI) pollSheetAgain() {
 			}
 		}
 	}
-	if len(s.waiting) == 0 || u.popup.Kind != uiview.PopupNone || u.dialog.kind != uiview.DialogNone {
+	if len(s.waiting) == 0 || u.Modal() != "" {
 		return
 	}
 	w := s.waiting[0]
@@ -104,7 +109,7 @@ func (u *UI) pollSheetAgain() {
 	if !ok {
 		space, _, _ := strings.Cut(w.key, "\x00")
 		u.openNewWorktree(core.ID(space))
-		if f := u.popup.task; f != nil {
+		if f := u.popup.task; f != nil && !f.given.on {
 			f.branch.SetText(w.branch)
 			f.edited = true
 		}
@@ -144,6 +149,7 @@ func (u *UI) reopenSheet(k keptSheet, draft bool) {
 		f.text.SetText(sp.TaskDraft)
 		f.images.reset(sp.TaskDraftImages)
 	}
+	f.given.on, f.given.came = true, time.Time{}
 	f.text.SetCaret(f.text.Len(), f.text.Len())
 	u.openPopup(popupState{PopupList: uiview.PopupList{Kind: uiview.PopupNewTab}})
 	u.popup.at = k.at

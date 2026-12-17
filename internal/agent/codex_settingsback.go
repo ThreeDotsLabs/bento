@@ -9,12 +9,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/settingsback"
 )
 
 func codexSettingsBack(fsys files.FS, private, source string, gave []byte, dir string, seen *settingsback.Seen) error {
-	now, err := fsys.ReadFile(private)
+	now, agentAt, err := readPrivateConfig(fsys, private)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -45,12 +46,9 @@ func codexSettingsBack(fsys files.FS, private, source string, gave []byte, dir s
 	if err != nil {
 		return fmt.Errorf("your %s: %w", source, err)
 	}
-	var macAt, agentAt time.Time
+	var macAt time.Time
 	if st, err := fsys.Stat(source); err == nil {
 		macAt = st.ModTime()
-	}
-	if pst, err := fsys.Stat(private); err == nil {
-		agentAt = pst.ModTime()
 	}
 	macKeyAt := func(string) time.Time { return macAt }
 	if b, err := fsys.ReadFile(times); times != "" && err == nil {
@@ -90,6 +88,27 @@ func codexSettingsBack(fsys files.FS, private, source string, gave []byte, dir s
 	return fsys.Rename(name+".tmp", name)
 }
 
+const maxPrivateConfig = 8 << 20
+
+func readPrivateConfig(fsys files.FS, file string) ([]byte, time.Time, error) {
+	root, err := files.OpenFenced(fsys, filepath.Dir(file))
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	defer root.Close()
+	f, err := files.OpenPlain(root, filepath.Base(file))
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	b, err := files.ReadAllMax(f, file, maxPrivateConfig)
+	return b, st.ModTime(), err
+}
+
 func sameValue(a, b settingsback.Values, key string) bool {
 	x, xok := a[key]
 	y, yok := b[key]
@@ -109,7 +128,7 @@ type codexLook struct {
 func lookAtCodexConfig(fsys files.FS, file string) *codexLook {
 	l := &codexLook{fsys: fsys, file: file, done: make(chan struct{})}
 	l.note()
-	go func() {
+	crash.Go("looking at Codex's config", func() {
 		t := time.NewTicker(codexLookEvery)
 		defer t.Stop()
 		for {
@@ -120,27 +139,23 @@ func lookAtCodexConfig(fsys files.FS, file string) *codexLook {
 				l.note()
 			}
 		}
-	}()
+	})
 	return l
 }
 
 func (l *codexLook) note() {
-	st, err := l.fsys.Stat(l.file)
+	b, at, err := readPrivateConfig(l.fsys, l.file)
 	if err != nil {
 		return
 	}
-	if at, ok := l.seen.Mtime(l.file); ok && at.Equal(st.ModTime()) {
-		return
-	}
-	b, err := l.fsys.ReadFile(l.file)
-	if err != nil {
+	if was, ok := l.seen.Mtime(l.file); ok && was.Equal(at) {
 		return
 	}
 	v, err := settingsback.ReadTOML(b, settingsback.CodexKeys)
 	if err != nil {
 		return
 	}
-	l.seen.Note(l.file, v, st.ModTime(), time.Now())
+	l.seen.Note(l.file, v, at, time.Now())
 }
 
 func (l *codexLook) stop() *settingsback.Seen {

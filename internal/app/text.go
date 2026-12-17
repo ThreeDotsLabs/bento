@@ -73,6 +73,9 @@ func (a *App) DiffText(wt core.ID, pr int, branch bool, scope core.CommitScope, 
 
 func (a *App) textSource(wt core.ID, pr int, branch bool, scope core.CommitScope) (dir, rev string, ok bool) {
 	switch {
+	case !scope.All() && pr == 0:
+		dir, ok := a.worktreeDir(wt)
+		return dir, scope.To, ok
 	case !scope.All():
 		dir, _, _, ok := a.reviewRange(wt, pr)
 		return dir, scope.To, ok

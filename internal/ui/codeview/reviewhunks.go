@@ -15,6 +15,8 @@ import (
 
 func (v *DiffPane) markKey(wt core.Worktree, sel string, carry bool) string {
 	switch {
+	case v.Commit != "":
+		return uiview.CommitFileKey(v.Commit, sel)
 	case v.Branch:
 		return uiview.BranchFileKey(sel)
 	case v.Pr > 0:
@@ -29,6 +31,8 @@ func (v *DiffPane) markKey(wt core.Worktree, sel string, carry bool) string {
 
 func (v *DiffPane) ownMarkKey(sel string) string {
 	switch {
+	case v.Commit != "":
+		return uiview.CommitFileKey(v.Commit, sel)
 	case v.Branch:
 		return uiview.BranchFileKey(sel)
 	case v.Pr > 0:

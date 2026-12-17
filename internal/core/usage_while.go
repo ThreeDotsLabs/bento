@@ -50,7 +50,7 @@ func (a *applier) applyBudgetWhile(cmd Command) error {
 		return a.endWhileNow()
 	case RestoreBudgetWhile:
 		if a.s.While != nil {
-			return ValidationError{"a budget for a while runs already, until " + usageClock(a.s.While.Until, a.now)}
+			return ValidationError{"a budget for a while is already active until " + usageClock(a.s.While.Until, a.now)}
 		}
 		w := c.While
 		a.s.While = &w
@@ -60,7 +60,7 @@ func (a *applier) applyBudgetWhile(cmd Command) error {
 	case AllowWhileMore:
 		w := a.s.While
 		if w == nil {
-			return ValidationError{"no budget for a while runs"}
+			return ValidationError{"no budget for a while is active"}
 		}
 		if w.More == nil {
 			w.More = map[ID]int{}
@@ -86,13 +86,13 @@ func (a *applier) applyBudgetWhile(cmd Command) error {
 
 func (a *applier) startWhile(c StartBudgetWhile) error {
 	if w := a.s.While; w != nil {
-		return ValidationError{"a budget for a while runs already, until " + usageClock(w.Until, a.now) + ": end it first"}
+		return ValidationError{"a budget for a while is already active until " + usageClock(w.Until, a.now) + "; end it first"}
 	}
 	if c.Percent < 1 || c.Percent > 100 {
-		return ValidationError{"A budget for a while is between 1 and 100% of a week."}
+		return ValidationError{"A budget for a while must be between 1% and 100% of a week."}
 	}
 	if !c.Until.After(a.now) {
-		return ValidationError{"A budget for a while ends at a time to come."}
+		return ValidationError{"End time must be in the future."}
 	}
 	w := &BudgetWhile{Started: a.now, Until: c.Until, Percent: c.Percent}
 	for _, acc := range a.s.usageAccounts() {
@@ -305,10 +305,10 @@ func (a *applier) endWhileNow() error {
 	a.judge(run)
 	n := Notice{Kind: UsageBudgetNotice, Info: true, Until: a.now.Add(BudgetUndoFor),
 		Title:   "Budget until " + usageClock(w.Until, a.now) + " ended",
-		Body:    "Nothing holds bento's agents together until you set another.",
+		Body:    "No shared budget applies until you set another.",
 		Actions: []NoticeAction{{Label: "Undo", Cmd: RestoreBudgetWhile{While: *w}}}}
 	if len(held) > 0 {
-		n.Body = agentsCount(len(held)) + " " + forCount(len(held), "is", "are") + " held by it no longer. " + n.Body
+		n.Body = agentsCount(len(held)) + " " + forCount(len(held), "is", "are") + " no longer held. " + n.Body
 	}
 	return a.apply(AddNotice{Notice: n})
 }
@@ -336,7 +336,7 @@ func (a *applier) sayWhileEnded(run *judgeRun) {
 	}
 	n := Notice{Kind: UsageBudgetNotice, Info: true, Title: "Budget until " + usageClock(w.Until, run.now) + " ended"}
 	if len(run.whileHeld) == 0 {
-		n.Body, n.Until = "It held no agent.", run.now.Add(BudgetUndoFor)
+		n.Body, n.Until = "No agents were held.", run.now.Add(BudgetUndoFor)
 		_ = a.apply(AddNotice{Notice: n})
 		return
 	}
@@ -373,7 +373,7 @@ func (a *applier) sayWhileEnded(run *judgeRun) {
 		}
 	}
 	if went > 0 {
-		body = append(body, fmt.Sprintf("%d went on by %s at %s.", went, forCount(went, "itself", "themselves"), usageClock(w.Until, run.now)))
+		body = append(body, fmt.Sprintf("%d resumed automatically at %s.", went, usageClock(w.Until, run.now)))
 	}
 	n.Body = strings.Join(body, " ")
 	a.resumeOffer(&n, ended)

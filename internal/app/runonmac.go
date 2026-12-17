@@ -38,6 +38,7 @@ type runArgs struct {
 	Notice   string   `json:"notice"`
 	Language string   `json:"language"`
 	Path     string   `json:"path"`
+	Runtime  string   `json:"runtime"`
 	When     string   `json:"when"`
 	Why      string   `json:"why"`
 	Ref      string   `json:"ref"`
@@ -93,6 +94,9 @@ func (a *App) runOnMac(now time.Time, caller coreCaller, raw json.RawMessage) (c
 	}
 	if err != nil {
 		return row, "", err
+	}
+	if w := a.rowWaits(row); w != nil && !a.allowStaged(caller, nil, w.SpaceID) {
+		return row, "", toolWaits{w}
 	}
 	if args.What != core.RunWhatBento {
 		p[core.HandParamWhere] += " · " + core.AsYouOnTheMac
@@ -353,6 +357,9 @@ func (a *App) gitTerminalRow(sc toolScope, row *core.ApprovalItem, args runArgs)
 }
 
 func (a *App) serverRow(sc toolScope, row *core.ApprovalItem, args runArgs) error {
+	if args.Op == "remove_runtime" {
+		return a.removeRuntimeRow(row, args)
+	}
 	l, ok := lang.ByID(strings.ToLower(strings.TrimSpace(args.Language)))
 	if !ok || l.Server == nil {
 		var ids []string
@@ -369,6 +376,12 @@ func (a *App) serverRow(sc toolScope, row *core.ApprovalItem, args runArgs) erro
 	switch args.Op {
 	case "install", "update":
 		st := a.serverState(l)
+		if n := st.Needs; n != nil && n.Button != "" {
+			row.Params[core.RunParamCommand] = n.Command + " (opens its installer, which asks before it downloads)"
+			row.Params[core.HandParamWhere] = "this Mac, for every program on it"
+			row.Title, row.Verb = n.Button+" for "+name, "Install"
+			return nil
+		}
 		if n := st.Needs; n != nil {
 			msg := fmt.Sprintf("%s needs %s: %s; "+oswords.Say("nothing installs until this Mac has it"), name, n.What, n.Found)
 			if n.Command != "" {
@@ -398,8 +411,39 @@ func (a *App) serverRow(sc toolScope, row *core.ApprovalItem, args runArgs) erro
 		row.Params[core.RunParamPath] = filepath.ToSlash(args.Path)
 		row.Params[core.RunParamCommand] = name + " (restarted)"
 		row.Title, row.Verb = "Restart "+name+" in "+wt.DisplayName(), "Restart"
+	case "run_setup":
+		return a.runSetupRow(sc, row, args, l)
+	case "get_runtime":
+		_, wt, err := a.runWorktree(sc, row, args.Worktree)
+		if err != nil {
+			return err
+		}
+		path := filepath.ToSlash(args.Path)
+		if lang.ForPath(path).ID != l.ID {
+			return fmt.Errorf("path is a %s file of %s whose project lacks something", l.Name, wt.DisplayName())
+		}
+		st := a.LangStatus(wt.ID, path)
+		switch f := st.Fix; {
+		case f == nil:
+			return fmt.Errorf("%s says nothing is missing that bento can get for %s: read_language_server_log says what it says", name, wt.DisplayName())
+		case f.Command != "":
+			return fmt.Errorf("%s needs no download: its own %q wasn't run there (op run_setup)", wt.DisplayName(), f.Command)
+		case f.None != "":
+			return errors.New(f.None)
+		case f.Busy != "":
+			return errors.New(f.Busy + " already")
+		default:
+			note := f.Note
+			if note == "" {
+				note = "downloads it into bento's data folder"
+			}
+			row.Params[core.RunParamPath] = path
+			row.Params[core.RunParamCommand] = "get " + f.Title + " (" + note + ")"
+			row.Params[core.HandParamWhere] = "bento's data folder, for every project that needs it"
+			row.Title, row.Verb = "Get "+f.Title+" for "+wt.DisplayName(), "Get"
+		}
 	default:
-		return errors.New("op is install, update or restart")
+		return errors.New("op is install, update, restart, get_runtime, run_setup or remove_runtime")
 	}
 	return nil
 }
@@ -422,6 +466,14 @@ func (a *App) bentoRow(sc toolScope, row *core.ApprovalItem, args runArgs) error
 		st := a.Updates.Snapshot()
 		if !st.Ready && !st.Available {
 			return errors.New("no update of bento is waiting: its title bar says when one is")
+		}
+		if cmd := a.updateCommand(); cmd != "" {
+			row.Params[core.RunParamOp], row.Params[core.RunParamCommand] = args.Op, cmd
+			row.Params[core.HandParamWhere] = core.TerminalName + " · a shell on your Mac, as you"
+			row.Params[core.ParamReach] = core.ReachEvery
+			row.Title, row.Verb = "Open a shell with bento's update typed", "Open Shell"
+			row.Facts = append(row.Facts, core.RowFact{Kind: core.FactWaits, Text: "Typed at its prompt, not run: it runs only when you press " + core.ReturnKey() + " there. Then Restart to Update is in the title bar."})
+			return nil
 		}
 		row.Params[core.RunParamCommand] = "update bento, then restart into it"
 		row.Title, row.Verb = "Update and restart bento", "Update and Restart"
@@ -571,7 +623,16 @@ func (a *App) namedCommands(sc toolScope) string {
 			servers = append(servers, g.ID+" ("+g.Server.Name()+")")
 		}
 	}
-	fmt.Fprintf(&b, "- what language_server, op install / update / restart: %s\n", strings.Join(servers, ", "))
+	fmt.Fprintf(&b, "- what language_server, op install / update / restart, or get_runtime (what the project of a file is built with and its server says is missing: a Java, a .NET SDK) or run_setup (its own set-up command when nobody ran it there: npm install): %s\n", strings.Join(servers, ", "))
+	if got, known := a.langRuntimesSoon(); !known {
+		b.WriteString("- what language_server, op remove_runtime: bento is still reading what it downloaded; call run_on_mac again in a moment\n")
+	} else if len(got) > 0 {
+		var list []string
+		for _, g := range got {
+			list = append(list, g.Title+" (got for "+g.For+")")
+		}
+		fmt.Fprintf(&b, "- what language_server, op remove_runtime, runtime: %s\n", strings.Join(list, ", "))
+	}
 	if sc.space == "" && a.RestartBento != nil {
 		b.WriteString("- what bento, op restart")
 		if a.Updates != nil && a.Updates.Snapshot().Available {
@@ -613,6 +674,25 @@ func (a *App) executeRunOnMac(now time.Time, it core.ApprovalItem, done rowDone)
 		case "restart":
 			a.RestartServer(wtID, p[core.RunParamPath])
 			done(rowResult{Note: "restarted"})
+		case "run_setup":
+			if st := a.LangStatus(wtID, p[core.RunParamPath]); st.Fix == nil || st.Fix.Command != p[core.RunParamCommand] {
+				done.onErr(errors.New("what is missing there changed since the card was staged: stage it again"))
+				return
+			}
+			if err := a.RunSetup(now, wtID, p[core.RunParamPath], true); err != nil {
+				done.onErr(err)
+				return
+			}
+			done(rowResult{Note: "running in a new shell tab of the worktree; the language server starts again when it is done"})
+		case "get_runtime":
+			a.GetRuntime(wtID, p[core.RunParamPath])
+			done(rowResult{Note: "downloading: the strip above the file shows how it goes, and its server starts again with it"})
+		case "remove_runtime":
+			if !a.removeRuntimeNamed(p[core.RunParamRuntime]) {
+				done.onErr(errors.New(p[core.RunParamRuntime] + " isn't there any more"))
+				return
+			}
+			done(rowResult{Note: "removed"})
 		default:
 			a.installServer(p[core.RunParamLanguage])
 			done(rowResult{Note: "installing: the editor's bar shows how it goes"})
@@ -620,6 +700,16 @@ func (a *App) executeRunOnMac(now time.Time, it core.ApprovalItem, done rowDone)
 	case core.RunWhatCommand:
 		a.runCommand(now, it, done)
 	case core.RunWhatBento:
+		if p[core.RunParamWhen] == "" {
+			cmd := a.updateCommand()
+			if cmd == "" {
+				done(rowResult{Note: "nothing left to run: Restart to Update is in the title bar"})
+				return
+			}
+			a.typeUpdate(now, cmd)
+			done(rowResult{Note: "“" + cmd + "” typed in the " + core.TerminalName + " window, not run: the user runs it, then Restart to Update is in the title bar"})
+			return
+		}
 		a.bentoRestart = &pendingRestart{update: p[core.RunParamOp] == "update", now: p[core.RunParamWhen] == core.RunNow, done: done, actor: cmp.Or(a.actor, analytics.Bento)}
 		if a.bentoRestart.update && !a.Updates.Snapshot().Ready {
 			a.Updates.Start()

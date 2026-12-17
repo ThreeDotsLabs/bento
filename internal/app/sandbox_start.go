@@ -47,6 +47,8 @@ import (
 
 type sandboxStart struct {
 	kind                                 string
+	skillsLeft                           []string
+	heldLeft                             []string
 	noSocket                             string
 	cols, rows                           int
 	at                                   string
@@ -238,6 +240,9 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 		a.apply(now, startFailed(paneID, err))
 		a.agentStartFailed(paneID, err)
 		return
+	}
+	if kind == sandbox.KindShell {
+		a.apply(now, core.SetPaneReach{PaneID: paneID, Reach: core.SandboxReachOf(sb)})
 	}
 	if sb.Type != core.SandboxDocker && sb.Type != core.SandboxVM {
 		a.startSeatbelt(now, paneID, kind, resume)
@@ -504,7 +509,11 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	if hasStep(s.steps, stepApprovals) {
 		enter(stepApprovals, "")
 	}
-	if pending := sandbox.Ungranted(s.sb, s.sp, fingerprint, s.settings); len(pending) > 0 {
+	if pending := sandbox.Ungranted(s.sb, s.sp, fingerprint, s.settings, sandboxAllowed(s.sp, s.settings)); len(pending) > 0 {
+		if err := sandbox.NotAllowedIn(pending); err != nil {
+			fail(err)
+			return
+		}
 		update(func(p *core.PaneSandbox) {
 			p.Phase, p.Progress, p.Pending = core.PhaseNeedsGrant, "", grantItems(pending)
 		})
@@ -695,6 +704,8 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		fail(err)
 		return
 	}
+	var binds bindCheck
+	plan.Mounts, binds, s.heldLeft = heldBinds(a.Files, plan.Mounts)
 	if sandbox.MainCheckoutGitWritable(s.sb, facts) {
 		s.mainGitCommon = g.Common
 	}
@@ -748,7 +759,13 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	enter(stepContainer, "")
 	done = s.step("Container")
 	removeLeftOfPane(ctx, eng, s)
-	id, err := eng.Create(ctx, name, plan, s.termSize())
+	if err := binds.again(a.Files, plan.Mounts); err != nil {
+		done(err)
+		a.dropBoot(bootTok)
+		fail(err)
+		return
+	}
+	id, err := eng.Create(ctx, name, binds.forEngine(plan, s.sb.Type == core.SandboxVM), s.termSize())
 	done(err)
 	if err != nil {
 		a.dropBoot(bootTok)
@@ -777,6 +794,8 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		amber = append(amber, "Secret "+name+" didn't resolve")
 	}
 	amber = append(amber, svcProblems...)
+	amber = append(amber, s.skillsLeft...)
+	amber = append(amber, s.heldLeft...)
 	if noSocket != "" {
 		amber = append(amber, noSocket)
 	}
@@ -1052,11 +1071,7 @@ func (a *App) engineNow(ctx context.Context, s *sandboxStart) (sandbox.Engine, d
 	if a.Sandbox.Engine != nil {
 		return a.Sandbox.Engine, a.Sandbox.EngineInfo, nil
 	}
-	det := s.det
-	if !s.detected {
-		det = a.sandboxDetect()(ctx)
-	}
-	e, ok := det.Engine(s.settings.Engine)
+	e, det, ok := a.engineFound(ctx, s)
 	if !ok {
 		if down, isDown := det.Down(); isDown {
 			return nil, detect.Engine{}, analytics.WrapFailure(engineDown{name: down.Name, key: down.Endpoint, problem: oswords.Say(det.Problem())}, engineProblem(det))
@@ -1082,6 +1097,24 @@ func (a *App) engineNow(ctx context.Context, s *sandboxStart) (sandbox.Engine, d
 	return c, e, nil
 }
 
+func (a *App) engineFound(ctx context.Context, s *sandboxStart) (detect.Engine, detect.Detection, bool) {
+	if !s.detected {
+		det := a.sandboxDetect()(ctx)
+		e, ok := det.Engine(s.settings.Engine)
+		return e, det, ok
+	}
+	det := s.det
+	if e, ok := det.Engine(s.settings.Engine); ok {
+		return e, det, true
+	}
+	det.Engines = a.sandboxEngines()(ctx)
+	e, ok := det.Engine(s.settings.Engine)
+	if ok {
+		a.post(func() { a.sbx.detection.Engines = det.Engines })
+	}
+	return e, det, ok
+}
+
 func (a *App) sandboxImage(s *sandboxStart, main string) (ref string, build *sandbox.BuildRequest, fingerprint string, err error) {
 	if s.sb.Image.Dockerfile == "" {
 		return image.Tag(), &sandbox.BuildRequest{Tag: image.Tag(), Context: image.Context(), Dockerfile: "Dockerfile", Labels: map[string]string{sandbox.LabelManaged: "true"}}, "", nil
@@ -1095,7 +1128,14 @@ func (a *App) sandboxImage(s *sandboxStart, main string) (ref string, build *san
 	if err != nil || strings.HasPrefix(rel, "..") {
 		return "", nil, "", saidErr{fmt.Errorf("The Dockerfile %s isn't inside its build folder.", s.sb.Image.Dockerfile)}
 	}
-	tarball, fp, err := contextTar(a.Files, ctxDir)
+	if err := inCheckout(a.Files, main, ctxDir, dockerfile); err != nil {
+		return "", nil, "", saidErr{fmt.Errorf("The build folder %s of %s leads out of its checkout: %w.", cmp.Or(s.sb.Image.Context, filepath.Dir(s.sb.Image.Dockerfile)), s.sb.Image.Dockerfile, err)}
+	}
+	walk := ctxDir
+	if real, err := a.Files.EvalSymlinks(ctxDir); err == nil {
+		walk = real
+	}
+	tarball, fp, err := contextTar(a.Files, main, walk)
 	if err != nil {
 		return "", nil, "", buildFolderUnread(main, ctxDir, err)
 	}
@@ -1145,6 +1185,11 @@ func (a *App) ensureImageThere(ctx context.Context, eng sandbox.Engine, ref stri
 	}
 	if exists && fp != "" {
 		if cfg, err := eng.ImageConfig(ctx, ref); err == nil && cfg.Labels[labelFingerprint] != fp {
+			exists = false
+		}
+	}
+	if exists && fp == "" && build != nil {
+		if cfg, err := eng.ImageConfig(ctx, ref); err == nil && cfg.Labels[labelFingerprint] != "" {
 			exists = false
 		}
 	}
@@ -1388,14 +1433,13 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 		_, f.ReceiverSocket = a.bentoInContainer(s.sb)
 	}
 	if hp := g.HooksPath; hp != "" && strings.HasPrefix(hp, s.worktree+"/") {
-		if err := a.Files.MkdirAll(hp, 0o755); err != nil {
+		if err := makeHooksIn(a.Files, s.worktree, hp); err != nil {
 			return f, fileFailed("bento couldn't make the worktree's hooks folder", err)
 		}
 	}
 	if !g.Linked {
-		tbd := filepath.Join(s.worktree, sandbox.SettingsDir)
-		if err := a.Files.MkdirAll(tbd, 0o755); err != nil {
-			return f, fileFailed("bento couldn't make the worktree's "+sandbox.SettingsDir+" folder", err)
+		if err := settingsFolder(a.Files, s.worktree); err != nil {
+			return f, settingsFolderFailed(a.Files, s.worktree, "the worktree's", err)
 		}
 	}
 	if s.sb.Worktrees == core.WorktreesWrite {
@@ -1403,9 +1447,8 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 			if !o.Main {
 				continue
 			}
-			tbd := filepath.Join(o.Path, sandbox.SettingsDir)
-			if err := a.Files.MkdirAll(tbd, 0o755); err != nil {
-				return f, fileFailed("bento couldn't make the main checkout's "+sandbox.SettingsDir+" folder", err)
+			if err := settingsFolder(a.Files, o.Path); err != nil {
+				return f, settingsFolderFailed(a.Files, o.Path, "the main checkout's", err)
 			}
 		}
 	}
@@ -1463,7 +1506,7 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 	}
 	next(stepSandboxFolders)
 	if s.sb.Skills != core.SkillsOff {
-		f.Skills = skillsFolders(a.Files, f.Agent, claudeHome, a.terminalCodexHome(), macHome)
+		f.Skills, s.skillsLeft = a.skillHoldFor(s.sp, s.sb, s.settings).hold(skillsFolders(a.Files, f.Agent, claudeHome, a.terminalCodexHome(), macHome))
 	}
 	for _, name := range []string{"paste", "empty"} {
 		if err := a.Files.MkdirAll(filepath.Join(cache, name), 0o755); err != nil {
@@ -1492,6 +1535,7 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 	downloads, _ := inspect.GoDownloads(a.Files, modCache)
 	f.GoPrivate = private
 	f.Caches = caches.Resolve(s.settings.InstallID, s.sp.ID, choices, macHome, downloads, a.Files.Getenv)
+	makeMacCaches(a.Files, f.Caches)
 	for i, c := range f.Caches {
 		if c.MacRead == "" {
 			continue
@@ -1501,6 +1545,14 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 		}
 	}
 	return f, nil
+}
+
+func makeMacCaches(fsys files.FS, cs []sandbox.CacheMount) {
+	for _, c := range cs {
+		if c.Strategy == core.CacheMac && c.MacPath != "" {
+			makeMissing(fsys, c.MacPath)
+		}
+	}
 }
 
 func (a *App) bentoEnv(s *sandboxStart, bootTok string) []string {
@@ -1514,10 +1566,13 @@ func (a *App) bentoEnv(s *sandboxStart, bootTok string) []string {
 
 func (a *App) sandboxBoot(ctx context.Context, s *sandboxStart, main string, f sandbox.Facts) (sandbox.Boot, []string, error) {
 	b := sandbox.Boot{Kind: s.kind, Env: map[string]string{}, OwnClaude: s.sb.Image.OwnClaude, Root: sandbox.RootAllowed(s.sb), ShellIntegration: s.integ != ""}
-	approved := func(cmd string) bool { return s.settings.Granted(core.GrantCommand, s.sp.ID, s.sp.Repo(), cmd) }
+	may := secretsMay(s.sp, s.settings)
 	var missing []string
 	for _, sec := range s.sb.Secrets {
 		if !sec.InSandbox() {
+			continue
+		}
+		if sec.LeftOut() {
 			continue
 		}
 		if sec.Group == core.SecretSignIn || sec.Name == "CLAUDE_CODE_OAUTH_TOKEN" {
@@ -1526,7 +1581,7 @@ func (a *App) sandboxBoot(ctx context.Context, s *sandboxStart, main string, f s
 		if s.kind != sandbox.KindAgent && sec.Delivery != core.DeliverAll && sec.Delivery != core.DeliverFile {
 			continue
 		}
-		v, st := a.resolver().Resolve(ctx, s.sp.ID, main, sec, approved, false)
+		v, st := a.resolver().Resolve(ctx, s.sp.ID, main, sec, may, false)
 		if v.Empty() {
 			if sec.Required {
 				return b, nil, fmt.Errorf("The secret %s couldn't be read. %s", sec.Name, st.Err)
@@ -1675,11 +1730,17 @@ func sandboxAgentFlags(askKey bool, ask, deny []string, repo mcp.Answers, mode s
 	if toolsURL != "" {
 		cfg = concierge.Config(toolsURL)
 	}
-	if cfg = withServers(cfg, servers); cfg != "" {
+	if cfg = agent.WithRepoServers(withServers(cfg, servers), repo.Servers); cfg != "" {
 		flags = append(flags, "--mcp-config", cfg)
 	}
 	if toolsURL != "" {
 		flags = append(flags, "--allowedTools", "mcp__bento__*")
+	}
+	if repo.Strict {
+		flags = append(flags, agent.StrictMCPFlag)
+	}
+	if repo.NoRepoSettings {
+		flags = append(flags, agent.RepoSettingsOff...)
 	}
 	return flags
 }
@@ -1984,7 +2045,7 @@ func (a *App) sweepSandboxes() {
 			mains = append(mains, expandHome(a.Files, sp.Path))
 		}
 	}
-	s := &sandboxStart{settings: a.State.Sandboxing}
+	s := &sandboxStart{settings: settingsSnapshot(a.State.Sandboxing)}
 	keptPanes, keptDirs := a.keptSandboxes()
 	keep := func(c sandbox.Container) bool { return keptPanes[c.Labels[sandbox.LabelPane]] }
 	anyVM = anyVM && (a.Sandbox.VM != nil || a.Sandbox.Engine == nil)
@@ -2184,4 +2245,135 @@ func bentoPortsOf(port int) []int {
 		return nil
 	}
 	return []int{port}
+}
+
+func settingsFolder(fsys files.FS, checkout string) error {
+	or, err := fsys.OpenRoot(checkout)
+	if err != nil {
+		return err
+	}
+	r, err := files.Fence(or)
+	if err != nil {
+		or.Close()
+		return err
+	}
+	defer r.Close()
+	return r.MkdirAll(sandbox.SettingsDir, 0o755)
+}
+
+func settingsFolderFailed(fsys files.FS, checkout, whose string, err error) error {
+	if errors.Is(err, files.ErrFenced) {
+		p := filepath.Join(checkout, sandbox.SettingsDir)
+		where := tildeHome(fsys, p)
+		st, lerr := fsys.Lstat(p)
+		switch {
+		case lerr == nil && st.Mode()&os.ModeSymlink != 0:
+			return sentenceErr{text: where + " is a link, and a sandbox starts only where .bento is a folder: make it one, then start again.", err: err}
+		case lerr == nil && !st.IsDir():
+			return sentenceErr{text: where + " is a file, and a sandbox starts only where .bento is a folder: make it one, then start again.", err: err}
+		}
+		return sentenceErr{text: where + " changed while Bento opened it: start again.", err: err}
+	}
+	return fileFailed("bento couldn't make "+whose+" "+sandbox.SettingsDir+" folder", err)
+}
+
+func inCheckout(fsys files.FS, main string, paths ...string) error {
+	root, err := fsys.EvalSymlinks(main)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, p := range paths {
+		real, err := fsys.EvalSymlinks(p)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return err
+		}
+		if rel, err := filepath.Rel(root, real); err != nil || rel == ".." || strings.HasPrefix(rel, "../") || filepath.IsAbs(rel) {
+			return fmt.Errorf("%s is %s", p, real)
+		}
+	}
+	return nil
+}
+
+func heldBinds(fsys files.FS, mounts []sandbox.Mount) ([]sandbox.Mount, bindCheck, []string) {
+	written := writtenBinds(fsys, mounts)
+	check := bindCheck{}
+	out := mounts[:0:0]
+	var left []string
+	for _, m := range mounts {
+		if localBind(m) {
+			held, link, ok := heldPath(fsys, m.Source, written)
+			if !ok {
+				log.Printf("sandbox: %s is left out of the start: a link inside a folder the sandbox writes leads there", m.Source)
+				left = append(left, heldLeftOut(m.Source, link))
+				continue
+			}
+			check[m.Source] = held
+		}
+		out = append(out, m)
+	}
+	return out, check, left
+}
+
+type bindCheck map[string]string
+
+func (c bindCheck) again(fsys files.FS, mounts []sandbox.Mount) error {
+	written := writtenBinds(fsys, mounts)
+	for _, m := range mounts {
+		was, checked := c[m.Source]
+		if !localBind(m) || !checked {
+			continue
+		}
+		if held, _, ok := heldPath(fsys, m.Source, written); !ok || held != was {
+			return fmt.Errorf("%s changed while the sandbox started: a link was put on its way, which may be an agent's. Nothing was started: start again, and Bento leaves it out", m.Source)
+		}
+	}
+	return nil
+}
+
+func (c bindCheck) forEngine(p sandbox.Plan, vm bool) sandbox.Plan {
+	if vm {
+		return p
+	}
+	mounts := slices.Clone(p.Mounts)
+	for i, m := range mounts {
+		if held, ok := c[m.Source]; ok && localBind(m) {
+			mounts[i].Source = held
+		}
+	}
+	p.Mounts = mounts
+	p.Labels = maps.Clone(p.Labels)
+	if p.Labels == nil {
+		p.Labels = map[string]string{}
+	}
+	p.Labels[sandbox.LabelHeldBinds] = "1"
+	return p
+}
+
+func localBind(m sandbox.Mount) bool {
+	if m.Kind != sandbox.Bind || m.Source == "" {
+		return false
+	}
+	_, _, remote := remEnvSplit(m.Source)
+	return !remote
+}
+
+func writtenBinds(fsys files.FS, mounts []sandbox.Mount) []string {
+	var written []string
+	for _, m := range mounts {
+		if !localBind(m) || m.ReadOnly {
+			continue
+		}
+		src := m.Source
+		if r, err := fsys.EvalSymlinks(src); err == nil {
+			src = r
+		}
+		written = append(written, filepath.Clean(src))
+	}
+	return written
 }

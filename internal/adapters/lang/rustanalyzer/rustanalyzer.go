@@ -1,6 +1,7 @@
 package rustanalyzer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,22 +27,80 @@ var Pins = langkit.Pins{
 }
 
 func asset(target string, size int64, sum string) langkit.Asset {
+	return assetOf(PinnedRelease, target, size, sum)
+}
+
+func assetOf(release, target string, size int64, sum string) langkit.Asset {
 	return langkit.Asset{
-		URL:    "https://github.com/" + Repo + "/releases/download/" + PinnedRelease + "/rust-analyzer-" + target + ".gz",
+		URL:    "https://github.com/" + Repo + "/releases/download/" + release + "/rust-analyzer-" + target + ".gz",
 		SHA256: sum, Size: size, Format: langkit.Gz, File: "rust-analyzer",
 	}
 }
 
-type Adapter struct {
-	Download langkit.Fetch
-	Platform langkit.Platform
-	Assets   langkit.Pins
+const (
+	PinnedNeeds  = "1.98"
+	OlderRelease = "2026-05-25"
+	OlderNeeds   = "1.78"
+)
+
+var OlderPins = langkit.Pins{
+	langkit.DarwinARM64: assetOf(OlderRelease, "aarch64-apple-darwin", 16399991, "66c4ef8e018770ea77bad0fd7110207aafbcf9a286cf4c12bb40fc17a108b389"),
+	langkit.DarwinAMD64: assetOf(OlderRelease, "x86_64-apple-darwin", 16887292, "e5f2f368c6b18fa3b6d1cb6fe2cedfbbdffa50469822cb07219f042cb10f4ce7"),
+	langkit.LinuxARM64:  assetOf(OlderRelease, "aarch64-unknown-linux-gnu", 17123175, "d010d21e0328bd2193e50601867bcbdc41d9a14b3636c5e420ba8dd89cd2a322"),
+	langkit.LinuxAMD64:  assetOf(OlderRelease, "x86_64-unknown-linux-gnu", 17388746, "1f5b5dbd12109b9959c56092a0ca4222b834094b66fba2998422adf6c5a1b51c"),
 }
 
-func (a Adapter) pin() (langkit.Asset, bool) {
-	pins := a.Assets
+func rustc(ctx context.Context, env server.Env) string {
+	path, err := env.LookPath("rustc")
+	if err != nil {
+		return ""
+	}
+	out, err := langkit.Output(ctx, env, path, "--version")
+	if err != nil {
+		return ""
+	}
+	fields := strings.Fields(out)
+	if len(fields) < 2 || fields[0] != "rustc" {
+		return ""
+	}
+	return fields[1]
+}
+
+func releaseFor(rust string) string {
+	switch {
+	case rust == "" || langkit.CompareVersions(rust, PinnedNeeds) >= 0:
+		return PinnedRelease
+	case langkit.CompareVersions(rust, OlderNeeds) >= 0:
+		return OlderRelease
+	}
+	return ""
+}
+
+func shortRust(rust string) string {
+	parts := strings.SplitN(rust, ".", 3)
+	if len(parts) < 2 {
+		return rust
+	}
+	return parts[0] + "." + parts[1]
+}
+
+func tooOld(rust string) *server.Needs {
+	return &server.Needs{How: "works with", What: "Rust " + OlderNeeds + " or newer", Short: "a newer Rust", Found: "this Mac's Rust is " + rust}
+}
+
+type Adapter struct {
+	Download      langkit.Fetch
+	Platform      langkit.Platform
+	Assets, Older langkit.Pins
+}
+
+func (a Adapter) pin(release string) (langkit.Asset, bool) {
+	pins, own := a.Assets, Pins
+	if release == OlderRelease {
+		pins, own = a.Older, OlderPins
+	}
 	if pins == nil {
-		pins = Pins
+		pins = own
 	}
 	p, ok := pins[a.platform()]
 	return p, ok
@@ -56,7 +115,11 @@ func (Adapter) Name() string { return "rust-analyzer" }
 func (Adapter) Pinned() string { return PinnedRelease }
 
 func (a Adapter) InstallNote() string {
-	pin, ok := a.pin()
+	return a.note(PinnedRelease)
+}
+
+func (a Adapter) note(release string) string {
+	pin, ok := a.pin(release)
 	if !ok {
 		return ""
 	}
@@ -70,9 +133,11 @@ func (a Adapter) platform() langkit.Platform {
 	return langkit.ThisPlatform()
 }
 
-var managed = langkit.Managed{Name: "rust-analyzer", Pinned: PinnedRelease}
+func managed(release string) langkit.Managed {
+	return langkit.Managed{Name: "rust-analyzer", Pinned: release}
+}
 
-func ManagedDir(dataDir string) string { return managed.Dir(dataDir, PinnedRelease) }
+func ManagedDir(dataDir string) string { return managed(PinnedRelease).Dir(dataDir, PinnedRelease) }
 
 func managedBin(dataDir string) string { return binIn(ManagedDir(dataDir), PinnedRelease) }
 
@@ -95,13 +160,21 @@ func (a Adapter) Locate(ctx context.Context, env server.Env) (server.Binary, err
 	if env.Home != "" {
 		cands = append(cands, langkit.Candidate{Path: filepath.Join(env.Home, ".cargo", "bin", "rust-analyzer")})
 	}
-	cands = append(cands, managed.Candidates(env, binIn)...)
+	rust := rustc(ctx, env)
+	release := releaseFor(rust)
+	cands = append(cands, managed(cmp.Or(release, PinnedRelease)).Candidates(env, binIn)...)
 	bin, err := langkit.First(ctx, env, cands, func(c langkit.Candidate) (server.Binary, error) {
 		return langkit.Probe(ctx, env, c, ParseVersion, "--version")
 	})
 	if errors.Is(err, server.ErrNotFound) {
-		if _, ok := a.pin(); !ok {
+		if release == "" {
+			return server.Binary{}, tooOld(rust)
+		}
+		if _, ok := a.pin(release); !ok {
 			return server.Binary{}, langkit.NoBuild("rust-analyzer", a.platform())
+		}
+		if release != PinnedRelease {
+			return server.Binary{}, &server.Missing{Version: release, Note: "the newest release for this Mac's Rust " + rust + " · " + a.note(release)}
 		}
 	}
 	return bin, err
@@ -124,22 +197,51 @@ func ParseVersion(out string) string {
 	return rest
 }
 
+func (a Adapter) Fit(ctx context.Context, env server.Env, _ string) server.Fitted {
+	fit := server.Fitted{Adapter: a}
+	rust := rustc(ctx, env)
+	release := releaseFor(rust)
+	bin, err := a.Locate(ctx, env)
+	if err != nil || !bin.Managed || rust == "" {
+		return fit
+	}
+	have := strings.TrimPrefix(filepath.Base(filepath.Dir(bin.Path)), "rust-analyzer_")
+	if have == release || release == PinnedRelease {
+		return fit
+	}
+	fit.Why = "rust-analyzer " + have + " works with Rust " + PinnedNeeds + " and newer; this Mac's Rust is " + rust
+	if release != "" {
+		pin, _ := a.pin(release)
+		fit.Release = &server.Release{Version: release, For: "Rust " + shortRust(rust), Note: langkit.DownloadNote(pin, "GitHub")}
+	}
+	return fit
+}
+
+func (Adapter) StartFiles() []string { return []string{"rust-toolchain", "rust-toolchain.toml"} }
+
 func (a Adapter) Install(ctx context.Context, env server.Env, progress func(string)) (server.Binary, error) {
 	if env.DataDir == "" {
 		return server.Binary{}, errors.New("installing rust-analyzer: bento's data dir is not set")
 	}
-	pin, ok := a.pin()
+	rust := rustc(ctx, env)
+	release := releaseFor(rust)
+	if release == "" {
+		return server.Binary{}, tooOld(rust)
+	}
+	pin, ok := a.pin(release)
 	if !ok {
 		return server.Binary{}, langkit.NoBuild("rust-analyzer", a.platform())
 	}
-	if err := langkit.Install(ctx, env.Files, a.Download, pin, ManagedDir(env.DataDir), progress); err != nil {
+	m := managed(release)
+	dir := m.Dir(env.DataDir, release)
+	if err := langkit.Install(ctx, env.Files, a.Download, pin, dir, progress); err != nil {
 		return server.Binary{}, err
 	}
-	bin, err := langkit.Probe(ctx, env, langkit.Candidate{Path: managedBin(env.DataDir), Managed: true}, ParseVersion, "--version")
+	bin, err := langkit.Probe(ctx, env, langkit.Candidate{Path: binIn(dir, release), Managed: true}, ParseVersion, "--version")
 	if err != nil {
 		return server.Binary{}, fmt.Errorf("the downloaded rust-analyzer does not run: %w", err)
 	}
-	managed.Prune(env, progress)
+	m.Prune(env, progress)
 	return bin, nil
 }
 

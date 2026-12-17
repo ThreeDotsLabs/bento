@@ -27,7 +27,7 @@ func (u *UI) paneBackTo() uiview.ToolWindowID {
 		return uiview.TwNone
 	}
 	switch id := u.paneFrom; id {
-	case uiview.TwSpaces, uiview.TwAgents, uiview.TwCommit, uiview.TwPulls, uiview.TwFiles, uiview.TwCompose, uiview.TwFind:
+	case uiview.TwSpaces, uiview.TwAgents, uiview.TwCommit, uiview.TwPulls, uiview.TwBranch, uiview.TwFiles, uiview.TwCompose, uiview.TwFind:
 		if u.docks.shown(id) {
 			return id
 		}

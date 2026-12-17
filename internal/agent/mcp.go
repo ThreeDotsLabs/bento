@@ -14,7 +14,7 @@ import (
 )
 
 type MCPKind interface {
-	Servers(mcpJSON, config []byte, dir string) []mcp.Server
+	Servers(project []mcp.File, config []byte, dir string) []mcp.Server
 	Swap(config []byte, dir string, swapped map[string]bool) ([]byte, error)
 	Config(proxied map[string]string) map[string]any
 	Asks() bool
@@ -30,7 +30,7 @@ func MCPKindOf(kind core.AgentKind) MCPKind {
 
 type unsupportedMCP struct{}
 
-func (unsupportedMCP) Servers(_, _ []byte, _ string) []mcp.Server { return nil }
+func (unsupportedMCP) Servers(_ []mcp.File, _ []byte, _ string) []mcp.Server { return nil }
 func (unsupportedMCP) Swap(config []byte, _ string, _ map[string]bool) ([]byte, error) {
 	return config, nil
 }
@@ -44,18 +44,16 @@ const MCPToolTimeout = int(AskWait / time.Millisecond)
 
 type claudeMCP struct{}
 
-func (claudeMCP) Servers(mcpJSON, config []byte, dir string) []mcp.Server {
-	out := mcp.ParseMCPJSON(mcpJSON)
-	var cfg struct {
-		Servers  json.RawMessage `json:"mcpServers"`
-		Projects map[string]struct {
-			Servers json.RawMessage `json:"mcpServers"`
-		} `json:"projects"`
-	}
+func (claudeMCP) Servers(project []mcp.File, config []byte, dir string) []mcp.Server {
+	out := mcp.ParseMCPJSONFiles(project)
+	var cfg map[string]json.RawMessage
 	if json.Unmarshal(config, &cfg) == nil {
-		out = append(out, mcp.ParseServers(cfg.Servers, mcp.FromUser)...)
-		if p, ok := cfg.Projects[dir]; ok {
-			out = append(out, mcp.ParseServers(p.Servers, mcp.FromLocal)...)
+		out = append(out, mcp.ParseServers(cfg["mcpServers"], mcp.FromUser)...)
+		var projects map[string]map[string]json.RawMessage
+		if json.Unmarshal(cfg["projects"], &projects) == nil {
+			if p, ok := projects[dir]; ok {
+				out = append(out, mcp.ParseServers(p["mcpServers"], mcp.FromLocal)...)
+			}
 		}
 	}
 	return out
@@ -142,7 +140,7 @@ type codexMCP struct{}
 
 const CodexLimit = "direct · writes not held"
 
-func (codexMCP) Servers(_, config []byte, _ string) []mcp.Server {
+func (codexMCP) Servers(_ []mcp.File, config []byte, _ string) []mcp.Server {
 	var cfg struct {
 		Servers map[string]struct {
 			URL        string            `toml:"url"`
@@ -262,4 +260,44 @@ func AskDeny(why string) []byte {
 func permissionDecision(d map[string]any) []byte {
 	b, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": HookPermissionRequest, "decision": d}})
 	return b
+}
+
+func DirectConfig(kind core.AgentKind, servers []mcp.Server) map[string]any {
+	out := map[string]any{}
+	for _, s := range servers {
+		if !s.Remote() {
+			continue
+		}
+		headers := map[string]string{}
+		for k, v := range s.Headers {
+			if !strings.Contains(v, "${") {
+				headers[k] = v
+			}
+		}
+		switch kind {
+		case core.AgentCodex:
+			e := map[string]any{"url": s.URL, "enabled": true}
+			if len(headers) > 0 {
+				e["http_headers"] = headers
+			}
+			out[s.Name] = e
+		default:
+			e := map[string]any{"type": string(s.Transport), "url": s.URL}
+			if len(headers) > 0 {
+				e["headers"] = headers
+			}
+			if s.OAuth != nil && s.OAuth.ClientID != "" {
+				app := map[string]any{"clientId": s.OAuth.ClientID}
+				if s.OAuth.Port > 0 {
+					app["callbackPort"] = s.OAuth.Port
+				}
+				e["oauth"] = app
+			}
+			if kind == core.AgentOpencode {
+				e[opencodeDirectKey] = true
+			}
+			out[s.Name] = e
+		}
+	}
+	return out
 }

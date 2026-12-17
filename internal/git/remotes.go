@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -15,7 +16,11 @@ import (
 
 func (r *repo) Fetch(ctx context.Context, remote string, specs ...Refspec) Op[Event, struct{}] {
 	o := newOp[struct{}]()
-	args := []string{"fetch", "--progress", "--no-tags", "--no-write-fetch-head", remote}
+	if err := optionLike(remote); err != nil {
+		o.Finish(struct{}{}, err)
+		return o
+	}
+	args := []string{"fetch", "--progress", "--no-tags", "--no-write-fetch-head", "--end-of-options", remote}
 	for _, s := range specs {
 		spec := s.Src
 		if s.Dst != "" {
@@ -52,6 +57,9 @@ func (r *repo) Fetch(ctx context.Context, remote string, specs ...Refspec) Op[Ev
 }
 
 func (r *repo) SetUpstream(ctx context.Context, branch, remote string, merge Ref) error {
+	if err := optionLike(remote); err != nil {
+		return err
+	}
 	if _, err := r.read(ctx, "config", "branch."+branch+".remote", remote); err != nil {
 		return err
 	}
@@ -60,8 +68,20 @@ func (r *repo) SetUpstream(ctx context.Context, branch, remote string, merge Ref
 }
 
 func (r *repo) CreateRemote(ctx context.Context, name, url string) error {
-	_, err := r.read(ctx, "remote", "add", name, url)
+	if err := optionLike(name, url); err != nil {
+		return err
+	}
+	_, err := r.read(ctx, "remote", "add", "--end-of-options", name, url)
 	return err
+}
+
+func optionLike(names ...string) error {
+	for _, n := range names {
+		if strings.HasPrefix(n, "-") {
+			return fmt.Errorf("%q: %w", n, ErrOptionLike)
+		}
+	}
+	return nil
 }
 
 func progressOrOutput(emit func(Event)) func(string) {
@@ -100,11 +120,15 @@ func pushArgs(p PushRequest, extra ...string) []string {
 	case p.LeaseAny:
 		args = append(args, "--force-with-lease="+dst)
 	}
-	return append(args, p.Remote, string(p.Commit)+":"+dst)
+	return append(args, "--end-of-options", p.Remote, string(p.Commit)+":"+dst)
 }
 
 func (r *repo) Push(ctx context.Context, p PushRequest) Op[Event, PushResult] {
 	o := newOp[PushResult]()
+	if err := optionLike(p.Remote); err != nil {
+		o.Finish(PushResult{}, err)
+		return o
+	}
 	cmd := gitcmd.Push(r.fsys, r.top, pushArgs(p, "--progress")...)
 	cmd.Env = append(cmd.Env, "GIT_LFS_FORCE_PROGRESS=1")
 	steps := &pushSteps{emit: o.Emit}
@@ -142,6 +166,9 @@ func pushError(err error, out string, steps *pushSteps) error {
 }
 
 func (r *repo) CanPush(ctx context.Context, p PushRequest) error {
+	if err := optionLike(p.Remote); err != nil {
+		return err
+	}
 	cmd, err := gitcmd.SpawnFetch(r.fsys, r.top, pushArgs(PushRequest{Remote: p.Remote, Commit: p.Commit, Branch: p.Branch, Lease: p.Lease, LeaseAny: p.LeaseAny}, "--dry-run", "--porcelain", "--no-verify")...)
 	if err != nil {
 		return err

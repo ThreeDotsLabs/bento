@@ -32,14 +32,8 @@ func (u *SettingsView) ServerWritten(worktree core.ID, x core.MCPServerUse, f mc
 	return by, at, by != ""
 }
 
-func mcpLocal(url string) bool {
-	url = mcp.Shown(url)
-	for _, h := range []string{"//localhost", "//127.0.0.1", "//[::1]"} {
-		if strings.Contains(url, h) {
-			return true
-		}
-	}
-	return false
+func mcpLocal[S ~string](src S, url string) bool {
+	return mcp.OnLocalhost(mcp.ShownAddress(mcp.Source(src), url))
 }
 
 func (u *SettingsView) ServerFacts(gtx layout.Context, x core.MCPServerUse, worktree core.ID, signIn *widget.Clickable, prefix string, f mcp.ServerFacts, known bool) layout.Dimensions {
@@ -62,6 +56,7 @@ func (u *SettingsView) ServerFacts(gtx layout.Context, x core.MCPServerUse, work
 		l.MaxLines = 3
 		return l.Layout
 	}
+	file, above := mcpFileShown(u.Home(), x.File, wt.Path)
 	from := func(gtx layout.Context) layout.Dimensions {
 		by, at, written := u.ServerWritten(worktree, x, f, known)
 		switch {
@@ -69,17 +64,19 @@ func (u *SettingsView) ServerFacts(gtx layout.Context, x core.MCPServerUse, work
 			return text(theme.TextDim, "reading where it came from…")(gtx)
 		case written:
 			return text(uiview.SbAmber(), "Written by "+by+" "+uiview.Ago(gtx.Now, at)+": not committed. A server an agent wrote never starts by itself.")(gtx)
+		case above:
+			return text(uiview.SbAmber(), file+": in no commit of the repository")(gtx)
 		case !f.Committed:
-			return text(uiview.SbAmber(), ".mcp.json, not committed: written in "+wt.DisplayName())(gtx)
+			return text(uiview.SbAmber(), file+", not committed: written in "+wt.DisplayName())(gtx)
 		case f.Commit != "":
-			return text(theme.Text, ".mcp.json, added in "+f.Commit+" by "+f.Author+", "+uiview.Ago(gtx.Now, f.At))(gtx)
+			return text(theme.Text, file+", added in "+f.Commit+" by "+f.Author+", "+uiview.Ago(gtx.Now, f.At))(gtx)
 		}
-		return text(theme.Text, ".mcp.json")(gtx)
+		return text(theme.Text, file)(gtx)
 	}
 	talks := "runs beside the agent, as you: " + x.Command
 	if x.URL != "" {
-		talks = mcp.Shown(x.URL)
-		if mcpLocal(x.URL) {
+		talks = mcp.ShownAddress(mcp.Source(x.Source), x.URL)
+		if mcpLocal(x.Source, x.URL) {
 			talks += " · a service on your Mac"
 		}
 	}
@@ -91,11 +88,11 @@ func (u *SettingsView) ServerFacts(gtx layout.Context, x core.MCPServerUse, work
 		line("Talks to", text(theme.Text, talks)),
 		line("Sends", func(gtx layout.Context) layout.Dimensions {
 			switch {
+			case x.URL == "":
+				return text(theme.Text, uiview.JoinNonEmpty(" · ", x.Sends, "what its command reads: bento can't hold it"))(gtx)
 			case x.Sends != "":
 				return text(theme.Text, x.Sends)(gtx)
-			case x.URL == "":
-				return text(theme.Text, "what its command reads: bento can't hold it")(gtx)
-			case mcpLocal(x.URL):
+			case mcpLocal(x.Source, x.URL):
 				return text(theme.Text, "nothing bento keeps · the service signs you in itself")(gtx)
 			}
 			run := u.SignInViewOf(x.URL, x.Name, gtx.Now)

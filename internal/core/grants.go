@@ -65,6 +65,7 @@ type GrantRef struct {
 	Tool       string       `json:"tool,omitempty"`
 	Read       *GitHubGrant `json:"read,omitempty"`
 	Kind       ApprovalKind `json:"kind,omitempty"`
+	Show       bool         `json:"show,omitempty"`
 }
 
 type RevokeGrant struct {
@@ -374,7 +375,7 @@ func (s *State) RefusalOf(ask AskRef) (Refusal, bool) {
 	case readsWindow(sub.Server, sub.Tool):
 		off.Label, off.Why = "Turn Reads of the Terminal Window Off in "+space, TerminalWindowWhy
 	case sub.SpaceID == "":
-		off.Why = "the Concierge has no space of its own to turn it off in"
+		off.Why = "the Concierge has no space to turn it off in"
 	default:
 		off.Page, off.Open = permissionsOpen(sub, ScopeSpace, MuchArea)
 	}
@@ -426,12 +427,12 @@ func ladderWhy(sub AskSubject, scope GrantScope, much ReadMuch) string {
 			return "the Concierge has no worktree: allow it until you quit bento"
 		}
 		if much == MuchObject && sub.Read.Number == 0 {
-			return "the read is of no one issue or pull request"
+			return "this read isn't for a specific issue or pull request"
 		}
 		return ""
 	case ScopeSpace:
 		if sub.SpaceID == "" {
-			return "the Concierge has no space of its own: allow it until you quit bento, or everywhere"
+			return "the Concierge has no space: allow it until you quit bento, or everywhere"
 		}
 		if sub.Read != nil && much == MuchObject {
 			return "a space allows an area or a whole repository, not one issue or pull request"
@@ -471,6 +472,11 @@ func (a *applier) applyGrants(cmd Command) error {
 		return a.revokeGrants(c)
 	case RestoreGrant:
 		return a.restoreGrant(c)
+	case ShowRevokedTold:
+		if p := a.s.pane(c.PaneID); p != nil {
+			p.ShowRevoked = false
+		}
+		return nil
 	case OpenPermissions:
 		return nil
 	case SaveSpaceRules:
@@ -529,7 +535,7 @@ func checkRules(rules []MCPToolRule) error {
 			return ValidationError{"a rule names a tool or a group: only reads, not marked as only reading, marked destructive"}
 		}
 		if r.Tool != "" && strings.TrimSpace(r.Server) == "" {
-			return ValidationError{"which server's tool?"}
+			return ValidationError{"server name is required for a tool rule"}
 		}
 	}
 	return nil
@@ -906,6 +912,12 @@ func (a *applier) revokeGrant(c RevokeGrant) error {
 	}
 	who, what := "", ""
 	switch {
+	case g.Show:
+		if !a.dropShow(g.Caller) {
+			return NotFoundError{"show grant of pane", g.Caller}
+		}
+		a.s.pane(g.Caller).ShowRevoked = true
+		who, what = a.grantWho(g), "show you commits and pull requests in background tabs without asking"
 	case g.Kind != "":
 		if !a.s.SessionAllow[g.Kind] {
 			return NotFoundError{"kind allowed until you quit", ID(g.Kind)}
@@ -938,7 +950,7 @@ func (a *applier) revokeGrant(c RevokeGrant) error {
 		Until: a.now.Add(AnswerUndoFor), Actions: []NoticeAction{{Label: "Undo", Cmd: restore, Plain: true}}}})
 }
 
-const TakeBackHolds = "From its next call: a call running now finishes."
+const TakeBackHolds = "Applies from the next call; any call already running finishes."
 
 func (s *State) grantSpace(g GrantRef) ID {
 	switch g.Scope {
@@ -1098,6 +1110,11 @@ func (a *applier) restoreGrant(c RestoreGrant) error {
 		}
 	}()
 	switch {
+	case g.Show:
+		if p := a.s.pane(g.Caller); p != nil && !a.s.ShowsWithoutAsking(g.Caller) {
+			p.Grants = append(p.Grants, PaneGrant{Show: true, At: c.At, Where: cmpOr(c.Where, "on its card")})
+			p.ShowRevoked = false
+		}
 	case g.Kind != "":
 		if a.s.SessionAllow == nil {
 			a.s.SessionAllow = map[ApprovalKind]bool{}
@@ -1175,6 +1192,14 @@ func (s *State) StandingOf(caller ID) []Standing {
 	}
 	var out []Standing
 	for _, g := range p.Grants {
+		if g.Show {
+			w := s.showGrantWords(caller, false)
+			if g.Where != "" {
+				w.SetBy = "you, " + g.Where + ", " + dayWords(g.At)
+			}
+			out = append(out, Standing{Ref: GrantRef{Scope: ScopeSession, Caller: caller, Show: true}, Words: w, At: g.At})
+			continue
+		}
 		ps := PermSubject{Scope: ScopeSession, Agent: agent, Worktree: wt.DisplayName(), Space: sp.Name, Server: g.Server, Tool: g.Tool, Read: g.Read}
 		if g.Where != "" {
 			ps.Note = &RuleNote{Where: g.Where, At: g.At}
@@ -1205,7 +1230,7 @@ func (s *State) StandingIn(space ID) []Standing {
 			t := &wt.Tabs[i]
 			for i := range t.Panes {
 				p := &t.Panes[i]
-				if p.Kind == PaneAgent {
+				if p.Kind == PaneAgent || len(p.Grants) > 0 {
 					out = append(out, s.StandingOf(p.ID)...)
 				}
 			}
@@ -1277,6 +1302,9 @@ func dedupeStanding(in []Standing) []Standing {
 	seen := map[string]bool{}
 	for _, x := range in {
 		k := string(x.Ref.Scope) + "\x00" + string(x.Ref.Caller) + "\x00" + string(x.Ref.WorktreeID) + "\x00" + string(x.Ref.SpaceID) + "\x00" + x.Ref.Server + "\x00" + x.Ref.Tool
+		if x.Ref.Show {
+			k += "\x00show"
+		}
 		if x.Ref.Read != nil {
 			k += "\x00" + x.Ref.Read.Repo + "\x00" + string(x.Ref.Read.Area) + "\x00" + strconv.Itoa(x.Ref.Read.Number)
 		}

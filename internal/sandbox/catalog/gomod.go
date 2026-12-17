@@ -10,7 +10,7 @@ import (
 
 var GoChecks = []string{"Go's checksum database", "its module's sums and every dependency's, frozen", "built with the space's Go"}
 
-const PrivateGo = "a private module: Go's checksum database can't vouch for it"
+const PrivateGo = "private module (not verifiable via Go's checksum database)"
 
 func (c Catalog) searchGo(ctx context.Context, query string) Group {
 	g := Group{Source: FromGo}
@@ -96,5 +96,5 @@ func olderThanPick(name, version string) string {
 	if tools.Compare(tools.DebianUpstream(version), p.Min) >= 0 {
 		return ""
 	}
-	return "older than bento's editor takes (" + p.Min + " or newer): bento's pick " + p.Server + " " + p.Version + " is above"
+	return "older than bento's editor requires (" + p.Min + " or newer); use bento's pick " + p.Server + " " + p.Version + " above"
 }

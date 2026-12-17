@@ -59,7 +59,7 @@ func (u *SettingsView) imageLanguages(gtx layout.Context, p *SpacePage, ts tools
 		return
 	}
 	repo := u.State().SpaceRepo(p.Sp.ID)
-	findings := repocheck.Quiet(repocheck.Check(files, sb), u.Live().Sandboxing.DismissedIn(repo))
+	findings := repocheck.Quiet(repocheck.Check(files.For(u.repoAgentOf(p)), sb), u.Live().Sandboxing.DismissedIn(repo))
 	langs := repocheck.LanguagesOf(files, sb, findings)
 	if len(langs) == 0 {
 		p.InGroup(inGroupRow(u.Area("languages-none", u.NoteColour("No language found in "+p.Sp.Name+"'s files. Tools and caches are added by hand below and in Sandbox › Caches.", theme.TextDim))))

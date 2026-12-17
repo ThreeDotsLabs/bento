@@ -1,6 +1,7 @@
 package settingsview
 
 import (
+	"image"
 	"image/color"
 	"path/filepath"
 	"slices"
@@ -8,8 +9,11 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/gesture"
+	"gioui.org/io/event"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -18,6 +22,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -25,22 +30,26 @@ import (
 )
 
 type spaceWidgets struct {
-	clicks        map[string]*widget.Clickable
-	hovers        map[string]*gesture.Hover
-	bools         map[string]*widget.Bool
-	eds           map[string]*widget.Editor
-	tracks        map[string][]widget.Clickable
-	trackIDs      map[string][]string
-	menus         map[string]*menus.Menu
-	Open          map[string]bool
-	lists         map[uiview.SpaceTab]*widget.List
-	Seeded        map[sandbox.Option]string
-	Hash          map[core.ID]string
-	image         imagePageState
-	tools         toolsState
-	others        otherSpacesState
-	repoDone      map[string]repoDone
-	pressedPreset *widget.Clickable
+	clicks         map[string]*widget.Clickable
+	hovers         map[string]*gesture.Hover
+	bools          map[string]*widget.Bool
+	eds            map[string]*widget.Editor
+	tracks         map[string][]widget.Clickable
+	trackIDs       map[string][]string
+	menus          map[string]*menus.Menu
+	Open           map[string]bool
+	lists          map[uiview.SpaceTab]*widget.List
+	Seeded         map[sandbox.Option]string
+	Hash           map[core.ID]string
+	image          imagePageState
+	tools          toolsState
+	others         otherSpacesState
+	repoDone       map[string]repoDone
+	repoAddingNow  map[string]repoDone
+	repoAddFailed  map[string]string
+	repoNotesShown map[core.ID]bool
+	pinned         int
+	pressedPreset  *widget.Clickable
 }
 
 type repoDone struct {
@@ -125,6 +134,12 @@ type SpacePage struct {
 	Items       []uiview.SpaceItem
 	well, wells int
 	remEnvs     []string
+	pin         *pinnedFoot
+}
+
+type pinnedFoot struct {
+	item int
+	asksheet.Foot
 }
 
 func (u *SettingsView) NewSpacePage(d SettingsDialog, sp core.Space) *SpacePage {
@@ -391,10 +406,20 @@ func (u *SettingsView) layoutSpacePage(gtx layout.Context, p *SpacePage) layout.
 	for i, it := range p.Items {
 		wells[i] = it.Well
 	}
-	heights := make([]int, len(p.Items))
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &w.Sp.pinned, Kinds: pointer.Scroll, ScrollY: pointer.ScrollRange{Min: -1 << 20, Max: 1 << 20}})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(pointer.Event); ok {
+			l.Position.Offset += int(e.Scroll.Y)
+			l.Position.BeforeEnd = true
+		}
+	}
+	heights, tops := make([]int, len(p.Items)), make([]int, len(p.Items))
 	dims := u.Area("settings:page-list", func(gtx layout.Context) layout.Dimensions {
 		return u.PageList(gtx, l, len(p.Items), func(gtx layout.Context, i int) layout.Dimensions {
-			d := u.spacePageRow(gtx, p, i, wells, marked, landedAt, alpha)
+			d := u.spacePageRow(gtx, p, i, wells, marked, landedAt, alpha, &tops[i])
 			heights[i] = d.Size.Y
 			return d
 		})
@@ -402,7 +427,28 @@ func (u *SettingsView) layoutSpacePage(gtx layout.Context, p *SpacePage) layout.
 	if w.landed.fit && w.landed.space == p.Sp.ID {
 		u.fitLanded(gtx, l, heights, landedAt, dims.Size.Y)
 	}
+	pinFoot(gtx, p.pin, &l.Position, heights, tops, dims.Size, &w.Sp.pinned)
 	return dims
+}
+
+func pinFoot(gtx layout.Context, pin *pinnedFoot, pos *layout.Position, heights, tops []int, view image.Point, tag event.Tag) {
+	if pin == nil || pin.item < pos.First || pin.item >= pos.First+pos.Count {
+		return
+	}
+	top := -pos.Offset
+	for i := pos.First; i < pin.item; i++ {
+		top += heights[i]
+	}
+	top += tops[pin.item]
+	y := top + pin.At.Y
+	if y+pin.H > view.Y {
+		y = max(view.Y-pin.H, top)
+	}
+	defer clip.Rect{Max: view}.Push(gtx.Ops).Pop()
+	defer op.Offset(image.Pt(pin.At.X, y)).Push(gtx.Ops).Pop()
+	defer clip.Rect(pin.Ground).Push(gtx.Ops).Pop()
+	event.Op(gtx.Ops, tag)
+	pin.Call.Add(gtx.Ops)
 }
 
 func (u *SettingsView) fitLanded(gtx layout.Context, l *widget.List, heights []int, at, page int) {
@@ -429,7 +475,7 @@ func (u *SettingsView) fitLanded(gtx layout.Context, l *widget.List, heights []i
 	gtx.Execute(op.InvalidateCmd{})
 }
 
-func (u *SettingsView) spacePageRow(gtx layout.Context, p *SpacePage, i int, wells []int, marked, landedAt int, alpha float32) layout.Dimensions {
+func (u *SettingsView) spacePageRow(gtx layout.Context, p *SpacePage, i int, wells []int, marked, landedAt int, alpha float32, topPx *int) layout.Dimensions {
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X - gtx.Dp(14)
 	gtx.Constraints.Max.X = gtx.Constraints.Min.X
 	it := p.Items[i]
@@ -441,6 +487,9 @@ func (u *SettingsView) spacePageRow(gtx layout.Context, p *SpacePage, i int, wel
 		} else if i > 0 {
 			top = max(top, 12)
 		}
+	}
+	if topPx != nil {
+		*topPx = gtx.Dp(top)
 	}
 	return layout.Inset{Top: top}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		w := func(gtx layout.Context) layout.Dimensions { return InWell(gtx, part, it.W) }

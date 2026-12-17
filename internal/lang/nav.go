@@ -1,35 +1,98 @@
 package lang
 
-import "time"
+import (
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/lang/server"
+)
+
+type Fix struct {
+	Title, Label       string
+	Note               string
+	Busy, Failed, None string
+	Command, Tab       string
+}
+
+type Severity int
+
+const (
+	Error Severity = iota + 1
+	Warning
+	Info
+	Hint
+)
+
+func (s Severity) String() string {
+	switch s {
+	case Error:
+		return "error"
+	case Warning:
+		return "warning"
+	case Info:
+		return "info"
+	}
+	return "hint"
+}
+
+type Diagnostic struct {
+	WorktreeID, Path           string
+	Line, Col, EndLine, EndCol int
+	Severity                   Severity
+	Source, Message            string
+}
+
+type DiagnosticCount struct{ Errors, Warnings int }
+
+func (c *DiagnosticCount) Add(s Severity) {
+	switch s {
+	case Error:
+		c.Errors++
+	case Warning:
+		c.Warnings++
+	}
+}
+
+type Download struct {
+	Runtime         server.Runtime
+	Title           string
+	Full, For, Size string
+}
 
 type Status struct {
-	Language    string
-	Server      string
-	Version     string
-	Install     string
-	Title       string
-	Group       string
-	State       string
-	Since       time.Time
-	Typical     time.Duration
-	Forecast    time.Duration
-	Needs       *Needs
-	Declined    bool
-	Failed      string
-	Again       bool
-	RemEnv      string
-	NotInImage  bool
-	Space       string
-	SpaceID     string
-	AddTool     string
-	AddOff      string
-	Where       string
-	Detail      string
-	Output      string
-	ServerOlder string
-	Pinned      string
-	Newer       string
-	Folders     int
+	Language      string
+	Server        string
+	Version       string
+	Install       string
+	Title         string
+	Group         string
+	State         string
+	Since         time.Time
+	Typical       time.Duration
+	Forecast      time.Duration
+	Needs         *Needs
+	Declined      bool
+	Failed        string
+	Again         bool
+	RemEnv        string
+	NotInImage    bool
+	Space         string
+	SpaceID       string
+	AddTool       string
+	AddOff        string
+	Where         string
+	Detail        string
+	Problem       string
+	ProblemAsk    []string
+	ProblemSource string
+	Code          DiagnosticCount
+	Fix           *Fix
+	Log           string
+	Output        string
+	ServerOlder   string
+	Pinned        string
+	Newer         string
+	Managed       bool
+	Folders       int
 }
 
 func (s Status) InASpacesImage() bool { return s.RemEnv != "" }

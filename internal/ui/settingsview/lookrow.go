@@ -71,6 +71,11 @@ const (
 	lookRowGap  unit.Dp = 14
 )
 
+func LookValueX(gtx layout.Context, w int) int {
+	pad := gtx.Dp(lookRowPadX)
+	return pad + min(gtx.Dp(LookLabelColumn), (w-2*pad)*2/5) + gtx.Dp(lookRowGap)
+}
+
 type LookRow struct {
 	ID      string
 	Label   string
@@ -129,7 +134,7 @@ func (u *SettingsView) LookRowView(gtx layout.Context, r LookRow) layout.Dimensi
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, r.Sub)
 				l.MaxLines = 1
-				return l.Layout(gtx)
+				return kit.LabelledBox("setting-sub:"+r.ID, l.Layout)(gtx)
 			}),
 		)
 	}

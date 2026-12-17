@@ -29,7 +29,7 @@ func (p remEnvPlace) put(params map[string]string) {
 	} else {
 		params["space"] = string(p.sp.ID)
 	}
-	putWords(params, p.words)
+	putRepoForge(params, p.repo, p.words)
 }
 
 func (p remEnvPlace) name() string {
@@ -61,13 +61,16 @@ func (a *App) remEnvPlaceOf(sc toolScope, space, repo string) (remEnvPlace, erro
 		return a.spacePlace(sp), nil
 	}
 	l, err := a.parseLink(repo)
+	if err == nil && !l.Repo.Kind.Known() && l.Repo.Host != "" {
+		a.probeHost(l.Repo.Host)
+	}
 	if err != nil {
 		return remEnvPlace{}, err
 	}
 	if l.Repo.Name == "" {
 		return remEnvPlace{}, fmt.Errorf("repo is a repository's link or owner/name, not %q", repo)
 	}
-	if !a.readsPulls(l.Repo.Host) {
+	if !a.forgeFor(l.Repo).Supported() {
 		return remEnvPlace{}, fmt.Errorf("bento doesn't reach %s yet", l.Repo.Host)
 	}
 	if sp, ok := a.spaceOfRepo(sc, l.Repo); ok {
@@ -94,10 +97,11 @@ func (a *App) spaceOfRepo(sc toolScope, repo forge.Repo) (core.Space, bool) {
 }
 
 func (a *App) signedInOutside(ctx context.Context, repo forge.Repo) error {
-	if a.tokenOfRepo(repo) != "" {
+	f := a.forgeFor(repo)
+	if f.Token() != "" {
 		return nil
 	}
-	if a.otherHost(repo.Host) {
+	if f.isOther() {
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		for !a.HostAuth(repo.Host).Checked {
@@ -106,14 +110,14 @@ func (a *App) signedInOutside(ctx context.Context, repo forge.Repo) error {
 				return fmt.Errorf("bento is still asking %s who is signed in: try again in a moment", repo.Host)
 			case <-time.After(50 * time.Millisecond):
 			}
-			a.tokenFor(repo.Host)
+			f.Token()
 		}
-		if a.tokenOfRepo(repo) != "" {
+		if f.Token() != "" {
 			return nil
 		}
 	}
-	why := a.notSignedIn(repo.Host)
-	if a.otherHost(repo.Host) {
+	why := f.NotSignedIn()
+	if f.isOther() {
 		return errors.New(why + ": the user signs in in Settings › GitLab")
 	}
 	return errors.New(why + ": the user signs in with " + core.GitHubSignInLabel + " in the Pull Requests panel")
@@ -173,6 +177,9 @@ func (a *App) readOutsideItems(ctx context.Context, raw json.RawMessage) (json.R
 			continue
 		}
 		l, err := a.parseLink(repo)
+		if err == nil && !l.Repo.Kind.Known() && l.Repo.Host != "" {
+			a.probeHost(l.Repo.Host)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("item %d: %w", i+1, err)
 		}
@@ -318,7 +325,7 @@ func (a *App) executeOutsideMerge(it core.ApprovalItem, done rowDone) {
 		}
 		r := rowResult{}
 		if l, lerr := a.parseLink(act.Repo); lerr == nil {
-			r.Out = map[string]string{"url": a.providerFor(l.Repo.Host).PRURL(l.Repo, n)}
+			r.Out = map[string]string{"url": a.forgeFor(l.Repo).PRURL(l.Repo, n)}
 		}
 		done(r)
 	})

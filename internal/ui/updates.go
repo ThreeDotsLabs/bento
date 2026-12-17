@@ -23,6 +23,8 @@ type UpdateSource interface {
 	Cancel()
 }
 
+type typedUpdates interface{ UpdateCommand() string }
+
 type updateView struct {
 	source         UpdateSource
 	button, cancel widget.Clickable
@@ -131,6 +133,10 @@ func (u *UI) updateButton(gtx layout.Context) layout.Dimensions {
 			if s.Build {
 				v.source.StartBuild()
 			} else {
+				if t, ok := v.source.(typedUpdates); ok && t.UpdateCommand() != "" {
+					u.focusArea = uiview.AreaTerminal
+					u.terminal.focusedTab = ""
+				}
 				v.source.Start()
 			}
 		}

@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"image"
+	"io"
 	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/lang/runtimes"
 	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/agents"
@@ -112,11 +114,15 @@ type World struct {
 	ShellIntegrationDir    string
 	ScratchDir             string
 	LSPDir                 string
+	LSPLogDir              string
+	Runtimes               *runtimes.Source
 	RemEnvConversationsDir string
 	BuildsFile             string
 	GoodFilesDir           string
+	LocalFilesDir          string
 	OutputDir              string
 	ConciergeDir           string
+	RecordKey              string
 	ReuseDir               string
 	PushLog                *PushLog
 	RemoveLog              *LineLog
@@ -156,7 +162,9 @@ func RootedWorld(fsys files.World, g git.Opener) World {
 		ShellIntegrationDir: in("shell-integration"),
 		ScratchDir:          in("scratches"),
 		LSPDir:              in("lsp"),
+		LSPLogDir:           in("logs", "lsp"),
 		ConciergeDir:        in("concierge"),
+		RecordKey:           in("record-key"),
 		UserSettings:        in("claude", "settings.json"),
 		Trash:               rootTrash{dir: in("trash"), fsys: fsys},
 		SessionExists:       func(core.AgentKind, string) bool { return true },
@@ -167,6 +175,9 @@ func RootedWorld(fsys files.World, g git.Opener) World {
 			return err == nil && info.IsDir()
 		},
 		FetchImage: func(url, _ string) ([]byte, error) { return nil, errors.New("this world has no network: " + url) },
+		Runtimes: &runtimes.Source{Fetch: func(_ context.Context, url string) (io.ReadCloser, error) {
+			return nil, errors.New("this world has no network: " + url)
+		}},
 	}
 	w.Accounts.Tokens = &memoryTokens{}
 	w.Accounts.CodexHomes = in("codex-homes")
@@ -187,6 +198,10 @@ func RootedWorld(fsys files.World, g git.Opener) World {
 	w.Sandbox.OnPower = func() bool { return true }
 	w.GitHub.Keychain = github.Keychain{Files: fsys, Dir: in("github")}
 	w.GitHub.FindToken = func(string) (string, forge.TokenSource) { return "", "" }
+	w.Forges.HostKindsFile = in("host-kinds.json")
+	w.Forges.Probe = func(context.Context, string) forge.ProbeResult {
+		return forge.ProbeResult{Outcome: forge.ProbeInconclusive, Err: errors.New("this world has no network")}
+	}
 	return w
 }
 

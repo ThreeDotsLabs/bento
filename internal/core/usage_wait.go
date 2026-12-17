@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -48,6 +49,9 @@ func (a *applier) applyHolds(cmd Command) error {
 			return nil
 		}
 		if h := ag.Hold; h.Phase != HoldWaits || !h.Broke.IsZero() {
+			if h.Phase != HoldWaits {
+				h.WaitsSince = cmp.Or(c.At, a.now)
+			}
 			h.to(HoldWaits)
 			h.Broke = time.Time{}
 			a.holdChanged(ag)
@@ -59,6 +63,9 @@ func (a *applier) applyHolds(cmd Command) error {
 			return nil
 		}
 		h := ag.Hold
+		if h.Phase != HoldWaits {
+			h.WaitsSince = cmp.Or(c.At, a.now)
+		}
 		h.to(HoldWaits)
 		h.Broke = c.At
 		if c.At.IsZero() {
@@ -122,7 +129,7 @@ func (h *UsageHold) to(phase HoldPhase) {
 }
 
 func (a *applier) holdChanged(ag *Agent) {
-	a.emit(UsageHoldChanged{AgentID: ag.ID, PaneID: ag.PaneID, Wait: ag.Hold.Holds(), Sentence: ag.Hold.Sentence()})
+	a.emit(holdEvent(ag))
 }
 
 func (a *applier) resumeHeld(ag *Agent) {

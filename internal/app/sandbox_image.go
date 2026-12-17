@@ -237,7 +237,7 @@ func (a *App) RebuildSpaceImage(spaceID core.ID) {
 	a.sbx.images.doing[spaceID] = "Building bento's image"
 	a.sbx.mu.Unlock()
 	usual := a.usual()
-	s := &sandboxStart{sp: sp, sb: sp.Sandbox, settings: a.State.Sandboxing, det: a.sbx.detection, detected: a.sbx.detected}
+	s := &sandboxStart{sp: sp, sb: sp.Sandbox, settings: settingsSnapshot(a.State.Sandboxing), det: a.sbx.detection, detected: a.sbx.detected}
 	s.vmBusy = sp.Sandbox.Type == core.SandboxVM && a.vmRunsOthers(sp, "")
 	a.background(func() {
 		ctx := context.Background()

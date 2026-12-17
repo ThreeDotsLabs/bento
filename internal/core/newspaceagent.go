@@ -216,7 +216,7 @@ func (a *applier) applyNewSpaceAgent(cmd Command) error {
 			return ValidationError{"pick an agent: " + strings.Join(a.s.agentWords(), ", ")}
 		}
 		if !slices.Contains(a.s.agentWords(), w) {
-			return ValidationError{w + " is no agent bento knows: " + strings.Join(a.s.agentWords(), ", ") + "; add your own in Settings › Accounts › Agent Types…"}
+			return ValidationError{w + " isn't a known agent (" + strings.Join(a.s.agentWords(), ", ") + "); add your own in Settings › Accounts › Agent Types…"}
 		}
 		before := a.s.ConciergeKind()
 		was := a.s.Settings.NewSpaceAgent

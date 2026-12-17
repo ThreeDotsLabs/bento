@@ -16,44 +16,65 @@ type FileSource struct {
 	Branch bool
 	Number int
 	Carry  bool
+	Commit string
 }
 
 func (s FileSource) Id() string {
-	if s.Branch {
+	switch {
+	case s.Commit != "":
+		return "commit:" + s.Commit
+	case s.Branch:
 		return "branch"
 	}
 	return fmt.Sprint(s.Number)
 }
 
 func (s FileSource) MarkKey(p string) string {
-	if s.Branch {
+	switch {
+	case s.Commit != "":
+		return CommitFileKey(s.Commit, p)
+	case s.Branch:
 		return BranchFileKey(p)
 	}
 	return PrFileKey(s.Number, p)
 }
 
+func CommitFileKey(oid, p string) string { return "commit:" + oid + ":" + p }
+
 func (s FileSource) Context() core.ThreadContext {
-	if s.Branch {
+	switch {
+	case s.Commit != "":
+		return core.ThreadContext{Kind: core.ContextCommit, Commit: s.Commit}
+	case s.Branch:
 		return core.ThreadContext{Kind: core.ContextBranch}
 	}
 	return core.ThreadContext{Kind: core.ContextPR, PR: s.Number}
 }
 
 func (s FileSource) Selected(wt core.Worktree) string {
-	if s.Branch {
+	switch {
+	case s.Commit != "":
+		return wt.CommitTabFile(s.Commit)
+	case s.Branch:
 		return wt.PR.Branch.Selected
 	}
 	return wt.PR.Selected
 }
 
 func (s FileSource) SelectCmd(wt core.ID, p string, open bool) core.Command {
-	if s.Branch {
+	switch {
+	case s.Commit != "":
+		return core.SelectCommitFile{WorktreeID: wt, OID: s.Commit, Path: p}
+	case s.Branch:
 		return core.SelectBranchFile{WorktreeID: wt, Path: p, Open: open}
 	}
 	return core.SelectPRFile{WorktreeID: wt, Path: p, Open: open}
 }
 
 func (s FileSource) BrowseCmd(wt core.ID, p string) core.Command {
+	if s.Commit != "" {
+		return s.SelectCmd(wt, p, true)
+	}
 	if s.Branch {
 		return core.SelectBranchFile{WorktreeID: wt, Path: p, Open: true, Browse: true}
 	}

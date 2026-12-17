@@ -15,8 +15,11 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/said"
@@ -82,6 +85,9 @@ func CopyChangesMarked(fsys files.FS, ctx context.Context, srcRepo, dstRepo git.
 			continue
 		}
 		delete(asked, f.Path)
+		if (InSettings(f.Path) || f.OldPath != "" && InSettings(f.OldPath)) && (f.Kind == Untracked || f.Kind == Added || f.OldPath != "") {
+			return m, SettingsError{Path: f.Path}
+		}
 		if f.Kind == Untracked {
 			untracked = append(untracked, f.Path)
 			continue
@@ -108,14 +114,17 @@ func CopyChangesMarked(fsys files.FS, ctx context.Context, srcRepo, dstRepo git.
 		} else if link != "" {
 			return m, BehindLinkError{Path: link}
 		}
-		here, err := fingerprint(fsys, filepath.Join(src, p))
-		if err != nil {
-			return m, err
-		}
-		there, err := fingerprint(fsys, filepath.Join(dst, p))
-		if err != nil {
-			return m, err
-		}
+	}
+	inSrc, err := fingerprints(fsys, src, untracked)
+	if err != nil {
+		return m, err
+	}
+	inDst, err := fingerprints(fsys, dst, untracked)
+	if err != nil {
+		return m, err
+	}
+	for i, p := range untracked {
+		here, there := inSrc[i], inDst[i]
 		switch {
 		case there == "gone":
 			m.untracked = append(m.untracked, p)
@@ -137,14 +146,20 @@ func CopyChangesMarked(fsys files.FS, ctx context.Context, srcRepo, dstRepo git.
 		sort.Strings(own)
 		return m, OwnChangesError{Paths: own}
 	}
+	var toRead []string
 	for _, p := range paths {
 		if sum, ok := m.found[p]; ok {
 			m.sums[p] = sum
 			continue
 		}
-		if m.sums[p], err = fingerprint(fsys, filepath.Join(src, p)); err != nil {
-			return m, err
-		}
+		toRead = append(toRead, p)
+	}
+	sums, err := fingerprints(fsys, src, toRead)
+	if err != nil {
+		return m, err
+	}
+	for i, p := range toRead {
+		m.sums[p] = sums[i]
 	}
 	for _, p := range slices.Sorted(maps.Keys(m.found)) {
 		if err := placed(Wrote{Path: p, Sum: m.found[p], Tracked: !slices.Contains(untracked, p), Found: true}); err != nil {
@@ -168,7 +183,7 @@ func CopyChangesMarked(fsys files.FS, ctx context.Context, srcRepo, dstRepo git.
 			return m, err
 		}
 		for _, p := range apply {
-			sum, err := fingerprint(fsys, filepath.Join(dst, p))
+			sum, err := fingerprint(fsys, dst, p)
 			if err == nil {
 				err = placed(Wrote{Path: p, Sum: sum, Tracked: true, Written: true})
 			}
@@ -179,7 +194,7 @@ func CopyChangesMarked(fsys files.FS, ctx context.Context, srcRepo, dstRepo git.
 		}
 	}
 	for i, p := range m.untracked {
-		err := copyFile(fsys, filepath.Join(src, p), filepath.Join(dst, p), id)
+		err := copyFile(fsys, src, dst, p, id)
 		if err == nil {
 			var w Wrote
 			if w, err = WrittenAs(fsys, dst, p); err == nil {
@@ -230,7 +245,7 @@ func (m Move) trackedThere(ctx context.Context, paths []string) (apply, own []st
 	for _, p := range plain {
 		switch {
 		case same(disk[p], want[p]) && (same(index[p], want[p]) || same(index[p], committed[p])):
-			sum, err := fingerprint(m.fsys, filepath.Join(m.Dst, p))
+			sum, err := fingerprint(m.fsys, m.Dst, p)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -261,11 +276,11 @@ func Identical(fsys files.FS, a, b string, paths []string) ([]string, error) {
 		if la != "" || lb != "" {
 			continue
 		}
-		fa, err := fingerprint(fsys, filepath.Join(a, p))
+		fa, err := fingerprint(fsys, a, p)
 		if err != nil {
 			return nil, err
 		}
-		fb, err := fingerprint(fsys, filepath.Join(b, p))
+		fb, err := fingerprint(fsys, b, p)
 		if err != nil {
 			return nil, err
 		}
@@ -313,7 +328,7 @@ func (m Move) TakeOut(ctx context.Context) (kept []string, err error) {
 			kept = append(kept, p)
 			continue
 		}
-		now, err := fingerprint(m.fsys, filepath.Join(m.Src, p))
+		now, err := fingerprint(m.fsys, m.Src, p)
 		if err != nil {
 			return nil, err
 		}
@@ -357,11 +372,11 @@ func TakeOutCopied(fsys files.FS, ctx context.Context, srcRepo git.Real, src, ds
 			kept = append(kept, p)
 			continue
 		}
-		here, err := fingerprint(fsys, filepath.Join(src, p))
+		here, err := fingerprint(fsys, src, p)
 		if err != nil {
 			return nil, UnreadError{Dir: src, Err: err}
 		}
-		there, err := fingerprint(fsys, filepath.Join(dst, p))
+		there, err := fingerprint(fsys, dst, p)
 		if err != nil {
 			return nil, UnreadError{Dir: dst, Err: err}
 		}
@@ -395,12 +410,19 @@ func (m Move) oldPathsOf(paths []string) []string {
 
 func (m Move) Back(ctx context.Context) error {
 	for _, p := range m.Paths {
-		now, err := fingerprint(m.fsys, filepath.Join(m.Dst, p))
+		now, err := fingerprint(m.fsys, m.Dst, p)
 		if err != nil {
 			return err
 		}
 		if now != m.sums[p] {
 			return ChangedError{Path: p, Dir: m.Dst}
+		}
+	}
+	for _, p := range m.untracked {
+		if link, err := behindLink(m.fsys, m.Src, p); err != nil {
+			return err
+		} else if link != "" {
+			return BehindLinkError{Path: link}
 		}
 	}
 	ch, err := Status(ctx, m.src)
@@ -419,7 +441,7 @@ func (m Move) Back(ctx context.Context) error {
 		}
 	}
 	for _, p := range m.untracked {
-		if err := copyFile(m.fsys, filepath.Join(m.Dst, p), filepath.Join(m.Src, p), cmp.Or(m.id, newCopyID())); err != nil {
+		if err := copyFile(m.fsys, m.Dst, m.Src, p, cmp.Or(m.id, newCopyID())); err != nil {
 			return err
 		}
 	}
@@ -444,7 +466,7 @@ func (m Move) Discard(ctx context.Context) (kept []string, err error) {
 		}
 	}
 	for _, p := range m.untracked {
-		now, err := fingerprint(m.fsys, filepath.Join(m.Dst, p))
+		now, err := fingerprint(m.fsys, m.Dst, p)
 		if err != nil {
 			return kept, err
 		}
@@ -503,7 +525,13 @@ func applyWords(out string) string {
 	return strings.Join(lines, "\n")
 }
 
-func fingerprint(fsys files.FS, path string) (string, error) {
+func fingerprint(fsys files.FS, root, rel string) (string, error) {
+	path := filepath.Join(root, rel)
+	if link, err := behindLink(fsys, root, rel); err != nil {
+		return "", err
+	} else if link != "" {
+		return "", BehindLinkError{Path: link}
+	}
 	info, err := fsys.Lstat(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -516,7 +544,7 @@ func fingerprint(fsys files.FS, path string) (string, error) {
 	case info.IsDir():
 		return "dir", nil
 	}
-	f, err := fsys.Open(path)
+	f, err := openIn(fsys, root, rel)
 	if err != nil {
 		return "", err
 	}
@@ -532,47 +560,109 @@ func fingerprint(fsys files.FS, path string) (string, error) {
 	return exec + hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func copyFile(fsys files.FS, from, to, id string) error {
+const fingerprintsAtOnce = 8
+
+func fingerprints(fsys files.FS, root string, rels []string) ([]string, error) {
+	sums, errs := make([]string, len(rels)), make([]error, len(rels))
+	var wg sync.WaitGroup
+	var next atomic.Int64
+	for range min(fingerprintsAtOnce, len(rels)) {
+		wg.Add(1)
+		crash.Go("gitdiff: reading files", func() {
+			defer wg.Done()
+			for i := int(next.Add(1)) - 1; i < len(rels); i = int(next.Add(1)) - 1 {
+				sums[i], errs[i] = fingerprint(fsys, root, rels[i])
+			}
+		})
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
+	}
+	return sums, nil
+}
+
+func copyFile(fsys files.FS, src, dst, rel, id string) error {
+	from := filepath.Join(src, rel)
+	if link, err := behindLink(fsys, src, rel); err != nil {
+		return err
+	} else if link != "" {
+		return BehindLinkError{Path: link}
+	}
 	info, err := fsys.Lstat(from)
 	if err != nil {
 		return err
 	}
-	if err := fsys.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+	if !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+		return fmt.Errorf("%s is neither a file nor a link: %w", from, files.ErrFenced)
+	}
+	out, err := openTarget(fsys, dst, rel)
+	if err != nil {
 		return err
 	}
-	if _, err := fsys.Lstat(to); err == nil {
-		return fmt.Errorf("%s: %w", to, fs.ErrExist)
+	defer out.Close()
+	if _, err := out.Lstat(rel); err == nil {
+		return fmt.Errorf("%s: %w", filepath.Join(dst, rel), fs.ErrExist)
 	}
-	half := besideOf(to, id)
+	half := Beside(rel, id)
 	if info.Mode()&os.ModeSymlink != 0 {
 		target, err := fsys.Readlink(from)
 		if err != nil {
 			return err
 		}
-		if err := fsys.Symlink(target, half); err != nil {
+		if err := out.Symlink(target, half); err != nil {
 			return err
 		}
-		return renameWhole(fsys, half, to)
+		return renameWhole(out, dst, half, rel)
 	}
-	in, err := fsys.Open(from)
+	in, err := openIn(fsys, src, rel)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := fsys.OpenFile(half, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	w, err := out.OpenFile(half, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		_ = fsys.Remove(half)
+	if _, err := io.Copy(w, in); err != nil {
+		w.Close()
+		_ = out.Remove(half)
 		return err
 	}
-	if err := out.Close(); err != nil {
-		_ = fsys.Remove(half)
+	if err := w.Close(); err != nil {
+		_ = out.Remove(half)
 		return err
 	}
-	return renameWhole(fsys, half, to)
+	return renameWhole(out, dst, half, rel)
+}
+
+func openTarget(fsys files.FS, dst, rel string) (files.Root, error) {
+	if InSettings(rel) {
+		return nil, SettingsError{Path: rel}
+	}
+	if link, err := behindLink(fsys, dst, rel); err != nil {
+		return nil, err
+	} else if link != "" {
+		return nil, BehindLinkError{Path: link}
+	}
+	r, err := fencedRoot(fsys, dst)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
+		r.Close()
+		return nil, err
+	}
+	if link, err := behindLink(fsys, dst, rel); err != nil || link != "" {
+		r.Close()
+		if err == nil {
+			err = BehindLinkError{Path: link}
+		}
+		return nil, err
+	}
+	return r, nil
 }
 
 func removeEmptyDirs(fsys files.FS, root, rel string) {
@@ -742,4 +832,23 @@ func spellingOf(fsys files.FS, parent, name string, info fs.FileInfo) string {
 		}
 	}
 	return name
+}
+
+func openIn(fsys files.FS, root, rel string) (files.File, error) {
+	if link, err := behindLink(fsys, root, rel); err != nil {
+		return nil, err
+	} else if link != "" {
+		return nil, BehindLinkError{Path: link}
+	}
+	r, err := fencedRoot(fsys, root)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	f, err := r.Open(rel)
+	var pe *fs.PathError
+	if errors.As(err, &pe) && !filepath.IsAbs(pe.Path) {
+		pe.Path = filepath.Join(root, pe.Path)
+	}
+	return f, err
 }

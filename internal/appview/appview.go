@@ -69,6 +69,7 @@ func New(th *theme.Theme, a *app.App, sink *ui.Sink) *ui.UI {
 	view.SetImageTokenSource(a)
 	view.SetDiagramSource(a)
 	view.SetHistorySource(a)
+	view.SetCommitSource(a)
 	view.SetBranchSource(a)
 	view.SetFreshnessSource(a)
 	view.SetRemoteSource(a)

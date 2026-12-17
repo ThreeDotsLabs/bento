@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -21,36 +21,60 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
 
-func contextTar(fsys files.FS, dir string) (io.Reader, string, error) {
-	var files []string
-	err := fsys.Walk(dir, func(p string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
+func contextTar(fsys files.FS, main, dir string) (io.Reader, string, error) {
+	realMain := main
+	if real, err := fsys.EvalSymlinks(main); err == nil {
+		realMain = real
+	}
+	base, err := filepath.Rel(realMain, dir)
+	if err != nil || !filepath.IsLocal(base) {
+		realMain = main
+		if base, err = filepath.Rel(main, dir); err != nil || !filepath.IsLocal(base) {
+			return nil, "", fmt.Errorf("reading the build folder %s: it isn't inside %s", dir, main)
 		}
-		if info.IsDir() && info.Name() == ".git" {
-			return filepath.SkipDir
-		}
-		if info.Mode().IsRegular() {
-			files = append(files, p)
-		}
-		return nil
-	})
+	}
+	or, err := fsys.OpenRoot(realMain)
 	if err != nil {
 		return nil, "", fmt.Errorf("reading the build folder %s: %w", dir, err)
 	}
-	sort.Strings(files)
+	root, err := files.Fence(or)
+	if err != nil {
+		or.Close()
+		return nil, "", fmt.Errorf("reading the build folder %s: %w", dir, err)
+	}
+	defer root.Close()
+	var names []string
+	var walk func(rel string) error
+	walk = func(rel string) error {
+		entries, err := files.ReadDirIn(root, filepath.Join(base, rel))
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			p := filepath.Join(rel, e.Name())
+			switch {
+			case e.IsDir() && e.Name() == ".git":
+			case e.IsDir():
+				if err := walk(p); err != nil {
+					return err
+				}
+			case e.Type().IsRegular():
+				names = append(names, p)
+			}
+		}
+		return nil
+	}
+	if err := walk("."); err != nil {
+		return nil, "", fmt.Errorf("reading the build folder %s: %w", dir, err)
+	}
+	sort.Strings(names)
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	h := sha256.New()
 	const limit = 64 << 20
 	total := int64(0)
-	for _, p := range files {
-		info, err := fsys.Stat(p)
-		if err != nil {
-			return nil, "", err
-		}
-		rel, _ := filepath.Rel(dir, p)
-		b, err := fsys.ReadFile(p)
+	for _, rel := range names {
+		info, b, err := readHeld(root, filepath.Join(base, rel))
 		if err != nil {
 			return nil, "", err
 		}
@@ -72,6 +96,25 @@ func contextTar(fsys files.FS, dir string) (io.Reader, string, error) {
 		return nil, "", err
 	}
 	return &buf, hex.EncodeToString(h.Sum(nil))[:16], nil
+}
+
+const maxHeldFile = 1 << 30
+
+func readHeld(r files.Root, name string) (fs.FileInfo, []byte, error) {
+	f, err := r.Open(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, &fs.PathError{Op: "read", Path: name, Err: files.ErrFenced}
+	}
+	b, err := files.ReadAllMax(f, name, maxHeldFile)
+	return info, b, err
 }
 
 func (a *App) planText(sp core.Space, wt core.Worktree) string {

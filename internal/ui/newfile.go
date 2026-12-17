@@ -356,8 +356,9 @@ func (u *UI) layoutNewList(gtx layout.Context) {
 			kit.Vspace(4),
 			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx,
-					u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("type to filter · ↑↓ · ↩ next · Esc closes")).Layout)
+				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.FootKeysOf(gtx, "new", []kit.FootKey{kit.FootKeyOf("next", "Next", key.NameReturn)})
+				})
 			}),
 		)
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)

@@ -25,7 +25,7 @@ func ParseLink(raw string) (forge.Link, error) {
 		if !ok || owner == "" || name == "" || strings.ContainsAny(name, "/ ") {
 			return forge.Link{}, fmt.Errorf("not a GitHub link: %q", raw)
 		}
-		l := forge.Link{Repo: forge.Repo{Host: "github.com", Owner: owner, Name: strings.TrimSuffix(name, ".git")}}
+		l := forge.Link{Repo: forge.Repo{Kind: forge.KindGitHub, Host: "github.com", Owner: owner, Name: strings.TrimSuffix(name, ".git")}}
 		if num != "" {
 			n, err := strconv.Atoi(num)
 			if err != nil || n <= 0 {
@@ -43,7 +43,12 @@ func ParseLink(raw string) (forge.Link, error) {
 	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
 		return forge.Link{}, fmt.Errorf("no owner/name in %q", raw)
 	}
-	l := forge.Link{Repo: forge.Repo{Host: strings.ToLower(strings.TrimPrefix(u.Hostname(), "www.")), Owner: parts[0], Name: strings.TrimSuffix(parts[1], ".git")}}
+	host := strings.ToLower(strings.TrimPrefix(u.Hostname(), "www."))
+	kind := forge.KindUnknown
+	if host == "github.com" {
+		kind = forge.KindGitHub
+	}
+	l := forge.Link{Repo: forge.Repo{Kind: kind, Host: host, Owner: parts[0], Name: strings.TrimSuffix(parts[1], ".git")}}
 	if len(parts) >= 4 {
 		switch parts[2] {
 		case "pull", "pulls":
@@ -64,6 +69,9 @@ func ParseLink(raw string) (forge.Link, error) {
 const prOfIssue = `number title state url repository{nameWithOwner} headRefName headRepository{nameWithOwner}`
 
 func (c *Client) Issue(ctx context.Context, repo forge.Repo, number int) (forge.IssueDetail, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return forge.IssueDetail{}, err
+	}
 	type pr struct {
 		Number int    `json:"number"`
 		Title  string `json:"title"`
@@ -209,6 +217,9 @@ func (c *Client) Issue(ctx context.Context, repo forge.Repo, number int) (forge.
 }
 
 func (c *Client) File(ctx context.Context, repo forge.Repo, path, ref string) (text string, ok bool, err error) {
+	if err := c.checkRepo(repo); err != nil {
+		return "", false, err
+	}
 	var out struct {
 		Content  string `json:"content"`
 		Encoding string `json:"encoding"`

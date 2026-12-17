@@ -195,7 +195,7 @@ func (d *stripDrag) layout(u *UI, gtx layout.Context) {
 	layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		s := gtx.Dp(theme.IconStrip)
 		gtx.Constraints = layout.Exact(image.Pt(s, s))
-		return toolWindows[d.id].icon(&u.icons, gtx, theme.Text)
+		return u.stripGlyph(d.id)(&u.icons, gtx, theme.Text)
 	})
 }
 

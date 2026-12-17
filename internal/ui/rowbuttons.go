@@ -22,7 +22,7 @@ func (u *UI) rowList() string {
 		return windowview.SpacesList
 	case uiview.AreaCommit:
 		return shipview.CommitList
-	case uiview.AreaPulls:
+	case uiview.AreaPulls, uiview.AreaBranch:
 		return shipview.PullsList
 	}
 	return ""

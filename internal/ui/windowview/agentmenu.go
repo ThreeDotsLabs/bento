@@ -60,7 +60,7 @@ func (u *WindowView) AgentGroup(ag core.Agent, at AgentAt) []menus.MenuItem {
 	} else if u.State().MayBeDone(&ag) {
 		items = append(items, menus.MenuItem{Id: "mark-agent-idle", Label: "Mark as Idle", Action: func() { u.Sink().Push(core.DismissInterrupted{AgentID: ag.ID}) }})
 	}
-	restart := menus.MenuItem{Id: "agent-restart", Label: "Restart", Hint: u.restartHint(sp, pane, ag, at.RestartChord), Action: func() { u.Restart(one, core.PendingRestart{}) }}
+	restart := menus.MenuItem{Id: "agent-restart", Label: "Restart", Hint: u.restartHint(sp, pane, ag, at.RestartChord), Of: keymap.AgentRestart, Action: func() { u.Restart(one, core.PendingRestart{}) }}
 	fresh := menus.MenuItem{Id: "agent-restart-fresh", Label: "Restart in a New Conversation", Hint: u.Hint(keymap.AgentRestartFresh), Of: keymap.AgentRestartFresh, Action: func() {
 		u.Restart(one, core.PendingRestart{Fresh: true})
 	}}
@@ -230,7 +230,7 @@ func (u *WindowView) AskRestartUnsandboxed(paneID core.ID) {
 			Name: "its conversation: bento copies it from " + sp.Name + "'s " + sb.ConversationsKeptIn(kind) + " to your Mac's, and back when it returns to its sandbox"})
 	case core.ConversationsApart:
 		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "starts", Kind: "Starts", Prose: true,
-			Name: "a new conversation. This one can't come along: " + sp.Name + "'s sandbox " + sb.ConversationsApartWhy() + ". It waits in the sandbox, and Undo or Restart in Its Sandbox brings it back."})
+			Name: "a new conversation. This one stays in the sandbox (" + sp.Name + "'s sandbox " + sb.ConversationsApartWhy() + "); Undo or Restart in Its Sandbox brings it back."})
 		spec.Action = verb + " Without a Sandbox in a New Conversation"
 		cmd.Fresh = true
 		spec.Cmd = cmd
@@ -241,7 +241,7 @@ func (u *WindowView) AskRestartUnsandboxed(paneID core.ID) {
 		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "when", Kind: "When", Prose: true, Name: u.busyLine(ag)})
 		spec.Action = "Restart Now"
 		spec.Other, spec.OtherDo, spec.OtherBeside = RestartLaterLabel(1), func() { u.Sink().Push(later) }, true
-		spec.OtherLine = "Restart Now stops " + name + "'s turn where it is, and restarts it outside the sandbox at once."
+		spec.OtherLine = "Restart Now interrupts " + name + "'s turn and restarts it outside the sandbox."
 	}
 	u.OpenConfirm(spec)
 }

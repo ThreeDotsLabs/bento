@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -439,8 +441,37 @@ func (d *Client) Create(ctx context.Context, name string, p sandbox.Plan, size s
 }
 
 func (d *Client) Start(ctx context.Context, id string) error {
-	_, err := d.c.ContainerStart(ctx, id, client.ContainerStartOptions{})
-	return err
+	st, err := d.c.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
+		return err
+	}
+	var mounts []mount.Mount
+	if st.Container.HostConfig != nil {
+		mounts = st.Container.HostConfig.Mounts
+	}
+	return d.startHeld(ctx, id, mounts)
+}
+
+type errBindsMoved struct{ err error }
+
+func (e errBindsMoved) Error() string {
+	return "the sandbox's container was stopped as it started: " + e.err.Error()
+}
+func (e errBindsMoved) Unwrap() error { return e.err }
+
+func (d *Client) startHeld(ctx context.Context, id string, mounts []mount.Mount) error {
+	if err := HeldBinds(mounts); err != nil {
+		return err
+	}
+	if _, err := d.c.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
+		return err
+	}
+	if err := HeldBinds(mounts); err != nil {
+		secs := 0
+		_, _ = d.c.ContainerStop(context.WithoutCancel(ctx), id, client.ContainerStopOptions{Timeout: &secs})
+		return errBindsMoved{err}
+	}
+	return nil
 }
 
 func (d *Client) Inspect(ctx context.Context, id string) (sandbox.ContainerState, error) {
@@ -607,7 +638,7 @@ func (p *execPipe) Close() error {
 	return p.conn.Close()
 }
 
-func Bridge(ctx context.Context, endpoint, id string, in io.Reader, out io.Writer, sizes <-chan sandbox.TermSize) (int, error) {
+func Bridge(ctx context.Context, endpoint, id string, in io.Reader, out io.Writer, sizes <-chan sandbox.TermSize, note func(format string, args ...any)) (int, error) {
 	d, err := Dial(endpoint)
 	if err != nil {
 		return 1, err
@@ -624,7 +655,19 @@ func Bridge(ctx context.Context, endpoint, id string, in io.Reader, out io.Write
 		return 1, err
 	}
 	if st.Container.State == nil || !st.Container.State.Running {
-		if _, err := d.c.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
+		var mounts []mount.Mount
+		if st.Container.HostConfig != nil {
+			mounts = st.Container.HostConfig.Mounts
+		}
+		if err := d.startHeld(ctx, id, mounts); err != nil {
+			var held heldBindsErr
+			var moved errBindsMoved
+			switch {
+			case errors.As(err, &moved):
+				return 1, startFailed{text: "The sandbox's container was stopped as it started: " + moved.err.Error(), err: err}
+			case errors.As(err, &held):
+				return 1, startFailed{text: "The sandbox's container wasn't started again: " + err.Error(), err: err}
+			}
 			return 1, startFailed{text: "The sandbox's container didn't start." + Hint(err) + " " + Said(err), err: err}
 		}
 	}
@@ -633,10 +676,11 @@ func Bridge(ctx context.Context, endpoint, id string, in io.Reader, out io.Write
 			_, _ = d.c.ContainerResize(ctx, id, client.ContainerResizeOptions{Height: uint(s.Rows), Width: uint(s.Cols)})
 		})
 	})
-	crash.Go("attaching to the sandbox", func() { _, _ = io.Copy(at.Conn, in) })
+	w := &stallWatch{slow: bridgeSlow, note: note}
+	crash.Go("attaching to the sandbox", func() { w.copyKeys(at.Conn, in) })
 	copied := make(chan struct{})
 	crash.Go("attaching to the sandbox", func() {
-		_, _ = io.Copy(out, at.Reader)
+		w.copyOutput(out, at.Reader)
 		close(copied)
 	})
 	select {
@@ -827,4 +871,35 @@ func Hint(err error) string {
 		return " A folder the sandbox mounts isn't on this Mac any more."
 	}
 	return ""
+}
+
+type heldBindsErr struct{ error }
+
+func (e heldBindsErr) Unwrap() error { return e.error }
+
+func HeldBinds(mounts []mount.Mount) error {
+	for _, m := range mounts {
+		if m.Type != mount.TypeBind || !filepath.IsAbs(m.Source) {
+			continue
+		}
+		cur := "/"
+		for _, part := range strings.Split(strings.TrimPrefix(filepath.Clean(m.Source), "/"), "/") {
+			if part == "" {
+				continue
+			}
+			next := filepath.Join(cur, part)
+			fi, err := os.Lstat(next)
+			if errors.Is(err, fs.ErrNotExist) {
+				break
+			}
+			if err != nil {
+				return heldBindsErr{fmt.Errorf("%s couldn't be looked at (%v), so Bento can't say no link was put on its way. Start the tab again, and Bento holds it again", next, err)}
+			}
+			if fi.Mode()&os.ModeSymlink != 0 && cur != "/" {
+				return heldBindsErr{fmt.Errorf("%s goes through the link %s now, put there since the sandbox started, which may be an agent's. Start the tab again, and Bento holds it again", m.Source, next)}
+			}
+			cur = next
+		}
+	}
+	return nil
 }

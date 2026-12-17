@@ -604,7 +604,7 @@ func (u *CodeView) LayoutComposer(gtx layout.Context, wt core.Worktree) layout.D
 				if ghBlocked {
 					return u.DisabledButton(gtx, "btn:composer-review", reviewLabel, blockedWhy)
 				}
-				return u.Tipped(gtx, "tip:composer-review", "Pending on "+site+": only you see it until you submit the review", func(gtx layout.Context) layout.Dimensions {
+				return u.Tipped(gtx, "tip:composer-review", "Only you see it until you submit the review", func(gtx layout.Context) layout.Dimensions {
 					return u.BusyButton(gtx, &c.addToReview, "btn:composer-review", reviewLabel, false, running && c.runPending)
 				})
 			}),
@@ -752,12 +752,12 @@ func (u *CodeView) LayoutComposer(gtx layout.Context, wt core.Worktree) layout.D
 							return layout.Dimensions{}
 						}
 						return layout.Inset{Left: theme.Pad, Right: theme.Pad, Bottom: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							intro := "Add to Batch collects your comments across files. When you are done, Send Batch to Agent… sends them as one message, to an agent you pick then."
+							intro := "Batch comments across files and send them to an agent together."
 							switch {
 							case c.CardOnly:
-								intro = "Add to Batch keeps your notes on the card and its rows. Send " + u.CardCallee(cardOnly) + " them with the button under the proposal: it revises it."
+								intro = "Batch notes on this proposal and send them to " + u.CardCallee(cardOnly) + " to revise it."
 							case toCard:
-								intro = "Add to Batch collects your notes across files and steps. Send " + u.AgentName(target.Agent) + " the batch with the button under the proposal: it revises it."
+								intro = "Batch notes across files and steps, then send them to " + u.AgentName(target.Agent) + " to revise the proposal."
 							}
 							return u.infoLine(gtx, "composer:intro", intro, &c.gotIt, "composer:intro-got-it")
 						})
@@ -1511,7 +1511,7 @@ func (u *CodeView) LayoutOutboxPopup(gtx layout.Context) {
 		}
 		if len(entries) == 0 {
 			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.UniformInset(12).Layout(gtx, u.Dim("Nothing waits. Comments sent while an agent works land here.").Layout)
+				return layout.UniformInset(12).Layout(gtx, u.Dim("Outbox is empty. Comments sent while an agent works queue here.").Layout)
 			}))
 		}
 		var last core.ID
@@ -1565,7 +1565,7 @@ func (u *CodeView) LayoutOutboxPopup(gtx layout.Context) {
 				return kit.Hbar(gtx, 34, theme.Surface, func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "× takes a message back into its worktree's batch.").Layout),
+							layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Click × to move a message back to the worktree's batch.").Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return u.Button(gtx, &p.Clicks[0], "btn:outbox-send-all", "Send all now", false)
 							}),

@@ -127,10 +127,6 @@ func (v *mergeBox) step(u *ShipView, gtx layout.Context, id string, s forge.Step
 	}))
 }
 
-func (u *ShipView) tally(gtx layout.Context, id string, t forge.ChecksTally, more int) layout.Dimensions {
-	return u.tallyOn(gtx, id, t, more, 0, "GitHub")
-}
-
 func (u *ShipView) tallyOn(gtx layout.Context, id string, t forge.ChecksTally, more, manual int, site string) layout.Dimensions {
 	t.Running -= min(manual, t.Running)
 	type part struct {
@@ -169,7 +165,7 @@ func (v *mergeBox) standingBox(u *ShipView, gtx layout.Context, wt core.Worktree
 			})
 		}))
 	}
-	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.afterMerge(u, gtx, d) }))
+	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.afterMerge(u, gtx, d, u.WordsOf(wt.ID)) }))
 	return u.Box(gtx, theme.BorderLight, theme.Surface, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
@@ -295,7 +291,7 @@ func (v *mergeBox) updateLink(u *ShipView, gtx layout.Context, h forge.HostView,
 	}
 	link := func(gtx layout.Context) layout.Dimensions { return u.Link(gtx, &v.update, "pr-update-branch", label) }
 	if ok, why := h.Can(forge.CanUpdateByMerge); !ok {
-		return u.Tipped(gtx, "tip:pr-update-branch", uiview.WhySaid(why)+": the branch is replayed onto the base, and pushed.", link)
+		return u.Tipped(gtx, "tip:pr-update-branch", uiview.WhySaid(why)+": rebases onto the base and pushes.", link)
 	}
 	return link(gtx)
 }
@@ -371,7 +367,7 @@ func (v *mergeBox) mergeRow(u *ShipView, gtx layout.Context, wt core.Worktree, d
 			return u.BusyButton(gtx, &v.autoOff, "btn:pr-auto-merge-off", autoOffLabel, false, u.CommandBusy(autoOff))
 		}
 	case d.CanAutoMerge:
-		note = "Merges by itself once it can."
+		note = "Merges automatically when ready."
 		button = func(gtx layout.Context) layout.Dimensions {
 			return u.BusyButton(gtx, &v.auto, "btn:pr-auto-merge", autoOnLabel, false, u.CommandBusy(autoOn))
 		}
@@ -467,7 +463,7 @@ func PrSideOf(d forge.Detail) []PrSideSection {
 		reviewers = append(reviewers, PrSideLine{Text: r, Word: "asked", State: forge.StepTodo, Glyph: true})
 	}
 	if len(reviewers) == 0 {
-		reviewers = append(reviewers, PrSideLine{Text: "Nobody asked", Faint: true})
+		reviewers = append(reviewers, PrSideLine{Text: "No reviewers requested", Faint: true})
 	}
 	switch {
 	case d.ApprovalsRequired > 0 && len(d.Opinions)+len(d.Reviewers) > 0:
@@ -555,7 +551,7 @@ func (v *PrTabView) prAgain(u *ShipView, wt core.ID, number int, login string) l
 		if c.Clicked(gtx) {
 			u.Sink().Push(core.PRAction{WorktreeID: wt, Number: number, Kind: core.PRRequestReview, Reviewers: []string{login}})
 		}
-		tip := fmt.Sprintf("Re-request Review: asks %s to review #%d again, as you on GitHub; it goes back to %s's review requests. Posts no text.", login, number, login)
+		tip := fmt.Sprintf("Re-request review from %s", login)
 		return u.Tipped(gtx, id, tip, func(gtx layout.Context) layout.Dimensions {
 			return u.IconButton(gtx, c, id, u.Icons().Refresh, false, 18)
 		})

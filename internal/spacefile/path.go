@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -17,9 +16,14 @@ import (
 func SplitPath(path string) []string {
 	var out []string
 	var b strings.Builder
-	quoted := false
+	quoted, escaped := false, false
 	for _, r := range path {
 		switch {
+		case escaped:
+			b.WriteRune(r)
+			escaped = false
+		case r == '\\' && quoted:
+			escaped = true
 		case r == '"':
 			quoted = !quoted
 		case r == '.' && !quoted:
@@ -35,13 +39,15 @@ func SplitPath(path string) []string {
 func JoinPath(parts ...string) string {
 	q := make([]string, len(parts))
 	for i, p := range parts {
-		if strings.Contains(p, ".") {
-			p = `"` + p + `"`
+		if strings.ContainsAny(p, `."\`) {
+			p = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(p) + `"`
 		}
 		q[i] = p
 	}
 	return strings.Join(q, ".")
 }
+
+func RoundTrips(key string) bool { return JoinPath(SplitPath(key)...) == key }
 
 type At struct {
 	Text string
@@ -144,8 +150,9 @@ func ParseValue(text string) (*yaml.Node, error) {
 }
 
 func SameValue(a, b string) bool {
-	var x, y any
-	if yaml.Unmarshal([]byte(a), &x) != nil || yaml.Unmarshal([]byte(b), &y) != nil {
+	x, xok := ValueOf(a)
+	y, yok := ValueOf(b)
+	if !xok || !yok {
 		return a == b
 	}
 	return reflect.DeepEqual(x, y)
@@ -160,8 +167,11 @@ func SetValue(fsys files.FS, root string, l Layer, path, text string) error {
 		return &Error{Path: l.Rel(), Msg: path + ": " + err.Error()}
 	}
 	rel := l.Rel()
-	file := filepath.Join(root, rel)
-	b, err := fsys.ReadFile(file)
+	file, err := layerFile(root, l)
+	if err != nil {
+		return err
+	}
+	b, err := ReadIn(fsys, root, file)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return &Error{Path: rel, Msg: err.Error(), Err: err}
 	}
@@ -184,13 +194,13 @@ func SetValue(fsys files.FS, root string, l Layer, path, text string) error {
 	if text == "" && ok || text != "" && (!ok || !SameValue(got.Text, text)) {
 		return &Error{Path: rel, Msg: "can't edit " + path + " automatically; change it in the file"}
 	}
-	if err := fsys.MkdirAll(filepath.Join(root, Dir), 0o755); err != nil {
-		return &Error{Path: Dir, Msg: err.Error(), Err: err}
+	if err := onlySet(l, b, []byte(out), []string{path}); err != nil {
+		return err
 	}
 	if err := EnsureGitignore(fsys, root); err != nil {
 		return err
 	}
-	if err := WriteAtomic(fsys, file, []byte(out)); err != nil {
+	if err := writeOwn(fsys, root, file, []byte(out), []string{path}); err != nil {
 		return &Error{Path: rel, Msg: err.Error(), Err: err}
 	}
 	return nil
@@ -311,6 +321,7 @@ var KeyPaths = []string{
 	"worktree.path", "worktree.on-create", "worktree.on-remove",
 	"review.disabled", "review.patterns", "review.rules.*",
 	"tools.*", "tool-updates.*", "packages",
+	"frozen.*", "frozen-packages", "actions",
 }
 
 func MatchPath(pattern, path string) bool {

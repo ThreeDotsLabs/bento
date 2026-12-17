@@ -30,6 +30,12 @@ func (u *ShipView) PRInFront() (core.Worktree, forge.PR, bool) {
 	if !ok || u.Pulls() == nil {
 		return core.Worktree{}, forge.PR{}, false
 	}
+	if k, ok := u.keyPR(false); ok {
+		if pr, ok := u.KnownPR(k.wt.ID, k.pr.Number); ok {
+			return k.wt, pr, true
+		}
+		return k.wt, k.pr, true
+	}
 	n := wt.PR.Number
 	if tab, ok := u.State().ActiveTab(); ok && len(tab.Panes) > 0 && tab.Active().Kind == core.PanePR {
 		n = tab.Active().PR

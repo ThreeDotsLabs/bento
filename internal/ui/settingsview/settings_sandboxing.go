@@ -8,6 +8,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
@@ -138,10 +139,10 @@ func (u *SettingsView) sandboxingRows(b *PageRows) {
 
 	b.Group("sandboxing-mac", "Engines and sign-in", nil)
 	b.Row(LookRow{ID: "btn:settings-sandboxes-page", Label: "Engines, image and disk", Control: u.smallButton(&s.page, "btn:settings-sandboxes-page", "Sandboxes Page…")},
-		"This Mac's engines, Speed and Measure, Isolation and Verify, disk and bento's image are on the Sandboxes page. Disk: images, volumes and containers; Clean up. bento's image.")
+		"View this Mac's engines, Speed and Measure, Isolation and Verify, disk usage (images, volumes, containers, Clean up), and bento's image on the Sandboxes page.")
 	b.Row(LookRow{ID: "btn:settings-accounts", Label: "Sign-in and keys", Control: u.smallButton(&s.accounts, "btn:settings-accounts", "Accounts…"),
 		LineW: u.Area("sandbox-signin", u.NoteColour("Agents sign in with their space's account; keys stay on this Mac.", theme.TextDim))},
-		"Sign-in for sandboxes. Sandboxed agents sign in with their space's account, your terminal's sign-in included. Keys stay on this Mac, sandbox or not: an agent reaches Anthropic through bento, which adds the account's key to each request.")
+		"Manage sign-in for sandboxes. Sandboxed agents use their space's account, including your terminal's sign-in. Keys stay on this Mac, sandbox or not: bento adds the account's key to each Anthropic request on the way out.")
 }
 
 func (u *SettingsView) checkedAgo() string {
@@ -257,8 +258,11 @@ func (u *SettingsView) spaceCells(sp core.Space) []spaceCell {
 	cells = append(cells, command)
 	m := sp.MCP
 	var parts []string
-	if m.Through == core.ThroughAgent {
-		parts = append(parts, "Agents hold sign-ins")
+	switch m.Through {
+	case core.ThroughAgent:
+		parts = append(parts, appsettings.MCPOnTheirOwn)
+	case core.ThroughBento:
+		parts = append(parts, appsettings.MCPThroughBento)
 	}
 	if m.NoHold {
 		parts = append(parts, "Writes go through")

@@ -61,14 +61,19 @@ func remEnvAbs(h core.RemEnv, dir string) string {
 	return path.Clean(dir)
 }
 
-func originForRemEnv(origin, remEnv string) (string, error) {
-	switch {
-	case origin == "":
-		return "", fmt.Errorf("the space has no origin remote for %s to clone", remEnv)
-	case strings.HasPrefix(origin, "/") || strings.HasPrefix(origin, "file:") || strings.HasPrefix(origin, "~"):
-		return "", fmt.Errorf("the space's origin is a folder on this Mac (%s), which %s can't reach", origin, remEnv)
+func originForRemEnv(origin string) string {
+	if strings.HasPrefix(origin, "/") || strings.HasPrefix(origin, "file:") || strings.HasPrefix(origin, "~") {
+		return ""
 	}
-	return origin, nil
+	return origin
+}
+
+func (a *App) originOf(dir string) (string, error) {
+	origin, err := a.remoteURLOf(dir, "origin")
+	if errors.Is(err, git.ErrNotFound) {
+		return "", nil
+	}
+	return origin, err
 }
 
 func (a *App) createOnRemEnv(ctx context.Context, run *createRun) {
@@ -85,7 +90,14 @@ func (a *App) createOnRemEnv(ctx context.Context, run *createRun) {
 			a.createEnded(a.now(), run, res)
 		})
 	}
-	fail := func(err error) {
+	var fail func(err error)
+	failAs := func(step string, err error) {
+		run.mu.Lock()
+		run.failedAs = step
+		run.mu.Unlock()
+		fail(err)
+	}
+	fail = func(err error) {
 		stop := worktree.StopOther
 		if ctx.Err() != nil {
 			stop = worktree.StopCancelled
@@ -105,12 +117,13 @@ func (a *App) createOnRemEnv(ctx context.Context, run *createRun) {
 	a.background(func() {
 		defer held.panics()
 		held.join(hold)
-		origin, _ := a.remoteURLOf(dir, "origin")
-		origin, err := originForRemEnv(origin, h.Name)
+		origin, err := a.originOf(dir)
 		if err != nil {
-			fail(err)
+			failAs("Could not read "+run.spaceName+"'s git config", fmt.Errorf("bento couldn't read %s's git config on this Mac: %w", run.spaceName, err))
 			return
 		}
+		origin = originForRemEnv(origin)
+		send := origin == ""
 		repo, wt, err := remEnvWorktreeDirs(h, dir, branch)
 		if err != nil {
 			fail(err)
@@ -124,6 +137,14 @@ func (a *App) createOnRemEnv(ctx context.Context, run *createRun) {
 		defer release()
 		if why, lacks := remenvapi.Lacks(hello.Capabilities, remenvv1.Git_AddWorktree_FullMethodName, h.Name); lacks {
 			fail(errors.New("a worktree there " + why))
+			return
+		}
+		if send && hello.Revision < remenvapi.NoOriginSince {
+			run.mu.Lock()
+			run.updateOn = h.ID
+			run.mu.Unlock()
+			failAs(fmt.Sprintf("bento's server on %s is too old for %s", h.Name, run.spaceName),
+				fmt.Errorf("%s has no remote, and bento's server on %s is too old to take it from this Mac: update it, then try again", run.spaceName, h.Name))
 			return
 		}
 		spec := remenv.WorktreeSpec{Origin: origin, RepoDir: repo, WorktreeDir: wt, Branch: branch, Base: base}
@@ -145,7 +166,15 @@ func (a *App) createOnRemEnv(ctx context.Context, run *createRun) {
 			fail(errors.New("a worktree there from " + startWords(in) + " " + why))
 			return
 		}
-		if run.fromDefault {
+		if run.fromDefault && send {
+			branch := worktree.DefaultBranch(a.gitAt(dir))
+			spec.Base = branch
+			a.createTold(run, func(at time.Time) {
+				run.defaultBranch, run.local, run.startAt = branch, "the space has no remote", branch
+				run.copying(at)
+			})
+		}
+		if run.fromDefault && !send {
 			branch, lead := a.remEnvDefaultBase(ctx, dir)
 			if !in.from {
 				lead = gitdiff.LocalBase{}
@@ -195,7 +224,7 @@ func (a *App) createOnRemEnv(ctx context.Context, run *createRun) {
 			}
 		}
 		add := func(whole bool) error {
-			if start != nil {
+			if start != nil && !(send && strings.HasPrefix(start.ref, "refs/heads/")) {
 				var err error
 				if spec.StartSeed, err = a.sendStart(ctx, api, dir, h.Name, start, whole, told); err != nil {
 					return err
@@ -206,12 +235,22 @@ func (a *App) createOnRemEnv(ctx context.Context, run *createRun) {
 			return err
 		}
 		attempt := func() error {
+			if send {
+				a.createTold(run, run.copying)
+				var err error
+				if spec.Seed, err = a.seedNoOrigin(ctx, api, h, dir, remenv.RemEnvPath(string(h.ID), remEnvAbs(h, repo)), told); err != nil {
+					return err
+				}
+				a.createTold(run, func(at time.Time) { run.begin(core.CreateStepAdd, at) })
+			}
 			err := add(false)
-			if err != nil && unreachedRemote(err.Error()) {
+			if err != nil && !send && unreachedRemote(err.Error()) {
 				if spec.Base == "" {
 					spec.Base = worktree.DefaultBranch(a.gitAt(dir))
 				}
+				a.createTold(run, run.copying)
 				if spec.Seed, err = a.seedRemEnv(ctx, api, dir, h.Name, origin, spec.Base, told); err == nil {
+					a.createTold(run, func(at time.Time) { run.begin(core.CreateStepAdd, at) })
 					err = add(false)
 				}
 			}
@@ -371,7 +410,7 @@ func (a *App) startRemEnvAgent(now time.Time, paneID core.ID, wt core.Worktree, 
 	envIn := agentStartEnvIn{kind: sandbox.KindAgent, agent: core.AgentClaude, pane: paneID, session: p.SessionID, held: true,
 		noTrack: a.State.Settings.AskNotToTrack}
 	if acc, _, ok := a.State.AccountFor(paneID, core.AgentClaude); ok {
-		envIn.gets = acc.Gets
+		envIn.gets = acc.AgentGets()
 	}
 	macDir := expandHome(a.Files, macDirOf(a.State, wt.ID))
 	spec := remenv.AgentSpec{WorktreeDir: remote, Image: image.Tag(), Args: args, Docker: h.Docker, ImageUser: remEnvAgentImageUser,
@@ -425,6 +464,9 @@ func (a *App) startRemEnvAgent(now time.Time, paneID core.ID, wt core.Worktree, 
 		spec.Git = remenv.GitReadOnly
 	}
 	syncOf := claudeSyncFor(envIn.sb)
+	if toolSpace != nil {
+		syncOf.hold = a.skillHoldFor(*toolSpace, envIn.sb, toolSettings)
+	}
 	if len(pkgs) > 0 {
 		spec.Image = image.PackagesTag(image.Tag(), pkgs)
 	}
@@ -559,7 +601,7 @@ func (a *App) startRemEnvAgent(now time.Time, paneID core.ID, wt core.Worktree, 
 		}
 		job := moveCopy{pane: paneID, remEnv: h, docker: spec.Docker, pkgs: pkgs, stepped: stepped, log: screen, step: stepImage, run: run, checked: checked}
 		if forkFile != "" {
-			b, err := fsys.ReadFile(forkFile)
+			b, err := readTranscript(fsys, forkFile)
 			if err != nil {
 				return "", remEnvStepFailed("The conversation it goes on with wasn't read", err)
 			}
@@ -661,13 +703,22 @@ func (a *App) startRemEnvAgent(now time.Time, paneID core.ID, wt core.Worktree, 
 		run.enter(stepVolumes, "")
 		line := a.remEnvStatusLine(toolSpace, h.Name)
 		start.Args = slices.Clone(spec.Args)
-		start.Args[1] = agent.SandboxSettings(remenv.AgentServerPath, false, nil, nil, mcp.Answers{}, line)
+		repo := mcpOut.repo
+		if !serves || mcpIn == nil {
+			repo = mcp.Answers{}
+			a.repoPlugins(&repo, readMCPJSON(a.Files, wt.Path, wt.Path, a.UserSettings))
+		}
+		start.Args[1] = agent.SandboxSettings(remenv.AgentServerPath, false, nil, nil, repo, line)
 		if serves {
-			start.Args[1] = agent.SandboxSettings(remenv.AgentServerPath, false, mcpOut.ask, mcpOut.deny, mcpOut.repo, line)
-			if flags := remEnvToolArgs(toolsPort, tools, mcpOut.servers); len(flags) > 0 {
+			start.Args[1] = agent.SandboxSettings(remenv.AgentServerPath, false, mcpOut.ask, mcpOut.deny, repo, line)
+			if flags := remEnvToolArgs(toolsPort, tools, mcpOut.servers, mcpOut.repo.Servers); len(flags) > 0 {
 				start.ToolsPort = toolsPort
 				start.Args = append(flags, start.Args...)
 			}
+		}
+		start.Args = append(start.Args, agent.StrictMCPFlag)
+		if repo.NoRepoSettings {
+			start.Args = append(start.Args, agent.RepoSettingsOff...)
 		}
 		if len(forkArgs) > 0 {
 			start.Args = append(slices.Clone(start.Args), forkArgs...)
@@ -1131,7 +1182,7 @@ func deliverRemEnvHookCtx(ctx context.Context, r *agent.Receiver, tokens agent.T
 	if !remenv.AgentHook(event) {
 		return nil
 	}
-	if event == remenv.HookClipboard {
+	if event == remenv.HookClipboard || event == remenv.HookBrowser {
 		var text string
 		if json.Unmarshal(body, &text) != nil || text == "" || len(text) > remenv.MaxClipboard {
 			return nil
@@ -1251,6 +1302,58 @@ func (a *App) seedRemEnv(ctx context.Context, api remenv.API, dir, remEnv, origi
 	if len(revs) == 0 {
 		return "", fmt.Errorf("%s can't reach the remote, and this Mac has none of origin's branches to send it", remEnv)
 	}
+	return a.sendSeed(ctx, api, repo, revs, func(size int64) string { return seedWords(remEnv, origin, branches, extra, size) }, nil, told)
+}
+
+func (a *App) seedNoOrigin(ctx context.Context, api remenv.API, h core.RemEnv, dir, repoThere string, told func(remenv.Progress)) (string, error) {
+	mac := a.realAt(dir)
+	heads, err := mac.Refs(ctx, "refs/heads/")
+	if err != nil {
+		return "", err
+	}
+	branches := 0
+	for _, r := range heads {
+		if r.Symref == "" {
+			branches++
+		}
+	}
+	if branches == 0 {
+		return "", errors.New(filepath.Base(dir) + " has no commits yet: there is nothing to start a worktree from")
+	}
+	revs := []string{"--branches"}
+	if have := a.tipsThere(ctx, mac, repoThere); len(have) > 0 {
+		revs = append(append(revs, "--not"), have...)
+	}
+	room := func(size int64) error {
+		st, err := api.Stats(ctx, h.Docker)
+		if err != nil || st.DiskTotal == 0 || st.DiskFree >= size {
+			return nil
+		}
+		return fmt.Errorf("%s has %s free; %s is %s", h.Name, remenv.MB(st.DiskFree), filepath.Base(dir), remenv.MB(size))
+	}
+	return a.sendSeed(ctx, api, mac, revs, func(size int64) string {
+		return fmt.Sprintf("%s has no remote %s clones: this Mac sends %s, %s", filepath.Base(dir), h.Name, plural(branches, "branch", "branches"), remenv.MB(size))
+	}, room, told)
+}
+
+func (a *App) tipsThere(ctx context.Context, mac git.Real, repoThere string) []string {
+	refs, err := a.gitAt(repoThere).Refs(ctx, "refs/remotes/origin/")
+	if err != nil {
+		return nil
+	}
+	var have []string
+	for _, r := range refs {
+		if r.Symref != "" || r.Oid == "" || slices.Contains(have, string(r.Oid)) {
+			continue
+		}
+		if ok, err := mac.IsAncestor(ctx, r.Oid, r.Oid); err == nil && ok {
+			have = append(have, string(r.Oid))
+		}
+	}
+	return have
+}
+
+func (a *App) sendSeed(ctx context.Context, api remenv.API, repo git.Real, revs []string, words func(size int64) string, room func(size int64) error, told func(remenv.Progress)) (string, error) {
 	f, err := a.Files.CreateTemp("", "bento-seed-*.bundle")
 	if err != nil {
 		return "", err
@@ -1263,11 +1366,19 @@ func (a *App) seedRemEnv(ctx context.Context, api remenv.API, dir, remEnv, origi
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
+	if err != nil && strings.Contains(err.Error(), "empty bundle") {
+		return "", nil
+	}
 	if err != nil {
-		return "", fmt.Errorf("bundling origin's branches on this Mac: %w", err)
+		return "", fmt.Errorf("bundling the repository on this Mac: %w", err)
 	}
 	total := cw.n
-	told(remenv.Progress{Step: "clone", Text: seedWords(remEnv, origin, branches, extra, total)})
+	if room != nil {
+		if err := room(total); err != nil {
+			return "", err
+		}
+	}
+	told(remenv.Progress{Step: "clone", Text: words(total)})
 	r, err := a.Files.Open(name)
 	if err != nil {
 		return "", err

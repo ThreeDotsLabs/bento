@@ -302,6 +302,7 @@ func (a *App) commandEnded(now time.Time, id core.ID, s *session, e commandEnd) 
 }
 
 func (a *App) commandEnd(now time.Time, id core.ID, s *session, p core.Pane, e commandEnd) {
+	a.setupEnded(id, e)
 	run := p.Kind == core.PaneRun
 	why, plain := cmdresult.PlainNo(e.line)
 	kind := core.KindOf(run, e.hasCode, e.code, e.signal, plain && !run)

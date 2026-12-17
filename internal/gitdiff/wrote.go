@@ -78,6 +78,11 @@ func PlanIgnoredBut(ctx context.Context, fsys files.FS, src, dst string, paths [
 		if !InsideRel(p) {
 			return nil, nil, errors.New(p + " is not inside the worktree")
 		}
+		if link, err := behindLink(fsys, src, p); err != nil {
+			return nil, nil, err
+		} else if link != "" {
+			return nil, nil, BehindLinkError{Path: link}
+		}
 		err := fsys.WalkDir(filepath.Join(src, p), func(at string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -98,12 +103,12 @@ func PlanIgnoredBut(ctx context.Context, fsys files.FS, src, dst string, paths [
 			if d.IsDir() {
 				return nil
 			}
-			there, err := fingerprint(fsys, filepath.Join(dst, rel))
+			there, err := fingerprint(fsys, dst, rel)
 			if err != nil {
 				return err
 			}
 			if there != "gone" {
-				here, err := fingerprint(fsys, at)
+				here, err := fingerprint(fsys, src, rel)
 				if err != nil {
 					return err
 				}
@@ -112,7 +117,7 @@ func PlanIgnoredBut(ctx context.Context, fsys files.FS, src, dst string, paths [
 				}
 				return nil
 			}
-			here, err := fingerprint(fsys, at)
+			here, err := fingerprint(fsys, src, rel)
 			if err != nil {
 				return err
 			}
@@ -132,16 +137,21 @@ func PlanChanges(ctx context.Context, fsys files.FS, srcRepo git.Changes, src, d
 	if err != nil {
 		return nil, err
 	}
+	var brought []File
+	var rels []string
+	for _, f := range ch.Files {
+		if slices.Contains(paths, f.Path) {
+			brought, rels = append(brought, f), append(rels, f.Path)
+		}
+	}
+	sums, err := fingerprints(fsys, src, rels)
+	if err != nil {
+		return nil, err
+	}
 	dirs := map[string]bool{}
 	var plan []Wrote
-	for _, f := range ch.Files {
-		if !slices.Contains(paths, f.Path) {
-			continue
-		}
-		sum, err := fingerprint(fsys, filepath.Join(src, f.Path))
-		if err != nil {
-			return nil, err
-		}
+	for i, f := range brought {
+		sum := sums[i]
 		if sum != "gone" {
 			plan = append(plan, madeDirs(fsys, dst, f.Path, dirs)...)
 		}
@@ -173,7 +183,7 @@ func madeDirs(fsys files.FS, dst, rel string, seen map[string]bool) []Wrote {
 }
 
 func WrittenAs(fsys files.FS, dst, rel string) (Wrote, error) {
-	sum, err := fingerprint(fsys, filepath.Join(dst, rel))
+	sum, err := fingerprint(fsys, dst, rel)
 	if err != nil {
 		return Wrote{}, err
 	}
@@ -187,7 +197,7 @@ func Written(fsys files.FS, dst string, plan []Wrote) ([]Wrote, error) {
 			out = append(out, w)
 			continue
 		}
-		now, err := fingerprint(fsys, filepath.Join(dst, w.Path))
+		now, err := fingerprint(fsys, dst, w.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -257,7 +267,7 @@ func TakeBack(ctx context.Context, fsys files.FS, dstRepo git.Repo, dst, src str
 			out.BehindLink = append(out.BehindLink, w.Path)
 			continue
 		}
-		now, err := fingerprint(fsys, filepath.Join(dst, w.Path))
+		now, err := fingerprint(fsys, dst, w.Path)
 		if err != nil {
 			return out, err
 		}
@@ -278,7 +288,7 @@ func TakeBack(ctx context.Context, fsys files.FS, dstRepo git.Repo, dst, src str
 			out.Changed = append(out.Changed, w.Path)
 			continue
 		}
-		here, err := fingerprint(fsys, filepath.Join(src, w.Path))
+		here, err := fingerprint(fsys, src, w.Path)
 		if err != nil {
 			return out, err
 		}
@@ -324,23 +334,14 @@ func TakeBack(ctx context.Context, fsys files.FS, dstRepo git.Repo, dst, src str
 }
 
 func removeInside(fsys files.FS, dir, rel string) error {
-	r, err := fsys.OpenRoot(dir)
+	return RemoveInside(fsys, dir, rel)
+}
+
+func RemoveInside(fsys files.FS, dir, rel string) error {
+	r, err := fencedRoot(fsys, dir)
 	if err != nil {
 		return err
 	}
 	defer r.Close()
-	switch root := r.(type) {
-	case interface{ Remove(name string) error }:
-		return root.Remove(rel)
-	case interface{ RemoveAllNoFollow(rel string) error }:
-		info, err := fsys.Lstat(filepath.Join(dir, rel))
-		if err != nil {
-			return err
-		}
-		if info.IsDir() {
-			return fsys.Remove(filepath.Join(dir, rel))
-		}
-		return root.RemoveAllNoFollow(rel)
-	}
-	return fsys.Remove(filepath.Join(dir, rel))
+	return r.Remove(rel)
 }

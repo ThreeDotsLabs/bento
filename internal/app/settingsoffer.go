@@ -242,7 +242,7 @@ func (a *App) useOffer(id core.ID) {
 		rows, err := a.writeOffer(id)
 		a.post(func() {
 			if err != nil {
-				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "The settings an agent chose weren't written", Body: err.Error()}})
+				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "The settings an agent chose weren't written", Body: errWords(err)}})
 				return
 			}
 			if len(rows) > 0 {

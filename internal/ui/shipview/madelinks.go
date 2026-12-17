@@ -27,8 +27,8 @@ func madeLinksOf(it core.ApprovalItem) madeLinks {
 	}
 	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
 	site := it.PRWords().SiteName()
-	if host == "github.com" {
-		site = "GitHub"
+	if uiview.IsGitHubHost(host) {
+		site = uiview.GitHubSite
 	}
 	m := madeLinks{url: raw, onWeb: "Open on " + site + " ↗", host: host}
 	if ref, _, ok := core.GitHubRef(raw); ok {

@@ -120,6 +120,10 @@ func (s *secretsSheet) commit() bool {
 		s.err = "Add where the value comes from."
 	case sec.Delivery == core.DeliverFile && !strings.HasPrefix(sec.Path, "/"):
 		s.err = "A file needs an absolute path inside the sandbox."
+	case slices.ContainsFunc(sec.Sources, func(src core.SecretSource) bool {
+		return src.Kind == core.SourceFile && !strings.HasPrefix(src.Value, "/") && !strings.HasPrefix(src.Value, "~/")
+	}):
+		s.err = "A file on your Mac starts with / or ~/."
 	default:
 		if s.editing < len(s.list) {
 			s.list[s.editing] = sec
@@ -172,7 +176,7 @@ func (u *SettingsView) secretsSheet(gtx layout.Context, f *SandboxForm) layout.D
 			u.Sandbox().TestSecret(f.spaceID, sec, u.approvedCommands(f, sec))
 		}
 	}
-	scope := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Set once for this space: every agent tab in every worktree gets them, whatever the agent command or the sandbox. Values are never shown, stored or logged; bento resolves them once per run.")
+	scope := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Applied once for this space across all agent tabs and worktrees. Values are never shown, stored, or logged; bento resolves them once per run.")
 	scope.MaxLines = 0
 	children := []layout.FlexChild{layout.Rigid(scope.Layout), kit.Vspace(10)}
 	hasSignIn := false
@@ -441,7 +445,7 @@ func (u *SettingsView) secretEditor(gtx layout.Context, f *SandboxForm) layout.D
 	)
 	if f.Sb.Type == core.SandboxMac {
 		children = append(children, kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "In the Mac sandbox a variable is readable by your other programs, other spaces' agents included: macOS lets any program of yours read another's environment. A file isn't, from other spaces' sandboxes.")
+			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "In the Mac sandbox, environment variables are readable by your other programs (including agents in other spaces), while secret files are isolated from other spaces' sandboxes.")
 			l.MaxLines = 0
 			return u.Area("secret-delivery-mac", l.Layout)(gtx)
 		}))
@@ -669,7 +673,7 @@ func (u *SettingsView) cachesSheet(gtx layout.Context, f *SandboxForm) layout.Di
 					id:    "sandbox-cache-mac",
 					title: "Let agents in %s write your Mac's own " + k.Label + "?",
 					rows: []confirmRow{
-						{kind: "Reaches", value: "the cache your Mac's own builds read and trust: it is only as trustworthy as its least trusted writer"},
+						{kind: "Reaches", value: "the cache your Mac's builds read: whatever an agent writes is used by your Mac's builds"},
 						{kind: "Gets", value: "no second copy and no first-build wait"},
 						{kind: "Until", value: consentUntil},
 					},
@@ -789,11 +793,11 @@ func (u *SettingsView) cachesSheet(gtx layout.Context, f *SandboxForm) layout.Di
 		}
 	}
 	costs = append(costs,
-		"Fresh per space: the first build downloads and compiles everything; nothing of your Mac is readable.",
-		"Per space + your Go downloads, read-only: the first build downloads nothing Go has on your Mac, private modules included; go checks each against go.sum.",
+		"Fresh per space: first build downloads and compiles everything; nothing on your Mac is readable.",
+		"Per space + read-only Go downloads: skips downloading cached Go modules (including private modules); go verifies each against go.sum.",
 		copyCost(f.Sb.Type),
-		"Shared by all spaces: one copy; an agent in one space can poison another space's builds.",
-		"Your Mac's own, writable: no copy, no wait; whatever an agent writes, your Mac's builds trust. Asks first.",
+		"Shared across spaces: one copy; an agent in one space can affect another space's builds.",
+		"Writable cache on your Mac: no copy or wait; whatever an agent writes is used by your Mac's builds. Asks first.",
 	)
 	children = append(children, kit.Vspace(4), layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "What each choice costs").Layout), kit.Vspace(4))
 	for _, line := range costs {
@@ -863,7 +867,7 @@ func copyCost(t core.SandboxType) string {
 	if t == core.SandboxMac {
 		return "Copied from your Mac once: not available · " + sandbox.MacNoCacheCopy + "."
 	}
-	return "Copied from your Mac once: fast first build, a second copy on disk."
+	return "Copied from your Mac once: fast first build, uses a second copy on disk."
 }
 
 func macReadCost(name string) string {
@@ -940,7 +944,7 @@ func (u *SettingsView) imageSheet(gtx layout.Context, f *SandboxForm) layout.Dim
 		}),
 		kit.Vspace(4),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.RadioButton(gtx, &m.own[1], "image:dockerfile", "This space's own Dockerfile", "Built from the main checkout, never from an agent's worktree. bento asks before the first build and whenever the Dockerfile or its folder changes.", m.custom)
+			return u.RadioButton(gtx, &m.own[1], "image:dockerfile", "This space's own Dockerfile", "Built from the main checkout, never a worktree. bento asks before the first build and whenever the Dockerfile or its folder changes.", m.custom)
 		}),
 	}
 	if m.custom {

@@ -3,8 +3,6 @@ package app
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,17 +47,20 @@ func (a *App) remEnvClaude(ctx context.Context, h core.RemEnv, api remenv.API) (
 	if err != nil {
 		return "", "", fmt.Errorf("getting Claude Code %s for %s: %w", version, h.Name, err)
 	}
-	program, err := a.Files.ReadFile(filepath.Join(dir, "claude"))
+	path := filepath.Join(dir, "claude")
+	sum, err = a.fileSHA256(path)
 	if err != nil {
 		return "", "", err
 	}
-	s := sha256.Sum256(program)
-	sum = hex.EncodeToString(s[:])
 	there, err := api.HasClaude(ctx, version, sum)
 	if err != nil {
 		return "", "", err
 	}
 	if !there {
+		program, err := a.Files.ReadFile(path)
+		if err != nil {
+			return "", "", err
+		}
 		if err := link.PutClaude(ctx, h.Name, h.Target, version, program, sum, func(remenv.Sent) {}); err != nil {
 			return "", "", fmt.Errorf("sending Claude Code %s to %s: %w", version, h.Name, err)
 		}

@@ -44,7 +44,7 @@ func GuardUnreadWords(why string) string {
 	return "Its .bento/space.yml could not be read before cloning. " + upperFirst(why) + "."
 }
 
-const GuardUnreadAsks = "If it names its own agent command, the new tab asks before running it."
+const GuardUnreadAsks = "After the clone, what it sets that reaches your Mac waits for your answer."
 
 func HeldUnreadWhy(why string) string {
 	return strings.TrimSuffix(lowerFirst(GuardUnreadWords(why)), ".")
@@ -100,7 +100,7 @@ func (a *applier) applyStartWork(cmd Command) error {
 	case StartWorkFrom:
 		ref, ok := IssueRefOf(c.Link)
 		if !ok {
-			return ValidationError{"not a link to a GitHub issue or pull request: " + strings.TrimSpace(c.Link)}
+			return ValidationError{"not a link to an issue or pull/merge request: " + strings.TrimSpace(c.Link)}
 		}
 		a.withdrawStart(c.At)
 		a.s.StartLoad = &StartLoad{Link: strings.TrimSpace(c.Link), Ref: ref, Since: c.At}

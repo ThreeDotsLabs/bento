@@ -69,7 +69,7 @@ func (r *repo) resultTrees(ctx context.Context, head, incoming Oid, how MergeHow
 		}
 		return []resultStep{{tree: t}}, nil
 	}
-	out, err := r.read(ctx, "rev-list", "--reverse", "--cherry-pick", "--right-only", "--no-merges", "--parents", string(incoming)+"..."+string(head))
+	out, err := r.read(ctx, "rev-list", "--reverse", "--cherry-pick", "--right-only", "--no-merges", "--parents", "--end-of-options", string(incoming)+"..."+string(head))
 	if err != nil {
 		return nil, err
 	}
@@ -291,13 +291,13 @@ func (r *repo) isAFormHere(ctx context.Context, p string, fi fs.FileInfo, b inco
 	if link {
 		return false
 	}
-	if written, err := r.read(ctx, "cat-file", "--filters", "--path="+p, b.oid); err == nil && written == string(content) {
+	if written, err := r.read(ctx, "cat-file", "--filters", "--path="+p, "--end-of-options", b.oid); err == nil && written == string(content) {
 		return true
 	}
 	if b.tree == "" {
 		return false
 	}
-	written, err := r.read(ctx, "--attr-source="+b.tree, "cat-file", "--filters", "--path="+p, b.oid)
+	written, err := r.read(ctx, "--attr-source="+b.tree, "cat-file", "--filters", "--path="+p, "--end-of-options", b.oid)
 	return err == nil && written == string(content)
 }
 
@@ -370,7 +370,7 @@ func (r *repo) surelyWritten(ctx context.Context, p string, head, incoming, base
 			return true
 		}
 	}
-	out, err := r.read(ctx, "--literal-pathspecs", "log", "--cherry-pick", "--right-only", "--no-merges", "--no-renames", "--diff-filter=ACMRT", "--format=%H", string(incoming)+"..."+string(head), "--", p)
+	out, err := r.read(ctx, "--literal-pathspecs", "log", "--cherry-pick", "--right-only", "--no-merges", "--no-renames", "--diff-filter=ACMRT", "--format=%H", "--end-of-options", string(incoming)+"..."+string(head), "--", p)
 	return err == nil && strings.TrimSpace(out) != ""
 }
 
@@ -380,7 +380,7 @@ func (r *repo) renamesCome(ctx context.Context, head, incoming Oid) bool {
 		return true
 	}
 	for _, to := range []Oid{head, incoming} {
-		out, err := r.read(ctx, "diff", "--name-status", "-z", "--find-renames", "--diff-filter=R", string(base), string(to))
+		out, err := r.read(ctx, "diff", "--name-status", "-z", "--find-renames", "--diff-filter=R", "--end-of-options", string(base), string(to))
 		if err != nil || out != "" {
 			return true
 		}
@@ -392,14 +392,14 @@ func (r *repo) blobsThatCome(ctx context.Context, p string, head, incoming, base
 	var commits []string
 	commits = append(commits, string(incoming))
 	if base != "" {
-		out, err := r.read(ctx, "--literal-pathspecs", "log", "--format=%H", "--no-renames", string(base)+".."+string(head), "--", p)
+		out, err := r.read(ctx, "--literal-pathspecs", "log", "--format=%H", "--no-renames", "--end-of-options", string(base)+".."+string(head), "--", p)
 		if err == nil {
 			commits = append(commits, strings.Fields(out)...)
 		}
 	}
 	var blobs []incomingBlob
 	for _, c := range commits {
-		out, err := r.read(ctx, "--literal-pathspecs", "ls-tree", "-z", c, "--", p)
+		out, err := r.read(ctx, "--literal-pathspecs", "ls-tree", "-z", "--end-of-options", c, "--", p)
 		if err != nil {
 			continue
 		}
@@ -586,7 +586,7 @@ func (r *repo) ignoredOf(ctx context.Context, found []diskFind, written map[stri
 }
 
 func (r *repo) replayWrites(ctx context.Context, base, head Oid) ([]string, error) {
-	out, err := r.read(ctx, "log", "--no-renames", "--no-ext-diff", "--diff-filter=d", "--name-only", "--format=", "-z", string(base)+".."+string(head), "--")
+	out, err := r.read(ctx, "log", "--no-renames", "--no-ext-diff", "--diff-filter=d", "--name-only", "--format=", "-z", "--end-of-options", string(base)+".."+string(head), "--")
 	if err != nil {
 		return nil, err
 	}
@@ -611,7 +611,7 @@ func (r *repo) replayWrites(ctx context.Context, base, head Oid) ([]string, erro
 	atBase := map[string]bool{}
 	for rest := folders; len(rest) > 0; {
 		n := min(len(rest), ignoredAtChunk)
-		out, err := r.read(ctx, append([]string{"--literal-pathspecs", "ls-tree", "-z", "-d", "--name-only", string(base), "--"}, rest[:n]...)...)
+		out, err := r.read(ctx, append([]string{"--literal-pathspecs", "ls-tree", "-z", "-d", "--name-only", "--end-of-options", string(base), "--"}, rest[:n]...)...)
 		if err != nil {
 			return nil, err
 		}

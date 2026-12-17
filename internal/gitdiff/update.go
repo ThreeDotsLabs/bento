@@ -187,6 +187,16 @@ func MergeRunsAs(ctx context.Context, r git.Repo, ref string, how git.MergeHow) 
 	return mergeRunsAs(ctx, r, h.Oid, string(ids[0]), how)
 }
 
+func RebaseRunsAs(ctx context.Context, r git.Repo, ref string, how git.MergeHow) git.MergeHow {
+	if how != git.Rebase {
+		return how
+	}
+	if merges, err := HasMerges(ctx, r, ref, "HEAD"); err == nil && merges {
+		return git.MergeCommit
+	}
+	return how
+}
+
 func lookStops(ctx context.Context, r git.Repo, head, incoming git.Oid, u Update, res *UpdateResult) bool {
 	way, err := inTheWayError(ctx, r, head, incoming, u.How, u.Ref)
 	switch {

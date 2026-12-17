@@ -2,6 +2,7 @@ package settingsview
 
 import (
 	"image"
+	"slices"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -60,19 +62,11 @@ func CreationRows(p *core.NoticeProgress) []core.StartStep {
 			}
 		}
 		if s.State == core.StepFailed {
-			st.Output = lastLines(p.Output, startStepOutputLines)
+			st.Output = said.Tail(p.Output, startStepOutputLines)
 		}
 		out = append(out, st)
 	}
 	return out
-}
-
-func lastLines(text string, n int) string {
-	lines := strings.Split(strings.TrimSpace(text), "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
 func (u *SettingsView) CreateList(gtx layout.Context, f core.CreateFront, n core.Notice, typed string) layout.Dimensions {
@@ -270,14 +264,18 @@ func (u *SettingsView) createButtons(st *CreateListState, n core.Notice, p *core
 				add(&st.Cancel, "btn:create-cancel", "Cancel", false)
 			}
 		} else {
+			lead := slices.IndexFunc(n.Actions, func(a core.NoticeAction) bool { return !a.Plain && !a.Quiet && a.Off == "" })
+			if lead >= 0 {
+				add(&st.Actions[lead], "btn:create-action:"+n.Actions[lead].Label, n.Actions[lead].Label, true)
+			}
 			if n.Retry != nil {
-				add(&st.Retry, "btn:create-retry", "Try Again", true)
+				add(&st.Retry, "btn:create-retry", "Try Again", lead < 0)
 			}
 			for i, a := range n.Actions {
-				if a.Off != "" {
+				if a.Off != "" || i == lead {
 					continue
 				}
-				add(&st.Actions[i], "btn:create-action:"+a.Label, a.Label, n.Retry == nil && i == 0)
+				add(&st.Actions[i], "btn:create-action:"+a.Label, a.Label, lead < 0 && n.Retry == nil && i == 0)
 			}
 			add(&st.Close, "btn:create-close", "Close", false)
 		}

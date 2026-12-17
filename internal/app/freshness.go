@@ -144,6 +144,7 @@ func (a *App) readFreshness(wtID core.ID) {
 	fetchedAt, fetchErr := s.fetchedAt, s.fetchErr
 	keptKey, kept := e.checkKey, e.f.Check
 	a.fresh.mu.Unlock()
+	at := a.State.WorktreePlace(wt)
 	dir := expandHome(a.Files, wt.Path)
 	place := a.State.MachineName(wt.RemEnv)
 	sync, onRemEnv := a.remEnvMainSyncOf(expandHome(a.Files, sp.Path), wt)
@@ -154,10 +155,10 @@ func (a *App) readFreshness(wtID core.ID) {
 				a.logHostMain(wt, err)
 			}
 		}
-		a.finishStacks(ctx, sp.ID, wt, dir)
+		a.finishStacks(ctx, sp.ID, wt, at, dir)
 		a.offerOwnOpen(ctx, wt, dir)
 		a.offerMainCut(ctx, wt, dir)
-		st := a.readStanding(ctx, sp.ID, wt, dir, wt.PR.Branch.Base, merged, fetchedAt, fetchErr)
+		st := a.readStanding(ctx, sp.ID, wt, at, dir, wt.PR.Branch.Base, merged, fetchedAt, fetchErr)
 		a.readUncommitted(ctx, dir, &st)
 		st.f.StackWhy = a.stackWhyKnown(place)
 		f, err, branch, head := st.f, st.err, st.branch, st.head
@@ -276,6 +277,7 @@ func (a *App) fetchMain(spaceID core.ID, fetch bool) {
 	a.fresh.mu.Unlock()
 	a.pulls.mu.Lock()
 	token := a.pulls.token
+	anyTok := a.anyTokenLocked()
 	a.pulls.mu.Unlock()
 	root := expandHome(a.Files, sp.Path)
 	var branches []string
@@ -310,12 +312,17 @@ func (a *App) fetchMain(spaceID core.ID, fetch bool) {
 		}
 		var merged map[string]forge.MergedPR
 		mergedOK := false
-		if token != "" {
+		if anyTok {
 			if repo, err := a.repoOf(root); err == nil {
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				merged, err = a.remEnvClient(repo, token).MergedPRs(ctx, repo, branches)
-				cancel()
-				mergedOK = err == nil
+				f := a.forgeFor(repo)
+				if tok := f.TokenOr(token); tok != "" {
+					if c, cerr := f.ClientWithToken(tok); cerr == nil {
+						ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+						merged, err = c.MergedPRs(ctx, repo, branches)
+						cancel()
+						mergedOK = err == nil
+					}
+				}
 			}
 		}
 		a.post(func() {

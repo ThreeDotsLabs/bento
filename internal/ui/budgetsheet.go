@@ -60,13 +60,13 @@ func (u *UI) budgetSheetSays(sh *budgetSheet) string {
 	s := u.state
 	var b strings.Builder
 	if sh.period == core.BudgetInTotal {
-		fmt.Fprintf(&b, "%d%% of one week's limit, counted over its whole life; it never starts again.", sh.good)
+		fmt.Fprintf(&b, "%d%% of a weekly limit, total (doesn't reset).", sh.good)
 	} else {
-		fmt.Fprintf(&b, "%d%% of each week of the account it runs on; it starts again when the week resets.", sh.good)
+		fmt.Fprintf(&b, "%d%% of each weekly limit (resets with the account's week).", sh.good)
 	}
 	holds := s.BudgetHoldsNow(sh.owner, sh.good, sh.period, u.now)
 	if sh.owner.Kind != core.BudgetOfAgent {
-		b.WriteString(" Counts each agent there, now and later, and the subagents it starts.")
+		b.WriteString(" Includes all agents and subagents.")
 		if holds > 0 {
 			fmt.Fprintf(&b, " It holds %d now.", holds)
 		}
@@ -110,9 +110,9 @@ func (sh *budgetSheet) set() (core.Command, bool) {
 
 func (sh *budgetSheet) why() string {
 	if sh.stands == "" {
-		return "A budget is between 1 and 100% of a week. Nothing is set until this reads."
+		return "Type a number from 1 to 100."
 	}
-	return "A budget is between 1 and 100% of a week. It stays at " + sh.stands + " until this reads."
+	return "Type a number from 1 to 100 (currently " + sh.stands + ")."
 }
 
 func (sh *budgetSheet) readBudgetField(text string) {
@@ -228,9 +228,9 @@ func (u *UI) layoutBudgetSheet(gtx layout.Context) {
 		if !can {
 			children = append(children, say("budget-sheet:cant", uiview.UpperFirst(why)+".", theme.Danger))
 		}
-		reached := "Reached: the agent is held before its next request and asks you. Nothing is lost; you allow more, raise it or remove it."
+		reached := "When reached, the agent pauses and asks before its next request."
 		if sh.owner.Kind != core.BudgetOfAgent {
-			reached = "Reached: an agent is held before its next request and asks you. Nothing is lost; you allow more, raise it or remove it."
+			reached = "When reached, agents pause and ask before their next request."
 		}
 		children = append(children,
 			say("budget-sheet:reached", reached, theme.TextDim),

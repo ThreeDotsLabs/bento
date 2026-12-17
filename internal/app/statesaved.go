@@ -25,7 +25,7 @@ func DefaultStateLogPath(fsys files.FS) string {
 
 const (
 	StateRefusedTitle = "bento stopped saving its state"
-	StateRefusedBody  = "Another bento saved the state after this one read it. To keep what that one saved, this one wrote nothing over it and saves nothing more: quit the other bento, then restart this one."
+	StateRefusedBody  = "Another Bento instance saved newer state. Saving is paused to avoid overwriting it—quit the other instance and restart this one."
 )
 
 func savesRefused(err error) bool {

@@ -129,11 +129,11 @@ type ServerStep struct {
 func (s ServerStep) RunName() string {
 	switch s.Case {
 	case ServerOlder:
-		return "Update bento's server in this account's home"
+		return "Update bento's server"
 	case ServerSame, ServerNewer:
 		return s.Title
 	}
-	return "Put bento's server in this account's home"
+	return "Install bento's server"
 }
 
 type DockerStep struct {
@@ -196,9 +196,9 @@ type UseAccount struct {
 	Keys   bool
 }
 
-func SignInToName(account, remEnv string) string { return "Sign in to " + account + " on " + remEnv }
+func SignInToName(account, _ string) string { return "Sign in to " + account }
 
-func KeysName(remEnv string) string { return "Hand over keys to " + remEnv }
+func KeysName(_ string) string { return "Sign in & access" }
 
 const DefaultSandboxDir = "~/src"
 
@@ -243,7 +243,12 @@ func ProbeNote(sandboxUID, account uint32) string {
 	return fmt.Sprintf("the sandbox's user is uid %d here: it wrote, you edited, the files came back yours", sandboxUID)
 }
 
-func SetUpLabel(remEnv string) string { return "Set Up " + remEnv }
+const (
+	StartSetupLabel    = "Start Setup"
+	ContinueSetupLabel = "Continue Setup"
+)
+
+func SetUpLabel(_ string) string { return StartSetupLabel }
 
 func PlanOf(remEnv string, f Facts, c Carried, ch Choice, now time.Time) Plan {
 	return PlanUsing(remEnv, f, c, ch, now, UseAccount{Keys: true})
@@ -307,7 +312,7 @@ func firstNonEmpty(s ...string) string {
 }
 
 func serverStep(remEnv string, f Facts, c Carried, ch Choice, now time.Time) ServerStep {
-	s := ServerStep{Title: "Put bento's server in this account's home", NoSudo: true}
+	s := ServerStep{Title: "Install bento's server", NoSudo: true}
 	s.Meta = MB(c.Size) + " · " + c.Provenance()
 	have := f.Server.Newest()
 	switch {
@@ -359,15 +364,15 @@ func serverStep(remEnv string, f Facts, c Carried, ch Choice, now time.Time) Ser
 		return s
 	case have == c.Revision && c.Revision != 0:
 		s.Case, s.Ticked = ServerSame, true
-		s.Title = "bento's server is in this account's home"
+		s.Title = "bento's server is installed"
 		s.Note = "already there: revision " + strconv.FormatUint(have, 10) + putBy(f.Server, now) + " · nothing to send"
 	case have > c.Revision:
 		s.Case, s.Ticked = ServerNewer, true
-		s.Title = "bento's server is in this account's home"
+		s.Title = "bento's server is installed"
 		s.Note = fmt.Sprintf("already there: revision %d, newer than this Mac's %d · bento uses it and changes nothing", have, c.Revision)
 	case have != 0:
 		s.Case, s.Meta = ServerOlder, ""
-		s.Title = "Update bento's server in this account's home"
+		s.Title = "Update bento's server"
 		s.Note = fmt.Sprintf("revision %d is there, not running · this Mac carries %d", have, c.Revision)
 		s.Body = "bento updates it in place."
 		if f.Server.Running != 0 {
@@ -478,11 +483,11 @@ func dockerStep(remEnv string, f Facts, ch Choice) DockerStep {
 		}
 	}
 
-	account := Answer{ID: AnswerAccount, Title: "Install it in this account"}
+	account := Answer{ID: AnswerAccount, Title: "Install in this account"}
 	switch {
 	case acc.Installed && acc.Running:
 		account.Title, account.Sudo, account.Detail = "Use Docker in this account", NoSudo, "nothing to install"
-		account.Body = "Docker " + shortVersion(acc.Version) + " is in this account already. A sandbox that breaks out of it is this account, not root."
+		account.Body = "Docker " + shortVersion(acc.Version) + " is already here. Sandboxes stay in this account, not root."
 		lackDetail(&account, accLackLines, accLackOK, accLackWhy, "for "+accLackLines.Count())
 	case !hasPin:
 		account.Grey = "bento pins no Docker for " + firstNonEmpty(f.Arch, "this processor")
@@ -491,16 +496,16 @@ func dockerStep(remEnv string, f Facts, ch Choice) DockerStep {
 		account.Sudo, account.Grey = NeedsSudoOnce, accWhy
 	case len(accLines.Lines) > 0 && accLines.ForAdmin:
 		account.Sudo, account.Detail = NeedsSudoOnce, "an admin runs "+accLines.Count()
-		account.Body = "Then " + MB(pin.Unpacked()) + " into ~/bin, with no more sudo. Nothing else outside the account changes."
+		account.Body = MB(pin.Unpacked()) + " into ~/bin, then no more sudo. Sandboxes stay in this account."
 	case len(accLines.Lines) > 0:
 		account.Sudo, account.Detail = NeedsSudoOnce, "for "+accLines.Count()
-		account.Body = "Then " + MB(pin.Unpacked()) + " into ~/bin, with no more sudo. Nothing else outside the account changes."
+		account.Body = MB(pin.Unpacked()) + " into ~/bin, then no more sudo. Sandboxes stay in this account."
 	default:
 		account.Sudo, account.Detail = NoSudo, MB(pin.Unpacked())+" · into ~/bin"
-		account.Body = "bento checked that this account can run it. Nothing outside the account changes."
+		account.Body = "Verified ready for this account. Nothing outside the account changes."
 	}
 	if machineUsable && !(acc.Installed && acc.Running) {
-		account.Body = "A second Docker. A sandbox that breaks out of it is this account, not root."
+		account.Body = "A second Docker. Sandboxes stay in this account, not root."
 	}
 
 	machine := Answer{ID: AnswerMachine, Amber: true}
@@ -511,18 +516,18 @@ func dockerStep(remEnv string, f Facts, ch Choice) DockerStep {
 		machine.Grey = "Docker " + m.Version + " is too old: bento needs " + MachineDockerMin + " or newer"
 	case machineUsable:
 		machine.Title, machine.Sudo, machine.Detail = "Use the machine's Docker", NoSudo, "nothing to install"
-		machine.Body = "In its docker group now: " + members(docker, Name(f.Account, remEnv)) + ". Each can act as root on " + remEnv + "; that is how it was set up there."
+		machine.Body = "In its docker group: " + members(docker, Name(f.Account, remEnv)) + ". Each can act as root on this machine."
 		lackDetail(&machine, lackLines, lackOK, lackWhy, runAtStep2)
 	case m.Path != "" && !m.Running && !m.Snap && !m.IsPodman:
-		machine.Title, machine.Sudo, machine.Detail = "Use the machine's Docker", NeedsSudo, "it isn't running"
-		machine.Body = "Docker isn't running on " + remEnv + ". Each member of its docker group can act as root on " + remEnv + "."
+		machine.Title, machine.Sudo, machine.Detail = "Use the machine's Docker", NeedsSudo, "not running"
+		machine.Body = "Docker isn't running yet. Members of its docker group can act as root on this machine."
 		if _, ok, why := StartDockerLine(f, remEnv); !ok {
 			machine.Grey = why
 		}
 	case machineDenied:
 		machine.Title, machine.Sudo = "Use the machine's Docker", NeedsSudo
 		group := firstNonEmpty(m.SocketGroup, "docker")
-		machine.Body = "Docker " + shortVersion(m.Version) + " is there; " + Name(f.Account, remEnv) + " isn't in its " + group + " group yet. Its " + group + " group would be " + members(withMember(groupOf(f.Groups, group), f.Account), Name(f.Account, remEnv)) + ". Each could act as root on " + remEnv + "."
+		machine.Body = "Docker " + shortVersion(m.Version) + " is here; adds " + f.Account + " to " + group + " (" + members(withMember(groupOf(f.Groups, group), f.Account), Name(f.Account, remEnv)) + "). Each can act as root on this machine."
 		if l, ok, why := GroupLine(f, remEnv); !ok {
 			machine.Grey = why
 		} else if l.ForAdmin {
@@ -531,17 +536,17 @@ func dockerStep(remEnv string, f Facts, ch Choice) DockerStep {
 			machine.Detail = runAtStep2
 		}
 	case m.Path != "" && m.Running && !m.Snap && !m.IsPodman:
-		machine.Title, machine.Sudo, machine.Detail = "Use the machine's Docker", NeedsSudo, "it doesn't answer"
-		machine.Grey = "Docker on " + remEnv + " doesn't answer"
+		machine.Title, machine.Sudo, machine.Detail = "Use the machine's Docker", NeedsSudo, "doesn't answer"
+		machine.Grey = "Docker on this machine doesn't answer"
 	default:
 		machine.Title, machine.Sudo, machine.Detail = "Install the machine's Docker", NeedsSudo, runAtStep2
 		if !f.CanSudo() {
 			machine.Detail = "an admin runs the lines"
 		}
 		if docker != nil && len(docker.Members) > 0 {
-			machine.Body = "Its docker group would be " + members(withMember(docker, f.Account), Name(f.Account, remEnv)) + ". Each could act as root on " + remEnv + "."
+			machine.Body = "Docker group becomes " + members(withMember(docker, f.Account), Name(f.Account, remEnv)) + ". Each can act as root on this machine."
 		} else {
-			machine.Body = Name(f.Account, remEnv) + " could then act as root on " + remEnv + "."
+			machine.Body = "Adds " + f.Account + " to the docker group (can act as root on this machine)."
 		}
 		if _, ok, why := MachineDockerLines(f, remEnv); !ok && m.Path == "" {
 			machine.Grey = why
@@ -550,19 +555,19 @@ func dockerStep(remEnv string, f Facts, ch Choice) DockerStep {
 
 	switch {
 	case acc.Installed && acc.Running:
-		d.Status = "Docker " + shortVersion(acc.Version) + " is in this account"
+		d.Status = "Docker " + shortVersion(acc.Version) + " in this account"
 		d.Answers = []Answer{account, machine}
 	case machineUsable:
-		d.Status = "Docker " + shortVersion(firstNonEmpty(m.Server, m.Version)) + " is on " + remEnv
+		d.Status = "Docker " + shortVersion(firstNonEmpty(m.Server, m.Version)) + " on this machine"
 		d.Answers = []Answer{machine, account}
 	case machineDenied:
-		d.Status = "Docker " + shortVersion(m.Version) + " is on " + remEnv + " · " + f.Account + " isn't in its " + firstNonEmpty(m.SocketGroup, "docker") + " group"
+		d.Status = "Docker " + shortVersion(m.Version) + " · " + f.Account + " not in " + firstNonEmpty(m.SocketGroup, "docker") + " group"
 		d.Answers = []Answer{machine, account}
 	case account.Grey != "":
-		d.Status = "none on " + remEnv + " yet"
+		d.Status = "Not installed"
 		d.Answers = []Answer{machine, account}
 	default:
-		d.Status = "none on " + remEnv + " yet"
+		d.Status = "Not installed"
 		if len(accLines.Lines) > 0 {
 			d.Status += " · " + missingWords(f)
 		}
@@ -645,12 +650,10 @@ func missingWords(f Facts) string {
 		n++
 	}
 	if n == 1 {
-		return "one thing only root can give is missing"
+		return "1 prerequisite needs sudo"
 	}
-	return countWords[min(n, len(countWords)-1)] + " things only root can give are missing"
+	return fmt.Sprintf("%d prerequisites need sudo", n)
 }
-
-var countWords = []string{"no", "one", "two", "three", "four", "five", "six", "seven"}
 
 const runAtStep2 = "you press Run at step 2"
 
@@ -719,7 +722,7 @@ func signInStep(remEnv string, use UseAccount) SignInStep {
 			Use:       use.Name,
 			Title:     SignInToName(use.Name, remEnv),
 			SignIn:    true,
-			Paragraph: "New Claude agents start on " + use.Name + ", a Claude plan: it signs in on " + remEnv + " itself, with Claude Code's own sign-in there, kept in a folder on " + remEnv + ". Nothing of it leaves this Mac. Skip it, and an agent's start there asks for it.",
+			Paragraph: "Signs in to " + use.Name + " directly on this machine via browser at step 4 (or skip until first agent). Nothing leaves this Mac.",
 		}
 	}
 	starts := ""
@@ -728,33 +731,26 @@ func signInStep(remEnv string, use UseAccount) SignInStep {
 	}
 	return SignInStep{
 		Title:     KeysName(remEnv),
-		Paragraph: starts + "This Mac hands the keys you tick to bento's server on " + remEnv + ", which keeps them in memory only, until you remove them on its page. A Claude plan signs in there itself, when an agent's start asks for it.",
+		Paragraph: starts + "Ticked keys stay in bento's server memory on this machine until you remove them in Settings. A Claude plan signs in on this machine when an agent starts.",
 	}
 }
 
 func asked(p Plan, f Facts) []string {
-	l := p.Docker.Lines
-	sudo := "For your sudo password, in a terminal in this tab"
-	if f.Sudo == SudoNoPassword {
-		sudo = "To press Run at step 2; sudo asks for no password on " + p.RemEnv
-	}
-	if !p.SignIn.SignIn {
+	var out []string
+	if l := p.Docker.Lines; l != nil {
 		switch {
-		case l != nil && !l.ForAdmin:
-			return []string{sudo}
-		case l != nil:
-			return []string{"For " + l.Count() + " run as root by an admin of " + p.RemEnv}
+		case l.ForAdmin:
+			out = append(out, "Admin runs "+l.Count()+" as root")
+		case f.Sudo == SudoNoPassword:
+			out = append(out, "Press Run at step 2 (no password)")
+		default:
+			out = append(out, "Sudo password at step 2 (in this tab)")
 		}
-		return nil
 	}
-	browser := "to sign in to " + p.SignIn.Use + " on " + p.RemEnv + ", in your browser, unless you skip it"
-	switch {
-	case l != nil && !l.ForAdmin:
-		return []string{sudo + "; then " + browser}
-	case l != nil:
-		return []string{"For " + l.Count() + " run as root by an admin of " + p.RemEnv + "; then " + browser}
+	if p.SignIn.SignIn {
+		out = append(out, "Sign in to "+p.SignIn.Use+" in browser (optional)")
 	}
-	return []string{"Once: " + browser}
+	return out
 }
 
 func waits(remEnv string, p Plan, ch Choice) string {

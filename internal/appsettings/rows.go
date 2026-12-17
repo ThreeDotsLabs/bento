@@ -65,9 +65,11 @@ var everySpace = []string{
 	"worktrees.fetch_main", "worktrees.merge_prompt", "worktrees.rebase_prompt",
 	"sandboxing.",
 	"remote_environments.never_send_keys.",
+	"code_hosts.kind.",
 	"github.viewed_sync",
 	"usage.budget", "usage.rules.", "usage.while",
 	"analytics.ask_not_to_track",
+	"mcp.through", "mcp.keep_with_bento",
 }
 
 func reachOf(key string) Reach {
@@ -90,6 +92,7 @@ type Row struct {
 	Label      string
 	Group      string
 	Help       string
+	AgentHelp  string
 	Type       Type
 	Choices    []Choice
 	Min, Max   float64
@@ -104,6 +107,17 @@ type Row struct {
 	each       func(s *core.State) map[string]string
 	words      func(v string) (string, bool)
 	choices    func(s *core.State, key string) []Choice
+}
+
+func (r Row) HelpForAgent() string {
+	switch {
+	case r.Help != "" && r.AgentHelp != "":
+		return r.Help + " " + r.AgentHelp
+	case r.AgentHelp != "":
+		return r.AgentHelp
+	default:
+		return r.Help
+	}
 }
 
 func (r Row) CardLineOf(v string) string {
@@ -217,6 +231,9 @@ type Unreachable struct {
 
 func Refused(key string) (Unreachable, bool) {
 	key = strings.TrimSpace(key)
+	if _, row := Find(key); row {
+		return Unreachable{}, false
+	}
 	i := slices.IndexFunc(Unreached, func(u Unreachable) bool { return matches(u.Key, key) })
 	if i < 0 {
 		return Unreachable{}, false
@@ -229,6 +246,6 @@ var Unreached = []Unreachable{
 	{Key: "permissions.everywhere.*", Page: "Permissions", Why: "Settings › Permissions › Every agent in every space is set by you there; a space's own permissions are proposed with propose_permission."},
 	{Key: "accounts.*", Page: "Accounts", HandOnly: true, Why: "Settings › Accounts holds your sign-ins and keys: you sign an account in, paste, replace or test its key there, and no agent holds a credential. What an account is and where its key comes from (a script, a variable, a file) is a row, mac_account.<name>, and which account new agents start with is default_account.<agent> (get_settings)."},
 	{Key: "github.sign_in", Page: "GitHub", HandOnly: true, Why: "Settings › GitHub › Sign In to GitHub… is your own sign-in, made in your browser."},
-	{Key: "gitlab.*", Page: "GitLab", HandOnly: true, Why: "Settings › GitLab holds your GitLab sign-ins: you sign in there with a code or a token, which no agent ever sees."},
-	{Key: "mcp.*", Page: "MCP Sign-ins", HandOnly: true, Why: "Settings › MCP Sign-ins holds the servers' sign-ins and keys and the commands that get them: you sign in there."},
+	{Key: "gitlab.*", Page: "GitLab", HandOnly: true, Why: "Settings › GitLab holds your GitLab sign-ins: you sign in there with a code or a token, which no agent ever sees. Only the sign-ins: what a self-hosted server is (GitLab or not) is a row, code_hosts.kind.<host> (get_settings)."},
+	{Key: "mcp.*", Page: "MCP Sign-ins", HandOnly: true, Why: "Settings › MCP Sign-ins holds the servers' sign-ins and keys and the commands that get them: you sign in there. Its MCP servers switch is a row, mcp.through, with mcp.keep_with_bento (get_settings)."},
 }

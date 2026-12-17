@@ -3,7 +3,6 @@ package app
 import (
 	"bytes"
 	"errors"
-	"io"
 	"io/fs"
 	"path/filepath"
 	"slices"
@@ -142,39 +141,25 @@ func (a *App) sameAsMain(path, main, rel string) (bool, error) {
 	if main == "" {
 		return false, nil
 	}
-	x, err := readUpTo(a.Files, filepath.Join(path, rel))
+	x, err := readUpTo(a.Files, path, rel)
 	if err != nil || x == nil {
 		return false, err
 	}
-	y, err := readUpTo(a.Files, filepath.Join(main, rel))
+	y, err := readUpTo(a.Files, main, rel)
 	if err != nil || y == nil {
 		return false, err
 	}
 	return bytes.Equal(x, y), nil
 }
 
-func readUpTo(fsys files.FS, name string) ([]byte, error) {
-	fi, err := fsys.Stat(name)
-	if errors.Is(err, fs.ErrNotExist) {
+func readUpTo(fsys files.FS, dir, rel string) ([]byte, error) {
+	b, err := files.ReadUnder(fsys, dir, rel, ownReadMax)
+	switch {
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, files.ErrNotAFile), errors.Is(err, files.ErrTooLarge),
+		files.LeadsOut(err):
 		return nil, nil
-	}
-	if err != nil {
+	case err != nil:
 		return nil, err
-	}
-	if !fi.Mode().IsRegular() || fi.Size() > ownReadMax {
-		return nil, nil
-	}
-	f, err := fsys.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, ownReadMax+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(b) > ownReadMax {
-		return nil, nil
 	}
 	if b == nil {
 		b = []byte{}

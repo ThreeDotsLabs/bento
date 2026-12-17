@@ -20,6 +20,14 @@ var headerRe = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 func (a *App) ownExtras(ctx context.Context, sp core.Space, it toolItem, req *FreezeRequest) (core.OwnTool, []core.ToolFact, error) {
 	var own core.OwnTool
 	var facts []core.ToolFact
+	for _, f := range [][2]string{{"source", it.Source}, {"version_list_url", it.VersionListURL}} {
+		what, u := f[0], f[1]
+		if strings.HasPrefix(u, "https://") {
+			if why := spacefile.HTTPSProblem(u); why != "" {
+				return own, nil, errors.New(what + " " + why)
+			}
+		}
+	}
 	if !it.ownExtras() {
 		return own, nil, nil
 	}
@@ -47,7 +55,9 @@ func (a *App) ownExtras(ctx context.Context, sp core.Space, it toolItem, req *Fr
 			if err != nil {
 				return own, nil, err
 			}
-			hdr, err := a.signInHeader(ctx, toolread.OwnFilesRequest{Space: sp.ID, Name: it.Name, Own: own, Secret: &sec, Approved: approved}, expandPath(a.Files, sp.Path))
+			read := func(core.Secret) error { return errors.New("nothing says it may be read") }
+			_ = a.onLoop(ctx, func() { read = secretsMay(sp, settingsSnapshot(a.State.Sandboxing)).Read })
+			hdr, err := a.signInHeader(ctx, toolread.OwnFilesRequest{Space: sp.ID, Name: it.Name, Own: own, Secret: &sec, Approved: approved}, expandPath(a.Files, sp.Path), read)
 			if err != nil {
 				return own, nil, err
 			}

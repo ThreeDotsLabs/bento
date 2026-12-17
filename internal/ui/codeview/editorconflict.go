@@ -107,11 +107,11 @@ func (st *EditorState) conflictSentence() string {
 }
 
 func (v *EditorPane) layoutConflict(u *CodeView, gtx layout.Context, st *EditorState) layout.Dimensions {
-	take := keymap.Spell("Replace your text with the file on disk. ⌘Z brings your text back.")
-	keep := keymap.Spell("Keep your text; the next save writes it over the file on disk. ⌘Z shows their text again.")
+	take := keymap.Spell("Reload from disk (⌘Z to undo)")
+	keep := keymap.Spell("Overwrite disk on next save (⌘Z to undo)")
 	if st.conflictGone {
-		take = "Leave the file deleted. Your text stays in this tab, and " + u.Hint(keymap.EditorSave) + " writes it back."
-		keep = "Keep your text; the next save writes the file again."
+		take = "Keep in tab without saving; " + u.Hint(keymap.EditorSave) + " writes it back"
+		keep = "Keep your text; next save recreates the file"
 	}
 	actions := []uiview.StripAction{
 		{Id: "editor:reload", Label: "Take Theirs", Tip: take, Do: func() { v.takeTheirs(u, st, gtx) }},
@@ -119,8 +119,7 @@ func (v *EditorPane) layoutConflict(u *CodeView, gtx layout.Context, st *EditorS
 	}
 	if !st.conflictGone && !v.hosted {
 		actions = append([]uiview.StripAction{{Id: "editor:show-diff", Label: "Show Diff",
-			Tip: "Show the file as it is on disk, marked where it differs from your text.",
-			Do:  func() { v.showTheirs(u, st) }}}, actions...)
+			Do: func() { v.showTheirs(u, st) }}}, actions...)
 	}
 	return u.stripBarLit(gtx, "editor:conflict", theme.StatusColor(core.Working), st.conflictSentence(), actions, st.ConflictLit(gtx.Now))
 }
@@ -167,7 +166,7 @@ func (v *EditorPane) layoutTheirsStrip(u *CodeView, gtx layout.Context, p *Edito
 	root := p.conflictOf
 	return u.stripBar(gtx, "editor:theirs", theme.StatusColor(core.Working), "Read-only · "+p.revTitle, []uiview.StripAction{
 		{Id: "editor:theirs-back", Label: "Back to Your Text", Do: func() { v.closePast(p) }},
-		{Id: "editor:reload", Label: "Take Theirs", Tip: keymap.Spell("Replace your text with this one. ⌘Z brings your text back."), Do: func() { v.takeTheirs(u, root, gtx) }},
-		{Id: "editor:keep", Label: "Keep Mine", Tip: keymap.Spell("Keep your text; the next save writes it over this one. ⌘Z shows this text again."), Do: func() { v.keepMine(u, root, gtx) }},
+		{Id: "editor:reload", Label: "Take Theirs", Tip: keymap.Spell("Reload from disk (⌘Z to undo)"), Do: func() { v.takeTheirs(u, root, gtx) }},
+		{Id: "editor:keep", Label: "Keep Mine", Tip: keymap.Spell("Overwrite disk on next save (⌘Z to undo)"), Do: func() { v.keepMine(u, root, gtx) }},
 	})
 }

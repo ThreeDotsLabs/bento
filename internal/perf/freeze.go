@@ -215,6 +215,8 @@ func (w *Watchdog) Check(now time.Time, late time.Duration) {
 		f.saved = true
 		if f.stacks != "" {
 			f.stacks2 = w.stacks()
+		} else {
+			f.stacks = w.stacks()
 		}
 		w.write(f.freeze(now, false))
 	}

@@ -11,6 +11,24 @@ func NoGitWhy(name string) string { return name + " isn't a git repository" }
 
 const FolderLine = "Folder · no git: commits, worktrees and pull requests need git"
 
+func InsideRepoLine(root string) string {
+	return "Inside the git repository " + root + ". " + insideCost
+}
+
+func InsideSpaceLine(root, space string) string {
+	return "Inside the git repository " + root + ", the space " + space + ". " + insideCost
+}
+
+const insideCost = "As its own space, agents here share this folder: no worktrees, commits or pull requests."
+
+func UseRootLabel(root string) string { return "Use " + root }
+
+func KeepFolderLabel(name string) string { return "Keep " + name + " as a Folder Space" }
+
+func UnreadSubFileLine(sub, root string) string {
+	return sub + "/.bento/space.yml isn't read: this space reads " + root + "/.bento/"
+}
+
 func FolderMissing(path string) string { return path + " doesn't exist" }
 
 func FolderToCreate(path string) string {

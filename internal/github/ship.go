@@ -22,6 +22,9 @@ func Permission(p string) (push, admin bool) {
 }
 
 func (c *Client) Repository(ctx context.Context, repo forge.Repo) (forge.RepoFacts, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return forge.RepoFacts{}, err
+	}
 	var out struct {
 		Repository struct {
 			ID         string `json:"id"`
@@ -77,6 +80,9 @@ func (c *Client) Repository(ctx context.Context, repo forge.Repo) (forge.RepoFac
 }
 
 func (c *Client) Rules(ctx context.Context, repo forge.Repo, branch string, admin bool) (forge.BranchRules, error) {
+	if err := c.checkRepo(repo); err != nil {
+		return forge.BranchRules{}, err
+	}
 	var out struct {
 		Repository struct {
 			Ref *struct {

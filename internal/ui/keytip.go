@@ -38,7 +38,7 @@ func keyTipNotice(km keymap.Keymap, a keymap.Action, now time.Time) core.Notice 
 		Title:   info.Label + " is " + km.Hint(a),
 		Actions: []core.NoticeAction{{Label: "Turn Off Key Tips", Cmd: core.SetKeyTips{On: false, FromTip: true}}}}
 	if k := km.Hint(keymap.KeyboardShortcuts); k != "" {
-		n.Body = "You have every key at hand, to check any time: " + k
+		n.Body = "See all shortcuts anytime: " + k
 	}
 	return n
 }

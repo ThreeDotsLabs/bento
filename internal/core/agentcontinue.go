@@ -40,6 +40,7 @@ type PendingContinue struct {
 	Along         ID            `json:"along,omitempty"`
 	Now           bool          `json:"now,omitempty"`
 	NowSince      time.Time     `json:"nowSince,omitzero"`
+	Readying      bool          `json:"-"`
 	Ended         bool          `json:"ended,omitempty"`
 	Unconfirmed   bool          `json:"unconfirmed,omitempty"`
 	Cut           bool          `json:"cut,omitempty"`
@@ -772,10 +773,8 @@ func (a *applier) putContinueOn(p *Pane, next PendingContinue, name string) {
 	if next.Moves && p.MoveNow {
 		next.Now, next.Cut = true, next.Cut || p.MoveCut
 	}
+	nowHeld := next.Moves && next.Now && next.NowSince.IsZero()
 	p.MoveNow, p.MoveCut = false, false
-	if next.Now && next.NowSince.IsZero() {
-		next.NowSince = a.now
-	}
 	if next.Moves && next.ID == "" {
 		next.ID = a.s.newID("mv")
 	}
@@ -792,6 +791,9 @@ func (a *applier) putContinueOn(p *Pane, next PendingContinue, name string) {
 		p.StartError, p.StartErrorStopped = "", false
 	}
 	p.ContinueNext = &next
+	if stopAgain {
+		a.moveEndBegins(p)
+	}
 	p.ContinueStopped = nil
 	if next.ByHand() {
 		p.ContinueWords = ""
@@ -802,6 +804,9 @@ func (a *applier) putContinueOn(p *Pane, next PendingContinue, name string) {
 	}
 	if stopAgain {
 		a.emit(MoveStopAsked{PaneID: p.ID})
+	}
+	if nowHeld && !a.s.moveNowHeld(p) && a.s.carriedHolds(p.ContinueNext) {
+		a.emit(MoveInterruptAsked{Panes: a.s.carriedPanes(next.From, a.s.moveTo(&next), true)})
 	}
 	a.continueMayGo(p)
 }
@@ -831,7 +836,17 @@ func (a *applier) continueMayGo(p *Pane) {
 			return
 		}
 		a.startContinue(p)
+	case next.Fork:
+		a.startContinue(p)
 	case next.Now:
+		if a.s.moveNowHeld(p) {
+			return
+		}
+		if next.NowSince.IsZero() {
+			n := next.clone()
+			n.NowSince = a.now
+			p.ContinueNext = &n
+		}
 		a.moveStopBegins(p)
 		a.emit(MoveInterruptAsked{Panes: []ID{p.ID}})
 	}
@@ -1113,7 +1128,7 @@ func continueStep(steps []StartStep, name, detail string, now time.Time) []Start
 		i = len(steps) - 1
 	}
 	for j := range i {
-		if isMoveStopStep(steps[j]) {
+		if IsMoveStopStep(steps[j].Name) {
 			continue
 		}
 		if steps[j].State == StepNow {

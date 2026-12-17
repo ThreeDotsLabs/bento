@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"log"
 	"maps"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -75,11 +74,16 @@ func (a *App) copyRemEnvConversations(ctx context.Context, h core.RemEnv, c remE
 		return err
 	}
 	defer release()
-	b := &copyBudget{from: h.Name, byTheBytes: c.byTheBytes}
+	m, err := openMacFolder(a.Files, filepath.Dir(c.mac))
+	if err != nil {
+		return err
+	}
+	defer m.Close()
+	b := &copyBudget{from: h.Name, byTheBytes: c.byTheBytes, mac: m}
 	if c.codex {
 		return a.copyRemEnvCodex(ctx, api, c, b)
 	}
-	if err := b.count(a, c.mac); err != nil {
+	if err := b.count(c.mac); err != nil {
 		return err
 	}
 	from := path.Join(c.cfg, "projects", c.folder)
@@ -129,7 +133,7 @@ func (a *App) mergeSessionTree(ctx context.Context, api remoteFiles, dir, mac st
 			}
 		case !fi.Mode.IsRegular() || fi.Size > maxCopiedFile:
 		default:
-			if st, err := a.Files.Lstat(here); err == nil && !st.Mode().IsRegular() {
+			if st, err := b.mac.Lstat(here); err == nil && !st.Mode().IsRegular() {
 				continue
 			}
 			if !b.byTheBytes && a.copySettled(p, fi, here) {
@@ -139,22 +143,22 @@ func (a *App) mergeSessionTree(ctx context.Context, api remoteFiles, dir, mac st
 			if err != nil {
 				return err
 			}
-			if err := a.Files.MkdirAll(mac, 0o700); err != nil {
+			if err := b.mac.MkdirAll(mac); err != nil {
 				return err
 			}
-			have, err := a.Files.ReadFile(here)
+			have, err := b.mac.ReadFile(here)
 			if err == nil && bytes.Equal(have, data) {
 				a.settleCopy(p, fi, here)
 				continue
 			}
 			if err == nil && bytes.HasPrefix(data, have) {
-				if err := a.Files.WriteFile(here, data, 0o600); err != nil {
+				if err := b.mac.WriteFile(here, data); err != nil {
 					return err
 				}
 				a.settleCopy(p, fi, here)
 				continue
 			}
-			if err := a.addMemoryFile(mac, fi.Name, place, data); err != nil {
+			if err := addMemoryFile(b.mac, mac, fi.Name, place, data); err != nil {
 				return err
 			}
 			a.settleCopy(p, fi, here)
@@ -168,10 +172,11 @@ type copyBudget struct {
 	files      int
 	from       string
 	byTheBytes bool
+	mac        *macFolder
 }
 
-func (b *copyBudget) count(a *App, dir string) error {
-	es, err := a.Files.ReadDir(dir)
+func (b *copyBudget) count(dir string) error {
+	es, err := b.mac.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -223,7 +228,7 @@ func (a *App) copyRemEnvCodex(ctx context.Context, api remenv.API, c remEnvCopy,
 		}
 	}
 	for _, d := range days {
-		if err := b.count(a, filepath.Join(c.mac, d[0], d[1], d[2])); err != nil {
+		if err := b.count(filepath.Join(c.mac, d[0], d[1], d[2])); err != nil {
 			return err
 		}
 	}
@@ -246,7 +251,7 @@ func (a *App) copyRemEnvFolder(ctx context.Context, api remoteFiles, from, mac s
 		return err
 	}
 	heardFrom(ctx)
-	if err := a.Files.MkdirAll(mac, 0o700); err != nil {
+	if err := b.mac.MkdirAll(mac); err != nil {
 		return err
 	}
 	capped := func(what, why string) error {
@@ -262,7 +267,7 @@ func (a *App) copyRemEnvFolder(ctx context.Context, api remoteFiles, from, mac s
 			continue
 		}
 		have := int64(-1)
-		if st, err := a.Files.Lstat(to); err == nil {
+		if st, err := b.mac.Lstat(to); err == nil {
 			if !st.Mode().IsRegular() {
 				continue
 			}
@@ -276,10 +281,10 @@ func (a *App) copyRemEnvFolder(ctx context.Context, api remoteFiles, from, mac s
 			b.files++
 		}
 		if have > 0 && fi.Size == have {
-			if same, err := a.sameThere(ctx, api, path.Join(from, fi.Name), to); err != nil {
+			if same, err := a.sameThere(ctx, api, b.mac, path.Join(from, fi.Name), to); err != nil {
 				return err
 			} else if !same {
-				if err := a.takeThereKeepMac(ctx, api, path.Join(from, fi.Name), to, b.from); err != nil {
+				if err := a.takeThereKeepMac(ctx, api, b.mac, path.Join(from, fi.Name), to, b.from); err != nil {
 					return err
 				}
 			}
@@ -287,10 +292,10 @@ func (a *App) copyRemEnvFolder(ctx context.Context, api remoteFiles, from, mac s
 			continue
 		}
 		if have > 0 && fi.Size != have {
-			if apart, err := a.wentApart(ctx, api, path.Join(from, fi.Name), to, have, fi.Size); err != nil {
+			if apart, err := a.wentApart(ctx, api, b.mac, path.Join(from, fi.Name), to, have, fi.Size); err != nil {
 				return err
 			} else if apart {
-				if err := a.keepApart(ctx, api, path.Join(from, fi.Name), to, b.from); err != nil {
+				if err := a.keepApart(ctx, api, b.mac, path.Join(from, fi.Name), to, b.from); err != nil {
 					return err
 				}
 				a.settleCopy(path.Join(from, fi.Name), fi, to)
@@ -315,7 +320,7 @@ func (a *App) copyRemEnvFolder(ctx context.Context, api remoteFiles, from, mac s
 			if len(data) == 0 {
 				break
 			}
-			if err := appendTo(a, to, data); err != nil {
+			if err := b.mac.Append(to, data); err != nil {
 				return err
 			}
 			have += int64(len(data))
@@ -325,18 +330,6 @@ func (a *App) copyRemEnvFolder(ctx context.Context, api remoteFiles, from, mac s
 		}
 	}
 	return nil
-}
-
-func appendTo(a *App, p string, b []byte) error {
-	f, err := a.Files.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	_, werr := f.Write(b)
-	if cerr := f.Close(); werr == nil {
-		werr = cerr
-	}
-	return werr
 }
 
 func (a *App) remEnvCopyOf(paneID core.ID) (core.RemEnv, remEnvCopy, bool) {

@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/osdirs"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/detect"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/docker"
@@ -55,7 +57,7 @@ func sandboxAttach(args []string) int {
 			}
 		}
 	})
-	code, err := docker.Bridge(context.Background(), *endpoint, *id, os.Stdin, os.Stdout, sizes)
+	code, err := docker.Bridge(context.Background(), *endpoint, *id, os.Stdin, os.Stdout, sizes, bridgeNotes(*id, *pane))
 	if err != nil {
 		if restore != nil {
 			restore()
@@ -157,4 +159,32 @@ func verifyRun(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+const bridgeLogMax = 4 << 20
+
+func bridgeNotes(container, pane string) func(format string, args ...any) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	path := osdirs.Log(home, "sandbox-attach.log")
+	var mu sync.Mutex
+	return func(format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		if st, err := os.Stat(path); err == nil && st.Size() > bridgeLogMax {
+			return
+		}
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		short := container
+		if len(short) > 12 {
+			short = short[:12]
+		}
+		fmt.Fprintf(f, "%s container %s pane %s: %s\n", time.Now().Format("2006/01/02 15:04:05.000"), short, pane, fmt.Sprintf(format, args...))
+	}
 }

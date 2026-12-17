@@ -54,14 +54,19 @@ func (u *UI) useRuns(it core.ApprovalItem) []uiview.MergeLine {
 		if g := it.Param(core.UseParamGuard); g != "" {
 			agentWords = "its files name " + g + ": it starts only once you pick it or plain claude"
 		}
-		return []uiview.MergeLine{uiview.WarnLine("trust", "Runs", "someone else's files: each of their scripts asks before it first runs on your Mac · its agent: "+agentWords)}
+		return []uiview.MergeLine{uiview.WarnLine("trust", "Runs", "someone else's files: each of their scripts asks before it first runs on your Mac · its agent: "+agentWords),
+			uiview.WarnLine("file", "space.yml", core.CloneWaitsWords)}
 	case pick.Folder != "":
 		f, ok := it.NewSpaceFactsOf(filepath.Clean(uiview.ExpandHomeUI(u.Home(), pick.Folder)))
 		if !ok {
 			return []uiview.MergeLine{uiview.WarnLine("trust", "Runs", "the folder's files: each of their scripts asks before it first runs on your Mac")}
 		}
 		where, _ := shipview.RunsInWords(f.Sandbox, agent.SkipsPermissions(f.Command))
-		return []uiview.MergeLine{uiview.WarnLine("trust", "Runs", f.Command+" · "+where+" · its scripts ask before they first run on your Mac")}
+		lines := []uiview.MergeLine{uiview.WarnLine("trust", "Runs", f.Command+" · "+where+" · its scripts ask before they first run on your Mac")}
+		if w := f.WaitsWords(); w != "" {
+			lines = append(lines, uiview.WarnLine("file", "space.yml", w))
+		}
+		return lines
 	case pick.Space != "":
 		sp, ok := u.state.Space(pick.Space)
 		if !ok {
@@ -148,6 +153,11 @@ var worktreeSections = []rowSection{
 	{name: "agent", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine {
 		return []uiview.MergeLine{u.worktreeAgentLine(x.Card, x.It)}
 	}, shows: continueNotShows},
+	{name: "model", lines: func(_ *UI, x *uiview.RowView) []uiview.MergeLine {
+		return []uiview.MergeLine{uiview.FactLine("model", "Model", startModelWords(x.It))}
+	}, shows: func(u *UI, card core.ApprovalCard, it core.ApprovalItem) bool {
+		return continueNotShows(u, card, it) && !core.NoAgent(it) && startModelWords(it) != ""
+	}},
 	{name: "images", lines: imageLines, whole: true, shows: func(_ *UI, _ core.ApprovalCard, it core.ApprovalItem) bool { return it.Param(core.ParamImages) != "" }},
 	{name: "who", full: (*UI).continueWho, shows: continueShows},
 	{name: "files", full: (*UI).continueFiles, shows: continueShows, whole: true},
@@ -184,6 +194,17 @@ func keptLines(_ *UI, x *uiview.RowView) []uiview.MergeLine {
 	return []uiview.MergeLine{where, uiview.FactLine("files", "Keeps", strings.Join(kept, ", ")+" · uncommitted, "+left)}
 }
 
+func startModelWords(it core.ApprovalItem) string {
+	var words []string
+	if m := it.Param("model"); m != "" {
+		words = append(words, m)
+	}
+	if e := it.Param("effort"); e != "" {
+		words = append(words, "effort "+e)
+	}
+	return strings.Join(words, " · ")
+}
+
 func (u *UI) worktreeAgentLine(card core.ApprovalCard, it core.ApprovalItem) uiview.MergeLine {
 	if core.NoAgent(it) {
 		return uiview.FactLine("agent", "Agent", "none · nothing starts in it and nothing is typed")
@@ -192,14 +213,8 @@ func (u *UI) worktreeAgentLine(card core.ApprovalCard, it core.ApprovalItem) uiv
 	if it.Param("mode") == "plan" {
 		mode = "plan mode"
 	}
-	if e := it.Param("effort"); e != "" {
-		mode += " · effort " + e
-	}
 	if b := core.StartBudgetWords(it.Param("budget")); b != "" {
 		mode += " · " + b
-	}
-	if m := it.Param("model"); m != "" {
-		mode = m + " · " + mode
 	}
 	name := uiview.FirstMessageAgent(card, it)
 	if place := core.RowPlace(it); place != "" {

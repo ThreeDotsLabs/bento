@@ -10,13 +10,13 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 )
 
-const WhyChanged = "it changed while bento copied it, so bento couldn't check that the copy on This Mac is whole: something there still wrote it after its agents ended"
+const WhyChanged = "it changed while bento copied it, so bento couldn't verify the copy on This Mac is complete (something was still writing to it after its agents ended)"
 
 func OnlyThereTag(place string) string { return "only on " + place }
 
 func KeepItWords(place, why, home string, files []string) string {
 	if why == WhyChanged {
-		return "Cancel, then Remove bento's Server… copies it again once nothing writes it on " + place + "."
+		return "Cancel and run Remove bento's Server… again once nothing is writing to it on " + place + "."
 	}
 	dir := ""
 	if len(files) > 0 {
@@ -35,7 +35,7 @@ func KeepItWords(place, why, home string, files []string) string {
 	if dir == "" || dir == "." {
 		dir = "~/" + remenv.AgentsRoot
 	}
-	return "To keep it, copy it from " + place + " yourself first: it is in " + dir + "."
+	return "To keep it, copy it from " + place + " first (in " + dir + ")."
 }
 
 type ConvCopyCheck struct {
@@ -75,18 +75,18 @@ func (c ConvCopyCheck) Keep() string {
 	case c.CantBring != "":
 		return "bento can't copy the newer one: " + strings.TrimSuffix(c.CantBring, ".") + "."
 	case c.Rewritten:
-		return "Cancel, then Remove bento's Server… copies it to This Mac first, beside the older one."
+		return "Cancel and run Remove bento's Server… again to copy it to This Mac beside the older copy."
 	}
-	return "Cancel, then Remove bento's Server… copies the rest to This Mac first."
+	return "Cancel and run Remove bento's Server… again to copy the rest to This Mac first."
 }
 
 func (c ConvCopyCheck) Words(place string) string {
 	when := c.Written.Local().Format("Jan 2 15:04")
 	switch {
 	case c.Same:
-		return "bento compared it with the copy on This Mac after the question was asked: they are the same. Remove bento's Server deletes the one on " + place + "; the copy here stays."
+		return "bento compared it with the copy on This Mac and they match. Remove bento's Server deletes the copy on " + place + "; the copy here stays."
 	case c.HereNewer:
-		return "The copy on This Mac is the newer one: it holds all of the one on " + place + " and " + SizeWords(c.HereMore) + " more. Remove bento's Server deletes the one on " + place + "; nothing of it is lost."
+		return "The copy on This Mac is newer (it has everything on " + place + " plus " + SizeWords(c.HereMore) + " more). Remove bento's Server deletes the copy on " + place + "; nothing is lost."
 	}
 	what := "The one on " + place + " is " + SizeWords(c.ThereMore) + " longer, last written " + when
 	if c.Rewritten {
@@ -112,11 +112,11 @@ func WhySentence(why string) string {
 }
 
 func OlderListWords(place, update string) string {
-	s := "bento's server on " + place + " is an older version: it lists only the conversations of agents started from this Mac. Others are on " + place + " too and not on this list."
+	s := "bento's server on " + place + " is an older version and only lists conversations from agents started on this Mac. Other conversations on " + place + " aren't shown here."
 	if update != "" {
 		return s + " " + update + " on " + place + "'s page lists them all."
 	}
-	return s + " This bento carries no newer server to update it with."
+	return s + " This build of bento doesn't include a newer server to update it."
 }
 
 func ServerDeletesWords(place string) string {

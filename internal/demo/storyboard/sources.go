@@ -161,6 +161,11 @@ func (branches) BranchBases(core.ID) []string { return []string{"main"} }
 
 func (_ pulls) Host(core.ID) forge.HostView       { return forge.GitHubView }
 func (_ pulls) GitLabSignIns() []forge.HostSignIn { return nil }
+func (_ pulls) HostState(core.ID) forge.HostState { return forge.HostState{} }
+func (_ pulls) CodeHosts() []forge.CodeHost       { return nil }
+func (_ pulls) RetryHostProbe(string)             {}
+func (_ pulls) ForgetCodeHost(string)             {}
+func (_ pulls) GitLabAdd() forge.GitLabAdd        { return forge.GitLabAdd{} }
 func (_ pulls) SignInWithToken(string, string)    {}
 func (_ pulls) SignOutHost(string)                {}
 func (_ pulls) SignInWithGlab(string)             {}

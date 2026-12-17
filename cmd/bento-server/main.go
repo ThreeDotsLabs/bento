@@ -27,6 +27,9 @@ func main() {
 	if name, ok := remenvserver.IsClipboardShim(os.Args[0]); ok {
 		os.Exit(remenvserver.Clipboard(name, os.Args[1:], os.Stdin, os.Stderr))
 	}
+	if remenvserver.IsBrowserShim(os.Args[0]) {
+		os.Exit(remenvserver.Browser(os.Args[1:], os.Stderr))
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "bento-server:", err)
 		os.Exit(1)

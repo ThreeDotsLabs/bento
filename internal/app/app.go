@@ -22,8 +22,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agents"
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/files"
-	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/git"
+	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/launchnote"
 	"github.com/ThreeDotsLabs/bento/internal/secureinput"
@@ -63,6 +63,7 @@ const ResumeGrace = 10 * time.Second
 type TerminalStarter func(opts term.Options) (*term.Session, error)
 
 type App struct {
+	answers           answerGate
 	remEnvFiles       *remEnvFiles
 	watchWakes        remEnvWakes
 	speeds            linkSpeeds
@@ -89,7 +90,9 @@ type App struct {
 	sawCommand        func(core.Command)
 	helperRun         helperRun
 	saidByBento       sync.Map
+	screens           keptScreens
 	sizes             termSizes
+	sums              fileSums
 	cutChecked        time.Time
 	pastes            pasteJobs
 	foreground        func(pane core.ID) (argv []string, pid int, ok bool)
@@ -118,7 +121,7 @@ type App struct {
 	OnOutput    func()
 	codexStarts map[core.ID]*codexStart
 
-	AgentsNext func()
+	WindowMayOpen func()
 
 	carrying            map[core.ID]int
 	carries             int
@@ -171,10 +174,14 @@ type App struct {
 	blames              editorBlames
 	pulls               pullsCache
 	feedback            feedbackRT
-	gitlabForges        atomic.Pointer[forge.Providers]
+	hostTable           atomic.Pointer[hostTable]
 	glabHosts           []string
+	ghHosts             []string
+	ssh                 sshHosts
+	probes              forgeProbes
 	renewMu             sync.Mutex
 	glabInstalled       bool
+	gitlabAdd           gitlabAddRun
 	viewed              map[core.ID]*viewedRun
 	ViewedEvery         time.Duration
 	regenRuns           map[string]context.CancelFunc
@@ -222,6 +229,7 @@ type App struct {
 	resumesAsked    map[core.ID]time.Time
 	updatesDone     []doneUpdate
 	bentoRestart    *pendingRestart
+	updatePane      core.ID
 	updateReady     bool
 	updateErr       string
 	ApprovalWait    time.Duration
@@ -229,6 +237,7 @@ type App struct {
 	conc            conciergeRuntime
 	mcpx            mcpRuntime
 	mcpv            mcpViews
+	browserWays     map[core.ID]*browserWay
 	ownApps         ownAppCache
 	cmdv            commandViews
 	ghChecks        map[core.ID]*githubChecks
@@ -242,6 +251,7 @@ type App struct {
 	said         apiSaid
 	passOnFailed sync.Once
 	holds        holdGates
+	heldRang     map[core.ID]time.Time
 	accts        accountsUI
 
 	sessions          sessionTable
@@ -258,6 +268,7 @@ type App struct {
 	configOverrides   map[string]spaceconfig.Agent
 	goodConfigs       map[string]lastGood
 	configAhead       map[string]readConfig
+	touchedReads      map[core.ID]bool
 	goodKept          map[string]string
 	staleSaid         map[core.ID]string
 	ownOpenSaid       map[core.ID]bool
@@ -290,7 +301,9 @@ type App struct {
 	ending            []chan struct{}
 	committing        map[core.ID]time.Time
 	spaceFiles        map[core.ID]string
+	fileCommands      map[core.ID]string
 	localChecked      map[core.ID]bool
+	localAsking       map[core.ID]bool
 	defaults          defaultBranches
 	deciding          atomic.Int32
 	lastCommits       lastCommits
@@ -354,6 +367,7 @@ type session struct {
 	startAskOut                    uint64
 	startAskRead                   bool
 	startAskedMCP                  bool
+	mcpBefore                      map[string]mcpAnswersFile
 	termTitle                      string
 	blocks                         *blocks.Scanner
 	shellCodex                     bool
@@ -377,6 +391,7 @@ type session struct {
 	shellsDue                      time.Time
 	shellsBusy                     bool
 	subagents                      map[string]runningSubagent
+	ended                          map[string]bool
 	asked                          string
 	calls                          map[string]agentCall
 	joined                         joinedConv
@@ -446,6 +461,10 @@ func NewFrom(st store.Store, state *core.State, hooks *agent.Receiver, w World) 
 	a.remEnvFiles.askedGit = func(remEnv core.ID) { a.post(func() { a.sayGitHooksLeftOut(remEnv) }) }
 	a.World.Files = a.remEnvFiles
 	a.Worktrees = worktree.Tool{Git: a.gitRepo, Files: a.World.Files, Swept: a.logSweep, Held: a.removals.held.has}
+	if w.RecordKey != "" {
+		gitdiff.SetRecordKey(recordKey(w.Files, w.RecordKey))
+		gitdiff.SetRecordLedger(&recordLedger{fsys: w.Files, path: filepath.Join(filepath.Dir(w.RecordKey), "record-live.json")})
+	}
 	a.Notify.Describe = a.describeNotification
 	a.Notify.Log = w.NotifyLog
 	if hooks != nil {
@@ -457,6 +476,7 @@ func NewFrom(st store.Store, state *core.State, hooks *agent.Receiver, w World) 
 	}
 	a.setupMCP()
 	a.syncMCPSettings()
+	a.publishForges()
 	return a
 }
 
@@ -507,13 +527,17 @@ func (a *App) announce(now time.Time, id core.ID) {
 	if status == core.Working && (ag.Waiting.Kind == core.WaitQuestion || ag.Waiting.Kind == core.WaitPlan) {
 		status = core.Blocked
 	}
+	visible := a.visible(ag)
+	if a.State.WaitKindOf(&ag) == core.WaitHold && a.rangHold(ag) {
+		return
+	}
 	if a.State.WaitKindOf(&ag) == core.WaitHold {
-		status = core.Blocked
+		status, visible = core.Blocked, false
 	}
 	if status == core.Done && a.State.WaitKindOf(&ag) == core.WaitCard {
 		status = core.Working
 	}
-	a.Notify.Observe(ag.ID, status, a.visible(ag), a.windowFocused, now)
+	a.Notify.Observe(ag.ID, status, visible, a.windowFocused, now)
 }
 
 func (a *App) agentToast(ev notify.Event) (notify.Toast, bool) {
@@ -534,6 +558,13 @@ func (a *App) agentToast(ev notify.Event) (notify.Toast, bool) {
 	}
 	var detail string
 	switch {
+	case ev.Kind != notify.Done && a.State.WaitKindOf(&ag) == core.WaitHold:
+		if h, ok := a.State.HoldToastOf(ag.ID, a.clock()); ok {
+			t.Title, detail = h.Title, h.Line
+			t.Action = notify.ToastAction{ID: core.HoldToastAction, Title: h.Button}
+		} else {
+			t.Title, detail = "Held", ""
+		}
 	case ev.Kind == notify.Done:
 		t.Title, detail = "Finished", ag.LastReply
 		switch ag.Verdict {
@@ -594,6 +625,8 @@ func (a *App) Start(ctx context.Context, now time.Time) {
 	a.renewalGate()
 	a.publishForges()
 	a.readGlabHosts()
+	a.readGHHosts()
+	a.loadDetectedHosts()
 	a.applyConnectionReuse()
 	a.noteThisMac()
 	tracer := telemetry.Tracer(ctx, "bento/app")
@@ -604,7 +637,7 @@ func (a *App) Start(ctx context.Context, now time.Time) {
 		s.End()
 	}
 	span.End()
-	a.afterWorktrees(now)
+	a.afterWorktrees(now, func(_ string, f func()) { f() })
 	actx, span := tracer.Start(ctx, SpanAgents)
 	n := a.resumeAgents(now, func(paneID core.ID, detail string) {
 		_, s := tracer.Start(actx, "Resuming agent", trace.WithAttributes(telemetry.Detail(detail)))
@@ -620,36 +653,46 @@ func (a *App) Start(ctx context.Context, now time.Time) {
 	a.remindMuted(now)
 }
 
-func (a *App) afterWorktrees(now time.Time) {
-	a.closeHistory()
-	a.installShellIntegration()
-	a.migrateAgentCommands(now)
-	a.migrateMCPRules()
-	a.fileSpaces(now)
-	a.apply(now, core.SayAgentsAskDefault{At: now})
-	a.apply(now, core.RecordNewSpaceAgentMigrated{At: now})
-	a.sayOldHooks()
-	a.loadUsageRecord()
-	a.apply(now, core.ResumeNav{})
-	a.checkAllPlacedFiles()
-	a.sweepSandboxes()
-	a.adoptKeptServices(now)
-	a.closeLeftSignIns(now)
-	a.lookAtRemovals()
-	a.sayCutHooks()
-	a.sayServerAsksCut()
-	a.sweepKept()
-	a.cardsAnnouncedBefore()
-	a.sweepMoveLeftovers()
-	a.finishSetAsides()
-	a.apply(now, core.AgentsRestarted{})
-	a.rebuildHoldGates()
-	a.apply(now, core.ShellsRestarted{})
-	a.apply(now, core.RollLagging{})
-	if v, ok := a.State.RollingAt(""); ok && v.Major() {
-		a.apply(now, core.RestartLaggingNow{})
-	}
-	a.afterRestart(now)
+func (a *App) afterWorktrees(now time.Time, step func(name string, f func())) {
+	step("Shell integration and migrations", func() {
+		a.closeHistory()
+		a.installShellIntegration()
+		a.migrateAgentCommands(now)
+		a.migrateMCPRules()
+	})
+	step("Space files", func() { a.fileSpaces(now) })
+	step("Notices and usage", func() {
+		a.apply(now, core.SayAgentsAskDefault{At: now})
+		a.apply(now, core.RecordNewSpaceAgentMigrated{At: now})
+		a.sayOldHooks()
+		a.loadUsageRecord()
+	})
+	step("Back stack and placed files", func() {
+		a.apply(now, core.ResumeNav{})
+		a.checkAllPlacedFiles()
+	})
+	step("Sweeps", func() {
+		a.sweepSandboxes()
+		a.adoptKeptServices(now)
+		a.closeLeftSignIns(now)
+		a.lookAtRemovals()
+		a.sayCutHooks()
+		a.sayServerAsksCut()
+		a.sweepKept()
+	})
+	step("Restarted processes", func() {
+		a.cardsAnnouncedBefore()
+		a.sweepMoveLeftovers()
+		a.finishSetAsides()
+		a.apply(now, core.AgentsRestarted{})
+		a.rebuildHoldGates()
+		a.apply(now, core.ShellsRestarted{})
+		a.apply(now, core.RollLagging{})
+		if v, ok := a.State.RollingAt(""); ok && v.Major() {
+			a.apply(now, core.RestartLaggingNow{})
+		}
+		a.afterRestart(now)
+	})
 }
 
 func (a *App) resumeAgents(now time.Time, resume func(paneID core.ID, detail string)) int {
@@ -967,7 +1010,7 @@ func (a *App) Terminal(paneID core.ID) agents.Terminal {
 		if p.HelperTerm == "" {
 			a.noteStartedLater(paneID)
 		}
-		sess := &session{term: s, started: a.now()}
+		sess := &session{term: s, started: a.now(), there: a.helperShellDir(paneID)}
 		if p.HelperTerm != "" && p.KeptCmd != nil {
 			kept := *p.KeptCmd
 			sess.keptCmd = &kept
@@ -1114,6 +1157,10 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 		if attach {
 			kind = a.remEnvRanKind(paneID)
 		}
+		if !attach && a.stopsForFile(now, paneID, sp.ID) {
+			a.nextStopGen(paneID)
+			return
+		}
 		if !attach {
 			a.noteStartWhileAsked(wt.RemEnv, paneID)
 		}
@@ -1193,6 +1240,9 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 	if !a.helperRelayReady(now, paneID, resume) {
 		return
 	}
+	if a.stopsForFile(now, paneID, sp.ID) {
+		return
+	}
 	if a.startHolds(now, sp, p, resume, false) {
 		return
 	}
@@ -1270,7 +1320,7 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 			case seen.own:
 				fork, resume = "", true
 			case !seen.from:
-				gone := errors.New(kind.Name() + "'s conversation " + fork + ", which this tab goes on with, has no transcript on this Mac, so it can't go on here; bento starts no new one in its place")
+				gone := errors.New("Can't resume " + kind.Name() + " conversation " + fork + ": transcript not found on this Mac")
 				a.apply(now, core.SetPaneStart{PaneID: paneID, Error: gone.Error(), Conversation: true})
 				a.agentStartFailed(paneID, gone)
 				return
@@ -1454,26 +1504,38 @@ func (a *App) launchAgent(now time.Time, paneID core.ID, plan agentPlan) {
 }
 
 func (a *App) holdsCommand(now time.Time, sp core.Space, p core.Pane, resume, contained bool) bool {
+	read := a.readAheadFor(p.ID, sp)
 	held := ""
-	if sp.UnseenCommand != "" && p.AgentPick == "" {
+	if sp.UnseenCommand != "" && p.AgentPick == "" && !a.scriptAllowed(sp, core.Script{Kind: core.ScriptAgent, Key: "agent.command", Text: sp.UnseenCommand}) {
 		if cfg, err := a.agentConfig(sp); err == nil && strings.TrimSpace(cfg.Command) == sp.UnseenCommand {
 			held = sp.UnseenCommand
 		}
 	}
-	if held == "" && p.AgentPick == "" && !resume && (contained || a.paneSandbox(sp, p).On()) {
-		if a.loadSpaceFile(now, sp.ID) == nil {
+	if held == "" && p.AgentPick == "" && (contained || a.paneSandbox(sp, p).On()) {
+		if a.loadSpaceFileFrom(now, sp.ID, read) == nil {
 			sp, _ = a.State.Space(sp.ID)
 		}
 	}
-	if held == "" && p.AgentPick == "" && !resume && !contained && !a.paneSandbox(sp, p).On() {
-		once := a.heldOnce[p.ID]
+	once := ""
+	if p.AgentPick == "" {
+		once = strings.TrimSpace(a.heldOnce[p.ID])
 		delete(a.heldOnce, p.ID)
-		if sc := worktreeScript(a.Files, sp, core.ScriptAgent); sc.Text != "" && !a.scriptAllowed(sp, sc) && strings.TrimSpace(once) != strings.TrimSpace(sc.Text) {
+	}
+	if held == "" && p.AgentPick == "" && !contained && !a.paneSandbox(sp, p).On() {
+		if sc := scriptOfKind(scriptsIn(a.Files, sp, read), core.ScriptAgent); sc.Text != "" && !a.scriptAllowed(sp, sc) && once != strings.TrimSpace(sc.Text) {
 			held = sc.Text
 		}
 	}
-	if held != p.HeldCommand {
-		a.apply(now, core.HoldPaneStart{PaneID: p.ID, Command: held})
+	from, in := "", ""
+	if held == "" && p.AgentPick == "" {
+		a.withConfigAhead(sp.Path, read.configNow(expandPath(a.Files, sp.Path)), func() {
+			if cmd := a.tomlCommand(sp); cmd != "" && !a.scriptAllowed(sp, tomlScript(cmd)) && once != cmd {
+				held, from, in = cmd, a.tomlCommandFrom(sp), a.heldCommandIn(sp, p, contained)
+			}
+		})
+	}
+	if held != p.HeldCommand || from != p.HeldFrom || in != p.HeldIn {
+		a.apply(now, core.HoldPaneStart{PaneID: p.ID, Command: held, From: from, In: in})
 	}
 	if held != "" {
 		a.pendingHeld(sp, p.ID)
@@ -1717,6 +1779,10 @@ func (a *App) closeWith(q *Quitting) {
 	a.closeSignIn()
 	q.Step("closePlanRuns")
 	a.closePlanRuns()
+	q.Step("closeBrowserWays")
+	for id := range a.browserWays {
+		a.closeBrowserWay(id)
+	}
 	q.phase("bento is writing your files to disk")
 	q.Step("editorWrites")
 	a.editor.writes.Wait()
@@ -1800,6 +1866,8 @@ func (a *App) closeWith(q *Quitting) {
 		q.Step("endingTabs")
 		closeAll(ending)
 	}
+	q.Step("saveTabGrid")
+	a.saveTabGrid()
 	q.Step("saveStills")
 	for id, st := range a.boot.stills {
 		a.saveScreen(id, st.KeptScreen())
@@ -1842,6 +1910,10 @@ func (a *App) closeWith(q *Quitting) {
 		q.phase("bento is stopping the spaces' services")
 	}
 	a.stopServices()
+	q.Step("waitUnseenAnswers")
+	if !a.answers.waitUnseen() {
+		slog.Warn("bento quit with a model answer still streaming that began as the quit did")
+	}
 	q.Step("closeHooks")
 	if a.hooks != nil {
 		_ = a.hooks.CloseNow()
@@ -1905,6 +1977,9 @@ const refusedFor = 8 * time.Second
 func (a *App) DispatchUser(now time.Time, cmd core.Command) error {
 	defer a.acting(analytics.You)()
 	err := a.Dispatch(now, cmd)
+	if a.sheetRefused(now, cmd, err) {
+		return err
+	}
 	if n, ok := RefusalNotice(now, err); ok {
 		a.apply(now, core.AddNotice{Notice: n})
 	}
@@ -2020,6 +2095,7 @@ func (a *App) Tick(now time.Time) error {
 	a.tickPasswordPrompts(now)
 	a.tickSecureInput(now)
 	a.tickShellEnds(now)
+	a.setupsGone(now)
 	a.tickStill(now)
 	a.tickPastBento(now)
 	a.tickCodexTitles(now)
@@ -2196,10 +2272,18 @@ func (a *App) saveAt() time.Time {
 	if a.savedAt.IsZero() {
 		return at
 	}
-	if next := a.savedAt.Add(min(SaveShare*a.saveCost, SaveMaxWait)); next.After(at) {
+	if next := a.savedAt.Add(a.savePace()); next.After(at) {
 		return next
 	}
 	return at
+}
+
+func (a *App) savePace() time.Duration {
+	cost := a.saveCost
+	if s, ok := a.store.(interface{ EncodeTook() time.Duration }); ok {
+		cost = max(cost, s.EncodeTook())
+	}
+	return min(SaveShare*cost, SaveMaxWait)
 }
 
 func promptedLate(ev agent.Event, ag core.Agent) []core.Command {
@@ -2279,8 +2363,10 @@ func (a *App) commandsFor(ev agent.Event) []core.Command {
 	if heard(ev) {
 		cmds = append(cmds, core.AgentHeard{AgentID: ag.ID, At: ev.At})
 	}
-	if sub, own := a.followSubagent(ev, ag); own {
-		return append(cmds, sub...)
+	sub, own := a.followSubagent(ev, ag)
+	cmds = append(cmds, sub...)
+	if own {
+		return cmds
 	}
 	cmds = append(cmds, a.followCalls(ev, ag)...)
 	fate := a.mcpAskFate(ev)
@@ -2319,6 +2405,9 @@ func (a *App) commandsFor(ev agent.Event) []core.Command {
 	}
 	if ev.Hook == agent.HookSessionStart && ev.Source == "resume" && core.AgentKindOfName(ag.Name) == core.AgentClaude {
 		a.readResumedSchedule(ev.PaneID, ev.SessionID)
+	}
+	if agent.Answered(ev) {
+		cmds = append(cmds, core.AgentAnswered{AgentID: ag.ID, At: ev.At})
 	}
 	if ev.Hook == agent.HookPostToolUse {
 		cmds = append(cmds, core.AgentSetActivity{AgentID: ag.ID, Activity: ag.Activity, Prompting: false, Command: ag.Command})
@@ -2719,7 +2808,7 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			}
 		case core.OpenInSystemEditorRequested:
 			if why := a.State.OnRemEnvWhy(ev.Path); why != "" {
-				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Not opened in the system editor", Body: why + ": bento's editor opens it."}})
+				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Not opened in the system editor", Body: why + ". Use bento's editor instead."}})
 				break
 			}
 			if a.OpenFile != nil {
@@ -2918,8 +3007,12 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.teamChanged(now, ev.SpaceID)
 		case core.TeamChangesAllowed:
 			a.teamAllowed(now, ev)
+		case core.RepoTrustChanged:
+			a.repoTrustChanged(now, ev)
 		case core.TeamAnswerUndone:
 			a.teamAnswerUndone(now, ev)
+		case core.TeamTakenOut:
+			a.teamTakenOut(now, ev)
 		case core.ShellRunAgainRequested:
 			a.runAgain(now, ev)
 		case core.PastBentoAddRequested:
@@ -2960,7 +3053,7 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.freshnessSettingsChanged()
 		case core.SettingsChanged:
 			a.applyConnectionReuse()
-			a.publishForges()
+			a.settingsChangedForges()
 		case core.AccountsChanged:
 			a.rebindAccounts()
 			a.keysChanged()
@@ -3078,6 +3171,9 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			p, ok := a.anyPane(ev.PaneID)
 			if !ok {
 				break
+			}
+			if ev.Retry {
+				a.retryShared(now, ev.PaneID)
 			}
 			if p.Kind == core.PaneAgent {
 				if ev.Carry != nil {
@@ -3244,6 +3340,10 @@ func (a *App) heard(now time.Time, ev agent.Event) {
 	}
 	if ev.Hook == agent.HookClipboard {
 		a.copyFromSandbox(ev)
+		return
+	}
+	if ev.Hook == agent.HookBrowser {
+		a.browserFromSandbox(now, ev)
 		return
 	}
 	if ev.Hook == agent.HookBlocked {

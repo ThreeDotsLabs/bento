@@ -1,10 +1,12 @@
 package settingsview
 
 import (
+	"slices"
 	"strings"
 
 	"gioui.org/layout"
 	"gioui.org/unit"
+	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -162,6 +164,8 @@ func StandingKey(g core.Standing) string {
 		k += string(r.SpaceID)
 	}
 	switch {
+	case r.Show:
+		k += ":show"
 	case r.Kind != "":
 		k += ":" + string(r.Kind)
 	case r.Read != nil:
@@ -175,13 +179,25 @@ func StandingKey(g core.Standing) string {
 func (u *SettingsView) permsWho(gtx layout.Context, f *SpaceMCPForm, sp core.Space) layout.Dimensions {
 	p := &f.Perms
 	who, _ := u.SpaceAgent(sp)
-	ids := []string{string(core.ThroughBento), string(core.ThroughAgent)}
-	on := 0
-	line := "No key enters the sandbox; from each agent's next start."
-	if p.Who.Value == ids[1] {
-		on = 1
-		line = "Each connects with /mcp and " + who + " asks before each call; from its next start."
+	ids := []string{string(core.ThroughBento), string(core.ThroughAgent), ""}
+	on := slices.Index(ids, p.Who.Value)
+	if on < 0 {
+		on = 2
 	}
+	mac := u.State().Settings.MCP.Through == core.ThroughAgent
+	var line string
+	switch on {
+	case 0:
+		line = "No key enters the sandbox; from each agent's next start."
+	case 1:
+		line = "Each connects with /mcp, signs in itself and calls the servers directly, and " + who + " asks before each call; from its next start."
+	default:
+		line = "As This Mac's MCP servers switch says: " + appsettings.MCPThroughBento + "."
+		if mac {
+			line = "As This Mac's MCP servers switch says: " + appsettings.MCPOnTheirOwn + "."
+		}
+	}
+	wider := on == 1 || on == 2 && mac
 	col := func(gtx layout.Context) int {
 		c := min(permNameCol(gtx), gtx.Constraints.Max.X/2)
 		if room := gtx.Constraints.Max.X - gtx.Dp(theme.PadSmall) - p.WhoW; p.WhoW > 0 && room < c {
@@ -189,26 +205,46 @@ func (u *SettingsView) permsWho(gtx layout.Context, f *SpaceMCPForm, sp core.Spa
 		}
 		return c
 	}
+	name := func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !wider {
+					return layout.Dimensions{}
+				}
+				return layout.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.Caution(gtx, "perms-who:caution", kit.CautionSizeSmall)
+				})
+			}),
+			layout.Flexed(1, u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, appsettings.MCPServersLabel).Layout),
+		)
+	}
+	track := func(gtx layout.Context) layout.Dimensions {
+		d := u.LookTrack(gtx, "perms-who", ids, []string{appsettings.MCPThroughBento, appsettings.MCPOnTheirOwn, appsettings.MCPAsOnThisMac}, on, kit.ArrowChooses, func(i int) {
+			p.Who.Value, f.staged.Through = ids[i], core.MCPThrough(ids[i])
+		})
+		p.WhoW = d.Size.X
+		return d
+	}
 	return u.Area("perms-who-row", func(gtx layout.Context) layout.Dimensions {
+		if p.WhoW > 0 && gtx.Constraints.Max.X-gtx.Dp(permNameMin)-gtx.Dp(theme.PadSmall) < p.WhoW {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(name),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layout.Inset{Top: 4}.Layout(gtx, track) }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Top: 3}.Layout(gtx, u.Area("perms-who:line", u.NoteColour(line, theme.TextDim)))
+				}),
+			)
+		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						c := col(gtx)
 						gtx.Constraints.Min.X, gtx.Constraints.Max.X = c, c
-						return u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, "Who signs in").Layout(gtx)
+						return name(gtx)
 					}),
 					kit.Hspace(theme.PadSmall),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						d := u.LookTrack(gtx, "perms-who", ids, []string{"bento, on this Mac", "each agent itself"}, on, kit.ArrowChooses, func(i int) {
-							p.Who.Value, f.staged.Through = ids[i], ""
-							if i == 1 {
-								f.staged.Through = core.ThroughAgent
-							}
-						})
-						p.WhoW = d.Size.X
-						return d
-					}),
+					layout.Rigid(track),
 				)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {

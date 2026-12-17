@@ -58,10 +58,10 @@ func (u *UI) behindText(f core.Freshness) string {
 	if !prefs.ShowsBehind(f.Behind) {
 		return ""
 	}
-	if prefs.ShowAhead && f.Ahead > 0 {
-		return fmt.Sprintf("↑%d ↓%d", f.Ahead, f.Behind)
+	if prefs.ShowsAhead() && f.Ahead > 0 {
+		return "↑↓"
 	}
-	return fmt.Sprintf("↓%d", f.Behind)
+	return "↓"
 }
 
 func (u *UI) FreshBadge(gtx layout.Context, spaceName string, wt core.Worktree) layout.Dimensions {
@@ -87,10 +87,10 @@ func (u *UI) FreshBadge(gtx layout.Context, spaceName string, wt core.Worktree) 
 		}
 		return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Area("fresh:merged:"+id, func(gtx layout.Context) layout.Dimensions {
 			children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return kit.SmallIconColour(gtx, u.icons.Pr, 12, theme.PRMerged)
+				return kit.SmallIconColour(gtx, u.icons.Pr, 12, u.MarkInk(theme.PRMerged))
 			})}
-			if f.PR != nil && !u.state.Settings.Freshness.PRSlim {
-				children = append(children, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, fmt.Sprintf("#%d", f.PR.Number)).Layout))
+			if f.PR != nil && u.state.Settings.Freshness.ShowsPRNumbers() {
+				children = append(children, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, u.MarkInk(theme.TextDim), fmt.Sprintf("#%d", f.PR.Number)).Layout))
 			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 		}))
@@ -103,7 +103,7 @@ func (u *UI) FreshBadge(gtx layout.Context, spaceName string, wt core.Worktree) 
 	if f.State() == core.FreshUnknown {
 		colour = theme.TextFaint
 	}
-	dims := layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Area("fresh:behind:"+id, u.Label(theme.FontUI, theme.TextSizeNote, colour, text).Layout))
+	dims := layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Area("fresh:behind:"+id, u.Label(theme.FontUI, theme.TextSizeNote, u.MarkInk(colour), text).Layout))
 	if f.State() == core.FreshBehind {
 		u.layoutFreshHint(gtx, dims.Size, f)
 	}
@@ -129,9 +129,9 @@ func (u *UI) layoutFreshHint(gtx layout.Context, anchor image.Point, f core.Fres
 	if ref == "" {
 		ref = "main"
 	}
-	head := fmt.Sprintf("↓%d: %s has %d commits this branch doesn't have.", f.Behind, ref, f.Behind)
+	head := fmt.Sprintf("↓: %s has %d commits this branch doesn't have.", ref, f.Behind)
 	if f.IsBase {
-		head = fmt.Sprintf("↓%d: local %s is %d commits behind %s.", f.Behind, f.Base, f.Behind, ref)
+		head = fmt.Sprintf("↓: local %s is %d commits behind %s.", f.Base, f.Behind, ref)
 	}
 	wrapped := func(text string, c color.NRGBA) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -144,7 +144,7 @@ func (u *UI) layoutFreshHint(gtx layout.Context, anchor image.Point, f core.Fres
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			wrapped(head, theme.Text),
 			kit.Vspace(3),
-			wrapped("Hover the row for details; right-click › "+windowview.LabelUpdateFrom(core.UpdateRef(f))+" to catch up. Merged worktrees go faint.", theme.TextDim),
+			wrapped("Hover a row for details; right-click › "+windowview.LabelUpdateFrom(core.UpdateRef(f))+" to catch up. Merged worktrees dim.", theme.TextDim),
 			kit.Vspace(theme.PadSmall),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
@@ -159,12 +159,7 @@ func (u *UI) layoutFreshHint(gtx layout.Context, anchor image.Point, f core.Fres
 	})
 }
 
-func (u *UI) spaceRollup(sp core.Space) string {
-	text, _ := u.SpaceRollupWords(sp)
-	return text
-}
-
-func (u *UI) SpaceRollupWords(sp core.Space) (string, string) {
+func (u *UI) SpaceRollupOf(sp core.Space) windowview.SpaceRollup {
 	merged, behind := 0, 0
 	for _, wt := range sp.Worktrees {
 		f, ok := u.FreshnessOf(wt.ID)
@@ -180,22 +175,44 @@ func (u *UI) SpaceRollupWords(sp core.Space) (string, string) {
 			}
 		}
 	}
-	text, sentence := "", ""
+	var r windowview.SpaceRollup
 	if merged > 0 && u.state.Settings.Freshness.Merged != core.MergedLeave {
-		text = fmt.Sprintf("merged %d", merged)
-		sentence = kit.Plural(merged, "worktree is", "worktrees are") + " merged"
+		r.Merged = true
+		r.Sentence = kit.Plural(merged, "worktree is", "worktrees are") + " merged"
 	}
 	if behind > 0 {
+		r.Behind = true
 		furthest := "the furthest behind is " + kit.Plural(behind, "commit", "commits") + " behind its base"
-		if text != "" {
-			text += " · "
-			sentence += "; " + furthest
+		if r.Merged {
+			r.Sentence += "; " + furthest
 		} else {
-			sentence = "The f" + furthest[len("the f"):]
+			r.Sentence = "The f" + furthest[len("the f"):]
 		}
-		text += fmt.Sprintf("↓%d", behind)
 	}
-	return text, sentence
+	return r
+}
+
+func (u *UI) SpaceRollupMarks(gtx layout.Context, name string, r windowview.SpaceRollup) layout.Dimensions {
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !r.Merged {
+				return layout.Dimensions{}
+			}
+			return kit.LabelBox(gtx, "fresh:rollup-merged:"+name, func(gtx layout.Context) layout.Dimensions {
+				return kit.SmallIconColour(gtx, u.icons.Pr, 12, theme.PRMerged)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !r.Behind {
+				return layout.Dimensions{}
+			}
+			in := layout.Inset{}
+			if r.Merged {
+				in.Left = theme.PadSmall
+			}
+			return in.Layout(gtx, kit.LabelledBox("fresh:rollup-behind:"+name, u.Label(theme.FontUI, theme.TextSizeNote, kit.RowInk(gtx, theme.TextDim), "↓").Layout))
+		}),
+	)
 }
 
 func (u *UI) AgentWorking(wt core.ID) bool {

@@ -39,3 +39,12 @@ func IsNoTrack(nameOrOverride string) bool {
 	}
 	return false
 }
+
+func noTrackName(name string) bool {
+	for _, kv := range noTrackEnv {
+		if n, _, _ := strings.Cut(kv, "="); n == name {
+			return true
+		}
+	}
+	return false
+}

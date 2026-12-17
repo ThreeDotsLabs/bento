@@ -207,8 +207,15 @@ func (a *App) lastCopy(ctx context.Context, h core.RemEnv, c remEnvCopy) (notCop
 			left.add(project, src, f, cmp.Or(why, skippedWhy(f.fi), whyNotItsKind(c)))
 		}
 	}
+	var m *macFolder
+	if c.mac != "" {
+		if m, err = openMacFolder(a.Files, filepath.Dir(c.mac)); err != nil {
+			return notCopied{}, err
+		}
+		defer m.Close()
+	}
 	if c.whole && c.mac != "" {
-		skipped, err := a.mergeTreeFromRemEnv(ctx, api, src, c.mac, h.Name)
+		skipped, err := a.mergeTreeFromRemEnv(ctx, api, m, src, c.mac, h.Name)
 		if err != nil {
 			return notCopied{}, err
 		}
@@ -225,7 +232,7 @@ func (a *App) lastCopy(ctx context.Context, h core.RemEnv, c remEnvCopy) (notCop
 	}
 	switch {
 	case c.opencode:
-		skipped, err := a.mergeTreeFromRemEnv(ctx, api, src, c.mac, h.Name)
+		skipped, err := a.mergeTreeFromRemEnv(ctx, api, m, src, c.mac, h.Name)
 		if err != nil {
 			return notCopied{}, err
 		}
@@ -247,7 +254,7 @@ func (a *App) lastCopy(ctx context.Context, h core.RemEnv, c remEnvCopy) (notCop
 		}
 		for _, f := range files {
 			rel := strings.TrimPrefix(f.path, src+"/")
-			if st, err := a.Files.Lstat(filepath.Join(c.mac, filepath.FromSlash(rel))); err == nil && st.Mode().IsRegular() {
+			if st, err := m.Lstat(filepath.Join(c.mac, filepath.FromSlash(rel))); err == nil && st.Mode().IsRegular() {
 				continue
 			}
 			left.add(project, src, f, cmp.Or(skippedWhy(f.fi), capWhy, whyNotItsKind(c)))
@@ -278,7 +285,7 @@ func (a *App) lastCopy(ctx context.Context, h core.RemEnv, c remEnvCopy) (notCop
 				left.add(project, src, thereFile{p, fi}, skippedWhy(fi))
 			}
 		case fi.Mode.IsDir() && remEnvFileName.MatchString(fi.Name):
-			skipped, err := a.mergeTreeFromRemEnv(ctx, api, p, filepath.Join(c.mac, fi.Name), h.Name)
+			skipped, err := a.mergeTreeFromRemEnv(ctx, api, m, p, filepath.Join(c.mac, fi.Name), h.Name)
 			if err != nil {
 				return notCopied{}, err
 			}
@@ -323,7 +330,7 @@ func (n *notCopied) add(project, src string, f thereFile, why string) {
 	}
 }
 
-func (a *App) mergeTreeFromRemEnv(ctx context.Context, api remoteFiles, dir, mac, from string) ([]thereFile, error) {
+func (a *App) mergeTreeFromRemEnv(ctx context.Context, api remoteFiles, m *macFolder, dir, mac, from string) ([]thereFile, error) {
 	list, err := api.ListDir(ctx, dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -339,7 +346,7 @@ func (a *App) mergeTreeFromRemEnv(ctx context.Context, api remoteFiles, dir, mac
 		case !remEnvFileName.MatchString(fi.Name):
 			skipped = append(skipped, thereFile{p, fi})
 		case fi.Mode.IsDir():
-			more, err := a.mergeTreeFromRemEnv(ctx, api, p, filepath.Join(mac, fi.Name), from)
+			more, err := a.mergeTreeFromRemEnv(ctx, api, m, p, filepath.Join(mac, fi.Name), from)
 			if err != nil {
 				return nil, err
 			}
@@ -351,10 +358,10 @@ func (a *App) mergeTreeFromRemEnv(ctx context.Context, api remoteFiles, dir, mac
 			if err != nil {
 				return nil, err
 			}
-			if err := a.Files.MkdirAll(mac, 0o700); err != nil {
+			if err := m.MkdirAll(mac); err != nil {
 				return nil, err
 			}
-			if err := a.addMemoryFile(mac, fi.Name, from, data); err != nil {
+			if err := addMemoryFile(m, mac, fi.Name, from, data); err != nil {
 				return nil, err
 			}
 			copiedTo(ctx, p, filepath.Join(mac, fi.Name))

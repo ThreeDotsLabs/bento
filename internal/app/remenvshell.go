@@ -81,6 +81,9 @@ func (a *App) startRemEnvContainerShell(paneID core.ID, h core.RemEnv, wt core.W
 		spec.Image = image.PackagesTag(image.Tag(), pkgs)
 	}
 	syncOf := claudeSyncFor(envIn.sb)
+	if toolSpace != nil {
+		syncOf.hold = a.skillHoldFor(*toolSpace, envIn.sb, toolSettings)
+	}
 	store := a.Sandbox.Claude
 	store.Files = a.Files
 	if store.Dir == "" {
@@ -113,8 +116,16 @@ func (a *App) startRemEnvContainerShell(paneID core.ID, h core.RemEnv, wt core.W
 				}
 				return had, nil
 			}
-			if err := a.onLoop(ctx, begin); err != nil {
+			held := false
+			if err := a.onLoop(ctx, func() {
+				if held = a.remEnvShellHeld(paneID, wt); !held {
+					begin()
+				}
+			}); err != nil {
 				return "", err
+			}
+			if held {
+				return "", remEnvHeld{}
 			}
 		}
 		var screen io.Writer = sandboxLog{a: a, pane: paneID}

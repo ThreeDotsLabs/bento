@@ -235,10 +235,10 @@ func (u *ShipView) approvedMerge(id string, wt core.ID, need core.PRNeed) uiview
 			}
 		}
 	case d.AutoMerge != nil:
-		a.Label, a.Off = "Auto-Merge Is On", "It merges by itself once it can"
+		a.Label, a.Off = "Auto-Merge Is On", "Merges automatically when ready"
 		return a
 	case d.CanAutoMerge && st.Unsettled && len(st.Blocked) == 0 && len(need.Failed) == 0:
-		a.Label, a.Tip = "Merge When Ready", "Turns on "+h.Words.Site+"'s auto-merge: it merges by itself once the checks pass"
+		a.Label, a.Tip = "Merge When Ready", "Enables "+h.Words.Site+" auto-merge once checks pass"
 		act.Kind = core.PRAutoMerge
 	default:
 		a.Off = strings.TrimSuffix(st.Line, ".")

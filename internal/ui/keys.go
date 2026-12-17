@@ -21,6 +21,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/findview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/search"
+	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/windowview"
 )
@@ -47,18 +48,18 @@ func (u *UI) Scopes() []keymap.Scope {
 		return []keymap.Scope{keymap.Agents, keymap.Outlines}
 	case uiview.AreaCommit:
 		return []keymap.Scope{keymap.CommitWindow, keymap.Trees, keymap.Outlines}
-	case uiview.AreaPulls:
+	case uiview.AreaPulls, uiview.AreaBranch:
 		return []keymap.Scope{keymap.PullsWindow, keymap.Trees, keymap.Outlines}
 	case uiview.AreaFiles:
 		return []keymap.Scope{keymap.Trees}
-	case uiview.AreaConcierge, uiview.AreaFind, uiview.AreaCompose, uiview.AreaFeedback:
+	case uiview.AreaConcierge, uiview.AreaFind, uiview.AreaCompose:
 		return nil
 	case uiview.AreaTerminal:
 		return []keymap.Scope{keymap.Terminal, keymap.Pane}
 	case uiview.AreaOverview:
 		return u.Overview.Scopes(&u.WindowView)
 	}
-	if tab, ok := u.state.ActiveTab(); ok && tab.Kind() == core.PaneDiff {
+	if tab, ok := u.state.ActiveTab(); ok && (tab.Kind() == core.PaneDiff || tab.Kind() == core.PaneCommit) {
 		return []keymap.Scope{keymap.Pane, keymap.Diff}
 	}
 	if v, _, card, ok := u.ShipTabView(); ok && (v == core.ShipViewChanges || uiview.ShipTabOpen(card) && v != core.ShipViewTerminal) {
@@ -105,15 +106,18 @@ func (u *UI) handleKeys(gtx layout.Context) {
 		field, place = &u.Commit.Message, fieldPlace{area: uiview.AreaCommit, window: uiview.TwCommit}
 	}
 	onToolControl := field == nil && (u.toolWindowTab(gtx) || u.rowButtonKeys(gtx))
-	if u.focusArea != uiview.AreaPane && u.focusArea != uiview.AreaConcierge && u.focusArea != uiview.AreaTerminal && u.focusArea != uiview.AreaFeedback && u.Modal() == "" && field == nil && !onToolControl && !gtx.Source.Focused(&u.rootTag) && !u.OverviewInside() && !u.balloonKeys.holds() {
+	if u.focusArea != uiview.AreaPane && u.focusArea != uiview.AreaConcierge && u.focusArea != uiview.AreaTerminal && u.Modal() == "" && field == nil && !onToolControl && !gtx.Source.Focused(&u.rootTag) && !u.OverviewInside() && !u.balloonKeys.holds() {
 		gtx.Execute(key.FocusCmd{Tag: &u.rootTag})
 	}
 	esc := key.Filter{Name: key.NameEscape}
-	if d := u.DiffPaneHere(); !u.drag.active && !u.main.tabs.drag.moving && !u.terminal.tabs.drag.moving && u.Modal() == "" && !u.AnyMenuOpen() && !u.findBarOpen() && !d.TextSel.On && !d.Md.TextSel.On && !u.Prs.Hist.Comparing {
+	if d := u.DiffPaneHere(); !u.drag.active && !u.main.tabs.drag.moving && !u.terminal.tabs.drag.moving && u.Modal() == "" && !u.AnyMenuOpen() && !u.findBarOpen() && !d.TextSel.On && !d.Md.TextSel.On && !u.Prs.Hist.Comparing && !u.Br.Hist.Comparing {
 		esc.Focus = &u.rootTag
 		if field != nil && place.area != uiview.AreaPane {
 			esc.Focus = field
 		}
+	}
+	if u.Kit.PinnedTip != nil && u.Modal() == "" {
+		esc.Focus = nil
 	}
 	kf := &u.keyFilters
 	filters := append(kf.frame[:0], key.FocusFilter{Target: &u.rootTag}, esc, key.Filter{Name: key.NameShift, Optional: key.ModShift})
@@ -266,6 +270,9 @@ func (u *UI) handleKeys(gtx layout.Context) {
 			}
 			if u.focusArea == uiview.AreaAgents {
 				u.Agents.KeyUsed(gtx.Now)
+			}
+			if u.focusArea == uiview.AreaFiles {
+				u.files.hide.keyAt = gtx.Now
 			}
 			if v, a, ok := u.diffCaretKey(km, e); ok {
 				u.CountAction(a, analytics.Shortcut)
@@ -536,7 +543,7 @@ func (u *UI) terminalFocused() bool {
 		return false
 	}
 	switch tab.Kind() {
-	case core.PaneDiff, core.PanePR, core.PaneEditor, core.PanePerf, core.PaneUsage, core.PaneSandboxes, core.PanePushed, core.PaneShip, core.PaneGitHub, core.PaneRemEnv:
+	case core.PaneDiff, core.PanePR, core.PaneEditor, core.PanePerf, core.PaneUsage, core.PaneFeedback, core.PaneSandboxes, core.PanePushed, core.PaneShip, core.PaneGitHub, core.PaneRemEnv, core.PaneCommit:
 		return false
 	}
 	return true
@@ -611,8 +618,8 @@ func (u *UI) Escape() {
 	case u.terminal.tabs.drag.cancel():
 	case u.Spaces.CancelDrag():
 	case u.CancelSettingsDrag():
-	case u.fb.frame.cancel():
 	case u.popup.Kind == uiview.PopupFindInFiles && u.CancelFindDrag():
+	case u.Kit.UnpinTip():
 	case u.clearMenuFilter():
 	case u.dismissMenus():
 	case u.popup.review != nil && u.popup.review.Run.Running():
@@ -642,6 +649,7 @@ func (u *UI) Escape() {
 		u.endRename()
 	case u.dialog.closeCombos():
 	case u.dialog.kind == uiview.DialogSettings && u.Settings.Page == uiview.PageAccounts && u.CloseAccountSheet():
+	case u.dialog.kind == uiview.DialogSettings && u.CloseMCPSwitchSheet():
 	case u.SheetEscape():
 	case u.CloseToolsPanel():
 	case u.dialog.kind == uiview.DialogSandboxMove:
@@ -656,7 +664,7 @@ func (u *UI) Escape() {
 	case u.CloseSheet():
 	case u.closeRowPanels():
 	case u.FindCloseLists():
-	case u.Prs.Base.CloseCombo():
+	case u.Br.Base.CloseCombo():
 	case u.closeTreeFilter():
 	case u.closeFindBar():
 	case u.clearTerminalSelection():
@@ -1317,6 +1325,8 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 		u.toggleHistory()
 	case keymap.ShareFeedback:
 		u.OpenShareFeedback(core.FeedbackPlace{From: u.feedbackFrom()}, nil)
+	case keymap.WriteFeedbackOnGitHub:
+		u.writeFeedbackOnGitHub()
 	case keymap.BalloonKeys:
 		u.goToBalloon(gtx)
 	case keymap.ContextMenu, keymap.ContextMenuKey:
@@ -1328,6 +1338,8 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 	case keymap.AgentRestart, keymap.AgentRestartFresh:
 		if ag, _, ok := u.ActiveAgent(); ok {
 			u.Restart([]core.ID{ag.PaneID}, core.PendingRestart{Fresh: a == keymap.AgentRestartFresh})
+		} else {
+			u.notifyRefused(NoAgentInView)
 		}
 	case keymap.EngineStart, keymap.EngineDontStart, keymap.EngineOpen, keymap.EngineInterruptAll, keymap.EngineRestart, keymap.RemEnvTryAgain:
 		if cmd, ok := engineActionCmd(u.state, a, gtx.Now); ok {
@@ -1354,7 +1366,7 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 		u.OpenCPUPanel()
 	case keymap.ForwardingPanel:
 		u.forwardingAction()
-	case keymap.ToggleSpaces, keymap.ToggleAgents, keymap.ToggleCommit, keymap.ToggleFiles, keymap.TogglePullRequests, keymap.ToggleCompose, keymap.ToggleTerminalWindow, keymap.ToggleFind:
+	case keymap.ToggleSpaces, keymap.ToggleAgents, keymap.ToggleCommit, keymap.ToggleFiles, keymap.TogglePullRequests, keymap.ToggleBranch, keymap.ToggleCompose, keymap.ToggleTerminalWindow, keymap.ToggleFind:
 		for id := uiview.TwSpaces; id < uiview.TwCount; id++ {
 			if toolWindows[id].action == a {
 				u.toolWindowKey(gtx, id)
@@ -1433,6 +1445,10 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 	case keymap.ShipReword, keymap.ShipUndoCommit:
 		u.ShipCommitKey(a == keymap.ShipUndoCommit)
 	case keymap.Commit:
+		if u.docks.shown(uiview.TwCommit) && u.focusArea == uiview.AreaCommit && gtx.Source.Focused(&u.Commit.Message) {
+			u.toolWindowKey(gtx, uiview.TwCommit)
+			break
+		}
 		u.SaveAllEditors()
 		if hasWorktree {
 			u.ShowToolWindow(uiview.TwCommit)
@@ -1484,9 +1500,9 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 		}
 		u.sink.Push(core.RequestPush{WorktreeID: wt.ID})
 	case keymap.ShowDiff:
-		if hasWorktree && u.focusArea == uiview.AreaPulls && u.Prs.TreeShown() {
-			if p := u.Prs.Src.Selected(wt); p != "" {
-				u.sink.Push(u.Prs.Src.SelectCmd(wt.ID, p, true))
+		if v := u.Review(); hasWorktree && shipview.InReview(u.focusArea) && v.TreeShown() {
+			if p := v.Src.Selected(wt); p != "" {
+				u.sink.Push(v.Src.SelectCmd(wt.ID, p, true))
 			}
 		} else if hasWorktree && wt.Changes.Selected != "" {
 			u.sink.Push(core.SelectChange{WorktreeID: wt.ID, Path: wt.Changes.Selected, Open: true})
@@ -1500,8 +1516,8 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 			u.deleteSelectedCommitFiles(wt)
 		}
 	case keymap.DeleteBranchFiles:
-		if hasWorktree && u.Prs.TreeShown() {
-			u.DeleteTreeFiles(wt, u.Prs.SelectedFiles(wt))
+		if v := u.Review(); hasWorktree && v.TreeShown() {
+			u.DeleteTreeFiles(wt, v.SelectedFiles(wt))
 		}
 	case keymap.ToggleTicked:
 		u.ToggleSelectedTick()
@@ -1512,8 +1528,8 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 			u.sink.Push(core.SetSpacesCollapsed{Collapsed: fold})
 		case u.focusArea == uiview.AreaAgents:
 			u.Agents.FoldAll(&u.WindowView, fold)
-		case u.focusArea == uiview.AreaPulls && u.Prs.TreeShown():
-			u.Prs.FoldAll(fold)
+		case shipview.InReview(u.focusArea) && u.Review().TreeShown():
+			u.Review().FoldAll(fold)
 		case hasWorktree:
 			u.Commit.FoldAll(wt.ID, fold)
 		}
@@ -1526,12 +1542,18 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 	case keymap.PreviousChange:
 		u.DiffPaneHere().StepHunk(-1)
 	case keymap.NextFile:
+		if u.stepCommitFile(1) {
+			break
+		}
 		if _, _, tree := u.TreeSourceFor(wt); hasWorktree && tree {
 			u.StepTreeFile(wt, 1)
 		} else {
 			u.StepFile(1)
 		}
 	case keymap.PreviousFile:
+		if u.stepCommitFile(-1) {
+			break
+		}
 		if _, _, tree := u.TreeSourceFor(wt); hasWorktree && tree {
 			u.StepTreeFile(wt, -1)
 		} else {
@@ -1540,7 +1562,14 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 	case keymap.FilterFiles, keymap.FilterAgents:
 		u.openTreeFilter(gtx)
 	case keymap.SelectOpenedFile:
-		u.selectOpenedFile(gtx)
+		switch u.focusArea {
+		case uiview.AreaSpaces:
+			u.Spaces.LocateOpened(&u.WindowView)
+		case uiview.AreaAgents:
+			u.Agents.LocateOpened(&u.WindowView)
+		default:
+			u.selectOpenedFile(gtx)
+		}
 	case keymap.RenameFile:
 		u.renameTreeSelection()
 	case keymap.NewInTree:
@@ -1608,7 +1637,7 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 		keymap.EditorUnselectLast, keymap.EditorSelectAllOcc, keymap.EditorZoomIn, keymap.EditorZoomOut,
 		keymap.EditorZoomReset, keymap.EditorSoftWrap, keymap.EditorCommentLines,
 		keymap.EditorDeclaration, keymap.EditorImplementation, keymap.EditorUsages, keymap.EditorUsagesInFile,
-		keymap.EditorGotoSymbol, keymap.EditorToggleVim, keymap.EditorVimKeys, keymap.EditorAnnotate,
+		keymap.EditorGotoSymbol, keymap.EditorToggleVim, keymap.EditorVimKeys, keymap.ServerLog, keymap.CodeProblems, keymap.EditorAnnotate,
 		keymap.MarkdownBold, keymap.MarkdownItalic, keymap.MarkdownStrike, keymap.MarkdownCode, keymap.MarkdownLink,
 		keymap.MarkdownTask:
 		if st, wt, ok := u.ActiveEditor(); ok && st.Buf != nil {
@@ -1675,8 +1704,8 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 		_, _, tree := u.TreeSourceFor(wt)
 		switch {
 		case !hasWorktree:
-		case u.focusArea == uiview.AreaPulls && u.Prs.TreeShown():
-			u.Prs.MarkSelectionAndMoveOn(&u.ShipView, wt)
+		case shipview.InReview(u.focusArea) && u.Review().TreeShown():
+			u.Review().MarkSelectionAndMoveOn(&u.ShipView, wt)
 		case tree && u.focusArea != uiview.AreaCommit:
 			u.MarkSelectedTreeReviewed(wt)
 		default:
@@ -1878,6 +1907,9 @@ func (u *UI) diffHere() (*codeview.DiffPane, bool) {
 		}
 	}
 	tab, ok := u.state.ActiveTab()
+	if ok && tab.Kind() == core.PaneCommit && u.commitTab.diff != nil {
+		return u.commitTab.diff, true
+	}
 	return &u.diff, ok && tab.Kind() == core.PaneDiff
 }
 

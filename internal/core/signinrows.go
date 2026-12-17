@@ -9,6 +9,8 @@ type SignInRow struct {
 	Reading    SignInReading
 	Differs    bool
 	Want       string
+	Answers    []SignInAnswer
+	Known      ID
 	Waiting    []ID
 	Running    []ID
 	Trouble    SignInReadTrouble
@@ -54,6 +56,7 @@ func (s *State) signInRow(acc Account, p SignInPlace) SignInRow {
 	r, read := s.SignInAt(acc.ID, p)
 	row := SignInRow{Place: p, Words: s.signInPlaceRowWords(p), Read: read, Reading: r}
 	row.Want, row.Differs = s.SignInDiffers(acc.ID, p)
+	row.Answers, row.Known = s.signInAnswers(acc, p)
 	row.Trouble, row.HasTrouble = s.SignInTroubleAt(acc.ID, p)
 	if id, remote := p.RemEnv(); remote {
 		row.Unreached = s.signInUnreached(id)

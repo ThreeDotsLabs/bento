@@ -150,6 +150,7 @@ func (a *applier) applyUsageBudgets(cmd Command) error {
 		a.applyUsageRules,
 		a.applyBudgetWhile,
 		a.applyHolds,
+		a.applyHoldToast,
 		a.applyUsageClock,
 	} {
 		if err := apply(cmd); !errors.Is(err, ErrUnknownCommand) {

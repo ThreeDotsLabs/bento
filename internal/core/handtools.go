@@ -24,6 +24,19 @@ const (
 	TabParamTerminal     = "terminal"
 	TabParamConversation = "conversation"
 	TabParamFork         = "fork"
+	TabParamOpen         = "open"
+	TabParamCommit       = "commit"
+	TabParamSpace        = "space"
+	TabParamPR           = "pr"
+	TabParamShows        = "shows"
+	TabParamShownName    = "shown_name"
+	CommitParamShort     = "commit_short"
+	CommitParamSubject   = "commit_subject"
+	CommitParamAuthor    = "commit_author"
+	CommitParamWhen      = "commit_when"
+	CommitParamStat      = "commit_stat"
+	ShowParamPRTitle     = "pr_title"
+	ShowParamPRState     = "pr_state"
 	InterruptParamAgent  = "agent"
 	CloseSpaceParam      = "space"
 )
@@ -36,7 +49,42 @@ const (
 	TabRecent             = "recent"
 	TabRemEnvAgent        = "remote_agent"
 	TabRemEnvConversation = "conversation"
+	TabCommit             = "commit"
+	TabShow               = "show"
 )
+
+const (
+	ShowSpace    = "space"
+	ShowWorktree = "worktree"
+	ShowAgent    = "agent"
+	ShowPR       = "pr"
+)
+
+const OpenTabsMax = 5
+
+var CommitParamsOfBento = []string{CommitParamBy, ShowParamAsks, CommitParamShort, CommitParamSubject, CommitParamAuthor, CommitParamWhen, CommitParamStat, ShowParamPRTitle, ShowParamPRState, TabParamShows, TabParamShownName}
+
+func ShowsCommit(it ApprovalItem) bool {
+	return it.Kind == KindOpenTab && it.Param(TabParamWhat) == TabCommit
+}
+
+func ShowsOnly(it ApprovalItem) bool {
+	w := it.Param(TabParamWhat)
+	return it.Kind == KindOpenTab && (w == TabCommit || w == TabShow)
+}
+
+func ShowsInBackground(it ApprovalItem) bool {
+	if it.Kind != KindOpenTab || it.Param(TabParamOpen) == "true" {
+		return false
+	}
+	switch it.Param(TabParamWhat) {
+	case TabCommit:
+		return true
+	case TabShow:
+		return it.Param(TabParamShows) == ShowPR
+	}
+	return false
+}
 
 func HandToolKind(k ApprovalKind) bool {
 	switch k {

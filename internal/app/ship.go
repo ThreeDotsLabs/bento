@@ -440,7 +440,7 @@ func draftPaths(card core.ApprovalCard) []string {
 func (a *App) shipReads(ctx context.Context, s shipSeen, args shipArgs) (shipRead, error) {
 	r := shipRead{target: s.target, git: a.gitAt(s.dir)}
 	if args.OpenPR != nil && len(args.OpenPR.Attachments) > 0 {
-		paths, err := checkAttachments(a.Files, s.dir, args.OpenPR.Attachments)
+		paths, err := checkAttachments(a.Files, s.dir, args.OpenPR.Attachments, a.forgeForSpace(s.sp.ID).CheckAttachment)
 		if err != nil {
 			return r, fmt.Errorf("open_pr: %w", err)
 		}
@@ -477,6 +477,11 @@ func (a *App) shipReads(ctx context.Context, s shipSeen, args shipArgs) (shipRea
 	}
 	if r.base == "" {
 		r.base = cmp.Or(s.list.Info.DefaultBranch, a.defaultBranchOf(s.dir), "main")
+	}
+	if args.Push != nil && strings.TrimSpace(args.Push.Remote) != "" {
+		if err := checkPushTarget(ctx, r.git, s.target); err != nil {
+			return r, err
+		}
 	}
 	if args.Push != nil || args.OpenPR != nil || args.Merge != nil {
 		_ = gitdiff.FetchBranch(ctx, r.git, s.target)
@@ -525,6 +530,27 @@ func (a *App) shipReads(ctx context.Context, s shipSeen, args shipArgs) (shipRea
 		}
 	}
 	return r, nil
+}
+
+func checkPushTarget(ctx context.Context, repo git.Facts, t gitdiff.Target) error {
+	if strings.HasPrefix(t.Remote, "-") || strings.HasPrefix(t.Branch, "-") {
+		return fmt.Errorf("push.remote %q and push.branch %q: neither can start with -", t.Remote, t.Branch)
+	}
+	c, err := repo.Config(ctx)
+	if err != nil {
+		return gitReadFailed("Could not read the repository's remotes", err)
+	}
+	var names []string
+	for _, rm := range c.Remotes {
+		if rm.Name == t.Remote {
+			return nil
+		}
+		names = append(names, rm.Name)
+	}
+	if len(names) == 0 {
+		return fmt.Errorf("push.remote %q is no remote of this repository, which has none", t.Remote)
+	}
+	return fmt.Errorf("push.remote %q is no remote of this repository: its remotes are %s", t.Remote, strings.Join(names, ", "))
 }
 
 func (a *App) shipBase(ctx context.Context, s shipSeen, r *shipRead) {
@@ -749,6 +775,12 @@ func (a *App) shipFileFacts(s shipSeen, r *shipRead) []core.RowFact {
 			total += max(f.Added, 0)
 		}
 	}
+	rf := a.forgeForHost(r.host)
+	if !rf.Kind.Known() {
+		rf = a.forgeForSpace(s.sp.ID)
+	}
+	maxFile := rf.Limits().MaxFileBytes
+	site := rf.Words().Site
 	progress := a.scanProgress(s.wt.ID, s.caller, total)
 	defer progress.end()
 	for _, p := range r.draft {
@@ -762,8 +794,8 @@ func (a *App) shipFileFacts(s shipSeen, r *shipRead) []core.RowFact {
 		if f.NewMode == "160000" || f.OldMode == "160000" {
 			facts = append(facts, core.RowFact{Kind: core.FactSubmodule, Text: p + " is a submodule: the commit moves it to another commit", Warn: true, Path: p})
 		}
-		if f.Size > gitdiff.TooBig {
-			facts = append(facts, core.RowFact{Kind: core.FactBigFile, Text: fmt.Sprintf("%s is %d MB: GitHub refuses files over 100 MB", p, f.Size>>20), Warn: true, Path: p})
+		if maxFile > 0 && f.Size > maxFile {
+			facts = append(facts, core.RowFact{Kind: core.FactBigFile, Text: fmt.Sprintf("%s is %d MB: %s refuses files over %d MB", p, f.Size>>20, site, maxFile>>20), Warn: true, Path: p})
 		}
 		if f.Kind == gitdiff.Deleted || f.Binary {
 			continue
@@ -846,29 +878,33 @@ func (a *App) shipGitHubReads(ctx context.Context, s shipSeen, args shipArgs, r 
 	targetRepo, err := a.remoteRepo(s.dir, s.target.Remote)
 	if err != nil {
 		if args.OpenPR != nil || args.Merge != nil {
-			return fmt.Errorf("%s is not a GitHub repository: %w", s.target.Remote, err)
+			return fmt.Errorf("%s is not a supported code-host repository: %w", s.target.Remote, err)
 		}
 		return nil
 	}
 	r.host = targetRepo.Host
-	if r.host != "" && !a.readsPulls(r.host) {
+	tf := a.forgeFor(targetRepo)
+	if r.host != "" && !tf.Supported() {
 		r.pushFacts = append(r.pushFacts, core.RowFact{Kind: core.FactRemEnv, Text: r.host + " isn't supported yet: bento commits and pushes there, without a pull request"})
 		if args.OpenPR != nil || args.Merge != nil {
 			return fmt.Errorf("%s isn't supported yet: bento can commit and push there, but not open or merge a pull request", r.host)
 		}
 		return nil
 	}
-	s.token = a.tokenOr(targetRepo.Host, s.token)
+	s.token = tf.TokenOr(s.token)
 	if s.token == "" {
 		if args.OpenPR != nil || args.Merge != nil {
 			return errors.New(a.signInWhy(targetRepo.Host))
 		}
 		return nil
 	}
-	w := a.repoWords(targetRepo)
+	w := tf.Words()
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	c := a.remEnvClient(targetRepo, s.token)
+	c, err := tf.ClientWithToken(s.token)
+	if err != nil {
+		return err
+	}
 	baseRepo, err := a.repoOf(s.root)
 	if err != nil {
 		return fmt.Errorf("the space's origin is not a %s repository: %w", w.Site, err)
@@ -956,13 +992,18 @@ func (a *App) pushChoices(ctx context.Context, s shipSeen, r *shipRead) []core.P
 		if f, ok := facts[key]; ok {
 			return f, true
 		}
-		token := a.tokenOr(repo.Host, s.token)
+		rf := a.forgeFor(repo)
+		token := rf.TokenOr(s.token)
 		if token == "" {
+			return forge.RepoFacts{}, false
+		}
+		c, err := rf.ClientWithToken(token)
+		if err != nil {
 			return forge.RepoFacts{}, false
 		}
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		f, err := a.remEnvClient(repo, token).Repository(ctx, repo)
+		f, err := c.Repository(ctx, repo)
 		if err != nil {
 			return forge.RepoFacts{}, false
 		}
@@ -979,7 +1020,7 @@ func (a *App) pushChoices(ctx context.Context, s shipSeen, r *shipRead) []core.P
 		case rf.Host != "":
 			ch.Tag, ch.Words = rf.Host, "Not GitHub or GitLab: bento commits and pushes there, without a pull request or a merge."
 		case !ok:
-			ch.Words = rf.Repo + ": " + a.providerFor(rf.repo.Host).View().Words.Site + "'s facts about it could not be read."
+			ch.Words = rf.Repo + ": " + a.forgeFor(rf.repo).Words().Site + "'s facts about it could not be read."
 		case !f.CanPush:
 			ch.Off = "you can't push to " + f.Name
 		case f.IsFork && strings.EqualFold(f.Owner, f.Viewer):
@@ -1037,7 +1078,7 @@ func (a *App) remoteRepo(dir, remote string) (forge.Repo, error) {
 	if err != nil {
 		return forge.Repo{}, err
 	}
-	return a.parseRemote(u)
+	return a.parseRemoteIn(dir, u)
 }
 
 func (a *App) stageShip(now time.Time, caller concierge.Caller, s shipSeen, args shipArgs, r shipRead) (any, error) {
@@ -1497,7 +1538,11 @@ func (a *App) shipStaged(sp core.Space, wt core.Worktree, card core.ApprovalCard
 	}
 	out.NotFinished = a.State.NotFinished(wt, a.now(), asking)
 	if r.size.Files > 0 {
-		out.Size = sizeOut(r.size)
+		rf := a.forgeForHost(r.host)
+		if !rf.Kind.Known() {
+			rf = a.forgeForSpace(sp.ID)
+		}
+		out.Size = sizeOut(r.size, rf)
 	}
 	if len(r.generated) > 0 {
 		g := &generatedOut{Unconfirmed: unconfirmedGenerated(r.generated)}
@@ -1698,7 +1743,8 @@ func (a *App) userShipArgs(s shipSeen, draft core.Changes, prOpen bool) (shipArg
 		ForceWithLease string `json:"force_with_lease"`
 	}{}
 	repo, err := a.remoteRepo(s.dir, s.target.Remote)
-	if err != nil || !a.readsPulls(repo.Host) || a.tokenOr(repo.Host, s.token) == "" {
+	rf := a.forgeFor(repo)
+	if err != nil || !rf.Supported() || rf.TokenOr(s.token) == "" {
 		return args, nil
 	}
 	if !prOpen {

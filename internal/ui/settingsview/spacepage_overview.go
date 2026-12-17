@@ -1,13 +1,10 @@
 package settingsview
 
 import (
-	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 
 	"gioui.org/layout"
-	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
@@ -22,16 +19,7 @@ import (
 func (u *SettingsView) overviewPage(gtx layout.Context, p *SpacePage) {
 	sp, d := p.Sp, p.D
 	w := &u.Settings.Win.Sp
-	if pr := p.S.Problem; pr != nil {
-		open := w.Click("btn:space-file-open-error")
-		if open.Clicked(gtx) {
-			u.OpenInBento(filepath.Join(sp.Path, pr.Path), pr.Line)
-		}
-		good := p.S.LastGood()
-		p.Add(4, func(gtx layout.Context) layout.Dimensions {
-			return u.overviewProblem(gtx, sp, *pr, good, open)
-		}, "overview.problem")
-	}
+	u.repoFindings(gtx, p)
 	cantRun := ""
 	if t := d.Sandbox().Sb.Type; t != core.SandboxNone {
 		if ok, status, _ := u.TypeState(t); !ok && status != "Checking…" || !u.SandboxTypeOffered(t, core.SandboxNone) {
@@ -39,11 +27,7 @@ func (u *SettingsView) overviewPage(gtx layout.Context, p *SpacePage) {
 			cantRun = uiview.PresetName(t)
 		}
 	}
-	if asking := sp.Team.Asking(); len(asking) > 0 {
-		p.Add(4, func(gtx layout.Context) layout.Dimensions { return u.TeamWaitBar(gtx, p, asking) }, "overview.team-wait")
-	} else if u.TeamAnsweredShown(sp) {
-		p.Add(4, func(gtx layout.Context) layout.Dimensions { return u.TeamAnswered(gtx, sp) }, "overview.team-answered")
-	}
+	u.repoSection(gtx, p)
 	if !d.IsDraft() {
 		p.Heading("look", "Icon", "")
 		u.iconRow(gtx, p)
@@ -75,7 +59,6 @@ func (u *SettingsView) overviewPage(gtx layout.Context, p *SpacePage) {
 		})
 	}, "overview.tldr")
 	u.presetChangesSection(gtx, p, changes)
-	u.FromTheTeam(gtx, p)
 
 	if f := d.Agent(); f.SpaceID != "" {
 		v := f.Values()
@@ -103,34 +86,6 @@ func (u *SettingsView) overviewPage(gtx layout.Context, p *SpacePage) {
 		}), "overview.set-up")
 	}
 
-	if len(p.S.Unknown) > 0 {
-		p.Heading("ignored", "Keys bento doesn't know", "ignored, and kept as they are when bento writes the file")
-		w := &u.Settings.Win
-		if w.ignoredOpen == nil {
-			w.ignoredOpen = map[string]*widget.Clickable{}
-		}
-		for _, k := range p.S.Unknown {
-			text := fmt.Sprintf("%s · line %d of %s", k.Key, k.Line, k.Path)
-			c := w.ignoredOpen[k.Path+":"+k.Key]
-			if c == nil {
-				c = &widget.Clickable{}
-				w.ignoredOpen[k.Path+":"+k.Key] = c
-			}
-			path := filepath.Join(uiview.ExpandHomeUI(u.Home(), p.Sp.Path), k.Path)
-			line := k.Line
-			p.Add(4, func(gtx layout.Context) layout.Dimensions {
-				if c.Clicked(gtx) {
-					u.OpenInBento(path, line)
-				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, u.Area("overview-ignored:"+k.Key, u.NoteColour(text, theme.TextDim))),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Link(gtx, c, "link:open-ignored:"+k.Key, "Open in Editor")
-					}),
-				)
-			}, unknownKey(k))
-		}
-	}
 }
 
 func (u *SettingsView) cantRunNote(gtx layout.Context, p *SpacePage, t core.SandboxType, status string) layout.Dimensions {
@@ -178,43 +133,12 @@ func (u *SettingsView) cantRunNote(gtx layout.Context, p *SpacePage, t core.Sand
 	})(gtx)
 }
 
-func (u *SettingsView) overviewProblem(gtx layout.Context, sp core.Space, pr spacefile.Problem, good bool, open *widget.Clickable) layout.Dimensions {
-	head := pr.Head()
-	detail := pr.Detail() + " · " + problemThen(sp, pr, good)
-	return u.Area("overview:problem", func(gtx layout.Context) layout.Dimensions {
-		return layout.Background{}.Layout(gtx,
-			func(gtx layout.Context) layout.Dimensions {
-				kit.NoticeFace(gtx, gtx.Constraints.Min, theme.Danger)
-				return layout.Dimensions{Size: gtx.Constraints.Min}
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return layout.UniformInset(10).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-								layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, theme.Danger, head).Layout),
-								kit.Vspace(3),
-								layout.Rigid(u.NoteColour(detail, theme.TextDim)),
-							)
-						}),
-						kit.Hspace(12),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.Button(gtx, open, "btn:space-file-open-error", "Open in Editor", true)
-						}),
-					)
-				})
-			},
-		)
-	})(gtx)
-}
-
 func problemThen(sp core.Space, pr spacefile.Problem, good bool) string {
 	switch {
 	case pr.Typo && sp.Sandbox.On():
-		return "bento doesn't guess what it means: new agents of " + sp.Name + " start with the sandbox as it last read (" + sp.Sandbox.Type.Name() + "), never looser."
+		return "Bento doesn't guess what it means: new agents of " + sp.Name + " start with the sandbox as it last read (" + sp.Sandbox.Type.Name() + "), never looser."
 	case pr.Typo:
-		return "bento doesn't guess what it means: new agents of " + sp.Name + " don't start until it's fixed."
+		return "Bento doesn't guess what it means: new agents of " + sp.Name + " don't start until it's fixed."
 	case good:
 		return "until it reads, new agents of " + sp.Name + " start with the last settings that read; the rows show them."
 	}

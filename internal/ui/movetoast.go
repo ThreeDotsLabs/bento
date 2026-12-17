@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image"
+	"slices"
 	"strings"
 	"time"
 
@@ -54,15 +55,17 @@ func (u *UI) MoveToastWords(pane core.Pane) MoveToastWords {
 		w.Foot += stop
 		switch st := u.moveNowState(pane, stopped); st {
 		case core.MoveNowNone, core.MoveNowStopping:
+		case core.MoveNowHeld:
+			w.Foot = core.MoveNowHeldFoot(agent, u.state.PlaceName(u.state.MoveToOf(*pc))) + " " + w.Foot
 		case core.MoveNowEnding:
 			w.Foot = "Nothing moved yet. " + u.state.MoveStopPlace(pane.ID) + " is ending " + agent + "'s program"
-			if pc.Now || pc.Cut {
+			if pc.Cut || u.state.TurnHeld(pane.ID) {
 				w.Foot += ": its turn is cut."
 			} else {
 				w.Foot += "; its turn had ended."
 			}
 		case core.MoveNowOwnerSilent:
-			w.Foot = "Nothing moved. " + agent + " may still run " + core.RunsOn(u.state.MoveStopPlace(pane.ID)) + "."
+			w.Foot = core.MoveStopFailedFoot(u.state.MoveStopPlace(pane.ID), agent)
 		case core.MoveNowOwnerLost:
 			w.Foot = "Nothing moved yet."
 		default:
@@ -198,6 +201,8 @@ func (u *UI) MoveToast(gtx layout.Context, pane core.Pane) layout.Dimensions {
 		mark = uiview.SbIcon(u.SbIcons().Cross, theme.TextDim, 18)
 	case stopped:
 		mark, ink = uiview.SbIcon(u.SbIcons().Cross, settingsview.SbRed(), 18), settingsview.SbRed()
+	case nowState == core.MoveNowOwnerSilent:
+		mark = u.Label(theme.FontUIBold, theme.TextSize, uiview.SbAmber(), "•").Layout
 	}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -228,11 +233,18 @@ func (u *UI) MoveToast(gtx layout.Context, pane core.Pane) layout.Dimensions {
 			})
 		}),
 	}
-	for i, st := range pc.Steps {
+	steps := pc.Steps
+	if nowState == core.MoveNowHeld {
+		steps = append(slices.Clone(steps), core.StartStep{Name: core.MoveStopStep(agentName)})
+	}
+	for i, st := range steps {
 		if st.State == core.StepNow && core.IsMoveStopStep(st.Name) {
 			st = u.moveStopStepSays(st, pane, nowState, agentName)
 		}
-		if i == len(pc.Steps)-1 {
+		if st.State == core.StepDone {
+			st.Name = barStepName(st.Name, agentName)
+		}
+		if i == len(steps)-1 && !core.IsMoveStopStep(st.Name) {
 			st = u.startStepCounted(st, pc.Pane)
 		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -398,7 +410,7 @@ func (u *UI) moveNowState(pane core.Pane, stopped bool) core.MoveNowState {
 		if pc, ok := u.state.MoveUnderway(pane.ID); ok {
 			u.WakeAt(pc.NowSince.Add(core.MoveNowAfter))
 		}
-	case core.MoveNowNone:
+	case core.MoveNowNone, core.MoveNowHeld:
 	default:
 		u.WakeAt(u.now.Add(time.Second))
 	}
@@ -417,9 +429,13 @@ func (u *UI) moveStopStepSays(st core.StartStep, pane core.Pane, state core.Move
 		st.Detail, st.Waits = core.MoveNotStoppedWords, nil
 	case core.MoveNowEnding:
 		st.Detail = "ending its program"
+		if st.Name == core.MoveEndStep(agent) {
+			st.Detail = ""
+		}
 		st.Waits = []core.StepWait{{What: place + " is ending " + agent + "'s program", Who: place, Since: pane.MoveStop.Since}}
 	case core.MoveNowOwnerSilent:
 		st.Detail, st.Waits = core.MoveStopSays(place, agent, pane.MoveStop.Failed), nil
+		st.State, st.Took = core.StepFailed, 0
 	case core.MoveNowStopHeld:
 		st.Detail = "waits for bento's read before it stops " + agent
 		st.Waits = []core.StepWait{{What: core.MoveStopHeldWords(agent, pane.MoveStop.Held), Who: "bento", Since: pane.MoveStop.Since}}

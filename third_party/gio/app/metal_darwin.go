@@ -54,14 +54,40 @@ static CFTypeRef drawableTexture(CFTypeRef drawableRef) {
 	}
 }
 
-static void presentDrawable(CFTypeRef queueRef, CFTypeRef drawableRef) {
+// bento: when each drawable was shown (presentedTime, host seconds;
+// 0 for one never shown), the last gio_shownCap of them, for a trace.
+#include <stdatomic.h>
+#define gio_shownCap 1024
+static double gio_shown[gio_shownCap];
+static _Atomic unsigned long gio_shownN;
+
+static unsigned long gio_shownCount(void) { return atomic_load(&gio_shownN); }
+static double gio_shownAt(unsigned long i) { return gio_shown[i % gio_shownCap]; }
+
+static void setPresentsWithTransaction(CFTypeRef layerRef, int on) {
+	@autoreleasepool {
+		CAMetalLayer *layer = (__bridge CAMetalLayer *)layerRef;
+		layer.presentsWithTransaction = on ? YES : NO;
+	}
+}
+
+static void presentDrawable(CFTypeRef queueRef, CFTypeRef drawableRef, double at) {
 	@autoreleasepool {
 		id<MTLDrawable> drawable = (__bridge id<MTLDrawable>)drawableRef;
 		id<MTLCommandQueue> queue = (__bridge id<MTLCommandQueue>)queueRef;
 		id<MTLCommandBuffer> cmdBuffer = [queue commandBuffer];
 		[cmdBuffer commit];
 		[cmdBuffer waitUntilScheduled];
-		[drawable present];
+		[drawable addPresentedHandler:^(id<MTLDrawable> d) {
+			unsigned long i = atomic_load(&gio_shownN);
+			gio_shown[i % gio_shownCap] = d.presentedTime;
+			atomic_store(&gio_shownN, i + 1);
+		}];
+		if (at > 0) {
+			[drawable presentAtTime:at];
+		} else {
+			[drawable present];
+		}
 	}
 }
 
@@ -81,6 +107,9 @@ type mtlContext struct {
 	queue    C.CFTypeRef
 	drawable C.CFTypeRef
 	texture  C.CFTypeRef
+	// timed is whether drawables are shown at a time (presentAt), out
+	// of Core Animation's transactions.
+	timed bool
 }
 
 func newMtlContext(w *window) (*mtlContext, error) {
@@ -151,7 +180,15 @@ func (c *mtlContext) Release() {
 func (c *mtlContext) Present() error {
 	C.CFRelease(c.texture)
 	c.texture = 0
-	C.presentDrawable(c.queue, c.drawable)
+	at := presentAt
+	presentAt = 0
+	if on := at > 0; on != c.timed {
+		// Presented with Core Animation's transaction, a drawable is
+		// shown when it commits, whatever time it asked for.
+		c.timed = on
+		C.setPresentsWithTransaction(c.layer, boolInt(!on))
+	}
+	C.presentDrawable(c.queue, c.drawable, C.double(at))
 	C.CFRelease(c.drawable)
 	c.drawable = 0
 	return nil
@@ -170,4 +207,32 @@ func (c *mtlContext) Refresh() error {
 
 func (w *window) NewContext() (context, error) {
 	return newMtlContext(w)
+}
+
+// Shown are the times the window's frames were shown on the display
+// since the n-th (bento, a trace's): host seconds, as
+// CACurrentMediaTime, 0 for a frame never shown; and the count to ask
+// from next. Frames past the last 1024 are lost.
+func Shown(n uint64) ([]float64, uint64) {
+	end := uint64(C.gio_shownCount())
+	if end-n > 1024 {
+		n = end - 1024
+	}
+	var ts []float64
+	for i := n; i < end; i++ {
+		ts = append(ts, float64(C.gio_shownAt(C.ulong(i))))
+	}
+	return ts, end
+}
+
+// presentAt is when the frame being drawn is to be shown, in host
+// seconds, 0 for as soon as it is drawn (bento, SetPaced); set and read
+// on the main thread.
+var presentAt float64
+
+func boolInt(b bool) C.int {
+	if b {
+		return 1
+	}
+	return 0
 }

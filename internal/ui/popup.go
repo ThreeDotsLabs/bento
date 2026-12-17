@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"image"
 	"path/filepath"
 	"slices"
@@ -250,9 +251,9 @@ func (u *UI) newTabMenu() []menus.MenuItem {
 			if as := u.WindowView.AgentsSpace(sp, wt); as.Sandbox.On() {
 				item.Label = name + " in " + as.Sandbox.Type.Name()
 			}
-			item.Hint = u.Hint(keymap.NewAgentTab)
+			item.Hint, item.Of = u.Hint(keymap.NewAgentTab), keymap.NewAgentTab
 		case e.Id == "shell":
-			item.Hint = u.Hint(keymap.NewShellTab)
+			item.Hint, item.Of = u.Hint(keymap.NewShellTab), keymap.NewShellTab
 		case e.Id == newWorktreeRow:
 			item.Hint = e.Detail
 			if e.Pickable() {
@@ -539,23 +540,23 @@ func (u *UI) layoutNewTabChooser(gtx layout.Context) {
 		for i := range idx {
 			idx[i] = i
 		}
-		title, foot := "New tab", keymap.Spell("1–9 opens · ↑↓ move · ↩ opens · Esc closes · ⌘V a link starts work on it")
+		digits := kit.FootKey{ID: "digits", Keys: "1–9", Word: "Open"}
+		title, foot := "New tab", []kit.FootKey{digits, {ID: "paste", Keys: keymap.Spell("⌘V"), Word: "Start Work on a Link"}}
 		if p.top != nil {
-			title, foot = "‹ New tab › Agent with", keymap.Spell("1–9 opens · ↑↓ move · ↩ opens · ← or Esc back")
+			title, foot = "‹ New tab › Agent with", []kit.FootKey{digits, {ID: "back", Keys: keymap.Spell("←"), Word: "Back"}}
 		}
 		switch {
 		case at.Card:
 			title = sp.Name + " / " + wt.DisplayName() + " ›"
-			foot = keymap.Spell("1–9 opens · ↑↓ move · ↩ opens · ⌫ back · Esc closes")
+			foot = []kit.FootKey{digits, {ID: "back", Keys: keymap.Spell("⌫"), Word: "Back"}}
 			if p.top != nil {
 				title += " Agent with"
-				foot = keymap.Spell("1–9 opens · ↑↓ move · ↩ opens · ⌫ or Esc back")
 			}
 		case wt.ID != "":
 			title += " · " + sp.Name + " / " + wt.DisplayName()
 		}
 		if p.pasteNote != "" {
-			foot = p.pasteNote + " · " + foot
+			foot = append([]kit.FootKey{kit.FootSays(p.pasteNote)}, foot...)
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -564,9 +565,9 @@ func (u *UI) layoutNewTabChooser(gtx layout.Context) {
 			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, foot)
-					l.MaxLines = 2
-					return u.Area("newtab-foot", l.Layout)(gtx)
+					return u.Area("newtab-foot", func(gtx layout.Context) layout.Dimensions {
+						return u.FootKeysOf(gtx, "new-tab", foot)
+					})(gtx)
 				})
 			}),
 		)
@@ -683,6 +684,7 @@ func (u *UI) activateNewTabChooser() (closed bool) {
 	if choice == newWorktreeRow {
 		u.enterTaskField(u.newTabAt(), nil)
 		p.task.fromRows = true
+		u.fillStartBack(p.task, u.newTabAt().Sp)
 		p.level.start(+1)
 		return false
 	}
@@ -847,8 +849,12 @@ func (u *UI) layoutSwitcher(gtx layout.Context) {
 			}),
 			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx,
-					u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("hold ⌃ · Tab / ⇧Tab · ↑↓ move · ←→ switch column · release ⌃ or ↩ opens · Esc closes")).Layout)
+				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.FootKeysOf(gtx, "switcher", []kit.FootKey{
+						{ID: "columns", Keys: keymap.Spell("←→"), Word: "Switch Column"},
+						{ID: "release", Keys: keymap.Spell("⌃"), Word: "Release to Open"},
+					})
+				})
 			}),
 		)
 	})
@@ -1200,8 +1206,30 @@ func (u *UI) searchResults() []search.SearchItem {
 		}
 	}
 	items := u.SearchIndex()
-	if strings.TrimSpace(p.Query.Text()) != "" {
-		items = append(items, p.MenuActs...)
+	if q := strings.TrimSpace(p.Query.Text()); q != "" {
+		covered := map[keymap.Action]bool{}
+		var inView, rest []search.SearchItem
+		for _, it := range p.MenuActs {
+			if it.Covers != "" {
+				covered[it.Covers] = true
+			}
+			if it.InView {
+				inView = append(inView, it)
+			} else {
+				rest = append(rest, it)
+			}
+		}
+		named := items[:0:0]
+		for _, it := range items {
+			if it.Kind == search.SearchAction && covered[it.Action] {
+				continue
+			}
+			named = append(named, it)
+		}
+		if p.NamedFor != q {
+			p.NamedActs, p.NamedFor = u.namedAgentActs(q), q
+		}
+		items = slices.Concat(inView, named, rest, p.NamedActs)
 	}
 	if kinds != nil {
 		filtered := items[:0:0]
@@ -1224,6 +1252,7 @@ func (u *UI) searchResults() []search.SearchItem {
 		p.Ranked, p.RankedFor = search.SearchRank(items, q), key
 	}
 	out := slices.Clone(p.Ranked)
+	slices.SortStableFunc(out, func(a, b search.SearchItem) int { return cmp.Compare(boolInt(a.Off), boolInt(b.Off)) })
 	if len(out) > 12 {
 		out = out[:12]
 	}
@@ -1256,6 +1285,7 @@ func (u *UI) searchResults() []search.SearchItem {
 		if len(set) == 0 && len(c) == 0 {
 			out = append(u.SettingItems(q), out...)
 		}
+		out = append(u.commitRows(q), out...)
 	}
 	if text := strings.TrimSpace(q); text != "" && u.ConciergeSrc != nil && (p.Tab == search.FilterActions || p.Tab == search.FilterAll) {
 		out = append(out, search.SearchItem{Kind: search.SearchAsk, Id: "action:ask-concierge-text", Title: "Ask the Concierge: “" + text + "”", Detail: "types it into the chat", Cmd: core.ConciergeType{Text: text}})
@@ -1278,7 +1308,21 @@ func (u *UI) thatOne(found, command search.SearchItem) bool {
 	case search.SearchAgent, search.SearchTab, search.SearchSpace, search.SearchWorktree:
 		return found.Whole
 	case search.SearchAction:
-		return found.Whole && found.About != ""
+		return found.Whole && aboutSaid(found, u.popup.Query.Text())
+	}
+	return false
+}
+
+func aboutSaid(it search.SearchItem, q string) bool {
+	title := search.SearchWords(it.Title)
+	about := search.SearchWords(it.About)
+	for _, w := range search.SearchWords(q) {
+		if search.SearchAround[w] || slices.Contains(title, w) {
+			continue
+		}
+		if slices.ContainsFunc(about, func(a string) bool { return search.SaysWord(w, a) >= localcmd.WordStart }) {
+			return true
+		}
 	}
 	return false
 }
@@ -1360,6 +1404,8 @@ func (u *UI) runSearchResult() bool {
 	}
 	u.ClosePopup()
 	switch {
+	case it.Off && it.Action == "":
+		u.notifyRefused(it.Why)
 	case it.Kind == search.SearchSetting:
 		u.ApplySetting(it)
 		u.focusArea = uiview.AreaPane
@@ -1425,3 +1471,10 @@ func (u *UI) SearchRef() search.SearchRef {
 }
 
 func (u *UI) ClearPopup() { u.popup = popupState{} }
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}

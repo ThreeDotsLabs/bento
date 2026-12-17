@@ -15,7 +15,7 @@ import (
 )
 
 func (u *CodeView) ReviewOfOwn(it core.ApprovalItem) bool {
-	return u.Pulls() != nil && core.ReviewOfOwn(it, u.Pulls().GitHubAuth().Login)
+	return u.Pulls() != nil && core.ReviewOfOwn(it, uiview.ItemAuth(u.Pulls(), u.State(), it).Login)
 }
 
 func (u *CodeView) ReviewOnCard(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, large bool) layout.Dimensions {
@@ -28,6 +28,7 @@ func (u *CodeView) ReviewOnCard(gtx layout.Context, card core.ApprovalCard, it c
 	if _, w, _, ok := u.State().Pane(card.Caller); ok {
 		wt = w.ID
 	}
+	w := uiview.HostOfItem(u.Pulls(), u.State(), it).Words
 	ink := theme.Text
 	if it.Off {
 		ink = theme.TextFaint
@@ -58,7 +59,7 @@ func (u *CodeView) ReviewOnCard(gtx layout.Context, card core.ApprovalCard, it c
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				code := core.ReviewCommentCode(it, i)
 				if len(code) == 0 {
-					return layout.Inset{Top: 2, Left: 58}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "its code wasn't read when this was staged: Open in PR Tab shows it").Layout)
+					return layout.Inset{Top: 2, Left: 58}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Code snippet wasn't loaded — open in the "+w.Short+" tab to view it").Layout)
 				}
 				line, _ := strconv.Atoi(it.Param(core.ReviewCommentKey(i, "line")))
 				return layout.Inset{Top: 4, Left: 58}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -81,7 +82,7 @@ func (u *CodeView) ReviewOnCard(gtx layout.Context, card core.ApprovalCard, it c
 		})))
 	} else {
 		rows = append(rows, layout.Rigid(u.Area(id+":sec:comments", func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 6, Left: 58}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "no inline comments: the verdict and the summary go alone").Layout)
+			return layout.Inset{Top: 6, Left: 58}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "No inline comments — only the verdict and summary will be posted").Layout)
 		})))
 	}
 	rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -91,14 +92,14 @@ func (u *CodeView) ReviewOnCard(gtx layout.Context, card core.ApprovalCard, it c
 	}))
 	if u.ReviewOfOwn(it) {
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			opened := "You opened " + uiview.PostNumber(n)
+			opened := "You opened " + w.Ref(n)
 			if n <= 0 {
-				opened = "You open this pull request"
+				opened = "You opened this " + w.PR
 			}
-			text := opened + ": GitHub doesn't let you approve or request changes on your own pull request. It refuses this review."
+			text := opened + ": " + w.Site + " doesn't allow approving or requesting changes on your own " + w.PR + "."
 			ink := theme.Danger
 			if it.Param(core.ReviewParamEvent) == "COMMENT" {
-				text = opened + ": GitHub doesn't let you approve or request changes on your own pull request, so only Comment goes."
+				text = opened + ": " + w.Site + " only allows Comment on your own " + w.PR + "."
 				ink = theme.TextDim
 			}
 			l := u.Label(theme.FontUI, theme.TextSizeSmall, ink, text)
@@ -141,15 +142,9 @@ func (u *CodeView) reviewHead(gtx layout.Context, card core.ApprovalCard, it cor
 			if !card.Open() {
 				return layout.Dimensions{Size: image.Pt(gtx.Dp(size), gtx.Dp(size))}
 			}
-			return u.Ringed(gtx, &r.Tick, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
-				return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
-					room := gtx.Dp(size)
-					gtx.Constraints = layout.Exact(image.Pt(room, room))
-					return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.CheckFace(gtx, u.Icons().Tick, !it.Off, r.Tick.Hovered(), false)
-					})
-				}))
-			})
+			tick := u.TickBox(&r.Tick, id+":tick", !it.Off)
+			tick.Room = size
+			return tick.Layout(gtx)
 		}),
 		kit.Hspace(theme.PadSmall),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -177,13 +172,14 @@ func (u *CodeView) reviewVerdict(gtx layout.Context, card core.ApprovalCard, it 
 	}
 	var offs []string
 	if u.ReviewOfOwn(it) {
+		w := uiview.HostOfItem(u.Pulls(), u.State(), it).Words
 		offs = make([]string, len(core.ReviewEvents))
 		for i, e := range core.ReviewEvents {
 			switch e.Event {
 			case "APPROVE":
-				offs[i] = "GitHub doesn't let you approve your own pull request"
+				offs[i] = w.Site + " doesn't let you approve your own " + w.PR
 			case "REQUEST_CHANGES":
-				offs[i] = "GitHub doesn't let you request changes on your own pull request"
+				offs[i] = w.Site + " doesn't let you request changes on your own " + w.PR
 			}
 		}
 	}

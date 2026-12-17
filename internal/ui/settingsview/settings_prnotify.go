@@ -37,10 +37,10 @@ func (u *SettingsView) pullsPage(gtx layout.Context) layout.Dimensions {
 func (u *SettingsView) pullsRows(b *PageRows) {
 	s := &u.Settings
 	f := &s.fresh
-	loggedIn := u.Pulls() == nil || u.Pulls().GitHubAuth().LoggedIn
+	loggedIn := u.Pulls() == nil || uiview.AnyHostLoggedIn(u.Pulls())
 	b.Group("news", "News about pull requests", nil)
 	if !loggedIn {
-		b.Row(LookRow{ID: "settings:pr-login", Label: "GitHub", Named: "Open Pull Requests…", Line: "bento reads pull requests after you sign in to GitHub.",
+		b.Row(LookRow{ID: "settings:pr-login", Label: "Code host", Named: "Open Pull Requests…", Line: "bento reads pull requests after you sign in to GitHub or GitLab.",
 			Control: func(gtx layout.Context) layout.Dimensions {
 				if s.prLogin.Clicked(gtx) {
 					u.leaveSettings(func() { u.ShowToolWindow(uiview.TwPulls) })
@@ -52,7 +52,7 @@ func (u *SettingsView) pullsRows(b *PageRows) {
 		r := LookRow{ID: id, Label: label, Indent: indent, Line: line, Control: u.boolSwitch(id, v)}
 		switch {
 		case !loggedIn:
-			r.Grey = "Read once you sign in to GitHub."
+			r.Grey = "Read once you sign in to GitHub or GitLab."
 		case parent != "":
 			r.Grey = "Off while " + parent + " is off."
 		}
@@ -68,10 +68,10 @@ func (u *SettingsView) pullsRows(b *PageRows) {
 		}
 		return name
 	}
-	const news = "The pull requests you opened or a bot opened for your issue, and the ones you are asked to review, in every space. Read every 2 minutes, also while bento is in the background. Never about your own comments, or the pull request you are looking at. How the news arrives (sound, notice, system notification) and its sound are on the Notifications page."
+	const news = "Checks every 2 minutes (including in the background) for pull requests you opened or are asked to review across all spaces. Skips your own comments and the PR you're viewing. Sound and alert style are configured in Settings › Notifications."
 	sw("notifications.pull_requests", "settings:pr-notify", &s.prOn, false, "Notify me about my pull requests", "", news, "")
 	sw("notifications.pull_requests.comments", "settings:pr-comments", &s.prComments, true, "Comments", "On a line, in the conversation, or a review with text.", "", parentOf(on, "Notify me"))
-	sw("notifications.pull_requests.bots", "settings:pr-bots", &s.prBots, true, "Also from bots", "", "Codecov, Vercel, Copilot and other accounts GitHub marks as bots.", parentOf(on && s.prComments.Value, kitIf(on, "Comments", "Notify me")))
+	sw("notifications.pull_requests.bots", "settings:pr-bots", &s.prBots, true, "Also from bots", "", "Codecov, Vercel, Copilot and other accounts the code host marks as bots.", parentOf(on && s.prComments.Value, kitIf(on, "Comments", "Notify me")))
 	sw("notifications.pull_requests.reviews", "settings:pr-reviews", &s.prReviews, true, "Reviews", "Approved or changes requested; merged or closed by someone else.", "With what is still needed to merge.", parentOf(on, "Notify me"))
 	sw("notifications.pull_requests.review_requests", "settings:pr-review-requests", &s.prAsk, true, "Review requested from you", "", "On someone else's pull request, when you are named as a reviewer.", parentOf(on, "Notify me"))
 
@@ -81,7 +81,7 @@ func (u *SettingsView) pullsRows(b *PageRows) {
 	sw("notifications.pull_requests.checks_pass", "settings:pr-checks-pass", &s.prPass, false, "Checks passed on the branch", "Once per push, when none that blocks the merge failed.", "When every check has finished.", parentOf(on, "Notify me"))
 	sw("notifications.pull_requests.after_merge", "settings:pr-after-merge", &s.prAfter, false, "Checks failed after the merge", "For 60 minutes after a pull request you opened or merged lands.", "Follows the base branch.", parentOf(on, "Notify me"))
 	sw("notifications.pull_requests.after_merge_pass", "settings:pr-after-merge-pass", &s.prAfterPass, true, "Also when they all pass", "", "", parentOf(on && s.prAfter.Value, kitIf(on, "Checks failed after the merge", "Notify me")))
-	sw("notifications.pull_requests.after_push", "settings:pr-after-push", &s.prAfterPush, false, "Checks after a push to the default branch", "For 60 minutes after you push straight onto it: failed, and all passed.", "main, or whatever GitHub names the default branch.", parentOf(on, "Notify me"))
+	sw("notifications.pull_requests.after_push", "settings:pr-after-push", &s.prAfterPush, false, "Checks after a push to the default branch", "For 60 minutes after you push straight onto it: failed, and all passed.", "main, or whatever the repository names its default branch.", parentOf(on, "Notify me"))
 
 	b.Group("after-push", "After a push", nil)
 	suggestLine := map[string]string{

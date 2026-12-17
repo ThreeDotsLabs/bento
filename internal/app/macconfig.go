@@ -31,6 +31,7 @@ func (a *App) RefreshMacConfig() {
 	shared, states, macBox := a.sharedDir(), filepath.Join(a.sandboxCache(), "codex-state"), filepath.Join(a.sandboxCache(), "mac")
 	a.background(func() {
 		cfg := inspect.ReadMacConfig(a.Files, claudeHome, codexHome, macHome)
+		cfg.SkillLinks = macSkillLinks(a.Files, claudeHome, codexHome, macHome)
 		if shared != "" {
 			cfg.SharedFolder = inspect.Tilde(macHome, shared)
 			cfg.Copy = a.copyLine()

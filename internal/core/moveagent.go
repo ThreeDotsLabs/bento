@@ -324,7 +324,7 @@ func (s *State) moveEmptyRefused(wt Worktree, now time.Time) string {
 		return why
 	}
 	if s.worktreeMoving(wt.ID) {
-		return "a move of " + wt.DisplayName() + " runs already"
+		return "a move of " + wt.DisplayName() + " is already in progress"
 	}
 	return ""
 }
@@ -414,7 +414,7 @@ func (s *State) MoveWaitRefused(paneID, cardID, rowID ID, now time.Time) string 
 	case s.ContinueCantFork(paneID) != "":
 		return s.ContinueCantFork(paneID) + "; update Claude Code"
 	case !PlainSessionID(p.SessionID):
-		return "the session id isn't a plain id, so bento makes no file name or argument of it"
+		return "the session id contains unsupported characters"
 	}
 	return ""
 }
@@ -434,20 +434,20 @@ func (s *State) moveBusy(paneID ID, wt Worktree) string {
 		}
 		if in {
 			row, _, _, _ := c.Applying()
-			return MoveStepWords(row.Kind) + " runs in " + wt.DisplayName() + ": move it once it ends"
+			return MoveStepWords(row.Kind) + " is running in " + wt.DisplayName() + "; wait for it to finish before moving"
 		}
 	}
 	if _, ok := s.RunningPush(wt.ID); ok {
-		return "a push runs in " + wt.DisplayName() + ": move it once it ends"
+		return "a push is running in " + wt.DisplayName() + "; wait for it to finish before moving"
 	}
 	if _, ok := s.RunningUpdate(wt.ID); ok {
-		return "an update runs in " + wt.DisplayName() + ": move it once it ends"
+		return "an update is running in " + wt.DisplayName() + "; wait for it to finish before moving"
 	}
 	if _, ok := s.RunningMove(wt.ID); ok {
-		return "a move of changes runs in " + wt.DisplayName() + ": move it once it ends"
+		return "a move of changes is running in " + wt.DisplayName() + "; wait for it to finish before moving"
 	}
 	if paneID != "" && s.worktreeMoving(wt.ID) {
-		return "a move of " + wt.DisplayName() + " runs already"
+		return "a move of " + wt.DisplayName() + " is already in progress"
 	}
 	for i := range s.Spaces {
 		sp := &s.Spaces[i]
@@ -458,10 +458,10 @@ func (s *State) moveBusy(paneID ID, wt Worktree) string {
 				for i := range tab.Panes {
 					p := &tab.Panes[i]
 					if p.ID != paneID && p.ContinueNext != nil && p.ContinueNext.Moves && p.ContinueNext.From == wt.ID && p.ContinueNext.Along == "" {
-						return "a move of " + wt.DisplayName() + " runs already"
+						return "a move of " + wt.DisplayName() + " is already in progress"
 					}
 					if p.ID != paneID && p.MoveBegun != nil && p.MoveBegun.Moves && p.MoveBegun.From == wt.ID {
-						return "a move of " + wt.DisplayName() + " runs already"
+						return "a move of " + wt.DisplayName() + " is already in progress"
 					}
 				}
 			}
@@ -506,7 +506,7 @@ func (a *applier) moveAgent(c MoveAgent) error {
 	}
 	sp, own, _, _ := a.s.Pane(c.PaneID)
 	if c.RemEnv == own.RemEnv {
-		return ValidationError{"it runs on " + a.s.placeName(own.RemEnv) + " already"}
+		return ValidationError{"already running on " + a.s.placeName(own.RemEnv)}
 	}
 	if !slices.Contains(a.s.MovePlaces(c.PaneID, a.now), c.RemEnv) {
 		if h := a.s.remEnv(c.RemEnv); h == nil {
@@ -566,12 +566,16 @@ func (a *applier) moveAgent(c MoveAgent) error {
 
 func (a *applier) moveNowAsked(panes []ID) {
 	var stop []ID
+	held := len(panes) > 0 && a.s.moveNowHeld(a.s.pane(panes[0]))
 	for _, id := range panes {
 		p := a.s.pane(id)
 		if p == nil {
 			continue
 		}
 		p.MoveNow = true
+		if held {
+			continue
+		}
 		if ag := a.s.agentByPane(id); ag != nil && ag.InTurn() && a.s.moveAsks(ag) == WaitNone && !p.RemEnvLinkDown {
 			stop = append(stop, id)
 			a.moveStopBegins(p)
@@ -605,20 +609,12 @@ func (a *applier) moveNow(c MoveNow) error {
 	}
 	if p.ContinueNext == nil && p.MoveBegun != nil && p.MoveBegun.Moves {
 		if p.MoveBegun.Now {
-			last := p.MoveBegun.NowSince
-			if p.MoveBegun.EscAgain.After(last) {
-				last = p.MoveBegun.EscAgain
-			}
-			if a.now.Before(last.Add(MoveNowAfter)) {
-				return nil
-			}
-			p.MoveBegun.EscAgain = a.now
-		} else {
-			next := p.MoveBegun.clone()
-			next.Now, next.NowSince = true, a.now
-			p.MoveBegun = &next
-			a.emit(PaneChanged{p.ID})
+			return nil
 		}
+		next := p.MoveBegun.clone()
+		next.Now = true
+		p.MoveBegun = &next
+		a.emit(PaneChanged{p.ID})
 		now := append([]ID{c.PaneID}, a.s.MoveAlong(c.PaneID)...)
 		if pc := p.MoveBegun; pc.Shells || pc.OwnBranch {
 			now = append(now, a.s.carriedPanes(pc.From, a.s.moveTo(pc), true)...)
@@ -627,10 +623,10 @@ func (a *applier) moveNow(c MoveNow) error {
 		return nil
 	}
 	if p.ContinueNext == nil || !p.ContinueNext.Moves {
-		return ValidationError{"no move waits on this agent"}
+		return ValidationError{"no move is waiting on this agent"}
 	}
 	if p.ContinueNext.Starting {
-		return ValidationError{"the move runs already"}
+		return ValidationError{"the move is already in progress"}
 	}
 	lead := c.PaneID
 	if p.ContinueNext.Along != "" {
@@ -648,6 +644,9 @@ func (a *applier) moveNow(c MoveNow) error {
 			continue
 		}
 		if q.ContinueNext.Now {
+			if a.s.moveNowHeld(q) {
+				continue
+			}
 			if ag := a.s.agentByPane(id); ag != nil && a.s.turnHeld(q, ag) && !moveStopCurrent(q) {
 				last := q.ContinueNext.NowSince
 				if q.ContinueNext.EscAgain.After(last) {
@@ -661,15 +660,13 @@ func (a *applier) moveNow(c MoveNow) error {
 			}
 		}
 		next := q.ContinueNext.clone()
-		if !next.Now {
-			next.Now, next.NowSince = true, a.now
-		}
+		next.Now = true
 		next.AsksAgain = false
 		q.ContinueNext = &next
 		a.emit(PaneChanged{id})
 		a.continueMayGo(q)
 	}
-	if lp := a.s.pane(lead); lp != nil && a.s.carriedHolds(lp.ContinueNext) {
+	if lp := a.s.pane(lead); lp != nil && a.s.carriedHolds(lp.ContinueNext) && !a.s.moveNowHeld(lp) {
 		a.emit(MoveInterruptAsked{Panes: a.s.carriedPanes(lp.ContinueNext.From, a.s.moveTo(lp.ContinueNext), true)})
 	}
 	return nil
@@ -1057,7 +1054,7 @@ func (a *applier) moveEmptyWorktree(c MoveEmptyWorktree) error {
 		return ValidationError{why}
 	}
 	if c.RemEnv == wt.RemEnv {
-		return ValidationError{"it is on " + a.s.placeName(wt.RemEnv) + " already"}
+		return ValidationError{"already on " + a.s.placeName(wt.RemEnv)}
 	}
 	if !slices.Contains(a.s.movePlacesOf(sp.ID, *wt, a.now), c.RemEnv) {
 		if h := a.s.remEnv(c.RemEnv); h == nil {

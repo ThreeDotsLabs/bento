@@ -163,8 +163,9 @@ func (u *UI) LayoutDemoBar(gtx layout.Context, f DemoFrame) DemoAction {
 }
 
 const (
-	demoThumbW unit.Dp = 36
-	demoThumbH unit.Dp = 22
+	demoThumbW  unit.Dp = 36
+	demoThumbH  unit.Dp = 22
+	demoDotOver unit.Dp = 3
 )
 
 func (u *UI) demoYours(gtx layout.Context, f DemoFrame, asks bool) layout.Dimensions {
@@ -176,6 +177,8 @@ func (u *UI) demoYours(gtx layout.Context, f DemoFrame, asks bool) layout.Dimens
 					return layout.Dimensions{}
 				}
 				w, h := gtx.Dp(demoThumbW), gtx.Dp(demoThumbH)
+				o := gtx.Dp(demoDotOver)
+				defer op.Offset(image.Pt(0, o)).Push(gtx.Ops).Pop()
 				r := image.Rect(0, 0, w, h)
 				s := min(float32(w)/float32(f.YoursSize.X), float32(h)/float32(f.YoursSize.Y))
 				m := op.Record(gtx.Ops)
@@ -190,15 +193,15 @@ func (u *UI) demoYours(gtx layout.Context, f DemoFrame, asks bool) layout.Dimens
 				u.Strokes.Rrect(gtx, r, gtx.Dp(3), 1, theme.BetaEdge)
 				if asks {
 					d := gtx.Dp(8)
-					kit.FillEllipse(gtx, image.Rect(w-d+gtx.Dp(3), -gtx.Dp(3), w+gtx.Dp(3), d-gtx.Dp(3)), theme.StatusColor(core.Blocked))
+					kit.FillEllipse(gtx, image.Rect(w-d+o, -o, w+o, d-o), theme.StatusColor(core.Blocked))
 				}
-				return layout.Dimensions{Size: image.Pt(w, h)}
+				return layout.Dimensions{Size: image.Pt(w+o, h+2*o)}
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if !picture {
 					return layout.Dimensions{}
 				}
-				return layout.Spacer{Width: theme.PadSmall + 2}.Layout(gtx)
+				return layout.Spacer{Width: theme.PadSmall + 2 - demoDotOver}.Layout(gtx)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				dims := u.Label(theme.FontUI, theme.TextSizeSmall, theme.BetaInk, "Your bento").Layout(gtx)
@@ -224,7 +227,8 @@ func (u *UI) layoutDemoOverIn(gtx layout.Context, f DemoFrame, reduce bool, box 
 	filters := []event.Filter{key.Filter{Name: key.NameEscape}, key.Filter{Name: key.NameReturn}, key.Filter{Name: key.NameEnter},
 		key.Filter{Name: "", Optional: key.ModShift | key.ModCommand | key.ModAlt | key.ModCtrl}}
 	if f.Mode != DemoDriving {
-		filters = append(filters, key.Filter{Name: key.NameRightArrow}, key.Filter{Name: key.NameLeftArrow}, key.Filter{Name: key.NameSpace})
+		filters = append(filters, key.Filter{Name: key.NameRightArrow}, key.Filter{Name: key.NameLeftArrow}, key.Filter{Name: key.NameSpace},
+			key.Filter{Name: key.NameTab, Optional: key.ModShift})
 	}
 	for {
 		ev, ok := gtx.Event(filters...)
@@ -780,7 +784,6 @@ func greyButton(gtx layout.Context, c *widget.Clickable, label string, r image.R
 	defer op.Offset(r.Min).Push(gtx.Ops).Pop()
 	gtx.Constraints = layout.Exact(r.Size())
 	c.Layout(gtx, kit.LabelledBox(label, func(gtx layout.Context) layout.Dimensions {
-		pointer.CursorPointer.Add(gtx.Ops)
 		return layout.Dimensions{Size: gtx.Constraints.Min}
 	}))
 }

@@ -69,6 +69,11 @@ func (u *WindowView) SlotBars(now time.Time, pane core.Pane, ag core.Agent, hasA
 		if _, ok := u.SignInOf(pane.ID); ok {
 			urg[uiview.SlotSignIn] = uiview.SlotBlocks
 		}
+		for _, b := range u.State().MCP.Browsers {
+			if b.Caller == pane.ID {
+				urg[uiview.SlotSignIn] = uiview.SlotBlocks
+			}
+		}
 		if u.PromptCount(pane.ID) > 0 {
 			urg[uiview.SlotPrompt] = uiview.SlotBlocks
 		}
@@ -189,7 +194,7 @@ func (u *WindowView) SlotTitle(pane core.Pane, ag core.Agent, s *uiview.PaneSlot
 		if b, ok := pane.BlockOf(core.BlockAddress); ok && len(pane.Sandbox.Blocked) == 0 {
 			return "Blocked: " + b.Detail
 		}
-		return "What the network turned away"
+		return "Blocked network requests"
 	case uiview.SlotMemory:
 		b, _ := pane.BlockOf(core.BlockMemory)
 		return "Killed: out of memory at " + b.Detail

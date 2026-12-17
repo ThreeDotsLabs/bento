@@ -38,11 +38,11 @@ func HeadOf(fsys files.FS, r git.Facts, path string) (KeptHead, error) {
 		k.HeldBy = "am"
 	}
 	if admin, ok := adminOf(fsys, path); ok {
-		if _, err := fsys.Lstat(filepath.Join(admin, "BISECT_LOG")); err == nil && k.HeldBy == "" {
+		if _, err := lstatAdmin(fsys, admin, "BISECT_LOG"); err == nil && k.HeldBy == "" {
 			k.HeldBy = "bisect"
 		}
 		if k.HeldBy == "bisect" && k.Branch == "" {
-			if b, err := fsys.ReadFile(filepath.Join(admin, "BISECT_START")); err == nil {
+			if b, err := readAdmin(fsys, admin, "BISECT_START"); err == nil {
 				if start := strings.TrimSpace(string(b)); !isOid(start) {
 					k.Branch = strings.TrimPrefix(start, "refs/heads/")
 				}
@@ -50,7 +50,7 @@ func HeadOf(fsys files.FS, r git.Facts, path string) (KeptHead, error) {
 		}
 		if k.HeldBy == "rebase" && k.Branch == "" {
 			for _, d := range []string{"rebase-merge", "rebase-apply"} {
-				if b, err := fsys.ReadFile(filepath.Join(admin, d, "head-name")); err == nil {
+				if b, err := readAdmin(fsys, admin, filepath.Join(d, "head-name")); err == nil {
 					k.Branch = strings.TrimPrefix(strings.TrimSpace(string(b)), "refs/heads/")
 					break
 				}
@@ -100,7 +100,7 @@ func (t Tool) setKeptAside(ctx context.Context, r git.Facts, path, as string, he
 		undoHead()
 		return "", err
 	}
-	if err := repoint(t.Files, admin, linked, kept); err != nil {
+	if err := repoint(t.Files, admin, linked, kept, kept); err != nil {
 		if t.Files.Rename(kept, path) == nil {
 			undoHead()
 		}
@@ -108,7 +108,7 @@ func (t Tool) setKeptAside(ctx context.Context, r git.Facts, path, as string, he
 	}
 	if branch, err := keptBranch(ctx, t.repo(kept), kept); err != nil || branch != "" && (head.HeldBy == "" || branch != head.Branch) {
 		if t.Files.Rename(kept, path) == nil {
-			if repoint(t.Files, admin, linked, path) == nil {
+			if repoint(t.Files, admin, linked, path, kept) == nil {
 				undoHead()
 			}
 		}
@@ -133,16 +133,22 @@ func keptBranch(ctx context.Context, r git.Repo, kept string) (string, error) {
 	return "", fmt.Errorf("git doesn't list %s", kept)
 }
 
-func repoint(fsys files.FS, admin string, ok bool, path string) error {
+func repoint(fsys files.FS, admin string, ok bool, path, kept string) error {
 	if !ok {
 		return errors.New("its .git file names no registration")
 	}
-	b, err := fsys.ReadFile(filepath.Join(admin, "gitdir"))
+	reg, name, err := registrationIn(fsys, admin, kept)
+	if err != nil {
+		return err
+	}
+	defer reg.Close()
+	gitdir := filepath.Join(name, "gitdir")
+	b, err := files.ReadIn(reg, gitdir, maxAdminFile)
 	if err != nil {
 		return err
 	}
 	if filepath.IsAbs(strings.TrimSpace(string(b))) {
-		return fsys.WriteFile(filepath.Join(admin, "gitdir"), []byte(filepath.Join(ownPath(fsys, path), ".git")+"\n"), 0o644)
+		return files.Replace(reg, gitdir, []byte(filepath.Join(ownPath(fsys, path), ".git")+"\n"), 0o644)
 	}
 	realAdmin, realPath := realOf(fsys, admin), realOf(fsys, path)
 	toCheckout, err := filepath.Rel(realAdmin, filepath.Join(realPath, ".git"))
@@ -153,10 +159,10 @@ func repoint(fsys files.FS, admin string, ok bool, path string) error {
 	if err != nil {
 		return err
 	}
-	if err := fsys.WriteFile(filepath.Join(path, ".git"), []byte("gitdir: "+toAdmin+"\n"), 0o644); err != nil {
+	if err := writeDotGit(fsys, path, []byte("gitdir: "+toAdmin+"\n")); err != nil {
 		return err
 	}
-	return fsys.WriteFile(filepath.Join(admin, "gitdir"), []byte(toCheckout+"\n"), 0o644)
+	return files.Replace(reg, gitdir, []byte(toCheckout+"\n"), 0o644)
 }
 
 func Owns(fsys files.FS, folder string, places ...string) (string, bool, error) {
@@ -227,7 +233,7 @@ func (t Tool) UndoCutAside(path string, head KeptHead) (Restored, error) {
 		return Restored{}, err
 	}
 	if admin, ok := adminOf(t.Files, path); ok {
-		if b, err := t.Files.ReadFile(filepath.Join(admin, "locked")); err == nil && strings.TrimSpace(string(b)) == keptReason {
+		if b, err := readAdmin(t.Files, admin, "locked"); err == nil && strings.TrimSpace(string(b)) == keptReason {
 			if err := t.repo(path).Unlock(ctx, path); err != nil {
 				return Restored{}, err
 			}
@@ -254,7 +260,7 @@ func (t Tool) KeptCheckoutAt(path, trash string) (bool, error) {
 	if at, _ := checkoutOf(t.Files, admin); trash != "" && (at == filepath.Clean(trash) || samePlace(t.Files, at, trash)) {
 		return true, nil
 	}
-	b, err := t.Files.ReadFile(filepath.Join(admin, "locked"))
+	b, err := readAdmin(t.Files, admin, "locked")
 	return err == nil && strings.TrimSpace(string(b)) == keptReason, nil
 }
 

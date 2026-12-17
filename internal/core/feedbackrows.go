@@ -118,7 +118,8 @@ var paneKindWords = map[PaneKind]string{
 	PaneConcierge: "the Concierge's tab",
 	PaneDiff:      "a diff tab",
 	PaneEditor:    "an editor tab",
-	PaneGitHub:    "a GitHub tab",
+	PaneGitHub:    "a code-host tab",
+	PaneCommit:    "a commit tab",
 	PanePR:        "a pull request tab",
 	PaneLogs:      "a logs tab",
 	PaneRemEnv:    "a remote environment's tab",
@@ -129,6 +130,7 @@ var paneKindWords = map[PaneKind]string{
 	PaneSignIn:    "a sign-in tab",
 	PaneShip:      "a Ship tab",
 	PaneUsage:     "the Usage tab",
+	PaneFeedback:  "the Share Feedback tab",
 }
 
 func (sc FeedbackScreen) words() string {
@@ -354,7 +356,7 @@ func (s *State) FeedbackAgentOf(paneID ID) *FeedbackAgent {
 	}
 	if ag.Sandbox == SandboxDocker && !ag.Remote {
 		for _, e := range s.Engines {
-			if e.RemEnv == "" && slices.Contains(knownEngines, e.Name) {
+			if e.OnThisMac() && slices.Contains(knownEngines, e.Name) {
 				ag.Engine = e.Name
 				break
 			}

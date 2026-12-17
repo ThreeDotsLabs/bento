@@ -22,14 +22,20 @@ var updatedExecutable string
 
 var appVersion, appCommit string
 
+var forceUpdate bool
+
 type appUpdates struct {
-	source ui.UpdateSource
-	bundle string
-	build  func()
+	source     ui.UpdateSource
+	bundle     string
+	executable string
+	build      func()
 }
 
 func startUpdates(wake func()) (appUpdates, func()) {
 	none := func() {}
+	if runtime.GOOS == "linux" {
+		return startBinaryUpdates(wake)
+	}
 	if runtime.GOOS != "darwin" {
 		return appUpdates{}, none
 	}
@@ -49,16 +55,66 @@ func startUpdates(wake func()) (appUpdates, func()) {
 		u := selfupdate.New(macFiles, dir, filepath.Join(home, ".local", "bin", "bento"), bundle, wake)
 		return appUpdates{source: u, bundle: bundle, build: u.StartBuild}, runUpdates(u.Run)
 	}
-	brew := brewPath()
-	if appVersion == "" || brew == "" || !caskInstalled(brew) {
+	if appVersion == "" {
 		return appUpdates{}, none
+	}
+	brew := brewPath()
+	if brew == "" || !caskInstalled(brew) {
+		return startAppZipUpdates(exe, wake)
 	}
 	bundle := appBundle(exe)
 	if bundle == "" {
 		bundle = "/Applications/Bento.app"
 	}
 	b := selfupdate.NewBrew(macFiles, appVersion, bundle, brew, wake)
+	b.Force = forceUpdate
 	return appUpdates{source: b, bundle: bundle}, runUpdates(b.Run)
+}
+
+func startAppZipUpdates(exe string, wake func()) (appUpdates, func()) {
+	bundle := appBundle(exe)
+	if bundle == "" || runtime.GOARCH != "arm64" || !dirWritable(filepath.Dir(bundle)) {
+		return appUpdates{}, func() {}
+	}
+	a := selfupdate.NewAppZip(appVersion, bundle, wake)
+	a.Force = forceUpdate
+	return appUpdates{source: a, bundle: bundle}, runUpdates(a.Run)
+}
+
+func startBinaryUpdates(wake func()) (appUpdates, func()) {
+	none := func() {}
+	if appVersion == "" || sourceCheckout() != "" {
+		return appUpdates{}, none
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return appUpdates{}, none
+	}
+	if exe, err = filepath.EvalSymlinks(exe); err != nil {
+		return appUpdates{}, none
+	}
+	if kind := bentoPackage(exe, os.ReadFile); kind != "" {
+		p := selfupdate.NewPackage(macFiles, appVersion, kind, exe, runtime.GOARCH, func() (string, error) {
+			said, err := readyMacVersion(exe)
+			return said.App, err
+		}, wake)
+		p.Force = forceUpdate
+		return appUpdates{source: p, executable: exe}, runUpdates(p.Run)
+	}
+	if appImage != "" {
+		if !dirWritable(filepath.Dir(appImage)) {
+			return appUpdates{}, none
+		}
+		b := selfupdate.NewAppImage(macFiles, appVersion, appImage, runtime.GOARCH, wake)
+		b.Force = forceUpdate
+		return appUpdates{source: b, executable: appImage}, runUpdates(b.Run)
+	}
+	if packageManaged(exe) || !dirWritable(filepath.Dir(exe)) {
+		return appUpdates{}, none
+	}
+	b := selfupdate.NewBinary(macFiles, appVersion, exe, runtime.GOOS, runtime.GOARCH, wake)
+	b.Force = forceUpdate
+	return appUpdates{source: b, executable: exe}, runUpdates(b.Run)
 }
 
 func sourceCheckout() string {

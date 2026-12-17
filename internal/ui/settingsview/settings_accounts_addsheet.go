@@ -653,7 +653,7 @@ func (u *SettingsView) wayRows() []layout.FlexChild {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(u.Field("field:account-var", "", &p.value, p.draft.KeyVariable(), false)),
 				kit.Vspace(4),
-				layout.Rigid(u.detailNote("Set when your shell logs in, in ~/.zprofile or ~/.zshenv. A line in ~/.zshrc alone is not read there.")),
+				layout.Rigid(u.detailNote("Set in your login shell (~/.zprofile or ~/.zshenv). Variables only in ~/.zshrc are not loaded.")),
 			)
 		}))
 	case core.WayFile:
@@ -661,7 +661,7 @@ func (u *SettingsView) wayRows() []layout.FlexChild {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(u.PathFieldLabelled("field:account-file", "", &p.value, "~/.config/claude/token", uiview.PathOpts{Kind: filepick.File, Hidden: true, Title: "The file that holds the key", Button: "Use This File"})),
 				kit.Vspace(4),
-				layout.Rigid(u.detailNote("Read when the agent asks; the key is what the file holds.")),
+				layout.Rigid(u.detailNote("Read when the agent starts; uses the file's contents as the key.")),
 			)
 		}))
 	}
@@ -711,7 +711,7 @@ func (u *SettingsView) scriptRows() []layout.FlexChild {
 							return p.exampleRows[i].Layout(gtx, u.Area("btn:account-script-example:"+uiview.Itoa(i), u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, ex).Layout))
 						}))
 					}
-					list = append(list, kit.Vspace(6), layout.Rigid(u.detailNote("A failing script shows its error line, never what it printed. A project's script is a line in its space.yml.")))
+					list = append(list, kit.Vspace(6), layout.Rigid(u.detailNote("Failing scripts show their error line only, never stdout. Project scripts are configured in space.yml.")))
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, list...)
 				})
 			})
@@ -733,7 +733,7 @@ func (u *SettingsView) scriptRows() []layout.FlexChild {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, chips...)
 				}),
 				kit.Vspace(4),
-				layout.Rigid(u.detailNote("bento runs it again before then, so an agent never waits on it.")),
+				layout.Rigid(u.detailNote("bento refreshes it ahead of time so agents never wait.")),
 			)
 		}))
 	return rows

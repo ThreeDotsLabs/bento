@@ -60,8 +60,9 @@ func clientCapabilities() map[string]any {
 		},
 		"window": map[string]any{
 			"workDoneProgress": true,
-			"showMessage":      map[string]any{},
+			"showMessage":      map[string]any{"messageActionItem": map[string]any{"additionalPropertiesSupport": false}},
 		},
+		"experimental": map[string]any{"serverStatusNotification": true},
 	}
 }
 
@@ -243,6 +244,17 @@ func decodeLocations(raw json.RawMessage) ([]Location, error) {
 		out = append(out, one(e))
 	}
 	return out, nil
+}
+
+func (c *Client) ClassFileContents(ctx context.Context, uri string) (string, error) {
+	var text *string
+	if err := c.call(ctx, "java/classFileContents", docID{uri}, &text); err != nil {
+		return "", err
+	}
+	if text == nil {
+		return "", nil
+	}
+	return *text, nil
 }
 
 func (c *Client) Hover(ctx context.Context, uri string, pos Position) (Hover, error) {

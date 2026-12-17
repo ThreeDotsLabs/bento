@@ -30,7 +30,7 @@ type Link interface {
 	AttachTerminal(ctx context.Context, name string, t Target, rev uint64, id string) (TermStream, error)
 	AttachHooks(ctx context.Context, name string, t Target, rev uint64, id string, app HookApp) error
 	AttachPort(ctx context.Context, name string, t Target, rev uint64, id string, port uint32) (io.ReadWriteCloser, error)
-	AttachProgram(ctx context.Context, name string, t Target, rev uint64, spec ProgramSpec) (io.ReadWriteCloser, error)
+	AttachProgram(ctx context.Context, name string, t Target, rev uint64, spec ProgramSpec, stderr io.Writer) (io.ReadWriteCloser, error)
 	AttachTools(ctx context.Context, name string, t Target, rev uint64, id string, serve http.Handler) error
 	GitArgv(name string, t Target, rev uint64, req GitRequest) (path string, args, env []string, err error)
 	PutClaude(ctx context.Context, name string, t Target, version string, program []byte, sum string, progress func(Sent)) error
@@ -163,6 +163,7 @@ type RemEnvFiles interface {
 	MakeDir(ctx context.Context, path string) error
 	RemoveFile(ctx context.Context, path string, all bool) error
 	RemoveNoFollow(ctx context.Context, dir, rel string) error
+	Fenced(ctx context.Context, c FencedCall) (FencedResult, error)
 	RenameFile(ctx context.Context, from, to string) error
 	ReadMany(ctx context.Context, paths []string, maxSize int64) ([]ManyFile, error)
 	Watch(ctx context.Context, roots []string, batch func([]WatchEvent)) error
@@ -284,7 +285,17 @@ type UsageReport struct {
 	Answers, FailedAnswers               uint32
 	Org                                  string
 	Refused                              bool
+	Hold                                 HoldWord
 }
+
+type HoldWord int
+
+const (
+	HoldNone HoldWord = iota
+	HoldWaits
+	HoldBroke
+	HoldRefused
+)
 
 type RemEnvLimit struct {
 	Kind, Scope string
@@ -299,9 +310,43 @@ type Allowance struct {
 	Limitless  bool
 	Left       float64
 	AtLimit    string
+	Ended      string
 }
 
 var ErrNoUsage = errors.New("the remote environment's server reports no usage")
+
+type FencedOp string
+
+const (
+	FencedRead      FencedOp = "read"
+	FencedWrite     FencedOp = "write"
+	FencedLstat     FencedOp = "lstat"
+	FencedList      FencedOp = "list"
+	FencedMkdir     FencedOp = "mkdir"
+	FencedRename    FencedOp = "rename"
+	FencedRemove    FencedOp = "remove"
+	FencedRemoveAll FencedOp = "remove_all"
+	FencedSymlink   FencedOp = "symlink"
+	FencedReadlink  FencedOp = "readlink"
+)
+
+type FencedCall struct {
+	Dir      string
+	Deny     []string
+	Op       FencedOp
+	Name, To string
+	Data     []byte
+	Mode     fs.FileMode
+}
+
+type FencedResult struct {
+	Info    FileInfo
+	Data    []byte
+	Entries []FileInfo
+	Link    string
+}
+
+var ErrNoFenced = errors.New("the remote environment's server is older: it can't write in a folder an agent writes without following a link there")
 
 var ErrNoRemoveNoFollow = errors.New("the remote environment's server is older: bento deletes nothing in its trash there until the server is updated to revision 70")
 
@@ -703,6 +748,8 @@ var AgentHookEvents = hookevent.Agent
 
 const HookClipboard = hookevent.Clipboard
 
+const HookBrowser = hookevent.Browser
+
 const HookBlocked = "blocked"
 
 const (
@@ -727,6 +774,8 @@ const MaxClipboard = 1 << 20
 const MaxWholeWrite = 64 << 20
 
 var ClipboardShims = []string{"xclip", "xsel", "wl-paste", "wl-copy"}
+
+const BrowserShim = "xdg-open"
 
 const ShimDir = "/opt/bento/bin"
 

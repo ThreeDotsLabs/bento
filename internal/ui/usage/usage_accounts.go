@@ -213,6 +213,9 @@ func (u *Usage) usageAccountEntries() []uiview.SwitcherEntry {
 			out = append(out, uiview.SwitcherEntry{Id: a.entry, Label: a.label})
 		}
 	}
+	if _, ok := u.newAgentsKind(); ok {
+		out = append(out, uiview.SwitcherEntry{Id: newAgentsEntry, Label: "New agents start on"})
+	}
 	out = append(out, usageTabEntries...)
 	for _, r := range u.UsageAccountRows() {
 		if r.Acc.Agent.Name() == core.AgentCodex.Name() {
@@ -504,7 +507,7 @@ func (u *Usage) usageAccountsBody(gtx layout.Context) layout.Dimensions {
 		}
 	}
 	children = append(children, u.limitsFootLine())
-	footer := []layout.FlexChild{kit.Vspace(2), layout.Rigid(kit.Hline(theme.BorderLight)), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	footer := []layout.FlexChild{kit.Vspace(2), layout.Rigid(kit.Hline(theme.BorderLight)), layout.Rigid(u.newAgentsFoot), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return u.PopupColumn(gtx, "usage:", "", foot)
 	}), kit.Vspace(4)}
 	return u.Area("usage:accounts", func(gtx layout.Context) layout.Dimensions {
@@ -732,6 +735,7 @@ func (u *Usage) usageAccountName(gtx layout.Context, r AccountRow, sel bool) lay
 			l.MaxLines = 1
 			return l.Layout(gtx)
 		}),
+		u.newAgentsMark(r),
 		kit.Hspace(8),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			tag := r.tag

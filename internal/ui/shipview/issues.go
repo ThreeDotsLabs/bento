@@ -61,43 +61,6 @@ func issuesTabWhy(list forge.IssueList, state string, repo forge.Repo, w forge.W
 	return ""
 }
 
-func (v *PullsView) issuesTabItem(u *ShipView, gtx layout.Context, wt core.Worktree, on bool, repo forge.Repo) layout.Dimensions {
-	var list forge.IssueList
-	w := u.WordsOf(wt.ID)
-	state := "not signed in to " + w.Site
-	if u.Pulls() != nil {
-		list, state = u.Pulls().Issues(wt.ID, forge.IssuesOpen)
-	}
-	why := issuesTabWhy(list, state, repo, w)
-	content := func(gtx layout.Context) layout.Dimensions {
-		f, c := theme.FontUI, theme.TextDim
-		switch {
-		case why != "":
-			c = theme.TextFaint
-		case on:
-			f, c = theme.FontUIBold, theme.Text
-		}
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(u.Label(f, theme.TextSizeNote, c, "Issues").Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if state != "" || why != "" {
-					return layout.Dimensions{}
-				}
-				sentence := kit.Plural(list.Total, "issue is", "issues are") + " open in " + repo.String()
-				return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.TextTip(gtx, "pulls:tab-issues:count", sentence, u.Area("pulls:tab-issues:count", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, uiview.Itoa(list.Total)).Layout))
-				})
-			}),
-		)
-	}
-	if why != "" {
-		return u.Tipped(gtx, "pulls:tab-issues:disabled", why, u.Area("pulls:tab-issues:disabled", func(gtx layout.Context) layout.Dimensions {
-			return barSegmentWords(gtx, content)
-		}))
-	}
-	return u.barSegment(gtx, &v.Issues.tab, "pulls:tab-issues", on, content)
-}
-
 func (v *PullsView) newIssueButton(u *ShipView, gtx layout.Context, wt core.Worktree, hasWT bool) layout.Dimensions {
 	if v.Issues.newIssue.Clicked(gtx) && hasWT {
 		u.ShareClick(keymap.NewIssue)
@@ -112,9 +75,11 @@ func (v *PullsView) layoutIssues(u *ShipView, gtx layout.Context, wt core.Worktr
 	iv := &v.Issues
 	iv.Frame = v.Frame
 	iv.List.Axis = layout.Vertical
-	switch {
+	switch st := u.hostStateOf(wt.ID); {
 	case u.Pulls() == nil:
 		return u.EmptyHint(gtx, u.WordsOf(wt.ID).Site+" is not connected.")
+	case unreadable(st):
+		return v.hostState.Layout(u, gtx, "pulls", st)
 	case !auth.Checked:
 		return u.LoadingHint(gtx, "Checking the "+u.WordsOf(wt.ID).Site+" sign-in…", kit.Load{What: u.WordsOf(wt.ID).Site + " is checking the sign-in", Op: "load/sign-in"})
 	case !auth.LoggedIn:
@@ -260,12 +225,12 @@ func (v *PullsView) issueRow(u *ShipView, gtx layout.Context, wt core.Worktree, 
 	}
 	if r.click.Clicked(gtx) {
 		u.Sink().Push(core.OpenGitHubLink{Link: link})
-		u.SetFocusArea(uiview.AreaPulls)
+		u.SetFocusArea(v.Area())
 	}
 	id := fmt.Sprintf("issue:%d", i.Number)
 	build := func() []menus.MenuItem { return u.IssueMenuItems(wt, repo, i) }
 	return r.menu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.ClickRowInAt(gtx, &r.click, id, u.issueInFrontIs(repo, i.Number), u.FocusArea() == uiview.AreaPulls, 40, func(gtx layout.Context) layout.Dimensions {
+		return u.ClickRowInAt(gtx, &r.click, id, u.issueInFrontIs(repo, i.Number), u.FocusArea() == v.Area(), 40, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad, Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {

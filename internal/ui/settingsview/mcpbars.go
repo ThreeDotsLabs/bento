@@ -1,6 +1,8 @@
 package settingsview
 
 import (
+	"cmp"
+	"strconv"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -102,6 +104,9 @@ func (u *SettingsView) SignInBarOf(pane core.Pane, ag core.Agent, where string, 
 		switch run.Run.Step {
 		case mcp.SignInWaiting:
 			if ask.Google {
+				if port := mcp.LinkWayBackPort(run.Run.Link); port != 0 {
+					ask.Port = port
+				}
 				v.Rows = u.GoogleErrorRows(w.URL, ask, f)
 			}
 		case mcp.SignInFinding:
@@ -115,6 +120,13 @@ func (u *SettingsView) SignInBarOf(pane core.Pane, ag core.Agent, where string, 
 			u.forgetOwnApp(ownAppAskKey + w.URL)
 			dismiss()
 		}
+	}
+	link := u.MCPSwitchMenuItem(w.Server, w.Server)
+	if prev := v.Menu; prev != nil {
+		v.Menu = func() []menus.MenuItem { return append(prev(), link) }
+	} else {
+		v.MenuID = "mcp-sign-in-more:" + string(pane.ID)
+		v.Menu = func() []menus.MenuItem { return []menus.MenuItem{link} }
 	}
 	v.Actions = []uiview.StripAction{dontUse, main}
 	if run.Link != "" {
@@ -227,4 +239,77 @@ func agoStep(d time.Duration) time.Duration {
 		return time.Minute
 	}
 	return time.Hour
+}
+
+func (u *SettingsView) BrowserBarOf(pane core.Pane, ag core.Agent, where string, b core.BrowserAsk) uiview.SlotView {
+	id := "browser-bar:" + string(b.ID)
+	who := ag.Name
+	if who == "" {
+		who = "the agent"
+	}
+	host := cmp.Or(b.Host, "a server")
+	port := strconv.Itoa(b.Port)
+	remote := ""
+	if _, wt, _, ok := u.State().Pane(pane.ID); ok {
+		if h, ok := u.State().RemEnv(wt.RemEnv); ok {
+			remote = h.Name
+			where = uiview.JoinNonEmpty(" · ", where, "on "+h.Name)
+		}
+	}
+	v := uiview.SlotView{Strip: id, Accent: theme.Batch, Icon: u.Icons().Link, IconInk: theme.Batch, TextID: id, Ink: theme.Text,
+		Text: who + " wants to open " + host + "'s sign-in page in your browser"}
+	v.Note = uiview.JoinNonEmpty(" · ", where, "its way back reaches port "+port+" in the sandbox once, for 5 min", u.AskedAgo(b.At))
+	dont := uiview.StripAction{Id: "btn:browser-dont:" + string(b.ID), Label: "Don't Open", Tip: who + " hears nothing; it can still print the address.", Do: func() {
+		u.Sink().Push(core.AnswerBrowserOpen{ID: b.ID, At: u.Now()})
+	}}
+	open := uiview.StripAction{Id: "btn:browser-open:" + string(b.ID), Label: "Open in Browser", Primary: true, Chord: u.BarChord(), Keeps: true,
+		Tip: "Opens the page in your Mac's browser; its one way back goes to " + who + " in the sandbox, then closes.", Do: func() {
+			u.Sink().Push(core.AnswerBrowserOpen{ID: b.ID, Allow: true, At: u.Now()})
+		}}
+	cancel := func() []menus.MenuItem {
+		return []menus.MenuItem{{Id: "browser-cancel:" + string(b.ID), Label: "Close the Way Back", Action: func() {
+			u.Sink().Push(core.EndBrowserOpen{ID: b.ID})
+		}}}
+	}
+	switch b.Phase {
+	case core.BrowserQueued:
+		v.Loading, v.Keeps = true, true
+		v.Text = host + "'s sign-in page waits for the other sign-in on port " + port
+		v.Note = uiview.JoinNonEmpty(" · ", where, "it opens when that one's way back closes")
+		v.MenuID, v.Menu = "browser-more:"+string(b.ID), cancel
+		v.Actions = nil
+		return v
+	case core.BrowserOpen:
+		v.Loading, v.Keeps = true, true
+		v.Text = host + "'s sign-in page is open in your browser"
+		left := mcp.BrowserOpenFor - u.Now().Sub(b.Opened)
+		v.Note = uiview.JoinNonEmpty(" · ", where, "its way back to "+who+" closes after one return, or in "+strconv.Itoa(int((max(left, time.Minute)+time.Minute-1)/time.Minute))+" min")
+		v.MenuID, v.Menu = "browser-more:"+string(b.ID), cancel
+		return v
+	case core.BrowserLost:
+		v.IconInk, v.Accent = uiview.SbAmber(), uiview.SbAmber()
+		v.Text = cmp.Or(remote, "The sandbox") + " doesn't answer: " + host + "'s sign-in page can't come back"
+		v.Note = uiview.JoinNonEmpty(" · ", where, "Try Again opens its way back again; sign in in the browser once more")
+		open.Id, open.Label = "btn:browser-again:"+string(b.ID), "Try Again"
+		open.Tip = "Listens on port " + port + " again for the page's way back."
+	case core.BrowserTimedOut:
+		v.IconInk, v.Accent = uiview.SbAmber(), uiview.SbAmber()
+		v.Text = host + "'s sign-in page didn't come back: the port is closed"
+		v.Note = uiview.JoinNonEmpty(" · ", where, "Authenticate again in "+who)
+		dont.Label, dont.Tip, dont.Primary = "OK", "", true
+		v.Actions = []uiview.StripAction{dont}
+		return v
+	case core.BrowserTaken:
+		holder := "another program"
+		if b.Holder != "" {
+			holder = b.Holder
+		}
+		v.IconInk, v.Accent = uiview.SbAmber(), uiview.SbAmber()
+		v.Text = "Port " + port + " is taken on this Mac by " + holder + ": " + host + "'s way back needs it"
+		v.Note = uiview.JoinNonEmpty(" · ", where, "quit "+holder+" or free the port, then Try Again")
+		open.Id, open.Label = "btn:browser-again:"+string(b.ID), "Try Again"
+		open.Tip = "Tries port " + port + " again; free, the page opens in your Mac's browser."
+	}
+	v.Actions = []uiview.StripAction{dont, open}
+	return v
 }

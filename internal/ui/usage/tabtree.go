@@ -153,19 +153,30 @@ func (t *Tab) treeRow(gtx layout.Context, m *tabModel, i int) layout.Dimensions 
 			return layout.Dimensions{Size: size}
 		}, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			gtx.Constraints.Min.Y = gtx.Dp(treeRowHeight)
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			gtx.Constraints.Min.Y = 0
+			align, top := layout.Middle, 0
+			if r.Sub != "" {
+				align, top = layout.Start, gtx.Dp(treeSubPadding)
+			}
+			rec := op.Record(gtx.Ops)
+			dims := layout.Flex{Axis: layout.Horizontal, Alignment: align}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return t.treeName(gtx, r) }),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return t.treePart(gtx, m, r, c) }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					defer op.Offset(image.Pt(0, top)).Push(gtx.Ops).Pop()
+					return lowered(t.treePart(gtx, m, r, c), top)
+				}),
 				kit.Hspace(8),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return t.treeNumber(gtx, &r.HourCell, c.hour, r.Hour >= 5)
+					defer op.Offset(image.Pt(0, top)).Push(gtx.Ops).Pop()
+					return lowered(t.treeNumber(gtx, &r.HourCell, c.hour, r.Hour >= 5), top)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return t.treeNumber(gtx, &r.TodayCell, c.today, false)
+					defer op.Offset(image.Pt(0, top)).Push(gtx.Ops).Pop()
+					return lowered(t.treeNumber(gtx, &r.TodayCell, c.today, false), top)
 				}),
 				kit.Hspace(16),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					defer op.Offset(image.Pt(0, top)).Push(gtx.Ops).Pop()
 					gtx.Constraints.Min.X, gtx.Constraints.Max.X = c.budget, c.budget
 					font := theme.FontUI
 					if r.BudgetInk == inkRed {
@@ -174,11 +185,20 @@ func (t *Tab) treeRow(gtx layout.Context, m *tabModel, i int) layout.Dimensions 
 					l := t.Label(font, theme.TextSizeSmall, inkOf(r.BudgetInk), r.Budget)
 					l.MaxLines = 1
 					if c.budget < gtx.Dp(treeBudgetWide) && r.Budget != "" {
-						return t.Tipped(gtx, r.BudgetTipID, r.Budget, t.Area(r.BudgetID, l.Layout))
+						return lowered(t.Tipped(gtx, r.BudgetTipID, r.Budget, t.Area(r.BudgetID, l.Layout)), top)
 					}
-					return t.Area(r.BudgetID, l.Layout)(gtx)
+					return lowered(t.Area(r.BudgetID, l.Layout)(gtx), top)
 				}),
 			)
+			call := rec.Stop()
+			down := 0
+			if h := gtx.Dp(treeRowHeight); dims.Size.Y < h {
+				down, dims.Size.Y = (h-dims.Size.Y)/2, h
+			}
+			st := op.Offset(image.Pt(0, down)).Push(gtx.Ops)
+			call.Add(gtx.Ops)
+			st.Pop()
+			return dims
 		})
 	}
 	row := func(gtx layout.Context) layout.Dimensions {
@@ -205,6 +225,11 @@ func (t *Tab) treeRow(gtx layout.Context, m *tabModel, i int) layout.Dimensions 
 		return v.menus[i].LayoutLazy(t.TabMenus(), gtx, row, func() []menus.MenuItem { return t.WorktreeMenuItems(gtx, id) })
 	}
 	return row(gtx)
+}
+
+func lowered(d layout.Dimensions, top int) layout.Dimensions {
+	d.Size.Y += top
+	return d
 }
 
 const (

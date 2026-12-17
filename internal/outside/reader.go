@@ -151,8 +151,13 @@ func (r *Reader) ReadAll() Read {
 	if first {
 		r.begin()
 	} else {
+		dir, err := openFenced(r.fsys, root)
+		if err != nil {
+			return Read{Unreadable: true, Trouble: troubleWords(err)}
+		}
+		defer dir.Close()
 		for _, rel := range sortedKeys(found) {
-			r.readFile(root, rel, found[rel], &read)
+			r.readFile(dir, rel, found[rel], &read)
 		}
 		for rel := range r.st.Files {
 			if _, ok := found[rel]; !ok {
@@ -191,6 +196,12 @@ func (r *Reader) ReadChanged(paths []string) Read {
 		missing := errors.Is(err, fs.ErrNotExist)
 		return Read{Missing: missing, Unreadable: !missing, Trouble: troubleWordsUnlessMissing(err)}
 	}
+	dir, err := openFenced(r.fsys, root)
+	if err != nil {
+		missing := errors.Is(err, fs.ErrNotExist)
+		return Read{Missing: missing, Unreadable: !missing, Trouble: troubleWordsUnlessMissing(err)}
+	}
+	defer dir.Close()
 	var read Read
 	seen := map[string]bool{}
 	for _, p := range paths {
@@ -199,7 +210,7 @@ func (r *Reader) ReadChanged(paths []string) Read {
 			continue
 		}
 		seen[rel] = true
-		info, err := r.fsys.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
+		info, err := dir.Lstat(filepath.FromSlash(rel))
 		if errors.Is(err, fs.ErrNotExist) {
 			if _, ok := r.st.Files[rel]; ok {
 				delete(r.st.Files, rel)
@@ -215,7 +226,7 @@ func (r *Reader) ReadChanged(paths []string) Read {
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		r.readFile(root, rel, info, &read)
+		r.readFile(dir, rel, info, &read)
 	}
 	r.finish(&read)
 	return read
@@ -252,7 +263,20 @@ func (r *Reader) load() bool {
 	return false
 }
 
-func (r *Reader) readFile(root, rel string, info fs.FileInfo, read *Read) {
+func openFenced(fsys files.FS, root string) (files.Root, error) {
+	r, err := fsys.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	f, err := files.Fence(r)
+	if err != nil {
+		r.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+func (r *Reader) readFile(dir files.Root, rel string, info fs.FileInfo, read *Read) {
 	now := r.now()
 	size := info.Size()
 	p := r.st.Files[rel]
@@ -271,8 +295,7 @@ func (r *Reader) readFile(root, rel string, info fs.FileInfo, read *Read) {
 		delete(r.troubles, rel)
 		return
 	}
-	full := filepath.Join(root, filepath.FromSlash(rel))
-	f, err := r.fsys.Open(full)
+	f, err := dir.Open(filepath.FromSlash(rel))
 	if err != nil {
 		r.troubles[rel] = troubleWords(err)
 		return

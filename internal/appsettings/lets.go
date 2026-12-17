@@ -5,6 +5,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/lang"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 )
 
@@ -34,10 +35,10 @@ func LetsOf(key, old, new string, d Direction) Lets {
 	switch {
 	case r.Key == "restart.working_agent":
 		if new == "resume" {
-			return say("bento", "resumes an agent whose turn a quit cut off, at the next start, typing the resume prompt without asking", "")
+			return say("bento", "resumes agents interrupted by quitting on the next launch, typing the resume prompt without asking", "")
 		}
 		if old == "resume" {
-			return say("bento", "no longer resumes an agent a quit cut off by itself: it "+lowerFirst(r.ValueLabel(new)), "")
+			return say("bento", "no longer auto-resumes interrupted agents: "+lowerFirst(r.ValueLabel(new)), "")
 		}
 	case r.Key == "restart.resume_prompt":
 		return say("bento", "types “"+clip(cmpOr(new, "continue"), 60)+"” into an agent it resumes, without asking", "")
@@ -55,51 +56,66 @@ func LetsOf(key, old, new string, d Direction) Lets {
 		if info, ok := keymap.Lookup(keymap.Action(action)); ok {
 			action = info.Label
 		}
-		return say("bento", "does "+action+" at once when you press "+new+", with no other press", "")
+		return say("bento", "runs "+action+" immediately when you press "+new, "")
 	case r.Key == "terminal.shell_integration":
 		if !looser {
-			return say("bento", "starts new shells without its startup file", "")
+			return say("bento", "starts new shells without bento's startup file", "")
 		}
-		return say("bento", "starts new zsh, bash and fish shells with its startup file, which reports each command's end and exit code", "")
+		return say("bento", "starts new zsh, bash, and fish shells with bento's startup file to report command exit codes", "")
 	case r.Key == "terminal.secure_prompts":
 		if !looser {
-			return say("bento", "turns on secure input while a terminal with your keys asks for a password", "")
+			return say("bento", "turns on secure input when a terminal with keyboard focus prompts for a password", "")
 		}
-		return say("other apps on this Mac", "can read the keys you type at a password prompt in bento, as at any other line", "")
+		return say("other apps on this Mac", "can read what you type at password prompts in bento", "")
 	case r.Key == "terminal.secure_keyboard_entry":
 		if !looser {
-			return say("bento", "keeps secure input on while it is in front: other apps can't read anything you type in it", "")
+			return say("bento", "keeps secure input on while bento is in front so other apps can't read your keystrokes", "")
 		}
-		return say("other apps on this Mac", "can read what you type in bento again, but at a password prompt", "")
+		return say("other apps on this Mac", "can read what you type in bento again, except at password prompts", "")
 	case r.Key == "terminal.typed_agents":
 		if !looser {
-			return say("bento", "runs a claude or codex you type in a shell tab exactly as typed", "")
+			return say("bento", "runs claude, codex, or opencode typed in a shell tab as typed", "")
 		}
-		return say("a claude or codex you type in a shell tab", "starts as bento's agents do: with bento's hooks and tools, behind Agent tabs can, and the space's account", "claude -p, codex exec and the like still run as typed")
+		return say("a claude or codex you type in a shell tab", "starts as a bento agent tab (with hooks, tools, and the space's account)", "claude -p, codex exec and similar commands still run as typed")
 	case r.Key == "markdown.remote_images":
 		if !looser {
 			return say("bento", "no longer fetches a document's images from the web", "")
 		}
-		return say("bento", "fetches a document's or a diff's images from the web: the servers they're on see each request", "")
+		return say("bento", "fetches remote images in documents and diffs; image hosts see those requests", "")
 	case strings.HasPrefix(r.Key, "editor.language_servers."):
 		if !looser {
 			return say("bento", "turns off "+r.Label, "")
 		}
-		what, _ := strings.CutPrefix(strings.TrimSuffix(r.Help, "."), "bento ")
-		return say("bento", what, "")
+		id := strings.TrimPrefix(r.Key, "editor.language_servers.")
+		for _, l := range lang.ServerGroups() {
+			if l.ID == id {
+				return say("bento", "runs "+lang.TitleOf(l.Server)+" for "+lang.GroupName(l)+"'s ⌘B, implementations and usages, and offers to install it", "")
+			}
+		}
+		return say("bento", "turns on "+r.Label, "")
 	case r.Key == "review.channels":
 		if !looser {
 			return say("new agents", "get review comments without Claude Code's channels", "")
 		}
-		return say("new agents started as plain claude", "get review comments through Claude Code's channel API, which starts them with Claude Code's development-channels flag", "it doesn't skip claude's permission prompts")
+		return say("new agents started as plain claude", "get review comments through Claude Code's channel API, which starts them with Claude Code's development-channels flag", "does not skip claude's permission prompts")
 	case r.Key == "sandboxing.new_spaces_run_in":
 		where := map[string]string{"none": "on your Mac, as you,", "mac": "in the Mac sandbox", "docker": "in Docker", "vm": "in a Private VM"}[new]
 		if where == "" {
 			return Lets{}
 		}
-		return say("every new space", "runs its agents "+where+" until it says otherwise", "spaces you have keep theirs")
+		return say("every new space", "runs its agents "+where+" unless the space sets another", "existing spaces keep theirs")
+	case r.Key == mcpThroughKey:
+		if !looser {
+			return say("every agent in every space", "reaches its MCP servers through bento again from its next start: bento keeps the sign-ins in the Keychain and holds writes on a card", "")
+		}
+		return say("every agent in every space, now and later", "signs in to its MCP servers itself and calls them directly from its next start: the token stays inside its sandbox, writes wait on no card and bento logs no call", "bento's own tools, GitHub and what you keep with bento stay through bento")
+	case r.Key == mcpKeepKey:
+		if !looser {
+			return say("bento", "keeps "+new+" through bento while agents go on their own", "")
+		}
+		return say("every agent in every space", "reaches what you no longer keep with bento on its own, signing in itself", "")
 	case r.Key == "sandboxing.usual_network":
-		return say("every new space", "starts with "+r.ValueLabel(new)+" preselected for its network", "spaces you have keep theirs")
+		return say("every new space", "uses "+r.ValueLabel(new)+" as the default network choice", "existing spaces keep theirs")
 	case r.Key == whileKey:
 		return whileLets(old, new, looser)
 	case strings.HasPrefix(r.Key, "usage.budget") || strings.HasPrefix(r.Key, "usage.rules."):
@@ -111,19 +127,24 @@ func LetsOf(key, old, new string, d Direction) Lets {
 	case r.Key == remEnvNoKeysKey:
 		at := strings.TrimPrefix(key, "remote_environments.never_send_keys.")
 		if !looser {
-			return say("bento", "leaves files with keys or tokens where they are on a move to "+at+", and says so on its sheet", "files committed to git and the agent's sign-in still go")
+			return say("bento", "skips files with keys or tokens when moving worktrees to "+at, "files committed to git and the agent's sign-in still go")
 		}
-		return say("bento", "sends files with keys or tokens (.env, credentials, private keys) to "+at+" with a move, as their ticks say", "")
+		return say("bento", "copies selected files with keys or tokens (.env, credentials, private keys) when moving worktrees to "+at, "")
+	case r.Key == codeHostKindKey:
+		if !looser {
+			return Lets{}
+		}
+		return say("Bento", "reads "+name(codeHostKindKey, key)+" as a GitLab and sends it the token in GITLAB_TOKEN, if you set one", "it signs in with nothing else: a token of yours for it is pasted in Settings › GitLab")
 	case r.Key == "opencode.sign_in_in_sandboxes":
 		if !looser {
-			return say("new OpenCode tabs in sandboxes and on remote environments", "no longer get a copy of OpenCode's sign-ins on this Mac", "copies already made stay there until you remove them")
+			return say("new OpenCode tabs in sandboxes and on remote environments", "no longer get a copy of OpenCode's sign-ins on this Mac", "existing copies stay until you remove them")
 		}
-		return say("every OpenCode tab started in a sandbox or on a remote environment, in every space", "gets a copy of the sign-ins OpenCode keeps on this Mac, kept there until you remove it", "Anthropic's and OpenAI's models still run on bento's accounts")
+		return say("every OpenCode tab started in a sandbox or on a remote environment, in every space", "gets a copy of OpenCode's sign-ins from this Mac, kept there until removed", "Anthropic and OpenAI models still use bento's accounts")
 	case r.Key == "github.viewed_sync":
 		if !looser {
 			return say("bento", "no longer ticks GitHub's Viewed box with your ✓", "")
 		}
-		return say("bento", "ticks GitHub's Viewed box on github.com with your ✓, as you, and your ✓ with it", "")
+		return say("bento", "syncs your reviewed checkmarks with GitHub's Viewed boxes in both directions", "")
 	}
 	return Lets{}
 }
@@ -131,9 +152,19 @@ func LetsOf(key, old, new string, d Direction) Lets {
 func say(who, what, not string) Lets { return Lets{Who: who, What: what, Not: not} }
 
 func soundWhen(r Row) string {
-	h, _ := strings.CutPrefix(r.Help, "The file played ")
-	h, _, _ = strings.Cut(h, ";")
-	return strings.TrimSuffix(h, ".")
+	switch r.Key {
+	case "notifications.sound_needs_you":
+		return "when an agent needs you"
+	case "notifications.sound_finished":
+		return "when an agent finishes"
+	case "notifications.sound_concierge":
+		return "when the Concierge writes"
+	case "notifications.sound_pull_requests":
+		return "for news about your pull requests"
+	case "usage.sound":
+		return "with a usage alert"
+	}
+	return ""
 }
 
 func lowerFirst(s string) string {

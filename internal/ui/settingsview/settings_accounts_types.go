@@ -269,7 +269,7 @@ func (u *SettingsView) agentTypesSheet(gtx layout.Context) layout.Dimensions {
 			})
 		}),
 		kit.Vspace(10),
-		layout.Rigid(u.detailNote("Own agents keep their own accounts and variables; Test runs their test command. A Claude or Codex wrapper uses that provider's accounts and integration: its script must forward bento's documented launch configuration. Declaring a wrapper identifies its provider; it does not prove that its script forwards the configuration. Offered agents can open a tab through Agent with… or New Agent Tab with….")),
+		layout.Rigid(u.detailNote("Own agents manage their own accounts and variables. Claude and Codex wrappers reuse that provider's accounts and integration, so their scripts must forward bento's launch config.")),
 		u.addError(),
 	}
 	buttons := []layout.FlexChild{

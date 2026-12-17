@@ -634,3 +634,94 @@ func ParseAccount(name, text string) (core.Account, error) {
 	}
 	return c.Accounts[0], nil
 }
+
+func ParseAt(key, text string) (Config, error) {
+	v, err := ParseValue(text)
+	if err != nil {
+		return Config{}, err
+	}
+	if v == nil {
+		v = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null"}
+	}
+	parts := SplitPath(key)
+	for i := len(parts) - 1; i >= 0; i-- {
+		m := mapping()
+		put(m, parts[i], v)
+		v = m
+	}
+	b, err := yaml.Marshal(v)
+	if err != nil {
+		return Config{}, err
+	}
+	c, err := Parse("value", b)
+	if err != nil {
+		var e *Error
+		if errors.As(err, &e) {
+			return Config{}, errors.New(e.Msg)
+		}
+		return Config{}, err
+	}
+	return c, nil
+}
+
+func ParseSecret(name, text string) (core.Secret, error) {
+	c, err := ParseAt(JoinPath("sandbox", "secrets", name), text)
+	if err != nil {
+		return core.Secret{}, err
+	}
+	if len(c.Sandbox.Secrets) != 1 {
+		return core.Secret{}, errors.New("a secret says where its value comes from: {run, env, keychain or from-file}")
+	}
+	return c.Sandbox.Secrets[0], nil
+}
+
+func SandboxText(sb core.Sandbox) []byte {
+	vals := sandboxValues(sb)
+	sec := mapping()
+	for _, k := range sandboxKeys {
+		put(sec, k, vals[k])
+	}
+	root := mapping()
+	if len(sec.Content) > 0 {
+		put(root, "sandbox", sec)
+	}
+	words := func(m map[string]string) *yaml.Node {
+		n := mapping()
+		for _, k := range slices.Sorted(maps.Keys(m)) {
+			put(n, k, str(m[k]))
+		}
+		return n
+	}
+	if len(sb.Toolchains) > 0 {
+		put(root, "tools", words(sb.Toolchains))
+	}
+	if len(sb.ToolUpdates) > 0 {
+		put(root, "tool-updates", words(sb.ToolUpdates))
+	}
+	if len(sb.Packages) > 0 {
+		put(root, "packages", list(sb.Packages))
+	}
+	if len(sb.Frozen) > 0 {
+		fm := mapping()
+		for _, k := range slices.Sorted(maps.Keys(sb.Frozen)) {
+			put(fm, k, frozenNode(sb.Frozen[k]))
+		}
+		put(root, "frozen", fm)
+	}
+	if sb.FrozenPackages != nil {
+		put(root, "frozen-packages", frozenPackagesNode(*sb.FrozenPackages))
+	}
+	b, err := yaml.Marshal(&yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{root}})
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+func TextOf(values map[string]string) ([]byte, error) {
+	var doc yaml.Node
+	if k := setAll(&doc, values); k != "" {
+		return nil, errors.New(k + " can't be set alone")
+	}
+	return yaml.Marshal(&doc)
+}

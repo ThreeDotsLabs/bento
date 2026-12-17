@@ -32,6 +32,11 @@ func SplitRemEnvPath(p string) (remEnv, remote string, ok bool) {
 	return remEnv, "/" + remote, true
 }
 
+func IsHostsPath(p string) bool {
+	_, _, ok := SplitRemEnvPath(p)
+	return ok
+}
+
 func RemEnvPrefix(remEnv string) string { return remEnvPathRoot + remEnv }
 
 func RemEnvPathOf(name string) (remEnv, remote string, onRemEnv bool, err error) {

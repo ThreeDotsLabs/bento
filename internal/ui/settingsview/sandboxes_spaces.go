@@ -208,9 +208,9 @@ func RunOlderThanSandbox(run isolation.Run, sp core.Space) bool {
 	return run.Key != "" && run.State != isolation.Never && run.State != isolation.Running && run.Key != sandbox.Key(sp.Sandbox)
 }
 
-func spaceRunsHere(sp core.Space) bool {
+func spaceRunsHere(st *core.State, sp core.Space) bool {
 	for i := range sp.Worktrees {
-		if sp.Worktrees[i].RemEnv == "" {
+		if st.WorktreePlace(sp.Worktrees[i]).FoldersOnThisMac() {
 			return true
 		}
 	}
@@ -222,7 +222,7 @@ func (u *SettingsView) sbSpaceRowView(gtx layout.Context, v *SandboxesView, sp c
 	words, ink, down := u.sandboxWords(sp)
 	var places []SbPlace
 	remote := u.SbRemEnvPlaces(gtx, sp)
-	if spaceRunsHere(sp) || len(remote) == 0 {
+	if spaceRunsHere(u.State(), sp) || len(remote) == 0 {
 		places = append(places, u.macPlace(gtx, v, r, sp, busy, down))
 	}
 	places = append(places, remote...)

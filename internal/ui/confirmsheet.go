@@ -47,6 +47,9 @@ func (d *dialogState) sheetSpec() uiview.ConfirmSpec {
 		for i := range c.Rows {
 			if w, ok := words[c.Rows[i].Id]; ok {
 				c.Rows[i].Name, c.Rows[i].What = w.Name, w.What
+				if w.Kind != "" {
+					c.Rows[i].Kind = w.Kind
+				}
 			}
 		}
 	}
@@ -305,7 +308,7 @@ func (u *UI) confirmAsk(d *dialogState, c uiview.ConfirmSpec) asksheet.Ask {
 			}
 			continue
 		}
-		row := asksheet.Row{ID: r.Id, Kind: r.Kind, KindLost: r.Lost, Value: r.Name, Mono: !r.Prose, Sub: r.What, Caution: r.Warn}
+		row := asksheet.Row{ID: r.Id, Kind: r.Kind, KindLost: r.Lost, KindAccent: r.KindAccent, Value: r.Name, Mono: !r.Prose, Sub: r.What, Caution: r.Warn}
 		if r.Lost {
 			u.AddDangerID(id + ":row:" + r.Id + ":kind")
 		}
@@ -461,7 +464,7 @@ func (u *UI) confirmFoot(gtx layout.Context, d *dialogState, c uiview.ConfirmSpe
 func (u *UI) confirmButtons(gtx layout.Context, d *dialogState, c uiview.ConfirmSpec) layout.Dimensions {
 	label, ready := d.confirmAction(c)
 	destructive := d.destructive()
-	okChord, cancelChord := keymap.Spell("↩"), ""
+	okChord, cancelChord := keymap.Spell("↩"), keymap.Spell("Esc")
 	if destructive {
 		okChord, cancelChord = keymap.Spell("⌘↩"), keymap.Spell("↩")
 	}
@@ -470,39 +473,15 @@ func (u *UI) confirmButtons(gtx layout.Context, d *dialogState, c uiview.Confirm
 		kind = kit.ButtonDanger
 		u.AddDangerID("btn:ok")
 	}
-	stack := ready && c.Link == "" && (c.FootLine != "" || d.buttonsWidth > 0 &&
-		u.FootWidth(gtx, "confirm") > gtx.Constraints.Max.X-d.buttonsWidth-gtx.Dp(theme.Pad))
-	buttons := 0
-	measured := func(w layout.Widget) layout.Widget {
-		return func(gtx layout.Context) layout.Dimensions {
-			dims := w(gtx)
-			buttons += dims.Size.X
-			return dims
-		}
-	}
-	row := func(gtx layout.Context) layout.Dimensions {
-		return u.confirmButtonsRow(gtx, d, c, ready, stack, label, okChord, cancelChord, kind, measured)
-	}
-	defer func() { d.buttonsWidth = buttons }()
-	if !stack {
-		return row(gtx)
-	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.FootKeys(gtx, "confirm") }),
-		kit.Vspace(theme.PadSmall),
-		layout.Rigid(row),
-	)
+	return u.confirmButtonsRow(gtx, d, c, ready, label, okChord, cancelChord, kind)
 }
 
-func (u *UI) confirmButtonsRow(gtx layout.Context, d *dialogState, c uiview.ConfirmSpec, ready, stacked bool, label, okChord, cancelChord string, kind kit.ButtonKind, measured func(layout.Widget) layout.Widget) layout.Dimensions {
+func (u *UI) confirmButtonsRow(gtx layout.Context, d *dialogState, c uiview.ConfirmSpec, ready bool, label, okChord, cancelChord string, kind kit.ButtonKind) layout.Dimensions {
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			why := func(gtx layout.Context) layout.Dimensions {
 				none := d.confirmNone(c)
-				if stacked && c.FootLine == "" {
-					return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
-				}
 				if ready && c.FootLine != "" {
 					return layout.Inset{Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, c.FootLine)
@@ -511,7 +490,7 @@ func (u *UI) confirmButtonsRow(gtx layout.Context, d *dialogState, c uiview.Conf
 					})
 				}
 				if ready || none == "" {
-					return u.FootRoom("confirm")(gtx)
+					return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
 				}
 				if c.NoneWaitsForRows && c.Off {
 					none = cmp.Or(core.RowsReadFoot(label, rowsRead(c.Rows)), none)
@@ -534,20 +513,20 @@ func (u *UI) confirmButtonsRow(gtx layout.Context, d *dialogState, c uiview.Conf
 				layout.Flexed(1, why),
 			)
 		}),
-		layout.Rigid(measured(func(gtx layout.Context) layout.Dimensions {
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return u.ButtonWith(gtx, &d.cancel, "btn:cancel", kit.ButtonPlain, kit.ButtonRegular, chordContent(u, "Cancel", cancelChord, kit.ButtonPlain))
 			})
-		})),
-		layout.Rigid(measured(func(gtx layout.Context) layout.Dimensions {
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if !c.OtherBeside || c.Other == "" || !ready {
 				return layout.Dimensions{}
 			}
 			return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return u.ButtonWith(gtx, &d.other, "btn:other", kit.ButtonPlain, kit.ButtonRegular, chordContent(u, c.Other, "", kit.ButtonPlain))
 			})
-		})),
-		layout.Rigid(measured(func(gtx layout.Context) layout.Dimensions {
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			var dims layout.Dimensions
 			switch {
 			case !ready:
@@ -559,7 +538,7 @@ func (u *UI) confirmButtonsRow(gtx layout.Context, d *dialogState, c uiview.Conf
 			}
 			d.okWidth = dims.Size.X
 			return dims
-		})),
+		}),
 	)
 }
 

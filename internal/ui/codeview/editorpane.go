@@ -24,6 +24,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
 	"github.com/ThreeDotsLabs/bento/internal/editor/highlight"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/lang"
 	"github.com/ThreeDotsLabs/bento/internal/ui/findview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -39,6 +40,7 @@ const reloadFlash = 4 * time.Second
 
 type EditorPane struct {
 	States                      map[core.ID]*EditorState
+	marksWidth                  int
 	segs                        []string
 	Ink                         color.NRGBA
 	Inked                       bool
@@ -69,6 +71,9 @@ type EditorState struct {
 	Buf        *buffer.Buffer
 	Sels       []buffer.Selection
 	hint       *caretHint
+	problems   map[int][]lang.Diagnostic
+	problemsOf []lang.Diagnostic
+	probe      problemPointer
 	vbar, hbar widget.Scrollbar
 	Primary    int
 
@@ -94,6 +99,7 @@ type EditorState struct {
 	hlPlain    bool
 	Spans      [][]highlight.Span
 	spansVer   uint64
+	spansGen   uint64
 	spansPlain bool
 	HlRunning  bool
 	HlAgain    bool
@@ -173,7 +179,7 @@ type EditorState struct {
 	nav             *navRequest
 	sem             [][]highlight.Span
 	semVer          uint64
-	semSpansVer     uint64
+	semSpansGen     uint64
 	vim             vimState
 	vimChipBtn      kit.ActionClick
 	vimMenu         menus.Menu
@@ -411,6 +417,11 @@ func (v *EditorPane) scheduleHighlight(st *EditorState, gtx layout.Context) {
 	st.HlDue = gtx.Now.Add(highlightDebounce)
 }
 
+func (st *EditorState) takeSpans(spans [][]highlight.Span, version uint64, plain bool) {
+	st.Spans, st.spansVer, st.spansPlain = spans, version, plain
+	st.spansGen++
+}
+
 func (v *EditorPane) runHighlight(u *CodeView, st *EditorState, gtx layout.Context) {
 	if plain := u.State().Settings.Editor.MarkdownPlainSource; plain != st.hlPlain {
 		st.hlPlain = plain
@@ -422,7 +433,7 @@ func (v *EditorPane) runHighlight(u *CodeView, st *EditorState, gtx layout.Conte
 		case r := <-st.hlResult:
 			st.HlRunning = false
 			if r.version == st.Buf.Version() && r.plain == st.hlPlain {
-				st.Spans, st.spansVer, st.spansPlain = r.spans, r.version, r.plain
+				st.takeSpans(r.spans, r.version, r.plain)
 			} else {
 				st.HlAgain = true
 			}
@@ -507,6 +518,7 @@ func (st *EditorState) shiftSpans(edits []buffer.Edit) {
 		}
 		st.Spans = append(st.Spans, rest...)
 	}
+	st.spansGen++
 }
 
 func SpansAfterEdit(spans []highlight.Span, from, to, n int) []highlight.Span {

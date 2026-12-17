@@ -50,6 +50,12 @@ func (a *App) loadSpaceFileFrom(now time.Time, spaceID core.ID, ahead *spaceAhea
 	if !ok || sp.Path == "" {
 		return nil
 	}
+	a.localFor(sp)
+	if ahead != nil && ahead.local != nil {
+		a.settleLocal(now, sp.ID, expandPath(a.Files, sp.Path), *ahead.local, false)
+	} else {
+		a.askLocal(sp)
+	}
 	if !sp.SandboxFiled {
 		a.fileSpace(now, sp)
 		ahead = nil
@@ -67,22 +73,36 @@ func (a *App) loadSpaceFileFrom(now time.Time, spaceID core.ID, ahead *spaceAhea
 		a.apply(now, core.SetSpaceRepo{SpaceID: sp.ID, Repo: repo})
 		sp, _ = a.State.Space(spaceID)
 	}
-	var told bool
+	var team teamFiles
 	if ahead != nil {
-		told = a.settleTeam(now, sp, ahead.team)
+		team = ahead.team
 	} else {
-		told = a.readTeam(now, sp)
+		team = readTeamFiles(a.Files, expandPath(a.Files, sp.Path))
 	}
+	a.settleTrust(now, sp, team.text)
+	told := a.settleTeam(now, sp, team)
 	f, err := ahead.spaceFile(a.Files, expandPath(a.Files, sp.Path))
 	if err != nil {
 		return err
 	}
-	a.settleTrust(now, sp, f)
 	if f.Shared {
 		a.lastCommitKept(expandPath(a.Files, sp.Path), spacefile.Project.Rel())
 	}
 	if f.Local {
 		a.excludeLocal(sp)
+	}
+	a.trustScripts(now, sp, f)
+	own := spacesettings.OwnValues(f.MineText)
+	if f.SandboxTypo() != nil {
+		own = keptSandboxOwn(own, sp.Own)
+	}
+	a.apply(now, core.SetSpaceOwn{SpaceID: sp.ID, Values: own})
+	if a.fileCommands == nil {
+		a.fileCommands = map[core.ID]string{}
+	}
+	a.fileCommands[sp.ID] = ""
+	if !f.IsMine("agent", "command") {
+		a.fileCommands[sp.ID] = f.Project.Agent.Command
 	}
 	a.loadSpaceAccounts(now, sp, f)
 	a.apply(now, core.SetSpaceMCP{SpaceID: sp.ID, MCP: f.MCP, Mine: mcpMine(f)})
@@ -93,7 +113,7 @@ func (a *App) loadSpaceFileFrom(now time.Time, spaceID core.ID, ahead *spaceAhea
 	if typo := f.SandboxTypo(); typo != nil {
 		return typo
 	}
-	next := f.Sandbox
+	next := sandbox.WithNetwork(f.Sandbox, a.State.Sandboxing.UsualNetwork)
 	if sandbox.Key(next) == sandbox.Key(sp.Sandbox) {
 		return nil
 	}
@@ -114,19 +134,41 @@ func (a *App) loadSpaceFileFrom(now time.Time, spaceID core.ID, ahead *spaceAhea
 	return nil
 }
 
+func keptSandboxOwn(own, last map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range own {
+		if !spacesettings.SandboxKey(k) {
+			out[k] = v
+		}
+	}
+	for k, v := range last {
+		if spacesettings.SandboxKey(k) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 type spaceAhead struct {
 	repo     string
+	local    *localAnswer
 	team     teamFiles
 	texts    spacefile.Texts
 	textsErr error
 	held     map[string]string
 	file     spacefile.File
 	err      error
+	config   *readConfig
 }
 
-func readSpaceAhead(fsys files.FS, sp core.Space) *spaceAhead {
+func readSpaceAhead(fsys files.FS, sp core.Space, ask func(root string) localAnswer, store func(root string) string) *spaceAhead {
 	root := expandPath(fsys, sp.Path)
-	r := &spaceAhead{repo: canonRepo(fsys, sp.Path), team: readTeamFiles(fsys, root, true)}
+	r := &spaceAhead{repo: canonRepo(fsys, sp.Path), team: readTeamFiles(fsys, root)}
+	if ask != nil {
+		ans := ask(root)
+		r.local = &ans
+		spacefile.SetLocal(root, spacefile.Local{Verdict: ans.verdict, Store: store(root)})
+	}
 	r.texts, r.textsErr = spacefile.ReadTexts(fsys, root)
 	if r.textsErr == nil {
 		r.held = spacefile.Held(root)
@@ -135,11 +177,11 @@ func readSpaceAhead(fsys files.FS, sp core.Space) *spaceAhead {
 	return r
 }
 
-func readSpacesAhead(fsys files.FS, spaces []core.Space) map[core.ID]*spaceAhead {
+func readSpacesAhead(fsys files.FS, spaces []core.Space, ask func(root string) localAnswer, store func(root string) string) map[core.ID]*spaceAhead {
 	read := make([]*spaceAhead, len(spaces))
 	sideBySide("reading the spaces' files", len(spaces), func(i int) {
 		if spaces[i].Path != "" {
-			read[i] = readSpaceAhead(fsys, spaces[i])
+			read[i] = readSpaceAhead(fsys, spaces[i], ask, store)
 		}
 	})
 	by := make(map[core.ID]*spaceAhead, len(spaces))
@@ -161,6 +203,13 @@ func (r *spaceAhead) spaceFile(fsys files.FS, root string) (spacefile.File, erro
 	return spacefile.FromTexts(root, r.texts)
 }
 
+func (r *spaceAhead) configNow(root string) *readConfig {
+	if r == nil || r.textsErr != nil || !maps.Equal(spacefile.Held(root), r.held) {
+		return nil
+	}
+	return r.config
+}
+
 func (a *App) excludeLocal(sp core.Space) {
 	if sp.NoGit || a.localChecked[sp.ID] {
 		return
@@ -180,17 +229,21 @@ func (a *App) excludeLocal(sp core.Space) {
 }
 
 func (a *App) fileGate(now time.Time, pane core.ID, sp core.Space) bool {
-	read := a.boot.read[pane]
-	delete(a.boot.read, pane)
-	err := a.loadSpaceFileFrom(now, sp.ID, read)
+	err := a.loadSpaceFileFrom(now, sp.ID, a.readAheadFor(pane, sp))
 	if err == nil {
 		delete(a.staleSaid, sp.ID)
-		return true
+		if a.stopsForFile(now, pane, sp.ID) {
+			return false
+		}
+		return a.startAllowedGate(now, pane, sp.ID)
 	}
 	p := spacefile.ProblemOf(err)
 	if sp, ok := a.State.Space(sp.ID); ok && a.startsStale(sp, p) {
 		a.sayStale(now, sp, p)
-		return true
+		if a.stopsForFile(now, pane, sp.ID) {
+			return false
+		}
+		return a.startAllowedGate(now, pane, sp.ID)
 	}
 	a.apply(now, core.SetPaneSandbox{PaneID: pane, Sandbox: core.PaneSandbox{Type: sp.Sandbox.Type, Phase: core.PhaseBlocked, Problem: p.String()}})
 	if p.Path != "" {
@@ -198,6 +251,18 @@ func (a *App) fileGate(now time.Time, pane core.ID, sp core.Space) bool {
 	}
 	a.agentStartFailed(pane, err)
 	return false
+}
+
+func (a *App) startAllowedGate(now time.Time, pane, spaceID core.ID) bool {
+	sp, ok := a.State.Space(spaceID)
+	if !ok {
+		return true
+	}
+	if err := a.startAllowed(sp); err != nil {
+		a.refuseStart(now, pane, sp, err)
+		return false
+	}
+	return true
 }
 
 func (a *App) startsStale(sp core.Space, p spacefile.Problem) bool {
@@ -218,7 +283,7 @@ func (a *App) sayStale(now time.Time, sp core.Space, p spacefile.Problem) {
 		then = "New agents of " + sp.Name + " start with the last settings that read, kept from before bento restarted (" + g.kept.Local().Format("2 Jan 15:04") + "), until it's fixed."
 	}
 	if p.Typo {
-		then = "bento doesn't guess what it means: new agents of " + sp.Name + " start with the sandbox as it last read (" + sp.Sandbox.Type.Name() + "), never looser, until it's fixed."
+		then = "Bento doesn't guess what it means: new agents of " + sp.Name + " start with the sandbox as it last read (" + sp.Sandbox.Type.Name() + "), never looser, until it's fixed."
 	}
 	a.apply(now, core.AddNotice{Notice: core.Notice{Title: sp.Name + ": " + p.Head(), Body: p.Detail() + "\n" + then, SpacePath: sp.Path}})
 }
@@ -249,16 +314,22 @@ func (a *App) saveSpaceSandbox(now time.Time, ev core.SpaceSandboxChanged) {
 	if f, err := spacefile.Read(a.Files, root); err == nil {
 		a.spaceFiles[sp.ID] = f.Hash
 	}
+	if err := a.loadSpaceFile(now, sp.ID); err != nil {
+		a.apply(now, unreadNotice(sp, err))
+	}
 }
 
 func (a *App) fileSpaces(now time.Time) {
 	a.settleRepoKeys(now)
+	for i := range a.State.Spaces {
+		a.localFor(a.State.Spaces[i])
+	}
 	for _, sp := range a.State.Spaces {
 		if !sp.SandboxFiled && sp.Path != "" {
 			a.fileSpace(now, sp)
 		}
 	}
-	ahead := readSpacesAhead(a.Files, a.State.Spaces)
+	ahead := readSpacesAhead(a.Files, a.State.Spaces, a.askGitLocal, a.localStore)
 	var read []string
 	for _, sp := range a.State.Spaces {
 		if err := a.loadSpaceFileFrom(now, sp.ID, ahead[sp.ID]); err != nil {
@@ -272,6 +343,8 @@ func (a *App) fileSpaces(now time.Time) {
 		read = append(read, sp.Path)
 	}
 	a.keepConfigs(read)
+	a.liftRefusals()
+	a.upgradeNotice(now)
 }
 
 func (a *App) keepConfigs(roots []string) {
@@ -293,6 +366,7 @@ func (a *App) keepConfigs(roots []string) {
 }
 
 func (a *App) fileSpace(now time.Time, sp core.Space) {
+	a.localFor(sp)
 	root := expandPath(a.Files, sp.Path)
 	if st, err := a.Files.Stat(root); err != nil || !st.IsDir() {
 		return
@@ -307,10 +381,11 @@ func (a *App) fileSpace(now time.Time, sp core.Space) {
 			return
 		}
 		const header = "This space's settings: where its agents run, what they may touch, and\nwhere its worktrees go. Written by bento from the settings it had; edit it\nhere or in Space Settings."
+		carried := spacefile.Carried(a.Files)
 		if !f.Shared {
-			err = spacefile.WriteNew(a.Files, root, spacefile.Project, header, project)
+			err = spacefile.WriteNew(carried, root, spacefile.Project, header, project)
 		} else {
-			err = spacefile.SetSandbox(a.Files, root, spacefile.Project, project.Sandbox, spacefile.ChangedKeys(core.Sandbox{}, project.Sandbox))
+			err = spacefile.SetSandbox(carried, root, spacefile.Project, project.Sandbox, spacefile.ChangedKeys(core.Sandbox{}, project.Sandbox))
 		}
 		if err != nil {
 			return
@@ -330,7 +405,7 @@ func (a *App) fileSpace(now time.Time, sp core.Space) {
 func oldSettings(fsys files.FS, root string, sp core.Space) (project, mine spacefile.Config, err error) {
 	mine.Sandbox = sp.Sandbox
 	if sp.SandboxFrom == core.SandboxFromRepository {
-		b, rerr := fsys.ReadFile(filepath.Join(root, spacefile.Dir, spacefile.OldSandboxName))
+		b, rerr := spacefile.ReadIn(fsys, root, filepath.Join(root, spacefile.Dir, spacefile.OldSandboxName))
 		switch {
 		case rerr == nil:
 			if project.Sandbox, err = spacefile.ReadOldSandbox(b); err != nil {
@@ -344,14 +419,8 @@ func oldSettings(fsys files.FS, root string, sp core.Space) (project, mine space
 	if err != nil {
 		return project, mine, fmt.Errorf("the old settings don't read: %w", err)
 	}
-	if cfg.Project.Command != spaceconfig.DefaultCommand {
-		project.Agent.Command = cfg.Project.Command
-	}
 	if cfg.Project.Dir != spaceconfig.DefaultDir {
 		project.Agent.Dir = cfg.Project.Dir
-	}
-	if cfg.CommandFrom == spaceconfig.LayerLocal {
-		mine.Agent.Command = cfg.Agent.Command
 	}
 	if cfg.DirFrom == spaceconfig.LayerLocal {
 		mine.Agent.Dir = cfg.Agent.Dir
@@ -406,12 +475,12 @@ func (a *App) lastCommitKept(root, rel string) (by, when string) {
 }
 
 func (a *App) lastCommitThen(root, rel string, then func(by, when string)) {
-	if !worktree.GitAt(a.Files, root) {
-		then("", "")
-		return
-	}
-	key, m := root+"\x00"+rel, &a.lastCommits
+	key, m, fsys := root+"\x00"+rel, &a.lastCommits, a.Files
 	a.background(func() {
+		if !worktree.GitAt(fsys, root) {
+			a.post(func() { then("", "") })
+			return
+		}
 		seen := a.readLastCommit(context.Background(), root, rel, a.now())
 		m.keep(key, seen)
 		a.post(func() {
@@ -469,6 +538,7 @@ func (a *App) spaceCreated(now time.Time, ev core.SpaceCreated) {
 	if !ok || sp.Path == "" {
 		return
 	}
+	a.localFor(sp)
 	root := expandPath(a.Files, sp.Path)
 	f, err := spacefile.Read(a.Files, root)
 	var keys []string
@@ -501,12 +571,30 @@ func (a *App) worktreeSettings(sp core.Space) (worktree.Settings, error) {
 		return worktree.Settings{}, err
 	}
 	home, _ := a.Files.UserHomeDir()
-	return worktree.Settings{Path: f.Worktree.Path, Home: home, OnCreate: f.Worktree.OnCreate, OnRemove: f.Worktree.OnRemove,
+	return worktree.Settings{Path: a.worktreePathInUse(sp, f.Worktree.Path), Home: home, OnCreate: f.Worktree.OnCreate, OnRemove: f.Worktree.OnRemove,
 		Env: a.scriptEnv}, nil
 }
 
+func (a *App) worktreePathInUse(sp core.Space, path string) string {
+	if path == "" {
+		return ""
+	}
+	st := a.State.Sandboxing
+	if spacesettings.Allowed(sp, st, "worktree.path", path) == nil {
+		return path
+	}
+	if v, ok := sp.Team.Applied["worktree.path"]; ok && v != "" && spacesettings.Allowed(sp, st, "worktree.path", v) == nil {
+		return v
+	}
+	return ""
+}
+
 func worktreeScript(fsys files.FS, sp core.Space, kind core.ScriptKind) core.Script {
-	for _, sc := range scriptsOf(fsys, sp) {
+	return scriptOfKind(scriptsOf(fsys, sp), kind)
+}
+
+func scriptOfKind(scripts []core.Script, kind core.ScriptKind) core.Script {
+	for _, sc := range scripts {
 		if sc.Kind == kind {
 			return sc
 		}

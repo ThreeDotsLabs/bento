@@ -158,6 +158,7 @@ func (h *helperRun) keep(paneID core.ID, id string) {
 type helperFront struct {
 	pgrp, program           int
 	password, passwordKnown bool
+	cwd                     string
 }
 
 func (a *App) keepsRunning() bool {
@@ -558,10 +559,12 @@ func (a *App) helperRelayReady(now time.Time, paneID core.ID, resume bool) bool 
 	if !a.keepsRunning() || a.hooks == nil || a.helperRun.liveRelay() != "" || a.startsInBento(paneID) {
 		return true
 	}
+	sp, _, _, _ := a.State.Pane(paneID)
 	a.background(func() {
 		_, err := a.helperRelay(context.Background())
+		read := a.readForStart(sp)
 		if err != nil && a.helperDoesntAnswer(err.Error()) {
-			a.post(func() { a.startAgent(a.now(), paneID, resume) })
+			a.post(func() { a.startWithRead(paneID, resume, read) })
 			return
 		}
 		a.post(func() {
@@ -570,7 +573,7 @@ func (a *App) helperRelayReady(now time.Time, paneID core.ID, resume bool) bool 
 				a.agentStartFailed(paneID, err)
 				return
 			}
-			a.startAgent(a.now(), paneID, resume)
+			a.startWithRead(paneID, resume, read)
 		})
 	})
 	return false
@@ -714,7 +717,7 @@ func (a *App) helperForeground(paneID core.ID) func(remenv.Front) {
 		if h.fg == nil {
 			h.fg = map[core.ID]helperFront{}
 		}
-		h.fg[paneID] = helperFront{pgrp: f.PID, program: f.Program, password: f.Password, passwordKnown: f.PasswordKnown}
+		h.fg[paneID] = helperFront{pgrp: f.PID, program: f.Program, password: f.Password, passwordKnown: f.PasswordKnown, cwd: f.Cwd}
 	}
 }
 
@@ -724,6 +727,16 @@ func (a *App) helperPasswordOf(paneID core.ID) (on, known bool) {
 	defer h.mu.Unlock()
 	f := h.fg[paneID]
 	return f.password, f.passwordKnown
+}
+
+func (a *App) helperShellDir(paneID core.ID) func() (string, bool) {
+	return func() (string, bool) {
+		h := &a.helperRun
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		cwd := h.fg[paneID].cwd
+		return cwd, cwd != ""
+	}
 }
 
 func (a *App) helperFrontOf(paneID core.ID) (pgrp, program int, ok bool) {

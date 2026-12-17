@@ -41,7 +41,7 @@ func CommandSettingWords(setting string) string {
 	case CommandFromSandboxing:
 		return "Space Settings › Sandbox"
 	case CommandFromMCP:
-		return "Space Settings › Tools and permissions"
+		return "Space Settings › MCP and permissions"
 	case CommandFromAccounts:
 		return "Settings › Accounts"
 	case CommandFromTask:

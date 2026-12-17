@@ -67,9 +67,12 @@ func (a *App) MCPSignInApp(url string) mcp.AppAsk {
 		case info.AppSecret && info.AppID == config.ClientID:
 			ask.Secret, ask.SecretFrom = true, mcp.AppFromBento
 		}
-		if ask.Port == 0 && info.AppID == config.ClientID {
-			ask.Port = info.AppPort
-		}
+	}
+	if ask.Port == 0 {
+		ask.Port = info.AppPort
+	}
+	if ask.Port == 0 && config != nil {
+		ask.Port = config.Port
 	}
 	ask.Needed = ask.Needed || ask.ClientID != "" || ask.Google
 	if ask.Needed {
@@ -123,9 +126,7 @@ func (a *App) signInApp(url string, typed, config *mcp.App) (*mcp.App, error) {
 		if typed.Secret == "" && cred.App.Usable() && cred.App.ClientID == typed.ClientID {
 			typed.Secret = cred.App.Secret
 		}
-		if typed.Port == 0 && cred.App.Usable() {
-			typed.Port = cred.App.Port
-		}
+		typed = mcp.ChooseApp(typed, cred.App, config)
 		cred.App = typed
 		if serr := store.Set(url, cred); serr != nil {
 			return nil, &mcp.SignInFailure{Kind: mcp.FailLocal, Detail: secretFailed("bento couldn't keep the app in the Keychain", serr)}
@@ -190,6 +191,9 @@ func (a *App) serveSandboxServers(pane core.ID, w http.ResponseWriter, req *http
 	_ = a.onLoop(req.Context(), func() {
 		old, ok := r.pane(pane)
 		if !ok {
+			return
+		}
+		if _, bound := a.tunnelRuleOfPane(pane); !bound {
 			return
 		}
 		var fresh []mcp.Server

@@ -15,18 +15,11 @@ var (
 		u.NoteDrawn(x.Card.ID, x.It.ID, core.FeedbackParamTitle, title)
 		u.NoteDrawn(x.Card.ID, x.It.ID, core.FeedbackParamText, body)
 		text := "### " + strings.TrimSpace(title) + "\n\n" + body
+		defer u.WithRowFiles(x.Id+":report", x.Card, x.It, core.FeedbackParamText, x.Card.Open())()
 		return u.GithubPreview(gtx, uiview.NotePlace{}, x.Id+":report", text, func(link string) { u.sink.Push(core.OpenURL{URL: link}) })
 	}}
 	feedbackWhoSection = rowSection{name: "who-reads", whole: true, lines: func(u *UI, _ *uiview.RowView) []uiview.MergeLine {
-		vis := core.FeedbackUnread
-		if u.feedbackSrc != nil {
-			vis = u.feedbackSrc.FeedbackVisibility()
-		}
-		login := u.feedbackLogin()
-		if login == "" {
-			login = "your GitHub account"
-		}
-		bold, rest := feedbackWhoReads(vis, login)
+		bold, rest := core.FeedbackPublicWords(u.feedbackLogin())
 		return []uiview.MergeLine{uiview.FactLine("who-reads", "On GitHub", bold+rest)}
 	}}
 	feedbackSections = []rowSection{gitWhySection, feedbackReportSection, feedbackWhoSection}

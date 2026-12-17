@@ -80,7 +80,7 @@ func (u *WindowView) holdBars(ag core.Agent) (bar, ask int8) {
 			return 0, 0
 		}
 		bar = uiview.SlotNote
-	case core.BarAtBudget:
+	case core.BarAtBudget, core.BarClose:
 		bar = uiview.SlotNote
 	default:
 		bar = uiview.SlotQuiet
@@ -94,7 +94,7 @@ func (u *WindowView) holdBars(ag core.Agent) (bar, ask int8) {
 func (u *WindowView) HoldRank(ag core.Agent) int {
 	a, _ := u.holdOf(ag)
 	switch a.Bar.Kind {
-	case core.BarCant:
+	case core.BarCant, core.BarClose:
 		return 3
 	case core.BarWent:
 		return 7
@@ -119,6 +119,8 @@ func (u *WindowView) holdBar(pane core.Pane, ag core.Agent) uiview.SlotView {
 		v.Accent, v.Icon, v.IconInk, v.Bold = uiview.SbAmber(), u.Icons().Info, uiview.SbAmber(), false
 	case core.BarWent:
 		v.Accent, v.IconInk, v.Bold = theme.BorderLight, theme.TextDim, false
+	case core.BarClose:
+		v.Accent, v.Icon, v.IconInk = uiview.SbAmber(), u.Icons().Info, uiview.SbAmber()
 	}
 	if btn := b.Button; btn != nil {
 		act := uiview.StripAction{Id: id + ":" + HoldSlug(btn.Label), Label: btn.Label, Tip: btn.Line, Do: func() { u.holdAnswer(ag, *btn) }}
@@ -370,9 +372,7 @@ func (u *WindowView) holdButtons(gtx layout.Context, pane core.Pane, ag core.Age
 			kit.Hspace(2),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return hw.keepMenu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.Tipped(gtx, "tooltip:"+id+":keep-more", "More ways to keep it held", func(gtx layout.Context) layout.Dimensions {
-						return u.IconButton(gtx, &hw.keepMore, id+":keep-more", u.Icons().Dropdown, hw.keepMenu.Area.Active(), 22)
-					})
+					return u.IconButton(gtx, &hw.keepMore, id+":keep-more", u.Icons().Dropdown, hw.keepMenu.Area.Active(), 22)
 				}, func() []menus.MenuItem {
 					return u.HoldKeepMenu(ag, a, func() {
 						w.Folded, w.byHand = true, true

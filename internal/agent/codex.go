@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"path/filepath"
 	"strings"
 	"time"
@@ -238,16 +239,28 @@ func CodexThreadName(fsys files.FS, home, sessionID string) string {
 	return name
 }
 
+const maxCodexIndex = 64 << 20
+
 func scanCodexIndex(fsys files.FS, home string, visit func(id, name string)) {
 	if home == "" {
 		return
 	}
-	f, err := fsys.Open(filepath.Join(home, "session_index.jsonl"))
+	r, err := fsys.OpenRoot(home)
+	if err != nil {
+		return
+	}
+	defer r.Close()
+	fr, err := files.Fence(r)
+	if err != nil {
+		return
+	}
+	defer fr.Close()
+	f, err := files.OpenPlain(fr, "session_index.jsonl")
 	if err != nil {
 		return
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(io.LimitReader(f, maxCodexIndex))
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
 		var e struct {

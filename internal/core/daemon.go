@@ -100,11 +100,11 @@ func (s *State) DaemonRow(now time.Time) DaemonRow {
 			r.Detail += " Each agent restarts when it is idle; then this one ends and " + BuildWords(s.HelperWaits) + "'s takes over."
 		}
 	case agents+shells == 0:
-		r.Detail = "It ends by itself 10 s after Bento is closed."
+		r.Detail = "Stops automatically 10 s after Bento closes."
 	case d.NoTray:
-		r.Detail = "What it keeps goes on in the background when Bento quits. This desktop shows no tray marks: this row is where it shows."
+		r.Detail = "Its tabs keep running in the background when Bento quits. This desktop has no system tray, so status is shown here."
 	default:
-		r.Detail = "What it keeps goes on in the background when Bento quits. It ends by itself 10 s after it keeps nothing and Bento is closed."
+		r.Detail = "Its tabs keep running in the background when Bento quits. Stops automatically 10 s after Bento closes with no tabs left."
 	}
 	return r
 }
@@ -113,7 +113,7 @@ func daemonSilentDetail(agents, shells int) string {
 	if agents+shells == 0 {
 		return "It keeps nothing."
 	}
-	return "It keeps " + keptCount(agents, shells) + ". Their tabs say how to go on."
+	return "Keeping " + keptCount(agents, shells) + ". Open their tabs for recovery options."
 }
 
 func daemonMeta(d *Daemon) string {
@@ -141,15 +141,15 @@ func SinceWords(t, now time.Time) string {
 }
 
 func (s *State) WhenBentoQuits(p Pane, wt Worktree) string {
-	if wt.RemEnv != "" || p.RemEnvTerm != "" {
+	if s.WorktreePlace(wt).ServerKeepsItsPrograms() || p.RemEnvTerm != "" {
 		name := "its remote environment"
 		if r, ok := s.RemEnv(wt.RemEnv); ok && r.Name != "" {
 			name = r.Name
 		}
-		return "Goes on, on " + name
+		return "Keeps running on " + name
 	}
 	if p.HelperTerm != "" {
-		return "Goes on in the background"
+		return "Keeps running in the background"
 	}
 	return "Ends with Bento: " + cmpOr(p.InBento, "it runs inside Bento")
 }

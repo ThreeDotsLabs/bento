@@ -32,6 +32,7 @@ const (
 	cardDotShowIn   = "show-in-settings"
 	cardDotKeyboard = "ask:keyboard"
 	cardMoreSession = "concierge-allow-session"
+	cardMoreShow    = "agent-allow-show"
 )
 
 func (u *ShipView) SheetTitle(card core.ApprovalCard, overview bool) (string, bool) {
@@ -74,7 +75,7 @@ func (u *ShipView) cardLogin(card core.ApprovalCard) string {
 			if site != "" && site != "GitHub" {
 				return ""
 			}
-			site, login = "GitHub", u.Pulls().GitHubAuth().Login
+			site, login = uiview.GitHubSite, u.HostAuthOf("").Login
 			continue
 		}
 		if it.Off || it.Kind.LeavesApp() == "" {
@@ -119,6 +120,8 @@ func (u *ShipView) CardSheet(gtx layout.Context, card, newer core.ApprovalCard, 
 			no = b.Label
 		case b.Name == "approve" && batch > 0:
 			a.More = append(a.More, asksheet.Item{ID: cid + ":approve", Label: b.Label, Line: b.Why, Off: b.Why != ""})
+		case b.Name == uiview.FeedbackSignInName:
+			a.Other = asksheet.Button{ID: cid + ":" + b.Name, Label: b.Label, Kind: kit.ButtonPlain}
 		case b.Name == uiview.HandOpenName && !b.Primary:
 			a.Other = asksheet.Button{ID: cid + ":" + b.Name, Label: b.Label, Kind: kit.ButtonPlain, Off: b.Why, Click: b.Click}
 		case b.Name == "send" || b.Name == "approve" && batch == 0 || b.Name == uiview.HandOpenName:
@@ -155,9 +158,16 @@ func (u *ShipView) CardSheet(gtx layout.Context, card, newer core.ApprovalCard, 
 		}
 		live := u.LiveCard(card)
 		a.Yes.Label, _ = u.shipFit(gtx, avail, before, live.ActionLabel(), live.ShortActionLabel(), "")
+		for _, sp := range live.TeamAllowSpaces() {
+			a.Under = append(a.Under, asksheet.Under{Label: core.TeamAllowVerb, Line: core.TeamAllowLine(sp)})
+		}
 		if offer, ok := u.State().SessionAllowOffer(card); ok && card.Blocked() == "" && !behind {
 			a.More = append(a.More, asksheet.Item{ID: cardMoreSession, Label: offer.Label,
 				Line: offer.Words.Line() + " " + uiview.UpperFirst(offer.Words.Not) + ".", Caution: true})
+		}
+		if offer, ok := u.State().ShowAllowOffer(card); ok && card.Blocked() == "" && !behind {
+			a.More = append(a.More, asksheet.Item{ID: cardMoreShow, Label: offer.Label,
+				Line: offer.Words.Line() + " " + uiview.UpperFirst(offer.Words.Not) + ".", Grants: true})
 		}
 	}
 	if wt != "" && a.Yes.Label != "" {
@@ -225,6 +235,10 @@ func (u *ShipView) cardSheetPress(gtx layout.Context, card core.ApprovalCard, o 
 		return
 	}
 	switch press.Kind {
+	case asksheet.PressOther:
+		if i := slices.IndexFunc(foot, func(b uiview.FootButton) bool { return b.Name == uiview.FeedbackSignInName }); i >= 0 && !o.Deaf {
+			foot[i].Do()
+		}
 	case asksheet.PressMore:
 		switch press.ID {
 		case cid + ":approve":
@@ -233,6 +247,10 @@ func (u *ShipView) cardSheetPress(gtx layout.Context, card core.ApprovalCard, o 
 		case cardMoreSession:
 			if card.Open() && card.Blocked() == "" && !o.Deaf {
 				u.Sink().Push(core.ApproveCard{CardID: card.ID, AllowSession: true, At: gtx.Now})
+			}
+		case cardMoreShow:
+			if card.Open() && card.Blocked() == "" && !o.Deaf {
+				u.Sink().Push(core.ApproveCard{CardID: card.ID, AllowShow: true, At: gtx.Now})
 			}
 		}
 	case asksheet.PressDots:

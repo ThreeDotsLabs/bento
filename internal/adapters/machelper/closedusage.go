@@ -93,7 +93,7 @@ func (r *relay) sendUsage(write func(*remenvv1.ServerFrame) error, sent uint64, 
 func usageOf(r *remenvv1.UsageReport) remenv.UsageReport {
 	u := remenv.UsageReport{Seq: r.GetSeq(), TerminalID: r.GetTerminalId(), Account: r.GetAccount(), Model: r.GetModel(),
 		Input: r.GetInput(), Output: r.GetOutput(), CacheRead: r.GetCacheRead(), CacheWrite: r.GetCacheWrite(),
-		Failed: r.GetFailed(), Unread: r.GetUnread(), At: r.GetAt().AsTime(), Lost: r.GetLost()}
+		Failed: r.GetFailed(), Unread: r.GetUnread(), At: r.GetAt().AsTime(), Lost: r.GetLost(), Hold: remenv.HoldWord(r.GetHold())}
 	for _, l := range r.GetLimits() {
 		u.Limits = append(u.Limits, remenv.RemEnvLimit{Kind: l.GetKind(), Scope: l.GetScope(), Percent: l.GetPercent(), ResetsAt: l.GetResetsAt().AsTime()})
 	}
@@ -104,7 +104,7 @@ func keptAllowances(as []remenv.Allowance) *remenvv1.KeptAllowances {
 	ka := &remenvv1.KeptAllowances{}
 	for _, a := range as {
 		ka.Allowances = append(ka.Allowances, &remenvv1.KeptAllowance{TerminalId: a.TerminalID, Held: a.Held, Sentence: a.Sentence,
-			Limitless: a.Limitless, Left: a.Left, AtLimit: a.AtLimit})
+			Limitless: a.Limitless, Left: a.Left, AtLimit: a.AtLimit, Ended: a.Ended})
 	}
 	return ka
 }

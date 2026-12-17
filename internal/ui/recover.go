@@ -176,7 +176,7 @@ func (u *UI) brokenButtons(gtx layout.Context, b *brokenScreen) layout.Dimension
 			return func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return kit.SmallIconColour(gtx, u.icons.Megaphone, 16, ink)
+						return kit.SmallIconColour(gtx, u.icons.Feedback, 16, ink)
 					}),
 					kit.Hspace(6),
 					layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, ink, "Share Feedback on GitHub ↗").Layout),

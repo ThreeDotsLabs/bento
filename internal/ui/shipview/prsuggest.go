@@ -23,22 +23,23 @@ func (u *ShipView) PrWant(wt core.Worktree) (core.PRWant, bool) {
 	return u.Pulls().PRWant(wt.ID)
 }
 
-func (u *ShipView) prSuggestMark(gtx layout.Context, spaceName string, wt core.Worktree, click *widget.Clickable) layout.Dimensions {
+func (u *ShipView) prSuggestMark(gtx layout.Context, spaceName string, wt core.Worktree, m *uiview.PRMarks) layout.Dimensions {
 	if _, ok := u.PrWant(wt); !ok {
 		return layout.Dimensions{}
 	}
-	if click.Clicked(gtx) {
-		u.Sink().Push(core.OpenWorktree{ID: wt.ID})
+	if m.Suggest.Clicked(gtx) {
 		u.OpenCreatePR(wt)
 	}
 	id := fmt.Sprintf("pr-suggest:%s/%s", spaceName, wt.Branch)
-	return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.Ringed(gtx, click, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions { return u.prSuggestFace(gtx, id, wt, click) })
+	return u.RowMark(gtx, &m.Suggest, &m.WantTip, id, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return u.Ringed(gtx, &m.Suggest, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions { return u.prSuggestFace(gtx, id, wt, &m.Suggest) })
+		})
 	})
 }
 
 func (u *ShipView) prSuggestFace(gtx layout.Context, id string, wt core.Worktree, click *widget.Clickable) layout.Dimensions {
-	return click.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
+	return kit.LabelBox(gtx, id, func(gtx layout.Context) layout.Dimensions {
 		m := layout.Inset{Left: 3, Right: 3, Top: 1, Bottom: 1}
 		rec := op.Record(gtx.Ops)
 		dims := m.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -60,7 +61,7 @@ func (u *ShipView) prSuggestFace(gtx layout.Context, id string, wt core.Worktree
 			})(gtx)
 		}
 		return dims
-	}))
+	})
 }
 
 func (u *ShipView) PrWantTooltip(gtx layout.Context, w core.PRWant, written *core.PRDraft) layout.Dimensions {
@@ -83,10 +84,10 @@ func (u *ShipView) PrWantTooltip(gtx layout.Context, w core.PRWant, written *cor
 		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, where).Layout),
 		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, ahead).Layout),
 	}
-	hint := "Click the mark to create one"
+	hint := "Create pull request"
 	if written != nil {
 		lines = append(lines, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Description written by "+written.By+" "+uiview.Ago(gtx.Now, written.At)).Layout))
-		hint = "Click the mark to review and create"
+		hint = "Review and create pull request"
 	}
 	lines = append(lines, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, hint).Layout))
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)

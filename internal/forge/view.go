@@ -43,12 +43,15 @@ type CreatePRInfo struct {
 }
 
 type Page struct {
-	PR       *Detail
-	Files    []PRFile
-	FilesErr string
-	Issue    *IssueDetail
-	Read     DetailRead
-	Off      string
+	Host      HostView
+	Repo      Repo
+	PR        *Detail
+	Files     []PRFile
+	FilesErr  string
+	Issue     *IssueDetail
+	Read      DetailRead
+	Off       string
+	HostState HostState
 }
 
 type Words struct {
@@ -72,6 +75,8 @@ const (
 )
 
 type HostView struct {
+	Kind  Kind
+	Host  string
 	Words Words
 	Lacks map[Capability]string
 }
@@ -81,7 +86,33 @@ func (h HostView) Can(c Capability) (bool, string) {
 	return !lacks, why
 }
 
-var GitHubView = HostView{Words: GitHubWords}
+func (h HostView) IsGitHub() bool { return h.Kind == KindGitHub }
+
+func (h HostView) IsGitLab() bool { return h.Kind == KindGitLab }
+
+func (h HostView) IsUnknown() bool { return h.Kind == KindUnknown }
+
+var GitHubView = HostView{Kind: KindGitHub, Host: "github.com", Words: GitHubWords}
+
+func UnknownWords(host string) Words {
+	site := host
+	if site == "" {
+		site = "code host"
+	}
+	return Words{Site: site, PR: "pull request", PRs: "pull requests", PRTitle: "Pull Request", PRsTitle: "Pull Requests", Short: "PR", RefMark: "#", Update: "Update Branch"}
+}
+
+func UnknownView(host string) HostView {
+	return HostView{Kind: KindUnknown, Host: host, Words: UnknownWords(host)}
+}
+
+func UnsupportedView(kind Kind, host string) HostView {
+	w := UnknownWords(host)
+	if s := kind.SiteName(); s != "" {
+		w.Site = s
+	}
+	return HostView{Kind: kind, Host: host, Words: w}
+}
 
 type HostSignIn struct {
 	Host                       string

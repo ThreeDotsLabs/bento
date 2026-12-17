@@ -614,11 +614,294 @@ func (h remEnvRoot) Open(name string) (files.File, error) {
 	}
 	return h.r.Open(filepath.Join(h.dir, name))
 }
+
+func (h remEnvRoot) in(op, name string) (string, error) {
+	if !filepath.IsLocal(name) {
+		return "", &fs.PathError{Op: op, Path: name, Err: fs.ErrInvalid}
+	}
+	return filepath.Join(h.dir, name), nil
+}
+
+func (h remEnvRoot) OpenFile(name string, flag int, perm fs.FileMode) (files.File, error) {
+	p, err := h.in("open", name)
+	if err != nil {
+		return nil, err
+	}
+	return h.r.OpenFile(p, flag, perm)
+}
+
+func (h remEnvRoot) Lstat(name string) (fs.FileInfo, error) {
+	p, err := h.in("lstat", name)
+	if err != nil {
+		return nil, err
+	}
+	return h.r.Lstat(p)
+}
+
+func (h remEnvRoot) MkdirAll(name string, perm fs.FileMode) error {
+	p, err := h.in("mkdir", name)
+	if err != nil {
+		return err
+	}
+	return h.r.MkdirAll(p, perm)
+}
+
+func (h remEnvRoot) Symlink(target, link string) error {
+	p, err := h.in("symlink", link)
+	if err != nil {
+		return err
+	}
+	return h.r.Symlink(target, p)
+}
+
+func (h remEnvRoot) Rename(from, to string) error {
+	f, err := h.in("rename", from)
+	if err != nil {
+		return err
+	}
+	t, err := h.in("rename", to)
+	if err != nil {
+		return err
+	}
+	return h.r.Rename(f, t)
+}
+
+func (h remEnvRoot) Remove(name string) error {
+	p, err := h.in("remove", name)
+	if err != nil {
+		return err
+	}
+	info, err := h.r.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return h.r.Remove(p)
+	}
+	return h.RemoveAllNoFollow(name)
+}
+
 func (h remEnvRoot) FS() fs.FS {
 	sub, _ := fs.Sub(remEnvFS{h.r}, strings.TrimPrefix(h.dir, "/"))
 	return sub
 }
 func (h remEnvRoot) Close() error { return nil }
+
+func (h remEnvRoot) Fenced(deny ...string) (files.Root, error) {
+	f := remEnvFenced{remEnvRoot: h}
+	for _, d := range deny {
+		if fi, err := h.r.Lstat(d); err == nil {
+			f.deny = append(f.deny, fi)
+		}
+		if _, there, ok, err := h.r.on(d); ok && err == nil {
+			f.denyThere = append(f.denyThere, there)
+		}
+	}
+	return f, nil
+}
+
+type remEnvFenced struct {
+	remEnvRoot
+	deny      []fs.FileInfo
+	denyThere []string
+}
+
+func (f remEnvFenced) call(c remenv.FencedCall) (remenv.FencedResult, error) {
+	api, there, _, err := f.r.on(f.dir)
+	if err != nil {
+		return remenv.FencedResult{}, err
+	}
+	c.Dir, c.Deny = there, f.denyThere
+	ctx, cancel := callCtx()
+	defer cancel()
+	res, err := api.Fenced(ctx, c)
+	return res, f.r.drop(filepath.Join(f.dir, c.Name), err)
+}
+
+func (f remEnvFenced) older(op, name string) error {
+	where := "its remote environment"
+	if id, _, ok := remEnvSplit(f.dir); ok {
+		if h, known := f.r.dir.get(core.ID(id)); known {
+			where = h.Name
+		}
+	}
+	return &fs.PathError{Op: op, Path: filepath.Join(f.dir, name), Err: fmt.Errorf("bento's server on %s is older: it can't write in a worktree without following a link an agent may have put there, so bento writes nothing there until it is updated to revision %d (Update in Settings › Remote Environments): %w: %w", where, remenvapi.FencedSince, remenv.ErrNoFenced, files.ErrFenced)}
+}
+
+func (f remEnvFenced) info(fi remenv.FileInfo, name string) fs.FileInfo {
+	if fi.Name == "" {
+		fi.Name = filepath.Base(name)
+	}
+	return remEnvInfo{f: fi, name: fi.Name}
+}
+
+type lastPart int
+
+const (
+	lastFolder lastPart = iota
+	lastNoLink
+	lastAny
+)
+
+func (f remEnvFenced) held(op, name string, last lastPart) error {
+	if !filepath.IsLocal(name) {
+		return &fs.PathError{Op: op, Path: name, Err: fs.ErrInvalid}
+	}
+	parts := strings.Split(filepath.Clean(name), string(filepath.Separator))
+	if slices.ContainsFunc(parts, files.IsGitName) {
+		return &fs.PathError{Op: op, Path: filepath.Join(f.dir, name), Err: files.ErrFenced}
+	}
+	at := f.dir
+	for i, p := range parts {
+		at = filepath.Join(at, p)
+		fi, err := f.r.Lstat(at)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		link := fi.Mode()&fs.ModeSymlink != 0
+		if i == len(parts)-1 && last != lastFolder {
+			if link && last == lastNoLink {
+				return &fs.PathError{Op: op, Path: at, Err: files.ErrFenced}
+			}
+			return nil
+		}
+		if link || !fi.IsDir() {
+			return &fs.PathError{Op: op, Path: at, Err: fmt.Errorf("a link or a file in a folder's place: %w", files.ErrFenced)}
+		}
+		for _, d := range f.deny {
+			same, known := files.SameFile(fi, d)
+			if !known {
+				return &fs.PathError{Op: op, Path: at, Err: fmt.Errorf("the remote environment's server doesn't say which folder this is, so bento can't tell it from the git folder (update bento's server there): %w", files.ErrFenced)}
+			}
+			if same {
+				return &fs.PathError{Op: op, Path: at, Err: files.ErrFenced}
+			}
+		}
+	}
+	return nil
+}
+
+func (f remEnvFenced) Open(name string) (files.File, error) {
+	return f.OpenFile(name, os.O_RDONLY, 0)
+}
+
+func (f remEnvFenced) OpenFile(name string, flag int, perm fs.FileMode) (files.File, error) {
+	full := filepath.Join(f.dir, name)
+	write := flag&(os.O_WRONLY|os.O_RDWR) != 0
+	res, err := f.call(remenv.FencedCall{Op: remenv.FencedRead, Name: name})
+	if errors.Is(err, remenv.ErrNoFenced) {
+		if write {
+			return nil, f.older("open", name)
+		}
+		if err := f.held("open", name, lastNoLink); err != nil {
+			return nil, err
+		}
+		return f.remEnvRoot.OpenFile(name, flag, perm)
+	}
+	missing := errors.Is(err, fs.ErrNotExist)
+	switch {
+	case missing && (!write || flag&os.O_CREATE == 0):
+		return nil, err
+	case err == nil && flag&(os.O_CREATE|os.O_EXCL) == os.O_CREATE|os.O_EXCL:
+		return nil, &fs.PathError{Op: "open", Path: full, Err: fs.ErrExist}
+	case err != nil && !missing:
+		return nil, err
+	}
+	file := &remEnvFile{fsys: f.r, name: full, write: write, perm: perm}
+	if !missing {
+		file.info = f.info(res.Info, name)
+		if !write || flag&os.O_TRUNC == 0 {
+			file.data = res.Data
+		}
+		file.perm = res.Info.Mode.Perm()
+	}
+	if write {
+		file.save = func(data []byte, mode fs.FileMode) error {
+			_, err := f.call(remenv.FencedCall{Op: remenv.FencedWrite, Name: name, Data: data, Mode: mode})
+			return err
+		}
+		if flag&os.O_APPEND != 0 {
+			file.off = int64(len(file.data))
+		}
+		if missing || flag&os.O_TRUNC != 0 {
+			if err := file.save(nil, file.perm); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return file, nil
+}
+
+func (f remEnvFenced) Lstat(name string) (fs.FileInfo, error) {
+	res, err := f.call(remenv.FencedCall{Op: remenv.FencedLstat, Name: name})
+	if errors.Is(err, remenv.ErrNoFenced) {
+		if err := f.held("lstat", name, lastAny); err != nil {
+			return nil, err
+		}
+		return f.remEnvRoot.Lstat(name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return f.info(res.Info, name), nil
+}
+
+func (f remEnvFenced) ReadDir(name string) ([]fs.DirEntry, error) {
+	res, err := f.call(remenv.FencedCall{Op: remenv.FencedList, Name: name})
+	if errors.Is(err, remenv.ErrNoFenced) {
+		if err := f.held("readdir", name, lastFolder); err != nil {
+			return nil, err
+		}
+		return fs.ReadDir(f.remEnvRoot.FS(), filepath.ToSlash(name))
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]fs.DirEntry, 0, len(res.Entries))
+	for _, e := range res.Entries {
+		out = append(out, fs.FileInfoToDirEntry(remEnvInfo{f: e, name: e.Name}))
+	}
+	slices.SortFunc(out, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	return out, nil
+}
+
+func (f remEnvFenced) Readlink(name string) (string, error) {
+	res, err := f.call(remenv.FencedCall{Op: remenv.FencedReadlink, Name: name})
+	if errors.Is(err, remenv.ErrNoFenced) {
+		if err := f.held("readlink", name, lastAny); err != nil {
+			return "", err
+		}
+		return f.r.Readlink(filepath.Join(f.dir, name))
+	}
+	return res.Link, err
+}
+
+func (f remEnvFenced) write(op, name string, c remenv.FencedCall) error {
+	_, err := f.call(c)
+	if errors.Is(err, remenv.ErrNoFenced) {
+		return f.older(op, name)
+	}
+	return err
+}
+
+func (f remEnvFenced) MkdirAll(name string, perm fs.FileMode) error {
+	return f.write("mkdir", name, remenv.FencedCall{Op: remenv.FencedMkdir, Name: name})
+}
+
+func (f remEnvFenced) Symlink(target, link string) error {
+	return f.write("symlink", link, remenv.FencedCall{Op: remenv.FencedSymlink, Name: link, To: target})
+}
+
+func (f remEnvFenced) Rename(from, to string) error {
+	return f.write("rename", from, remenv.FencedCall{Op: remenv.FencedRename, Name: from, To: to})
+}
+
+func (f remEnvFenced) Remove(name string) error {
+	return f.write("remove", name, remenv.FencedCall{Op: remenv.FencedRemove, Name: name})
+}
 
 func (h remEnvRoot) RemoveAllNoFollow(rel string) error {
 	api, remote, _, err := h.r.on(h.dir)
@@ -640,6 +923,7 @@ type remEnvFile struct {
 	dirty bool
 	perm  fs.FileMode
 	dir   []fs.DirEntry
+	save  func([]byte, fs.FileMode) error
 }
 
 func (f *remEnvFile) Name() string { return f.name }
@@ -719,6 +1003,9 @@ func (f *remEnvFile) Sync() error {
 		return nil
 	}
 	f.dirty = false
+	if f.save != nil {
+		return f.save(bytes.Clone(f.data), f.perm)
+	}
 	return f.fsys.WriteFile(f.name, bytes.Clone(f.data), f.perm)
 }
 func (f *remEnvFile) Chmod(mode fs.FileMode) error {

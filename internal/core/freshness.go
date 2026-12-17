@@ -29,11 +29,11 @@ type FreshnessSettings struct {
 	Above             int           `json:"above,omitempty"`
 	Merged            MergedMode    `json:"merged,omitempty"`
 	FetchOff          bool          `json:"fetchOff,omitempty"`
-	ShowAhead         bool          `json:"showAhead,omitempty"`
+	AheadOff          bool          `json:"aheadOff,omitempty"`
 	HintDone          bool          `json:"hintDone,omitempty"`
 	DirtyOff          bool          `json:"dirtyOff,omitempty"`
 	DirtyHideWorking  bool          `json:"dirtyHideWorking,omitempty"`
-	PRSlim            bool          `json:"prSlim,omitempty"`
+	PRNumbersOff      bool          `json:"prNumbersOff,omitempty"`
 	DirtyHintDone     bool          `json:"dirtyHintDone,omitempty"`
 	PRSuggest         PRSuggestMode `json:"prSuggest,omitempty"`
 	HideMerged        bool          `json:"hideMerged,omitempty"`
@@ -41,6 +41,10 @@ type FreshnessSettings struct {
 	MergeAgentPrompt  string        `json:"mergeAgentPrompt,omitempty"`
 	RebaseAgentPrompt string        `json:"rebaseAgentPrompt,omitempty"`
 }
+
+func (f FreshnessSettings) ShowsAhead() bool { return !f.AheadOff }
+
+func (f FreshnessSettings) ShowsPRNumbers() bool { return !f.PRNumbersOff }
 
 func (f FreshnessSettings) ShowsDirty() bool { return !f.DirtyOff }
 
@@ -93,6 +97,7 @@ type Freshness struct {
 	PushedHead    string
 	PushedAhead   int
 	PushedAt      time.Time
+	OwnMerges     bool
 	StackWhy      string
 	Check         *PullCheck
 	Uncommitted   []string
@@ -113,7 +118,7 @@ func (f Freshness) Unpushed() int {
 }
 
 func (f Freshness) UpdateMerges() bool {
-	return !f.IsBase && f.Pushed && f.PushedAhead > 0
+	return f.OwnMerges || !f.IsBase && f.Pushed && f.PushedAhead > 0
 }
 
 func (f Freshness) UpdateDue() UpdateHow {

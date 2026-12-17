@@ -43,6 +43,7 @@ __attribute__ ((visibility ("hidden"))) void gio_init(void);
 __attribute__ ((visibility ("hidden"))) CFTypeRef gio_createView(int presentWithTrans);
 __attribute__ ((visibility ("hidden"))) CFTypeRef gio_createWindow(CFTypeRef viewRef, CGFloat width, CGFloat height);
 __attribute__ ((visibility ("hidden"))) void gio_viewSetHandle(CFTypeRef viewRef, uintptr_t handle);
+__attribute__ ((visibility ("hidden"))) void gio_fitShadow(CFTypeRef windowRef);
 
 static void writeClipboard(CFTypeRef str) {
 	@autoreleasepool {
@@ -401,19 +402,33 @@ func (w *window) contextView() C.CFTypeRef {
 	return w.view
 }
 
-func (w *window) ReadClipboard() {
-	pasteboardWrites.Wait() // what was just copied, not what was there before
+// pasteboardRead reads the pasteboard's text: a var, so a test can
+// hold the pasteboard's answer.
+var pasteboardRead = func() string {
 	cstr := C.readClipboard()
 	if cstr != 0 {
 		defer C.CFRelease(cstr)
 	}
-	content := nsstringToString(cstr)
-	w.ProcessEvent(transfer.DataEvent{
-		Type: "application/text",
-		Open: func() io.ReadCloser {
-			return io.NopCloser(strings.NewReader(content))
-		},
-	})
+	return nsstringToString(cstr)
+}
+
+// ReadClipboard reads the pasteboard off the main thread, as
+// pasteboardWrites write it: its server keeps a read waiting on a busy
+// Mac too (1.7 s on 2026-12-15), and ReadClipboard is called in a frame.
+// The text comes back to the main thread as a DataEvent, as a key does.
+func (w *window) ReadClipboard() {
+	go func() {
+		pasteboardWrites.Wait() // what was just copied, not what was there before
+		content := pasteboardRead()
+		w.runOnMain(func() {
+			w.ProcessEvent(transfer.DataEvent{
+				Type: "application/text",
+				Open: func() io.ReadCloser {
+					return io.NopCloser(strings.NewReader(content))
+				},
+			})
+		})
+	}()
 }
 
 // pasteboardWrites write the pasteboard off the main thread: the
@@ -1030,7 +1045,7 @@ func (w *window) draw() {
 	cfg := configFor(w.scale)
 	w.ProcessEvent(frameEvent{
 		FrameEvent: FrameEvent{
-			Now:    time.Now(),
+			Now:    pacedNow(time.Now()),
 			Size:   sz,
 			Metric: cfg,
 		},
@@ -1136,6 +1151,7 @@ func newWindow(win *callbacks, options []Option) {
 		}
 		nextTopLeft = C.cascadeTopLeftFromPoint(window, nextTopLeft)
 		C.makeFirstResponder(window, w.view)
+		C.gio_fitShadow(window)
 		// makeKeyAndOrderFront assumes ownership of our window reference.
 		C.makeKeyAndOrderFront(window)
 	})

@@ -160,12 +160,23 @@ func (a *App) modelProxy(paneID core.ID, b keyBinding, path string, w http.Respo
 	if !b.test && !b.ask && modelAnswerPath(path) && !a.wait(ctx, held) {
 		return
 	}
+	if !b.test && !b.ask && modelAnswerPath(path) {
+		end, ok := a.beginAnswer(ctx, paneID, held.committed)
+		if !ok {
+			return
+		}
+		defer end()
+	}
 	refuse := func(code int, kind, msg string) {
 		if held.committed {
 			streamError(w, nil, kind, msg)
 			return
 		}
 		proxyRefuse(w, code, kind, msg)
+	}
+	if b.refused != nil {
+		refuse(http.StatusForbidden, "permission_error", b.refused.Error())
+		return
 	}
 	var key secrets.Value
 	if !b.passive {

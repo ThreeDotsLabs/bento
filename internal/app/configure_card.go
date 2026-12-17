@@ -41,7 +41,7 @@ func (a *App) takeSecret(item core.ID) (secrets.Value, bool) {
 	return v, ok && !v.Empty()
 }
 
-func secretItem(space, name string) string { return space + "." + name }
+func secretItem(space, name string) string { return core.SecretItem(space, name) }
 
 func (a *App) setKeychainSecret(item, value string) error {
 	return a.secrets().add(secretsService, item, value)
@@ -117,10 +117,46 @@ func (a *App) executeChangeSetting(now time.Time, it core.ApprovalItem, done row
 		a.executeSecret(it, ch, done)
 		return
 	}
+	if ch.Key == core.RepoTrustKey {
+		a.executeRepoTrust(now, it, ch, done)
+		return
+	}
 	before := a.lastChangeID(ch)
 	if err := a.writeSettingChange(now, ch); err != nil {
 		done.onErr(err)
 		return
 	}
 	done(rowResult{Out: a.changeOut(ch, before)})
+}
+
+func (a *App) executeRepoTrust(now time.Time, it core.ApprovalItem, ch core.SettingChange, done rowDone) {
+	card, ok := a.applyingCardOf(it.ID)
+	if !ok {
+		done.onErr(errors.New("only you set a repository Trusted or Restricted, on an agent's card you approve: this row isn't on one"))
+		return
+	}
+	before := a.lastChangeID(ch)
+	cmd := core.SetRepoTrust{SpaceID: ch.SpaceID, Trusted: ch.Value == core.RepoTrustTrusted, Asker: core.TrustByCard,
+		CardID: card, ItemID: it.ID, Via: core.TrustViaCard}
+	if err := a.Dispatch(now, cmd); err != nil {
+		done.onErr(err)
+		return
+	}
+	if got := a.State.RepoTrustOf(ch.SpaceID).Trusted; got != cmd.Trusted {
+		done.onErr(fmt.Errorf("couldn't set %s's repository %s", ch.SpaceName, map[bool]string{true: "Trusted", false: "Restricted"}[cmd.Trusted]))
+		return
+	}
+	done(rowResult{Out: a.changeOut(ch, before)})
+}
+
+func (a *App) applyingCardOf(itemID core.ID) (core.ID, bool) {
+	for _, c := range a.State.Approvals {
+		if c.State != core.CardApplying {
+			continue
+		}
+		if _, ok := c.Item(itemID); ok {
+			return c.ID, true
+		}
+	}
+	return "", false
 }
