@@ -1,7 +1,7 @@
 {
   "releases": [
     {
-      "version": "0.2.2",
+      "version": "0.2.3",
       "date": "2026-12-21",
       "tldr": "See what an update brings before you take it, let a sandbox reach only the addresses you list, and more",
       "highlights": [
@@ -105,7 +105,7 @@
           ]
         },
         {
-          "headline": "A network made of your own parts needs bento 0.2.2 everywhere",
+          "headline": "A network made of your own parts needs bento 0.2.3 everywhere",
           "authors": [
             "roblaszczak"
           ]

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"image"
 	"strings"
 	"time"
@@ -37,6 +38,8 @@ func (u *UI) SetIcon(plain paint.ImageOp) { u.icon = plain }
 
 const startReturnGuard = 600 * time.Millisecond
 
+const startExamplesIndent = 12
+
 const startBodyWidth = 920
 
 const startLineHeight = 1.45
@@ -49,21 +52,22 @@ const (
 	startCardPadY = 18
 )
 
-const startLeadWidth = 84
+const startLeadWidth = 92
 
 const (
 	startTitle          = "Welcome to Bento!"
 	startSub            = "Set up your agents and spaces."
-	startConcierge      = "An agent that sets up Bento for you. It asks about your projects and how you work."
-	startCan            = "set up your project, how agents run, GitHub, notifications and keys."
-	startAsksFirst      = "nothing changes until you press Approve."
-	startCant           = "run commands, edit your files or change what it may do. It reads a folder only once you allow it."
-	startSetUpLabel     = "Set Up Everything with the Concierge"
+	startConcierge      = "Tell it how you work, in your own words. It asks what it still needs to know and sets up Bento to match."
+	startYouGet         = "your projects, how agents run, GitHub, notifications and keys set up for the way you work, one repo or ten."
+	startYouApprove     = "every change before it happens. You see them in one list, and nothing changes until you press Approve."
+	startCant           = "run commands, edit your files or change what it may do. It reads a folder only after you allow it."
+	startExamplesLead   = "It handles setups like these:"
+	startSetUpLabel     = "Set Up with the Concierge"
 	startSetUpLine      = `Opens it and sends "` + core.SetUpMessage + `"`
 	startGoOnLabel      = "Continue with the Concierge"
 	startGoOnLine       = ""
 	startHandTitle      = "Do it yourself"
-	startConciergeTitle = "Ask the Concierge"
+	startConciergeTitle = "Let the Concierge set it up for you"
 	startHandLine       = "Add your project as a space, then take a look at Settings."
 	startWhyNone        = "The Concierge isn't available in this window."
 )
@@ -80,6 +84,15 @@ var startWhyNoProgram = func() string {
 	}
 	return "Needs " + strings.Join(names, ", ") + " installed on this Mac."
 }()
+
+var startExamples = []string{
+	"One project, nothing special",
+	"Several repos that one agent works across",
+	"One AGENTS.md shared by every project",
+	"Agents in a Docker sandbox",
+	"Projects on a remote machine",
+	"Claude Code for some projects, Codex for others",
+}
 
 var handWays = []struct {
 	id, label, line string
@@ -343,7 +356,11 @@ func (u *UI) startInput(gtx layout.Context) {
 		if u.Modal() != "" || gtx.Now.Sub(v.shownAt) < startReturnGuard {
 			continue
 		}
-		u.startNewSpace()
+		if u.conciergeSetUpWhy() == "" {
+			u.setUpWithConcierge(fromStartScreen)
+		} else {
+			u.startNewSpace()
+		}
 	}
 }
 
@@ -408,8 +425,8 @@ type startWay struct {
 
 func (u *UI) startWays(gtx layout.Context, two bool) layout.Dimensions {
 	ways := []startWay{
-		{"start:way:hand", u.startHandHead, u.startHandMain, u.startHandRest},
 		{"start:way:concierge", u.startConciergeHead, u.startConciergeMain, u.startConciergeRest},
+		{"start:way:hand", u.startHandHead, u.startHandMain, u.startHandRest},
 	}
 	width, gap := gtx.Constraints.Max.X, gtx.Dp(startCardGap)
 	padX, padY := gtx.Dp(startCardPadX), gtx.Dp(startCardPadY)
@@ -485,20 +502,37 @@ func (u *UI) startPara(id, text string) layout.Widget {
 	}
 }
 
-func (u *UI) startWayHead(gtx layout.Context, title, id, text string) layout.Dimensions {
+func (u *UI) startWayHead(gtx layout.Context, title layout.Widget, id, text string) layout.Dimensions {
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, title).Layout),
+		layout.Rigid(title),
 		kit.Vspace(10),
 		layout.Rigid(u.startPara(id, text)),
 	)
 }
 
 func (u *UI) startConciergeHead(gtx layout.Context) layout.Dimensions {
-	return u.startWayHead(gtx, startConciergeTitle, "start:concierge-what", startConcierge)
+	title := func(gtx layout.Context) layout.Dimensions {
+		words := u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, startConciergeTitle)
+		words.MaxLines = 2
+		m := op.Record(gtx.Ops)
+		line := words
+		line.MaxLines = 1
+		side := line.Layout(gtx).Size.Y
+		m.Stop()
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+			layout.Rigid(u.Area("start:concierge-mark", func(gtx layout.Context) layout.Dimensions {
+				return kit.ConciergeMark(gtx, side, theme.Text)
+			})),
+			kit.Hspace(8),
+			layout.Flexed(1, u.Area("start:concierge-title", words.Layout)),
+		)
+	}
+	return u.startWayHead(gtx, title, "start:concierge-what", startConcierge)
 }
 
 func (u *UI) startHandHead(gtx layout.Context) layout.Dimensions {
-	return u.startWayHead(gtx, startHandTitle, "start:hand-line", startHandLine)
+	title := u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, startHandTitle).Layout
+	return u.startWayHead(gtx, title, "start:hand-line", startHandLine)
 }
 
 func (u *UI) startConciergeMain(gtx layout.Context) layout.Dimensions {
@@ -513,7 +547,7 @@ func (u *UI) startConciergeMain(gtx layout.Context) layout.Dimensions {
 			if why != "" {
 				return u.DisabledButton(gtx, id, label, why)
 			}
-			return u.Button(gtx, &u.start.setUp, id, label, false)
+			return u.Button(gtx, &u.start.setUp, id, label, true)
 		}),
 		kit.Vspace(6),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -544,9 +578,11 @@ func (u *UI) startConciergeRest(gtx layout.Context) layout.Dimensions {
 		})
 	}
 	kids := []layout.FlexChild{
-		fact("start:can", "Can", startCan),
-		fact("start:asks-first", "Asks first", startAsksFirst),
-		fact("start:cant", "Can't", startCant),
+		fact("start:you-get", "You get", startYouGet),
+		fact("start:you-approve", "You approve", startYouApprove),
+		fact("start:cant", "It can't", startCant),
+		kit.Vspace(8),
+		layout.Rigid(u.startExamples),
 	}
 	if runs := u.conciergeRunsLine(); runs != "" && u.conciergeRunsOwn() && u.conciergeSetUpWhy() == "" {
 		kids = append(kids, kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -556,6 +592,53 @@ func (u *UI) startConciergeRest(gtx layout.Context) layout.Dimensions {
 		}))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
+}
+
+func (u *UI) startExamples(gtx layout.Context) layout.Dimensions {
+	line := func(i int) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			l := u.Dim(startExamples[i])
+			l.MaxLines, l.LineHeightScale = 0, startLineHeight
+			return layout.Inset{Bottom: 2}.Layout(gtx, u.Area(fmt.Sprintf("start:example:%d", i), l.Layout))
+		})
+	}
+	column := func(from, to int) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			kids := make([]layout.FlexChild, 0, to-from)
+			for i := from; i < to; i++ {
+				kids = append(kids, line(i))
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
+		}
+	}
+	widest, gap, indent := 0, gtx.Dp(16), gtx.Dp(startExamplesIndent)
+	measure := gtx
+	measure.Constraints = layout.Constraints{Max: image.Pt(1<<24, 1<<24)}
+	for _, e := range startExamples {
+		m := op.Record(gtx.Ops)
+		widest = max(widest, u.Dim(e).Layout(measure).Size.X)
+		m.Stop()
+	}
+	lines := column(0, len(startExamples))
+	if indent+2*widest+gap <= gtx.Constraints.Max.X {
+		half := (len(startExamples) + 1) / 2
+		lines = func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+				layout.Flexed(1, column(0, half)),
+				layout.Rigid(func(layout.Context) layout.Dimensions { return layout.Dimensions{Size: image.Pt(gap, 0)} }),
+				layout.Flexed(1, column(half, len(startExamples))),
+			)
+		}
+	}
+	return u.Area("start:examples", func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(u.Dim(startExamplesLead).Layout),
+			kit.Vspace(4),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: startExamplesIndent}.Layout(gtx, lines)
+			}),
+		)
+	})(gtx)
 }
 
 func (u *UI) conciergeRunsOwn() bool {
@@ -591,7 +674,7 @@ func (u *UI) startHandAction(gtx layout.Context, i int, beside bool) layout.Dime
 		if w.action != "" {
 			hint = u.Hint(w.action)
 		}
-		return u.ChordButton(gtx, clicks[i], w.id, w.label, hint, i == 0)
+		return u.ChordButton(gtx, clicks[i], w.id, w.label, hint, i == 0 && u.conciergeSetUpWhy() != "")
 	}
 	line := func(gtx layout.Context) layout.Dimensions {
 		l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, w.line)

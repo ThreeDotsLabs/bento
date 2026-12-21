@@ -754,7 +754,7 @@ message ConciergeFolderReadFrom {
 }
 
 message ConciergeMessagesTyped {
-  uint32 set_up = 1; // Set Up Everything with the Concierge's "Set up Bento with me."
+  uint32 set_up = 1; // Set Up with the Concierge's "Set up Bento with me."
   uint32 space_set_up = 2; // a space's Set Up with the Concierge…
   uint32 start_work = 3; // Start Work's sheet handed to it
   uint32 card_answer = 4; // a decided card's answer, typed once the call that waited for it was gone

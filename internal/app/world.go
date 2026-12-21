@@ -59,6 +59,7 @@ type World struct {
 	Shell                     string
 	AdoptEnv                  func(env []string)
 	ReadConversationLength    func(ctx context.Context, l agent.Launch, session string) (int, bool, error)
+	ReadStoredConversation    func(ctx context.Context, l agent.Launch, session string) (json.RawMessage, bool, error)
 	TypedOpencodeWait         time.Duration
 	PictureWait               time.Duration
 	ContinueGrace             time.Duration

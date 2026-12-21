@@ -302,6 +302,7 @@ type App struct {
 	stopGen           map[core.ID]int
 	launchReading     map[core.ID]bool
 	stoppedForMove    map[core.ID]*stoppedMove
+	exportsAtStop     map[core.ID]exportAtStop
 	stopCut           map[core.ID]string
 	startEnds         map[core.ID]<-chan struct{}
 	stoppedOverPosted bool

@@ -77,20 +77,29 @@ func exportedMessages(exported json.RawMessage) (string, []string, error) {
 }
 
 func ServerConversationLength(ctx context.Context, l Launch, session string) (n int, found bool, err error) {
-	s, err := startOpencodeProcess(ctx, l, nil)
-	if err != nil {
+	exported, found, err := ServerConversationExport(ctx, l, session)
+	if err != nil || !found {
 		return 0, false, err
 	}
+	_, msgs, err := exportedMessages(exported)
+	return len(msgs), err == nil, err
+}
+
+func ServerConversationExport(ctx context.Context, l Launch, session string) (exported json.RawMessage, found bool, err error) {
+	s, err := startOpencodeProcess(ctx, l, nil)
+	if err != nil {
+		return nil, false, err
+	}
 	defer s.Close()
-	var exported json.RawMessage
 	err = s.call(ctx, http.MethodGet, "/api/experimental/session/"+url.PathEscape(session)+"/export", nil, &opencodeData{Data: &exported})
 	var oe *opencodeError
 	switch {
 	case errors.As(err, &oe) && oe.Status == http.StatusNotFound:
-		return 0, false, nil
+		return nil, false, nil
 	case err != nil:
-		return 0, false, fmt.Errorf("reading OpenCode's conversation %s: %w", session, err)
+		return nil, false, fmt.Errorf("reading OpenCode's conversation %s: %w", session, err)
+	case len(exported) == 0 || string(exported) == "null":
+		return nil, false, nil
 	}
-	_, msgs, err := exportedMessages(exported)
-	return len(msgs), err == nil, err
+	return exported, true, nil
 }

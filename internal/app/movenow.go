@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"strings"
 	"time"
 
@@ -108,6 +110,9 @@ func (a *App) moveStopProcess(now time.Time, pane core.ID) {
 		a.apply(now, core.SendMoveStop{PaneID: pane})
 	}
 	move := p.MoveStop.Move
+	if a.exportBeforeStop(pane, move, p.SessionID) {
+		return
+	}
 	if a.stoppedForMove == nil {
 		a.stoppedForMove = map[core.ID]*stoppedMove{}
 	}
@@ -159,6 +164,68 @@ func (a *App) moveStopProcess(now time.Time, pane core.ID) {
 			a.apply(a.now(), core.MoveStopEnded{PaneID: pane, Move: move, Why: stopWhy(err)})
 		})
 	})
+}
+
+type exportAtStop struct {
+	move    core.ID
+	session string
+	done    bool
+	data    json.RawMessage
+}
+
+func (a *App) exportBeforeStop(pane, move core.ID, session string) bool {
+	if at, ok := a.exportsAtStop[pane]; ok && at.move == move {
+		return !at.done
+	}
+	if !a.exportCarries(pane) {
+		return false
+	}
+	s, ok := a.sessions.lookup(pane)
+	if !ok {
+		return false
+	}
+	exp, ok := s.codex.(agent.ConversationExporter)
+	if !ok {
+		return false
+	}
+	if a.exportsAtStop == nil {
+		a.exportsAtStop = map[core.ID]exportAtStop{}
+	}
+	a.exportsAtStop[pane] = exportAtStop{move: move, session: session}
+	a.background(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), exportFetchWait)
+		data, err := exp.ExportConversation(ctx)
+		cancel()
+		a.post(func() {
+			at, ok := a.exportsAtStop[pane]
+			if !ok || at.move != move {
+				return
+			}
+			at.done = true
+			if err == nil {
+				at.data = data
+			} else {
+				a.logWaitingMoveErr(pane, "exporting its conversation before the end", err)
+			}
+			a.exportsAtStop[pane] = at
+			if _, _, p, ok := a.State.MovePane(pane); ok && p.MoveStop != nil && p.MoveStop.Move == move {
+				a.moveStopProcess(a.now(), pane)
+			}
+		})
+	})
+	return true
+}
+
+func (a *App) takenAtStop(pane core.ID, session string) json.RawMessage {
+	at, ok := a.exportsAtStop[pane]
+	if !ok || !at.done {
+		return nil
+	}
+	delete(a.exportsAtStop, pane)
+	if at.session != session {
+		return nil
+	}
+	return at.data
 }
 
 func (a *App) stopHoldsAgain(pane, move core.ID) {

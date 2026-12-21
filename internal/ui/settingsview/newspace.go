@@ -281,6 +281,11 @@ func (u *SettingsView) newSpaceItemsList(gtx layout.Context, p *SpacePage) layou
 func (u *SettingsView) newSpaceItems(gtx layout.Context, p *SpacePage) {
 	d, dr := p.D, p.D.Draft()
 	name := kit.CmpOr(p.Sp.Name, "the new space")
+	p.Add(0, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return u.setUpBand(gtx, &u.Settings.setUpNewSpace, "new-space:set-up", func() string { return u.newSpaceMessage(d) })
+		})
+	})
 	if dr.likeFileAsk {
 		p.Add(0, func(gtx layout.Context) layout.Dimensions { return u.likeFileRow(gtx, d) })
 	}
@@ -337,9 +342,6 @@ func (u *SettingsView) newSpaceItems(gtx layout.Context, p *SpacePage) {
 		control, account = u.noAgentAccount()
 	}
 	p.Row(uiview.SetRow{Key: "account", Keys: []string{"accounts.*"}, Label: "Account", Control: control, LineW: account})
-	p.Add(12, func(gtx layout.Context) layout.Dimensions {
-		return u.setUpBand(gtx, &u.Settings.setUpNewSpace, "new-space:set-up", func() string { return u.newSpaceMessage(d) })
-	})
 }
 
 func (u *SettingsView) newSpaceMessage(d SettingsDialog) string {

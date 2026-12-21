@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	setUpBandWords = "Or let the Concierge set it up. You approve its changes first."
+	setUpBandWords = "Describe your setup to the Concierge and it proposes the space for you. You approve its changes first."
 	setUpBandLabel = "Set Up with the Concierge…"
 	setUpRowLine   = "It asks questions, then you approve its changes on one card."
 )

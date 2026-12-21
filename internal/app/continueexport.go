@@ -19,6 +19,8 @@ type conversationExport struct {
 	server        agent.ConversationExporter
 	keptDir, kept string
 	files         files.FS
+	taken         json.RawMessage
+	stored        func(context.Context) (json.RawMessage, bool, error)
 	who           string
 }
 
@@ -33,10 +35,25 @@ func (e conversationExport) run(ctx context.Context) (json.RawMessage, error) {
 		}
 		serverErr = err
 	}
+	if len(e.taken) > 0 {
+		return e.taken, nil
+	}
 	if e.kept != "" {
 		if data, err := e.readKept(); err == nil && json.Valid(data) {
 			return data, nil
 		}
+	}
+	if e.stored != nil {
+		ctx, cancel := context.WithTimeout(ctx, exportFetchWait)
+		data, found, err := e.stored(ctx)
+		cancel()
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("its server isn't running, and reading it from %s's database: %w", e.who, err)
+		case !found:
+			return nil, errors.New("its server isn't running, and " + e.who + "'s database here has no such conversation")
+		}
+		return data, nil
 	}
 	if serverErr != nil {
 		return nil, fmt.Errorf("%s's server didn't export its conversation: %w", e.who, serverErr)
@@ -75,6 +92,10 @@ func (a *App) conversationExportFor(caller core.ID, session string, own, target 
 	}
 	if name := agent.ServerConversationID(kind, session) + ".json"; own.RemEnv != "" && a.RemEnvConversationsDir != "" && filepath.IsLocal(name) && filepath.Base(name) == name {
 		e.keptDir, e.kept = filepath.Join(a.RemEnvConversationsDir, string(own.RemEnv)), name
+	}
+	e.taken = a.takenAtStop(caller, session)
+	if c, ok := a.exportConvOf(caller); ok {
+		e.stored = a.exportConvStored(c)
 	}
 	return e
 }

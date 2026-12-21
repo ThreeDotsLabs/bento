@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"path"
@@ -324,15 +325,29 @@ func (a *App) exportConvLen() func(ctx context.Context, c exportConv) (int, bool
 		read = agent.ServerConversationLength
 	}
 	return func(ctx context.Context, c exportConv) (int, bool, error) {
-		l := base
-		if data := c.data; data != "" {
-			l.ServerWrap = func(o term.Options) term.Options {
-				o.Env = append(o.Env, "XDG_DATA_HOME="+data, "OPENCODE_DISABLE_AUTOUPDATE=1")
-				return o
-			}
-		}
-		return read(ctx, l, c.session)
+		return read(ctx, c.launch(base), c.session)
 	}
+}
+
+func (a *App) exportConvStored(c exportConv) func(ctx context.Context) (json.RawMessage, bool, error) {
+	base, read := a.opencodeMacLaunch(), a.ReadStoredConversation
+	if read == nil {
+		read = agent.ServerConversationExport
+	}
+	return func(ctx context.Context) (json.RawMessage, bool, error) {
+		return read(ctx, c.launch(base), c.session)
+	}
+}
+
+func (c exportConv) launch(base agent.Launch) agent.Launch {
+	l := base
+	if data := c.data; data != "" {
+		l.ServerWrap = func(o term.Options) term.Options {
+			o.Env = append(o.Env, "XDG_DATA_HOME="+data, "OPENCODE_DISABLE_AUTOUPDATE=1")
+			return o
+		}
+	}
+	return l
 }
 
 func exportConvGrew(ctx context.Context, read func(context.Context, exportConv) (int, bool, error), src exportConv, srcKnown bool, dst exportConv, dstKnown bool) (bool, error) {

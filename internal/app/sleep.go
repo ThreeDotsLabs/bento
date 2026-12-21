@@ -197,10 +197,18 @@ func (a *App) stillOf(paneID core.ID) {
 		return
 	}
 	s, ok := a.sessions.lookup(paneID)
-	if !ok || !(s.agent || a.agentPane(paneID)) || s.run == nil {
+	if !ok || !(s.agent || a.agentPane(paneID)) {
 		return
 	}
-	sc := s.run.Terminal().KeptScreen()
+	var sc term.Screen
+	switch {
+	case s.run != nil:
+		sc = s.run.Terminal().KeptScreen()
+	case s.term != nil:
+		sc = s.term.KeptScreen()
+	default:
+		return
+	}
 	if a.startSaidByBento(s) {
 		kept := a.loadScreen(paneID)
 		if kept == nil {

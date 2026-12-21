@@ -218,6 +218,7 @@ func (a *App) ignoredOf(ctx context.Context, dir string) ([]string, error) {
 }
 
 func (a *App) moveFailed(now time.Time, run *continueRun, name string, err error) {
+	delete(a.exportsAtStop, run.caller)
 	if run.starting {
 		a.apply(now, core.ContinueEnded{PaneID: run.caller})
 	}
@@ -237,6 +238,7 @@ func (a *App) moveFailed(now time.Time, run *continueRun, name string, err error
 	}
 	if run.pc.WorktreeID == "" {
 		a.apply(now, core.AddNotice{Notice: n})
+		a.goOnAfterFailedMove(run.caller)
 		return
 	}
 	made := run.pc.Name + " on " + to
@@ -257,7 +259,17 @@ func (a *App) moveFailed(now time.Time, run *continueRun, name string, err error
 			n.Body += " " + rollbackWords(made, nil)
 		}
 		a.apply(a.now(), core.AddNotice{Notice: n})
+		a.goOnAfterFailedMove(run.caller)
 	})
+}
+
+func (a *App) goOnAfterFailedMove(pane core.ID) {
+	if _, _, p, ok := a.State.Pane(pane); !ok || !p.StartErrorStopped {
+		return
+	}
+	if err := a.Dispatch(a.now(), core.RestartPane{PaneID: pane, Stopped: true}); err != nil {
+		a.logWaitingMoveErr(pane, "starting it again after the move failed", err)
+	}
 }
 
 func (a *App) closedTabOf(pane core.ID) (string, bool) {
