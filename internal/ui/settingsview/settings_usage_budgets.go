@@ -17,6 +17,7 @@ import (
 
 type usageBudgetForm struct {
 	Rules [2]usageRuleForm
+	Fold  widget.Clickable
 }
 
 type usageRuleForm struct {
@@ -84,33 +85,39 @@ func hoursWords(h int) string {
 
 func (u *SettingsView) UsageBudgetRows(b *PageRows) {
 	f := &u.Settings.Usage.Budgets
-	everything := core.BudgetOwner{Kind: core.BudgetOfEverything}
+	g := BudgetGroupOf(u.State(), u.Now())
 
-	b.Group("budgets", "Budgets", nil)
-	b.Row(LookRow{ID: "settings:usage-budget-all", Label: "Each agent, everywhere", Line: "On the account it runs on." + budgetRemEnvWords(u.State(), everything),
-		Control: func(gtx layout.Context) layout.Dimensions {
-			current := "No budget"
-			if bud, ok := u.State().BudgetFor(everything); ok {
-				current = bud.LongWords()
-			}
-			return u.PopUp(gtx, "settings:usage-budget-all", current, "", func() []menus.MenuItem { return u.BudgetRows(everything) })
-		}},
-		"What one agent may use of a week on the account it runs on. A budget set on an agent, a worktree or a space, in their menus, comes before this one.")
-	for _, bud := range u.State().Budgets {
-		if bud.Owner.Kind == core.BudgetOfEverything {
-			continue
+	b.GroupWithLead("budgets", "Budgets", budgetsLead, nil)
+	for i, row := range g.Places {
+		help := strings.TrimSpace(row.Value + " " + row.Sub)
+		if i == 0 {
+			help = "What one agent may use of a week on the account it runs on. A budget set on an agent, a worktree or a space, in their menus, comes before this one."
 		}
-		id := "settings:usage-budget:" + string(bud.Owner.Kind) + ":" + string(bud.Owner.ID)
-		name := u.BudgetPlaceName(bud.Owner)
-		whose := "Set in its menu."
-		if bud.Owner.Kind != core.BudgetOfAgent {
-			whose = "Each agent's, set in its menu."
-		}
-		whose += budgetRemEnvWords(u.State(), bud.Owner)
+		b.Row(u.budgetLookRow(row), help)
+	}
+	if len(g.Agents) > 0 {
+		open := u.State().Settings.OwnBudgetsShown
 		b.InGroup(func(gtx layout.Context) layout.Dimensions {
-			return u.LookRowView(gtx, LookRow{ID: id, Label: name, Control: u.Area(id, u.PlainValue(bud.LongWords(), false)), Line: whose})
+			if f.Fold.Clicked(gtx) {
+				u.Sink().Push(core.SetOwnBudgetsShown{Shown: !open})
+			}
+			return u.FoldRowView(gtx, &f.Fold, open, LookRow{ID: budgetsFoldID, Label: budgetsFoldLabel,
+				Control: u.Area(budgetsFoldID+":count", u.PlainValue(g.FoldCount(), false)),
+				Word:    budgetSide(u, budgetsFoldID, g.FoldHeld(), true)})
 		})
-		b.found(id, "Budget set in a menu", name+": "+bud.LongWords())
+		for _, row := range g.Agents {
+			r := u.budgetLookRow(row)
+			hint := strings.TrimSpace(row.Value + " " + row.Sub)
+			if open {
+				b.Row(r, hint)
+				continue
+			}
+			b.found(r.ID, r.Label, hint)
+			b.Entries[len(b.Entries)-1].InFold(func() { u.Sink().Push(core.SetOwnBudgetsShown{Shown: true}) })
+		}
+	}
+	if g.Foot != "" {
+		b.Foot("settings:usage-budgets-foot", g.Foot)
 	}
 
 	b.Group("rules", "Rules on pace", nil)
@@ -128,6 +135,39 @@ func (u *SettingsView) UsageBudgetRows(b *PageRows) {
 		b.Entry("settings:usage-rule-"+string(id)+"-hours", "Within (hours)")
 		b.Entry("settings:usage-rule-"+string(id)+"-action", "Then")
 	}
+}
+
+const budgetsFoldID = "settings:usage-budgets-fold"
+
+func budgetRowID(owner core.BudgetOwner) string {
+	if owner.Kind == core.BudgetOfEverything {
+		return "settings:usage-budget-all"
+	}
+	return "settings:usage-budget:" + string(owner.Kind) + ":" + string(owner.ID)
+}
+
+func (u *SettingsView) budgetLookRow(row BudgetRow) LookRow {
+	id := budgetRowID(row.Owner)
+	r := LookRow{ID: id, Label: row.Label, Sub: row.Sub, SubWraps: true, Caution: row.Unlimited,
+		Control: func(gtx layout.Context) layout.Dimensions {
+			return u.PopUp(gtx, id, row.Value, "", func() []menus.MenuItem { return u.BudgetRows(row.Owner) })
+		},
+		Word: budgetSide(u, id, row.Side, row.Held)}
+	if row.Sub != "" {
+		r.Tip = row.Label + " · " + row.Sub
+	}
+	return r
+}
+
+func budgetSide(u *SettingsView, id, side string, held bool) layout.Widget {
+	if side == "" {
+		return nil
+	}
+	ink := theme.TextDim
+	if held {
+		ink = theme.StatusColor(core.Working)
+	}
+	return u.Area(id+":side", u.NoteColour(side, ink))
 }
 
 func (u *SettingsView) ruleControls(gtx layout.Context, id core.UsageRuleID, rf *usageRuleForm) layout.Dimensions {
@@ -153,7 +193,7 @@ func (u *SettingsView) ruleControls(gtx layout.Context, id core.UsageRuleID, rf 
 	)(gtx)
 }
 
-func budgetRemEnvWords(s *core.State, owner core.BudgetOwner) string {
+func budgetRemEnvNames(s *core.State, owner core.BudgetOwner) []string {
 	var names []string
 	add := func(id core.ID) {
 		if h, ok := s.RemEnv(id); ok && !slices.Contains(names, h.Name) {
@@ -190,11 +230,5 @@ func budgetRemEnvWords(s *core.State, owner core.BudgetOwner) string {
 			}
 		}
 	}
-	switch len(names) {
-	case 0:
-		return ""
-	case 1:
-		return " On " + names[0] + ", as " + names[0] + " reports it."
-	}
-	return " In a remote environment, as it reports it."
+	return names
 }

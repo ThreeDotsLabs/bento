@@ -87,6 +87,7 @@ type handAgent struct {
 	Agent     string             `json:"agent,omitempty"`
 	Device    string             `json:"device,omitempty"`
 	Status    string             `json:"status,omitempty"`
+	Followed  bool               `json:"followed,omitempty"`
 	Asks      *remenv.RelayState `json:"asks,omitempty"`
 	Told      [][]byte           `json:"told,omitempty"`
 	SignIn    string             `json:"signIn,omitempty"`
@@ -511,6 +512,9 @@ func (s *Server) freezeFor(successor bool) (*handing, error) {
 			Device: c.device, UID: c.uid, Wt: c.wt, Common: c.common, Image: c.image, SignIn: c.signIn, Files: c.files, Shell: c.shell}
 		if hub := hubs[id]; hub != nil {
 			a.Status = hub.statusNow()
+			hub.mu.Lock()
+			a.Followed = hub.followed
+			hub.mu.Unlock()
 			a.Told = hub.handTold()
 			if st := hub.relay.State(); len(st.Asks)+len(st.Queued)+len(st.Done) > 0 {
 				a.Asks = &st
@@ -789,7 +793,7 @@ func (s *Server) resume(st handState) (net.Listener, error) {
 		c := agentContainer{name: a.Name, docker: a.Docker, cfg: a.Cfg, modelPort: a.ModelPort, netPort: a.NetPort, toolsPort: a.ToolsPort, agent: a.Agent,
 			device: a.Device, uid: a.UID, wt: a.Wt, common: a.Common, image: a.Image, signIn: a.SignIn, files: s.ownStartFiles(a.Files), shell: a.Shell}
 		ha := &handedAgent{term: a.Term, hub: s.newHub(a.Device)}
-		ha.hub.status, ha.hub.relayed = a.Status, a.Agent == agentOpencode
+		ha.hub.status, ha.hub.relayed, ha.hub.followed = a.Status, a.Agent == agentOpencode, a.Followed
 		for _, raw := range a.Told {
 			ha.hub.keepRaw(raw)
 		}

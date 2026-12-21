@@ -457,9 +457,6 @@ func (a *App) startWorkTool(ctx context.Context, caller concierge.Caller, t conc
 	var own core.Space
 	contained := false
 	if err := a.onLoop(ctx, func() {
-		if err = a.notAnAgentTab(caller); err != nil {
-			return
-		}
 		seen = a.intakeSnapshot()
 		if sc := a.scopeOf(caller.ID); sc.space != "" {
 			contained = true

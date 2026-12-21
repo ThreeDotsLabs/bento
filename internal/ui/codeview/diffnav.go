@@ -1,10 +1,16 @@
 package codeview
 
 import (
+	"image"
 	"time"
 
+	"gioui.org/io/event"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/unit"
+
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
@@ -35,6 +41,7 @@ type diffNavWant struct {
 	text      string
 	fromDiff  bool
 	said      bool
+	docs      bool
 }
 
 func (v *DiffPane) navPress(u *CodeView, gtx layout.Context, wt core.ID, sel string, l *gitdiff.Line, col int) {
@@ -56,7 +63,7 @@ func (v *DiffPane) navAt(u *CodeView, wt core.ID, sel string, l *gitdiff.Line, c
 
 func (v *DiffPane) navKey(st *EditorState, a keymap.Action) {
 	c := st.Caret()
-	v.nav.want = &diffNavWant{wt: st.Wt, path: st.Path, kind: diffNavActions[a], inFile: a == keymap.EditorUsagesInFile, line: c.Line, col: c.Col}
+	v.nav.want = &diffNavWant{wt: st.Wt, path: st.Path, kind: diffNavActions[a], inFile: a == keymap.EditorUsagesInFile, line: c.Line, col: c.Col, docs: a == keymap.EditorShowDocs}
 }
 
 func (v *DiffPane) navSession(u *CodeView, gtx layout.Context, wt core.Worktree, sel string) {
@@ -85,6 +92,7 @@ func (v *DiffPane) navSession(u *CodeView, gtx layout.Context, wt core.Worktree,
 	}
 	code.syncDocument(u, st, gtx)
 	code.pollNav(u, st, wt, gtx)
+	code.pollDocs(u, gtx, st)
 	if n.want != nil {
 		v.navSend(u, gtx, code, st)
 	}
@@ -181,6 +189,18 @@ func (v *DiffPane) navSend(u *CodeView, gtx layout.Context, code *EditorPane, st
 	if st == n.st {
 		st.SetCaret(p)
 	}
+	if w.docs {
+		word := st.Buf.WordAt(p)
+		if word.Empty() && p.Col > 0 {
+			word = st.Buf.WordAt(buffer.Pos{Line: p.Line, Col: p.Col - 1})
+		}
+		if word.Empty() {
+			u.editorSaid("Click a name first", "The caret is on no name.")
+			return
+		}
+		code.askDocs(u, st, word, true)
+		return
+	}
 	code.navigate(u, st, w.kind, p, w.inFile)
 }
 
@@ -210,4 +230,58 @@ func (n *diffNav) doneLooking(u *CodeView) {
 			u.Sink().Push(core.DismissNotice{ID: b.ID})
 		}
 	}
+}
+
+func (v *DiffPane) docsHost() (*EditorPane, *EditorState) {
+	if e := v.ed(); e.St != nil {
+		return &e.code, e.St
+	}
+	return &v.nav.code, v.nav.st
+}
+
+func (v *DiffPane) deferWait(u *CodeView, gtx layout.Context, side core.ThreadSide, l *gitdiff.Line, height int) {
+	code, st := v.docsHost()
+	if st == nil || st.Buf == nil || side == core.SideOld || l.Kind == gitdiff.Removed || l.NewNo == 0 {
+		return
+	}
+	box, _, at, ok := code.waitBox(u, gtx, st, image.Pt(gtx.Dp(docsMaxWidth), gtx.Dp(200)))
+	if !ok || at.Line >= st.Buf.LineCount() || at.Line != l.NewNo-1 || st.Buf.Line(at.Line) != l.Text {
+		return
+	}
+	x := v.ColX(cellsOfRunes(l.Text, at.Col))
+	rec := op.Record(gtx.Ops)
+	off := op.Offset(image.Pt(x, height+gtx.Dp(2))).Push(gtx.Ops)
+	box.Add(gtx.Ops)
+	off.Pop()
+	op.Defer(gtx.Ops, rec.Stop())
+}
+
+func (v *DiffPane) deferDocs(u *CodeView, gtx layout.Context, side core.ThreadSide, l *gitdiff.Line, height int) {
+	code, st := v.docsHost()
+	if st == nil || st.docs == nil || !st.docs.done || st.docs.hover.Text == "" || side == core.SideOld {
+		return
+	}
+	d := st.docs
+	if l.Kind == gitdiff.Removed || l.NewNo == 0 || st.Buf == nil || d.word.Start.Line >= st.Buf.LineCount() || st.Buf.Line(d.word.Start.Line) != l.Text {
+		return
+	}
+	if e := v.ed(); e.St == st {
+		if !e.takes(side, l) || st.Caret().Line != d.word.Start.Line {
+			return
+		}
+	} else if !v.caretOn(side, l) {
+		return
+	}
+	wt, _ := u.State().Worktree(st.Wt)
+	box, dims := code.popupBox(u, gtx, st, wt, gtx.Dp(docsMaxWidth), gtx.Dp(unit.Dp(docsMaxLines*20+120)), nil, d)
+	x := v.ColX(cellsOfRunes(l.Text, d.word.Start.Col))
+	rec := op.Record(gtx.Ops)
+	off := op.Offset(image.Pt(x, height+gtx.Dp(2))).Push(gtx.Ops)
+	area := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &d.tag)
+	pointer.CursorDefault.Add(gtx.Ops)
+	box.Add(gtx.Ops)
+	area.Pop()
+	off.Pop()
+	op.Defer(gtx.Ops, rec.Stop())
 }

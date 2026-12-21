@@ -7,97 +7,89 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
-	"strconv"
 	"strings"
+
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/netgate"
 )
 
-type fwTarget struct {
-	Net  *net.IPNet
-	Port int
-}
-
-func (t fwTarget) String() string {
-	s := t.Net.String()
-	if t.Port != 0 {
-		s += " port " + strconv.Itoa(t.Port)
-	}
-	return s
-}
-
 type fwPlan struct {
-	Host   net.IP
-	Bento  fwTarget
-	Allow  []fwTarget
-	Reject []fwTarget
+	Mode     netgate.Mode
+	Parts    netgate.Parts
+	Host     netip.Addr
+	MacAddrs []netip.Addr
+	Rules    []netgate.Rule
+	Allowed  int
 }
 
-var localRanges = []string{
-	"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "198.18.0.0/15", "0.250.250.0/24",
-	"fc00::/7", "fe80::/10",
-}
+func (p fwPlan) DropsTheRest() bool { return p.Parts.Internet != netgate.EveryPort }
 
-func planFirewall(host net.IP, bentoPort int, except []string, lookup func(string) ([]net.IP, error)) (fwPlan, error) {
-	if host == nil {
+func planFirewall(mode string, host netip.Addr, macAddrs []string, bentoPort int, except []string, lookup func(string) ([]netip.Addr, error)) (fwPlan, error) {
+	m := netgate.Mode(mode)
+	parts, ok := m.Parts()
+	if !ok || parts.Internet == netgate.EveryPort && parts.MacPorts && parts.Local {
+		return fwPlan{}, fmt.Errorf("%q is no network the firewall holds", mode)
+	}
+	if !host.IsValid() {
 		return fwPlan{}, errors.New("no address for the Mac (host.docker.internal)")
 	}
-	if bentoPort <= 0 {
+	if bentoPort <= 0 || bentoPort > 65535 {
 		return fwPlan{}, errors.New("no port for bento")
 	}
-	p := fwPlan{Host: host, Bento: fwTarget{Net: single(host), Port: bentoPort}}
-	for _, e := range except {
-		ts, err := parseTarget(e, host, lookup)
+	host = host.Unmap()
+	var macs []netip.Addr
+	for _, s := range macAddrs {
+		a, err := netip.ParseAddr(s)
 		if err != nil {
-			return fwPlan{}, err
+			return fwPlan{}, fmt.Errorf("the Mac's address %q: %w", s, err)
 		}
-		p.Allow = append(p.Allow, ts...)
+		macs = append(macs, a)
 	}
-	p.Reject = append(p.Reject, fwTarget{Net: single(host)})
-	for _, r := range localRanges {
-		_, n, _ := net.ParseCIDR(r)
-		p.Reject = append(p.Reject, fwTarget{Net: n})
-	}
-	return p, nil
-}
-
-func single(ip net.IP) *net.IPNet {
-	if v4 := ip.To4(); v4 != nil {
-		return &net.IPNet{IP: v4, Mask: net.CIDRMask(32, 32)}
-	}
-	return &net.IPNet{IP: ip, Mask: net.CIDRMask(128, 128)}
-}
-
-func parseTarget(s string, host net.IP, lookup func(string) ([]net.IP, error)) ([]fwTarget, error) {
-	s = strings.TrimSpace(s)
-	addr, port := s, 0
-	if h, p, err := net.SplitHostPort(s); err == nil {
-		n, err := strconv.Atoi(p)
-		if err != nil || n <= 0 || n > 65535 {
-			return nil, fmt.Errorf("exception %q: bad port", s)
+	g := netgate.Gate{Mode: m, Mac: host, MacAddrs: macs, Allow: []netgate.Target{{Prefix: netip.PrefixFrom(host, host.BitLen()), Port: uint16(bentoPort)}}}
+	for _, e := range except {
+		ts, ok := netgate.ParseTarget(e, host, lookup)
+		if !ok {
+			return fwPlan{}, fmt.Errorf("exception %q: no address or port it names", e)
 		}
-		addr, port = h, n
+		g.Allow = append(g.Allow, ts...)
 	}
-	if _, n, err := net.ParseCIDR(addr); err == nil {
-		return []fwTarget{{Net: n, Port: port}}, nil
-	}
-	if ip := net.ParseIP(addr); ip != nil {
-		return []fwTarget{{Net: single(ip), Port: port}}, nil
-	}
-	if addr == "host.docker.internal" || addr == "localhost" {
-		return []fwTarget{{Net: single(host), Port: port}}, nil
-	}
-	ips, err := lookup(addr)
-	if err != nil || len(ips) == 0 {
-		return nil, fmt.Errorf("exception %q: no address for %s", s, addr)
-	}
-	var out []fwTarget
-	for _, ip := range ips {
-		out = append(out, fwTarget{Net: single(ip), Port: port})
-	}
-	return out, nil
+	return fwPlan{Mode: m, Parts: parts, Host: host, MacAddrs: macs, Rules: g.Rules(), Allowed: len(g.Allow)}, nil
 }
 
-func hostsAddr(r io.Reader, name string) net.IP {
+type fwPacket struct {
+	Addr            netip.Addr
+	Port            uint16
+	Proto           string
+	ICMPType        uint8
+	Loopback, Reply bool
+}
+
+var dockerResolver = netip.MustParseAddr("127.0.0.11")
+
+const ndFirst, ndLast = 133, 136
+
+func (p fwPlan) decide(k fwPacket) (bool, string) {
+	addr := k.Addr.Unmap().WithZone("")
+	switch {
+	case !p.Parts.DNS() && (k.Port == 53 && (k.Proto == "udp" || k.Proto == "tcp") || addr == dockerResolver):
+		return false, netgate.WhyDNS
+	case k.Loopback, k.Reply:
+		return true, ""
+	case k.Port == 53 && (k.Proto == "udp" || k.Proto == "tcp"):
+		return true, ""
+	case k.Proto == "icmpv6" && addr.Is6() && k.ICMPType >= ndFirst && k.ICMPType <= ndLast:
+		return true, ""
+	}
+	for _, r := range p.Rules {
+		if r.Matches(addr, k.Port, k.Proto == "tcp") {
+			return r.Accept, r.Why
+		}
+	}
+	return !p.DropsTheRest(), "the chain's policy"
+}
+
+func hostsAddr(r io.Reader, name string) netip.Addr {
 	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		line, _, _ := strings.Cut(sc.Text(), "#")
@@ -107,13 +99,27 @@ func hostsAddr(r io.Reader, name string) net.IP {
 		}
 		for _, n := range f[1:] {
 			if n == name {
-				if ip := net.ParseIP(f[0]); ip != nil {
+				if ip, err := netip.ParseAddr(f[0]); err == nil {
 					return ip
 				}
 			}
 		}
 	}
-	return nil
+	return netip.Addr{}
+}
+
+func lookupAddrs(name string) ([]netip.Addr, error) {
+	ips, err := net.LookupIP(name)
+	if err != nil {
+		return nil, err
+	}
+	var out []netip.Addr
+	for _, ip := range ips {
+		if a, ok := netip.AddrFromSlice(ip); ok {
+			out = append(out, a.Unmap())
+		}
+	}
+	return out, nil
 }
 
 type multi []string
@@ -123,10 +129,12 @@ func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
 func firewallCmd(args []string) error {
 	fs := flag.NewFlagSet("firewall", flag.ContinueOnError)
+	mode := fs.String("mode", string(netgate.NoLocal), "the network, as the gate spells it: nolocal (Internet), listed (HTTPS and listed ports), or its parts")
 	port := fs.Int("bento-port", 0, "bento's port on the Mac")
 	watch := fs.String("watch", "", "bento's URL for what the rules reject; the helper keeps running")
-	var except multi
+	var except, macAddrs multi
 	fs.Var(&except, "except", "an address the agent may reach")
+	fs.Var(&macAddrs, "mac-addr", "another address of the Mac, held as host.docker.internal is")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -136,14 +144,14 @@ func firewallCmd(args []string) error {
 	}
 	host := hostsAddr(f, "host.docker.internal")
 	_ = f.Close()
-	p, err := planFirewall(host, *port, except, net.LookupIP)
+	p, err := planFirewall(*mode, host, macAddrs, *port, except, lookupAddrs)
 	if err != nil {
 		return err
 	}
 	if err := applyFirewall(p); err != nil {
 		return fmt.Errorf("installing the rules: %w", err)
 	}
-	fmt.Printf("%s the Mac (%s) and local ranges blocked; bento's port %d and %d exceptions allowed\n", FirewallInstalled, host, *port, len(p.Allow))
+	fmt.Printf("%s %s: the Mac (%s and %d more addresses) and local ranges blocked; bento's port %d and %d exceptions allowed\n", FirewallInstalled, p.Mode, host, len(p.MacAddrs), *port, p.Allowed-1)
 	if *watch != "" {
 		return watchBlocked(*watch)
 	}

@@ -78,16 +78,17 @@ func (s *State) MoveShellPrograms(wtID, to ID) []MoveShellProgram {
 
 func (s *State) typedCarryWhy(sp Space, wt Worktree, p Pane, ag Agent, to ID) string {
 	who := cmpOr(ag.Name, string(AgentClaude))
-	if kind := cmp.Or(p.AgentRan, AgentKindOfName(ag.Name)); kind != AgentClaude {
+	kind := cmp.Or(p.AgentRan, AgentKindOfName(ag.Name))
+	if f, _ := FactsOf(kind); !f.TypedMovesAlong {
 		return "bento starts a typed " + kind.Name() + " as its agent only on " + ThisMac + ", so it can't start it again on " + s.placeName(to)
 	}
 	if !PlainSessionID(p.SessionID) {
 		return "bento doesn't know " + who + "'s conversation, so it can't start it again with it"
 	}
-	if !s.WorktreePlace(wt).CopiesConversationsToThisMac() && p.InSandbox && sp.Sandbox.On() && sp.Sandbox.Conversations(AgentClaude) == ConversationsApart {
+	if !s.WorktreePlace(wt).CopiesConversationsToThisMac() && p.InSandbox && sp.Sandbox.On() && sp.Sandbox.Conversations(kind) == ConversationsApart {
 		return who + " runs in " + sp.Sandbox.Type.Name() + " without a saved home, so the conversation can't come along"
 	}
-	if to == "" && sp.Sandbox.On() && sp.Sandbox.Conversations(AgentClaude) == ConversationsApart {
+	if to == "" && sp.Sandbox.On() && sp.Sandbox.Conversations(kind) == ConversationsApart {
 		return "this space's " + sp.Sandbox.Type.Name() + " agents start without a saved home, so the conversation can't come along"
 	}
 	return ""
@@ -333,7 +334,10 @@ func (a *applier) setPaneCarry(c SetPaneCarry) error {
 
 func (s *State) TypedMovesWith(pane ID) (lead, wt ID, typed bool) {
 	ag, ok := s.AgentForPane(pane)
-	if !ok || !s.typedAgent(ag) || s.paneKind(pane) != AgentClaude {
+	if !ok || !s.typedAgent(ag) {
+		return "", "", false
+	}
+	if f, _ := FactsOf(s.paneKind(pane)); !f.TypedMovesAlong {
 		return "", "", false
 	}
 	if agents := s.MovingAgents(ag.WorktreeID); len(agents) > 0 {

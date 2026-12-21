@@ -238,7 +238,7 @@ func (u *ShipView) shipMergeClicks(gtx layout.Context, c *ShipCtx, m shipMergeFa
 	}
 	if ms.signIn.Clicked(gtx) {
 		if uiview.OnGitHub(m.host.Words) {
-			u.Sink().Push(core.GitHubLogin{})
+			u.StartLogin()
 		} else {
 			u.OpenGitLabSignIn(uiview.GitLabSignInOf(u.Pulls(), c.Wt.ID).Host)
 		}

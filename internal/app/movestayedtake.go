@@ -74,7 +74,7 @@ func (a *App) joinTakeCommits(ctx context.Context, s continueSide, src, dst git.
 	case len(touched) > 0:
 		return stays(core.StayedStay{Kind: core.StayDirty, Files: touched}, n, nil)
 	}
-	res := gitdiff.RunUpdate(a.Files, ctx, realOf(dst), gitdiff.Update{Ref: head, How: git.MergeFastForward}, func(gitdiff.UpdateStep, time.Time) {})
+	res := gitdiff.RunUpdate(a.Files, ctx, realOf(dst), gitdiff.Update{Ref: head, How: git.MergeFastForward}, gitHooks(ctx, s.dstSpace, dst, s.dst), func(gitdiff.UpdateStep, time.Time) {})
 	if stay := joinRefused(res, head); stay.Kind != "" {
 		return stays(stay, n, res.Err)
 	}

@@ -62,7 +62,7 @@ func (a *App) getCPUUse(caller concierge.Caller) (any, error) {
 		mac["busy_for"] = core.FormatDuration(now.Sub(load.Since))
 		mac["busy_means"] = "the Mac is short of cores: the window may answer late while it lasts"
 	}
-	hides := a.terminalHides()
+	hides := a.terminalHides(a.scopeOf(caller.ID))
 	home, _ := a.Files.UserHomeDir()
 	var rows []cpuTerminalOut
 	var hidden []string

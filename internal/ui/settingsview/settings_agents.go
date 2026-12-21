@@ -62,6 +62,9 @@ func (u *SettingsView) agentsRows(b *PageRows) {
 				layout.Flexed(1, u.Area("settings:mac-rolling-words", u.Label(theme.FontUI, theme.TextSize, theme.Text, rolling).Layout)),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						if off := u.RollingNowOff(""); off != "" {
+							return u.DisabledRowButton(gtx, "btn:mac-rolling-now", "Restart Now…", off)
+						}
 						return u.rowButton(gtx, &s.macRollingNow, "btn:mac-rolling-now", "Restart Now…")
 					})
 				}),

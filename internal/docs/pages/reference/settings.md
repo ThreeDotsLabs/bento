@@ -36,12 +36,12 @@ Set in Team, You. New agents get it.
 
 Where the space's agents run. Running agents keep the place they started in until you restart them.
 
-| Value            | Agents run                                                                                                                                             |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `none` (default) | On the Mac, as you, with no sandbox.                                                                                                                   |
-| `mac`            | In the macOS sandbox (Seatbelt): they write only in their worktree. macOS only. `native` is read as `mac`.                                             |
-| `docker`         | In a Linux container that sees only what Bento mounts. OrbStack, Docker Desktop, Colima, Rancher Desktop or Lima on a Mac; the native engine on Linux. |
-| `vm`             | In a Lima VM of the space's own, with its own Docker engine. Beta.                                                                                     |
+| Value            | Agents run                                                                                                                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `none` (default) | On the Mac, as you, with no sandbox.                                                                                                                         |
+| `mac`            | In the macOS sandbox (Seatbelt): they write only in their worktree. macOS only. `native` is read as `mac`.                                                   |
+| `docker`         | In a Linux container that sees only what Bento mounts. OrbStack, Docker Desktop, Colima, Rancher Desktop or Lima on a Mac; Docker Engine or Podman on Linux. |
+| `vm`             | In a Lima VM of the space's own, with its own Docker engine. Beta.                                                                                           |
 
 * Type
 
@@ -69,22 +69,23 @@ Related: [sandbox.network](#sandbox.network), [The sandbox](/docs/how-it-works/s
 
 Set in Team, You. New agents get it.
 
-What the sandbox can reach on the network. It has no default: a space that sets `runs-in` has to set this too. When an agent hits an address the mode refuses, Bento offers **Allow for This Space** or **Switch This Space to Open**, each with Undo.
+What the sandbox can reach on the network. Every sandbox runs every value. With none set, a space runs its kind's preset: `open` in the Mac sandbox, `no-local` in Docker and the Private VM. When an agent in Docker or the Private VM hits an address the mode refuses, Bento offers **Allow for This Space** or **Switch This Space to Internet and Your Mac's Ports**, each with Undo.
 
-| Value      | The sandbox reaches                                                                                                                                    |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `open`     | The internet, and the Mac as `host.docker.internal`.                                                                                                   |
-| `no-local` | The internet. The Mac and private address ranges are refused, apart from Bento and the addresses in `sandbox.except`. It is not an internet allowlist. |
-| `host`     | The engine's own network, with nothing in between.                                                                                                     |
-| `listed`   | Mac sandbox only: Bento, the listed localhost ports and HTTPS.                                                                                         |
+| Value      | The sandbox reaches                                                                                                                                                                                                                                                                                       |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `listed`   | HTTPS and listed ports. Docker and the Private VM: HTTPS to the internet, Bento and the addresses in `sandbox.except`, nothing else. The Mac sandbox: Bento, the ports in `sandbox.ports` and HTTPS anywhere.                                                                                             |
+| `no-local` | Internet. Docker and the Private VM: the Mac and private address ranges are refused, apart from Bento and the addresses in `sandbox.except`. The Mac sandbox: the Mac's ports are refused, apart from Bento's and `sandbox.ports`; macOS can't refuse the local network. It is not an internet allowlist. |
+| `open`     | Internet and your Mac's ports: the internet, and the Mac (as `host.docker.internal` in a container).                                                                                                                                                                                                      |
+| `host`     | Host: the engine's own network, with nothing in between. In the Mac sandbox, the same as `open`.                                                                                                                                                                                                          |
+| `{internet: …, mac-ports: true, local-network: true}` | Its parts, for a combination no word names: `internet` is `every-port`, `https` or `listed-addresses` (HTTPS to listed addresses: only Bento, the agent's model and the exact names and addresses in `sandbox.except`, no name server; on a Claude plan Anthropic's API takes any account's sign-in); a box only where it is ticked. An older Bento can't read it. |
 
 * Type
 
-  one word
+  one word, or its parts
 
 * Default for new spaces
 
-  `sandboxing.usual_network` on This Mac, `ask` unless you change it
+  `sandboxing.usual_network` on This Mac; `ask`, each kind's preset, unless you change it
 
 * In the app
 
@@ -96,13 +97,13 @@ Related: [sandbox.runs-in](#sandbox.runs-in)
 
 Set in Team, You. New agents get it.
 
-What agents can do with git in the main checkout and in their worktree. No level makes `.git/config` or the repository's hooks writable, and none of them allows pushing: pushing happens on the Mac through an approval card.
+What agents can do with git in the main checkout and in their worktree. No level makes the repository's hooks writable, and none of them allows pushing: pushing goes through bento. At `commit` (Read and write) in Docker and the Private VM, agents can change `.git/config`: where a push goes, which hooks run when you use git there.
 
-| Value                 | Agents can                         |
-| --------------------- | ---------------------------------- |
-| `hidden`              | Not see the repository's git data. |
-| `read-only` (default) | Read history, diffs and branches.  |
-| `commit`              | Commit in their own worktree.      |
+| Value                 | Agents can                                                         |
+| --------------------- | ------------------------------------------------------------------ |
+| `hidden`              | Not see the repository's git data.                                 |
+| `read-only` (default) | Read history, diffs and branches.                                  |
+| `commit`              | Read and write: commit in the main checkout and in their worktree. |
 
 * Type
 

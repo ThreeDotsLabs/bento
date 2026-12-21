@@ -54,6 +54,33 @@ func ClaudeFirstPrompt(head []byte) string {
 	return ""
 }
 
+func ConversationTitle(kind core.AgentKind) func([]byte) string {
+	switch kind {
+	case core.AgentClaude:
+		return ClaudeFirstPrompt
+	case core.AgentCodex:
+		return CodexFirstPrompt
+	case core.AgentOpencode:
+		return OpencodeSessionTitle
+	}
+	return nil
+}
+
+func OpencodeSessionTitle(head []byte) string {
+	var s struct {
+		Title string `json:"title"`
+	}
+	if json.Unmarshal(head, &s) != nil {
+		return ""
+	}
+	for _, placeholder := range []string{"New session - ", "Child session - "} {
+		if strings.HasPrefix(s.Title, placeholder) {
+			return ""
+		}
+	}
+	return s.Title
+}
+
 func CodexFirstPrompt(head []byte) string {
 	fallback := ""
 	for _, line := range wholeLines(head) {

@@ -114,7 +114,11 @@ func SignInRowLookOf(s *core.State, acc core.Account, r core.SignInRow) SignInRo
 		}
 	}
 	if l.Button != "" && l.Button != "Try Again" {
-		if why := s.SignInPlaceOff(r.Place); why != "" {
+		why := s.SignInPlaceOff(r.Place)
+		if why == "" && l.Button != "Sign Out" {
+			why = s.SignInOff(acc, r.Place)
+		}
+		if why != "" {
 			l.Off, l.Primary = why, false
 			l.Sub = sentenceEnd(uiview.UpperFirst(why))
 		}
@@ -390,7 +394,7 @@ func (u *SettingsView) signInElsewhere(a core.Account, places []core.SignInPlace
 			for _, place := range places {
 				label := SignInPlaceLabel(s, place)
 				it := menus.MenuItem{Id: "account-sign-in-else:" + string(place), Label: label}
-				if why := s.SignInPlaceOff(place); why != "" {
+				if why := s.SignInOff(a, place); why != "" {
 					it.Disabled, it.Line = true, uiview.UpperFirst(why)
 				} else {
 					it.Action = func() {

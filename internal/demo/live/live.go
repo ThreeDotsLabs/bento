@@ -19,7 +19,7 @@ import (
 )
 
 func FirstLaunch(stateExisted bool, st *core.State) bool {
-	return (!stateExisted || st.DemoUnfinished) && len(st.Spaces) == 0
+	return (!stateExisted || st.DemoUnfinished || st.FirstWindowUnanswered) && len(st.Spaces) == 0
 }
 
 type UserApp struct {
@@ -47,13 +47,14 @@ type Window struct {
 	wantPlay     bool
 	muted        bool
 
-	Analytics *analytics.Recorder
-	Again     bool
-	watched   bool
-	furthest  int
-	exited    bool
-	broke     bool
-	now       time.Time
+	Analytics   *analytics.Recorder
+	Again       bool
+	watched     bool
+	furthest    int
+	exited      bool
+	broke       bool
+	quitCounted bool
+	now         time.Time
 }
 
 func New(user *ui.UI, userApp UserApp, play PlayOpener) *Window {
@@ -113,6 +114,7 @@ func (w *Window) keyframe() string {
 func (w *Window) backToStart(now time.Time) {
 	_ = w.UserApp.Dispatch(now, core.SetDemoUnfinished{On: false})
 	_ = w.UserApp.Dispatch(now, core.SetDemoPlaying{On: false, At: now})
+	w.User.StartScreenArrives(now)
 }
 
 func (w *Window) LayoutBroken(gtx layout.Context, rep crash.Report) layout.Dimensions {
@@ -142,6 +144,7 @@ func (w *Window) Layout(gtx layout.Context) layout.Dimensions {
 	case w.First:
 		if w.since.IsZero() {
 			w.since = now
+			w.firstShown(now)
 		}
 		out := time.Duration(-1)
 		if !w.leaving.IsZero() {
@@ -163,12 +166,19 @@ func (w *Window) Layout(gtx layout.Context) layout.Dimensions {
 		w.out = out
 		switch act := w.User.LayoutFirstWindow(gtx, w.Icon, out, w.User.ReduceMotion(), w.alone); act {
 		case ui.DemoGoOn, ui.DemoGoOnMuted:
+			if !w.leaving.IsZero() {
+				break
+			}
 			w.muted = act == ui.DemoGoOnMuted
 			w.countStart()
 			w.GoOn(now)
 			gtx.Execute(op.InvalidateCmd{})
 		case ui.DemoSkip:
-			w.count(func(u *reportpb.Usage) { u.Demo.FirstWindowSkipped++ })
+			if w.leaving.IsZero() {
+				w.count(func(u *reportpb.Usage) { u.Demo.FirstWindowSkipped++ })
+			} else {
+				w.count(func(u *reportpb.Usage) { u.Demo.Ended.Exited++ })
+			}
 			w.ended(now)
 			w.skipFirst(now)
 		case ui.DemoExit:
@@ -184,9 +194,15 @@ func (w *Window) Layout(gtx layout.Context) layout.Dimensions {
 func (w *Window) skipFirst(now time.Time) {
 	w.First, w.leaving = false, time.Time{}
 	_ = w.UserApp.Dispatch(now, core.SetDemoUnfinished{On: false})
+	_ = w.UserApp.Dispatch(now, core.SetFirstWindowUnanswered{On: false})
+	w.User.StartScreenArrives(now)
 }
 
 func (w *Window) Close() {
+	if w.First && !w.watched && w.leaving.IsZero() && !w.since.IsZero() && !w.quitCounted {
+		w.quitCounted = true
+		w.count(func(u *reportpb.Usage) { u.Demo.QuitOnFirstWindow++ })
+	}
 	if w.player != nil {
 		w.count(func(u *reportpb.Usage) { u.Demo.Ended.Quit++ })
 		w.countFurthest()
@@ -257,6 +273,7 @@ func (w *Window) Trace() Trace {
 func (w *Window) GoOn(now time.Time) {
 	if w.First && w.leaving.IsZero() {
 		w.leaving = now
+		_ = w.UserApp.Dispatch(now, core.SetFirstWindowUnanswered{On: false})
 		if w.Prepare != nil {
 			w.Prepare()
 		}
@@ -338,6 +355,14 @@ func (w *Window) ended(now time.Time) {
 		w.Analytics.DemoEnded(now.Sub(w.since))
 	}
 	w.since = time.Time{}
+}
+
+func (w *Window) firstShown(now time.Time) {
+	if w.watched || w.alone {
+		return
+	}
+	w.count(func(u *reportpb.Usage) { u.Demo.FirstWindowShown++ })
+	_ = w.UserApp.Dispatch(now, core.SetFirstWindowUnanswered{On: true})
 }
 
 func (w *Window) count(f func(*reportpb.Usage)) {

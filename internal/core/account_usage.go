@@ -720,10 +720,10 @@ func (a *applier) switchPane(p *Pane, to ID) {
 		cut := ag.InTurn()
 		a.setStatus(ag, Idle)
 		if cut {
-			a.rewakeAgent(ag, a.s.paneKind(p.ID), RestartCutWakeWords, RestartCutLine)
+			a.rewakeAgent(ag, a.s.paneKind(p.ID), RestartCutWakeWords)
 		}
 	}
-	a.emit(PaneRestartRequested{PaneID: p.ID})
+	a.emit(PaneRestartRequested{PaneID: p.ID, Cause: RestartAfterAccount})
 }
 
 func (a *applier) accountTurnEnded(ag *Agent, from, to Status) {

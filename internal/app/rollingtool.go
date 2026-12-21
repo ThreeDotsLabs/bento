@@ -53,7 +53,7 @@ func (a *App) rollingActionRow(sc toolScope, row core.ApprovalItem, p map[string
 		}
 		p["place"], p["pane"] = string(v.Place), string(pane)
 		row.Title, row.Verb, row.Detail = "Restart "+w.Who(pane)+" now", "Restart Now", w.Tool(rp)
-		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactAgents, Warn: rp.ForceCuts(), Text: w.Force(pane)})
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactAgents, Warn: rp.ForceCuts(), Text: w.Sheet(pane).Lines()})
 		return row, nil
 	}
 	v, err := a.rollingNamed(p["remote_environment"])
@@ -78,7 +78,7 @@ func (a *App) rollingActionRow(sc toolScope, row core.ApprovalItem, p map[string
 	p["agent"], p["place"], p["pane"] = "", string(v.Place), ""
 	row.Title, row.Verb = "Restart now what waits on "+a.State.PlaceName(v.Place)+" for "+w.For(), "Restart Now"
 	row.Detail = w.ToolRow()
-	row.Facts = append(row.Facts, core.RowFact{Kind: core.FactAgents, Warn: cuts, Text: w.Force("")})
+	row.Facts = append(row.Facts, core.RowFact{Kind: core.FactAgents, Warn: cuts, Text: w.Sheet("").Lines()})
 	return row, nil
 }
 

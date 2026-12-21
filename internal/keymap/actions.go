@@ -152,6 +152,7 @@ const (
 	KeyboardShortcutsKey    Action = "nav.keyboardShortcutsKey"
 	ForwardingPanel         Action = "nav.forwarding"
 	ShareFeedback           Action = "help.shareFeedback"
+	WhatsNew                Action = "help.whatsNew"
 	WriteFeedbackOnGitHub   Action = "help.writeFeedbackOnGitHub"
 	Settings                Action = "nav.settings"
 	CycleAppearance         Action = "view.cycleAppearance"
@@ -228,6 +229,8 @@ const (
 	DiscardBatch            Action = "review.discardBatch"
 	TogglePullRequests      Action = "tw.pulls"
 	ToggleBranch            Action = "tw.branch"
+	BranchChanges           Action = "tw.branchChanges"
+	BranchHistory           Action = "tw.branchHistory"
 	CreatePullRequest       Action = "pr.create"
 	RefreshPulls            Action = "pr.refresh"
 	OpenOnGitHub            Action = "pr.openOnGitHub"
@@ -273,6 +276,9 @@ const (
 	EditorUsagesInFile   Action = "editor.usagesInFile"
 	EditorGotoSymbol     Action = "editor.gotoSymbol"
 	EditorCommentLines   Action = "editor.commentOnLines"
+	EditorReformat       Action = "editor.reformatCode"
+	EditorShowDocs       Action = "editor.quickDocumentation"
+	EditorReformatFile   Action = "editor.reformatFile"
 	EditorRollbackLines  Action = "editor.rollbackLines"
 	EditorNextChange     Action = "editor.nextChange"
 	EditorAnnotate       Action = "editor.annotate"
@@ -447,6 +453,8 @@ var Actions = []Info{
 	{ToggleTerminalWindow, "Terminal Tool Window", "Tool Windows", Global},
 	{ToggleFind, "Find Tool Window", "Tool Windows", Global},
 	{ToggleBranch, "Branch Tool Window", "Tool Windows", Global},
+	{BranchChanges, "Branch Changes", "Tool Windows", Global},
+	{BranchHistory, "Branch History", "Tool Windows", Global},
 	{ToggleTerminal, "Shell Tab of This Worktree", "Tool Windows", Global},
 	{FocusPane, "Focus Active Pane", "Tool Windows", Global},
 	{HideActiveTool, "Hide Active Tool Window", "Tool Windows", Global},
@@ -511,6 +519,7 @@ var Actions = []Info{
 	{KeyboardShortcutsKey, "Keyboard Shortcuts (Second Key)", "Navigation", Global},
 	{ForwardingPanel, forward.PanelName, "Navigation", Global},
 	{ShareFeedback, "Share Feedback…", "Navigation", Global},
+	{WhatsNew, "What's New", "Navigation", Global},
 	{WriteFeedbackOnGitHub, "Write Feedback on GitHub", "Navigation", Global},
 	{Settings, "Settings…", "Navigation", Global},
 	{CycleAppearance, "Cycle Appearance", "Navigation", Global},
@@ -667,6 +676,9 @@ var Actions = []Info{
 	{EditorUsagesInFile, "Usages in File", "Editor", Editor},
 	{EditorGotoSymbol, "Go to Symbol…", "Editor", Editor},
 	{EditorCommentLines, "Comment on Lines…", "Editor", Editor},
+	{EditorShowDocs, "Show Documentation", "Editor", Editor},
+	{EditorReformat, "Reformat Code", "Editor", Editor},
+	{EditorReformatFile, "Reformat File", "Editor", Editor},
 	{EditorRollbackLines, "Rollback Lines", "Editor", Editor},
 	{EditorNextChange, "Next Change", "Editor", Editor},
 	{EditorAnnotate, "Annotate with Git Blame", "Editor", Editor},
@@ -929,6 +941,9 @@ var jetbrains = map[Action]Chord{
 	EditorGotoSymbol:       cmd("O"),
 	EditorCommentLines:     shiftCmd("M"),
 	EditorRollbackLines:    altCmd("Z"),
+	EditorShowDocs:         Chord{Name: key.NameF1},
+	EditorReformat:         altCmd("L"),
+	EditorReformatFile:     Chord{Mods: key.ModAlt | key.ModShift | key.ModCommand, Name: "L"},
 	EditorNextChange:       Chord{Mods: key.ModCtrl | key.ModAlt | key.ModShift, Name: key.NameDownArrow},
 	EditorPrevChange:       Chord{Mods: key.ModCtrl | key.ModAlt | key.ModShift, Name: key.NameUpArrow},
 	EditorToggleRendered:   shiftCmd("V"),

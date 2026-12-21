@@ -325,7 +325,10 @@ func (u *SettingsView) otherReadConfirm(f *SandboxForm, folder, name string, app
 		{kind: "Sees", value: "what is in progress there too: its rows of your Agents list"},
 		{kind: "Can't", value: "change a file there; start an agent there without your card"},
 	}
-	if f.Sb.Network != core.NetListed {
+	switch p, _ := f.Sb.Net().Parts(); {
+	case p.Internet == core.InternetListed && !p.Host:
+		rows = append(rows, confirmRow{kind: "Reaches", value: uiview.PossessiveOf(u.spaceWords(f)) + " agents reach the addresses listed and their model: what they read can go there"})
+	default:
 		rows = append(rows, confirmRow{kind: "Reaches", value: uiview.PossessiveOf(u.spaceWords(f)) + " agents can reach the Internet: what they read can leave your Mac"})
 	}
 	rows = append(rows, confirmRow{kind: "Until", value: "you set it back here"})

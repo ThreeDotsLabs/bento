@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"gioui.org/layout"
+	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/adapters/selfupdate"
+	"github.com/ThreeDotsLabs/bento/internal/changelog"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -30,6 +32,7 @@ type updateView struct {
 	button, cancel widget.Clickable
 	lastError      string
 	recovered      selfupdate.Note
+	upToDate       time.Time
 	restart        func()
 	readyVersion   func() (core.MacVersionSaid, error)
 	ready          *readyAnswer
@@ -95,6 +98,10 @@ func (u *UI) updateButton(gtx layout.Context) layout.Dimensions {
 		v.recovered = s.Recovered
 		u.sink.Push(core.AddNotice{Notice: core.Notice{Title: s.Recovered.Title, Body: s.Recovered.Body}})
 	}
+	if !s.UpToDateAt.IsZero() && !s.UpToDateAt.Equal(v.upToDate) {
+		v.upToDate = s.UpToDateAt
+		u.sink.Push(core.AddNotice{Notice: upToDateNotice(s)})
+	}
 	var w layout.Widget
 	switch {
 	case s.Busy:
@@ -130,15 +137,7 @@ func (u *UI) updateButton(gtx layout.Context) layout.Dimensions {
 			}
 		}
 		if v.button.Clicked(gtx) {
-			if s.Build {
-				v.source.StartBuild()
-			} else {
-				if t, ok := v.source.(typedUpdates); ok && t.UpdateCommand() != "" {
-					u.focusArea = uiview.AreaTerminal
-					u.terminal.focusedTab = ""
-				}
-				v.source.Start()
-			}
+			u.pressUpdate(s)
 		}
 		w = func(gtx layout.Context) layout.Dimensions {
 			return u.Button(gtx, &v.button, "btn:app-update", label, false)
@@ -146,18 +145,82 @@ func (u *UI) updateButton(gtx layout.Context) layout.Dimensions {
 	default:
 		return layout.Dimensions{}
 	}
-	pad := capsulePad
+	wide := gtx.Constraints.Max.X >= gtx.Dp(whatsNewNarrow)
+	const words unit.Dp = 12
+	left, right := capsulePad, capsulePad
 	if s.Busy || s.Ready && v.checking {
-		pad = 12
+		left = words
+		if !wide && (s.Cancelling || !s.Busy) {
+			right = words
+		}
 	}
 	return layout.Inset{Right: barGap}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return capsuleGround(gtx, pad, func(gtx layout.Context) layout.Dimensions {
+		return capsuleGroundAt(gtx, gtx.Dp(left), gtx.Dp(right), kit.BarCapsuleFill(), func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(layout.Spacer{Height: capsuleHeight - 2*capsulePad}.Layout),
 				layout.Rigid(w),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if !wide {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Left: capsulePad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return u.whatsNewButton(gtx, s)
+					})
+				}),
 			)
 		})
 	})
+}
+
+const whatsNewNarrow unit.Dp = 640
+
+func (u *UI) whatsNewButton(gtx layout.Context, s selfupdate.Status) layout.Dimensions {
+	if u.whatsNewNew.Clicked(gtx) {
+		u.sink.Push(core.OpenWhatsNew{})
+	}
+	count := ""
+	if s.Commits == 0 {
+		count = whatsNewCount(u.appVersion, s, u.whatsNewFetched(false), u.whatsNewGap)
+	} else {
+		count = whatsNewCount(u.appVersion, s, changelog.Fetched{}, u.whatsNewGap)
+	}
+	label := "What's New"
+	if count != "" {
+		label += " · " + count
+	}
+	return u.Button(gtx, &u.whatsNewNew, "btn:whats-new", label, false)
+}
+
+func (u *UI) PressUpdate() {
+	if u.updates.source == nil {
+		return
+	}
+	u.pressUpdate(u.updates.source.Snapshot())
+}
+
+func upToDateNotice(s selfupdate.Status) core.Notice {
+	body := "No newer version is out."
+	if s.Latest != "" {
+		body = s.Latest + " is the latest version."
+	}
+	return core.Notice{Title: "bento is up to date", Body: body, Info: true}
+}
+
+func (u *UI) pressUpdate(s selfupdate.Status) {
+	v := &u.updates
+	switch {
+	case v.source == nil || s.Busy:
+	case s.Ready:
+		u.RestartToUpdate()
+	case s.Build:
+		v.source.StartBuild()
+	default:
+		if t, ok := v.source.(typedUpdates); ok && t.UpdateCommand() != "" {
+			u.focusArea = uiview.AreaTerminal
+			u.terminal.focusedTab = ""
+		}
+		v.source.Start()
+	}
 }
 
 func (u *UI) updateProgress(gtx layout.Context, s selfupdate.Status) layout.Dimensions {
@@ -185,7 +248,7 @@ func (u *UI) updateProgress(gtx layout.Context, s selfupdate.Status) layout.Dime
 				return layout.Dimensions{}
 			}
 			return layout.Inset{Left: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.Link(gtx, &v.cancel, "btn:app-update-cancel", "Cancel")
+				return u.Button(gtx, &v.cancel, "btn:app-update-cancel", "Cancel", false)
 			})
 		}),
 	)

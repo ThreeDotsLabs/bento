@@ -90,6 +90,21 @@ func (s *session) close() error {
 	return s.term.Close()
 }
 
+func (s *session) detach() error {
+	if d, ok := s.control.(interface{ Detach() error }); ok {
+		_ = d.Detach()
+	} else if s.control != nil {
+		_ = s.control.Close()
+	}
+	if d, ok := s.codex.(interface{ Detach() error }); ok {
+		_ = d.Detach()
+	}
+	if s.run != nil {
+		return s.run.Close()
+	}
+	return s.term.Close()
+}
+
 func (a *App) closeSession(pane core.ID) (s *session, gone func()) {
 	s, ok := a.sessions.lookup(pane)
 	if !ok {

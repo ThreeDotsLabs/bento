@@ -22,6 +22,7 @@ type updateFacts struct {
 	branch, ref string
 	fetch       gitdiff.Target
 	auto        bool
+	quiet       bool
 	from        core.ID
 	onTop       string
 	retry       core.Command
@@ -147,7 +148,7 @@ func (a *App) runUpdateThen(now time.Time, wtID core.ID, how core.UpdateHow, by 
 		return
 	}
 	if how == core.UpdateMergeIntoBase {
-		a.mergeIntoBase(now, wtID, row, by, actor, then)
+		a.mergeIntoBase(now, wtID, row, false, by, actor, then)
 		return
 	}
 	if _, running := a.State.RunningUpdate(wtID); running {
@@ -173,7 +174,7 @@ func (a *App) ownOpenUpdate(wtID core.ID) bool {
 }
 
 func (a *App) runPlan(now time.Time, wtID core.ID, facts updateFacts, plan gitdiff.Update, notice core.ID, done []core.ProgressStep, row bool, actor analytics.Actor, then func(updateEnd)) {
-	_, wt, ok := a.worktreeOf(wtID)
+	sp, wt, ok := a.worktreeOf(wtID)
 	if !ok {
 		if facts.held != nil {
 			facts.held.leaveNow("the worktree is gone")
@@ -237,7 +238,8 @@ func (a *App) runPlan(now time.Time, wtID core.ID, facts updateFacts, plan gitdi
 	a.background(func() {
 		defer held.panics()
 		held.join(hold)
-		res := gitdiff.RunUpdate(a.Files, context.Background(), a.realAt(dir), plan, func(kind gitdiff.UpdateStep, at time.Time) {
+		r := a.realAt(dir)
+		res := gitdiff.RunUpdate(a.Files, context.Background(), r, plan, gitHooks(context.Background(), sp, r, dir), func(kind gitdiff.UpdateStep, at time.Time) {
 			a.post(func() { begin(kind, at) })
 		})
 		held.leave(holdFailedWords(res.Err))
@@ -258,6 +260,7 @@ func (a *App) runPlan(now time.Time, wtID core.ID, facts updateFacts, plan gitdi
 				Output: res.Output, Steps: steps, Started: started, Ended: ended,
 			}}
 			a.updateEnded(ended, &done, facts, res)
+			done.Hidden = facts.quiet && res.Err == nil
 			a.apply(ended, core.UpdateNotice{Notice: done})
 			switch count, known := updates[facts.how]; {
 			case !known:

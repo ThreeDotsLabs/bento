@@ -182,7 +182,7 @@ func editableLine(space, what, key, worktrees string, inMain bool) string {
 }
 
 const (
-	stateWaits      = "Waits for you"
+	stateWaits      = "Needs your review"
 	stateInUseWaits = "In use until you answer"
 	stateReachesNot = "In use · reaches nothing on your Mac"
 	stateTrusted    = "In use · the repository is Trusted"

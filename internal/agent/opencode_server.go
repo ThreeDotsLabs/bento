@@ -30,16 +30,45 @@ var (
 	_ SessionControlProvider = opencodeProvider{}
 	_ Forker                 = opencodeProvider{}
 	_ HookPublisher          = opencodeProvider{}
+	_ OwnSignInner           = opencodeProvider{}
 	_ ControlledSession      = (*OpencodeServer)(nil)
 	_ SessionLaunchExplainer = (*OpencodeServer)(nil)
 )
 
-func (opencodeProvider) Kind() core.AgentKind           { return core.AgentOpencode }
+func (opencodeProvider) Kind() core.AgentKind { return core.AgentOpencode }
+
+func (opencodeProvider) OwnSignInHosts() []string {
+	return []string{"api.anthropic.com", "console.anthropic.com", "api.openai.com", "chatgpt.com", "auth.openai.com", "openrouter.ai", "opencode.ai"}
+}
 func (opencodeProvider) ControllerPublishesHooks() bool { return true }
+
+func (opencodeProvider) ThroughBentoHosts() map[string][]string {
+	return map[string][]string{"opencode": {"opencode.ai"}}
+}
 
 func (opencodeProvider) SessionExists(files.FS, string) bool { return true }
 
-func (opencodeProvider) CanControl(l Launch) bool { return IsBareOpencode(l.Command) }
+func (opencodeProvider) CanControl(l Launch) bool {
+	_, ok := l.opencodeStart()
+	return ok
+}
+
+func (opencodeProvider) BoxServe() (string, []string) { return "opencode", []string{"serve"} }
+
+func (opencodeProvider) BoxCommand(command string) (string, []string) {
+	o, ok := ParseOpencodeCommand(command)
+	if !ok {
+		return "opencode", nil
+	}
+	words := "opencode"
+	if o.Auto {
+		words += " --auto"
+	}
+	for _, f := range o.Server {
+		words += " " + shellWord(f)
+	}
+	return words, o.Env()
+}
 
 func (p opencodeProvider) CanFork(l Launch) bool { return p.CanControl(l) }
 
@@ -48,12 +77,23 @@ func (opencodeProvider) StartController(ctx context.Context, l Launch, onEvent f
 }
 
 func (opencodeProvider) Configure(l Launch) NativeLaunch {
-	n := NativeLaunch{Program: l.Command, Bare: IsBareOpencode(l.Command)}
+	if l.KeptServer != "" {
+		return NativeLaunch{Program: l.Command, Env: []string{l.KeptServer}}
+	}
+	o, ok := l.opencodeStart()
+	n := NativeLaunch{Program: l.Command, Bare: ok}
 	if !n.Bare {
+		n.AsTyped = OpencodeAsTypedWhy(l.Command)
 		return n
 	}
-	if strings.TrimSpace(l.Command) == "opencode" {
+	n.Program = o.Program
+	if o.Program == "opencode" {
 		n.Program = ResolveOpencode(l.Files)
+	}
+	if l.RemoteURL == "" {
+		if args, ok := commandWords(l.Command); ok {
+			n.Own = args[1:]
+		}
 	}
 	if l.RemoteURL != "" {
 		n.Args = []string{"--server", l.RemoteURL}
@@ -61,16 +101,28 @@ func (opencodeProvider) Configure(l Launch) NativeLaunch {
 			n.Args = append(n.Args, "--session", l.SessionID)
 		}
 		n.Env = append(n.Env, l.RemoteEnv...)
-		n.Env = append(n.Env, `OPENCODE_CLI_CONFIG_CONTENT={"tabs":{"mode":"off"}}`)
+		n.Env = append(n.Env, "OPENCODE_CLI_CONFIG_CONTENT="+opencodeTabsOff)
+		if l.OpencodeHome != "" {
+			n.Env = append(n.Env, l.OpencodeHome.Env()...)
+		}
 	}
 	return n
 }
+
+const opencodeTabsOff = `{"tabs":{"mode":"off"}}`
 
 func OpencodeSessionID(id string) string {
 	if id == "" || strings.HasPrefix(id, "ses") {
 		return id
 	}
 	return "ses_" + strings.ReplaceAll(id, "-", "")
+}
+
+func ServerConversationID(kind core.AgentKind, sessionID string) string {
+	if kind == core.AgentOpencode {
+		return OpencodeSessionID(sessionID)
+	}
+	return sessionID
 }
 
 const opencodeUser = "opencode"
@@ -100,6 +152,7 @@ type OpencodeServer struct {
 	mu        sync.Mutex
 	snapshot  SessionSnapshot
 	models    map[string]opencodeModelInfo
+	fallback  *ModelFallback
 	trace     SessionLaunchTrace
 	events    *opencodeEvents
 	streaming bool
@@ -125,9 +178,10 @@ func StartOpencodeServer(ctx context.Context, l Launch, onEvent func(Event)) (*O
 }
 
 func startOpencodeProcess(ctx context.Context, l Launch, onEvent func(Event)) (*OpencodeServer, error) {
-	if !IsBareOpencode(l.Command) {
-		return nil, errors.New("OpenCode's session controls need a bare opencode command; a launch script owns its own server")
+	if _, ok := l.opencodeStart(); !ok {
+		return nil, errors.New("OpenCode's session controls need an opencode command with no flag but --auto, --log-level and --print-logs; a launch script owns its own server")
 	}
+	l = l.withOpencodeCommand()
 	config, err := l.opencodeConfig()
 	if err != nil {
 		return nil, err
@@ -231,8 +285,9 @@ func (s *OpencodeServer) listen(ctx context.Context) error {
 }
 
 func (l Launch) opencodeServerOptions(password, config string) term.Options {
-	bin := l.Command
-	if strings.TrimSpace(bin) == "opencode" {
+	o, _ := l.opencodeStart()
+	bin := o.Program
+	if bin == "opencode" {
 		bin = ResolveOpencode(l.Files)
 	}
 	shell := l.Shell
@@ -243,7 +298,14 @@ func (l Launch) opencodeServerOptions(password, config string) term.Options {
 	if config != "" {
 		env = append(env, "OPENCODE_CONFIG_CONTENT="+config)
 	}
-	line := "umask 077; " + l.MacKey().Prelude() + "exec " + shellQuote(bin) + " serve --stdio --port " + strconv.Itoa(l.ServerPort)
+	home := ""
+	if l.OpencodeHome != "" {
+		home = l.OpencodeHome.shellLine()
+	}
+	line := "umask 077; " + l.MacKey().Prelude() + home + "exec " + shellQuote(bin) + " serve --stdio --port " + strconv.Itoa(l.ServerPort)
+	for _, f := range o.Server {
+		line += " " + shellQuote(f)
+	}
 	opts := term.Options{Command: shell, Args: []string{"-lc", line}, Env: env, Dir: l.Dir}
 	if l.ServerWrap != nil {
 		opts = l.ServerWrap(opts)
@@ -326,6 +388,13 @@ func (s *OpencodeServer) openSession(ctx context.Context) error {
 		})
 	}
 	model, hasModel := s.startModel(ctx)
+	var fallback *ModelFallback
+	if l.Restricted && hasModel {
+		if miss, ok := s.lacksModel(ctx, model); ok {
+			fallback = &miss
+			model, hasModel = s.defaultModel(ctx)
+		}
+	}
 	if l.ContinueNewest && l.ForkFrom == "" {
 		newest, err := s.newestSession(ctx)
 		if err != nil {
@@ -336,7 +405,11 @@ func (s *OpencodeServer) openSession(ctx context.Context) error {
 		}
 	}
 	if len(l.CarryIn) > 0 {
-		if err := s.takeIn(ctx, l.CarryIn, OpencodeSessionID(l.SessionID), l.Dir); err != nil {
+		id := OpencodeSessionID(l.SessionID)
+		if l.ForkFrom != "" {
+			id = OpencodeSessionID(l.ForkFrom)
+		}
+		if err := s.takeIn(ctx, l.CarryIn, id, l.Dir); err != nil {
 			return err
 		}
 	}
@@ -383,6 +456,9 @@ func (s *OpencodeServer) openSession(ctx context.Context) error {
 	if info.ID == "" {
 		return errors.New("OpenCode's server opened a conversation without an id")
 	}
+	if fallback != nil && info.Model != nil && (l.Resume || l.ForkFrom != "") && s.listsModel(info.Model.ProviderID+"/"+info.Model.ID) {
+		hasModel = false
+	}
 	if hasModel && (l.Resume || l.ForkFrom != "") {
 		body := map[string]any{"model": model}
 		if err := s.call(ctx, http.MethodPost, "/api/session/"+url.PathEscape(info.ID)+"/model", body, nil); err != nil {
@@ -401,6 +477,19 @@ func (s *OpencodeServer) openSession(ctx context.Context) error {
 	s.launch.SessionID = info.ID
 	if info.Model != nil {
 		s.snapshot.Model = info.Model.String()
+	}
+	if fallback != nil {
+		switch {
+		case hasModel:
+			fallback.RunsOn = fmt.Sprint(model["providerID"], "/", model["id"])
+		case info.Model != nil:
+			fallback.RunsOn = info.Model.String()
+		}
+		if fallback.RunsOn != "" {
+			s.snapshot.Model = fallback.RunsOn
+		}
+		s.launch.Model = fallback.RunsOn
+		s.fallback = fallback
 	}
 	s.events.follow(info.ID)
 	s.mu.Unlock()
@@ -600,6 +689,8 @@ func (s *OpencodeServer) readModels(ctx context.Context) bool {
 
 const opencodeModelsWait = 10 * time.Second
 
+var opencodeLacksWait = opencodeModelsWait
+
 func (s *OpencodeServer) awaitModels(ctx context.Context, want string, wait time.Duration) {
 	deadline := time.Now().Add(wait)
 	for {
@@ -620,6 +711,128 @@ func (s *OpencodeServer) awaitModels(ctx context.Context, want string, wait time
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+type ModelFallback struct {
+	Asked, RunsOn  string
+	ProviderListed bool
+	Zen            bool
+}
+
+const opencodeZenProvider = "opencode"
+
+type ModelFallbacker interface {
+	ModelFallback() (ModelFallback, bool)
+}
+
+func (s *OpencodeServer) ModelFallback() (ModelFallback, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fallback == nil {
+		return ModelFallback{}, false
+	}
+	return *s.fallback, true
+}
+
+func (s *OpencodeServer) lacksModel(ctx context.Context, ref map[string]any) (ModelFallback, bool) {
+	provider := fmt.Sprint(ref["providerID"])
+	want := provider + "/" + fmt.Sprint(ref["id"])
+	coming := s.signedIn(ctx)
+	miss := ModelFallback{Asked: want, Zen: provider == opencodeZenProvider}
+	deadline := time.Now().Add(opencodeLacksWait)
+	for {
+		if s.readModels(ctx) {
+			s.mu.Lock()
+			v := modelVerdict(s.models, want, coming)
+			s.mu.Unlock()
+			switch v {
+			case modelListed:
+				return ModelFallback{}, false
+			case modelMissing:
+				miss.ProviderListed = s.listsProvider(provider)
+				return miss, true
+			}
+		}
+		if time.Now().After(deadline) || s.closed() || ctx.Err() != nil {
+			s.mu.Lock()
+			known := len(s.models) > 0
+			s.mu.Unlock()
+			return miss, known
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+type modelVerdictKind int
+
+const (
+	modelWaiting modelVerdictKind = iota
+	modelListed
+	modelMissing
+)
+
+func modelVerdict(models map[string]opencodeModelInfo, want string, coming []string) modelVerdictKind {
+	if len(models) == 0 {
+		return modelWaiting
+	}
+	if _, ok := models[want]; ok {
+		return modelListed
+	}
+	provider, _, _ := strings.Cut(want, "/")
+	for _, m := range models {
+		if m.ProviderID == provider {
+			return modelMissing
+		}
+	}
+	if slices.Contains(coming, provider) {
+		return modelWaiting
+	}
+	return modelMissing
+}
+
+func (s *OpencodeServer) signedIn(ctx context.Context) []string {
+	out := slices.Clone(s.launch.Key.Opencode)
+	if held, err := s.credentials(ctx); err == nil {
+		for _, c := range held {
+			out = append(out, c.IntegrationID)
+		}
+	}
+	return out
+}
+
+func (s *OpencodeServer) listsModel(ref string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.models[ref]
+	return ok
+}
+
+func (s *OpencodeServer) listsProvider(provider string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range s.models {
+		if m.ProviderID == provider {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *OpencodeServer) defaultModel(ctx context.Context) (ref map[string]any, ok bool) {
+	var def struct {
+		Data *opencodeModelInfo `json:"data"`
+	}
+	q := ""
+	if s.launch.Dir != "" {
+		q = "?location%5Bdirectory%5D=" + url.QueryEscape(s.launch.Dir)
+	}
+	if err := s.call(ctx, http.MethodGet, "/api/model/default"+q, nil, &def); err != nil || def.Data == nil || def.Data.ID == "" {
+		return nil, false
+	}
+	return map[string]any{"providerID": def.Data.ProviderID, "id": def.Data.ID}, true
 }
 
 func (s *OpencodeServer) startModel(ctx context.Context) (ref map[string]any, ok bool) {
@@ -813,7 +1026,35 @@ func (s *OpencodeServer) Deliver(ctx context.Context, text string, images ...str
 	return s.call(ctx, http.MethodPost, "/api/session/"+url.PathEscape(id)+"/prompt", body, nil)
 }
 
-func (s *OpencodeServer) BackgroundCommands(context.Context) ([]string, error) { return nil, nil }
+func (s *OpencodeServer) Note(ctx context.Context, text string) error {
+	s.mu.Lock()
+	id := s.snapshot.ThreadID
+	s.mu.Unlock()
+	if id == "" {
+		return errors.New("OpenCode has no conversation open yet")
+	}
+	body := map[string]any{"text": text, "delivery": "steer", "resume": false}
+	return s.call(ctx, http.MethodPost, "/api/session/"+url.PathEscape(id)+"/prompt", body, nil)
+}
+
+func (s *OpencodeServer) BackgroundCommands(ctx context.Context) ([]string, error) {
+	session := s.Snapshot().ThreadID
+	if session == "" {
+		return nil, nil
+	}
+	q := url.Values{"sessionID": {session}, "kind": {"shell"}, "status": {"running"}, "descendants": {"true"}}
+	var jobs []struct {
+		Command string `json:"command"`
+	}
+	if err := s.call(ctx, http.MethodGet, "/api/experimental/job?"+q.Encode(), nil, &opencodeData{Data: &jobs}); err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(jobs))
+	for _, j := range jobs {
+		out = append(out, j.Command)
+	}
+	return out, nil
+}
 
 func (s *OpencodeServer) LaunchTrace() SessionLaunchTrace {
 	s.mu.Lock()
@@ -862,6 +1103,18 @@ func (s *OpencodeServer) InterruptTurn(ctx context.Context) error {
 		return errors.New("OpenCode's conversation isn't open")
 	}
 	return s.call(ctx, http.MethodPost, "/api/session/"+url.PathEscape(id)+"/interrupt", nil, nil)
+}
+
+func (s *OpencodeServer) Detach() error {
+	if s.remote == nil {
+		return s.Close()
+	}
+	s.close.Do(func() {
+		close(s.done)
+		s.end()
+		s.client.CloseIdleConnections()
+	})
+	return nil
 }
 
 func (s *OpencodeServer) interruptRunning() {

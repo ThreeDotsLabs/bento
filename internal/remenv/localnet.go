@@ -66,3 +66,11 @@ func localAddress(addr string) bool {
 	name := strings.ToLower(strings.TrimSuffix(addr, "."))
 	return strings.HasSuffix(name, ".local")
 }
+
+func mustPrefixes(ss ...string) []netip.Prefix {
+	out := make([]netip.Prefix, len(ss))
+	for i, s := range ss {
+		out[i] = netip.MustParsePrefix(s)
+	}
+	return out
+}

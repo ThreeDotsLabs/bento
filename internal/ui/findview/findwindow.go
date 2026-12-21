@@ -1,6 +1,7 @@
 package findview
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -341,24 +342,49 @@ func (u *FindView) showList(title, query string, matches []grep.Match, severity 
 	kit.SetEditorText(&s.Query, query)
 	s.lastQ, s.lastWTs = s.query(), fmtWTs(u.worktrees(s))
 	s.due, s.Stale = time.Time{}, false
-	s.usages, s.severity = title, severity
+	s.usages = title
+	s.made, s.madeSeverity = matches, severity
 	var order []core.ID
-	files := map[string]bool{}
 	for _, m := range matches {
 		if !containsID(order, core.ID(m.Worktree)) {
 			order = append(order, core.ID(m.Worktree))
 		}
-		files[m.Worktree+"\x00"+m.Path] = true
 	}
 	s.order = order
-	s.run = grep.Run{Matches: matches, Stats: grep.Stats{Matches: len(matches), Files: len(files)}}
-	s.List.reset()
-	s.List.grouped = true
-	s.List.sync(s.run.Matches, s.order)
+	s.narrowMade("")
 	u.ShowToolWindow(uiview.TwFind)
 	u.SetFocusArea(uiview.AreaFind)
 	f.Win.focusList = true
 	f.Win.walked = walkPlace{}
+}
+
+func (s *Search) narrowMade(mask string) {
+	allows, err := grep.MaskAllows(mask)
+	if err != nil {
+		s.run.Err = fmt.Sprintf("the file mask %q: %v", mask, err)
+		return
+	}
+	var matches []grep.Match
+	var severity []lang.Severity
+	if s.madeSeverity != nil {
+		severity = []lang.Severity{}
+	}
+	files := map[string]bool{}
+	for i, m := range s.made {
+		if !allows(m.Path) {
+			continue
+		}
+		matches = append(matches, m)
+		if severity != nil {
+			severity = append(severity, s.madeSeverity[i])
+		}
+		files[m.Worktree+"\x00"+m.Path] = true
+	}
+	s.severity = severity
+	s.run = grep.Run{Matches: matches, Stats: grep.Stats{Matches: len(matches), Files: len(files)}}
+	s.List.reset()
+	s.List.grouped = true
+	s.List.sync(s.run.Matches, s.order)
 }
 
 func containsID(ids []core.ID, id core.ID) bool {

@@ -47,6 +47,8 @@ type ShipView struct {
 	Commit                                  CommitView
 	Prs                                     PullsView
 	Br                                      PullsView
+	Log                                     LogView
+	PrCommit                                WindowCommit
 	Cm                                      CommitTabFiles
 	PrTab                                   PrTabView
 	PendingPREdit                           core.PRKey
@@ -157,6 +159,7 @@ type Host interface {
 	DropButton(gtx layout.Context, c *widget.Clickable, id string, icon *widget.Icon, label string, open bool) layout.Dimensions
 	DroppedLines(card core.ApprovalCard, m *uiview.MomentsOf, id string, left unit.Dp) []layout.Widget
 	Editor(ed *widget.Editor, hint string) material.EditorStyle
+	PathFieldLabelled(id, label string, ed *widget.Editor, hint string, o uiview.PathOpts) layout.Widget
 	EmptyHint(gtx layout.Context, s string) layout.Dimensions
 	FileComments(gtx layout.Context, wt core.ID, ctx core.ThreadContext, p string) layout.Dimensions
 	FileIcon(label string, p string, size unit.Dp) layout.Widget
@@ -184,6 +187,7 @@ type Host interface {
 	Hint(a keymap.Action) string
 	History() uiview.HistorySource
 	Commits() uiview.CommitSource
+	Logs() uiview.LogSource
 	Home() string
 	HostMark(gtx layout.Context, site string, size unit.Dp, c kit.Colour) layout.Dimensions
 	IconCount(gtx layout.Context, id string, ic *widget.Icon, n int, c kit.Colour, sentence string) layout.Dimensions

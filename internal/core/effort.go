@@ -24,10 +24,8 @@ func EffortName(level string) string {
 }
 
 func (k AgentKind) EffortLevels() []string {
-	if k == AgentCodex {
-		return EffortLevels[:len(EffortLevels)-1]
-	}
-	return EffortLevels
+	f, _ := FactsOf(k)
+	return f.Efforts
 }
 
 func (k AgentKind) EffortFor(level string) string {

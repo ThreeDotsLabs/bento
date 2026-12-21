@@ -135,6 +135,7 @@ func RunClone(fsys files.FS, ctx context.Context, c CloneRun) CloneResult {
 	res.Err = err
 	if fatal != "" {
 		res.Err = errors.New(fatal)
+		gitcmd.SawFailure(fsys, fatal)
 	}
 	if ctx.Err() != nil {
 		res.Cancelled, res.Err = true, ctx.Err()

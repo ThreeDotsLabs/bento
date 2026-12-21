@@ -21,6 +21,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/app"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/perf"
 	"github.com/ThreeDotsLabs/bento/internal/ui"
 )
 
@@ -48,9 +49,11 @@ const sendReportsWithin = 10 * time.Second
 
 type launchFacts struct {
 	measure  func() uint32
+	find     func() (env *reportpb.Environment, known bool)
 	once     sync.Once
 	speed    atomic.Uint32
 	programs atomic.Pointer[reportpb.Environment]
+	found    atomic.Pointer[reportpb.Environment]
 }
 
 var facts = &launchFacts{measure: analytics.CPUSpeed}
@@ -66,19 +69,75 @@ func (f *launchFacts) read(ctx context.Context, a *app.App) {
 }
 
 func (f *launchFacts) quitEnvironment(loop *reportpb.Environment) *reportpb.Environment {
-	env := app.JoinAnalyticsSetup(loop, f.programs.Load())
+	env := app.JoinAnalyticsSetup(loop, f.programsNow())
+	f.addMachine(env)
+	return env
+}
+
+func (f *launchFacts) environmentNow() *reportpb.Environment {
+	env := app.JoinAnalyticsSetup(nil, f.programsNow())
+	env.Setup = nil
+	f.addMachine(env)
+	return env
+}
+
+func (f *launchFacts) addMachine(env *reportpb.Environment) {
 	env.Machine = machine()
 	env.Machine.CpuSpeedMs = f.speed.Load()
 	env.Linux = linux(macFiles)
-	return env
+	env.LaunchFactsRead = f.programs.Load() != nil
+}
+
+func (f *launchFacts) programsNow() *reportpb.Environment {
+	if p := f.programs.Load(); p != nil {
+		return p
+	}
+	if p := f.found.Load(); p != nil {
+		return p
+	}
+	if f.find == nil {
+		return nil
+	}
+	p, known := f.find()
+	if known {
+		f.found.Store(p)
+	}
+	return p
 }
 
 var analyticsDir string
 
 var analyticsRec atomic.Pointer[analytics.Recorder]
 
-func froze(d time.Duration) {
-	analyticsRec.Load().Took(d, func(t *reportpb.Timings) *reportpb.Spread { return t.WindowFroze })
+func froze(d time.Duration, verdict string) {
+	countFreeze(analyticsRec.Load(), d, verdict)
+}
+
+func countFreeze(rec *analytics.Recorder, d time.Duration, verdict string) {
+	rec.Took(d, func(t *reportpb.Timings) *reportpb.Spread { return t.WindowFroze })
+	count, ok := freezeKinds[verdict]
+	if !ok {
+		rec.Bug()
+		return
+	}
+	rec.CountBy(analytics.Bento, count)
+}
+
+var freezeKinds = map[string]func(*reportpb.Usage){
+	perf.VerdictLock:       func(u *reportpb.Usage) { u.App.WindowFroze.WaitingForALock++ },
+	perf.VerdictGhostty:    func(u *reportpb.Usage) { u.App.WindowFroze.InsideLibghostty++ },
+	perf.VerdictBusy:       func(u *reportpb.Usage) { u.App.WindowFroze.BusyComputing++ },
+	perf.VerdictWaiting:    func(u *reportpb.Usage) { u.App.WindowFroze.WaitingForAProgramOrTheDisk++ },
+	perf.VerdictStopped:    func(u *reportpb.Usage) { u.App.WindowFroze.BentoStoppedAsAWhole++ },
+	perf.VerdictMacBusy:    func(u *reportpb.Usage) { u.App.WindowFroze.ComputerBusy++ },
+	perf.VerdictGPU:        func(u *reportpb.Usage) { u.App.WindowFroze.DrawingOnTheGpu++ },
+	perf.VerdictUnclear:    func(u *reportpb.Usage) { u.App.WindowFroze.Unclear++ },
+	perf.VerdictNoCore:     func(u *reportpb.Usage) { u.App.WindowFroze.NotGivenACore++ },
+	perf.VerdictMemory:     func(u *reportpb.Usage) { u.App.WindowFroze.WaitingForMemory++ },
+	perf.VerdictDocker:     func(u *reportpb.Usage) { u.App.WindowFroze.WaitingForDocker++ },
+	perf.VerdictMainThread: func(u *reportpb.Usage) { u.App.WindowFroze.MainThreadStoppedAnswering++ },
+	perf.VerdictDrawable:   func(u *reportpb.Usage) { u.App.WindowFroze.WaitingForMacosToTakeTheFrame++ },
+	perf.VerdictCompositor: func(u *reportpb.Usage) { u.App.WindowFroze.WaitingForTheCompositorToTakeTheFrame++ },
 }
 
 func startAnalytics(ctx context.Context, statePath string, a *app.App, view *ui.UI) {
@@ -86,6 +145,7 @@ func startAnalytics(ctx context.Context, statePath string, a *app.App, view *ui.
 	analyticsDir = dir
 	offBy := analytics.Off(os.Getenv)
 	send := reportsSender()
+	facts.find = a.AnalyticsProgramsFound
 	rec := analytics.New(analytics.Config{
 		Files:   macFiles,
 		Dir:     dir,
@@ -97,10 +157,12 @@ func startAnalytics(ctx context.Context, statePath string, a *app.App, view *ui.
 			env.Machine = machine()
 			env.Machine.CpuSpeedMs = facts.cpuSpeed()
 			env.Linux = linux(macFiles)
+			env.LaunchFactsRead = true
 			return env
 		},
-		Settings:     a.AnalyticsSettings,
-		SetUpAlready: func() bool { return len(a.State.Spaces) > 0 },
+		EnvironmentNow: facts.environmentNow,
+		Settings:       a.AnalyticsSettings,
+		SetUpAlready:   func() bool { return len(a.State.Spaces) > 0 },
 	})
 	a.Analytics, a.AnalyticsOffBy = rec, offBy
 	analyticsRec.Store(rec)

@@ -36,6 +36,7 @@ type grantOut struct {
 	Until string `json:"until"`
 	Not   string `json:"not,omitempty"`
 	SetBy string `json:"set_by,omitempty"`
+	Yours bool   `json:"yours,omitempty"`
 }
 
 func grantID(key string) string {
@@ -51,6 +52,9 @@ func refKey(r core.GrantRef) string {
 	}
 	if r.Read != nil {
 		k += "\x00" + strings.ToLower(r.Read.Repo) + "\x00" + string(r.Read.Area) + "\x00" + strconv.Itoa(r.Read.Number)
+	}
+	if r.Change != nil {
+		k += "\x00change\x00" + string(r.Change.Class) + "\x00" + strings.ToLower(r.Change.Repo) + "\x00" + string(r.Change.Area)
 	}
 	return k
 }
@@ -199,9 +203,13 @@ func (a *App) listGrants(caller concierge.Caller, raw json.RawMessage) (any, err
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
+	sc := a.scopeOf(caller.ID)
 	var only core.ID
 	if strings.TrimSpace(args.Space) != "" {
-		sp, err := a.findSpace(a.scopeOf(caller.ID), args.Space)
+		sp, err := a.findKnownSpace(sc, args.Space)
+		if err == nil && !sc.sees(sp.ID) {
+			err = cantSee(sp)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%w; a grant's who names its worktree: omit space for every grant", err)
 		}
@@ -212,13 +220,17 @@ func (a *App) listGrants(caller concierge.Caller, raw json.RawMessage) (any, err
 		if only != "" && g.space.ID != "" && g.space.ID != only {
 			continue
 		}
-		if caller.Agent() && !a.holdsFor(caller.ID, g) {
+		yours := caller.Agent() && a.holdsFor(caller.ID, g)
+		if g.space.ID != "" && !sc.sees(g.space.ID) && !yours {
 			continue
 		}
 		w := g.words
-		out = append(out, grantOut{ID: g.id, Who: w.Who, What: w.What, Where: w.Where, Space: g.space.Name, Until: w.Until, Not: w.Not, SetBy: w.SetBy})
+		out = append(out, grantOut{ID: g.id, Who: w.Who, What: w.What, Where: w.Where, Space: g.space.Name, Until: w.Until, Not: w.Not, SetBy: w.SetBy, Yours: yours})
 	}
 	next := "to take one back: revoke_grant(id, why); it holds from the holder's next call, and the user has Undo"
+	if caller.Agent() {
+		next = "to take back one marked yours: revoke_grant(id, why); it holds from your next call, and the user has Undo. The others are their holders' and the user's"
+	}
 	if len(out) == 0 {
 		next = "no grant stands: every call that asks still asks the user; nothing to take back"
 	}

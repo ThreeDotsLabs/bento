@@ -8,9 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"strconv"
-	"strings"
 	"syscall"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/agentinit"
@@ -35,12 +33,12 @@ func main() {
 		os.Exit(openPage(os.Getenv("BENTO_HOOK_URL"), args, os.Stderr))
 	}
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: bento-agent agent|shell|typed-agent|hook <event>|statusline|key|whoami|prepare|firewall|opencode-control|version")
+		fmt.Fprintln(os.Stderr, "usage: bento-agent agent|shell|typed-agent|hook <event>|check-hooks|statusline|key|whoami|prepare|firewall|opencode-control|opencode-typed|version")
 		os.Exit(2)
 	}
 	var err error
 	switch args[0] {
-	case "agent", "shell", "verify", "typed-agent", "codex-controlled":
+	case "agent", "shell", "verify", "typed-agent", "codex-controlled", agentinit.TypedCommand:
 		if err := ensureForward(os.Getenv); err != nil {
 			os.Exit(launcherEnded(args[0], failed(launchnote.CauseOther, "", err)))
 		}
@@ -51,13 +49,14 @@ func main() {
 	case "codex-controlled":
 		err = agent.RunControlledCodexFromEnv(files.OS{}, args[1:], os.Environ(), os.Stdin, os.Stdout, os.Stderr)
 	case "typed-agent":
-		if len(args) < 2 || !slices.Contains(agent.TypedAgents, args[1]) {
-			err = fmt.Errorf("usage: bento-agent typed-agent %s [arguments]", strings.Join(agent.TypedAgents, "|"))
+		c, ok := agent.ParseTypedCommand(args[1:])
+		if !ok {
+			err = fmt.Errorf("usage: bento-agent %s", agent.TypedUsage)
 			break
 		}
 		dir, _ := os.Getwd()
-		if err := agent.RunTyped(args[1], args[2:], agent.TypedRun{Files: files.OS{}, Environ: os.Environ(), Dir: dir}); err != nil {
-			fmt.Fprintln(os.Stderr, agent.TypedFailedLine(args[1], err))
+		if err := agent.RunTyped(c.Name, c.Args, agent.TypedRun{Files: files.OS{}, Environ: os.Environ(), Dir: dir, As: c.As}); err != nil {
+			fmt.Fprintln(os.Stderr, agent.TypedFailedLine(c.Name, err))
 			os.Exit(127)
 		}
 		return
@@ -78,6 +77,10 @@ func main() {
 	case statusline.HelperArg:
 		statusLine(os.Getenv("BENTO_HOOK_URL"), statusline.ParseArgs(args[1:]), os.Stdin, os.Stdout)
 		return
+	case agent.HelperCheck:
+		toBento(func() error { return ensureForward(os.Getenv) }, func() {
+			err = checkHooks(os.Getenv("BENTO_HOOK_URL"))
+		})
 	case "key":
 		toBento(func() error { return ensureForward(os.Getenv) }, func() {
 			err = fetchKey(os.Getenv("BENTO_HOOK_URL"), os.Stdout)
@@ -122,6 +125,9 @@ func main() {
 			break
 		}
 		err = boxports.Tunnel(args[1], os.Stdin, os.Stdout)
+	case agentinit.TypedCommand:
+		err = agentinit.BoxOpencode{Program: filepath.Join(sandbox.OpencodeDir, "opencode"), Env: os.Environ(), Settings: sandbox.OpencodeSettings,
+			Keyless: os.Getenv(agentinit.KeylessEnv), Carried: sandbox.OpencodeCarried + "/opencode.json", ScreenArgs: args[1:]}.Start()
 	case agentinit.ControlCommand:
 		var c net.Conn
 		if c, err = agentinit.DialControl(); err == nil {

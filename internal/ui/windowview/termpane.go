@@ -52,6 +52,7 @@ type TermPane struct {
 	braille   []brailleCell
 	Tags      map[core.ID]*TermTag
 	Refocus   core.ID
+	ModalPane core.ID
 	WindowOut bool
 	size      unit.Sp
 	family    string
@@ -266,7 +267,7 @@ func (v *TermPane) Layout(u *WindowView, gtx layout.Context, pane core.Pane, t u
 			return v.fileWaitsCard(u, gtx, st, pane)
 		}
 		if pane.DidntStart() {
-			return u.DidntStartCard(gtx, pane, uiview.DidntStartCard{Retry: &st.restart, Fix: &st.fix, Close: &st.closeTab, FixLabel: startFixLabel(pane),
+			return u.DidntStartCard(gtx, pane, uiview.DidntStartCard{Retry: &st.restart, Fix: &st.fix, Close: &st.closeTab, FixLabel: startFixLabel(pane), FixFirst: startFixesRow(pane),
 				Feedback: func(gtx layout.Context) layout.Dimensions {
 					return u.FeedbackAbout(gtx, "start:"+string(pane.ID), didntStartFailure(u.State(), pane))
 				}})
@@ -307,6 +308,7 @@ func (v *TermPane) Layout(u *WindowView, gtx layout.Context, pane core.Pane, t u
 	full := size
 	exitCode, exited := t.ExitCode()
 	silent, silentWaits := EngineSilentWaits(u.State(), pane)
+	held = held || SheetsTerminal(pane.ID)
 	switch {
 	case exited && held:
 	case silentWaits:
@@ -526,6 +528,10 @@ func (v *TermPane) Layout(u *WindowView, gtx layout.Context, pane core.Pane, t u
 	return layout.Dimensions{Size: full}
 }
 
+func SheetsTerminal(id core.ID) bool {
+	return id == core.SignInTermID
+}
+
 func taskDone(pane core.Pane, code int) bool {
 	return pane.Kind == core.PaneTask && code == 0
 }
@@ -629,7 +635,6 @@ func (v *TermPane) exitBar(u *WindowView, gtx layout.Context, st *TermTag, pane 
 			}
 		}
 		what, failed = reachProgram(pane)+" ended on "+name, false
-		restartLabel = keymap.Spell("Start Again  ↩")
 	}
 	ink := theme.TextDim
 	if failed {
@@ -656,14 +661,18 @@ func (v *TermPane) exitBar(u *WindowView, gtx layout.Context, st *TermTag, pane 
 }
 
 func (v *TermPane) startErrorInput(u *WindowView, gtx layout.Context, st *TermTag, pane core.Pane) {
-	retry := st.restart.Clicked(gtx)
+	retry, fix := st.restart.Clicked(gtx), st.fix.Clicked(gtx)
 	for {
 		ev, ok := gtx.Event(key.Filter{Focus: &st.Tag, Name: key.NameReturn})
 		if !ok {
 			break
 		}
 		if e, ok := ev.(key.Event); ok && e.State == key.Press {
-			retry = true
+			if startFixesRow(pane) {
+				fix = true
+			} else {
+				retry = true
+			}
 		}
 	}
 	ending := pane.StopLeft != nil && !pane.StopLeft.Silent
@@ -678,7 +687,7 @@ func (v *TermPane) startErrorInput(u *WindowView, gtx layout.Context, st *TermTa
 	if st.closeTab.Clicked(gtx) {
 		u.Sink().Push(u.ClosePaneCmd(pane.ID))
 	}
-	if st.fix.Clicked(gtx) {
+	if fix {
 		sp, _, _, ok := u.State().Pane(pane.ID)
 		switch {
 		case !ok:
@@ -686,6 +695,8 @@ func (v *TermPane) startErrorInput(u *WindowView, gtx layout.Context, st *TermTa
 			u.OpenSpaceSettingsOn(sp, uiview.SpaceTabOverview)
 		case pane.StartErrorConversation:
 			u.Sink().Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Fresh: true})
+		case pane.StartErrorRow != "":
+			u.OpenSpaceSettingsRow(sp, pane.StartErrorRow)
 		case pane.StartErrorFile != "":
 			u.OpenInBento(filepath.Join(sp.Path, pane.StartErrorFile), 0)
 		case pane.StartErrorTools:
@@ -777,12 +788,18 @@ func (v *TermPane) startErrorBar(u *WindowView, gtx layout.Context, st *TermTag,
 	return layout.Dimensions{Size: size}
 }
 
+func startFixesRow(pane core.Pane) bool {
+	return pane.StartErrorRow != "" && !pane.StartErrorWaits && !pane.StartErrorConversation
+}
+
 func startFixLabel(pane core.Pane) string {
 	switch {
 	case pane.StartErrorWaits:
 		return "Show…"
 	case pane.StartErrorConversation:
 		return "New Conversation"
+	case pane.StartErrorRow != "":
+		return "Space Settings…"
 	case pane.StartErrorFile != "":
 		return "Open in Editor"
 	case pane.StartErrorTools:
@@ -1209,6 +1226,9 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 				continue
 			}
 			if code, exited := t.ExitCode(); exited && e.State == key.Press && e.Name == key.NameReturn && e.Modifiers == 0 {
+				if SheetsTerminal(v.paneOf(st)) {
+					continue
+				}
 				if v.paneOf(st) == core.CallerConcierge {
 					u.Sink().Push(core.RestartConcierge{})
 					continue
@@ -1231,7 +1251,7 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 				continue
 			}
 			if e.State == key.Press && e.Name == key.NameEscape && e.Modifiers == 0 {
-				if u.Modal() != "" || len(u.OpenMenus()) > 0 && u.AnyMenuOpen() || u.RowPanelOpen() {
+				if u.Modal() != "" && v.paneOf(st) != v.ModalPane || len(u.OpenMenus()) > 0 && u.AnyMenuOpen() || u.RowPanelOpen() {
 					u.Escape()
 					continue
 				}
@@ -1312,7 +1332,7 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 				}
 			}
 		case pointer.Event:
-			if u.Modal() != "" {
+			if u.Modal() != "" && v.paneOf(st) != v.ModalPane {
 				if v.commandPress(e) {
 					m := v.mouseEvent(st, term.MousePress, e, inset)
 					v.noteClick(u, core.TermClick{Pane: v.paneOf(st), Step: "press under " + u.Modal(), Col: m.Col, Row: m.Row})

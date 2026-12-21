@@ -8,6 +8,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/launchnote"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -45,6 +46,17 @@ func startGivesWay(pane core.Pane) bool {
 
 type drawnTerminal interface{ Drew() bool }
 
+type launcherTerminal interface{ LauncherNotes() []string }
+
+func agentDrew(t uiview.Terminal) bool {
+	d, ok := t.(drawnTerminal)
+	if !ok || !d.Drew() {
+		return false
+	}
+	l, ok := t.(launcherTerminal)
+	return !ok || !launchnote.Holds(launchnote.ParseAll(l.LauncherNotes()))
+}
+
 func startShown(t uiview.Terminal, pane core.Pane, now time.Time) bool {
 	if pane.Creation != nil && creationGoesOn(t, pane) {
 		return true
@@ -56,7 +68,7 @@ func startShown(t uiview.Terminal, pane core.Pane, now time.Time) bool {
 		return false
 	}
 	if t != nil {
-		if d, ok := t.(drawnTerminal); ok && d.Drew() {
+		if agentDrew(t) {
 			return false
 		}
 		if _, exited := t.ExitCode(); exited {
@@ -70,7 +82,7 @@ func wakeShown(t uiview.Terminal, pane core.Pane) bool {
 	if t == nil || !pane.Starting.Wake || !uiview.StartActive(pane) || pane.HeldCommand != "" {
 		return false
 	}
-	if d, ok := t.(drawnTerminal); ok && d.Drew() {
+	if agentDrew(t) {
 		return false
 	}
 	_, exited := t.ExitCode()

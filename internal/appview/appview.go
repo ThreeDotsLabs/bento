@@ -31,6 +31,7 @@ func New(th *theme.Theme, a *app.App, sink *ui.Sink) *ui.UI {
 	view.SetSpaceSettings(a)
 	view.SetCardSecrets(a)
 	view.SetRepoFiles(a)
+	view.SetLangOrder(a)
 	view.SetSpaceConfigReads(func(read func()) { crash.Go("reading a space's config", read) })
 	view.SetSandbox(a)
 	view.SetRemEnvSource(a)
@@ -58,6 +59,7 @@ func New(th *theme.Theme, a *app.App, sink *ui.Sink) *ui.UI {
 	view.SetTextSource(a)
 	view.SetImageSource(a)
 	view.SetRemoteImageSource(a)
+	view.SetWhatsNewSource(a)
 	view.SetVideoOpener(func(path string) (codeview.VideoPlayer, error) {
 		p, err := videoplay.Open(path)
 		if err != nil {
@@ -70,6 +72,7 @@ func New(th *theme.Theme, a *app.App, sink *ui.Sink) *ui.UI {
 	view.SetDiagramSource(a)
 	view.SetHistorySource(a)
 	view.SetCommitSource(a)
+	view.SetLogSource(a)
 	view.SetBranchSource(a)
 	view.SetFreshnessSource(a)
 	view.SetRemoteSource(a)

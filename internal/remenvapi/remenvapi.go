@@ -15,9 +15,9 @@ import (
 
 const Major = 1
 
-const Revision = 91
+const Revision = 96
 
-var Version = semver.Version{Major: Major, Patch: 14}
+var Version = semver.Version{Major: Major, Minor: 3}
 
 func ServerVersion(b *remenvv1.ServerBuild) semver.Version {
 	if v := b.GetVersion(); v != nil {
@@ -164,6 +164,7 @@ var Since = map[string]uint64{
 	remenvv1.Files_WriteCompressed_FullMethodName:       5,
 	remenvv1.Git_Seed_FullMethodName:                    5,
 	remenvv1.Agents_HasClaude_FullMethodName:            5,
+	remenvv1.Agents_HasOpencode_FullMethodName:          OpencodeLikeClaudeSince,
 	remenvv1.RemEnv_FreeUpSpace_FullMethodName:          5,
 	remenvv1.RemEnv_HandOver_FullMethodName:             HandOverSince,
 	remenvv1.RemEnv_Compose_FullMethodName:              ComposeSince,
@@ -199,6 +200,7 @@ var Since = map[string]uint64{
 	remenvv1.Files_Watch_FullMethodName:                 WatchSince,
 	AgentsTyped:                                         TypedSince,
 	AgentsCommand:                                       OwnTypeSince,
+	AgentsTypedOthers:                                   TypedOthersSince,
 	remenvv1.Accounts_ClaudeSignIn_FullMethodName:       PlanSignInSince,
 	remenvv1.Accounts_ClaudeSignInStatus_FullMethodName: PlanSignInSince,
 }
@@ -226,6 +228,8 @@ const CodexSince = 25
 const FreeUpSaysSince = 63
 
 const ScratchVerifySince = 44
+
+const OpencodeLikeClaudeSince = 95
 
 const PlanTokenSince = 48
 
@@ -264,6 +268,10 @@ const CommandSince = 62
 const AgentsTyped = "agents:typed"
 
 const TypedSince = 62
+
+const AgentsTypedOthers = "agents:typed-others"
+
+const TypedOthersSince = 96
 
 const AgentsCommand = "agents:command"
 
@@ -377,7 +385,7 @@ func Capabilities() []string {
 			out = append(out, "/"+sd.name+"/"+m)
 		}
 	}
-	out = append(out, StreamTerminals, AgentsNetworkRule, StreamTools, StreamProgram, StreamControl, StreamAsks, StreamState, AgentsProviders, AgentsCodexProfile, AgentsOwnFiles, AgentsEnv, AgentsShell, AgentsSetup, TerminalsCommand, GitUserHooks, AgentsTyped, AgentsCommand)
+	out = append(out, StreamTerminals, AgentsNetworkRule, StreamTools, StreamProgram, StreamControl, StreamAsks, StreamState, AgentsProviders, AgentsCodexProfile, AgentsOwnFiles, AgentsEnv, AgentsShell, AgentsSetup, TerminalsCommand, GitUserHooks, AgentsTyped, AgentsCommand, AgentsTypedOthers)
 	slices.Sort(out)
 	return out
 }
@@ -410,7 +418,7 @@ var (
 	HelperServerFrames = []string{"usage", "key_refused"}
 	RemEnvClientFrames = []string{"open", "input", "resize", "close", "hook_reply", "ask_post", "ask_end", "asks_open", "ask_answer", "state"}
 	RemEnvOpens        = []string{"terminal", "hooks", "port", "tools", "program", "control"}
-	RemEnvServerFrames = []string{"opened", "output", "exited", "error", "hook", "moved_on", "settled", "ask", "ask_answered", "ask_settled", "state", "foreground", "replay_ended", "replay_size"}
+	RemEnvServerFrames = []string{"opened", "output", "exited", "error", "hook", "moved_on", "settled", "ask", "ask_answered", "ask_settled", "state", "foreground", "replay_ended", "replay_size", "stderr"}
 )
 
 var (

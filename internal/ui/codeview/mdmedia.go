@@ -11,7 +11,6 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
-	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -156,9 +155,6 @@ func (u *CodeView) mdMediaTap(gtx layout.Context, m MdMedia, tap *postFileTap, s
 	}
 	tap.box = image.Rectangle{Max: size}
 	defer clip.Rect(tap.box).Push(gtx.Ops).Pop()
-	if m.Pic != nil {
-		pointer.CursorPointer.Add(gtx.Ops)
-	}
 	event.Op(gtx.Ops, tap)
 	return layout.Dimensions{Size: size}
 }

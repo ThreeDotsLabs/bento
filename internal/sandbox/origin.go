@@ -185,7 +185,7 @@ func PartValue(sb core.Sandbox, o Option) string {
 			}
 		}
 	case OptNetwork:
-		parts = append(parts, NetworkName(sb.Network))
+		parts = append(parts, NetworkName(sb.Net()))
 		if len(sb.Except) > 0 {
 			parts = append(parts, count(len(sb.Except), "exception", "exceptions"))
 		}

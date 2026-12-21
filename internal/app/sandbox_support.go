@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -126,13 +125,17 @@ func (a *App) planText(sp core.Space, wt core.Worktree) string {
 
 const firewallBuilt = true
 
-const noLAN = "The rules of No local network weren't put in place."
+func noLAN(fw sandbox.Firewall) string {
+	return "The rules of " + sandbox.NetworkName(fw.Mode) + " weren't put in place."
+}
 
 func (a *App) installFirewall(ctx context.Context, eng sandbox.Engine, id, img string, fw sandbox.Firewall, f sandbox.Facts, watch string) error {
-	args := []string{"firewall", "--bento-port", strconv.Itoa(fw.BentoPort)}
-	for _, e := range fw.Exceptions {
-		args = append(args, "--except", e)
-	}
+	return core.OnRow("sandbox.network", a.putFirewall(ctx, eng, id, img, fw, f, watch))
+}
+
+func (a *App) putFirewall(ctx context.Context, eng sandbox.Engine, id, img string, fw sandbox.Firewall, f sandbox.Facts, watch string) error {
+	args := fw.Args()
+	noLAN := noLAN(fw)
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	run := sandbox.OneShot{
@@ -173,7 +176,7 @@ func (a *App) installFirewall(ctx context.Context, eng sandbox.Engine, id, img s
 		select {
 		case <-ctx.Done():
 			_ = eng.Remove(context.WithoutCancel(ctx), sidecar)
-			return errors.New("The rules of No local network weren't put in place within a minute.")
+			return errors.New("The rules of " + sandbox.NetworkName(fw.Mode) + " weren't put in place within a minute.")
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

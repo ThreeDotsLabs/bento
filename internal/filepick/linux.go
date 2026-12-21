@@ -1,6 +1,7 @@
 package filepick
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -54,7 +55,7 @@ func (t Tool) Args(r Request) []string {
 
 type Linux struct {
 	Look func(string) (string, error)
-	Run  func(path string, args []string) (out string, code int, err error)
+	Run  func(ctx context.Context, path string, args []string) (out string, code int, err error)
 }
 
 func (l Linux) tool() (Tool, bool) { return FindTool(l.Look) }
@@ -72,10 +73,21 @@ func (l Linux) Pick(r Request, done func(string, error)) {
 		done("", errors.New(l.Why()))
 		return
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if r.Stop != nil {
+		crash.Go("stopping "+t.Name, func() {
+			select {
+			case <-r.Stop:
+				cancel()
+			case <-ctx.Done():
+			}
+		})
+	}
 	crash.Go("choosing with "+t.Name, func() {
-		out, code, err := l.Run(t.Path, t.Args(r))
+		defer cancel()
+		out, code, err := l.Run(ctx, t.Path, t.Args(r))
 		switch {
-		case code == 1:
+		case code == 1 || ctx.Err() != nil:
 			done("", nil)
 		case err != nil:
 			done("", errors.New(t.Name+": "+err.Error()))

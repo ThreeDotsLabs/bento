@@ -20,6 +20,7 @@ type Kept struct {
 	Hook       string            `json:"hook"`
 	Tools      string            `json:"tools,omitempty"`
 	MCPAliases map[string]string `json:"mcpAliases,omitempty"`
+	Server     string            `json:"server,omitempty"`
 }
 
 type HookSample struct {
@@ -39,7 +40,7 @@ type HookRule struct {
 }
 
 const (
-	PushWhileClosed = "bento: don't push with git here. bento is closed now: once it is open, stage the push with bento's push tool and call request_approval; the user approves it on your card."
+	PushWhileClosed = "bento: don't push with git here. bento is closed now: once it is open, stage the push with bento's push tool and call request_approval; it goes on your card unless the space allows pushes."
 )
 
 var HookRules = []HookRule{

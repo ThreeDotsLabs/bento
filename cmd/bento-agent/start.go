@@ -136,7 +136,7 @@ func start(kind string, e env, execute execFn) error {
 	case boot.Agent.Kind == sandbox.CommandAgent || boot.OwnClaude:
 		path = sandbox.HelperDir + ":" + path
 	case kind == "shell":
-		path = sandbox.HelperDir + ":" + sandbox.ClaudeDir + ":" + sandbox.CodexDir + ":" + path
+		path = sandbox.HelperDir + ":" + sandbox.ClaudeDir + ":" + sandbox.CodexDir + ":" + sandbox.OpencodeDir + ":" + path
 	default:
 		path = sandbox.HelperDir + ":" + sandbox.ClaudeDir + ":" + path
 	}
@@ -185,7 +185,7 @@ func start(kind string, e env, execute execFn) error {
 		switch agentRunner(boot.Agent.Kind) {
 		case "opencode":
 			handOver()
-			return agentinit.BoxOpencode{Program: filepath.Join(sandbox.OpencodeDir, "opencode"), Env: list, Settings: sandbox.OpencodeSettings}.Start()
+			return agentinit.BoxOpencode{Program: filepath.Join(sandbox.OpencodeDir, "opencode"), Env: list, Settings: sandbox.OpencodeSettings, Carried: sandbox.OpencodeCarried + "/opencode.json"}.Start()
 		case sandbox.CommandAgent:
 			return runCommand(boot.Agent.Argv, list, execute)
 		}

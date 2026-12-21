@@ -1,6 +1,7 @@
 package settingsview
 
 import (
+	"slices"
 	"strings"
 
 	"gioui.org/layout"
@@ -13,9 +14,11 @@ import (
 type agentTypeRow struct {
 	name, command, test widget.Editor
 	provider            core.AgentKind
-	providers           [3]widget.Clickable
+	providers           []widget.Clickable
 	remove              widget.Clickable
 }
+
+var typeProviders = append([]core.AgentKind{""}, core.BuiltInAgents...)
 
 func (u *SettingsView) openAgentTypes() {
 	p := &u.Settings.acc
@@ -115,6 +118,7 @@ func (u *SettingsView) agentFound(gtx layout.Context, word string) layout.Dimens
 func newTypeRow(t core.AgentType) agentTypeRow {
 	var r agentTypeRow
 	r.provider = t.Provider
+	r.providers = make([]widget.Clickable, len(typeProviders))
 	for _, ed := range []*widget.Editor{&r.name, &r.command, &r.test} {
 		ed.SingleLine = true
 	}
@@ -146,7 +150,7 @@ func (u *SettingsView) agentTypesSheet(gtx layout.Context) layout.Dimensions {
 		p.typeRows = append(p.typeRows, newTypeRow(core.AgentType{}))
 	}
 	for i := range p.typeRows {
-		for j, kind := range []core.AgentKind{"", core.AgentClaude, core.AgentCodex} {
+		for j, kind := range typeProviders {
 			if p.typeRows[i].providers[j].Clicked(gtx) {
 				p.typeRows[i].provider = kind
 			}
@@ -227,14 +231,14 @@ func (u *SettingsView) agentTypesSheet(gtx layout.Context) layout.Dimensions {
 					}),
 					kit.Vspace(6),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						on := 0
-						if r.provider == core.AgentClaude {
-							on = 1
+						on := max(slices.Index(typeProviders, r.provider), 0)
+						clicks := make([]*widget.Clickable, len(typeProviders))
+						labels, tags := make([]string, len(typeProviders)), make([]string, len(typeProviders))
+						for j, kind := range typeProviders {
+							clicks[j], labels[j], tags[j] = &r.providers[j], kind.Display()+" wrapper", kind.Name()
 						}
-						if r.provider == core.AgentCodex {
-							on = 2
-						}
-						return u.Segmented(gtx, "agent-type-provider:"+strings.TrimSpace(r.command.Text()), []*widget.Clickable{&r.providers[0], &r.providers[1], &r.providers[2]}, []string{"Own agent", "Claude wrapper", "Codex wrapper"}, []string{"own", "claude", "codex"}, on)
+						labels[0], tags[0] = "Own agent", "own"
+						return u.Segmented(gtx, "agent-type-provider:"+strings.TrimSpace(r.command.Text()), clicks, labels, tags, on)
 					}),
 					kit.Vspace(6),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -269,7 +273,7 @@ func (u *SettingsView) agentTypesSheet(gtx layout.Context) layout.Dimensions {
 			})
 		}),
 		kit.Vspace(10),
-		layout.Rigid(u.detailNote("Own agents manage their own accounts and variables. Claude and Codex wrappers reuse that provider's accounts and integration, so their scripts must forward bento's launch config.")),
+		layout.Rigid(u.detailNote("Own agents manage their own accounts and variables. A wrapper uses its agent's accounts and bento's controls. A Claude Code or Codex wrapper's script must pass on bento's launch settings, and an OpenCode wrapper's script must end with exec opencode \"$@\".")),
 		u.addError(),
 	}
 	buttons := []layout.FlexChild{

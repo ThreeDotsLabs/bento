@@ -268,6 +268,10 @@ func (u *UI) noticeAction(n core.Notice, a core.NoticeAction) {
 		u.AskForceRolling(ask.Place, ask.PaneID)
 		return
 	}
+	if retry, ok := a.Cmd.(core.RetryRollingStarts); ok {
+		u.sink.Push(retry)
+		return
+	}
 	if run, ok := a.Cmd.(core.RunKeyAction); ok {
 		u.sink.Push(core.DismissNotice{ID: n.ID})
 		u.runKeyAction(keymap.Action(run.Action))
@@ -413,6 +417,9 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 			no = i
 		}
 	}
+	if yes < 0 && rollingKeeps(n) {
+		yes = rollingYes(n)
+	}
 	even := false
 	if yes < 0 && no >= 0 && n.Retry == nil && n.Told == "" && n.Actions[no].Line != "" {
 		for i, act := range n.Actions {
@@ -428,7 +435,7 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 	switch {
 	case yes >= 0:
 		act := n.Actions[yes]
-		a.Yes = asksheet.Button{Label: act.Label, Kind: kit.ButtonPrimary, Count: act.Count}
+		a.Yes = asksheet.Button{Label: act.Label, Kind: kit.ButtonPrimary, Count: act.Count, Off: act.Off}
 		a.Lead = act.Lead
 		if even {
 			a.Yes.Kind = kit.ButtonPlain
@@ -471,7 +478,7 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 		switch {
 		case i == yes || i == no:
 		case act.Beside && !act.InDots && a.Other.Label == "":
-			a.Other = asksheet.Button{Label: act.Label, Off: act.Off, OffUnder: act.Off != "" && act.Line != ""}
+			a.Other = asksheet.Button{Label: act.Label, Off: act.Off, OffUnder: act.Off != ""}
 		case act.Off != "":
 			a.Dots = append(a.Dots, asksheet.Item{ID: act.Label, Label: act.Label, Line: act.Off, Off: true})
 		case act.Variant && yes >= 0:
@@ -481,7 +488,7 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 		}
 	}
 	for _, act := range n.Actions {
-		if act.Line != "" {
+		if act.Line != "" || act.Beside && !act.InDots && act.Off != "" {
 			u := asksheet.Under{Label: act.Label, Line: act.Line}
 			if act.Beside {
 				u.Off = act.Off
@@ -567,6 +574,15 @@ func (u *UI) noticeSheet(gtx layout.Context, n core.Notice, b *shipview.NoticeBu
 		u.noticeDots(n, b, press.ID)
 	}
 	return dims
+}
+
+func rollingYes(n core.Notice) int {
+	for i := len(n.Actions) - 1; i >= 0; i-- {
+		if act := n.Actions[i]; !act.Plain && !act.Beside {
+			return i
+		}
+	}
+	return -1
 }
 
 func retryBeside(n core.Notice, yes, no int) bool {

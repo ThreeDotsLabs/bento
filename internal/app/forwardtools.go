@@ -40,9 +40,6 @@ func errForwardNotAllowed(port int) error {
 }
 
 func (a *App) forwardPane(caller concierge.Caller) (core.ID, error) {
-	if err := a.notAnAgentTab(caller); err != nil {
-		return "", err
-	}
 	if !caller.Agent() {
 		return "", errors.New("the ports' tools are an agent's, of its own sandbox")
 	}

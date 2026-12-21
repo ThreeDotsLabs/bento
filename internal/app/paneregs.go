@@ -14,6 +14,8 @@ type paneRegs struct {
 	Proxy      bool
 	Net        tunnelRule
 	Providers  map[core.Provider]core.ID
+	Tunnel     *tunnelRule
+	Carries    []string
 	MCP        *paneMCP
 	Scope      toolScope
 	Tokens     agent.Tokens
@@ -25,6 +27,8 @@ type paneRegs struct {
 var paneRegistryFields = []string{
 	"App.keys.panes",
 	"App.keys.providers",
+	"App.keys.tunnels",
+	"App.keys.carried",
 	"App.mcpx.panes",
 	"App.conc.scopes",
 	"App.hooks.panes",
@@ -44,6 +48,10 @@ func (a *App) paneRegistrations(pane core.ID) paneRegs {
 		}
 		r.Providers[p] = b.account.ID
 	}
+	if t, ok := a.keys.tunnels[pane]; ok {
+		r.Tunnel = &t
+	}
+	r.Carries = a.keys.carried[pane]
 	a.keys.mu.Unlock()
 	if m, ok := a.mcpx.pane(pane); ok {
 		c := *m
@@ -84,8 +92,38 @@ func (a *App) registerStart(pane core.ID, sp core.Space, r startRegs) (agent.Acc
 	default:
 		a.setToolScope(pane, a.mountedScope(sp, r.sb, r.others))
 	}
-	a.setTunnelRule(pane, tunnelRuleOf(a.reachOfStart(pane, r)))
+	reach := a.reachOfStart(pane, r)
+	rule := tunnelRuleOf(reach)
+	if listedAddresses(reach) {
+		rule.SignIns = agent.OwnSignInHosts(r.kind)
+	}
+	a.setTunnelRule(pane, rule)
+	var carried []string
+	if pl, ok := a.State.PlaceOfPane(pane); ok && r.sb.On() && pl.HoldsOpencodesOwnSignIn() {
+		carried = carriedHosts(r.kind)
+	}
+	a.carryOwnSignIns(pane, carried)
+	through := !key.Proxy && (listedAddresses(reach) || len(carried) > 0)
+	if through {
+		key.ListedHTTPS, key.CAPath = true, a.agentCA().CertPath()
+	}
+	a.holdUnboundTunnel(pane, rule, through)
 	return key, acc
+}
+
+func (a *App) holdUnboundTunnel(pane core.ID, rule tunnelRule, listed bool) {
+	a.keys.mu.Lock()
+	_, bound := a.keys.panes[pane]
+	bound = bound || len(a.keys.providers[pane]) > 0
+	a.keys.mu.Unlock()
+	if listed && !bound {
+		a.setShellTunnel(pane, rule)
+	}
+}
+
+func listedAddresses(sb core.Sandbox) bool {
+	p, ok := sb.NetParts()
+	return ok && sb.On() && !p.Host && p.Internet == core.InternetListed
 }
 
 func (a *App) reachOfStart(pane core.ID, r startRegs) core.Sandbox {

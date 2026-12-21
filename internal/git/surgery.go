@@ -149,7 +149,7 @@ func shellWord(w string) string {
 	return "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
 }
 
-func (r *repo) Merge(ctx context.Context, ref Ref, at Oid, how MergeHow) Op[Event, struct{}] {
+func (r *repo) Merge(ctx context.Context, ref Ref, at Oid, how MergeHow, hooksPath string) Op[Event, struct{}] {
 	o := newOp[struct{}]()
 	target, opts := string(ref), UpdateOpts{}
 	byOid := at != "" && string(ref) != string(at)
@@ -160,7 +160,7 @@ func (r *repo) Merge(ctx context.Context, ref Ref, at Oid, how MergeHow) Op[Even
 		}
 	}
 	args := UpdateArgs(how, target, opts)
-	cmd := gitcmd.Push(r.fsys, r.top, args...)
+	cmd := gitcmd.Push(r.fsys, r.top, append(gitcmd.HooksArgs(hooksPath), args...)...)
 	cmd.Env = append(cmd.Env, "GIT_EDITOR=true")
 	if byOid && how != Rebase {
 		cmd.Env = append(cmd.Env, "GIT_REFLOG_ACTION=merge "+string(ref))

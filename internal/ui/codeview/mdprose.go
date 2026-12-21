@@ -2,9 +2,9 @@ package codeview
 
 import (
 	"image"
+	"image/color"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -23,21 +23,22 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/lexers"
 )
 
 type ProseState struct {
-	layout             *ProseLayout
-	shaped             proseShaped
-	code               []chroma.Token
-	codeLang, codeLine string
-	table              *MdTableLaid
-	pressed            bool
-	pressAt            f32.Point
-	hover              string
-	hoverSince         time.Time
-	hoverRect          image.Rectangle
-	links              []*linkStop
+	layout               *ProseLayout
+	shaped               proseShaped
+	code                 []chroma.Token
+	codeLang, codeLine   string
+	block                [][]highlight.Span
+	blockLang, blockText string
+	table                *MdTableLaid
+	pressed              bool
+	pressAt              f32.Point
+	hover                string
+	hoverSince           time.Time
+	hoverRect            image.Rectangle
+	links                []*linkStop
 }
 
 type mdPartKey struct {
@@ -166,19 +167,75 @@ func (s *ProseState) LaidOut(gtx layout.Context, shaper *text.Shaper, spans []Pr
 	return s.layout
 }
 
-var codeLexers sync.Map
+func CodeLexer(lang string) chroma.Lexer { return highlight.ForLanguage(lang) }
 
-func CodeLexer(lang string) chroma.Lexer {
-	if l, ok := codeLexers.Load(lang); ok {
-		lexer, _ := l.(chroma.Lexer)
-		return lexer
+func (m *MdViews) codeBlock(s *ProseState, lang, text string) [][]highlight.Span {
+	if s.block != nil && s.blockLang == lang && s.blockText == text {
+		return s.block
 	}
-	lexer := highlight.Named(lang)
-	if lexer == nil {
-		lexer = lexers.Get(lang)
+	key := mdCodeKey{lang: lang, text: text}
+	spans, ok := m.code[key]
+	if !ok {
+		if m.code == nil || len(m.code) > 256 {
+			m.code = map[mdCodeKey][][]highlight.Span{}
+		}
+		spans = highlight.Snippet(lang, mdExpandTabs(text))
+		if spans == nil {
+			spans = [][]highlight.Span{}
+		}
+		m.code[key] = spans
 	}
-	codeLexers.Store(lang, lexer)
-	return lexer
+	s.block, s.blockLang, s.blockText = spans, lang, text
+	return spans
+}
+
+type mdCodeKey struct{ lang, text string }
+
+type codeColouring bool
+
+const (
+	codeSpans     codeColouring = false
+	reportColours codeColouring = true
+)
+
+func CodeProseSpans(line string, spans []highlight.Span, f font.Font, size unit.Sp, comment color.NRGBA) []ProseSpan {
+	out := make([]ProseSpan, 0, 2*len(spans)+1)
+	col, at := 0, 0
+	byteAt := func(c int) int {
+		for col < c && at < len(line) {
+			_, n := utf8.DecodeRuneInString(line[at:])
+			at += n
+			col++
+		}
+		return at
+	}
+	run := func(text string, k highlight.Kind) {
+		if text == "" {
+			return
+		}
+		c := SyntaxKindColour(k)
+		if k == highlight.Comment && comment.A != 0 {
+			c = comment
+		}
+		out = append(out, ProseSpan{Font: f, Size: size, Color: c, Text: text})
+	}
+	pos := 0
+	for _, sp := range spans {
+		from := byteAt(sp.Start)
+		run(line[pos:from], highlight.Plain)
+		to := byteAt(sp.End)
+		run(line[from:to], sp.Kind)
+		pos = to
+	}
+	run(line[pos:], highlight.Plain)
+	return out
+}
+
+func lineOf(block [][]highlight.Span, i int) []highlight.Span {
+	if i < len(block) {
+		return block[i]
+	}
+	return nil
 }
 
 func (s *ProseState) codeTokens(lang, line string) []chroma.Token {
@@ -198,18 +255,6 @@ func (s *ProseState) codeTokens(lang, line string) []chroma.Token {
 	}
 	s.code, s.codeLang, s.codeLine = toks, lang, line
 	return toks
-}
-
-func codeSpans(toks []chroma.Token, f font.Font, size unit.Sp) []ProseSpan {
-	spans := make([]ProseSpan, 0, len(toks))
-	for _, t := range toks {
-		value := strings.TrimRight(t.Value, "\n")
-		if value == "" {
-			continue
-		}
-		spans = append(spans, ProseSpan{Font: f, Size: size, Color: SyntaxColour(t.Type), Text: value})
-	}
-	return spans
 }
 
 func reportSpans(toks []chroma.Token, f font.Font, size unit.Sp) []ProseSpan {

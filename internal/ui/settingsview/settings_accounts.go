@@ -90,6 +90,8 @@ type accountsPage struct {
 
 	ocRows      map[core.ID]*widget.Clickable
 	ocOwn       widget.Clickable
+	ocSignIn    widget.Clickable
+	ocSignOut   widget.Clickable
 	ocUse       [2]widget.Bool
 	ocOwnUse    [2]widget.Bool
 	ocBoxed     widget.Bool

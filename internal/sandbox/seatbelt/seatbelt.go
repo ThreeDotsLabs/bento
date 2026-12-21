@@ -75,9 +75,14 @@ func Profile(p Policy) string {
 		"com.apple.system.logger", "com.apple.system.notification_center", "com.apple.system.opendirectoryd.libinfo",
 		"com.apple.system.opendirectoryd.membership", "com.apple.logd", "com.apple.bsd.dirhelper", "com.apple.cfprefsd.agent",
 		"com.apple.cfprefsd.daemon", "com.apple.lsd.mapdb", "com.apple.coreservices.launchservicesd", "com.apple.FontObjectsServer",
-		"com.apple.fonts", "com.apple.distributed_notifications@Uv3", "com.apple.dnssd.service",
+		"com.apple.fonts", "com.apple.distributed_notifications@Uv3",
 		"com.apple.SystemConfiguration.configd", "com.apple.trustd.agent", "com.apple.trustd", "com.apple.analyticsd",
 		"com.apple.PowerManagement.control", "com.apple.diagnosticd", "com.apple.FSEvents",
+	}
+	parts, known := p.Network.Parts()
+	dns := !known || parts.Internet != core.InternetListed
+	if dns {
+		services = append(services, "com.apple.dnssd.service")
 	}
 	b.WriteString("(allow mach-lookup")
 	for _, s := range services {
@@ -140,21 +145,41 @@ func Profile(p Policy) string {
 	line("")
 	line(";; The network.")
 	line(`(allow network-bind network-inbound (local ip "localhost:*"))`)
-	switch p.Network {
-	case core.NetListed:
-		ports := append([]int{p.BentoPort}, p.Ports...)
+	macPorts := func() {
+		line(`(deny network-outbound (remote tcp "localhost:*") (remote udp "localhost:*"))`)
 		b.WriteString("(allow network-outbound")
-		for _, port := range ports {
+		for _, port := range append([]int{p.BentoPort}, p.Ports...) {
 			if port > 0 {
 				b.WriteString(" (remote tcp " + q("localhost:"+strconv.Itoa(port)) + ")")
 			}
 		}
-		line(` (remote tcp "*:443"))`)
+		line(")")
+	}
+	switch {
+	case !known || parts.Open():
+		line("(allow network*)")
+	case parts.Internet == core.InternetListed:
+		if parts.MacPorts {
+			line(`(allow network-outbound (remote tcp "localhost:*") (remote udp "localhost:*"))`)
+		} else {
+			macPorts()
+		}
+	case parts.Internet == core.InternetHTTPS:
+		line(`(allow network-outbound (remote tcp "*:443"))`)
+		if parts.MacPorts {
+			line(`(allow network-outbound (remote tcp "localhost:*") (remote udp "localhost:*"))`)
+		} else {
+			macPorts()
+		}
 	default:
 		line("(allow network*)")
+		macPorts()
 	}
 	line(`(deny network-outbound (remote unix-socket))`)
-	b.WriteString(`(allow network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")) (remote unix-socket (path-literal "/private/var/run/syslog"))`)
+	b.WriteString(`(allow network-outbound (remote unix-socket (path-literal "/private/var/run/syslog"))`)
+	if dns {
+		b.WriteString(` (remote unix-socket (path-literal "/private/var/run/mDNSResponder"))`)
+	}
 	for _, w := range uniq(writes...) {
 		b.WriteString(" (remote unix-socket (subpath " + q(w) + "))")
 	}
@@ -303,6 +328,11 @@ func gitRules(p Policy) string {
 	if hp := g.HooksPath; hp != "" {
 		fmt.Fprintf(&b, "(deny file-write*%s)\n", paths("subpath", []string{hp}))
 		protected = append(protected, hp)
+	}
+	if len(g.AgentReads) > 0 {
+		fmt.Fprintf(&b, "(allow file-read*%s)\n", paths("literal", g.AgentReads))
+		fmt.Fprintf(&b, "(deny file-write*%s)\n", paths("literal", g.AgentReads))
+		protected = append(protected, g.AgentReads...)
 	}
 	if len(p.ReadOnly) > 0 {
 		fmt.Fprintf(&b, "(deny file-write*%s)\n", paths("subpath", p.ReadOnly))

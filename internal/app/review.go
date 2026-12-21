@@ -54,6 +54,9 @@ func (a *App) deliverOutbox(now time.Time, agentID core.ID) {
 		}
 		s.codexFailed = ""
 	}
+	if a.deliverNotes(s, ag) {
+		return
+	}
 	channel := a.hooks != nil && a.hooks.ChannelConnected(ag.PaneID)
 	if ag.Held() && !channel {
 		return

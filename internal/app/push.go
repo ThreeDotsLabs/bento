@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -316,7 +317,7 @@ func (a *App) runPush(now time.Time, wtID core.ID, opts pushOptions, then, faile
 			opts.ended(now, gitdiff.PushResult{Err: why}, nil, opts.sha)
 		}
 	}
-	_, wt, ok := a.worktreeOf(wtID)
+	sp, wt, ok := a.worktreeOf(wtID)
 	if !ok {
 		refused(errPushGone)
 		return
@@ -473,6 +474,7 @@ func (a *App) runPush(now time.Time, wtID core.ID, opts pushOptions, then, faile
 			}
 		}
 		pushFrom, brought := git.Remotes(r), stoppedIn(rd, r, branch)
+		pushDir, pushRepo := dir, r
 		var bringTook time.Duration
 		if brought == nil && macDir != "" {
 			var oid string
@@ -481,7 +483,8 @@ func (a *App) runPush(now time.Time, wtID core.ID, opts pushOptions, then, faile
 				at := a.now()
 				changed(func() { e.bringMoved(b, at) })
 			}); brought == nil {
-				pushFrom, sha = a.gitAt(macDir), oid
+				pushDir, pushRepo = macDir, a.gitAt(macDir)
+				pushFrom, sha = pushRepo, oid
 				a.usual().Add(string(from.ID), usualBring, a.now().Sub(began), a.now())
 			}
 			at := a.now()
@@ -493,7 +496,8 @@ func (a *App) runPush(now time.Time, wtID core.ID, opts pushOptions, then, faile
 			res.Output = brought.Error()
 			res.Cancelled = ctx.Err() != nil
 		} else {
-			res = gitdiff.RunPush(ctx, pushFrom, gitdiff.Push{Sha: sha, Target: target, Force: opts.force, Lease: opts.lease}, gitdiff.PushWatch{
+			hooks := gitHooks(rd, sp, pushRepo, pushDir)
+			res = gitdiff.RunPush(ctx, pushFrom, gitdiff.Push{Sha: sha, Target: target, Force: opts.force, Lease: opts.lease, HooksPath: hooks}, gitdiff.PushWatch{
 				Line: func(line string) {
 					at := a.now()
 					changed(func() {
@@ -687,12 +691,28 @@ func (a *App) pushEnded(now time.Time, wtID core.ID, opts pushOptions, res gitdi
 		}
 		gitFailed(&done, title, res.Output, res.Err)
 		done.Retry = retry
+		a.noPasswordWays(&done, wtID, opts, gitText(res.Output, res.Err))
 		if why := refusedAgain(res, opts.target); why != "" {
 			done.Retry, done.Body = nil, why
 		}
 		done.Progress.Opened = true
 	}
 	a.apply(now, core.UpdateNotice{Notice: done})
+}
+
+func (a *App) noPasswordWays(n *core.Notice, wtID core.ID, opts pushOptions, out string) {
+	host := gitcmd.NoPasswordHost(out)
+	if host == "" {
+		return
+	}
+	signedIn := a.currentToken() != ""
+	n.Body = pushNoPasswordNext(out, signedIn)
+	switch {
+	case host == gitcmd.LentHost && !signedIn:
+		n.Actions = append(n.Actions, core.NoticeAction{Label: core.GitHubSignInLabel, Cmd: core.GitHubLogin{}})
+	case host != gitcmd.LentHost:
+		n.Actions = append(n.Actions, core.NoticeAction{Label: "Run in Terminal", Cmd: core.PushInTerminal{WorktreeID: wtID, Force: opts.force}})
+	}
 }
 
 func refusedAgain(res gitdiff.PushResult, target gitdiff.Target) string {

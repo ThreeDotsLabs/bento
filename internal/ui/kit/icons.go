@@ -231,6 +231,7 @@ type IconSet struct {
 	Filter                                                                         *widget.Icon
 	Locate                                                                         *widget.Icon
 	Compare, Tick                                                                  *widget.Icon
+	Merge                                                                          *widget.Icon
 	NavBack, NavForward                                                            *widget.Icon
 	Speed, Trend                                                                   *widget.Icon
 	MdSource, MdRendered                                                           *widget.Icon
@@ -325,6 +326,7 @@ func NewIconSet() IconSet {
 		EyeOff:    MustIcon(icons.ActionVisibilityOff),
 
 		Compare: MustIcon(icons.ActionCompareArrows),
+		Merge:   MustIcon(icons.CommunicationCallMerge),
 		Tick:    MustIcon(icons.NavigationCheck),
 		More:    MustIcon(icons.NavigationMoreHoriz),
 		Hide:    MustIcon(icons.ContentRemove),

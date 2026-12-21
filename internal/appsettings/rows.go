@@ -227,6 +227,7 @@ type Unreachable struct {
 	Page     string
 	HandOnly bool
 	Why      string
+	Read     bool
 }
 
 func Refused(key string) (Unreachable, bool) {
@@ -242,10 +243,10 @@ func Refused(key string) (Unreachable, bool) {
 }
 
 var Unreached = []Unreachable{
-	{Key: "concierge.*", Page: "Concierge", Why: "Settings › Concierge sets how the Concierge starts and what it may do, and its rows under " + core.AgentsGroupLabel + " (" + core.AgentTabsCanLabel + ": Nothing, Read or Read and ask; " + core.TerminalsLabel + ") what agents in tabs may do: neither changes its own access, only you do there."},
-	{Key: "permissions.everywhere.*", Page: "Permissions", Why: "Settings › Permissions › Every agent in every space is set by you there; a space's own permissions are proposed with propose_permission."},
+	{Key: "concierge.*", Page: "Concierge", Why: "Settings › Concierge sets how the Concierge starts and what it may do, and its rows under " + core.AgentsGroupLabel + " (" + core.AgentTabsCanLabel + ": Nothing, Read or Read and ask; " + core.TerminalsLabel + ") what agents in tabs may do: neither changes its own access, only you do there. Its values are read: get_settings lists them, changeable false.", Read: true},
+	{Key: "permissions.everywhere.*", Page: "Permissions", Why: "Settings › Permissions › Every agent in every space is set by you there, but a rule on a server's tools that only read, proposed with propose_permission where everywhere; a space's own permissions are proposed with propose_permission. Its rules are read: get_settings lists them under everywhere_rules, changeable false.", Read: true},
 	{Key: "accounts.*", Page: "Accounts", HandOnly: true, Why: "Settings › Accounts holds your sign-ins and keys: you sign an account in, paste, replace or test its key there, and no agent holds a credential. What an account is and where its key comes from (a script, a variable, a file) is a row, mac_account.<name>, and which account new agents start with is default_account.<agent> (get_settings)."},
-	{Key: "github.sign_in", Page: "GitHub", HandOnly: true, Why: "Settings › GitHub › Sign In to GitHub… is your own sign-in, made in your browser."},
-	{Key: "gitlab.*", Page: "GitLab", HandOnly: true, Why: "Settings › GitLab holds your GitLab sign-ins: you sign in there with a code or a token, which no agent ever sees. Only the sign-ins: what a self-hosted server is (GitLab or not) is a row, code_hosts.kind.<host> (get_settings)."},
+	{Key: "github.sign_in", Page: "GitHub", HandOnly: true, Why: "Settings › GitHub › Sign In to GitHub… is your own sign-in, made in your browser. Whether bento is signed in is read: get_settings lists it under sign_ins, never as whom.", Read: true},
+	{Key: "gitlab.*", Page: "GitLab", HandOnly: true, Why: "Settings › GitLab holds your GitLab sign-ins: you sign in there with a code or a token, which no agent ever sees. Only the sign-ins: what a self-hosted server is (GitLab or not) is a row, code_hosts.kind.<host> (get_settings). Whether bento is signed in to each is read: get_settings lists it under sign_ins.", Read: true},
 	{Key: "mcp.*", Page: "MCP Sign-ins", HandOnly: true, Why: "Settings › MCP Sign-ins holds the servers' sign-ins and keys and the commands that get them: you sign in there. Its MCP servers switch is a row, mcp.through, with mcp.keep_with_bento (get_settings)."},
 }

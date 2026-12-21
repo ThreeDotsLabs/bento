@@ -64,7 +64,7 @@ func (a *App) restartStopped(now time.Time, spaceID core.ID) {
 				a.sbx.wentFor = map[core.ID]string{}
 			}
 			a.sbx.wentFor[id] = read
-			a.apply(now, core.RestartPane{PaneID: id})
+			a.apply(now, core.RestartPane{PaneID: id, Cause: core.RestartAfterSetting})
 			went = true
 		}
 	}
@@ -510,7 +510,7 @@ func (a *App) checkSpaceSettings(ctx context.Context, caller concierge.Caller, r
 	}
 	out["would_start"] = "yes: with this, " + sp.Name + "'s agents start"
 	if waits {
-		out["would_start"] = "not now: with this its tools would do, but " + sp.Name + "'s space.yml waits for the user: no agent starts until they answer (space_yml)"
+		out["would_start"] = "not now: with this its tools would do, but " + sp.Name + "'s space.yml needs the user's review: no agent starts until they answer (space_yml)"
 	}
 	return out, nil
 }

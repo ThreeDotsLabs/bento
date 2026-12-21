@@ -144,6 +144,8 @@ message ToolWindowsActions {
   ActionUse terminal_tool_window = 9; // Terminal Tool Window
   ActionUse find_tool_window = 10; // Find Tool Window
   ActionUse branch_tool_window = 14; // Branch Tool Window
+  ActionUse branch_changes = 15; // Branch Changes
+  ActionUse branch_history = 16; // Branch History
   ActionUse terminal = 5; // Shell Tab of This Worktree
   ActionUse focus_active_pane = 6; // Focus Active Pane
   ActionUse hide_active_tool_window = 7; // Hide Active Tool Window
@@ -183,6 +185,7 @@ message NavigationActions {
   ActionUse keyboard_shortcuts_with_the_second_key = 27; // Keyboard Shortcuts (Second Key)
   ActionUse ports = 20; // Ports
   ActionUse share_feedback = 28; // Share Feedback…
+  ActionUse whats_new = 31; // What's New
   ActionUse write_feedback_on_github = 30; // Write Feedback on GitHub
   ActionUse settings = 14; // Settings…
   ActionUse cycle_appearance = 15; // Cycle Appearance
@@ -395,6 +398,9 @@ message EditorActions {
   ActionUse usages_in_file = 26; // Usages in File
   ActionUse go_to_symbol = 27; // Go to Symbol…
   ActionUse comment_on_lines = 28; // Comment on Lines…
+  ActionUse show_documentation = 45; // Show Documentation
+  ActionUse reformat_code = 43; // Reformat Code
+  ActionUse reformat_file = 44; // Reformat File
   ActionUse rollback_lines = 29; // Rollback Lines
   ActionUse next_change = 30; // Next Change
   ActionUse annotate_with_git_blame = 31; // Annotate with Git Blame

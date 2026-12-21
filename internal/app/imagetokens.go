@@ -67,7 +67,7 @@ func (a *App) TokenImage(pane core.ID, n int, line string) (img core.TokenImage,
 	}
 	ti := a.tokensOf(pane, p.SessionID)
 	kind := a.paneAgentKind(pane)
-	if kind == core.AgentCodex {
+	if f, _ := core.FactsOf(kind); f.SessionControls {
 		path, ok := codexToken(ti.sent, n, line)
 		return core.TokenImage{N: n, Key: pictureFileKey(path), Path: path}, ok, false
 	}

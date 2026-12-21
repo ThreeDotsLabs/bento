@@ -40,6 +40,9 @@ func (a *App) executeShip(now time.Time, it core.ApprovalItem, in map[string]str
 	case core.KindCommit:
 		a.shipCommit(now, wt, it, done)
 	case core.KindPush:
+		if a.recheckPush(now, wt, it, in, done) {
+			return
+		}
 		sha := cmp.Or(in["commit"], it.Step.Sha)
 		target := gitdiff.Target{Remote: cmp.Or(it.Param("remote"), it.Step.Target.Remote), Branch: cmp.Or(it.Param("branch"), it.Step.Target.Branch)}
 		opts := pushOptions{sha: sha, target: target, force: it.Step.Force, lease: it.Step.RemoteHead, by: cmp.Or(wt.Changes.By, "an agent"),
@@ -84,7 +87,10 @@ func (a *App) executeShip(now time.Time, it core.ApprovalItem, in map[string]str
 				})
 				return
 			}
-			r := shipPushResult(res, incoming, target, sha)
+			if res.Err == nil && it.Step.HeadRef != "" && target.Remote == it.Step.Target.Remote {
+				a.apply(now, core.RecordPush{WorktreeID: wt.ID, Push: core.PushRecord{Repo: it.Step.HeadRef, Branch: target.Branch, Sha: sha}})
+			}
+			r := shipPushResult(res, incoming, target, sha, a.currentToken() != "")
 			if r.Err != nil {
 				r.Err = counted(r.Err, pushFailed(res))
 			}
@@ -114,6 +120,9 @@ func (a *App) executeShip(now time.Time, it core.ApprovalItem, in map[string]str
 			if err != nil {
 				done.onErr(err)
 				return
+			}
+			if it.Step.BaseRef != "" {
+				a.apply(a.now(), core.RecordOpenedPR{WorktreeID: wt.ID, PR: core.PRRecord{Repo: it.Step.BaseRef, Number: number}})
 			}
 			res := rowResult{Out: map[string]string{"pr": strconv.Itoa(number), "url": url}}
 			if left != "" {
@@ -418,7 +427,7 @@ func unlistedWords(paths []string) string {
 		": the commit would take what was proposed unseen. Take Newer leaves " + them + " out, then Retry From Here"
 }
 
-func shipPushResult(res gitdiff.PushResult, incoming []gitdiff.OutCommit, t gitdiff.Target, sha string) rowResult {
+func shipPushResult(res gitdiff.PushResult, incoming []gitdiff.OutCommit, t gitdiff.Target, sha string, signedIn bool) rowResult {
 	if res.Err == nil {
 		return rowResult{Out: map[string]string{"pushed": sha, "remote": t.Remote, "branch": t.Branch}}
 	}
@@ -459,7 +468,11 @@ func shipPushResult(res gitdiff.PushResult, incoming []gitdiff.OutCommit, t gitd
 		return stepError{err: errors.New(gitSentence(t.Remote+" refused the push", res.Output, res.Err)), output: res.Output,
 			noRetry: true, retryWhy: t.Remote + "'s own check refuses the same push again until what it said is fixed"}.result()
 	}
-	return stepError{err: errors.New(gitSentence("Could not push to "+t.Remote, res.Output, res.Err)), output: res.Output}.result()
+	why := gitSentence("Could not push to "+t.Remote, res.Output, res.Err)
+	if next := pushNoPasswordNext(gitText(res.Output, res.Err), signedIn); next != "" {
+		why = strings.TrimRight(why, ".") + ". " + next
+	}
+	return stepError{err: errors.New(why), output: res.Output}.result()
 }
 
 func incomingFacts(t gitdiff.Target, incoming []gitdiff.OutCommit) string {

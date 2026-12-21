@@ -94,6 +94,7 @@ type Facts interface {
 	Reflog(ctx context.Context, ref Ref, limit int) ([]ReflogEntry, error)
 	Config(ctx context.Context) (Config, error)
 	Paths(ctx context.Context) (Paths, error)
+	Shallow(ctx context.Context) (bool, error)
 }
 
 type Head struct {
@@ -297,6 +298,7 @@ type Blob struct {
 
 type History interface {
 	Log(ctx context.Context, q LogQuery) ([]CommitInfo, error)
+	Count(ctx context.Context, q LogQuery) (int, error)
 	Changed(ctx context.Context, since time.Time) (map[string]PathHistory, error)
 }
 
@@ -311,6 +313,7 @@ type LogQuery struct {
 	Paths          []string
 	Since          time.Time
 	Limit          int
+	Skip           int
 	Reverse        bool
 	Files          bool
 }
@@ -363,9 +366,10 @@ type Staged struct {
 }
 
 type CommitRequest struct {
-	Message string
-	Amend   bool
-	Env     []string
+	Message   string
+	Amend     bool
+	Env       []string
+	HooksPath string
 }
 
 type ResetMode uint8
@@ -381,6 +385,8 @@ type Remotes interface {
 	Fetch(ctx context.Context, remote string, specs ...Refspec) Op[Event, struct{}]
 	Push(ctx context.Context, p PushRequest) Op[Event, PushResult]
 	CanPush(ctx context.Context, p PushRequest) error
+	RemoteHead(ctx context.Context, remote, branch string) (Oid, error)
+	RemoteURLs(ctx context.Context, remote string) (push, fetch string, err error)
 	SetUpstream(ctx context.Context, branch, remote string, merge Ref) error
 	CreateRemote(ctx context.Context, name, url string) error
 }
@@ -392,12 +398,13 @@ type Refspec struct {
 }
 
 type PushRequest struct {
-	Remote   string
-	Commit   Oid
-	Branch   string
-	Lease    Oid
-	LeaseAny bool
-	NoVerify bool
+	Remote    string
+	Commit    Oid
+	Branch    string
+	Lease     Oid
+	LeaseAny  bool
+	NoVerify  bool
+	HooksPath string
 }
 
 type PushStep uint8
@@ -447,7 +454,7 @@ type Surgery interface {
 	ApplyHunks(ctx context.Context, patch []byte, opt ApplyOptions) error
 	Patch(ctx context.Context, from, to Rev, paths ...string) ([]byte, error)
 	Unresolve(ctx context.Context, paths ...string) error
-	Merge(ctx context.Context, ref Ref, at Oid, how MergeHow) Op[Event, struct{}]
+	Merge(ctx context.Context, ref Ref, at Oid, how MergeHow, hooksPath string) Op[Event, struct{}]
 	Abort(ctx context.Context) error
 	MergeTree(ctx context.Context, ours, theirs Oid) (tree Oid, conflicts []string, err error)
 	RebaseCheck(ctx context.Context, c RebaseCheck) (RebaseVerdict, error)

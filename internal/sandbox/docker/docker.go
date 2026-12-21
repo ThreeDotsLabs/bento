@@ -2,6 +2,7 @@ package docker
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,12 +11,14 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/buildkit/session"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/build"
@@ -143,7 +146,7 @@ func (d *Client) ImageConfig(ctx context.Context, ref string) (sandbox.ImageConf
 	if err != nil {
 		return sandbox.ImageConfig{}, err
 	}
-	out := sandbox.ImageConfig{OS: res.Os, Arch: res.Architecture}
+	out := sandbox.ImageConfig{ID: res.ID, OS: res.Os, Arch: res.Architecture}
 	if c := res.Config; c != nil {
 		out.User, out.WorkingDir, out.Env, out.Labels = c.User, c.WorkingDir, c.Env, c.Labels
 	}
@@ -303,7 +306,11 @@ func (d *Client) ReadVolume(ctx context.Context, volume, image string) (io.ReadC
 		_ = d.Remove(context.WithoutCancel(ctx), id)
 		return nil, err
 	}
-	return &removeOnClose{ReadCloser: res.Content, remove: func() { _ = d.Remove(context.WithoutCancel(ctx), id) }}, nil
+	stream, _ := renamed(res.Content, underArchiveDir)
+	return &removeOnClose{ReadCloser: stream, remove: func() {
+		_ = res.Content.Close()
+		_ = d.Remove(context.WithoutCancel(ctx), id)
+	}}, nil
 }
 
 func (d *Client) WriteVolume(ctx context.Context, volume, image string, archive io.Reader) error {
@@ -312,8 +319,55 @@ func (d *Client) WriteVolume(ctx context.Context, volume, image string, archive 
 		return err
 	}
 	defer func() { _ = d.Remove(context.WithoutCancel(ctx), id) }()
-	_, err = d.c.CopyToContainer(ctx, id, client.CopyToContainerOptions{DestinationPath: "/", Content: archive})
+	files, done, sent := insideVolume(archive)
+	_, err = d.c.CopyToContainer(ctx, id, client.CopyToContainerOptions{DestinationPath: "/" + sandbox.VolumeArchiveDir, Content: files})
+	_ = files.Close()
+	if err != nil {
+		select {
+		case tarErr := <-done:
+			if tarErr != nil && !errors.Is(tarErr, io.ErrClosedPipe) {
+				return tarErr
+			}
+		default:
+		}
+		return err
+	}
+	if tarErr := <-done; tarErr != nil {
+		return tarErr
+	}
+	if err := d.landed(ctx, id, sent.file); err != nil {
+		return err
+	}
+	if sent.folder == nil {
+		return nil
+	}
+	own, err := folderOnly(sent.folder)
+	if err != nil {
+		return err
+	}
+	_, err = d.c.CopyToContainer(ctx, id, client.CopyToContainerOptions{DestinationPath: "/", Content: bytes.NewReader(own)})
 	return err
+}
+
+func (d *Client) landed(ctx context.Context, id, file string) error {
+	if file == "" {
+		return nil
+	}
+	_, err := d.c.ContainerStatPath(ctx, id, client.ContainerStatPathOptions{Path: path.Join("/", sandbox.VolumeArchiveDir, file)})
+	if cerrdefs.IsNotFound(err) {
+		return volumeMissed{file: file}
+	}
+	return err
+}
+
+type volumeMissed struct{ file string }
+
+func (e volumeMissed) Error() string {
+	return "the engine took the volume's files, but " + e.file + " isn't in the volume after the copy"
+}
+
+func (e volumeMissed) Said() string {
+	return "Docker took the files, but they aren't in the volume after the copy."
 }
 
 type removeOnClose struct {
@@ -378,7 +432,6 @@ func (d *Client) RunOnce(ctx context.Context, r sandbox.OneShot) (int, string, e
 		_, err := d.c.ContainerRemove(rm, id, client.ContainerRemoveOptions{Force: true})
 		endRemove(err)
 	}()
-	wait := d.c.ContainerWait(ctx, id, client.ContainerWaitOptions{Condition: container.WaitConditionNextExit})
 	endStart := sandbox.Step(ctx, "start")
 	_, err = d.c.ContainerStart(ctx, id, client.ContainerStartOptions{})
 	endStart(err)
@@ -386,14 +439,9 @@ func (d *Client) RunOnce(ctx context.Context, r sandbox.OneShot) (int, string, e
 		return 0, "", err
 	}
 	defer sandbox.Step(ctx, "run")(nil)
-	var code int
-	select {
-	case res := <-wait.Result:
-		code = int(res.StatusCode)
-	case err := <-wait.Error:
+	code, err := d.Wait(ctx, id)
+	if err != nil {
 		return 0, "", err
-	case <-ctx.Done():
-		return 0, "", ctx.Err()
 	}
 	logs, err := d.c.ContainerLogs(ctx, id, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true})
 	if err != nil {
@@ -649,7 +697,6 @@ func Bridge(ctx context.Context, endpoint, id string, in io.Reader, out io.Write
 		return 1, fmt.Errorf("attaching to the sandbox: %w", err)
 	}
 	defer at.Close()
-	wait := d.c.ContainerWait(ctx, id, client.ContainerWaitOptions{Condition: container.WaitConditionNextExit})
 	st, err := d.c.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
 		return 1, err
@@ -683,6 +730,7 @@ func Bridge(ctx context.Context, endpoint, id string, in io.Reader, out io.Write
 		w.copyOutput(out, at.Reader)
 		close(copied)
 	})
+	wait := d.c.ContainerWait(ctx, id, client.ContainerWaitOptions{Condition: container.WaitConditionNotRunning})
 	select {
 	case res := <-wait.Result:
 		select {

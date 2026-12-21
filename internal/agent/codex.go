@@ -50,13 +50,6 @@ func codexHookTimeout(event string) (set, effective int) {
 	return 0, 600
 }
 
-func codexPostCommand(event string) string {
-	if event != HookPreToolUse {
-		return postCommand(event)
-	}
-	return `curl -sf -m ` + itoa(int(AskWait.Seconds())) + ` -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/PreToolUse" 2>/dev/null || printf '%s\n' ` + shellQuote(codexUnconfirmed)
-}
-
 const codexUnconfirmed = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"bento could not confirm permission; reconnect or restart the agent before trying again"}}`
 
 func CodexOverrides(toolsURL string, post func(event string) string) []string {
@@ -275,6 +268,13 @@ func scanCodexIndex(fsys files.FS, home string, visit func(id, name string)) {
 
 func SessionExistsFor(fsys files.FS, kind core.AgentKind, sessionID string) bool {
 	return ProviderFor(kind).SessionExists(fsys, sessionID)
+}
+
+func (l Launch) codexProgram() string {
+	if l.CodexProgram != "" {
+		return l.CodexProgram
+	}
+	return ResolveCodex(l.Files)
 }
 
 func ResolveCodex(fsys files.FS) string {

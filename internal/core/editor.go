@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -11,6 +12,8 @@ const PaneEditor PaneKind = "editor"
 
 type EditorSettings struct {
 	OpenInNewTab            bool              `json:"openInNewTab,omitempty"`
+	NoHoverDocs             bool              `json:"noHoverDocs,omitempty"`
+	FormatOnSave            []string          `json:"formatOnSave,omitempty"`
 	Autosave                string            `json:"autosave,omitempty"`
 	NoModifiedMark          bool              `json:"noModifiedMark,omitempty"`
 	FontSize                float64           `json:"fontSize,omitempty"`
@@ -535,4 +538,17 @@ func (s *State) EditorTabs(worktreeID ID) []Tab {
 		}
 	}
 	return out
+}
+
+func (e EditorSettings) FormatsOnSave(id string) bool { return slices.Contains(e.FormatOnSave, id) }
+
+func (e *EditorSettings) SetFormatOnSave(id string, on bool) {
+	e.FormatOnSave = slices.DeleteFunc(slices.Clone(e.FormatOnSave), func(g string) bool { return g == id })
+	if on {
+		e.FormatOnSave = append(e.FormatOnSave, id)
+		slices.Sort(e.FormatOnSave)
+	}
+	if len(e.FormatOnSave) == 0 {
+		e.FormatOnSave = nil
+	}
 }

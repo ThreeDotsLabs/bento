@@ -337,6 +337,9 @@ func (v *SpacesView) layoutSpaceRow(u *WindowView, gtx layout.Context, r uiview.
 	toggled := st.Extra.Clicked(gtx)
 	clicked := st.Click.Clicked(gtx)
 	_, pressed := u.PressedNow(gtx, &st.Click)
+	if pressed && u.OnRowMark(gtx, &st.fileMark.Tip) {
+		pressed, clicked = false, false
+	}
 	selectNow := pressed && !st.Extra.Hovered() && !u.Renaming(uiview.RenameSpace, sp.ID) || clicked && !uiview.EndedPress(gtx, &st.Click)
 	if toggled || selectNow {
 		u.ReleaseNested()
@@ -401,8 +404,9 @@ func (v *SpacesView) layoutSpaceRow(u *WindowView, gtx layout.Context, r uiview.
 								return u.RenameEditor(gtx, "rename:"+string(sp.ID))
 							}
 							name := u.Label(theme.FontUIBold, theme.TextSize, kit.RowWords(gtx), sp.Name)
-							if !filtering && SpaceFileWaits(sp) {
-								mark := gtx.Dp(kit.CautionSizeSmall)*9/8 + gtx.Dp(5)
+							fileMark := u.spaceFileMark(st, sp)
+							if !filtering && fileMark != nil {
+								mark := gtx.Dp(kit.FileMarkSize)*9/8 + gtx.Dp(5)
 								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 										gtx.Constraints.Max.X = max(gtx.Constraints.Max.X-mark, 0)
@@ -410,11 +414,7 @@ func (v *SpacesView) layoutSpaceRow(u *WindowView, gtx layout.Context, r uiview.
 										return name.Layout(gtx)
 									}),
 									kit.Hspace(5),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return u.TextTip(gtx, "tooltip:space-waits:"+sp.Name, sp.Name+"'s space.yml waits for you", func(gtx layout.Context) layout.Dimensions {
-											return u.Caution(gtx, "space-waits:"+sp.Name, kit.CautionSizeSmall)
-										})
-									}),
+									layout.Rigid(fileMark),
 								)
 							}
 							if !filtering {
@@ -426,6 +426,12 @@ func (v *SpacesView) layoutSpaceRow(u *WindowView, gtx layout.Context, r uiview.
 								layout.Rigid(uiview.MarkedLabel(name, r.Marks)),
 								kit.Hspace(theme.Pad),
 								layout.Rigid(kit.LabelledBox("space-matches:"+sp.Name+":"+CountID(of), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, of).Layout)),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									if fileMark == nil {
+										return layout.Dimensions{}
+									}
+									return layout.Inset{Left: 5}.Layout(gtx, fileMark)
+								}),
 							)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -2186,6 +2192,7 @@ type RowState struct {
 	files                                   widget.Clickable
 	pr                                      uiview.PRMarks
 	dirtyMark, freshMark                    RowMark
+	fileMark                                RowMark
 	pushTip                                 kit.Tooltip
 	stayedTip                               kit.Tooltip
 	Menu                                    menus.Menu
@@ -2294,8 +2301,4 @@ func (u *WindowView) mergeWaitWords(gtx layout.Context, w core.MergeRemoval, nam
 		short = "after #" + strconv.Itoa(w.PR)
 	}
 	return short, width(short)
-}
-
-func SpaceFileWaits(sp core.Space) bool {
-	return sp.Path != "" && len(sp.Team.Asking()) > 0
 }

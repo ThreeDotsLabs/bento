@@ -39,6 +39,11 @@ func (a *App) remEnvStartInOf(run *createRun) remEnvStartIn {
 			in.parent = wt
 		}
 	}
+	if run.startFrom != "" {
+		if _, wt, ok := a.worktreeOf(run.startFrom); ok {
+			in.parent = wt
+		}
+	}
 	return in
 }
 

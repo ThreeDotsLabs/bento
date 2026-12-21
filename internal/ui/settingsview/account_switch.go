@@ -25,7 +25,7 @@ func (u *SettingsView) AccountChip(gtx layout.Context, c *widget.Clickable, ag c
 	}
 	_, _, pane, _ := u.State().Pane(ag.PaneID)
 	text, ink := "· "+acc.Name, theme.TextDim
-	want, _, _ := u.State().AccountFor(ag.PaneID, core.AgentKindOfName(ag.Name))
+	want, _ := u.State().StartsOn(ag.PaneID, core.AgentKindOfName(ag.Name), true)
 	if next, ok := u.State().Account(pane.AccountNext); ok {
 		text += " → " + next.Name + " after this turn"
 	} else if want.ID != "" && want.ID != acc.ID {

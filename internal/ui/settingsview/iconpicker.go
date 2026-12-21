@@ -608,7 +608,7 @@ func (u *SettingsView) iconRow(gtx layout.Context, p *SpacePage) {
 	if change.Clicked(gtx) {
 		teamOff := ""
 		if pr := p.S.Problem; pr != nil && pr.Path == spacefile.Project.Rel() {
-			teamOff = spacefile.Project.Rel() + " doesn't read: a pick goes to " + spacefile.Mine.Rel()
+			teamOff = spacefile.Project.Rel() + " has an error: a pick goes to " + spacefile.Mine.Rel()
 		}
 		u.OpenIconPicker(sp, teamOff)
 	}

@@ -13,40 +13,41 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/editor/highlight"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/markdown"
 	"github.com/ThreeDotsLabs/bento/internal/ui/findview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
-	"github.com/alecthomas/chroma/v2"
 )
 
 type MdViews struct {
-	docs              map[string][]markdown.Block
-	texts             map[string]*ProseState
-	open              map[string]*uiview.MdFold
-	frame             int
-	followed          int
-	seen              map[string]int
-	Highlight         *findview.Finder
-	currentIn         func(from, to int) int
-	current           bool
-	want, met         int
-	sink              *proseSink
-	sels              map[string]*mdDocSel
-	hovered           *mdDocSel
-	style, file, talk *MdStyle
-	fileKey, talkKey  MdStyleKey
-	struts            map[mdStrutKey]mdStrut
-	quoted, depth     int
-	tick              func(line int)
-	postFiles         map[string]PostFiles
-	files             *PostFiles
-	fileTaps          map[string]*postFileTap
-	fileOps           map[image.Image]paint.ImageOp
-	videos            map[string]*mdVideoState
-	openVideo         VideoOpener
+	docs                       map[string][]markdown.Block
+	texts                      map[string]*ProseState
+	open                       map[string]*uiview.MdFold
+	frame                      int
+	followed                   int
+	seen                       map[string]int
+	Highlight                  *findview.Finder
+	currentIn                  func(from, to int) int
+	current                    bool
+	want, met                  int
+	sink                       *proseSink
+	sels                       map[string]*mdDocSel
+	hovered                    *mdDocSel
+	style, file, talk, popup   *MdStyle
+	fileKey, talkKey, popupKey MdStyleKey
+	struts                     map[mdStrutKey]mdStrut
+	quoted, depth              int
+	tick                       func(line int)
+	postFiles                  map[string]PostFiles
+	files                      *PostFiles
+	fileTaps                   map[string]*postFileTap
+	fileOps                    map[image.Image]paint.ImageOp
+	videos                     map[string]*mdVideoState
+	openVideo                  VideoOpener
+	code                       map[mdCodeKey][][]highlight.Span
 }
 
 func (m *MdViews) doc(src string) []markdown.Block {
@@ -334,7 +335,7 @@ func (u *CodeView) MdCode(gtx layout.Context, id, lang, text string) layout.Dime
 	})(gtx)
 }
 
-func (u *CodeView) codeLines(gtx layout.Context, id, lang, text string, pad image.Point, notes map[int]uiview.LineNote, mono font.Font, spansOf func([]chroma.Token, font.Font, unit.Sp) []ProseSpan) (op.CallOp, image.Point) {
+func (u *CodeView) codeLines(gtx layout.Context, id, lang, text string, pad image.Point, notes map[int]uiview.LineNote, mono font.Font, colouring codeColouring) (op.CallOp, image.Point) {
 	st := u.mdStyle()
 	size := st.PreSize()
 	lead := u.mdLead(gtx, mono, size, st.Pre.Line)
@@ -348,6 +349,7 @@ func (u *CodeView) codeLines(gtx layout.Context, id, lang, text string, pad imag
 	if len(notes) > 0 {
 		_, ten = MeasureProse(gtx, u.Th.Shaper, []ProseSpan{{Font: mono, Size: size, Text: "0000000000"}}, false)
 	}
+	var block [][]highlight.Span
 	for i, line := range strings.Split(text, "\n") {
 		drawn := mdExpandTabs(line)
 		if drawn == "" {
@@ -356,7 +358,16 @@ func (u *CodeView) codeLines(gtx layout.Context, id, lang, text string, pad imag
 		lid := fmt.Sprintf("%s/%d", id, i)
 		off := op.Offset(image.Pt(pad.X, y)).Push(gtx.Ops)
 		u.setProseOrigin(base.Add(image.Pt(pad.X, y)))
-		spans := spansOf(u.MdRef().text(lid).codeTokens(lang, drawn), mono, size)
+		ps := u.MdRef().text(lid)
+		var spans []ProseSpan
+		if colouring == reportColours {
+			spans = reportSpans(ps.codeTokens(lang, drawn), mono, size)
+		} else {
+			if i == 0 {
+				block = u.MdRef().codeBlock(ps, lang, text)
+			}
+			spans = CodeProseSpans(drawn, lineOf(block, i), mono, size, st.CodeComment)
+		}
 		d := u.drawProse(tgtx, lid, fmt.Sprintf("md-code-line:%d", i+1), spans, nil, tgtx.Constraints.Max.X, lead, nil)
 		if n, ok := notes[i]; ok {
 			at := image.Pt(n.Column*ten/10, 0)
@@ -388,16 +399,16 @@ func (u *CodeView) CodeText(gtx layout.Context, id, lang, text string, notes map
 }
 
 func (u *CodeView) ReportText(gtx layout.Context, id, text string, notes map[int]uiview.LineNote) layout.Dimensions {
-	return u.textLines(gtx, id, "textproto", text, notes, theme.FontMono, reportSpans)
+	return u.textLines(gtx, id, "textproto", text, notes, theme.FontMono, reportColours)
 }
 
-func (u *CodeView) textLines(gtx layout.Context, id, lang, text string, notes map[int]uiview.LineNote, mono font.Font, spans func([]chroma.Token, font.Font, unit.Sp) []ProseSpan) layout.Dimensions {
+func (u *CodeView) textLines(gtx layout.Context, id, lang, text string, notes map[int]uiview.LineNote, mono font.Font, colouring codeColouring) layout.Dimensions {
 	st := u.mdStyle()
 	size := st.PreSize()
 	pad := image.Pt(EmPx(gtx, size, st.Pre.PadX), EmPx(gtx, size, st.Pre.PadY))
 	return kit.LabelledBox("md:"+id, func(gtx layout.Context) layout.Dimensions {
 		return u.selectable(gtx, id, func(gtx layout.Context) layout.Dimensions {
-			call, size := u.codeLines(gtx, id, lang, text, pad, notes, mono, spans)
+			call, size := u.codeLines(gtx, id, lang, text, pad, notes, mono, colouring)
 			call.Add(gtx.Ops)
 			return layout.Dimensions{Size: size}
 		})

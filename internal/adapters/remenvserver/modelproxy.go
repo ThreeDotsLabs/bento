@@ -10,6 +10,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -251,9 +252,25 @@ func (c *idleConn) Close() error {
 }
 
 func (s *Server) countedModel(device string, route modelRoute) http.Handler {
-	if len(route.providers) > 0 {
-		return s.providersHandler(device, route.providers, route.owner)
+	if len(route.providers) == 0 {
+		return s.accountModel(device, route)
 	}
+	providers := s.providersHandler(device, route.providers, route.owner)
+	if !route.shell {
+		return providers
+	}
+	own := s.accountModel(device, route)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		if slices.ContainsFunc(route.providers, func(p *remenvv1.ProviderAccount) bool { return p.GetProvider() == name }) {
+			providers.ServeHTTP(w, r)
+			return
+		}
+		own.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) accountModel(device string, route modelRoute) http.Handler {
 	if route.acc.GetAgent() == "codex" {
 		return s.countedAnswers(device, route.owner, route.acc.GetId(), intercept.Responses{}, responsesAnswer, s.modelHandler(device, route.acc))
 	}

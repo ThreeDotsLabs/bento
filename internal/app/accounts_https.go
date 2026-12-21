@@ -17,17 +17,17 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/httpsroute"
+	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
 )
 
 type tunnelRule = httpsroute.TunnelRule
 
 func (a *App) agentConnect(paneID core.ID, w http.ResponseWriter, req *http.Request) {
-	a.keys.mu.Lock()
-	b, ok := a.keys.panes[paneID]
-	a.keys.mu.Unlock()
+	b, own, ok := a.tunnelBinding(paneID)
 	if !ok || !b.proxy {
 		http.Error(w, "bento: this tab doesn't go through bento; restart it", http.StatusForbidden)
 		return
@@ -38,12 +38,26 @@ func (a *App) agentConnect(paneID core.ID, w http.ResponseWriter, req *http.Requ
 		http.Error(w, "bento: CONNECT needs a host and a port", http.StatusBadRequest)
 		return
 	}
-	if httpsroute.OpenAISignInHost(host) {
+	if httpsroute.OpenAISignInHost(host) && b.account.ID != "" {
 		a.agentSignedInItself(paneID, b)
 		http.Error(w, "bento: "+b.account.Name+" signs in through bento, not inside an agent: sign in on bento's balloon, or Settings › Accounts", http.StatusForbidden)
 		return
 	}
-	opens := httpsroute.AnthropicHost(host)
+	if port == 443 && a.carriesOwnSignInAt(paneID, host) && a.agentCA().CertPath() != "" {
+		conn, rw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		_, _ = rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n")
+		if rw.Flush() != nil {
+			conn.Close()
+			return
+		}
+		a.openThroughBento(host, &bufferedConn{Conn: conn, r: rw.Reader})
+		return
+	}
+	signIn := own && b.passive && b.net.OnlyListed() && agent.RenewsSignInAt(host)
+	opens := own && httpsroute.AnthropicHost(host) || signIn
 	ca := a.agentCA()
 	if opens && port == 443 && ca.CertPath() != "" {
 		conn, rw, err := http.NewResponseController(w).Hijack()
@@ -53,6 +67,10 @@ func (a *App) agentConnect(paneID core.ID, w http.ResponseWriter, req *http.Requ
 		_, _ = rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n")
 		if rw.Flush() != nil {
 			conn.Close()
+			return
+		}
+		if signIn {
+			a.openSignInHost(paneID, host, &bufferedConn{Conn: conn, r: rw.Reader})
 			return
 		}
 		a.openAnthropic(paneID, host, &bufferedConn{Conn: conn, r: rw.Reader})
@@ -114,6 +132,31 @@ func (a *App) openAnthropic(paneID core.ID, host string, conn net.Conn) {
 	httpsroute.Open(ca, host, conn, a.openedHandler(paneID, host))
 }
 
+func (a *App) openSignInHost(paneID core.ID, host string, conn net.Conn) {
+	ca, err := a.agentCA().shared()
+	if err != nil {
+		conn.Close()
+		return
+	}
+	httpsroute.Open(ca, host, conn, httpsroute.SignInOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, ok := a.passiveBinding(paneID)
+		if !ok {
+			proxyRefuse(w, http.StatusForbidden, "permission_error", "bento: this tab doesn't go through bento; restart it")
+			return
+		}
+		a.passOn(paneID, b, host, w, r)
+	})))
+}
+
+const WhyNotOwnAccount = httpsroute.WhyNotOwnKey
+
+func ownKeyRefuses(b keyBinding, h http.Header) string {
+	if !b.net.OnlyListed() || b.passive || httpsroute.OwnCredentials(h, proxyStandIn) {
+		return ""
+	}
+	return WhyNotOwnAccount
+}
+
 func (a *App) openedHandler(paneID core.ID, host string) http.Handler {
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -141,6 +184,15 @@ func (a *App) openedHandler(paneID core.ID, host string) http.Handler {
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a.keys.mu.Lock()
+		bound, ok := a.keys.panes[paneID]
+		a.keys.mu.Unlock()
+		if ok {
+			if why := ownKeyRefuses(bound, r.Header); why != "" {
+				proxyRefuse(w, http.StatusForbidden, "permission_error", "bento: "+why)
+				return
+			}
+		}
 		if b, ok := a.passiveBinding(paneID); ok {
 			a.passOn(paneID, b, host, w, r)
 			return
@@ -327,15 +379,26 @@ func (a *App) agentCA() *agentCA {
 const sandboxCAPath = "/tmp/bento/agents-ca.pem"
 
 func tunnelRuleOf(sb core.Sandbox) tunnelRule {
-	if !sb.On() || (sb.Type == core.SandboxMac && sb.Network == core.NetUnset) {
+	run := sandbox.NetworkRun(sb.Type, sb.Net())
+	if !sb.On() || run.Parts.Open() {
 		return httpsroute.Anywhere
 	}
-	r := tunnelRule{Mode: string(sb.Network)}
+	parts := run.Parts
+	r := tunnelRule{}
+	if sb.Type == core.SandboxMac {
+		if parts.Internet != core.InternetListed {
+			r.LAN, parts.Local = true, false
+		}
+		for _, p := range sb.Ports {
+			r.Ports = append(r.Ports, p.Port)
+		}
+	}
+	r.Mode = string(sandbox.GateParts(parts).Mode())
+	if sb.Type == core.SandboxMac && parts.Internet != core.InternetListed {
+		return r
+	}
 	for _, e := range sb.Except {
 		r.Except = append(r.Except, e.Address)
-	}
-	for _, p := range sb.Ports {
-		r.Ports = append(r.Ports, p.Port)
 	}
 	return r
 }
@@ -347,4 +410,25 @@ func (a *App) setTunnelRule(paneID core.ID, r tunnelRule) {
 		b.net = r
 		a.keys.panes[paneID] = b
 	}
+	for p, b := range a.keys.providers[paneID] {
+		b.net = r
+		a.keys.providers[paneID][p] = b
+	}
+}
+
+func (a *App) tunnelBinding(paneID core.ID) (b keyBinding, own, ok bool) {
+	a.keys.mu.Lock()
+	defer a.keys.mu.Unlock()
+	if b, ok := a.keys.panes[paneID]; ok {
+		return b, true, true
+	}
+	for _, p := range core.Providers {
+		if b, ok := a.keys.providers[paneID][p]; ok {
+			return b, false, true
+		}
+	}
+	if r, ok := a.keys.tunnels[paneID]; ok {
+		return keyBinding{proxy: true, net: r}, false, true
+	}
+	return keyBinding{}, false, false
 }

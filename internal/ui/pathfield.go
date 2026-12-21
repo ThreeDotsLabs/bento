@@ -37,6 +37,39 @@ type pathAnswer struct {
 	err  error
 }
 
+type picking struct {
+	answer chan pathAnswer
+	stop   chan struct{}
+}
+
+func (p *picking) waiting() bool { return p.answer != nil }
+
+func (p *picking) start() (stop <-chan struct{}, done func(string, error)) {
+	if p.stop != nil {
+		close(p.stop)
+	}
+	ch, st := make(chan pathAnswer, 1), make(chan struct{})
+	p.answer, p.stop = ch, st
+	return st, func(path string, err error) { ch <- pathAnswer{path: path, err: err} }
+}
+
+func (p *picking) take() (pathAnswer, bool) {
+	if p.answer == nil {
+		return pathAnswer{}, false
+	}
+	select {
+	case a := <-p.answer:
+		p.answer, p.stop = nil, nil
+		return a, true
+	default:
+		return pathAnswer{}, false
+	}
+}
+
+func pickingWords(button string) string {
+	return "Choosing in another window. Lost it? " + button + " opens it again."
+}
+
 type pathState struct {
 	choose  widget.Clickable
 	rows    [pathRows]widget.Clickable
@@ -48,7 +81,7 @@ type pathState struct {
 	lists   map[string][]pathEntry
 	read    chan pathListed
 	readDir string
-	answer  chan pathAnswer
+	pick    picking
 	opts    uiview.PathOpts
 	drawn   uint64
 }
@@ -114,34 +147,15 @@ func (u *UI) PathAround(id string, ed *widget.Editor, o uiview.PathOpts, field l
 		st := u.pathStateOf(ed)
 		u.pathUpdate(gtx, id, ed, st, o)
 		var fieldSize image.Point
-		dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				d := field(gtx)
-				fieldSize = d.Size
-				return d
-			}),
-			kit.Hspace(6),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				h := 0
-				if o.Row {
-					h = gtx.Dp(settingsview.LookLine) - 2*gtx.Dp(kit.ButtonSmallPadY)
-				}
-				if why := u.pickerWhy(); why != "" {
-					face := u.Area("path-choose:"+id+":disabled", func(gtx layout.Context) layout.Dimensions {
-						return layout.Background{}.Layout(gtx, disabledFace(u), func(gtx layout.Context) layout.Dimensions {
-							return kit.ButtonInset(kit.ButtonSmall).Layout(gtx, asTallAs(h, u.Label(theme.FontUIMedium, kit.ButtonText(kit.ButtonSmall), kit.GreyedInk(), "Choose…").Layout))
-						})
-					})
-					return u.Tipped(gtx, "tooltip:path-choose:"+id, why, func(gtx layout.Context) layout.Dimensions {
-						return u.GreyedStop(gtx, "path-choose:"+id, face)
-					})
-				}
-				content := u.ChordContent("Choose…", keymap.Spell("⌘O"), kit.ButtonPlain, kit.ButtonSmall)
-				return u.ButtonWith(gtx, &st.choose, "path-choose:"+id, kit.ButtonPlain, kit.ButtonSmall, func(ink color.NRGBA) layout.Widget {
-					return asTallAs(h, content(ink))
-				})
-			}),
-		)
+		row := func(gtx layout.Context) layout.Dimensions {
+			return u.pathRow(gtx, id, st, o, field, &fieldSize)
+		}
+		var dims layout.Dimensions
+		if note := u.pathNote(id, st); note == nil {
+			dims = row(gtx)
+		} else {
+			dims = layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(row), kit.Vspace(4), layout.Rigid(note))
+		}
 		if st.open && len(st.shown) > 0 {
 			u.pathList(gtx, id, ed, st, fieldSize)
 		}
@@ -149,15 +163,63 @@ func (u *UI) PathAround(id string, ed *widget.Editor, o uiview.PathOpts, field l
 	}
 }
 
+func (u *UI) pathNote(id string, st *pathState) layout.Widget {
+	words, area := "", ""
+	switch {
+	case st.pick.waiting():
+		words, area = pickingWords("Choose…"), "path-picking:"+id
+	case u.picker != nil && u.picker.Why() != "":
+		words, area = u.picker.Why(), "path-why:"+id
+	default:
+		return nil
+	}
+	return u.Area(area, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, words).Layout)
+}
+
+func (u *UI) pathRow(gtx layout.Context, id string, st *pathState, o uiview.PathOpts, field layout.Widget, fieldSize *image.Point) layout.Dimensions {
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			d := field(gtx)
+			*fieldSize = d.Size
+			return d
+		}),
+		kit.Hspace(6),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			h := 0
+			if o.Row {
+				h = gtx.Dp(settingsview.LookLine) - 2*gtx.Dp(kit.ButtonSmallPadY)
+			}
+			if why := u.pickerWhy(); why != "" {
+				face := u.Area("path-choose:"+id+":disabled", func(gtx layout.Context) layout.Dimensions {
+					return layout.Background{}.Layout(gtx, disabledFace(u), func(gtx layout.Context) layout.Dimensions {
+						return kit.ButtonInset(kit.ButtonSmall).Layout(gtx, asTallAs(h, u.Label(theme.FontUIMedium, kit.ButtonText(kit.ButtonSmall), kit.GreyedInk(), "Choose…").Layout))
+					})
+				})
+				return u.Tipped(gtx, "tooltip:path-choose:"+id, why, func(gtx layout.Context) layout.Dimensions {
+					return u.GreyedStop(gtx, "path-choose:"+id, face)
+				})
+			}
+			content := u.ChordContent("Choose…", keymap.Spell("⌘O"), kit.ButtonPlain, kit.ButtonSmall)
+			return u.ButtonWith(gtx, &st.choose, "path-choose:"+id, kit.ButtonPlain, kit.ButtonSmall, func(ink color.NRGBA) layout.Widget {
+				return asTallAs(h, content(ink))
+			})
+		}),
+	)
+}
+
 func (u *UI) pathUpdate(gtx layout.Context, id string, ed *widget.Editor, st *pathState, o uiview.PathOpts) {
-	if st.answer != nil {
-		select {
-		case a := <-st.answer:
-			st.answer = nil
+	if st.pick.waiting() {
+		if a, ok := st.pick.take(); !ok {
+			u.WakeAt(u.now.Add(100 * time.Millisecond))
+		} else {
 			switch {
 			case a.err != nil:
+				chooseEnded(o, uiview.ChooseFailed)
 				u.notifyRefused("Choose… didn't open: " + a.err.Error())
-			case a.path != "":
+			case a.path == "":
+				chooseEnded(o, uiview.ChooseCancelled)
+			default:
+				chooseEnded(o, uiview.ChoosePicked)
 				p := uiview.TildeUI(u.Home(), a.path)
 				if o.Take != nil {
 					p = o.Take(ed.Text(), p)
@@ -165,8 +227,6 @@ func (u *UI) pathUpdate(gtx layout.Context, id string, ed *widget.Editor, st *pa
 				u.pathSet(ed, st, p)
 				gtx.Execute(key.FocusCmd{Tag: ed})
 			}
-		default:
-			u.WakeAt(u.now.Add(100 * time.Millisecond))
 		}
 	}
 	st.opts, st.drawn = o, u.frameN
@@ -193,7 +253,7 @@ func (u *UI) pathUpdate(gtx layout.Context, id string, ed *widget.Editor, st *pa
 	if t := ed.Text(); t != st.last {
 		st.last, st.open, st.sel = t, focused, -1
 	}
-	if !focused && st.answer == nil {
+	if !focused && !st.pick.waiting() {
 		st.open = false
 	}
 	st.shown = nil
@@ -216,7 +276,7 @@ func (u *UI) pathUpdate(gtx layout.Context, id string, ed *widget.Editor, st *pa
 
 func (u *UI) pathKeys(gtx layout.Context) {
 	for ed, st := range u.pathFields {
-		if st.drawn+1 < u.frameN && st.answer == nil {
+		if st.drawn+1 < u.frameN && !st.pick.waiting() {
 			delete(u.pathFields, ed)
 			continue
 		}
@@ -393,24 +453,30 @@ func pathMatches(text string, entries []pathEntry, o uiview.PathOpts) []string {
 }
 
 func (u *UI) pathChoose(ed *widget.Editor, st *pathState, o uiview.PathOpts) {
-	if u.picker == nil || st.answer != nil {
+	if u.picker == nil {
 		return
 	}
 	st.open = false
-	ch := make(chan pathAnswer, 1)
-	st.answer = ch
+	stop, done := st.pick.start()
 	home, text, fsys, picker := u.Home(), strings.TrimSpace(ed.Text()), u.fsys, u.picker
-	req := filepick.Request{Kind: o.Kind, Title: o.Title, Button: o.Button, Hidden: o.Hidden}
+	req := filepick.Request{Kind: o.Kind, Title: o.Title, Button: o.Button, Hidden: o.Hidden, Stop: stop}
 	open := func() {
 		req.Start = nearestFolder(fsys, home, text)
-		picker.Pick(req, func(p string, err error) { ch <- pathAnswer{path: p, err: err} })
+		picker.Pick(req, done)
 	}
+	chooseEnded(o, uiview.ChooseOpened)
 	if u.pathReads == nil {
 		open()
 	} else {
 		u.pathReads(open)
 	}
 	u.WakeAt(u.now.Add(100 * time.Millisecond))
+}
+
+func chooseEnded(o uiview.PathOpts, end uiview.ChooseEnd) {
+	if o.Counted != nil {
+		o.Counted(end)
+	}
 }
 
 func nearestFolder(fsys pathFS, home, text string) string {

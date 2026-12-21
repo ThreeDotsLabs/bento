@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -26,21 +25,15 @@ const (
 const brewCheckEvery = 30 * time.Minute
 
 type Brew struct {
+	runner
 	Version, Bundle string
 	Cask, CaskURL   string
-	Wake            func()
 	Fetch           func(ctx context.Context, url string) ([]byte, error)
 	Brew            func(ctx context.Context, args ...string) ([]byte, error)
-	Force           bool
 
-	fsys      files.FS
-	mu        sync.Mutex
-	status    Status
-	latest    string
-	request   chan struct{}
-	cancelled bool
-	stop      func()
-	hold      func() (leave func(failed string))
+	fsys   files.FS
+	latest string
+	hold   func() (leave func(failed string))
 }
 
 func (b *Brew) HoldQuit(hold func() (leave func(failed string))) {
@@ -60,76 +53,16 @@ func (b *Brew) holdQuit() func(failed string) {
 }
 
 func NewBrew(fsys files.FS, version, bundle, brewPath string, wake func()) *Brew {
-	return &Brew{
+	b := &Brew{
 		Version: version, Bundle: bundle,
 		Cask: BrewCask, CaskURL: BrewCaskURL,
-		Wake:    wake,
-		Fetch:   fetchURL,
-		Brew:    runBrew(fsys, brewPath),
-		fsys:    fsys,
-		request: make(chan struct{}, 1),
+		Fetch: fetchURL,
+		Brew:  runBrew(fsys, brewPath),
+		fsys:  fsys,
 	}
-}
-
-func (b *Brew) Snapshot() Status { b.mu.Lock(); defer b.mu.Unlock(); return b.status }
-
-func (b *Brew) set(f func(*Status)) {
-	b.mu.Lock()
-	f(&b.status)
-	b.mu.Unlock()
-	if b.Wake != nil {
-		b.Wake()
-	}
-}
-
-func (b *Brew) Start() {
-	b.mu.Lock()
-	if b.status.Busy || b.status.Ready {
-		b.mu.Unlock()
-		return
-	}
-	b.status.Busy = true
-	b.status.Error, b.status.Output = "", ""
-	b.status.Stage = "Preparing"
-	b.status.Since = time.Now()
-	b.cancelled = false
-	b.mu.Unlock()
-	b.request <- struct{}{}
-	if b.Wake != nil {
-		b.Wake()
-	}
-}
-
-func (b *Brew) StartBuild() { b.Start() }
-
-func (b *Brew) Cancel() {
-	b.mu.Lock()
-	if !b.status.Busy || b.cancelled {
-		b.mu.Unlock()
-		return
-	}
-	b.cancelled = true
-	b.status.Cancelling = true
-	stop := b.stop
-	b.mu.Unlock()
-	if stop != nil {
-		stop()
-	}
-	if b.Wake != nil {
-		b.Wake()
-	}
-}
-
-func (b *Brew) stopped() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.cancelled }
-
-func (b *Brew) stoppable(stop func()) {
-	b.mu.Lock()
-	b.stop = stop
-	cancelled := b.cancelled
-	b.mu.Unlock()
-	if cancelled && stop != nil {
-		stop()
-	}
+	b.Wake, b.request = wake, make(chan struct{}, 1)
+	b.refresh, b.install = b.checkTap, b.upgrade
+	return b
 }
 
 func (b *Brew) Check(ctx context.Context) (latest string, newer bool, err error) {
@@ -144,47 +77,21 @@ func (b *Brew) Check(ctx context.Context) (latest string, newer bool, err error)
 	return latest, newerVersion(latest, b.Version), nil
 }
 
-func (b *Brew) refresh(ctx context.Context) {
+func (b *Brew) checkTap(ctx context.Context) error {
 	c, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	latest, newer, err := b.Check(c)
-	if err != nil || ctx.Err() != nil {
-		return
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	b.mu.Lock()
 	b.latest = latest
 	b.mu.Unlock()
-	b.set(func(s *Status) { s.Available = newer || b.Force })
-}
-
-func (b *Brew) Run(ctx context.Context) {
-	tick := time.NewTicker(brewCheckEvery)
-	defer tick.Stop()
-	b.refresh(ctx)
-	for {
-		select {
-		case <-b.request:
-			err := b.upgrade(ctx)
-			b.set(func(s *Status) {
-				s.Busy, s.Cancelling = false, false
-				s.Stage, s.Since = "", time.Time{}
-				switch {
-				case errors.Is(err, errCancelled):
-				case err != nil:
-					s.Error, s.Output = err.Error(), outputOf(err)
-				default:
-					s.Ready = true
-					s.Available = false
-				}
-			})
-		case <-tick.C:
-			if !b.Snapshot().Ready {
-				b.refresh(ctx)
-			}
-		case <-ctx.Done():
-			return
-		}
-	}
+	b.set(func(s *Status) { s.Available, s.Latest = newer || b.Force, strings.TrimPrefix(latest, "v") })
+	return nil
 }
 
 func (b *Brew) upgrade(ctx context.Context) error {
@@ -202,9 +109,9 @@ func (b *Brew) upgrade(ctx context.Context) error {
 	if b.stopped() {
 		return errCancelled
 	}
-	var updateErr *Failed
+	var updateErr error
 	if err != nil {
-		updateErr = &Failed{Sentence: "Homebrew installed nothing new, because it couldn't update its list of releases.", Program: "brew", Output: kept(string(out)), Err: err}
+		updateErr = failedBecause(WhyHomebrew, &Failed{Sentence: "Homebrew installed nothing new, because it couldn't update its list of releases.", Program: "brew", Output: kept(string(out)), Err: err})
 	}
 	b.set(func(s *Status) { s.Stage = "Installing" })
 	leave, left := b.holdQuit(), false
@@ -222,7 +129,7 @@ func (b *Brew) upgrade(ctx context.Context) error {
 	if err != nil {
 		f := &Failed{Sentence: "Homebrew didn't install the new bento.", Program: "brew", Output: kept(string(out)), Err: err}
 		leave(f.Sentence)
-		return f
+		return failedBecause(WhyHomebrew, f)
 	}
 	leave("")
 	installed, err := b.installedVersion()
@@ -236,7 +143,7 @@ func (b *Brew) upgrade(ctx context.Context) error {
 		if updateErr != nil {
 			return updateErr
 		}
-		return fmt.Errorf("Homebrew installed nothing new: %s has bento %s, the tap offers %s.", b.Bundle, installed, latest)
+		return failedBecause(WhyNothingNewer, fmt.Errorf("Homebrew installed nothing new: %s has bento %s, the tap offers %s.", b.Bundle, installed, latest))
 	}
 	return nil
 }

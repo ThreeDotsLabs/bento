@@ -53,8 +53,9 @@ func CommandSettingWords(setting string) string {
 }
 
 type SetPaneCommand struct {
-	PaneID ID
-	Lines  []CommandLine
+	PaneID  ID
+	Lines   []CommandLine
+	Wrapped bool
 }
 
 func (SetPaneCommand) isCommand() {}
@@ -132,7 +133,7 @@ func CommandChanges(have, want []CommandLine) (added, removed []CommandLine) {
 }
 
 func sessionLine(text string) bool {
-	for _, p := range []string{"--session-id ", "--resume ", "resume ", "BENTO_SESSION_ID=", "BENTO_PANE_ID=", "BENTO_RESUME="} {
+	for _, p := range []string{"--session-id ", "--resume ", "resume ", "BENTO_SESSION_ID=", "BENTO_PANE_ID=", "BENTO_RESUME=", "BENTO_HOOK_URL="} {
 		if strings.HasPrefix(text, p) {
 			return true
 		}

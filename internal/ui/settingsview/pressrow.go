@@ -189,7 +189,7 @@ func (u *SettingsView) pressRow(gtx layout.Context, r PressRow) layout.Dimension
 		}
 	}
 	row := ringed(gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.ringedPressRow(gtx, r, c, dims, contentCall)
+		return u.ringedPressRow(gtx, r.ID, c, dims, contentCall)
 	})
 	if r.Button != nil {
 		st := op.Offset(at).Push(gtx.Ops)
@@ -199,11 +199,11 @@ func (u *SettingsView) pressRow(gtx layout.Context, r PressRow) layout.Dimension
 	return row
 }
 
-func (u *SettingsView) ringedPressRow(gtx layout.Context, r PressRow, c *widget.Clickable, dims layout.Dimensions, contentCall op.CallOp) layout.Dimensions {
+func (u *SettingsView) ringedPressRow(gtx layout.Context, id string, c *widget.Clickable, dims layout.Dimensions, contentCall op.CallOp) layout.Dimensions {
 	return u.RingedRow(gtx, c, true, func(gtx layout.Context) layout.Dimensions {
-		return u.Area("press-row:"+r.ID, func(gtx layout.Context) layout.Dimensions {
+		return u.Area("press-row:"+id, func(gtx layout.Context) layout.Dimensions {
 			return c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				switch held := u.Held(c, "press-row:"+r.ID); {
+				switch held := u.Held(c, "press-row:"+id); {
 				case gtx.Focused(c):
 					kit.GroupRowFace(gtx, dims.Size, kit.GroupChosenFill(true))
 				case held || c.Hovered():
@@ -275,4 +275,18 @@ func (u *SettingsView) nameWidth(gtx layout.Context, f font.Font, size unit.Sp, 
 		return max, true
 	}
 	return w, false
+}
+
+func (u *SettingsView) FoldRowView(gtx layout.Context, c *widget.Clickable, open bool, r LookRow) layout.Dimensions {
+	icon := u.Icons().Collapsed
+	if open {
+		icon = u.Icons().Expanded
+	}
+	r.Before = func(gtx layout.Context) layout.Dimensions {
+		return kit.SmallIconColour(gtx, icon, 14, theme.TextDim)
+	}
+	m := op.Record(gtx.Ops)
+	dims := u.LookRowView(gtx, r)
+	call := m.Stop()
+	return u.ringedPressRow(gtx, r.ID, c, dims, call)
 }

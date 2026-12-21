@@ -18,23 +18,45 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/oswords"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/spaceicon"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 )
 
-func (a *App) configureTool(ctx context.Context, caller concierge.Caller, t concierge.Tool, raw json.RawMessage) (any, error) {
-	if caller.Agent() {
-		var refused error
-		if err := a.onLoop(ctx, func() { refused = a.notAnAgentTab(caller) }); err != nil {
-			return nil, err
-		}
-		if refused != nil {
-			return nil, refused
-		}
+func (a *App) ownFolderArg(ctx context.Context, caller concierge.Caller, raw json.RawMessage) error {
+	var args struct {
+		Path string `json:"path"`
 	}
+	if err := decode(raw, &args); err != nil {
+		return err
+	}
+	var refused error
+	err := a.onLoop(ctx, func() {
+		sp, _, _, ok := a.State.Pane(caller.ID)
+		if !ok {
+			refused = errNotAnAgent
+			return
+		}
+		want := filepath.Clean(expandPath(a.Files, sp.Path))
+		if filepath.Clean(expandPath(a.Files, strings.TrimSpace(args.Path))) != want {
+			refused = fmt.Errorf("check_folder reads your own space's folder: path %s", sp.Path)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	return refused
+}
+
+func (a *App) configureTool(ctx context.Context, caller concierge.Caller, t concierge.Tool, raw json.RawMessage) (any, error) {
 	switch t.Name {
 	case "check_folder":
+		if caller.Agent() {
+			if err := a.ownFolderArg(ctx, caller, raw); err != nil {
+				return nil, err
+			}
+		}
 		return a.checkFolder(ctx, raw)
 	case "check_mac":
 		return a.checkMac(ctx)
@@ -52,6 +74,9 @@ func (a *App) configureTool(ctx context.Context, caller concierge.Caller, t conc
 		if draft, err = a.readDraftRows(ctx, caller, raw); err != nil {
 			return nil, err
 		}
+	}
+	if t.Name == "propose_settings" && strings.Contains(string(raw), spacesettings.GitHubWritesKey) {
+		a.readEveryOwnRepos(ctx)
 	}
 	if lerr := a.onLoop(ctx, func() {
 		now := a.configureNow()
@@ -259,15 +284,18 @@ func (a *App) outsideItsSpace(sc toolScope, space core.ID) bool {
 	return ok && own.ID != space
 }
 
-func (a *App) settingsNotRead(sc toolScope, ref string) error {
-	if sc.space == "" || strings.TrimSpace(ref) == "" {
-		return nil
-	}
+func (a *App) settingsSpace(sc toolScope, ref string) (core.Space, string, error) {
 	sp, err := a.findKnownSpace(sc, ref)
-	if err != nil || sp.ID == sc.space || !sc.sees(sp.ID) {
-		return nil
+	if err != nil {
+		return sp, "", err
 	}
-	return fmt.Errorf("%s's settings aren't read from here: you see what is in progress there, not its settings. To change one, propose_settings with space %q: your card marks it outside your space, and the answer says the value it replaces", sp.Name, sp.Name)
+	if sc.allows(sp.ID) {
+		return sp, "", nil
+	}
+	if !sc.sees(sp.ID) {
+		return core.Space{}, "", cantSee(sp)
+	}
+	return sp, fmt.Sprintf("%s is another of the user's spaces: to change one of its settings, propose_settings with space %q, on your card marked outside your space", sp.Name, sp.Name), nil
 }
 
 func (a *App) settingSpace(sc toolScope, ref string) (core.Space, error) {
@@ -547,17 +575,7 @@ func (a *App) accountByName(space core.ID, name string) (core.Account, bool) {
 }
 
 func (a *App) atOnce(ch core.SettingChange) bool {
-	switch {
-	case ch.Looser(), ch.Secret, ch.Side == core.SideTeam, ch.Side == core.SideMac:
-		return false
-	}
-	if r, ok := spacesettings.Find(ch.Key); ok && !ch.ThisMac() && strings.HasPrefix(r.Key, "mcp.") {
-		return false
-	}
-	if r, ok := appsettings.Find(ch.Key); ok && ch.ThisMac() && r.AlwaysAsks {
-		return false
-	}
-	return !a.State.Settings.Concierge.AskFirst()
+	return loosensNothing(ch) && !a.State.Settings.Concierge.AskFirst()
 }
 
 func settingWhere(ch core.SettingChange) string {
@@ -638,6 +656,10 @@ func (a *App) writeSettingChange(now time.Time, ch core.SettingChange) error {
 		if err != nil {
 			return err
 		}
+		if w, ok := cmd.(core.SetGitHubWritesAll); ok {
+			w.Own = ch.OwnRepos()
+			cmd = w
+		}
 		if err := a.Dispatch(now, cmd); err != nil {
 			return err
 		}
@@ -710,6 +732,11 @@ func (a *App) proposeSettings(now time.Time, caller concierge.Caller, t concierg
 		}
 		changes = append(changes, ch)
 	}
+	for i := range changes {
+		if changes[i].Key == spacesettings.GitHubWritesKey {
+			changes[i].Own = strings.Join(a.owned.of(changes[i].SpaceID), ",")
+		}
+	}
 	withSandbox := map[int]bool{}
 	for i, ch := range changes {
 		changes[i], withSandbox[i] = a.judgeCommand(caller.ID, ch, changes)
@@ -726,7 +753,9 @@ func (a *App) proposeSettings(now time.Time, caller concierge.Caller, t concierg
 	for i, ch := range changes {
 		stage[i] = stage[i] || staged[string(ch.SpaceID)+"\x00"+ch.Key]
 		if stage[i] {
-			rows = append(rows, settingRow(ch))
+			row := settingRow(ch)
+			a.ownRepoFacts(&row, ch)
+			rows = append(rows, row)
 		}
 	}
 	if len(rows) > 0 {
@@ -906,6 +935,7 @@ type settingRowOut struct {
 	DoesntApply string             `json:"doesnt_apply,omitempty"`
 	Applies     string             `json:"applies,omitempty"`
 	NotWith     map[string]string  `json:"not_with,omitempty"`
+	Changeable  *bool              `json:"changeable,omitempty"`
 	Name        string             `json:"name,omitempty"`
 	Suggested   string             `json:"suggested,omitempty"`
 }
@@ -975,6 +1005,9 @@ func withTeamWaits(o settingRowOut, waits []core.TeamChange) settingRowOut {
 
 func withApplies(o settingRowOut, t core.SandboxType, git, full bool) settingRowOut {
 	o.DoesntApply = spacesettings.DoesntApply(o.Key, t, git)
+	if o.Key == "sandbox.network" {
+		o = networkOut(o, t, full)
+	}
 	if !full {
 		return o
 	}
@@ -992,6 +1025,27 @@ type settingChoiceOut struct {
 	Value   string `json:"value"`
 	Label   string `json:"label,omitempty"`
 	FromNow string `json:"from_now,omitempty"`
+	Does    string `json:"does,omitempty"`
+}
+
+func networkOut(o settingRowOut, t core.SandboxType, full bool) settingRowOut {
+	if t == core.SandboxNone {
+		return o
+	}
+	if m, ok := spacefile.NetworkOf(o.Value); !ok || m == core.NetUnset {
+		o.ValueLabel = sandbox.NetworkName(t.PresetNetwork()) + ", " + t.Name() + "'s preset"
+	}
+	if !full {
+		return o
+	}
+	for i, c := range o.Values {
+		if m, ok := spacefile.NetworkOf(c.Value); ok {
+			run := sandbox.NetworkRun(t, m)
+			o.Values[i].Does = strings.Join(slices.DeleteFunc([]string{run.Line, run.LocalFixed, run.Warn}, func(s string) bool { return s == "" }), " ")
+		}
+	}
+	o.Help += " With none set, the space runs its kind's preset (" + t.Name() + ": " + sandbox.NetworkName(t.PresetNetwork()) + "): leave it unless the user asked for another; each value's does says what it does where the space runs. A value that isn't one of the words: " + sandbox.OlderBentoLine
+	return o
 }
 
 func directionWord(d spacesettings.Direction) string {
@@ -1202,6 +1256,7 @@ func (a *App) getSettings(caller concierge.Caller, raw json.RawMessage, draft *d
 		rows = append(rows, ranked{o, score})
 	}
 	scope := "This Mac"
+	elsewhereNote := ""
 	var waits []core.TeamChange
 	if draft != nil && strings.TrimSpace(args.Space) != "" {
 		return nil, errors.New("give space or folder, not both: space for a space's rows, folder for a folder that is no space yet")
@@ -1211,6 +1266,9 @@ func (a *App) getSettings(caller concierge.Caller, raw json.RawMessage, draft *d
 			return nil, fmt.Errorf("%s is a space already: pass space %q for its rows", draft.typed, sp.Name)
 		}
 		scope = "a new space at " + draft.typed + ", as New Space would make it (runs " + runsWord(draft.runs) + "); nothing is made until the user approves propose_space"
+		if draft.missing {
+			scope += "; " + core.FolderMissing(draft.typed) + " yet: propose_space creates it, empty, without git"
+		}
 		for _, v := range draft.set.Values {
 			if spacesettings.Proposable(v.Key) || strings.HasPrefix(v.Key, spacesettings.ScriptKeyPrefix) || strings.Contains(v.Key, "*") {
 				if strings.Contains(v.Key, "*") && (!filtered || len(terms) > 0) {
@@ -1247,16 +1305,16 @@ func (a *App) getSettings(caller concierge.Caller, raw json.RawMessage, draft *d
 			}
 			take(a.appRowOut(r, r.Key, fresh, filtered), r.Was)
 		}
+		for _, o := range a.conciergeRowsOut() {
+			take(o, "")
+		}
 	} else {
 		sc := a.scopeOf(caller.ID)
-		if err := a.settingsNotRead(sc, args.Space); err != nil {
-			return nil, err
-		}
-		sp, err := a.findSpace(sc, args.Space)
+		sp, other, err := a.settingsSpace(sc, args.Space)
 		if err != nil {
 			return nil, err
 		}
-		scope = sp.Name
+		scope, elsewhereNote = sp.Name, other
 		waits = sp.Team.Waiting
 		set := a.SpaceSettings(sp.Path)
 		scripts := set.File.Scripts()
@@ -1307,6 +1365,34 @@ func (a *App) getSettings(caller concierge.Caller, raw json.RawMessage, draft *d
 		}
 	}
 	answer := map[string]any{"scope": oswords.Say(scope), "rows": out}
+	var everywhere []everywhereRuleOut
+	var signIns []signInOut
+	named := func(prefixes ...string) bool {
+		if len(want) == 0 {
+			return true
+		}
+		for k := range want {
+			for _, p := range prefixes {
+				if strings.HasPrefix(k, p) {
+					found[k] = true
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if draft == nil && strings.TrimSpace(args.Space) == "" {
+		if named("permissions.everywhere") {
+			if everywhere = a.everywhereRulesOut(terms); len(everywhere) > 0 {
+				answer["everywhere_rules"] = everywhere
+			}
+		}
+		if named("github.sign_in", "gitlab.") {
+			if signIns = a.signInsOut(terms); len(signIns) > 0 {
+				answer["sign_ins"] = signIns
+			}
+		}
+	}
 	if !filtered {
 		answer["note"] = "every row in short: pass keys or words (query) for a row's values, which way each goes and what a change reaches"
 	}
@@ -1327,7 +1413,7 @@ func (a *App) getSettings(caller concierge.Caller, raw json.RawMessage, draft *d
 		}
 		answer["note"] = strings.Join(append(why, "no such keys here: use the keys get_settings returns; words (query) find them"), "\n")
 	}
-	if len(terms) > 0 && len(out) == 0 {
+	if len(terms) > 0 && len(out) == 0 && len(everywhere) == 0 && len(signIns) == 0 {
 		answer["note"] = "no row has these words: try words of what the setting does (a folder, an address, a tool, a command), or get_settings without query lists every row in short; if no row does it, say so"
 	}
 	if len(terms) > 0 && strings.TrimSpace(args.Space) != "" {
@@ -1342,6 +1428,9 @@ func (a *App) getSettings(caller concierge.Caller, raw json.RawMessage, draft *d
 	if len(terms) > 0 {
 		var parts []string
 		for _, u := range appsettings.Unreached {
+			if u.Read {
+				continue
+			}
 			if n := matchWords(terms, u.Key+" "+u.Page+" "+u.Why); n > 0 && n >= best {
 				parts = append(parts, unreachedWords(u))
 			}
@@ -1352,6 +1441,12 @@ func (a *App) getSettings(caller concierge.Caller, raw json.RawMessage, draft *d
 			}
 			answer["note"] = strings.Join(parts, "\n")
 		}
+	}
+	if elsewhereNote != "" {
+		if n, ok := answer["note"].(string); ok {
+			elsewhereNote = n + "\n" + elsewhereNote
+		}
+		answer["note"] = elsewhereNote
 	}
 	if n, ok := answer["note"].(string); ok {
 		answer["note"] = oswords.Say(n)
@@ -1438,6 +1533,7 @@ type historyOut struct {
 	AfterLabel  string `json:"after_label,omitempty"`
 	Who         string `json:"who"`
 	Why         string `json:"why,omitempty"`
+	ByHand      string `json:"by_hand,omitempty"`
 }
 
 func whoWords(c core.SettingsChange, reader concierge.Caller) string {
@@ -1471,6 +1567,8 @@ func conciergeWhoWords(c core.SettingsChange) string {
 		return "you (the Concierge), at once: it loosened nothing"
 	case core.SetByAgent:
 		return cmp.Or(c.Agent, "an agent") + ", on the user's approval"
+	case core.SetByAgentAtOnce:
+		return cmp.Or(c.Agent, "an agent") + ", at once: its space or its tab allowed it"
 	case core.SetByTeam:
 		w := "the team, in a commit"
 		if c.From.By != "" {
@@ -1547,15 +1645,13 @@ func (a *App) getHistory(now time.Time, caller concierge.Caller, raw json.RawMes
 	}
 	sc := a.scopeOf(caller.ID)
 	q := core.HistoryQuery{Key: strings.TrimSpace(args.Key)}
+	elsewhereNote := ""
 	if s := strings.TrimSpace(args.Space); s != "" && !core.NamesThisMac(s) {
-		if err := a.settingsNotRead(sc, s); err != nil {
-			return nil, err
-		}
-		sp, err := a.findSpace(sc, s)
+		sp, other, err := a.settingsSpace(sc, s)
 		if err != nil {
 			return nil, err
 		}
-		q.Space = sp.ID
+		q.Space, elsewhereNote = sp.ID, other
 	} else if s != "" {
 		q.ThisMac = true
 	}
@@ -1566,13 +1662,20 @@ func (a *App) getHistory(now time.Time, caller concierge.Caller, raw json.RawMes
 	q.Since = since
 	out := []historyOut{}
 	for _, c := range a.State.SettingsChanges(q) {
-		if !c.ThisMac() && !sc.allows(c.SpaceID) {
+		if !c.ThisMac() && !sc.sees(c.SpaceID) {
 			continue
 		}
 		out = append(out, historyOut{ID: string(c.ID), When: whenWords(now, c.At), At: c.At.Format(time.RFC3339), Space: c.SpaceName, Key: c.Key, Label: c.Label,
 			Side: c.Side.Tag(), Before: c.Before, BeforeLabel: c.BeforeLabel, After: c.After, AfterLabel: c.AfterLabel, Who: whoWords(c, caller), Why: c.Why})
+		if u, ok := appsettings.Refused(c.Key); ok && !u.HandOnly {
+			out[len(out)-1].ByHand = "changed by the user alone, in Settings › " + u.Page + ": no tool proposes it"
+		}
 	}
-	return map[string]any{"changes": out, "note": "before and after are the values to propose (\"\" is not set: propose \"\" to take it out of the file); the labels are Settings' words for them"}, nil
+	note := "before and after are the values to propose (\"\" is not set: propose \"\" to take it out of the file), but for a change with by_hand; the labels are Settings' words for them"
+	if elsewhereNote != "" {
+		note += "\n" + elsewhereNote
+	}
+	return map[string]any{"changes": out, "note": note}, nil
 }
 
 func runsWord(t core.SandboxType) string { return core.RunsWord(t) }
@@ -1605,20 +1708,24 @@ func (a *App) spaceAccountWords(sp core.Space) string {
 
 func (a *App) configureAccounts() any {
 	type accountOut struct {
-		Name     string        `json:"name"`
-		Provider string        `json:"provider"`
-		Default  bool          `json:"default"`
-		SignedIn []signedInOut `json:"signed_in,omitempty"`
+		Name       string        `json:"name"`
+		Provider   string        `json:"provider"`
+		Default    bool          `json:"default"`
+		DefaultFor []string      `json:"default_for,omitempty"`
+		SignedIn   []signedInOut `json:"signed_in,omitempty"`
 	}
+	defaultFor := a.State.ProviderDefaultKeys()
 	out := []accountOut{}
-	for _, kind := range []core.AgentKind{core.AgentClaude, core.AgentCodex} {
+	for _, kind := range core.BuiltInAgents {
 		def, _ := a.State.DefaultAccount(kind)
 		for _, acc := range a.State.MacAccounts(kind) {
-			o := accountOut{Name: acc.Name, Provider: kind.Display(), Default: acc.ID == def.ID, SignedIn: a.signedInListed(acc)}
+			o := accountOut{Name: acc.Name, Provider: kind.Display(), Default: acc.ID == def.ID, DefaultFor: defaultFor[acc.ID], SignedIn: a.signedInListed(acc)}
 			out = append(out, o)
 		}
 	}
-	return map[string]any{"accounts": out}
+	own := core.OwnSignInRow()
+	out = append(out, accountOut{Name: own.Name, Provider: own.Agent.Display(), DefaultFor: defaultFor[own.ID]})
+	return map[string]any{"accounts": out, "note": "default_for: the keys of the providers whose models " + own.Agent.Display() + " runs on that account by default; propose_settings at that key sets it, to an account's name or \"" + own.Name + "\""}
 }
 
 func isLink(s string) bool {
@@ -1645,3 +1752,29 @@ func (a *App) cloneDest(link string) (dest, repo string, err error) {
 }
 
 func filepathBase(p string) string { return filepath.Base(strings.TrimRight(p, "/")) }
+
+func (a *App) ownRepoFacts(row *core.ApprovalItem, ch core.SettingChange) {
+	if ch.Key != spacesettings.GitHubWritesKey {
+		return
+	}
+	rows, err := spacesettings.ParseGitHubWrites(ch.Value)
+	sp, ok := a.State.Space(ch.SpaceID)
+	if err != nil || !ok {
+		return
+	}
+	own := a.owned.entries(sp.ID)
+	for _, r := range rows {
+		if !slices.Contains(slices.Collect(maps.Values(r.Writes)), core.GrantYes) {
+			continue
+		}
+		text := r.Repo + " · no remote of " + sp.Name + "'s checkout"
+		if i := slices.IndexFunc(own, func(o ownedRepo) bool { return strings.EqualFold(o.Name, r.Repo) }); i >= 0 {
+			text = r.Repo + " · remote " + own[i].Remote + " of " + sp.Name + "'s checkout"
+		}
+		warn := !sp.KnowsRepo(r.Repo)
+		if warn {
+			text += ", added since bento first read " + sp.Name + ": not a repository it knew as the space's"
+		}
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactOwnRepo, Text: text, Warn: warn})
+	}
+}

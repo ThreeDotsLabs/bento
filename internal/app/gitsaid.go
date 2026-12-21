@@ -313,12 +313,33 @@ func remoteReason(out string) (string, remoteKind) {
 		return "the network went away", remoteNetworkGone
 	case repoNotThere.MatchString(out):
 		return oswords.Say("the repository isn't there, or this Mac's sign-in can't see it"), remoteRepositoryNotFound
+	case gitcmd.NoPasswordHost(out) != "":
+		return noPasswordWords(gitcmd.NoPasswordHost(out)), remoteSignInRefused
 	case signInRefused.MatchString(out):
 		return oswords.Say("the remote refused this Mac's sign-in"), remoteSignInRefused
 	case strings.Contains(strings.ToLower(out), "no space left on device"):
 		return "the disk is full", remoteDiskFull
 	}
 	return "", remoteOther
+}
+
+func noPasswordWords(host string) string {
+	return oswords.Say("git on this Mac has no password for ") + host
+}
+
+func pushNoPasswordNext(out string, signedIn bool) string {
+	switch host := gitcmd.NoPasswordHost(out); {
+	case host == "":
+		return ""
+	case gitcmd.LentSpent(out):
+		return "Git LFS asked for a GitHub password after the push had used bento's sign-in, which works once per push. Run gh auth setup-git in a terminal to give git its own sign-in for github.com, then Retry."
+	case host == gitcmd.LentHost && signedIn:
+		return "Retry pushes with bento's GitHub sign-in."
+	case host == gitcmd.LentHost:
+		return "Sign in to GitHub in bento, and Retry pushes with that sign-in."
+	default:
+		return "git needs a password or a token for " + host + ": a credential helper, or one push in a terminal, where git asks for it."
+	}
 }
 
 func hookSentence(hook, what string, code int, out string) string {

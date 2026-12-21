@@ -361,6 +361,9 @@ func (a *App) remEnvCopyOfKnown(paneID core.ID) (core.RemEnv, remEnvCopy, bool) 
 }
 
 func (a *App) remEnvCopyOfKind(paneID core.ID, wt core.Worktree, kind core.AgentKind) (core.RemEnv, remEnvCopy, bool) {
+	if facts, _ := core.FactsOf(kind); facts.CarriedByExport {
+		return core.RemEnv{}, remEnvCopy{}, false
+	}
 	cfg, known := a.remEnvsState().agentCfg[paneID]
 	s := a.sessions.get(paneID)
 	codex := s != nil && s.remEnvCodex || kind.Name() == string(core.AgentCodex)

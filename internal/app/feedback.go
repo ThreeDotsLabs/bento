@@ -41,7 +41,6 @@ type feedbackRT struct {
 }
 
 func (a *App) FeedbackOpened() {
-	a.count(func(u *reportpb.Usage) { u.App.Feedback.Opened++ })
 	r := &a.feedback
 	r.found, r.searching, r.shown = forge.IssueSearch{}, false, false
 	r.searchGen++

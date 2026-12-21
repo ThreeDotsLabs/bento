@@ -1311,7 +1311,7 @@ func agentAccount(a *remenv.AgentAccount) *remenvv1.AgentAccount {
 func providers(ps []remenv.ProviderAccount) []*remenvv1.ProviderAccount {
 	var out []*remenvv1.ProviderAccount
 	for _, p := range ps {
-		out = append(out, &remenvv1.ProviderAccount{Provider: p.Provider, Account: agentAccount(p.Account)})
+		out = append(out, &remenvv1.ProviderAccount{Provider: p.Provider, Account: agentAccount(p.Account), Models: p.Models})
 	}
 	return out
 }
@@ -1515,6 +1515,14 @@ func (a *api) seed(ctx context.Context, path string, bundle io.Reader, sum strin
 		return nil, serverWords(err)
 	}
 	return r, nil
+}
+
+func (a *api) HasOpencode(ctx context.Context, version, sum string) (bool, error) {
+	r, err := remenvv1.NewAgentsClient(a.cc).HasOpencode(ctx, &remenvv1.HasOpencodeRequest{Version: version, Sha256: sum})
+	if err != nil {
+		return false, err
+	}
+	return r.GetThere(), nil
 }
 
 func (a *api) HasClaude(ctx context.Context, version, sum string) (bool, error) {

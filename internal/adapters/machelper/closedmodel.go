@@ -24,19 +24,15 @@ import (
 func (r *relay) setKeys(ks *remenvv1.KeptKeys) {
 	kk := helper.KeptKeys{CACert: ks.GetCaCert(), CAKey: ks.GetCaKey()}
 	for _, k := range ks.GetKeys() {
-		net := httpsroute.TunnelRule{Mode: k.GetNetMode(), Except: k.GetExcept()}
-		for _, p := range k.GetPorts() {
-			net.Ports = append(net.Ports, int(p))
-		}
-		kk.Keys = append(kk.Keys, helper.KeptKey{Term: k.GetTerminalId(), Kind: k.GetKind(), Key: k.GetKey(), Base: k.GetBase(),
-			Opus: k.GetOpus(), Sonnet: k.GetSonnet(), Haiku: k.GetHaiku(), Name: k.GetName(), Net: net,
-			Model: k.GetModel(), AccountID: k.GetAccountId(), Service: k.GetService(), Account: k.GetAccount(),
-			Budgeted: k.GetBudgeted(), UsageAccount: k.GetUsageAccount(), ExpiresAt: timeOrZero(k.GetExpiresAt()), Source: k.GetSource()})
+		kk.Keys = append(kk.Keys, keptKeyIn(k))
 	}
 	for _, s := range ks.GetSignIns() {
 		kk.SignIns = append(kk.SignIns, signInOf(s))
 	}
 	kk.MCP = mcpOfKeys(ks)
+	for _, c := range ks.GetCarried() {
+		kk.Carried = append(kk.Carried, helper.CarriedSignIn{ID: c.GetId(), Access: c.GetAccess(), ExpiresAt: timeOrZero(c.GetExpiresAt())})
+	}
 	n := r.holdKeys(kk)
 	if r.log != nil {
 		r.log("the helper holds the keys of %d agents' accounts", n)
@@ -61,6 +57,13 @@ func (r *relay) holdKeys(kk helper.KeptKeys) int {
 			}
 			k.Base = strings.TrimRight(k.Base, "/")
 			keys[k.Term] = append(keys[k.Term], k)
+			continue
+		case helper.KeyTunnel:
+			tk := helper.KeptKey{Term: k.Term, Kind: k.Kind, Net: k.Net, Carries: k.Carries}
+			if len(k.Carries) > 0 && k.Base != "" && secretdest.Check(k.Base) == nil {
+				tk.Base = strings.TrimRight(k.Base, "/")
+			}
+			keys[k.Term] = append(keys[k.Term], tk)
 			continue
 		default:
 			continue
@@ -105,6 +108,12 @@ func (r *relay) holdKeys(kk helper.KeptKeys) int {
 	}
 	r.signIns = signIns
 	r.mcp = mcps
+	r.carried = map[string]helper.CarriedSignIn{}
+	for _, c := range kk.Carried {
+		if c.ID != "" && c.Access != "" {
+			r.carried[c.ID] = c
+		}
+	}
 	r.ca = ca
 	if ca == nil {
 		r.caPEM = [2][]byte{}
@@ -133,6 +142,9 @@ func (r *relay) heldKeys() helper.KeptKeys {
 	}
 	for _, m := range r.mcp {
 		kk.MCP = append(kk.MCP, m)
+	}
+	for _, c := range r.carried {
+		kk.Carried = append(kk.Carried, c)
 	}
 	return kk
 }
@@ -300,4 +312,16 @@ func hostOf(base string) string {
 	base = strings.TrimPrefix(strings.TrimPrefix(base, "https://"), "http://")
 	host, _, _ := strings.Cut(base, "/")
 	return host
+}
+
+func keptKeyIn(k *remenvv1.KeptKey) helper.KeptKey {
+	net := httpsroute.TunnelRule{Mode: k.GetNetMode(), Except: k.GetExcept(), LAN: k.GetLan(), SignIns: k.GetSignIns()}
+	for _, p := range k.GetPorts() {
+		net.Ports = append(net.Ports, int(p))
+	}
+	return helper.KeptKey{Term: k.GetTerminalId(), Kind: k.GetKind(), Key: k.GetKey(), Base: k.GetBase(),
+		Opus: k.GetOpus(), Sonnet: k.GetSonnet(), Haiku: k.GetHaiku(), Name: k.GetName(), Net: net,
+		Model: k.GetModel(), AccountID: k.GetAccountId(), Service: k.GetService(), Account: k.GetAccount(),
+		Budgeted: k.GetBudgeted(), UsageAccount: k.GetUsageAccount(), ExpiresAt: timeOrZero(k.GetExpiresAt()), Source: k.GetSource(),
+		Carries: k.GetCarries()}
 }

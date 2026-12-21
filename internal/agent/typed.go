@@ -33,10 +33,11 @@ const TypedWait = 40 * time.Second
 var ErrTypedLate = errors.New("bento couldn't start it in time")
 
 type TypedRequest struct {
-	Agent string   `json:"agent"`
-	Args  []string `json:"args"`
-	Dir   string   `json:"dir"`
-	Files []string `json:"files,omitempty"`
+	Agent   string   `json:"agent"`
+	Program string   `json:"program,omitempty"`
+	Args    []string `json:"args"`
+	Dir     string   `json:"dir"`
+	Files   []string `json:"files,omitempty"`
 }
 
 type TypedLaunch struct {
@@ -123,6 +124,7 @@ type TypedRun struct {
 	Stderr  io.Writer
 	ByHand  func(env []string) bool
 	Wait    time.Duration
+	As      string
 	Ask     func(req TypedRequest, wait time.Duration) (TypedLaunch, error)
 }
 
@@ -185,13 +187,17 @@ func RunTyped(agent string, args []string, run TypedRun) error {
 	if ask == nil && base != "" {
 		ask = func(req TypedRequest, wait time.Duration) (TypedLaunch, error) { return askTyped(run, base, req, wait) }
 	}
-	if !TypedSession(agent, args) || ask == nil || !run.ByHand(run.Environ) {
+	kind, program := agent, ""
+	if run.As != "" {
+		kind, program = run.As, agent
+	}
+	if !TypedSession(kind, args) || ask == nil || !run.ByHand(run.Environ) {
 		return plain()
 	}
-	if agent == "opencode" && !opencodeFolderOK(run.Dir, args) {
+	if kind == "opencode" && !opencodeFolderOK(run.Dir, args) {
 		return plain()
 	}
-	l, err := ask(TypedRequest{Agent: agent, Args: args, Dir: run.Dir}, run.wait(agent))
+	l, err := ask(TypedRequest{Agent: kind, Program: program, Args: args, Dir: run.Dir}, run.wait(kind))
 	if err != nil {
 		sayNotStarted(run.Stderr, agent, err)
 		return plain()
@@ -221,7 +227,7 @@ func RunTyped(agent string, args []string, run TypedRun) error {
 		env = append(slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, l.KeyVariable+"=") }), l.KeyVariable+"="+key)
 	}
 	argv := l.Argv
-	if name := filepath.Base(argv[0]); name == "claude" && run.Files != nil {
+	if name := filepath.Base(argv[0]); (name == "claude" || kind == "claude" && name == program) && run.Files != nil {
 		var problem string
 		if argv, problem = MergeSettingsArgs(run.Files, run.Dir, argv); problem != "" {
 			fmt.Fprintln(run.Stderr, "bento: "+problem+": Claude Code reads one --settings, so bento's hooks aren't added and this tab won't show claude's status")
@@ -379,7 +385,32 @@ func lookPathIn(name string, env []string, skip string) (string, error) {
 func (l Launch) Typed(userArgs []string) TypedLaunch {
 	r := l.Resolve(Provenance{})
 	inv := r.Invocation
-	argv := append(append([]string{inv.Program}, inv.Own...), inv.Args...)
+	argv := append(append([]string{inv.Program}, inv.Own...), r.args...)
 	argv = append(argv, userArgs...)
 	return TypedLaunch{Argv: argv, Env: append(slices.Clone(r.env), r.key.Env...), Unset: slices.Clone(r.key.Clear), KeyVariable: r.key.Variable}
+}
+
+type TypedCommand struct {
+	Name string
+	As   string
+	Args []string
+}
+
+var TypedUsage = "typed-agent " + strings.Join(TypedAgents, "|") + " [arguments], or typed-agent --as " + strings.Join(TypedAgents, "|") + " <launch script> [arguments]"
+
+func ParseTypedCommand(args []string) (c TypedCommand, ok bool) {
+	if len(args) >= 3 && args[0] == "--as" {
+		if !slices.Contains(TypedAgents, args[1]) || !plainProgramName(args[2]) {
+			return TypedCommand{}, false
+		}
+		return TypedCommand{Name: args[2], As: args[1], Args: slices.Clip(args[3:])}, true
+	}
+	if len(args) == 0 || !slices.Contains(TypedAgents, args[0]) {
+		return TypedCommand{}, false
+	}
+	return TypedCommand{Name: args[0], Args: slices.Clip(args[1:])}, true
+}
+
+func plainProgramName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\x00")
 }

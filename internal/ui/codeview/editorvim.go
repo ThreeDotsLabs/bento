@@ -335,6 +335,10 @@ func (v *EditorPane) vimHandleText(u *CodeView, gtx layout.Context, st *EditorSt
 	}
 	for _, r := range text {
 		k := vim.Key{Rune: r}
+		if r == 'K' && eng.Mode() == vim.Normal && eng.Pending() == "" {
+			v.showDocs(u, st)
+			continue
+		}
 		if (r == 'p' || r == 'P') && eng.Mode() != vim.CmdLine && eng.Pending() == "" {
 			st.vim.pendingKey = &k
 			st.wantPaste = true

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -59,6 +60,8 @@ type sandboxStart struct {
 	macScripts                           []string
 	ocPassword                           string
 	ocSettings                           []byte
+	ocDeclared                           []byte
+	ocInShell                            bool
 	paneID                               core.ID
 	gen                                  int
 	sp                                   core.Space
@@ -119,6 +122,7 @@ type sandboxStart struct {
 	helperKept    bool
 	vmAnswer      vmAnswer
 	vmWithout     []string
+	vmMac         netip.Addr
 	ctx           context.Context
 	steps         []core.StartStep
 	began         time.Time
@@ -154,6 +158,7 @@ type sandboxContainer struct {
 	began      time.Time
 	bentoPorts []int
 	volumes    []string
+	noOpencode bool
 }
 
 func mounted(engine, volume string) string { return engine + "\x00" + volume }
@@ -234,13 +239,6 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 	}
 	sp, _ = a.State.Space(sp.ID)
 	sb := a.paneSandbox(sp, p)
-	if why := sandbox.NetworkRefused(sb); why != "" {
-		delete(a.sbx.starting, paneID)
-		err := errors.New(why)
-		a.apply(now, startFailed(paneID, err))
-		a.agentStartFailed(paneID, err)
-		return
-	}
 	if kind == sandbox.KindShell {
 		a.apply(now, core.SetPaneReach{PaneID: paneID, Reach: core.SandboxReachOf(sb)})
 	}
@@ -324,8 +322,7 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 	if a.hooks != nil {
 		host, _ := a.bentoInContainer(s.sb)
 		port, macBase := a.hooks.Port(), a.hooks.Base()
-		tools := kind == sandbox.KindAgent && s.sb.Tools != core.ToolsOff &&
-			a.State.Settings.Concierge.Agents != core.AgentsNone && a.ConciergeDir != ""
+		tools := kind == sandbox.KindAgent && a.agentsGetTools(s.sb)
 		tok := a.hooks.Issue(paneID, tools)
 		takes, why := a.helperTakesWhy(kind, s.agentKind(), s.command, false, s.sb)
 		if rb, rp, ok := a.helperSandboxBase(); ok && takes && !a.startsInBento(paneID) {
@@ -333,7 +330,7 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 		}
 		a.noteSandboxInBento(paneID, s.kept != nil, takes, why)
 		if s.kept != nil && kind == sandbox.KindShell {
-			kt := a.hooks.Grant(paneID, a.typedTools(s.sb))
+			kt := a.hooks.Grant(paneID, a.agentsGetTools(s.sb))
 			s.kept = &kt
 		}
 		if r := a.helperRun.relayAddr(); r != "" {
@@ -344,7 +341,7 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 		s.macHook = tok.HookURL(macBase)
 	}
 	if kind == sandbox.KindAgent {
-		s.mcp.in = a.mcpStartFor(paneID, sp, wt, s.agentKind(), s.startDir, true, s.sb.Home == core.HomeShared)
+		s.mcp.in = a.mcpStartFor(paneID, sp, wt, s.agentKind(), s.startDir, true, s.sb.Home == core.HomeShared, codexRouteOf(s.agentKind(), codexWhere{sandboxed: true}))
 		s.mcp.in.managed, s.mcp.in.base = false, s.hookURL
 	}
 	if kind == sandbox.KindAgent {
@@ -355,11 +352,14 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 		}
 	} else {
 		a.setToolScope(paneID, a.mountedScope(sp, s.sb, s.otherFiles))
+		if listedAddresses(s.sb) {
+			a.setShellTunnel(paneID, tunnelRuleOf(s.sb))
+		}
 	}
 	s.ctx = a.startContext(paneID)
 	s.steps, s.began = a.stepsFor(s), now
 	if s.sb.Type == core.SandboxVM {
-		s.vmBusy = a.vmRunsOthers(sp, paneID)
+		s.vmBusy = a.vmRunsOthers(sp, paneID) && s.vmAnswer != vmRestarted
 	}
 	a.apply(now, core.SetPaneSandbox{PaneID: paneID, Sandbox: core.PaneSandbox{Type: s.sb.Type, Phase: core.PhasePreparing, Progress: "Preparing the sandbox", Steps: s.steps, Began: now}})
 	a.background(func() { a.runSandboxStart(s) })
@@ -379,6 +379,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		update(func(p *core.PaneSandbox) { putWaits(p.Steps, step, waits) })
 	})
 	ctx := withBoard(stepsOf(s.ctx, s.trace, s.board), s.board)
+	var queued *core.PaneSandbox
 	update = func(f func(*core.PaneSandbox)) {
 		mu.Lock()
 		before := ps.Progress
@@ -386,8 +387,17 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		showProgress(&ps, before, ps.Progress)
 		snap := ps
 		snap.Steps = slices.Clone(ps.Steps)
+		waits := queued != nil
+		queued = &snap
 		mu.Unlock()
+		if waits {
+			return
+		}
 		a.post(func() {
+			mu.Lock()
+			snap := *queued
+			queued = nil
+			mu.Unlock()
 			if a.sbx.gen[s.paneID] == s.gen {
 				a.apply(a.now(), core.SetPaneSandbox{PaneID: s.paneID, Sandbox: snap})
 			}
@@ -428,7 +438,11 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		update(func(p *core.PaneSandbox) { log = p.Log })
 		stop := a.stopOf(s, err, log)
 		update(func(p *core.PaneSandbox) {
-			p.Phase, p.Problem, p.Progress, p.Stop = core.PhaseBlocked, problem, "", stop
+			p.Phase, p.Problem, p.Progress, p.Stop, p.Row = core.PhaseBlocked, problem, "", stop, core.RowOf(err)
+			var need vmRestartNeeded
+			if errors.As(err, &need) {
+				p.VMRestart = &need.VMRestart
+			}
 			endStep(p, a.now(), core.StepFailed)
 		})
 		a.diskFailure(s, vmEng, problem, update)
@@ -440,6 +454,10 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		a.countStopped(s, stop, err)
 		s.trace.Finish(errorString(problem))
 		stopped()
+	}
+	if s.sb.Type != core.SandboxMac && a.selfGone() {
+		fail(errSelfGone)
+		return
 	}
 	if s.sb.Type == core.SandboxVM {
 		enter(stepVM, a.vmName(s.sp.ID))
@@ -497,6 +515,10 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	if err != nil {
 		fail(err)
 		return
+	}
+	if hooks, ok := startHooksOf(s.sb, g, s.worktree); ok {
+		id, common := s.sp.ID, filepath.Clean(g.Common)
+		a.post(func() { a.apply(a.now(), core.RecordStartHooks{SpaceID: id, Common: common, Hooks: hooks}) })
 	}
 	main := expandPath(a.Files, s.sp.Path)
 	done = s.step("Image recipe")
@@ -621,6 +643,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	}
 	if s.kind == sandbox.KindShell {
 		facts.CodexBinDir = a.codexHeld(ctx, who)
+		a.opencodeInShell(ctx, s, who, &facts)
 	}
 	facts.ToolsVolume, facts.ToolsPaths, facts.ToolsEnv, facts.ToolsAt = toolsVolume, toolsPaths, toolsEnv, s.toolsAt
 	if s.key.SignsInItself && s.kind == sandbox.KindAgent {
@@ -633,9 +656,13 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	for _, c := range facts.Conversations {
 		s.shared = append(s.shared, c.Path)
 	}
-	done = s.step(stepPlantedLinks)
-	removePlantedLinks(a.Files, s.shared)
-	done(nil)
+	sweptAt := s.trace.Step(stepPlantedLinks)
+	swept := make(chan struct{})
+	crash.Go("sandbox-planted-links", func() {
+		defer close(swept)
+		removePlantedLinks(a.Files, s.shared)
+		sweptAt(nil)
+	})
 	var noGPU, noSocket string
 	if s.sb.GPU() {
 		if facts.GPU, noGPU = a.startGPU(ctx, s, eng, info, imgRef, helper.volume); noGPU != "" {
@@ -643,6 +670,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		}
 	}
 	if sandbox.ClaudeAgent(facts.Agent) && s.sb.Home == core.HomeShared && a.Sandbox.SharedConfig != "" {
+		<-swept
 		done = s.step("Claude config")
 		facts.SharedConfig, err = a.sharedConfig(ctx, facts.ClaudeHome, a.macEngine(ctx, s, eng), imgRef)
 		done(err)
@@ -675,6 +703,8 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		defer func() {
 			endBoot(err)
 			a.bootServed(s.paneID, err)
+			row := core.RowOf(err)
+			a.post(func() { a.bootRefused(s.paneID, row) })
 			if err == nil && s.kind == sandbox.KindAgent {
 				a.post(func() {
 					a.stepAfter(a.now(), s.paneID, core.StepContainerStarting, core.StepClaudeStarting, claudeDetail(s.resume, s.sessionID))
@@ -704,6 +734,19 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		fail(err)
 		return
 	}
+	var volumes chan error
+	if s.sb.Type != core.SandboxVM && (plan.Firewall == nil || a.firewallReady()) {
+		enter(stepVolumes, caches.MountsWords(facts.Caches))
+		volumes = make(chan error, 1)
+		done := s.step("Volumes")
+		planned := plan
+		crash.Go("sandbox-volumes", func() {
+			err := a.prepareVolumes(ctx, eng, s, planned, who, helper.volume, update)
+			done(err)
+			volumes <- err
+		})
+	}
+	<-swept
 	var binds bindCheck
 	plan.Mounts, binds, s.heldLeft = heldBinds(a.Files, plan.Mounts)
 	if sandbox.MainCheckoutGitWritable(s.sb, facts) {
@@ -724,23 +767,27 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	engMu.Unlock()
 	if plan.Firewall != nil && !a.firewallReady() {
 		a.dropBoot(bootTok)
-		fail(errors.New(noLocalNetworkYet + " Choose Open or Host."))
+		fail(core.OnRow("sandbox.network", errors.New(noFirewallYet(plan.Firewall)+" Choose "+sandbox.NetworkName(core.NetOpen)+" or "+sandbox.NetworkName(core.NetHost)+".")))
 		return
 	}
-	enter(stepVolumes, caches.MountsWords(facts.Caches))
-	if s.sb.Type == core.SandboxVM {
-		done = s.step("Volumes from your Mac")
-		err = a.seedVMVolumes(ctx, s, eng, plan, update)
-		done(err)
-		if err != nil {
-			a.dropBoot(bootTok)
-			fail(err)
-			return
+	if volumes != nil {
+		err = <-volumes
+	} else {
+		enter(stepVolumes, caches.MountsWords(facts.Caches))
+		if s.sb.Type == core.SandboxVM {
+			done = s.step("Volumes from your Mac")
+			err = a.seedVMVolumes(ctx, s, eng, plan, update)
+			done(err)
+			if err != nil {
+				a.dropBoot(bootTok)
+				fail(err)
+				return
+			}
 		}
+		done = s.step("Volumes")
+		err = a.prepareVolumes(ctx, eng, s, plan, who, helper.volume, update)
+		done(err)
 	}
-	done = s.step("Volumes")
-	err = a.prepareVolumes(ctx, eng, s, plan, who, helper.volume, update)
-	done(err)
 	if err != nil {
 		a.dropBoot(bootTok)
 		fail(err)
@@ -852,7 +899,7 @@ func chipFacts(sb core.Sandbox, g sandbox.GitFacts, p sandbox.Plan) []string {
 	case core.WorktreesWrite:
 		out = append(out, "other worktrees: read and write")
 	}
-	out = append(out, sandbox.NetworkName(sb.Network)+" network")
+	out = append(out, sandbox.NetworkRunsName(sb)+" network")
 	out = append(out, p.Notes...)
 	return out
 }
@@ -861,7 +908,7 @@ func (a *App) programFailed(now time.Time, s *sandboxStart, ps core.PaneSandbox,
 	stop := a.stopOf(s, err, "")
 	blocked := ps
 	blocked.Steps = slices.Clone(ps.Steps)
-	blocked.Phase, blocked.Problem, blocked.Progress, blocked.Stop = core.PhaseBlocked, err.Error(), "", stop
+	blocked.Phase, blocked.Problem, blocked.Progress, blocked.Stop, blocked.Row = core.PhaseBlocked, err.Error(), "", stop, core.RowOf(err)
 	endStep(&blocked, now, core.StepFailed)
 	a.apply(now, core.SetPaneSandbox{PaneID: s.paneID, Sandbox: blocked})
 	a.sandboxFailed(s, err)
@@ -896,6 +943,11 @@ func (a *App) finishSandboxStart(s *sandboxStart, plan sandbox.Plan, id string, 
 	a.ranAfterStop(s.paneID)
 	opts := a.sandboxTerminal(s, plan, id, eng)
 	a.awaitBoot(s)
+	if s.kept != nil && s.ocPassword != "" {
+		a.helperRun.setServer(s.paneID, s.ocPassword)
+	} else if s.kept != nil {
+		a.helperRun.setServer(s.paneID, "")
+	}
 	t, run, err := a.startSandboxedOrKept(s, opts)
 	if err != nil {
 		a.abandonStart(s.paneID, err.Error())
@@ -928,7 +980,8 @@ func (a *App) finishSandboxStart(s *sandboxStart, plan sandbox.Plan, id string, 
 			volumes = append(volumes, mounted(s.engineName, v.Name))
 		}
 	}
-	a.sbx.containers[s.paneID] = sandboxContainer{id: id, engine: eng, worktree: s.worktree, locked: locked, pane: s.paneID, gitCommon: s.mainGitCommon, began: now, volumes: volumes, bentoPorts: bentoPortsOf(keptPort(s.bootBase))}
+	a.sbx.containers[s.paneID] = sandboxContainer{id: id, engine: eng, worktree: s.worktree, locked: locked, pane: s.paneID, gitCommon: s.mainGitCommon, began: now, volumes: volumes, bentoPorts: bentoPortsOf(keptPort(s.bootBase)),
+		noOpencode: s.kind == sandbox.KindShell && !s.ocInShell}
 	a.watchSandboxSettings(s, id)
 	a.noteEngine(eng, s.engineName)
 	a.sweepFirstSight(eng)
@@ -978,12 +1031,9 @@ func (a *App) sandboxTerminal(s *sandboxStart, plan sandbox.Plan, id string, eng
 	if a.Sandbox.Terminal != nil {
 		return a.Sandbox.Terminal(t)
 	}
-	return term.Options{
-		Command: a.SelfBinary,
-		Args:    bridgeArgs(t, s.paneID),
-		Dir:     a.Files.TempDir(),
-		Env:     []string{"BENTO_PANE_ID=" + string(s.paneID)},
-	}
+	opts := bridgeOptions(a.SelfBinary, t, s.paneID)
+	opts.Env = []string{"BENTO_PANE_ID=" + string(s.paneID)}
+	return opts
 }
 
 func (a *App) bentoInContainer(sb core.Sandbox) (host, socket string) {
@@ -1275,51 +1325,69 @@ func (a *App) imageUser(ctx context.Context, eng sandbox.Engine, ref, override s
 	if user == "" || user == "root" || user == "0" || strings.HasPrefix(user, "0:") {
 		return sandbox.Whoami{}, imageUserFailed(sandbox.ErrRootImage)
 	}
-	key := ref + "\x00" + user
-	a.sbx.mu.Lock()
-	w, ok := a.sbx.who[key]
-	a.sbx.mu.Unlock()
+	key, keep := ref+"\x00"+user, cfg.ID != ""
+	if keep {
+		key = imageUserKey(cfg.ID, user, helper.volume)
+	}
+	w, ok := a.imageUserOf(key)
 	if ok {
 		return w, nil
 	}
+	probe := sandbox.WhoamiProbe(ref, user, helper.volume, map[string]string{sandbox.LabelManaged: "true", sandbox.LabelOwner: owner})
+	wait := a.Sandbox.ProbeWait
+	if wait == 0 {
+		wait = probeWait
+	}
 	ask := func() (int, string, error) {
-		return eng.RunOnce(ctx, sandbox.OneShot{
-			Image: ref, User: user, Entrypoint: []string{sandbox.Helper}, Cmd: []string{"whoami"},
-			Mounts: []sandbox.Mount{sandbox.HelperMount(helper.volume)},
-			Labels: map[string]string{sandbox.LabelManaged: "true", sandbox.LabelOwner: owner}, Network: "none",
-		})
+		ctx, cancel := context.WithTimeout(ctx, wait)
+		defer cancel()
+		return eng.RunOnce(ctx, probe)
 	}
 	code, out, err := ask()
-	if err == nil && helperDied(code, out) {
+	if err == nil && helperDidntSpeak(code, out) {
 		if err := a.refillHelper(ctx, eng, helper, ref, owner); err != nil {
 			log.Printf("sandbox: %v", err)
 		}
 		code, out, err = ask()
 	}
+	kept := func(err error, how string) error {
+		return outputErr{text: err.Error(), out: probeLog(out, how, probe), err: err}
+	}
 	if err != nil {
-		return sandbox.Whoami{}, imageUserFailed(failedThen(asking, sandboxSaidErr("docker", err)))
+		how := "docker didn't run it to its end"
+		if errors.Is(err, context.DeadlineExceeded) {
+			how = "docker didn't say it ended, in " + wait.String()
+		}
+		return sandbox.Whoami{}, imageUserFailed(kept(failedThen(asking, sandboxSaidErr("docker", err)), how))
 	}
 	if code != 0 {
-		err := errors.New(asking + " " + helperExit(code, out))
+		err := kept(errors.New(asking+" "+helperExit(code, out)), fmt.Sprintf("it ended with exit %d", code))
 		if helperDied(code, out) {
 			return sandbox.Whoami{}, analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Sandboxes.StartFailed.BentoHelperDied++ })
 		}
 		return sandbox.Whoami{}, imageUserFailed(err)
 	}
 	if err := json.Unmarshal([]byte(answerLine(out)), &w); err != nil {
-		return sandbox.Whoami{}, imageUserFailed(failedThen(asking, err))
+		return sandbox.Whoami{}, imageUserFailed(kept(failedThen(asking, err), "it ended with exit 0"))
 	}
 	if w.UID == 0 {
 		return sandbox.Whoami{}, imageUserFailed(sandbox.ErrRootImage)
 	}
 	w.User = user
-	a.sbx.mu.Lock()
-	if a.sbx.who == nil {
-		a.sbx.who = map[string]sandbox.Whoami{}
-	}
-	a.sbx.who[key] = w
-	a.sbx.mu.Unlock()
+	a.keepImageUser(key, w, keep)
 	return w, nil
+}
+
+const probeWait = 2 * time.Minute
+
+func probeLog(out, how string, probe sandbox.OneShot) string {
+	var b strings.Builder
+	if out = strings.TrimRight(out, "\n"); out != "" {
+		b.WriteString(out + "\n\n")
+	}
+	b.WriteString("The container bento ran to ask the image who runs in it (" + how + "):\n")
+	b.WriteString(probe.Described())
+	return b.String()
 }
 
 func cnfDir(s *sandboxStart, helper helperPlace) string {
@@ -1333,9 +1401,24 @@ func helperDied(code int, out string) bool {
 	return code > 128 && strings.TrimSpace(out) == ""
 }
 
+func helperDidntSpeak(code int, out string) bool {
+	if code == 0 {
+		return false
+	}
+	for _, line := range said.Lines(out) {
+		if strings.HasPrefix(line, "bento: ") {
+			return false
+		}
+	}
+	return true
+}
+
 func helperExit(code int, out string) string {
 	if why := said.Why(out); why != "" {
-		return "bento-agent said: " + strings.TrimPrefix(why, "bento: ")
+		if line, ok := strings.CutPrefix(why, "bento: "); ok {
+			return "bento-agent said: " + line
+		}
+		return "The container said: " + why
 	}
 	if helperDied(code, out) {
 		return fmt.Sprintf("bento-agent crashed (exit %d) before it printed anything.", code)
@@ -1352,20 +1435,12 @@ func answerLine(out string) string {
 }
 
 func (a *App) claudeForSandbox(ctx context.Context, who sandbox.Whoami, update func(func(*core.PaneSandbox))) (dir, version string, err error) {
-	version = a.Sandbox.ClaudeVersion
-	if version == "" {
-		update(func(p *core.PaneSandbox) { p.Progress = "Asking your Mac's claude which version it is" })
-		res := agent.CheckClaude(a.Files, "claude")
-		version = claudebin.ParseVersion(res.Version)
+	update(func(p *core.PaneSandbox) { p.Progress = "Asking your Mac's claude which version it is" })
+	version, err = a.agentVersion(ctx, a.claudeRelease())
+	if err != nil {
+		return "", "", analytics.NewFailure(err.Error(), func(u *reportpb.Usage) { u.Sandboxes.StartFailed.ClaudeCodeVersionUnknown++ })
 	}
-	if version == "" {
-		return "", "", analytics.NewFailure("Claude Code isn't installed on this Mac, so bento doesn't know which version to run: install it, or use the image's own claude (Space Settings › Sandbox › Image)", func(u *reportpb.Usage) { u.Sandboxes.StartFailed.ClaudeCodeVersionUnknown++ })
-	}
-	store := a.Sandbox.Claude
-	store.Files = a.Files
-	if store.Dir == "" {
-		store.Dir = filepath.Join(a.sandboxCache(), "claude")
-	}
+	store := a.claudeStore()
 	platform := claudebin.Platform(who.Arch, who.Musl)
 	dl := &downloadLine{board: boardIn(ctx), what: "This Mac is downloading Claude Code " + version + " for Linux"}
 	defer dl.close()
@@ -1380,6 +1455,17 @@ func (a *App) claudeForSandbox(ctx context.Context, who sandbox.Whoami, update f
 		})
 	})
 	return dir, version, err
+}
+
+func (a *App) macAddrs(s *sandboxStart) []netip.Addr {
+	var out []netip.Addr
+	if a.Sandbox.MacAddresses != nil {
+		out = a.Sandbox.MacAddresses()
+	}
+	if s.vmMac.IsValid() {
+		out = append(out, s.vmMac)
+	}
+	return out
 }
 
 func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who sandbox.Whoami, helper helperPlace, claudeDir string, info detect.Engine) (f sandbox.Facts, err error) {
@@ -1432,6 +1518,7 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 		}
 		_, f.ReceiverSocket = a.bentoInContainer(s.sb)
 	}
+	f.MacAddrs = a.macAddrs(s)
 	if hp := g.HooksPath; hp != "" && strings.HasPrefix(hp, s.worktree+"/") {
 		if err := makeHooksIn(a.Files, s.worktree, hp); err != nil {
 			return f, fileFailed("bento couldn't make the worktree's hooks folder", err)
@@ -1475,10 +1562,15 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 		back()
 	case f.Agent == core.AgentOpencode:
 		var err error
-		f.Home, s.ocSettings, err = opencodeBoxSettings(a.Files, filepath.Dir(agent.OpencodeConfigFile(a.Files)), s.sb.Home)
+		f.Home, s.ocSettings, err = opencodeBoxSettings(a.Files, filepath.Dir(agent.OpencodeConfigFile(a.Files)), s.sb.Home, s.sb.Skills)
 		if err != nil {
 			return f, err
 		}
+		f.OpencodeCarried = a.opencodeCarriedOf(s.sp.ID)
+		if s.ocDeclared, err = carryOpencodeSettings(a.Files, s.ocSettings, f.OpencodeCarried, s.sb.Home); err != nil {
+			return f, fileFailed(noMacFolders, err)
+		}
+		s.ocSettings = nil
 	case !sandbox.ClaudeAgent(f.Agent):
 	default:
 		if s.kind == sandbox.KindAgent && s.sb.Home != core.HomeNone {
@@ -1544,6 +1636,7 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 			f.Caches[i].MacRead, f.Caches[i].MacReadEnv = "", nil
 		}
 	}
+	f.ListedHosts = listedHosts(context.Background(), sandbox.ListedNames(s.sb))
 	return f, nil
 }
 
@@ -1605,6 +1698,11 @@ func (a *App) sandboxBoot(ctx context.Context, s *sandboxStart, main string, f s
 			return b, nil, err
 		}
 	}
+	if s.kind == sandbox.KindShell && listedAddresses(s.sb) && s.hookURL != "" {
+		if err := a.bootListedHTTPS(s, &b); err != nil {
+			return b, nil, err
+		}
+	}
 	if s.hookReady {
 		for k, v := range cnf.Env(sandbox.HelperDir, s.kind == sandbox.KindShell, func(k string) string { return sandboxEnv(s.sb, k) }) {
 			b.Env[k] = v
@@ -1656,12 +1754,12 @@ func (a *App) sandboxBoot(ctx context.Context, s *sandboxStart, main string, f s
 				return b, nil, err
 			}
 			b.Agent = sandbox.BootAgent{Kind: sandbox.CommandAgent, Argv: argv}
-			inv.Program, inv.Own = argv[0], argv[1:]
+			inv.Program, inv.Own, inv.Wrapped = argv[0], argv[1:], true
 		}
 		inv.Secrets, inv.Transport = bootNames(s, b)
 		inv.Env = core.NoTrackEnv(s.noTrack)
 		lines := agent.Explain(inv)
-		a.post(func() { a.setPaneCommand(s.paneID, lines) })
+		a.post(func() { a.setPaneCommand(s.paneID, lines, inv.Wrapped) })
 		return b, missing, nil
 	}
 	if s.kind == sandbox.KindAgent {
@@ -1696,7 +1794,7 @@ func (a *App) sandboxBoot(ctx context.Context, s *sandboxStart, main string, f s
 		inv.From.Effort, inv.From.Model = s.effortFrom, s.model
 		inv.Env = core.NoTrackEnv(s.noTrack)
 		lines := agent.Explain(inv)
-		a.post(func() { a.setPaneCommand(s.paneID, lines) })
+		a.post(func() { a.setPaneCommand(s.paneID, lines, inv.Wrapped) })
 	}
 	return b, missing, nil
 }
@@ -2219,6 +2317,9 @@ func (a *App) bootKey(ctx context.Context, s *sandboxStart, b *sandbox.Boot) err
 	}
 	if s.key.Proxy {
 		return a.bootProxy(ctx, s, b)
+	}
+	if s.key.ListedHTTPS {
+		return a.bootListedHTTPS(s, b)
 	}
 	return nil
 }

@@ -15,7 +15,7 @@ import (
 const ScriptKeyPrefix = "mac.scripts."
 
 func Proposable(key string) bool {
-	return key == core.AgentToolsKey || key == core.NewWorktreesOnKey || key == core.RepoTrustKey || key == "mac.github-reads" || key == core.ForwardRulesKey || strings.HasPrefix(key, ScriptKeyPrefix)
+	return key == core.AgentToolsKey || key == core.NewWorktreesOnKey || key == core.RepoTrustKey || key == "mac.github-reads" || key == GitHubWritesKey || key == ChangesKey || key == core.ForwardRulesKey || strings.HasPrefix(key, ScriptKeyPrefix)
 }
 
 func scriptOf(scripts []core.Script, key string) (core.Script, bool) {
@@ -44,6 +44,10 @@ func MacText(st *core.State, sp core.Space, scripts []core.Script, key string) (
 		return core.ThisMac, true
 	case key == "mac.github-reads":
 		return GitHubReadsText(sp.GitHub), true
+	case key == GitHubWritesKey:
+		return GitHubWritesText(sp.GitHub), true
+	case key == ChangesKey:
+		return ChangesText(sp.Changes), true
 	case key == core.RepoTrustKey:
 		if sp.Path == "" {
 			return "", false
@@ -104,6 +108,18 @@ func MacCommand(st *core.State, sp core.Space, scripts []core.Script, key, text 
 			return nil, err
 		}
 		return core.SetGitHubGrants{SpaceID: sp.ID, Rows: rows}, nil
+	case key == GitHubWritesKey:
+		rows, err := ParseGitHubWrites(text)
+		if err != nil {
+			return nil, err
+		}
+		return core.SetGitHubWritesAll{SpaceID: sp.ID, Rows: rows}, nil
+	case key == ChangesKey:
+		c, err := ParseChanges(text)
+		if err != nil {
+			return nil, err
+		}
+		return core.SetSpaceChanges{SpaceID: sp.ID, Changes: c}, nil
 	case key == core.ForwardRulesKey:
 		ports, err := ParseForwardRules(text)
 		if err != nil {
@@ -249,10 +265,20 @@ func githubReads(_ Row, old, new string) Direction {
 	if err1 != nil || err2 != nil {
 		return Looser
 	}
+	rank := func(rows []core.GitHubGrantRow, repo string, a core.GitHubArea, vis core.Visibility) int {
+		answer, _ := core.GitHubReadIn(rows, repo, a, vis)
+		return answerRank(answer)
+	}
+	return byRepos(slices.Concat(was, now), core.GitHubAreas, func(repo string, a core.GitHubArea, vis core.Visibility) (int, int) {
+		return rank(was, repo, a, vis), rank(now, repo, a, vis)
+	})
+}
+
+func byRepos(rows []core.GitHubGrantRow, areas []core.GitHubArea, ranks func(repo string, a core.GitHubArea, vis core.Visibility) (was, now int)) Direction {
 	var repos []string
-	for _, r := range slices.Concat(was, now) {
+	for _, r := range rows {
 		switch {
-		case r.Repo == core.EveryOtherRepo:
+		case r.EveryOther():
 		case r.Repo == core.SearchesRow:
 			repos = append(repos, core.EveryOtherRepo)
 		case strings.HasSuffix(r.Repo, "/*"):
@@ -262,28 +288,16 @@ func githubReads(_ Row, old, new string) Direction {
 		}
 	}
 	repos = append(repos, "\x00other/\x00other")
-	rank := func(rows []core.GitHubGrantRow, repo string, a core.GitHubArea) int {
-		for _, r := range rows {
-			if r.Matches(repo) {
-				switch r.Areas[a] {
-				case core.GrantYes:
-					return 2
-				case core.GrantNo:
-					return 0
-				}
-				return 1
-			}
-		}
-		return 1
-	}
 	d := Neutral
 	for _, repo := range repos {
-		for _, a := range core.GitHubAreas {
-			switch w, n := rank(was, repo, a), rank(now, repo, a); {
-			case n > w:
-				return Looser
-			case n < w:
-				d = Tighter
+		for _, vis := range []core.Visibility{core.VisibilityPublic, core.VisibilityUnknown} {
+			for _, a := range areas {
+				switch w, n := ranks(repo, a, vis); {
+				case n > w:
+					return Looser
+				case n < w:
+					d = Tighter
+				}
 			}
 		}
 	}
@@ -294,6 +308,10 @@ func macValueLabel(key, text string) (string, bool) {
 	switch {
 	case key == "mac.github-reads":
 		return githubReadsWords(text), true
+	case key == GitHubWritesKey:
+		return githubWritesWords(text), true
+	case key == ChangesKey:
+		return changesWords(text), true
 	case key == core.RepoTrustKey:
 		switch strings.TrimSpace(text) {
 		case core.RepoTrustTrusted:

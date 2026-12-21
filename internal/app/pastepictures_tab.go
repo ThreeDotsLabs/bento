@@ -38,7 +38,7 @@ func (a *App) PasteInAgent(paneID core.ID, text string, ctrlV bool, hands Pictur
 		_ = s.terminal().Write([]byte{0x16})
 		return
 	}
-	kind := a.pasteAgentKind(paneID, s)
+	kind := a.pasteAgentKind(paneID)
 	agent := s.agent || a.remEnvAgentPane(paneID)
 	if !agent && s.frontAgent != "" {
 		agent, kind = true, s.frontAgent
@@ -66,7 +66,7 @@ func (a *App) pasteCopied(paneID core.ID, s *session, agent bool, kind core.Agen
 		case agent:
 		case len(c.images) > 0:
 			a.saidOnPaste(now, "Nothing to paste in a shell: the clipboard holds an image.",
-				"Images paste into agents: claude, codex. A shell takes text.")
+				"Images paste into agents: "+strings.Join(pictureAgents(), ", ")+". A shell takes text.")
 		}
 	case !c.files && len(c.images) == 1 && s.pasteMac == "":
 		_, _ = s.terminal().SendKey(key.Event{Name: "V", Modifiers: key.ModCtrl, State: key.Press}, "")
@@ -189,14 +189,21 @@ func (a *App) pasteSession(paneID core.ID) (*session, bool) {
 	return a.sessions.lookup(paneID)
 }
 
-func (a *App) pasteAgentKind(paneID core.ID, s *session) core.AgentKind {
+func (a *App) pasteAgentKind(paneID core.ID) core.AgentKind {
 	if paneID != core.CallerConcierge {
 		return a.paneAgentKind(paneID)
 	}
-	if s != nil && s.codex != nil {
-		return core.AgentCodex
+	return a.conc.kind
+}
+
+func pictureAgents() []string {
+	var out []string
+	for _, k := range core.BuiltInAgents {
+		if len(k.PictureTypes()) > 0 {
+			out = append(out, k.Name())
+		}
 	}
-	return core.AgentClaude
+	return out
 }
 
 func (a *App) paneAgentKind(paneID core.ID) core.AgentKind {

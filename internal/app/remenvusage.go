@@ -66,7 +66,7 @@ func (a *App) countReport(pane, from core.ID, r remenv.UsageReport) bool {
 		return false
 	}
 	accs := a.paneReportAccounts(pane)
-	if len(accs) == 0 {
+	if len(accs) == 0 || remEnvOpencodeOwnKey(r.Account) {
 		return false
 	}
 	acc := accs[0]

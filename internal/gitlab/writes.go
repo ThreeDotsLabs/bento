@@ -386,6 +386,7 @@ type pipelineREST struct {
 	Status    string    `json:"status"`
 	WebURL    string    `json:"web_url"`
 	CreatedAt time.Time `json:"created_at"`
+	SHA       string    `json:"sha"`
 }
 
 func runStatus(s string) (status, conclusion string) {
@@ -409,7 +410,7 @@ func runStatus(s string) (status, conclusion string) {
 }
 
 func (p pipelineREST) run() forge.Run {
-	r := forge.Run{ID: p.ID, Name: pipelineWorkflow, Branch: p.Ref, Event: p.Source, URL: p.WebURL, Created: p.CreatedAt}
+	r := forge.Run{ID: p.ID, Name: pipelineWorkflow, Branch: p.Ref, Event: p.Source, URL: p.WebURL, Created: p.CreatedAt, HeadSHA: p.SHA}
 	r.Status, r.Conclusion = runStatus(p.Status)
 	return r
 }

@@ -24,6 +24,7 @@ type draftRows struct {
 	typed, root string
 	runs        core.SandboxType
 	git         bool
+	missing     bool
 	set         *spacesettings.Space
 }
 
@@ -69,7 +70,11 @@ func (a *App) readDraftRows(ctx context.Context, caller concierge.Caller, raw js
 	if linkErr != nil {
 		return nil, linkErr
 	}
-	d := &draftRows{typed: typed, root: filepath.Clean(expandPath(a.Files, typed)), git: true}
+	root, typed, err := a.macFolder(typed)
+	if err != nil {
+		return nil, err
+	}
+	d := &draftRows{typed: typed, root: root, git: true}
 	if isLink(typed) {
 		d.root = filepath.Clean(expandPath(a.Files, dest))
 	}
@@ -90,7 +95,7 @@ func (a *App) readDraftRows(ctx context.Context, caller concierge.Caller, raw js
 			you, _ = spacefile.ReadIn(a.Files, d.root, filepath.Join(d.root, spacefile.Mine.Rel()))
 		}
 	} else if !isLink(typed) {
-		return nil, errors.New(core.FolderMissing(typed))
+		d.git, d.missing = false, true
 	}
 	st := seen.settings
 	var sb core.Sandbox

@@ -866,14 +866,26 @@ func (a *App) spaceLink(raw string) (forge.Link, bool) {
 }
 
 func (a *App) spaceSignedIn(spaceID core.ID) (bool, string) {
-	a.pulls.mu.Lock()
-	host := a.pulls.space(spaceID).host
-	ok := a.mayReadLocked(host)
-	a.pulls.mu.Unlock()
+	host, ok := a.spaceReadable(spaceID)
 	if ok {
 		return true, ""
 	}
 	return false, a.signInWhy(host)
+}
+
+func (a *App) spaceReadable(spaceID core.ID) (string, bool) {
+	a.pulls.mu.Lock()
+	defer a.pulls.mu.Unlock()
+	host := a.pulls.space(spaceID).host
+	return host, a.mayReadLocked(host)
+}
+
+func (a *App) spaceSignedOut(spaceID core.ID, what string) (githubOff, bool) {
+	host, ok := a.spaceReadable(spaceID)
+	if ok {
+		return githubOff{}, false
+	}
+	return a.signedOutOff(host, what), true
 }
 
 func (a *App) signInWhy(host string) string {

@@ -51,8 +51,7 @@ func (u *SettingsView) PaneRuns(pane core.Pane) (r uiview.PaneRun) {
 	}
 	r.Sp, r.Wt, r.Sb = sp, wt, u.paneSandbox(sp, p)
 	if !r.Sb.On() && !ps.Unsandboxed {
-		words, _ := u.repoBarWords(pane, sp)
-		r.Shown = ps.SkipsPermissions || words != ""
+		r.Shown = ps.SkipsPermissions
 		return r
 	}
 	if !ps.Unsandboxed && ps.Phase != core.PhaseRunning {
@@ -93,33 +92,7 @@ func (u *SettingsView) SandboxBar(gtx layout.Context, pane core.Pane, r *uiview.
 	if !sb.On() && !pane.Sandbox.Unsandboxed && pane.Sandbox.SkipsPermissions {
 		v.Actions = []uiview.StripAction{{Id: "btn:sandbox-settings", Label: "Space Settings…", Do: func() { u.OpenSpaceSettingsOn(sp, uiview.SpaceTabSandbox) }}}
 	}
-	if words, show := u.repoBarWords(pane, sp); words != "" {
-		v.Note = words
-		if show {
-			v.Actions = append(v.Actions, uiview.StripAction{Id: "btn:sandbox-repo-show", Label: "Show…", Do: func() { u.OpenSpaceSettingsOn(sp, uiview.SpaceTabOverview) }})
-		}
-	}
 	return v
-}
-
-func (u *SettingsView) repoBarWords(pane core.Pane, sp core.Space) (words string, show bool) {
-	if pane.Kind != core.PaneAgent || u.PaneNotRunning(pane) != "" || sp.Path == "" {
-		return "", false
-	}
-	rec := u.State().Sandboxing.Record(sp.Repo())
-	allowed, with := "Bento's defaults", "Bento's defaults"
-	if at := lastAllowed(rec); !at.IsZero() {
-		allowed, with = "What you allowed "+onDay(u.Now(), at), "what you allowed "+onDay(u.Now(), at)
-	}
-	if len(sp.Team.Asking()) > 0 && !u.State().NeverAnswered(sp.ID) {
-		return "running with " + with + " · space.yml waits for you", true
-	}
-	for _, c := range sp.Team.Waiting {
-		if c.Kept {
-			return allowed + " · " + sp.Name + "'s space.yml not allowed", true
-		}
-	}
-	return "", false
 }
 
 func (u *SettingsView) NetworkBar(pane core.Pane, r *uiview.PaneRun) uiview.SlotView {
@@ -151,7 +124,7 @@ func (u *SettingsView) NetworkBar(pane core.Pane, r *uiview.PaneRun) uiview.Slot
 			Do:  func() { u.Sink().Push(core.LoosenSpaceNetwork{SpaceID: sp.ID, Allow: allow}) }})
 	}
 	if open {
-		v.Actions = append(v.Actions, uiview.StripAction{Id: "btn:blocked-open", Label: "Switch This Space to Open",
+		v.Actions = append(v.Actions, uiview.StripAction{Id: "btn:blocked-open", Label: "Switch This Space to Internet and Your Mac's Ports",
 			Tip: "Agents of " + sp.Name + " reach any host: services on your Mac and on your network; from each tab's next start, until you switch it back in " + sp.Name + " Settings › Sandbox › Network.",
 			Do:  func() { u.Sink().Push(core.LoosenSpaceNetwork{SpaceID: sp.ID}) }})
 	}
@@ -230,7 +203,11 @@ func (u *SettingsView) sandboxState(gtx layout.Context, pane core.Pane, panel bo
 			}
 			if f.Kind == core.FixOpen {
 				u.CountUse(func(c *reportpb.Usage) { c.Sandboxes.StartStopped.Then.SettingsOpened++ })
-				u.OpenSpaceSettingsOn(sp, uiview.SpaceTabImage)
+				if stop.Setting != nil {
+					u.OpenSpaceSettingsRow(sp, stop.Setting.Key)
+				} else {
+					u.OpenSpaceSettingsOn(sp, uiview.SpaceTabImage)
+				}
 			} else {
 				u.Sink().Push(core.FixStop{PaneID: pane.ID, Fix: i})
 			}
@@ -250,10 +227,14 @@ func (u *SettingsView) sandboxState(gtx layout.Context, pane core.Pane, panel bo
 		switch {
 		case pane.StartErrorWaits:
 			u.OpenSpaceSettingsOn(sp, uiview.SpaceTabOverview)
+		case stop != nil && stop.Setting != nil:
+			u.OpenSpaceSettingsRow(sp, stop.Setting.Key)
 		case atImage:
 			u.OpenSpaceSettingsOn(sp, uiview.SpaceTabImage)
 		case ps.Phase == core.PhaseNeedsGrant:
 			u.OpenSpaceSettingsOn(sp, uiview.SpaceTabScripts)
+		case ps.Row != "":
+			u.OpenSpaceSettingsRow(sp, ps.Row)
 		default:
 			u.OpenSpaceSettingsOn(sp, uiview.SpaceTabSandbox)
 		}
@@ -1331,7 +1312,7 @@ func (u *SettingsView) TabStartNote(gtx layout.Context, tab core.Tab) layout.Dim
 	case uiview.NotAttached(pane):
 		text, colour = "Not attached", SbRed()
 	case pane.StartErrorWaits:
-		text, colour = "Waits for you", uiview.SbAmber()
+		text, colour = "Needs your review", uiview.SbAmber()
 	case uiview.StartStopped(pane):
 		text, colour = "Didn't start", SbRed()
 	default:

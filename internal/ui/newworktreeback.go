@@ -174,9 +174,6 @@ func (u *UI) taskKnownStopWay(gtx layout.Context, f *taskField, stop core.KnownS
 	case stop.Way == core.WayReview:
 		u.dismissPopup()
 		u.OpenSpaceSettingsOn(sp, uiview.SpaceTabOverview)
-	case stop.Network:
-		u.dismissPopup()
-		u.OpenSpaceSettingsOn(sp, uiview.SpaceTabSandbox)
 	default:
 		f.focus, f.focusNow = taskFocusPlace, true
 		f.placeChip.menu.OpenByKey(gtx, &u.Menus, &f.placeChip.tag)

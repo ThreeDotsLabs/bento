@@ -93,9 +93,8 @@ const (
 )
 
 type KnownStop struct {
-	Words   string
-	Way     string
-	Network bool
+	Words string
+	Way   string
 }
 
 func (s *State) StartKnownStop(space, remEnv ID, sandbox *SandboxType, now time.Time) (KnownStop, bool) {
@@ -104,15 +103,9 @@ func (s *State) StartKnownStop(space, remEnv ID, sandbox *SandboxType, now time.
 		return KnownStop{}, false
 	}
 	if w := s.StartStops(space); w != nil {
-		return KnownStop{Words: w.Space + "'s space.yml waits for your answer: nothing starts in " + w.Space + " until you answer.", Way: WayReview}, true
+		return KnownStop{Words: w.Space + "'s space.yml needs your review: nothing starts in " + w.Space + " until you answer.", Way: WayReview}, true
 	}
 	if remEnv == "" {
-		t := sp.Sandbox.Type
-		if sandbox == nil || *sandbox == t {
-			if t.Containers() && sp.Sandbox.Network == NetUnset {
-				return KnownStop{Words: t.Name() + " has no network in " + sp.Name + ": nothing starts there until you choose one.", Way: WayChoose, Network: true}, true
-			}
-		}
 		return KnownStop{}, false
 	}
 	f, ok := s.Reached(remEnv)

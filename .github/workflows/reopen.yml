@@ -1,0 +1,34 @@
+name: reopen
+# Reopens an issue a release closed when its author comments on it:
+# the fix didn't help them. GitHub lets an author reopen only an issue
+# they closed themselves, and the release closes it as github-actions,
+# so this does it for them. An issue a person closed stays closed, and
+# so does one a person closed again after this reopened it.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+
+jobs:
+  reopen:
+    if: >-
+      !github.event.issue.pull_request &&
+      github.event.issue.state == 'closed' &&
+      github.event.comment.user.login == github.event.issue.user.login
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const n = context.issue.number;
+            // The event's issue doesn't say who closed it: the issue read does.
+            const { data: issue } = await github.rest.issues.get({ owner, repo, issue_number: n });
+            if (issue.closed_by?.login !== 'github-actions[bot]') {
+              core.info(`#${n} was closed by ${issue.closed_by?.login}: left as it is`);
+              return;
+            }
+            await github.rest.issues.update({ owner, repo, issue_number: n, state: 'open' });
+            core.info(`reopened #${n}`);

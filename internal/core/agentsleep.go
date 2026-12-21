@@ -62,6 +62,14 @@ type KeepAsleep struct{ PaneIDs []ID }
 type AgentSchedule struct {
 	Jobs   []ScheduledJob `json:"jobs,omitempty"`
 	Wakeup time.Time      `json:"wakeup,omitzero"`
+	Called string         `json:"called,omitempty"`
+}
+
+func (s AgentSchedule) Named() string {
+	if s.Called == "" {
+		return "/loop or cron"
+	}
+	return s.Called
 }
 
 type ScheduledJob struct {
@@ -75,7 +83,7 @@ func (sc AgentSchedule) Any() bool { return len(sc.Jobs) > 0 || !sc.Wakeup.IsZer
 
 func (sc AgentSchedule) Until(now time.Time) AgentSchedule {
 	over := func(t time.Time) bool { return !t.IsZero() && now.Sub(t) >= ScheduleGrace }
-	out := AgentSchedule{Wakeup: sc.Wakeup}
+	out := AgentSchedule{Wakeup: sc.Wakeup, Called: sc.Called}
 	if over(sc.Wakeup) {
 		out.Wakeup = time.Time{}
 	}
@@ -88,7 +96,7 @@ func (sc AgentSchedule) Until(now time.Time) AgentSchedule {
 }
 
 func (sc AgentSchedule) Equal(o AgentSchedule) bool {
-	return sc.Wakeup.Equal(o.Wakeup) && slices.EqualFunc(sc.Jobs, o.Jobs, func(x, y ScheduledJob) bool {
+	return sc.Wakeup.Equal(o.Wakeup) && sc.Called == o.Called && slices.EqualFunc(sc.Jobs, o.Jobs, func(x, y ScheduledJob) bool {
 		return x.ID == y.ID && x.Ends.Equal(y.Ends)
 	})
 }
@@ -158,12 +166,19 @@ func BackgroundWork(ag Agent) string {
 	case ag.Shells > 0:
 		return howMany(ag.Shells, "background shell runs", "background shells run")
 	case ag.Schedule.Any():
-		return ScheduledWork
+		return scheduledWorkOf(ag.Schedule)
 	}
 	return ""
 }
 
 const ScheduledWork = "it has work scheduled for later (a /loop or a cron)"
+
+func scheduledWorkOf(s AgentSchedule) string {
+	if s.Called == "" {
+		return ScheduledWork
+	}
+	return "it has work scheduled for later (its " + s.Called + ")"
+}
 
 func howMany(n int, one, many string) string {
 	if n == 1 {
@@ -298,7 +313,7 @@ func (a *applier) setSchedule(ag *Agent, sc AgentSchedule) {
 	if ag.Schedule.Equal(sc) {
 		return
 	}
-	ag.Schedule = AgentSchedule{Jobs: slices.Clone(sc.Jobs), Wakeup: sc.Wakeup}
+	ag.Schedule = AgentSchedule{Jobs: slices.Clone(sc.Jobs), Wakeup: sc.Wakeup, Called: sc.Called}
 	a.emit(PaneChanged{ag.PaneID})
 }
 

@@ -10,15 +10,16 @@ import (
 )
 
 type Config struct {
-	Files        files.FS
-	Dir          string
-	Send         Sender
-	Now          func() time.Time
-	Version      *reportpb.Version
-	OS           reportpb.OperatingSystem
-	Environment  func(context.Context) *reportpb.Environment
-	Settings     func(context.Context) *reportpb.SettingsInUse
-	SetUpAlready func() bool
+	Files          files.FS
+	Dir            string
+	Send           Sender
+	Now            func() time.Time
+	Version        *reportpb.Version
+	OS             reportpb.OperatingSystem
+	Environment    func(context.Context) *reportpb.Environment
+	EnvironmentNow func() *reportpb.Environment
+	Settings       func(context.Context) *reportpb.SettingsInUse
+	SetUpAlready   func() bool
 }
 
 func (c Config) withDefaults() Config {

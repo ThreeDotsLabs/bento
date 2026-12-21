@@ -3,6 +3,7 @@ package sandbox
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"path"
 	"path/filepath"
 	"slices"
@@ -23,6 +24,7 @@ const (
 	OpencodeDir       = "/opt/bento/opencode"
 	OpencodeData      = "/opt/bento/opencode-data"
 	OpencodeSettings  = "/opt/bento/opencode-settings"
+	OpencodeCarried   = "/opt/bento/opencode-config"
 	PasteDir          = "/opt/bento/paste"
 	CacheRoot         = "/opt/bento/cache"
 	GoMacDir          = "/opt/bento/gomac"
@@ -97,8 +99,21 @@ type SecretSlot struct {
 }
 
 type Firewall struct {
+	Mode       core.NetworkMode
 	BentoPort  int
 	Exceptions []string
+	MacAddrs   []netip.Addr
+}
+
+func (fw Firewall) Args() []string {
+	args := []string{"firewall", "--mode", string(GateMode(fw.Mode)), "--bento-port", strconv.Itoa(fw.BentoPort)}
+	for _, a := range fw.MacAddrs {
+		args = append(args, "--mac-addr", a.String())
+	}
+	for _, e := range fw.Exceptions {
+		args = append(args, "--except", e)
+	}
+	return args
 }
 
 var RootCaps = []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "SETUID", "SETGID", "KILL", "AUDIT_WRITE"}
@@ -136,15 +151,17 @@ type Plan struct {
 }
 
 type GitFacts struct {
-	DotGit         string
-	Linked         bool
-	Common         string
-	Admin          string
-	WorktreeConfig bool
-	HooksPath      string
-	Nested         []string
-	Others         []OtherWorktree
-	Present        []string
+	DotGit          string
+	Linked          bool
+	Common          string
+	Admin           string
+	WorktreeConfig  bool
+	HooksPath       string
+	Nested          []string
+	Others          []OtherWorktree
+	Present         []string
+	AgentReads      []string
+	AgentReadsThere []string
 }
 
 var MainCheckoutPins = []string{"config", "hooks", "info", "worktrees", "modules", "remotes", "branches", "config.worktree", "commondir"}
@@ -200,6 +217,7 @@ type HomeLink struct {
 
 type Facts struct {
 	GPU                 GPU
+	ListedHosts         []string
 	Agent               core.AgentKind
 	Kind                string
 	SpaceID             core.ID
@@ -214,6 +232,8 @@ type Facts struct {
 	ClaudeHome          string
 	CodexState          string
 	OpencodeState       string
+	OpencodeSettings    []HomeEntry
+	OpencodeCarried     string
 	Home                []HomeEntry
 	Seed                []HomeEntry
 	Conversations       []ConversationFolder
@@ -239,6 +259,7 @@ type Facts struct {
 	EngineMemory        int64
 	EngineCPUs          int
 	ReceiverPort        int
+	MacAddrs            []netip.Addr
 	ReceiverSocket      string
 	BentoEnv            []string
 	MacEnv              func(string) string
@@ -264,7 +285,6 @@ type CacheMount struct {
 }
 
 var (
-	ErrNoNetwork = errors.New("Choose a network for this space first (Space Settings › Sandbox).")
 	ErrRootImage = errors.New("The image runs as root, and Claude Code won't skip permissions as root. Set a user under Image, or add USER to the Dockerfile.")
 )
 
@@ -272,9 +292,7 @@ func Build(sb core.Sandbox, f Facts) (Plan, error) {
 	if !sb.Type.Containers() {
 		return Plan{}, fmt.Errorf("%s has no Docker plan.", sb.Type.Name())
 	}
-	if sb.Network == core.NetUnset {
-		return Plan{}, ErrNoNetwork
-	}
+	sb.Network = NetworkRuns(sb)
 	kind := f.Kind
 	if kind == "" {
 		kind = KindAgent
@@ -352,6 +370,14 @@ func Build(sb core.Sandbox, f Facts) (Plan, error) {
 	if kind == KindShell && f.CodexBinDir != "" {
 		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.CodexBinDir, Target: CodexDir, ReadOnly: true, Why: "Codex, the version on your Mac", Spare: true})
 	}
+	if kind == KindShell && f.OpencodeBinDir != "" {
+		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.OpencodeBinDir, Target: OpencodeDir, ReadOnly: true, Why: "OpenCode, the version on your Mac", Spare: true})
+		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.OpencodeState, Target: OpencodeData, Why: "OpenCode's conversations, the space's, on your Mac"})
+		p.opencodeCarried(f)
+		for _, e := range f.OpencodeSettings {
+			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: e.Source, Target: OpencodeSettings + "/" + e.Name, ReadOnly: true, Why: "your OpenCode " + e.Name + ", live"})
+		}
+	}
 	if f.ClaudeSessions != "" {
 		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.ClaudeSessions, Target: ClaudeSessionsDir, Why: "your Claude plan's sign-in for sandboxes on this Mac"})
 	}
@@ -387,6 +413,9 @@ func Build(sb core.Sandbox, f Facts) (Plan, error) {
 
 	if sb.Network != core.NetHost {
 		p.ExtraHosts = []string{"host.docker.internal:host-gateway"}
+		if parts, ok := sb.NetParts(); ok && parts.Internet == core.InternetListed && !parts.Host {
+			p.ExtraHosts = append(p.ExtraHosts, f.ListedHosts...)
+		}
 		if f.ReceiverSocket != "" {
 			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: filepath.Dir(f.ReceiverSocket), Target: ReceiverDir, ReadOnly: true, Why: "how the sandbox reaches bento"})
 			p.Env = append(p.Env,
@@ -394,10 +423,12 @@ func Build(sb core.Sandbox, f Facts) (Plan, error) {
 				"BENTO_RECEIVER_PORT="+strconv.Itoa(f.ReceiverPort))
 		}
 	}
-	if sb.Network == core.NetNoLocal {
-		fw := &Firewall{BentoPort: f.ReceiverPort}
+	if parts, ok := sb.Network.Parts(); ok && !parts.Open() {
+		fw := &Firewall{Mode: sb.Network, BentoPort: f.ReceiverPort, MacAddrs: f.MacAddrs}
 		for _, e := range sb.Except {
-			fw.Exceptions = append(fw.Exceptions, e.Address)
+			if FirewallHolds(parts.Internet, e.Address) {
+				fw.Exceptions = append(fw.Exceptions, e.Address)
+			}
 		}
 		p.Firewall = fw
 	}
@@ -528,6 +559,28 @@ func (p *Plan) worktree(sb core.Sandbox, f Facts) {
 		}
 		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: hp, Target: hp, ReadOnly: true, Why: "the repository's hooks, read-only"})
 	}
+	p.agentReads(sb, g)
+}
+
+func (p *Plan) agentReads(sb core.Sandbox, g GitFacts) {
+	main := ""
+	for _, o := range g.Others {
+		if o.Main {
+			main = o.Path
+		}
+	}
+	for _, f := range g.AgentReadsThere {
+		if sb.Worktrees == core.WorktreesWrite && main != "" && strings.HasPrefix(f, main+"/") {
+			parts := strings.Split(strings.TrimPrefix(f, main+"/"), "/")
+			for i := 1; i < len(parts); i++ {
+				dir := main + "/" + strings.Join(parts[:i], "/")
+				if !slices.ContainsFunc(p.Mounts, func(m Mount) bool { return m.Target == dir }) {
+					p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: dir, Target: dir, Why: "pinned: a parent of what the agent reads in the main checkout"})
+				}
+			}
+		}
+		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f, Target: f, ReadOnly: true, Why: "the agent's settings in the main checkout, read-only"})
+	}
 }
 
 func (p *Plan) adminPins(g GitFacts) {
@@ -637,11 +690,22 @@ func (p *Plan) pin() {
 	}
 }
 
+func (p *Plan) opencodeCarried(f Facts) {
+	if f.OpencodeCarried != "" {
+		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.OpencodeCarried, Target: OpencodeCarried, Why: "OpenCode's settings as it set them, the space's, on your Mac"})
+	}
+}
+
 func (p *Plan) home(sb core.Sandbox, f Facts) string {
 	if f.Agent == core.AgentOpencode {
 		p.homeVolume(f)
 		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.OpencodeState, Target: OpencodeData, Why: "OpenCode's conversations, the space's, on your Mac"})
+		p.opencodeCarried(f)
 		for _, e := range f.Home {
+			if e.Name == "skills" && sb.Skills == core.SkillsWrite {
+				p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: e.Source, Target: OpencodeSettings + "/" + e.Name, Why: "your OpenCode skills, writable"})
+				continue
+			}
 			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: e.Source, Target: OpencodeSettings + "/" + e.Name, ReadOnly: true, Why: "your OpenCode " + e.Name + ", live"})
 		}
 		return ""

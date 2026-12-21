@@ -5,11 +5,13 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"sync"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/remenvserver"
+	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 )
@@ -28,28 +30,17 @@ type sessionRefusedError struct{ words string }
 func (e *sessionRefusedError) Error() string { return "sshd refused another session: " + e.words }
 
 func (s *SSH) dial(ctx context.Context, remEnv string, t remenv.Target, rev uint64, shared bool) (net.Conn, error) {
-	c, done, said, err := s.commandLogged(context.WithoutCancel(ctx), remEnv, t, shared, "~/"+remenv.ProgramPath(rev), "connect")
+	st, err := s.prepared(ctx, remEnv, t, shared, "~/"+remenv.ProgramPath(rev), "connect")
 	if err != nil {
-		return nil, err
-	}
-	in, err := c.StdinPipe()
-	if err != nil {
-		done()
-		return nil, err
-	}
-	out, err := c.StdoutPipe()
-	if err != nil {
-		done()
 		return nil, err
 	}
 	errb := &tailBuffer{max: 64 << 10}
-	c.Stderr = errb
-	c.WaitDelay = pipesWait
-	if err := c.Start(); err != nil {
-		done()
+	conn, err := startConn(st, errb, remEnv)
+	if err != nil {
+		st.done()
 		return nil, err
 	}
-	conn := &sshConn{cmd: c, in: in, out: out, done: done, remEnv: remEnv}
+	said, out := st.said, conn.out
 	joined := make(chan error, 1)
 	crash.Go("dial", func() { joined <- remenvserver.ReadConnected(out) })
 	select {
@@ -79,14 +70,51 @@ func (s *SSH) dial(ctx context.Context, remEnv string, t remenv.Target, rev uint
 	}
 }
 
+func startConn(st sshStart, stderr io.Writer, remEnv string) (*sshConn, error) {
+	inR, inW, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		closeFiles(inR, inW)
+		return nil, err
+	}
+	errR, errW, err := os.Pipe()
+	if err != nil {
+		closeFiles(inR, inW, outR, outW)
+		return nil, err
+	}
+	proc, err := spawn.Cmd{Path: st.prog, Args: st.args, Env: st.env}.StartWith(inR, outW, errW)
+	closeFiles(inR, outW, errW)
+	if err != nil {
+		closeFiles(inW, outR, errR)
+		return nil, err
+	}
+	c := &sshConn{proc: proc, in: inW, out: outR, pipeOut: outR, pipeErr: errR, errRead: make(chan struct{}), done: st.done, remEnv: remEnv}
+	crash.Go("dial", func() {
+		defer close(c.errRead)
+		_, _ = io.Copy(stderr, errR)
+	})
+	return c, nil
+}
+
+func closeFiles(fs ...*os.File) {
+	for _, f := range fs {
+		_ = f.Close()
+	}
+}
+
 type sshConn struct {
-	cmd    *exec.Cmd
-	in     io.WriteCloser
-	out    io.ReadCloser
-	done   func()
-	remEnv string
-	once   sync.Once
-	waited error
+	proc             *os.Process
+	in               *os.File
+	out              io.ReadCloser
+	pipeOut, pipeErr *os.File
+	errRead          chan struct{}
+	done             func()
+	remEnv           string
+	once             sync.Once
+	waited           error
 }
 
 func (c *sshConn) Read(p []byte) (int, error)  { return c.out.Read(p) }
@@ -101,16 +129,34 @@ func (c *sshConn) end() error {
 	c.once.Do(func() {
 		_ = c.in.Close()
 		exited := make(chan error, 1)
-		crash.Go("dial", func() { exited <- c.cmd.Wait() })
+		crash.Go("dial", func() { exited <- c.wait() })
 		select {
 		case c.waited = <-exited:
 		case <-time.After(2 * time.Second):
-			_ = c.cmd.Process.Kill()
+			_ = c.proc.Kill()
 			c.waited = <-exited
 		}
 		c.done()
 	})
 	return c.waited
+}
+
+func (c *sshConn) wait() error {
+	state, err := c.proc.Wait()
+	if err != nil {
+		return err
+	}
+	select {
+	case <-c.errRead:
+	case <-time.After(pipesWait):
+		_ = c.pipeErr.Close()
+		<-c.errRead
+	}
+	closeFiles(c.pipeErr, c.pipeOut)
+	if !state.Success() {
+		return &exec.ExitError{ProcessState: state}
+	}
+	return nil
 }
 
 func (c *sshConn) LocalAddr() net.Addr              { return sshAddr(c.remEnv) }

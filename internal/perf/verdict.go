@@ -25,6 +25,12 @@ const (
 	VerdictCompositor = "Waiting for the compositor to take the frame"
 )
 
+var Verdicts = []string{
+	VerdictLock, VerdictGhostty, VerdictBusy, VerdictWaiting, VerdictStopped,
+	VerdictMacBusy, VerdictGPU, VerdictUnclear, VerdictNoCore, VerdictMemory,
+	VerdictDocker, VerdictMainThread, VerdictDrawable, VerdictCompositor,
+}
+
 const ScreenUnfocused = "window not focused"
 
 const (

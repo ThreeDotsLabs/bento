@@ -641,6 +641,8 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 				if st, ok := u.Code.States[pane.ID]; ok && st.Buf != nil {
 					saved := "Saved"
 					switch {
+					case st.SaveFormatText() != "":
+						saved = st.SaveFormatText()
 					case st.SavePending:
 						saved = "Saving…"
 					case st.SaveErr != "":
@@ -668,6 +670,9 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 					}
 					if nt := st.NavText(); nt != "" {
 						navWords = " · " + nt
+					}
+					if ft := st.FormatText(gtx.Now); ft != "" {
+						navWords += " · " + ft
 					}
 				}
 			case core.PaneShell:

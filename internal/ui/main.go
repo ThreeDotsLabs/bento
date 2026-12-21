@@ -1034,7 +1034,7 @@ func (v *paneView) layout(u *UI, a *tabArea) layout.Widget {
 			return v.layoutEmpty(u, gtx)
 		}
 		pane := tab.Active()
-		if pane.Kind == core.PaneDiff || pane.Kind == core.PanePR || pane.Kind == core.PaneUsage || pane.Kind == core.PanePerf || pane.Kind == core.PaneCommit {
+		if pane.Kind == core.PaneDiff || pane.Kind == core.PanePR || pane.Kind == core.PaneUsage || pane.Kind == core.PaneWhatsNew || pane.Kind == core.PanePerf || pane.Kind == core.PaneCommit {
 			a.autoFocusReading(u, gtx, h, tab)
 		}
 		if pane.Kind == core.PaneEditor {
@@ -1070,6 +1070,9 @@ func (v *paneView) layout(u *UI, a *tabArea) layout.Widget {
 		}
 		if pane.Kind == core.PaneUsage {
 			return u.layoutUsageTab(gtx)
+		}
+		if pane.Kind == core.PaneWhatsNew {
+			return u.layoutWhatsNewTab(gtx)
 		}
 		if pane.Kind == core.PaneFeedback {
 			if (a.noteShownTab(tab.ID) || a.refocus) && u.Modal() == "" && u.focusArea == h.area {

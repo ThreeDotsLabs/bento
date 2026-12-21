@@ -95,6 +95,8 @@ func (p Place) ServerKeepsItsPrograms() bool { return p.remote() }
 
 func (p Place) HoldsOpencodesOwnSignIn() bool { return !p.remote() }
 
+func (p Place) CopiesOpencodesKeys() bool { return !p.remote() }
+
 func (p Place) AgentsSpace(sp Space) Space {
 	if p.remote() {
 		sp.Sandbox.Type = SandboxDocker
@@ -105,13 +107,6 @@ func (p Place) AgentsSpace(sp Space) Space {
 func (p Place) SandboxIsAContainer() bool { return p.remote() }
 
 func (p Place) ReachedThroughItsServer() bool { return p.remote() }
-
-func (p Place) ContinueRefusedWhy(kind AgentKind) string {
-	if p.remote() && kind == AgentOpencode {
-		return OpencodeHostEdgeWords
-	}
-	return ""
-}
 
 func (p Place) SandboxFixedWhy() string {
 	if p.remote() {
@@ -168,6 +163,13 @@ func (p Place) KeepsOldFolderWhy() string {
 func (p Place) TaskTerminalWhy() string {
 	if p.remote() {
 		return "bento has no terminal on " + p.Name + " to run it in"
+	}
+	return ""
+}
+
+func (p Place) HookCheckWhy() string {
+	if p.remote() {
+		return "Its hooks go to " + p.Name + "'s server, which bento can't check from this Mac yet"
 	}
 	return ""
 }

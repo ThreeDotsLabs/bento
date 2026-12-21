@@ -51,7 +51,7 @@ func (s *sandboxSettings) command(st core.SandboxSettings) (core.Command, bool) 
 	return core.SetSandboxDefaults{DefaultType: s.def, UsualNetwork: s.usual, Engine: s.engine}, true
 }
 
-var usualChoices = []core.NetworkMode{core.NetUnset, core.NetOpen, core.NetNoLocal, core.NetHost}
+var usualChoices = []core.NetworkMode{core.NetUnset, core.NetListed, core.NetNoLocal, core.NetOpen, core.NetHost}
 
 func (u *SettingsView) typeMeans(id string, t core.SandboxType) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
@@ -120,7 +120,7 @@ func (u *SettingsView) sandboxingRows(b *PageRows) {
 	for _, m := range usualChoices {
 		name := sandbox.NetworkName(m)
 		if m == core.NetUnset {
-			name = "Ask every time"
+			name = appsettings.PresetNetworkLabel
 		}
 		ids, words = append(ids, string(m)), append(words, name)
 	}
@@ -131,11 +131,11 @@ func (u *SettingsView) sandboxingRows(b *PageRows) {
 				on = i
 			}
 		}
-		return u.LookTrack(gtx, "settings:sandbox-network", ids, words, on, kit.ArrowChooses, func(i int) { s.usual = usualChoices[i] })
+		return u.LookTrackOrPopUp(gtx, "settings:sandbox-network", ids, words, on, kit.ArrowChooses, func(i int) { s.usual = usualChoices[i] })
 	}
 	b.Row(u.macRow("sandboxing.usual_network", LookRow{ID: "settings:sandbox-network", Label: "Usual network", Named: "My usual network choice", Control: usual,
 		Line: "Preselected when you pick a sandbox for a new space."}),
-		"With Ask every time, nothing is preselected.")
+		"With "+appsettings.PresetNetworkLabel+", a new space takes its kind's: Internet and your Mac's ports in the Mac sandbox, Internet in Docker and a Private VM.")
 
 	b.Group("sandboxing-mac", "Engines and sign-in", nil)
 	b.Row(LookRow{ID: "btn:settings-sandboxes-page", Label: "Engines, image and disk", Control: u.smallButton(&s.page, "btn:settings-sandboxes-page", "Sandboxes Page…")},

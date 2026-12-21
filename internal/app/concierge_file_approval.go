@@ -20,37 +20,47 @@ func conciergeFilePermitKey(session, tool string, raw json.RawMessage) string {
 }
 
 func (a *App) askConciergeProjectRead(ctx context.Context, call agent.MCPCall) []byte {
-	var immediate []byte
+	var args struct {
+		Space string `json:"space"`
+	}
+	if json.Unmarshal(call.Input, &args) != nil {
+		return agent.AskDeny("invalid project-read arguments")
+	}
+	if ok, why := a.askProjectRead(ctx, call, args.Space); !ok {
+		return agent.AskDeny(why)
+	}
+	return agent.AskAllow()
+}
+
+func (a *App) askProjectRead(ctx context.Context, call agent.MCPCall, spaceArg string) (allowed bool, why string) {
+	var decided bool
 	var askID core.ID
 	var space core.ID
 	key := conciergeFilePermitKey(call.SessionID, call.Tool, call.Input)
 	wait := make(chan core.MCPAskAnswered, 1)
 	if err := a.onLoop(ctx, func() {
 		st, _ := a.State.ConciergeRuns()
-		if st.AgentKind() != core.AgentCodex || st.Files == core.FilesOff || call.SessionID == "" || call.SessionID != a.State.Concierge.SessionID {
-			immediate = agent.AskDeny("the Concierge cannot read these files in this session")
+		if st.Files == core.FilesOff || call.SessionID == "" || call.SessionID != a.State.Concierge.SessionID {
+			decided, why = true, "the Concierge cannot read these files in this session"
 			return
 		}
-		var args struct {
-			Space string `json:"space"`
-		}
-		if json.Unmarshal(call.Input, &args) != nil {
-			immediate = agent.AskDeny("invalid project-read arguments")
-			return
-		}
-		sp, err := a.findSpace(a.scopeOf(core.CallerConcierge), args.Space)
+		sp, err := a.findSpace(a.scopeOf(core.CallerConcierge), spaceArg)
 		if err != nil {
-			immediate = agent.AskDeny(err.Error())
+			decided, why = true, err.Error()
+			return
+		}
+		if !st.AgentKind().ConciergeReadsThroughBento() && a.conciergeReachesSpace(sp) {
+			decided, why = true, "the Concierge cannot read these files in this session"
 			return
 		}
 		space = sp.ID
 		perm := a.State.PermBook().Resolve(core.PermissionCall{Caller: core.CallerConcierge, SpaceID: space, Server: "bento", Tool: call.Tool, Mark: core.MarkUnknown})
 		if perm.Off() {
-			immediate = agent.AskDeny(projectReadsOff(perm, sp.Name))
+			decided, why = true, projectReadsOff(perm, sp.Name)
 			return
 		}
 		if st.Files == core.FilesAllow || perm.Runs() {
-			immediate = agent.AskAllow()
+			decided, allowed = true, true
 			return
 		}
 		text, fields := argsInFull(call.Input)
@@ -58,7 +68,7 @@ func (a *App) askConciergeProjectRead(ctx context.Context, call agent.MCPCall) [
 			Description: "Read project files in " + expandPath(a.Files, sp.Path), Asks: "Project files is Ask in Settings › Concierge", Why: "bento holds this read before opening any file", Mark: core.MarkReadOnly, At: a.now()}})
 		asks := a.State.MCPAsksOf(core.CallerConcierge)
 		if len(asks) == 0 {
-			immediate = agent.AskDeny("bento could not present the read permission")
+			decided, why = true, "bento could not present the read permission"
 			return
 		}
 		askID = asks[len(asks)-1].ID
@@ -67,20 +77,19 @@ func (a *App) askConciergeProjectRead(ctx context.Context, call agent.MCPCall) [
 		}
 		a.mcpx.asks[askID] = wait
 	}); err != nil {
-		return agent.AskDeny("bento stopped waiting for this read")
+		return false, "bento stopped waiting for this read"
 	}
-	if immediate != nil {
-		return immediate
+	if decided {
+		return allowed, why
 	}
 	if askID == "" {
-		return agent.AskDeny("this read has no permission")
+		return false, "this read has no permission"
 	}
 	select {
 	case answer := <-wait:
 		if answer.Ended || !answer.Allow {
-			return agent.AskDeny("the project read was not approved")
+			return false, "the project read was not approved"
 		}
-		allowed := false
 		_ = a.onLoop(ctx, func() {
 			if ctx.Err() != nil || a.State.Concierge.SessionID != call.SessionID || a.State.Settings.Concierge.Files == core.FilesOff {
 				return
@@ -100,14 +109,14 @@ func (a *App) askConciergeProjectRead(ctx context.Context, call agent.MCPCall) [
 			allowed = true
 		})
 		if allowed {
-			return agent.AskAllow()
+			return true, ""
 		}
-		return agent.AskDeny("the Concierge changed before the read was approved")
+		return false, "the Concierge changed before the read was approved"
 	case <-ctx.Done():
 		a.post(func() {
 			delete(a.mcpx.asks, askID)
 			a.apply(a.now(), core.EndMCPAsks{Caller: core.CallerConcierge, ID: askID})
 		})
-		return agent.AskDeny("the read permission request ended")
+		return false, "the read permission request ended"
 	}
 }

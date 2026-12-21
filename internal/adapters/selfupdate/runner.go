@@ -16,7 +16,7 @@ type runner struct {
 	Wake  func()
 	Force bool
 
-	refresh func(ctx context.Context)
+	refresh func(ctx context.Context) error
 	install func(ctx context.Context) error
 
 	mu        sync.Mutex
@@ -44,8 +44,11 @@ func (r *runner) Start() {
 		return
 	}
 	r.status.Busy = true
-	r.status.Error, r.status.Output = "", ""
+	r.status.clearFailure()
 	r.status.Stage = "Preparing"
+	if !r.status.Available {
+		r.status.Stage = "Checking for updates"
+	}
 	r.status.Since = time.Now()
 	r.cancelled = false
 	r.mu.Unlock()
@@ -90,18 +93,24 @@ func (r *runner) stoppable(stop func()) {
 func (r *runner) Run(ctx context.Context) {
 	tick := time.NewTicker(brewCheckEvery)
 	defer tick.Stop()
-	r.refresh(ctx)
+	_ = r.refresh(ctx)
 	for {
 		select {
 		case <-r.request:
-			err := r.install(ctx)
+			upToDate, err := r.checkFirst(ctx)
+			if err == nil && !upToDate {
+				r.set(func(s *Status) { s.Stage = "Preparing" })
+				err = r.install(ctx)
+			}
 			r.set(func(s *Status) {
 				s.Busy, s.Cancelling = false, false
 				s.Stage, s.Since = "", time.Time{}
 				switch {
 				case errors.Is(err, errCancelled):
 				case err != nil:
-					s.Error, s.Output = err.Error(), outputOf(err)
+					s.failed(err)
+				case upToDate:
+					s.UpToDateAt = time.Now()
 				default:
 					s.Ready = true
 					s.Available = false
@@ -109,12 +118,33 @@ func (r *runner) Run(ctx context.Context) {
 			})
 		case <-tick.C:
 			if !r.Snapshot().Ready {
-				r.refresh(ctx)
+				_ = r.refresh(ctx)
 			}
 		case <-ctx.Done():
 			return
 		}
 	}
+}
+
+func (r *runner) checkFirst(ctx context.Context) (upToDate bool, err error) {
+	if r.Snapshot().Available {
+		return false, nil
+	}
+	if r.stopped() {
+		return false, errCancelled
+	}
+	c, stop := context.WithCancel(ctx)
+	r.stoppable(stop)
+	err = r.refresh(c)
+	r.stoppable(nil)
+	stop()
+	if r.stopped() {
+		return false, errCancelled
+	}
+	if err != nil {
+		return false, failedBecause(WhyDownload, fmt.Errorf("bento couldn't check for a newer version: %w", err))
+	}
+	return !r.Snapshot().Available, nil
 }
 
 func fetchBig(ctx context.Context, url string) ([]byte, error) {

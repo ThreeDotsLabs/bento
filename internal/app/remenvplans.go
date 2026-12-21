@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/claudesignin"
-	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/claudebin"
@@ -31,17 +30,10 @@ func (a *App) remEnvClaude(ctx context.Context, h core.RemEnv, api remenv.API) (
 	if link == nil {
 		return "", "", errors.New("this bento can't reach remote environments")
 	}
-	store := a.Sandbox.Claude
-	store.Files = a.Files
-	if store.Dir == "" {
-		store.Dir = filepath.Join(a.sandboxCache(), "claude")
-	}
-	version = a.Sandbox.ClaudeVersion
-	if version == "" {
-		version = claudebin.ParseVersion(agent.CheckClaude(a.Files, "claude").Version)
-	}
-	if version == "" {
-		return "", "", errors.New("bento can't tell which Claude Code to run there: no claude on this Mac")
+	store := a.claudeStore()
+	version, err = a.agentVersion(ctx, a.claudeRelease())
+	if err != nil {
+		return "", "", err
 	}
 	dir, err := store.Ensure(ctx, version, claudebin.Platform(h.Facts.Arch, false), nil)
 	if err != nil {

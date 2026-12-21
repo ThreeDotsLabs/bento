@@ -11,6 +11,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 type TextSource interface {
@@ -169,6 +170,14 @@ func (v *DiffPane) HandleFolds(gtx layout.Context) {
 	}
 }
 
+func (v *DiffPane) foldWaits(u *CodeView, i int) (up, down bool) {
+	if v.TextOK || u.Texts == nil {
+		return false, false
+	}
+	rv := v.reveal[i]
+	return rv.bottom > 0 || rv.all, rv.top > 0 || rv.all
+}
+
 func (v *DiffPane) expandAll() {
 	if v.reveal == nil {
 		v.reveal = map[int]gapReveal{}
@@ -202,7 +211,8 @@ func (v *DiffPane) layoutFold(u *CodeView, gtx layout.Context, r DiffRow, width 
 			text += " · " + r.header
 		}
 	}
-	arrow := func(c *widget.Clickable, id string, ic *widget.Icon) layout.FlexChild {
+	upWaits, downWaits := v.foldWaits(u, r.gap)
+	arrow := func(c *widget.Clickable, id string, ic *widget.Icon, waits bool) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			size := gtx.Dp(22)
 			return u.Ringed(gtx, c, 0, func(gtx layout.Context) layout.Dimensions {
@@ -212,6 +222,9 @@ func (v *DiffPane) layoutFold(u *CodeView, gtx layout.Context, r DiffRow, width 
 						kit.FillRectAt(gtx, image.Rect(0, 0, size, h), theme.Selected)
 					}
 					return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						if waits {
+							return kit.LabelledBox(id+":busy", u.Loader(theme.Accent, uiview.LoaderSmall))(gtx)
+						}
 						return kit.SmallIconColour(gtx, ic, theme.IconInline, theme.Accent)
 					})
 				}))
@@ -226,10 +239,10 @@ func (v *DiffPane) layoutFold(u *CodeView, gtx layout.Context, r DiffRow, width 
 			}
 			var arrows []layout.FlexChild
 			if r.up {
-				arrows = append(arrows, arrow(&b.up, fmt.Sprintf("fold-up:%d", r.gap), u.Icons().Up))
+				arrows = append(arrows, arrow(&b.up, fmt.Sprintf("fold-up:%d", r.gap), u.Icons().Up, upWaits))
 			}
 			if r.down {
-				arrows = append(arrows, arrow(&b.down, fmt.Sprintf("fold-down:%d", r.gap), u.Icons().Down))
+				arrows = append(arrows, arrow(&b.down, fmt.Sprintf("fold-down:%d", r.gap), u.Icons().Down, downWaits))
 			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceSides}.Layout(gtx, arrows...)
 		}),

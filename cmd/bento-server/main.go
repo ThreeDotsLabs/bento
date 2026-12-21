@@ -77,6 +77,12 @@ func run(args []string) error {
 			os.Exit(127)
 		}
 		return nil
+	case "opencode-typed":
+		if err := remenvserver.OpencodeTyped(args[1:]); err != nil {
+			fmt.Fprint(os.Stderr, "bento: opencode didn't start: "+remenvserver.InitWords(err)+"\r\n")
+			os.Exit(1)
+		}
+		return nil
 	case "agent-tunnel":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: bento-server agent-tunnel PORT")

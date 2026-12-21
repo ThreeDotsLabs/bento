@@ -104,15 +104,16 @@ func FrozenPackagesDockerfile(base string, fp core.FrozenPackages) string {
 	for _, name := range slices.Sorted(maps.Keys(fp.Packages)) {
 		p := fp.Packages[name]
 		file := name + "_" + strings.ReplaceAll(p.Version, ":", "%3a") + "_"
+		fmt.Fprintf(&sums, "if [ \"$(dpkg-query -W -f='${db:Status-Abbrev}${Version}' %s 2>/dev/null)\" != 'ii %s' ]; then ", name, p.Version)
 		if sum, ok := fp.Packages[name].SHA256["all"]; ok {
-			fmt.Fprintf(&sums, "echo '%s  %sall.deb'; ", sum, file)
+			fmt.Fprintf(&sums, "echo '%s  %sall.deb'; fi; ", sum, file)
 			continue
 		}
 		fmt.Fprintf(&sums, "case \"$A\" in ")
 		for _, arch := range slices.Sorted(maps.Keys(p.SHA256)) {
 			fmt.Fprintf(&sums, "%s) echo '%s  %s%s.deb';; ", arch, p.SHA256[arch], file, arch)
 		}
-		fmt.Fprintf(&sums, "*) echo 'no checksum of %s for '\"$A\" >&2; exit 4;; esac; ", name)
+		fmt.Fprintf(&sums, "*) echo 'no checksum of %s for '\"$A\" >&2; exit 4;; esac; fi; ", name)
 	}
 	var pins []string
 	for _, name := range slices.Sorted(maps.Keys(fp.Packages)) {
@@ -130,7 +131,7 @@ func FrozenPackagesDockerfile(base string, fp core.FrozenPackages) string {
 		" && apt-get update \\\n" +
 		" && apt-get install -y --no-install-recommends --download-only " + strings.Join(pins, " ") + " \\\n" +
 		" && cd /var/cache/apt/archives && A=$(dpkg --print-architecture) \\\n" +
-		" && { " + sums.String() + "} > /tmp/bento-sums && sha256sum -c /tmp/bento-sums \\\n" +
+		" && { " + sums.String() + "} > /tmp/bento-sums && { [ ! -s /tmp/bento-sums ] || sha256sum -c /tmp/bento-sums; } \\\n" +
 		" && apt-get install -y --no-install-recommends " + strings.Join(pins, " ") + " \\\n" +
 		" && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb /tmp/bento-sums\n" +
 		"USER agent\n"

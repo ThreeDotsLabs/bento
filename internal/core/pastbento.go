@@ -69,6 +69,7 @@ type PastBentoRestarted struct {
 	PaneID    ID
 	SessionID string
 	AgentDir  string
+	Kind      AgentKind
 	Err       string
 }
 
@@ -190,11 +191,16 @@ func (a *applier) pastBentoRestarted(c PastBentoRestarted) error {
 			index = i + 1
 		}
 	}
-	title := AgentClaude.Name()
+	title := a.s.newAgentName(a.s.homeOf(wt).Space, "")
 	tab := Tab{ID: a.s.newID("tab"), Title: title}
 	a.insertTab(a.s.homeOf(wt), tab, PaneAgent, "", c.SessionID, "", index, nil)
 	if c.AgentDir != "" {
 		wt.Tabs[index].only().AgentDir = c.AgentDir
+	}
+	if c.Kind != "" {
+		if err := a.setAgentName(SetAgentName{AgentID: wt.Tabs[index].only().AgentID, Name: c.Kind.Name()}); err != nil {
+			return err
+		}
 	}
 	a.setSelection(sp.ID, wt.ID, tab.ID)
 	return nil

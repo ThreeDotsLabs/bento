@@ -312,6 +312,29 @@ var feedback struct {
 	title string
 }
 
+const WhatsNewTitle = "What's New"
+
+var whatsNew struct {
+	sync.Mutex
+	fn func()
+}
+
+func AddWhatsNew(fn func()) {
+	whatsNew.Lock()
+	whatsNew.fn = fn
+	whatsNew.Unlock()
+	addWhatsNew()
+}
+
+func whatsNewChosen() {
+	whatsNew.Lock()
+	fn := whatsNew.fn
+	whatsNew.Unlock()
+	if fn != nil {
+		crash.Go("running a menu action", fn)
+	}
+}
+
 const (
 	ShareFeedbackTitle      = "Share Feedback…"
 	ShareFeedbackDraftTitle = "Share Feedback… (Draft)"

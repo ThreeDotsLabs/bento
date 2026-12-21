@@ -74,26 +74,48 @@ func (a *App) remEnvPlaceOf(sc toolScope, space, repo string) (remEnvPlace, erro
 		return remEnvPlace{}, fmt.Errorf("bento doesn't reach %s yet", l.Repo.Host)
 	}
 	if sp, ok := a.spaceOfRepo(sc, l.Repo); ok {
-		return a.spacePlace(sp), nil
+		switch {
+		case sc.sees(sp.ID):
+			return a.spacePlace(sp), nil
+		case sc.knows(sp.ID):
+			return remEnvPlace{}, cantSee(sp)
+		}
+		return remEnvPlace{}, fmt.Errorf("no space has %s (see list_spaces)", l.Repo.String())
 	}
 	return remEnvPlace{repo: l.Repo, words: a.repoWords(l.Repo)}, nil
 }
 
 func (a *App) spaceOfRepo(sc toolScope, repo forge.Repo) (core.Space, bool) {
 	a.pulls.mu.Lock()
-	var id core.ID
+	var ids []core.ID
 	for sid, s := range a.pulls.bySpace {
 		r := s.list.Repo
 		if r.Name != "" && strings.EqualFold(r.Host, repo.Host) && strings.EqualFold(r.String(), repo.String()) {
-			id = sid
-			break
+			ids = append(ids, sid)
 		}
 	}
 	a.pulls.mu.Unlock()
-	if id == "" || !sc.allows(id) {
+	if len(ids) == 0 {
 		return core.Space{}, false
 	}
-	return a.State.Space(id)
+	rank := func(id core.ID) int {
+		switch {
+		case sc.space != "" && id == sc.space:
+			return 0
+		case sc.sees(id):
+			return 1
+		case sc.knows(id):
+			return 2
+		}
+		return 3
+	}
+	slices.SortFunc(ids, func(x, y core.ID) int {
+		if c := rank(x) - rank(y); c != 0 {
+			return c
+		}
+		return strings.Compare(string(x), string(y))
+	})
+	return a.State.Space(ids[0])
 }
 
 func (a *App) signedInOutside(ctx context.Context, repo forge.Repo) error {

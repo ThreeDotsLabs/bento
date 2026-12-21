@@ -553,6 +553,9 @@ func (v *DiffPane) editKey(u *CodeView, gtx layout.Context, wt core.Worktree, ev
 		return
 	}
 	st.lastInput = gtx.Now
+	if e.code.docsKey(u, gtx, st, ev) {
+		return
+	}
 	if ev.Name == key.NameEscape && ev.Modifiers == 0 {
 		v.EscapeCaret(u, gtx)
 		return
@@ -568,7 +571,7 @@ func (v *DiffPane) editKey(u *CodeView, gtx layout.Context, wt core.Worktree, ev
 		case DiffEditActions[a]:
 			e.code.RunAction(u, gtx, st, wt, a)
 			u.CountAction(a, analytics.Shortcut)
-		case a == keymap.EditorDeclaration || a == keymap.EditorImplementation || a == keymap.EditorUsages || a == keymap.EditorUsagesInFile:
+		case a == keymap.EditorDeclaration || a == keymap.EditorImplementation || a == keymap.EditorUsages || a == keymap.EditorUsagesInFile || a == keymap.EditorShowDocs:
 			v.navKey(st, a)
 			u.CountAction(a, analytics.Shortcut)
 		default:

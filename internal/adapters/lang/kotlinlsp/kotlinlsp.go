@@ -205,3 +205,5 @@ func (Adapter) WatchGlobs() []string {
 }
 
 func (Adapter) Downloads() []langkit.Pins { return []langkit.Pins{Pins} }
+
+func (Adapter) Formatter() string { return "IntelliJ's Kotlin style" }

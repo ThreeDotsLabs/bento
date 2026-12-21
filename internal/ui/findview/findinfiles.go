@@ -419,6 +419,8 @@ func (u *FindView) emptyWords(gtx layout.Context, s *Search) layout.Dimensions {
 	switch {
 	case s.searching():
 		msg = "Searching…"
+	case s.usages != "" && len(s.made) > 0:
+		msg = "none in " + s.lastQ.Mask
 	case s.searched():
 		msg = "nothing found"
 	}

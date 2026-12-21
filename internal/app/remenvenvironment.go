@@ -55,18 +55,18 @@ func remEnvCanWords(c concierge.Caller, mac string) string {
 		return "bento's tools aren't given to agents on " + c.RemEnv + " (Settings › Remote Environments › " + c.RemEnv + ", bento's tools and GitHub; or the space's sandbox turns them off), the user's. " +
 			"What needs " + mac + " or another agent you ask the user for, naming what they do in bento: a menu item, a setting."
 	case c.Access == core.AgentsRead:
-		return "commit, push and open_pr go on your card and run through bento, outside your container, once the user approves; " +
+		return "commit, push and open_pr go on your card and run through bento, outside your container, once the user approves, push and open_pr at once where the space allows them (bento tells you); " +
 			"anything else (a setting, another agent, a command on " + mac + ") you ask the user for, naming where in bento."
 	}
 	var parts []string
 	if !c.SpaceToolsOff {
-		parts = append(parts, "a fresh agent with a task in this space (your tools reach this space alone): create_worktrees or open_tabs, then send_prompts with the task")
+		parts = append(parts, "a fresh agent with a task in this space: create_worktrees or open_tabs, then send_prompts with the task (in another space you see, the card marks it outside your space)")
 	}
 	parts = append(parts,
 		"push runs through bento, outside your container",
 		"let your container reach more: propose_settings with the space's row (its network and packages are the container's on "+c.RemEnv+" too)",
 		"anything the user does by hand in bento: find its tool (search your tools for bento's)")
-	return strings.Join(parts, "; ") + ". Each waits on your card for the user's approval."
+	return strings.Join(parts, "; ") + ". Each waits on your card for the user's approval, unless the space allows it (bento tells you)."
 }
 
 func remEnvGitPlaces(sb core.Sandbox) []core.EnvPlace {
@@ -93,10 +93,10 @@ func remEnvGitWords(c concierge.Caller, mac string) string {
 	switch {
 	case own == core.EnvWrite && main == core.EnvWrite && cards:
 		return "Git is yours here, as in the user's terminal: commit, rebase and merge with git; main here is " + mac + "'s main, which bento keeps in step. " +
-			"Land your finished branch on main with " + land + ", at once, as git would on " + mac + ". Always on your card: push, open_pr and the code host's writes."
+			"Land your finished branch on main with " + land + ", at once, as git would on " + mac + ". On your card unless the space allows them (bento tells you): push, open_pr and the code host's writes."
 	case own == core.EnvWrite && cards:
 		return "Git commits here, as in the user's terminal: commit and rebase with git; main here is " + mac + "'s main, which bento keeps in step. " +
-			"Landing your branch on main goes on your card: " + land + ". Always on your card: push, open_pr and the code host's writes."
+			"Landing your branch on main goes on your card: " + land + ". On your card unless the space allows them (bento tells you): push, open_pr and the code host's writes."
 	case own == core.EnvWrite:
 		return "Git commits here, as in the user's terminal: commit and rebase with git; main here is " + mac + "'s main, which bento keeps in step. Landing your branch on main is the user's."
 	case own != "" && cards:

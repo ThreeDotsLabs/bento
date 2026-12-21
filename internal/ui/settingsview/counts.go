@@ -1,6 +1,8 @@
 package settingsview
 
 import (
+	"strings"
+
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -74,8 +76,31 @@ var newSpaceCancelled = [...]func(*reportpb.Usage){
 }
 
 func (u *SettingsView) NewSpaceCancelled(d SettingsDialog) {
+	if newSpaceUntouched(d) {
+		u.CountUse(func(c *reportpb.Usage) { c.NewSpace.CancelledWhileShowing.Untouched++ })
+		return
+	}
 	_, red := u.newSpaceProblem(d)
 	u.CountUse(newSpaceCancelled[red])
+}
+
+var newSpaceChoose = [...]func(*reportpb.Usage){
+	uiview.ChooseOpened:    func(c *reportpb.Usage) { c.NewSpace.Choose.Opened++ },
+	uiview.ChoosePicked:    func(c *reportpb.Usage) { c.NewSpace.Choose.Picked++ },
+	uiview.ChooseCancelled: func(c *reportpb.Usage) { c.NewSpace.Choose.Cancelled++ },
+	uiview.ChooseFailed:    func(c *reportpb.Usage) { c.NewSpace.Choose.Failed++ },
+}
+
+func (u *SettingsView) countNewSpaceChoose(end uiview.ChooseEnd) { u.CountUse(newSpaceChoose[end]) }
+
+func newSpaceUntouched(d SettingsDialog) bool {
+	if d.PathField().Text() != newSpacePrefill || strings.TrimSpace(d.NameField().Text()) != "" {
+		return false
+	}
+	if dr := d.Draft(); dr != nil && (dr.picked || dr.link != "") {
+		return false
+	}
+	return !d.Agent().edited()
 }
 
 func (u *SettingsView) conciergeOpened(way func(*reportpb.Usage)) {

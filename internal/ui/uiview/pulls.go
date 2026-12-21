@@ -15,6 +15,7 @@ type AttachmentPicture = diffimage.AttachmentPicture
 type PullSource interface {
 	GitHubAuth() forge.AuthState
 	CancelLogin()
+	LoginShown(open bool)
 	PullRequests(worktreeID core.ID) (forge.PRList, bool)
 	MergedPRs(worktreeID core.ID) (prs []forge.PR, err string, loaded bool)
 	PRForBranch(worktreeID core.ID) (forge.PR, bool)

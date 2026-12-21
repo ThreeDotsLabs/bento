@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"image"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 
@@ -53,6 +55,8 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 		StartController:           agent.StartProviderController,
 		ListOpencodeModels:        agent.ListOpencodeModels,
 		ExportOpencodeCredentials: agent.ExportOpencodeCredentials,
+		MirrorConversation:        agent.MirrorConversation,
+		ReadOwnSignIns:            agent.ReadOwnSignIns,
 		OldHookFiles:              oldHookFiles(),
 		TypedHelper:               typedHelper(),
 		Player:                    notify.NewSystemPlayer(macFiles),
@@ -144,6 +148,7 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 	wd.GitHub.OpenURL = openURL
 	wd.Sandbox.Pasteboard = desktop.pasteboard()
 	wd.Sandbox.AutoMeasure = true
+	wd.Sandbox.MacAddresses = macAddresses
 	wd.Sandbox.SharedConfig = filepath.Join(root, "claude-config.noindex")
 	if exe, err := os.Executable(); err == nil {
 		wd.ChannelBinary = exe
@@ -179,4 +184,20 @@ func typedHelper() string {
 		return ""
 	}
 	return p
+}
+
+func macAddresses() []netip.Addr {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	var out []netip.Addr
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok {
+			if ip, ok := netip.AddrFromSlice(n.IP); ok {
+				out = append(out, ip.Unmap())
+			}
+		}
+	}
+	return out
 }

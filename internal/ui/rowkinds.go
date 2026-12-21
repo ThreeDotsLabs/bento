@@ -2,6 +2,7 @@ package ui
 
 import (
 	"path/filepath"
+	"strings"
 
 	"gioui.org/layout"
 	"gioui.org/unit"
@@ -73,12 +74,16 @@ var takeBackSections = []rowSection{
 
 var folderReadSections = []rowSection{
 	{name: "grant", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine {
-		shown := x.It.Param(core.FolderReadParamShown)
+		shown := strings.TrimRight(strings.TrimSpace(x.It.Param(core.FolderReadParamShown)), "/")
+		where := core.FolderReadWhereAsked
+		if shown != "" {
+			where = core.FolderReadWhere(shown)
+		}
 		return []uiview.MergeLine{
 			uiview.FactLine("who", "Who", u.folderReadWho()),
 			uiview.FactLine("what", "What", core.FolderReadWhat),
-			uiview.FactLine("where", "Where", core.FolderReadWhere(shown)),
-			uiview.FactLine("until", "Until", core.FolderReadUntil(shown, filepath.Base(x.It.Param(core.FolderReadParamPath)))),
+			uiview.FactLine("where", "Where", where),
+			uiview.FactLine("until", "Until", core.FolderReadUntil(shown, filepath.Base(shown))),
 			uiview.FactLine("not", "Not", core.FolderReadNot),
 		}
 	}},

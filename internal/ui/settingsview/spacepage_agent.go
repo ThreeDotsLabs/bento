@@ -46,7 +46,7 @@ func (u *SettingsView) AgentPage(gtx layout.Context, p *SpacePage) {
 	agentRow := uiview.SetRow{Key: "agent.command", Keys: []string{"sandbox.agent"}, Id: spaceAgentRowID, Label: "Agent", KeepLine: true,
 		LineW: u.spaceAgentLine(d, sp, effective), Control: u.spaceAgentControl(d, face, unread != nil)}
 	if unread != nil {
-		agentRow.LineW, agentRow.Grey = nil, spacefile.ProblemOf(unread).Head()+": nothing picked here applies until it reads."
+		agentRow.LineW, agentRow.Grey = nil, spacefile.ProblemOf(unread).Head()+": nothing picked here applies until it's fixed."
 	}
 	if v, ok := p.S.Value("agent.command"); ok && v.Source != spacesettings.Default {
 		agentRow.Tag = func(gtx layout.Context) layout.Dimensions {

@@ -104,6 +104,19 @@ func (a *App) bootProxy(ctx context.Context, s *sandboxStart, b *sandbox.Boot) e
 	return nil
 }
 
+func (a *App) bootListedHTTPS(s *sandboxStart, b *sandbox.Boot) error {
+	pem, err := a.agentCA().PEM()
+	if err != nil {
+		return fmt.Errorf("bento's certificate authority for the agent's HTTPS: %w", err)
+	}
+	b.Files = append(b.Files, sandbox.BootFile{Path: sandboxCAPath, Mode: 0o644, Content: string(pem)})
+	for _, kv := range agent.HTTPSEnv(s.hookURL, sandboxCAPath) {
+		name, value, _ := strings.Cut(kv, "=")
+		b.Env[name] = value
+	}
+	return nil
+}
+
 func (a *App) proxyEnv(acc core.Account) []string {
 	env := []string{
 		"CLAUDE_ENABLE_STREAM_WATCHDOG=0"}

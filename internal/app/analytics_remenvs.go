@@ -42,6 +42,9 @@ func (a *App) remEnvStartCount(now time.Time, paneID core.ID, kind core.AgentKin
 				if restart {
 					a.Analytics.CountBy(actor, func(u *reportpb.Usage) { u.Agents.Restart.Ok++ })
 				}
+				if _, _, p, ok := a.State.Pane(paneID); ok {
+					a.waitReady(a.now(), p, actor, now)
+				}
 			})
 		})
 	}

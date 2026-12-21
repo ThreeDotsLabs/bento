@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -136,8 +137,8 @@ func (linuxDesktop) picker() filepick.Picker {
 	return filepick.Linux{Look: exec.LookPath, Run: runPickTool}
 }
 
-func runPickTool(path string, args []string) (string, int, error) {
-	out, err := exec.Command(path, args...).Output()
+func runPickTool(ctx context.Context, path string, args []string) (string, int, error) {
+	out, err := exec.CommandContext(ctx, path, args...).Output()
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		return string(out), ee.ExitCode(), err

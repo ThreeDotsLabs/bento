@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +19,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/image"
@@ -49,7 +50,11 @@ func (a *App) startRemEnvOpencode(now time.Time, paneID core.ID, wt core.Worktre
 	a.remEnvAttachAgain(now, paneID, p, had)
 	mode, ended := a.remEnvTask(now, paneID, wt, resume || had != "", a.remEnvStartCount(now, paneID, core.AgentOpencode, had))
 	providers, first, missing := a.remEnvOpencodeProviders(paneID, h)
-	if len(providers) == 0 {
+	ownKeys, lacking := a.remEnvOwnKeysReader(), a.remEnvOpencodeLacking(paneID)
+	if len(lacking) == 0 {
+		ownKeys = nil
+	}
+	if len(providers) == 0 && ownKeys == nil {
 		a.apply(now, core.SetPaneStart{PaneID: paneID, Error: missing[0]})
 		ended("", accountCantBeUsed(errors.New(missing[0])))
 		return
@@ -92,6 +97,18 @@ func (a *App) startRemEnvOpencode(now time.Time, paneID core.ID, wt core.Worktre
 	goesOn := resume || had != ""
 	launch := agent.Launch{PaneID: paneID, SessionID: p.SessionID, Dir: remote, Model: a.opencodeStartModel(p.Model, goesOn), Effort: a.remEnvEffort(p, resume),
 		Resume: goesOn, MustResume: a.mustResume(paneID, goesOn), AgentKind: core.AgentOpencode, PermissionMode: mode}
+	if p.Fork != nil && !p.Saved && had == "" {
+		launch.ForkFrom, launch.Resume, launch.MustResume = p.Fork.Session, false, false
+		launch.Model = a.opencodeStartModel(p.Model, true)
+	}
+	launch.CarryIn = a.carriedFor(paneID, launch.ForkFrom)
+	if words, kind := a.remEnvContained(paneID, resume); kind == launch.AgentKind {
+		withWords := launch
+		withWords.Command = words
+		if agent.CanControlSession(withWords) {
+			launch.Command = words
+		}
+	}
 	envIn := agentStartEnvIn{kind: sandbox.KindAgent, agent: core.AgentOpencode, pane: paneID, session: p.SessionID, sb: sp.Sandbox,
 		noTrack: a.State.Settings.AskNotToTrack}
 	if acc, _, ok := a.State.AccountFor(paneID, core.AgentOpencode); ok {
@@ -167,6 +184,22 @@ func (a *App) startRemEnvOpencode(now time.Time, paneID core.ID, wt core.Worktre
 			}
 		}
 		if id == "" {
+			if err := remEnvNetHeldNow(ctx, raw, spec.Network, h); err != nil {
+				return "", err
+			}
+			var own []remenv.ProviderAccount
+			if ownKeys != nil {
+				var ownErr error
+				if own, ownErr = a.remEnvOpencodeOwnKeys(ctx, api, h, ownKeys, lacking); ownErr != nil {
+					if len(providers) == 0 {
+						return "", ownErr
+					}
+					fmt.Fprintf(screen, "%s\r\n", ownErr)
+				}
+			}
+			if len(providers)+len(own) == 0 {
+				return "", accountCantBeUsed(errors.New(missing[0]))
+			}
 			fmt.Fprintf(screen, "Readying bento's sandbox image on %s (built there once)…\r\n", h.Name)
 			run.enter(stepImage, "built there once")
 			if err := api.PrepareImage(ctx, image.Tag(), image.Dockerfile(), spec.Docker, a.remEnvBuildLines(paneID, screen, "bento's image")); err != nil {
@@ -179,6 +212,8 @@ func (a *App) startRemEnvOpencode(now time.Time, paneID core.ID, wt core.Worktre
 				}
 			}
 			start := spec
+			start.Providers = remEnvProvidersIn(start.Providers, own)
+			missing = remEnvMissingLeft(h, missing, own)
 			if len(sp.Sandbox.Toolchains) > 0 {
 				run.enter(stepTools, "")
 			}
@@ -192,7 +227,7 @@ func (a *App) startRemEnvOpencode(now time.Time, paneID core.ID, wt core.Worktre
 				return "", err
 			}
 			run.enter(stepVolumes, "")
-			if start.OpencodeConfig, start.ToolsPort, err = a.remEnvOpencodeConfig(toolsPort, tools, mcpIn); err != nil {
+			if start.OpencodeConfig, start.ToolsPort, err = a.remEnvOpencodeConfig(toolsPort, tools, mcpIn, sp.Sandbox); err != nil {
 				return "", err
 			}
 			start.OpencodeVersion, start.OpencodeSHA256 = prog.version, prog.sum
@@ -374,28 +409,92 @@ func (a *App) remEnvOpencodeProviders(paneID core.ID, h core.RemEnv) (out []reme
 		if first.ID == "" {
 			first = acc
 		}
-		out = append(out, remenv.ProviderAccount{Provider: name, Account: held})
+		out = append(out, remenv.ProviderAccount{Provider: name, Account: held, Models: opencodeGatewayNames(acc)})
 	}
 	return out, first, missing
 }
 
-func (a *App) remEnvOpencodeConfig(port uint32, tools bool, in *mcpStart) (string, uint32, error) {
+func (a *App) remEnvOpencodeConfig(port uint32, tools bool, in *mcpStart, sb core.Sandbox) (string, uint32, error) {
 	url := remEnvToolsBase(port) + agent.RemEnvToolsPath
 	cfg, toolsURL := "", ""
 	if tools {
 		cfg, toolsURL = concierge.Config(url), url
 	}
 	var ask, deny []string
+	var repo mcp.Answers
 	if in != nil {
 		out := a.planMCP(*in)
 		cfg = withServers(cfg, out.servers)
 		ask, deny = out.ask, out.deny
+		repo = a.spaceRepoAnswers(*in)
 	}
-	if cfg == "" {
-		return "", 0, nil
+	c := ""
+	if cfg != "" {
+		var err error
+		if c, err = agent.OpencodeHostConfig(cfg, toolsURL, ask, deny, repo); err != nil {
+			return "", 0, err
+		}
+	} else {
+		port = 0
 	}
-	c, err := agent.OpencodeHostConfig(cfg, toolsURL, ask, deny)
-	return c, port, err
+	return withMacOpencodeSettings(c, remEnvOpencodeSettings(a.Files, sb)), port, nil
+}
+
+var remEnvOpencodeKeep = []string{"providers", "provider", "enabled_providers", "disabled_providers", "model", "small_model", "mcp"}
+
+const maxRemEnvOpencodeConfig = 256 << 10
+
+func remEnvOpencodeSettings(fsys files.FS, sb core.Sandbox) map[string]any {
+	file := agent.OpencodeConfigFile(fsys)
+	if file == "" {
+		return nil
+	}
+	_, keyless, err := opencodeBoxSettings(fsys, filepath.Dir(file), sb.Home, sb.Skills)
+	if err != nil || len(keyless) == 0 {
+		return nil
+	}
+	var cfg map[string]any
+	if json.Unmarshal(keyless, &cfg) != nil {
+		return nil
+	}
+	for _, k := range remEnvOpencodeKeep {
+		delete(cfg, k)
+	}
+	if len(cfg) == 0 {
+		return nil
+	}
+	return cfg
+}
+
+func withMacOpencodeSettings(c string, mac map[string]any) string {
+	if len(mac) == 0 {
+		return c
+	}
+	if c != "" {
+		var own map[string]any
+		if json.Unmarshal([]byte(c), &own) != nil {
+			return c
+		}
+		mergeOver(mac, own)
+	}
+	b, err := json.Marshal(mac)
+	if err != nil || len(b) > maxRemEnvOpencodeConfig {
+		slog.Warn("this Mac's OpenCode settings left out of a remote start", "bytes", len(b), "err", err)
+		return c
+	}
+	return string(b)
+}
+
+func mergeOver(into, over map[string]any) {
+	for k, v := range over {
+		if sub, ok := v.(map[string]any); ok {
+			if have, ok := into[k].(map[string]any); ok {
+				mergeOver(have, sub)
+				continue
+			}
+		}
+		into[k] = v
+	}
 }
 
 func newOpencodePassword() string {
@@ -410,7 +509,7 @@ type opencodeProgram struct {
 
 func (a *App) remEnvOpencodeProgram(h core.RemEnv) func(ctx context.Context, screen io.Writer) (opencodeProgram, error) {
 	return func(ctx context.Context, screen io.Writer) (opencodeProgram, error) {
-		version, err := a.macOpencodeVersion(h.Name)
+		version, err := a.opencodeVersion(ctx)
 		if err != nil {
 			return opencodeProgram{}, err
 		}
@@ -430,17 +529,15 @@ func (a *App) remEnvOpencodeProgram(h core.RemEnv) func(ctx context.Context, scr
 		if err != nil {
 			return opencodeProgram{}, err
 		}
-		f, err := a.Files.Open(file)
+		st, err := a.Files.Stat(file)
 		if err != nil {
 			return opencodeProgram{}, err
 		}
-		defer f.Close()
-		sum := sha256.New()
-		n, err := io.Copy(sum, f)
+		sum, err := a.fileSHA256(file)
 		if err != nil {
 			return opencodeProgram{}, err
 		}
-		return opencodeProgram{version: version, sum: hex.EncodeToString(sum.Sum(nil)), file: file, size: n, a: a}, nil
+		return opencodeProgram{version: version, sum: sum, file: file, size: st.Size(), a: a}, nil
 	}
 }
 
@@ -509,17 +606,35 @@ func (a *App) keepRemEnvOpencodeConversation(h core.RemEnv, paneID core.ID, sess
 	}
 	sess.exporting = true
 	dir := filepath.Join(a.RemEnvConversationsDir, string(h.ID))
+	mirror, mirrorDir := a.MirrorConversation, ""
+	if mirror != nil {
+		mirrorDir, _ = a.mirrorDir(paneID)
+	}
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
 		data, err := exp.ExportConversation(ctx)
-		cancel()
 		if err == nil {
 			err = a.keepRemEnvExport(dir, data)
+		}
+		mirrored := false
+		if err == nil && mirrorDir != "" {
+			if _, merr := mirror(ctx, a.opencodeMacLaunch(), data, mirrorDir); merr != nil {
+				slog.Info("mirroring a conversation on this Mac", "pane", paneID, "err", merr)
+			} else {
+				mirrored = true
+			}
 		}
 		a.post(func() {
 			sess.exporting = false
 			if err != nil {
 				slog.Warn("keeping OpenCode's conversation from a remote environment", "pane", paneID, "host", h.ID, "err", err)
+			}
+			if mirrored {
+				if a.mirror.sent == nil {
+					a.mirror.sent = map[core.ID][32]byte{}
+				}
+				a.mirror.sent[paneID] = sha256.Sum256(data)
 			}
 		})
 	})

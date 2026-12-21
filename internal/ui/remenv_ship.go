@@ -393,7 +393,7 @@ func (u *UI) teamWaitLine(gtx layout.Context, d *dialogState, sp core.Space) lay
 	if c.Clicked(gtx) {
 		u.ShowSpacePage(sp, uiview.SpaceTabOverview)
 	}
-	text := sp.Name + "'s space.yml waits for you"
+	text := sp.Name + "'s space.yml needs your review"
 	return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 			layout.Flexed(1, u.Area("settings:team-wait", func(gtx layout.Context) layout.Dimensions {
@@ -526,9 +526,6 @@ func (u *UI) SpaceEdits() map[string]string {
 	}
 	if f.AccountChanged() {
 		out["account"] = shipview.YamlText(f.AccountName())
-	}
-	if d.sandbox.NetworkHeld() {
-		return out
 	}
 	was, now := values(spacefile.Config{Sandbox: d.sandbox.Loaded}), values(spacefile.Config{Sandbox: d.sandbox.Sb})
 	for k, v := range now {

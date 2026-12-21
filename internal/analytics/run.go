@@ -107,6 +107,8 @@ func (r *Recorder) run(ctx context.Context) {
 			return
 		case <-t.C:
 			r.step(ctx)
+		case <-r.kick:
+			r.save()
 		}
 	}
 }
@@ -125,6 +127,9 @@ func (r *Recorder) step(ctx context.Context) {
 		if err := s.forget(r.cfg.Now()); err != nil {
 			r.Bug()
 		}
+		r.mu.Lock()
+		r.dirty = true
+		r.mu.Unlock()
 	}
 	now := r.cfg.Now()
 	if trigger, ok := r.due(now, r.lastDaily(s, now)); ok {
@@ -221,6 +226,12 @@ func (r *Recorder) save() {
 		return
 	}
 	if rep := r.snapshot(); rep != nil {
+		r.mu.Lock()
+		first := !r.factsGiven
+		r.mu.Unlock()
+		if first && r.cfg.EnvironmentNow != nil {
+			rep.Environment = r.cfg.EnvironmentNow()
+		}
 		err := r.writing(rep.GetInstallId(), func(s store) error { return s.setMessage(pendingFile, rep) })
 		if err != nil {
 			r.Bug()

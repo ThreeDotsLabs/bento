@@ -18,10 +18,16 @@ type opencodeCreds struct {
 }
 
 func (a *App) tickOpencodeSignIns(now time.Time) {
-	if !a.State.Settings.OpencodeSignInBoxed || a.ExportOpencodeCredentials == nil || a.opencodeCreds.reading {
+	if a.ExportOpencodeCredentials == nil || a.opencodeCreds.reading {
 		return
 	}
-	var to []agent.OpencodeSignIns
+	hand := a.State.Settings.OpencodeSignInBoxed
+	type tab struct {
+		srv        agent.OpencodeSignIns
+		carried    bool
+		copiesKeys bool
+	}
+	var to []tab
 	for id, s := range a.sessions.each() {
 		if s.exited || s.opencodeSignIns || !a.opencodeBoxed(id) {
 			continue
@@ -31,7 +37,8 @@ func (a *App) tickOpencodeSignIns(now time.Time) {
 			continue
 		}
 		s.opencodeSignIns = true
-		to = append(to, srv)
+		pl, _ := a.State.PlaceOfPane(id)
+		to = append(to, tab{srv: srv, carried: pl.HoldsOpencodesOwnSignIn(), copiesKeys: pl.CopiesOpencodesKeys()})
 	}
 	if len(to) == 0 {
 		return
@@ -51,9 +58,32 @@ func (a *App) tickOpencodeSignIns(now time.Time) {
 			}
 		}
 		if err == nil {
-			for _, srv := range to {
-				if n, err := srv.ImportCredentials(ctx, creds); err != nil {
-					slog.Info("handing OpenCode's sign-ins over", "took", n, "err", err)
+			if !fresh {
+				now := a.clock()
+				a.keys.carriedSignIns.Keep(creds, now, now.Add(opencodeTokensFor))
+			}
+			browsers := agent.NotCopyable(creds)
+			stands := agent.StandInsOf(creds)
+			for _, t := range to {
+				if n, err := t.srv.ForgetCopies(ctx, browsers); n > 0 || err != nil {
+					slog.Info("taking copies of this Mac's OpenCode browser sign-ins back", "gone", n, "err", err)
+				}
+				if t.carried {
+					if n, err := t.srv.GiveStandIns(ctx, stands); err != nil {
+						slog.Info("giving OpenCode the stand-ins of this Mac's sign-ins", "gave", n, "err", err)
+					}
+				}
+				if !t.copiesKeys {
+					if n, err := t.srv.ForgetKeyCopies(ctx, agent.KeyIDs(creds)); n > 0 || err != nil {
+						slog.Info("taking copies of this Mac's OpenCode keys back", "gone", n, "err", err)
+					}
+					continue
+				}
+				if !hand {
+					continue
+				}
+				if n, err := t.srv.ImportCredentials(ctx, creds); err != nil {
+					slog.Info("handing OpenCode's keys over", "took", n, "err", err)
 				}
 			}
 		}

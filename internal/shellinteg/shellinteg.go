@@ -118,3 +118,70 @@ func lookup(getenv func(string) string, key string) (string, bool) {
 	v := getenv(key)
 	return v, v != ""
 }
+
+const wrapperScript = `#!/bin/sh
+# bento: a launch script around %[1]s (Settings › Accounts › Agent
+# types), typed in a bento shell tab: bento starts it in %[1]s's place
+# as its agent, or runs it as typed (agent.RunTyped).
+name=$(basename "$0")
+if [ -x "${BENTO_TYPED_AGENT:-}" ]; then
+  exec "$BENTO_TYPED_AGENT" typed-agent --as %[1]s "$name" "$@"
+fi
+here=$(dirname "$0")
+IFS=:
+for d in $PATH; do
+  [ "$d" = "$here" ] && continue
+  [ -x "$d/$name" ] && exec "$d/$name" "$@"
+done
+echo "$name: command not found" >&2
+exit 127
+`
+
+func Wrappers(fsys files.FS, dir string, wrappers map[string]string) error {
+	typed := Typed(dir)
+	entries, err := fsys.ReadDir(typed)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if _, keep := wrappers[e.Name()]; !keep && !ownScript(e.Name()) {
+			if err := fsys.Remove(filepath.Join(typed, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	for name, around := range wrappers {
+		if !WrapperName(name) || ownScript(name) {
+			continue
+		}
+		want := []byte(fmt.Sprintf(wrapperScript, around))
+		dst := filepath.Join(typed, name)
+		if have, err := fsys.ReadFile(dst); err == nil && bytes.Equal(have, want) && modeOK(fsys, dst, filepath.Join(typedFolder, name)) {
+			continue
+		}
+		if err := fsys.WriteFile(dst, want, 0o755); err != nil {
+			return fmt.Errorf("writing the script of %s: %w", name, err)
+		}
+		if err := fsys.Chmod(dst, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func WrapperName(name string) bool {
+	if name == "" || name[0] == '.' {
+		return false
+	}
+	for _, r := range name {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func ownScript(name string) bool {
+	_, err := startup.ReadFile("files/" + typedFolder + "/" + name)
+	return err == nil
+}

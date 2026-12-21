@@ -501,7 +501,7 @@ func (a *App) moveCutAlone(now time.Time, pane, to core.ID, why error) {
 }
 
 func (a *App) remEnvCopyOfMove(pane core.ID, fresh bool) (core.RemEnv, remEnvCopy, bool) {
-	if !fresh {
+	if !fresh && !a.exportCarries(pane) {
 		return a.remEnvCopyOf(pane)
 	}
 	_, wt, _, ok := a.State.Pane(pane)

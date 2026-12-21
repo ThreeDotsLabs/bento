@@ -78,6 +78,9 @@ func writeFileAtomic(name string, b []byte, mode os.FileMode) error {
 }
 
 func opensAnthropic(r *remenvv1.StartAgentRequest) bool {
+	if r.GetShell() {
+		return signInAccount(r.GetAccount())
+	}
 	if codexStart(r) || ownTypeStart(r) || r.GetOpencodeConfig() != "" || len(r.GetProviders()) > 0 {
 		return false
 	}

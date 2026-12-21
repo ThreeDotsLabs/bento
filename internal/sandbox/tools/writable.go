@@ -28,12 +28,19 @@ func reserved(name string) bool {
 	return slices.Contains(reservedNames, strings.TrimRight(strings.ToLower(name), ". "))
 }
 
+func ReservedName(name string) string {
+	if !reserved(name) {
+		return ""
+	}
+	return fmt.Sprintf("%q is a program Bento or the agents run: a space's tool never takes its name", name)
+}
+
 func reservedOnPath(name string, e Entry, pick bool) string {
 	refuse := func(what, n string) string {
 		return fmt.Sprintf("%s %q is a program Bento or the agents run: a space's tool never puts one by that name on PATH", what, n)
 	}
 	if !pick && reserved(name) {
-		return fmt.Sprintf("%q is a program Bento or the agents run: a space's tool never takes its name", name)
+		return ReservedName(name)
 	}
 	if FromNpm(name, e) {
 		pkg := NpmPackage(name, e)

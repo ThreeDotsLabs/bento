@@ -33,6 +33,9 @@ const (
 	cardDotKeyboard = "ask:keyboard"
 	cardMoreSession = "concierge-allow-session"
 	cardMoreShow    = "agent-allow-show"
+	cardMoreTab     = "agent-allow-tab"
+	cardMoreSpace   = "agent-allow-space"
+	cardDotTurnOff  = "changes:"
 )
 
 func (u *ShipView) SheetTitle(card core.ApprovalCard, overview bool) (string, bool) {
@@ -169,6 +172,22 @@ func (u *ShipView) CardSheet(gtx layout.Context, card, newer core.ApprovalCard, 
 			a.More = append(a.More, asksheet.Item{ID: cardMoreShow, Label: offer.Label,
 				Line: offer.Words.Line() + " " + uiview.UpperFirst(offer.Words.Not) + ".", Grants: true})
 		}
+		if offer, ok := u.State().ChangeAllowOffer(card); ok && card.Blocked() == "" && !behind {
+			a.More = append(a.More,
+				asksheet.Item{ID: cardMoreTab, Label: offer.Tab.Label, Line: offer.Tab.Line(), Grants: true},
+				asksheet.Item{ID: cardMoreSpace, Label: offer.Space.Label, Line: offer.Space.Line(), Caution: true})
+		}
+	}
+	if card.Open() && !behind {
+		for _, off := range u.State().ChangeOffOffers(card) {
+			a.Dots = append(a.Dots, asksheet.Item{ID: cid + ":" + cardDotTurnOff + off.ID, Label: off.Label, Line: off.Line})
+		}
+		if line, ok := u.State().CardTallyLine(card, gtx.Now); ok && a.Yes.Label != "" {
+			a.Aside = asksheet.Aside{Text: line.Text, Link: line.Link, Opens: "more", LightAt: cardMoreSpace}
+			if line.Discarded {
+				a.Aside.Opens, a.Aside.LightAt = "dots", cid+":"+cardDotTurnOff+line.OffID
+			}
+		}
 	}
 	if wt != "" && a.Yes.Label != "" {
 		a.Other = a.Yes
@@ -252,6 +271,10 @@ func (u *ShipView) cardSheetPress(gtx layout.Context, card core.ApprovalCard, o 
 			if card.Open() && card.Blocked() == "" && !o.Deaf {
 				u.Sink().Push(core.ApproveCard{CardID: card.ID, AllowShow: true, At: gtx.Now})
 			}
+		case cardMoreTab, cardMoreSpace:
+			if card.Open() && card.Blocked() == "" && !o.Deaf {
+				u.Sink().Push(core.ApproveCard{CardID: card.ID, AllowTab: press.ID == cardMoreTab, AllowSpace: press.ID == cardMoreSpace, At: gtx.Now})
+			}
 		}
 	case asksheet.PressDots:
 		if row := openThreadOf(press.ID); row != "" {
@@ -262,6 +285,14 @@ func (u *ShipView) cardSheetPress(gtx layout.Context, card core.ApprovalCard, o 
 				}
 				if wt, ok := u.rowPRWorktree(card, it); ok {
 					u.Sink().Push(core.OpenPR{WorktreeID: wt, Number: n, As: core.TabPR, At: core.ID(it.Param("thread"))})
+				}
+			}
+			return
+		}
+		if id, ok := strings.CutPrefix(press.ID, cid+":"+cardDotTurnOff); ok {
+			for _, off := range u.State().ChangeOffOffers(card) {
+				if off.ID == id && card.Open() && !o.Deaf {
+					u.Sink().Push(core.TurnChangesOff{CardID: card.ID, Groups: off.Groups, At: gtx.Now})
 				}
 			}
 			return

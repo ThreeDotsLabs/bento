@@ -11,6 +11,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/filepick"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -74,18 +75,6 @@ func (s *githubSettings) commands(st *core.State) []core.Command {
 		cmds = append(cmds, core.SetStarAskOff{Off: !s.starAsk.Value})
 	}
 	return cmds
-}
-
-func (u *SettingsView) githubOwnRepo(sp core.Space) string {
-	if u.Pulls() == nil {
-		return ""
-	}
-	for _, wt := range sp.Worktrees {
-		if list, ok := u.Pulls().PullRequests(wt.ID); ok && list.Repo.Name != "" {
-			return list.Repo.String()
-		}
-	}
-	return ""
 }
 
 func (u *SettingsView) githubPage(gtx layout.Context) layout.Dimensions {
@@ -172,14 +161,6 @@ func githubGrantKey(g core.GitHubGrant) string {
 	return k
 }
 
-func githubReadsSentence(space, own string) string {
-	where := "this space's own repositories"
-	if own != "" {
-		where = own + " and this space's other remotes"
-	}
-	return "Every agent in " + space + " can read " + where + " and any public repository without asking: code, issues, pull requests, CI runs and job logs, checks, releases, security alerts and discussions, until you change it here. Another private repository asks first. Agents can't comment, push, approve or merge through it: those wait on a card."
-}
-
 func (u *SettingsView) taskAgents(wt core.Worktree) (who string, many bool) {
 	var names []string
 	for _, ag := range u.State().Agents {
@@ -225,8 +206,8 @@ func (u *SettingsView) githubAccountRows(b *PageRows) {
 		}
 		control = besides(u.plainWords("github-signed-in", who, false), u.smallButton(&s.signOut, "btn:github-sign-out", "Sign Out"))
 	}
-	b.Row(LookRow{ID: "btn:github-sign-in", Label: "Account", Named: core.GitHubSignInLabel, Control: control, Line: "Agents never see it; a push goes with git's own credentials."},
-		"Used by bento to read, open, and merge issues and pull requests. Agents can still work and commit when signed out. Git pushes use git's own credentials (gh auth setup-git for HTTPS, or SSH keys); test push access on each space's GitHub page.")
+	b.Row(LookRow{ID: "btn:github-sign-in", Label: "Account", Named: core.GitHubSignInLabel, Control: control, Line: oswords.Say("Agents never see it; a push goes with git's own credentials, or with this sign-in where git on this Mac has none for github.com.")},
+		oswords.Say("Used by bento to read, open, and merge issues and pull requests, and to push to github.com where git on this Mac has no password for it. Agents can still work and commit when signed out. Git pushes use git's own credentials first (a credential helper, such as the Keychain's or gh auth setup-git, or SSH keys); test push access on each space's GitHub page."))
 }
 
 func (u *SettingsView) githubCloneRows(b *PageRows, own string) {

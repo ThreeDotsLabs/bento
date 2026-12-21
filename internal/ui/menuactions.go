@@ -10,6 +10,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/localcmd"
+	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/search"
@@ -83,7 +84,13 @@ func (u *UI) menuActions(gtx layout.Context) []search.SearchItem {
 				switch {
 				case pane.Kind == core.PaneEditor:
 					at.source, at.about = "editor", "editor "+tab.Title
-					add(at, u.Code.MenuItems(&u.CodeView, u.Code.State(pane.ID), wt))
+					st := u.Code.State(pane.ID)
+					add(at, u.Code.MenuItems(&u.CodeView, st, wt))
+					if st != nil {
+						if ls := u.LangStatus(st); codeview.LangText(ls) != "" {
+							add(at, u.LangMenu(st, ls))
+						}
+					}
 				case t != nil:
 					at.source, at.about = "terminal", "terminal "+tab.Title
 					add(at, withoutAgentGroup(u.TermMenu(gtx, u.Term.State(pane.ID), t, pane)))

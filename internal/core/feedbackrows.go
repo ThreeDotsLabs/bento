@@ -130,6 +130,7 @@ var paneKindWords = map[PaneKind]string{
 	PaneSignIn:    "a sign-in tab",
 	PaneShip:      "a Ship tab",
 	PaneUsage:     "the Usage tab",
+	PaneWhatsNew:  "the What's New tab",
 	PaneFeedback:  "the Share Feedback tab",
 }
 

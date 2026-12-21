@@ -59,7 +59,7 @@ var (
 	permSegWords = LevelWords
 )
 
-var permLegend = [3][2]string{{"Allow", "without asking"}, {"Ask", "a prompt each time"}, {"Off", "never"}}
+var permLegend = [3][2]string{{"Allow", "without asking"}, {"Ask", "a read asks above the agent's terminal, a change goes on its card"}, {"Off", "never, and the agent is told"}}
 
 func segOf(r core.MCPRule) int {
 	switch r {
@@ -111,6 +111,13 @@ const (
 	elemList
 	elemGrant
 	elemNowNote
+	elemPageHead
+	elemLead
+	elemChangesRow
+	elemChangesMore
+	elemChangesLink
+	elemAlwaysHead
+	elemAlways
 )
 
 func grantsPrint(sp *core.Space) uint64 {
@@ -226,6 +233,8 @@ func (u *SettingsView) permsBuild(f *SpaceMCPForm, sp *core.Space, plan mcp.Spac
 	case PermChosenAll:
 		u.permsAllElems(f, sp, staged)
 	case PermChosenGitHub:
+	case PermChosenBento:
+		u.permsBentoElems(f, sp)
 	default:
 		if s, ok := v.Server(p.Chosen); ok {
 			u.permsToolElems(f, s)
@@ -616,6 +625,36 @@ func (u *SettingsView) permsLand(gtx layout.Context, f *SpaceMCPForm, v *uiview.
 		l.Row, l.Mark = "settings:github-row:"+u.githubRowFor(f, l.Read.Repo), uiview.LiveRow{Lit: true}
 		return
 	}
+	switch l.Server {
+	case "github":
+		l.Pending = false
+		p.Choose(PermChosenGitHub)
+		return
+	case core.BentoServer:
+		p.Choose(PermChosenBento)
+		if p.View.Seen.Chosen != PermChosenBento {
+			u.WakeAt(gtx.Now)
+			return
+		}
+		if l.Tool != "" && !f.changesAll {
+			f.changesAll = true
+			f.edited++
+			u.WakeAt(gtx.Now)
+			return
+		}
+		l.Pending = false
+		id := PermBentoRow
+		if l.Tool != "" {
+			id = PermBentoToolRow(l.Tool)
+		}
+		l.Row, l.Mark = id, uiview.LiveRow{Lit: true}
+		for i, e := range v.Elems {
+			if e.Id == id {
+				p.Pane.Position = layout.Position{First: max(0, i-3)}
+			}
+		}
+		return
+	}
 	if _, ok := v.Server(l.Server); !ok {
 		if v.Built && len(v.Servers) > 0 {
 			l.Pending = false
@@ -657,9 +696,6 @@ const permNameMin unit.Dp = 72
 const permsHeadRows = 2
 
 func (u *SettingsView) permsIntro(gtx layout.Context, f *SpaceMCPForm, sp core.Space, plan mcp.SpacePlan, planned bool) layout.Dimensions {
-	if f.Perms.Chosen == PermChosenGitHub {
-		return layout.Dimensions{}
-	}
 	tail := "A change holds from each agent's next call."
 	reach := ""
 	if planned && !plan.Sandboxed {
@@ -687,7 +723,9 @@ func (u *SettingsView) permsPanes(gtx layout.Context, d SettingsDialog, f *Space
 		if f.Perms.Chosen == PermChosenGitHub {
 			return u.permsGitHubPane(gtx, d, sp)
 		}
-		return u.permsPane(gtx, f, sp, plan, v, statuses)
+		return u.Area("perms-pane", func(gtx layout.Context) layout.Dimensions {
+			return u.permsPane(gtx, f, sp, plan, v, statuses)
+		})(gtx)
 	}
 	if size.X >= gtx.Dp(permsListWidth+permsPaneMin) {
 		return u.permsPanesGrouped(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -715,6 +753,9 @@ func (u *SettingsView) permsLeft(v *uiview.PermsView, statuses []uiview.McpStatu
 	out = append(out, uiview.PermLeft{Server: -1})
 	for sec := range permSections {
 		var rows []uiview.PermLeft
+		if sec == permThrough {
+			rows = append(rows, uiview.PermLeft{Server: -4})
+		}
 		if sec == permThrough && v.Github {
 			rows = append(rows, uiview.PermLeft{Server: -3})
 		}
@@ -755,7 +796,9 @@ func (u *SettingsView) permsList(gtx layout.Context, f *SpaceMCPForm, sp core.Sp
 		case -1:
 			line = v.TotalWords
 		case -3:
-			key, id, name, line = PermChosenGitHub, "perms-server:github", "github", "bento's own · reads on GitHub"
+			key, id, name, line = PermChosenGitHub, "perms-server:github", "github", "bento's own · reads and changes on GitHub"
+		case -4:
+			key, id, name, line = PermChosenBento, "perms-server:bento", "bento", "what agents change through bento"
 		default:
 			s, st := v.Servers[r.Server], statuses[r.Server]
 			key, id, name = s.Key, s.Id, s.Name
@@ -824,7 +867,7 @@ func (u *SettingsView) permsPane(gtx layout.Context, f *SpaceMCPForm, sp core.Sp
 	var s *uiview.PermServer
 	var st uiview.McpStatus
 	head := 0
-	if p.Chosen != PermChosenAll {
+	if p.Chosen != PermChosenAll && p.Chosen != PermChosenBento {
 		for i := range v.Servers {
 			if v.Servers[i].Key == p.Chosen {
 				s, st = &v.Servers[i], statuses[i]
@@ -844,7 +887,7 @@ func (u *SettingsView) permsPane(gtx layout.Context, f *SpaceMCPForm, sp core.Sp
 		}
 	}()
 	wells := permWells(v.Elems)
-	return u.OverlayList(gtx, &p.Pane, head+len(v.Elems), func(gtx layout.Context, i int) layout.Dimensions {
+	return u.OverlayPageList(gtx, &p.Pane, head+len(v.Elems), func(gtx layout.Context, i int) layout.Dimensions {
 		gtx.Constraints.Max.X -= gtx.Dp(permsPaneGutter)
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		switch {
@@ -860,7 +903,16 @@ func (u *SettingsView) permsPane(gtx layout.Context, f *SpaceMCPForm, sp core.Sp
 			top = 12
 		}
 		return layout.Inset{Top: top}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return u.permsElemIn(gtx, f, sp, v, s, e, focused && p.Cursor == k, wellOf(wells, k))
+			part := wellOf(wells, k)
+			switch e.Kind {
+			case elemChangesRow:
+				return u.permsChangesRow(gtx, f, sp, v, statuses, e, part)
+			case elemAlwaysHead, elemAlways:
+				return u.permsAlwaysRow(gtx, e, part)
+			case elemChangesMore:
+				return u.permsChangesMore(gtx, f, e, part, focused && p.Cursor == k)
+			}
+			return u.permsElemIn(gtx, f, sp, v, s, e, focused && p.Cursor == k, part)
 		})
 	})
 }
@@ -1069,6 +1121,14 @@ func (u *SettingsView) permsElemIn(gtx layout.Context, f *SpaceMCPForm, sp core.
 		return u.Area(e.Id, u.NoteColour(e.Text, ink))(gtx)
 	case elemNowNote:
 		return layout.Dimensions{}
+	case elemPageHead:
+		return u.permsPageHead(gtx, e)
+	case elemLead:
+		return u.Area(e.Id, u.NoteColour(e.Text, theme.Text))(gtx)
+	case elemChangesLink:
+		return u.KeyedRow(gtx, cursor, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
+			return u.permsChangesLink(gtx, f, sp, e)
+		})
 	case elemSummary:
 		return u.permsSummary(gtx, f, s, e)
 	case elemWho:
@@ -1359,6 +1419,8 @@ func (u *SettingsView) permsClicks(gtx layout.Context, d SettingsDialog, f *Spac
 			continue
 		}
 		switch e.Kind {
+		case elemChangesRow, elemChangesMore, elemChangesLink, elemAlwaysHead, elemAlways:
+			continue
 		case elemList:
 			if w.Row.Clicked(gtx) {
 				p.Choose(e.Server)
@@ -1477,6 +1539,8 @@ func (u *SettingsView) permsKeys(gtx layout.Context, d SettingsDialog, f *SpaceM
 				keys = append(keys, PermChosenAll)
 			case -3:
 				keys = append(keys, PermChosenGitHub)
+			case -4:
+				keys = append(keys, PermChosenBento)
 			case -2:
 			default:
 				keys = append(keys, v.Servers[r.Server].Key)
@@ -1520,7 +1584,14 @@ func (u *SettingsView) permsKeys(gtx layout.Context, d SettingsDialog, f *SpaceM
 			return false
 		}
 		stops := func(i int) bool {
-			return controls(i) || i >= 0 && i < len(v.Elems) && (v.Elems[i].Kind == elemGrant || v.Elems[i].Kind == elemList)
+			if i < 0 || i >= len(v.Elems) {
+				return false
+			}
+			switch v.Elems[i].Kind {
+			case elemGrant, elemList, elemChangesMore, elemChangesLink:
+				return true
+			}
+			return controls(i)
 		}
 		switch e.Name {
 		case key.NameUpArrow, key.NameDownArrow:
@@ -1540,7 +1611,7 @@ func (u *SettingsView) permsKeys(gtx layout.Context, d SettingsDialog, f *SpaceM
 				if stops(i) {
 					p.Cursor, p.Touched, moved = i, v.Elems[i].Id, true
 					head := 0
-					if p.Chosen != PermChosenAll {
+					if p.Chosen != PermChosenAll && p.Chosen != PermChosenBento {
 						head = permsHeadRows
 					}
 					if pos := &p.Pane.Position; head+i < pos.First || head+i >= pos.First+pos.Count {
@@ -1564,6 +1635,11 @@ func (u *SettingsView) permsKeys(gtx layout.Context, d SettingsDialog, f *SpaceM
 					u.Sink().Push(core.RevokeGrant{Grant: el.Grant.Ref, At: time.Now()})
 				case elemList:
 					p.Choose(el.Server)
+				case elemChangesMore:
+					f.changesAll = true
+					f.edited++
+				case elemChangesLink:
+					u.permsGoTo(f, sp, el.Server)
 				default:
 					u.permsAct(f, sp, el)
 				}
@@ -1604,7 +1680,7 @@ const permCursorHead = -2
 
 func (f *SpaceMCPForm) PermsKeyTargets() []event.Tag {
 	out := []event.Tag{&f.Perms.ListKeys, &f.Perms.PaneKeys}
-	if v := f.Perms.View; f.Perms.Chosen != PermChosenAll && f.Perms.Chosen != PermChosenGitHub {
+	if v := f.Perms.View; f.Perms.Chosen != PermChosenAll && f.Perms.Chosen != PermChosenGitHub && f.Perms.Chosen != PermChosenBento {
 		if s, ok := v.Server(f.Perms.Chosen); ok && len(s.Tools) >= permFilterFrom {
 			out = append(out, &f.Perms.Filter)
 		}
@@ -1629,16 +1705,23 @@ func (u *SettingsView) permsGitHubPane(gtx layout.Context, d SettingsDialog, sp 
 			}
 		}
 	}
+	wells := make([]int, len(b.rows))
+	for i, r := range b.rows {
+		wells[i] = r.well
+	}
 	pane := func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: 14, Right: 4, Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return u.MaterialList(gtx, &p.Pane, len(b.rows), func(gtx layout.Context, i int) layout.Dimensions {
+		return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return u.OverlayPageList(gtx, &p.Pane, len(b.rows), func(gtx layout.Context, i int) layout.Dimensions {
 				r := b.rows[i]
-				return layout.Inset{Top: r.top, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Max.X -= gtx.Dp(permsPaneGutter)
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				w := func(gtx layout.Context) layout.Dimensions { return InWell(gtx, wellOf(wells, i), r.w) }
+				return layout.Inset{Top: r.top}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					if i != marked {
-						return r.w(gtx)
+						return w(gtx)
 					}
 					m := op.Record(gtx.Ops)
-					dims := r.w(gtx)
+					dims := w(gtx)
 					call := m.Stop()
 					a := u.AgeLit(gtx, &p.Land.Mark, true, uiview.CardLiveMode(u.ReduceMotion()))
 					if p.Land.Mark.Lit {
@@ -1660,11 +1743,11 @@ func (u *SettingsView) permsGitHubPane(gtx layout.Context, d SettingsDialog, sp 
 func (u *SettingsView) githubRowFor(f *SpaceMCPForm, repo string) string {
 	sp, _ := u.State().Space(f.Loaded)
 	for _, r := range sp.GitHub {
-		if r.Matches(repo) {
+		if !r.EveryOther() && r.Matches(repo) {
 			return r.Repo
 		}
 	}
-	return core.EveryOtherRepo
+	return core.EveryOtherPrivate
 }
 
 const (

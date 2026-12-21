@@ -61,17 +61,20 @@ type keyCall struct {
 }
 
 type keys struct {
-	mu           sync.Mutex
-	panes        map[core.ID]keyBinding
-	providers    map[core.ID]map[core.Provider]keyBinding
-	cache        map[core.ID]keyEntry
-	inflight     map[core.ID]*keyCall
-	signIns      map[core.AgentKind]signInEntry
-	signInMu     sync.Mutex
-	terminalSeen map[core.AgentKind][32]byte
-	terminalGen  int
-	failed       map[core.ID]keyTrouble
-	ca           *agentCA
+	mu             sync.Mutex
+	panes          map[core.ID]keyBinding
+	providers      map[core.ID]map[core.Provider]keyBinding
+	tunnels        map[core.ID]tunnelRule
+	carried        map[core.ID][]string
+	cache          map[core.ID]keyEntry
+	inflight       map[core.ID]*keyCall
+	signIns        map[core.AgentKind]signInEntry
+	signInMu       sync.Mutex
+	carriedSignIns agent.CarriedSignIns
+	terminalSeen   map[core.AgentKind][32]byte
+	terminalGen    int
+	failed         map[core.ID]keyTrouble
+	ca             *agentCA
 }
 
 const (
@@ -232,6 +235,19 @@ func (a *App) unbindKey(paneID core.ID) {
 func (a *App) unbindPane(paneID core.ID) {
 	a.unbindKey(paneID)
 	a.unbindProviders(paneID)
+	a.keys.mu.Lock()
+	delete(a.keys.tunnels, paneID)
+	delete(a.keys.carried, paneID)
+	a.keys.mu.Unlock()
+}
+
+func (a *App) setShellTunnel(paneID core.ID, r tunnelRule) {
+	a.keys.mu.Lock()
+	defer a.keys.mu.Unlock()
+	if a.keys.tunnels == nil {
+		a.keys.tunnels = map[core.ID]tunnelRule{}
+	}
+	a.keys.tunnels[paneID] = r
 }
 
 func (a *App) keyFor(ctx context.Context, paneID core.ID) (string, error) {
@@ -342,12 +358,12 @@ func (a *App) fetchKey(ctx context.Context, b keyBinding) (secrets.Value, error)
 		if acc.Project() {
 			keep = append([]string{b.dir}, a.agentWrites(acc.SpaceID, b.dir, b.agents.Sandbox)...)
 			if in := secrets.Inside(keep, home, acc.Value, a.Files.EvalSymlinks); in != "" {
-				return secrets.Value{}, secrets.Written(home, b.agents.Space, acc.Value, in)
+				return secrets.Value{}, secrets.Written(home, b.agents.Space, acc.Value, in, a.Files.EvalSymlinks)
 			}
 		}
 		raw, err = src.File(acc.Value, keep)
 		if in := (*files.InsideError)(nil); errors.As(err, &in) {
-			return secrets.Value{}, secrets.Written(home, b.agents.Space, acc.Value, in.Folder)
+			return secrets.Value{}, secrets.Written(home, b.agents.Space, acc.Value, in.Folder, a.Files.EvalSymlinks)
 		}
 	case core.WayScript:
 		if len(acc.Sources) > 0 {
@@ -528,13 +544,7 @@ func (a *App) handOverKey(paneID core.ID, kind core.AgentKind, sp core.Space, on
 }
 
 func (a *App) startsOn(paneID core.ID, kind core.AgentKind, resume bool) (core.Account, bool) {
-	acc, src, ok := a.State.AccountFor(paneID, kind)
-	if _, _, p, found := a.State.Pane(paneID); found && resume && p.AccountRan != "" && src == core.AccountFromDefault {
-		if ran, known := a.State.Account(p.AccountRan); known && ran.Agent.Name() == kind.Name() {
-			acc, ok = ran, true
-		}
-	}
-	return acc, ok
+	return a.State.StartsOn(paneID, kind, resume)
 }
 
 func (a *App) bindAccount(paneID core.ID, kind core.AgentKind, sp core.Space, acc core.Account, ok, onMac bool) agent.AccountKey {

@@ -47,6 +47,7 @@ func clientCapabilities() map[string]any {
 			"documentSymbol":     map[string]any{"hierarchicalDocumentSymbolSupport": true},
 			"selectionRange":     map[string]any{},
 			"formatting":         map[string]any{},
+			"rangeFormatting":    map[string]any{},
 			"typeHierarchy":      map[string]any{},
 			"publishDiagnostics": map[string]any{"versionSupport": true},
 			"semanticTokens": map[string]any{
@@ -374,5 +375,11 @@ func (c *Client) Subtypes(ctx context.Context, item TypeHierarchyItem) ([]TypeHi
 func (c *Client) Formatting(ctx context.Context, uri string, opts FormattingOptions) ([]TextEdit, error) {
 	var out []TextEdit
 	err := c.call(ctx, "textDocument/formatting", map[string]any{"textDocument": docID{uri}, "options": opts}, &out)
+	return out, err
+}
+
+func (c *Client) RangeFormatting(ctx context.Context, uri string, r Range, opts FormattingOptions) ([]TextEdit, error) {
+	var out []TextEdit
+	err := c.call(ctx, "textDocument/rangeFormatting", map[string]any{"textDocument": docID{uri}, "range": r, "options": opts}, &out)
 	return out, err
 }

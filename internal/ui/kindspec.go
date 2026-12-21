@@ -97,6 +97,7 @@ func init() {
 		core.KindKillAgent:          {sections: killSections, look: (*UI).killLook},
 		core.KindCloseTab:           {sections: closeTabSections, look: (*UI).closeTabLook},
 		core.KindRename:             {nothing: "the old name and the new one are its title: nothing else changes", look: titleLook},
+		core.KindFormatFile:         {nothing: "the file is its title, its formatter and worktree its line: nothing else changes", look: titleLook},
 		core.KindRemoveWorktree:     {sections: removeSections, look: (*UI).removeLook},
 		core.KindMoveChanges:        {sections: moveChangesSections, look: (*UI).moveChangesLook},
 		core.KindRollback:           {sections: filesToolSections, look: (*UI).rollbackLook},

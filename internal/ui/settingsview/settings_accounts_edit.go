@@ -391,7 +391,7 @@ func (u *SettingsView) spaceSaveFoot() layout.Widget {
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									if sp.NoGit {
-										return u.levelSegmentGreyed(gtx, look, segH, &p.saveFor[0], "account-save-for:team", "The team", noGitWhy(sp.Name), p.team)
+										return u.levelSegmentGreyed(gtx, look, segH, &p.saveFor[0], "account-save-for:team", "The team", noGitWhy(sp.Name), p.team, false)
 									}
 									return u.levelSegment(gtx, look, segH, &p.saveFor[0], "account-save-for:team", "The team", p.team)
 								}),

@@ -271,7 +271,7 @@ func Now(st *core.State, sp core.Space, wt core.Worktree, p core.Pane, had core.
 	if r.DirRead {
 		now.Dir = r.Dir
 	}
-	if acc, _, ok := st.AccountFor(p.ID, had.Kind); ok && had.Account != "" {
+	if acc, ok := st.StartsOn(p.ID, had.Kind, true); ok && had.Account != "" {
 		now.Account = acc.ID
 	}
 	picked := p.SandboxPick != nil && *p.SandboxPick != sp.Sandbox.Type
@@ -288,9 +288,20 @@ func Now(st *core.State, sp core.Space, wt core.Worktree, p core.Pane, had core.
 		}
 	}
 	if r.Plan != nil && had.MCP != nil {
+		elsewhere := wt.Path != sp.Path || dirOf(had.Dir) != "."
 		now.MCP = nil
+		if elsewhere {
+			for _, x := range had.MCP {
+				if x.Source == string(mcp.FromLocal) {
+					now.MCP = append(now.MCP, x)
+				}
+			}
+		}
 		for _, x := range r.Plan.Uses {
-			use := core.MCPServerUse{Name: x.Name, Hash: x.Hash(), Route: string(x.Route), Why: x.Why}
+			if elsewhere && x.Source == mcp.FromLocal {
+				continue
+			}
+			use := core.MCPServerUse{Name: x.Name, Hash: x.Hash(), Source: string(x.Source), Route: string(x.Route), Why: x.Why}
 			if mcp.Route(use.Route) == mcp.Off {
 				if _, on := st.MCPConsented(sp.ID, wt.ID, use.Name, use.Hash); on {
 					use.Route = string(mcp.ThroughBento)

@@ -9,4 +9,14 @@ type PathOpts struct {
 	Take          func(text, picked string) string
 	Lines         bool
 	Row           bool
+	Counted       func(ChooseEnd)
 }
+
+type ChooseEnd int
+
+const (
+	ChooseOpened ChooseEnd = iota
+	ChoosePicked
+	ChooseCancelled
+	ChooseFailed
+)

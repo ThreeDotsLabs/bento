@@ -12,7 +12,7 @@ var docsTools = []Tool{
 		Description: "Searches bento's own docs, built into this bento, so they say what the version that runs does. " +
 			"Use it for any question about bento itself: how a feature works and why it is built that way, what a setting does, what a message bento showed means, why bento refused something, how to do a task with bento's tools. " +
 			"Search with bento's words: a setting's key (sandbox.runs-in), a tool's name (remove_worktrees), a label or a menu (Verify Sandbox Isolation), a message as bento showed it, or a few words of the question; the docs are in English. " +
-			"Quote a phrase that must be there whole (\"No local network\"). " +
+			"Quote a phrase that must be there whole (\"HTTPS and listed ports\"). " +
 			"Each result is a section: id (pass it to read_docs), title (the page and the headings down to the section), kind (Tutorial, Use case, Feature guide, How it works, Reference), url (the section on bento's site, to give the user) and a snippet; more_on_page counts the page's other matching sections. " +
 			"note says when a word was read as another the docs have, or what to try when nothing matched. " +
 			"Read the section with read_docs before you answer from it; when nothing matches, say the docs don't cover it rather than guess. Reads only.",

@@ -53,9 +53,6 @@ func (a *App) toolSpace(ctx context.Context, caller concierge.Caller, name strin
 	var sp core.Space
 	var err error
 	if lerr := a.onLoop(ctx, func() {
-		if err = a.notAnAgentTab(caller); err != nil {
-			return
-		}
 		sp, err = a.findSpace(a.scopeOf(caller.ID), name)
 	}); lerr != nil {
 		return core.Space{}, lerr
@@ -211,8 +208,6 @@ func (a *App) getToolSource(ctx context.Context, caller concierge.Caller, raw js
 			a.waitingOf(sp.ID, name, out)
 			return out, nil
 		}
-	} else if err := a.onLoop(ctx, func() { _ = a.notAnAgentTab(caller) }); err != nil {
-		return nil, err
 	}
 	if s := strings.TrimSpace(args.Source); s != "" {
 		facts, err := a.freezer().Preview(ctx, FreezeRequest{Name: name, Spec: "latest", Source: s})

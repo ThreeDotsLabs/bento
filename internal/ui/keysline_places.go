@@ -115,6 +115,7 @@ var (
 	}}
 	entryNarrower = lineEntry{id: "resize-narrower", action: keymap.ResizeNarrower, word: "Narrower", name: "Resize Narrower"}
 	entryWider    = lineEntry{id: "resize-wider", action: keymap.ResizeWider, word: "Wider", name: "Resize Wider"}
+	entryWidth    = lineEntry{id: "resize-width", word: "Width", name: "Resize Narrower or Wider", pair: []lineEntry{entryNarrower, entryWider}}
 	entryMenu     = lineEntry{id: "menu", action: keymap.ContextMenu, word: "Menu", name: "Open the Menu of the Row", lit: (*UI).menuKeyOpens, press: func(u *UI, gtx layout.Context, _ key.Name) {
 		u.askContextMenu(gtx)
 	}}
@@ -166,13 +167,13 @@ var keyPlaces = map[keyPlace]placeSpec{
 			return i >= 0 && (rows[i].File == nil || rows[i].File.Dir)
 		}),
 		rowButton("Pull Request", "Onto the Worktree's Pull Request"),
-		entryFilter, entryMenu, entryResize, entryNarrower, entryWider, entryTab, entryBack,
+		entryFilter, entryMenu, entryResize, entryWidth, entryTab, entryBack,
 	}},
 	placeAgents: {title: toolTitle(uiview.TwAgents), entries: []lineEntry{
 		entryMove, named(entryOpen, "Open Its Tab"),
 		named(fold(func(u *UI) bool { return u.Agents.HeadOn(&u.WindowView) != "" }), "Fold or Unfold a Group"),
 		agentsRight, agentsTyped, agentsFilter,
-		entryMenu, entryResize, entryNarrower, entryWider, entryTab, entryBack,
+		entryMenu, entryResize, entryWidth, entryTab, entryBack,
 	}},
 	placeCommit: {title: toolTitle(uiview.TwCommit), entries: []lineEntry{
 		entryMove, entryOpen,
@@ -182,14 +183,14 @@ var keyPlaces = map[keyPlace]placeSpec{
 			return on && !u.state.Settings.ChangesStaged
 		}},
 		rowButton("Its Buttons", "Onto the Row's Tick and Its Reviewed Eye"),
-		entryFilter, entryMenu, entryResize, entryNarrower, entryWider, entryTab, entryBack,
+		entryFilter, entryMenu, entryResize, entryWidth, entryTab, entryBack,
 	}},
 	placeBranch: {title: toolTitle(uiview.TwBranch), entries: []lineEntry{
 		entryMove, entryOpen,
 		fold(func(u *UI) bool { return u.PullsHeaderOn() }),
 		{id: "filter", typed: true, word: "to search", name: "Search the Files", lit: func(u *UI) bool { return u.Br.TreeShown() }},
 		rowButton("Its Button", "Onto the Row's Button: a File's or Folder's Reviewed Eye"),
-		entryMenu, entryResize, entryNarrower, entryWider, entryTab, entryBack,
+		entryMenu, entryResize, entryWidth, entryTab, entryBack,
 	}},
 	placePulls: {title: func(u *UI) string { return u.windowTitle(uiview.TwPulls) }, entries: []lineEntry{
 		entryMove, entryOpen,
@@ -198,7 +199,7 @@ var keyPlaces = map[keyPlace]placeSpec{
 			return u.pullsListKeys() || u.Prs.TreeShown()
 		}},
 		rowButton("Its Button", "Onto the Row's Button: a File's or Folder's Reviewed Eye, the Branch's Create…"),
-		entryMenu, entryResize, entryNarrower, entryWider, entryTab, entryBack,
+		entryMenu, entryResize, entryWidth, entryTab, entryBack,
 	}},
 	placeListStop: {title: func(u *UI) string { return toolWindows[u.line.stopWindow].title }, entries: []lineEntry{
 		entryMove, entryOpen, entryOnward,
@@ -232,7 +233,7 @@ var keyPlaces = map[keyPlace]placeSpec{
 			i := uiview.FileCursor(rows, u.FilesSelFile)
 			return i >= 0 && rows[i].File != nil && rows[i].File.Dir
 		}),
-		entryFilter, entryMenu, entryResize, entryNarrower, entryWider, entryTab, entryBack,
+		entryFilter, entryMenu, entryResize, entryWidth, entryTab, entryBack,
 	}},
 	placeCompose: {title: toolTitle(uiview.TwCompose), entries: []lineEntry{
 		entryMove,
@@ -242,10 +243,10 @@ var keyPlaces = map[keyPlace]placeSpec{
 			at := slices.IndexFunc(v.shown, func(r composeRow) bool { return r.id == v.sel })
 			return at >= 0 && v.shown[at].container == nil && v.shown[at].stack.Created()
 		}),
-		entryMenu, entryResize, entryNarrower, entryWider, entryTab, entryBack,
+		entryMenu, entryResize, entryWidth, entryTab, entryBack,
 	}},
 	placeFind: {title: toolTitle(uiview.TwFind), entries: []lineEntry{
-		entryMove, entryOpen, entryResize, entryNarrower, entryWider, entryTab, entryBack,
+		entryMove, entryOpen, entryResize, entryWidth, entryTab, entryBack,
 	}},
 	placeConcierge: {none: noneTerminal},
 	placeTerminal:  {none: noneTerminal},
@@ -302,6 +303,7 @@ var keyPlaces = map[keyPlace]placeSpec{
 	}},
 	panePlace(core.PanePR):       {title: (*UI).paneTitle, entries: []lineEntry{entryScroll, entryPage, entryTabMenu, entryTab, entryPaneBack}},
 	panePlace(core.PaneUsage):    {title: (*UI).paneTitle, entries: []lineEntry{entryScroll, entryPage, entryTabMenu, entryTab, entryPaneBack}},
+	panePlace(core.PaneWhatsNew): {title: (*UI).paneTitle, entries: []lineEntry{entryScroll, entryPage, entryTabMenu, entryTab, entryPaneBack}},
 	panePlace(core.PaneFeedback): {title: (*UI).paneTitle, entries: []lineEntry{entryTabMenu, entryTab, entryPaneBack}},
 	panePlace(core.PanePerf):     {title: (*UI).paneTitle, entries: []lineEntry{entryScroll, entryPage, entryTabMenu, entryTab, entryPaneBack}},
 	panePlace(core.PaneShip):     {title: (*UI).paneTitle, entries: []lineEntry{entryScroll, entryPage, entryTabMenu, entryTab, entryPaneBack}},

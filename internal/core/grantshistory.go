@@ -21,6 +21,8 @@ func GrantKey(g GrantRef) string {
 	switch {
 	case g.Show:
 		return k + "show"
+	case g.Change != nil:
+		return k + "change." + g.Change.key()
 	case g.Kind != "":
 		return k + "kind." + string(g.Kind)
 	case g.Read != nil:
@@ -48,6 +50,11 @@ func (s *State) heldGrantWords(g GrantRef) (space ID, name string, w PermWords) 
 			space, name = sp.ID, sp.Name
 		}
 		return space, name, s.showGrantWords(g.Caller, false)
+	case g.Change != nil:
+		if sp, _, _, ok := s.Pane(g.Caller); ok {
+			space, name = sp.ID, sp.Name
+		}
+		return space, name, s.changeGrantWords(g.Caller, *g.Change, false)
 	case g.Kind != "":
 		return "", "", sessionAllowWords([]ApprovalKind{g.Kind})
 	case g.Scope == ScopeSession && g.Caller == CallerConcierge:
@@ -128,6 +135,9 @@ func (s *State) grantStands(g GrantRef) bool {
 	switch {
 	case g.Show:
 		return s.ShowsWithoutAsking(g.Caller)
+	case g.Change != nil:
+		p := s.pane(g.Caller)
+		return p != nil && slices.ContainsFunc(p.Grants, func(x PaneGrant) bool { return x.Change != nil && sameChangeGrant(*x.Change, *g.Change) })
 	case g.Kind != "":
 		return s.SessionAllow[g.Kind]
 	case g.Scope == ScopeTask:
@@ -222,6 +232,7 @@ func cloneGitHubRows(rows []GitHubGrantRow) []GitHubGrantRow {
 	out := slices.Clone(rows)
 	for i := range out {
 		out[i].Areas = maps.Clone(out[i].Areas)
+		out[i].Writes = maps.Clone(out[i].Writes)
 	}
 	return out
 }

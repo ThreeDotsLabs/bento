@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"gioui.org/io/event"
 	"gioui.org/layout"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -190,6 +192,40 @@ func (u *UI) OpenLoginDialog() {
 	u.dialog = &dialogState{kind: uiview.DialogGitHubLogin}
 }
 
+func (u *UI) noteLoginWindow() {
+	open := u.dialog != nil && u.dialog.kind == uiview.DialogGitHubLogin
+	if open == u.loginOpen || u.pulls == nil {
+		return
+	}
+	u.loginOpen = open
+	u.pulls.LoginShown(open)
+}
+
+func loginWhy() string {
+	return oswords.Say("Enter this code on GitHub to sign bento in. GitHub asks to let bento reach your repositories, private ones too: bento reads, opens and merges pull requests there, and pushes where git on this Mac has no password. Agents never see the token; it stays in the ") +
+		oswords.Keyring() + " until you sign out in Settings › GitHub."
+}
+
+func more(n int, one, many string) string {
+	if n == 1 {
+		return "1 more " + one
+	}
+	return fmt.Sprint(n) + " more " + many
+}
+
+func codeLeft(now, expires time.Time) (string, time.Time) {
+	left := expires.Sub(now)
+	switch {
+	case left <= 0:
+		return "", time.Time{}
+	case left < time.Minute:
+		s := int((left + time.Second - 1) / time.Second)
+		return "The code works for " + more(s, "second", "seconds") + ".", now.Add(left - time.Duration(s-1)*time.Second)
+	}
+	m := int((left + time.Minute - 1) / time.Minute)
+	return "The code works for " + more(m, "minute", "minutes") + ".", now.Add(left - time.Duration(m-1)*time.Minute)
+}
+
 func (u *UI) createPRBody(gtx layout.Context) layout.Dimensions {
 	d := u.dialog
 	wt, _ := u.WorktreeByID(d.target)
@@ -331,7 +367,7 @@ func (u *UI) loginBody(gtx layout.Context) layout.Dimensions {
 	}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSize, theme.Text, "Enter this code on GitHub to let bento read and review pull requests. The token is kept in the Keychain.")
+			l := u.Label(theme.FontUI, theme.TextSize, theme.Text, loginWhy())
 			l.MaxLines = 0
 			return l.Layout(gtx)
 		}),
@@ -356,6 +392,14 @@ func (u *UI) loginBody(gtx layout.Context) layout.Dimensions {
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.LoadLine(gtx, "github-login:wait", kit.Load{What: "GitHub is waiting for the code " + st.Device.UserCode + " at " + st.Device.VerificationURI})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				words, next := codeLeft(u.now, st.Expires)
+				if words == "" {
+					return layout.Dimensions{}
+				}
+				u.WakeAt(next)
+				return layout.Center.Layout(gtx, u.Area("github-login:left", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, words).Layout))
 			}),
 		)
 	case st.Err != "":

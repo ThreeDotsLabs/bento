@@ -135,6 +135,8 @@ func HistoryWho(c core.SettingsChange) string {
 		w = cmp.Or(c.Agent, "an agent") + " asked · you allowed " + cmp.Or(c.On, "once")
 	case core.SetByAgentTool:
 		w = cmp.Or(c.Agent, "an agent") + ", with " + c.On
+	case core.SetByAgentAtOnce:
+		w = cmp.Or(c.Agent, "an agent") + ", at once: allowed"
 	case core.SetByUpdate:
 		w, quote = "bento's update", false
 	case core.SetByYouInProposal:

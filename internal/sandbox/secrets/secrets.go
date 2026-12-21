@@ -221,10 +221,20 @@ func (r *Resolver) writes(space core.ID, dir string, sb core.Sandbox) []string {
 	return out
 }
 
-func Written(home, space, p, folder string) error {
-	if home != "" {
-		if rest, ok := strings.CutPrefix(folder, strings.TrimSuffix(home, "/")+"/"); ok {
+func Written(home, space, p, folder string, real func(string) (string, error)) error {
+	homes := []string{home}
+	if real != nil && home != "" {
+		if r, err := real(home); err == nil && r != home {
+			homes = append(homes, r)
+		}
+	}
+	for _, h := range homes {
+		if h == "" {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(folder, strings.TrimSuffix(h, "/")+"/"); ok {
 			folder = "~/" + rest
+			break
 		}
 	}
 	return &WrittenError{File: p, Folder: folder, Space: space}
@@ -250,12 +260,12 @@ func (r *Resolver) one(ctx context.Context, space core.ID, dir string, agents Ag
 	case core.SourceFile:
 		writes := r.writes(space, dir, agents.Sandbox)
 		if in := Inside(writes, r.Home, src.Value, r.Real); in != "" {
-			return "", Written(r.Home, agents.Space, src.Value, in)
+			return "", Written(r.Home, agents.Space, src.Value, in, r.Real)
 		}
 		v, err := r.Sources.File(src.Value, writes)
 		var in *files.InsideError
 		if errors.As(err, &in) {
-			return "", Written(r.Home, agents.Space, src.Value, in.Folder)
+			return "", Written(r.Home, agents.Space, src.Value, in.Folder, r.Real)
 		}
 		return v, err
 	}

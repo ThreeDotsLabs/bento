@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/lsp"
@@ -28,10 +29,34 @@ func (a *App) inClassFiles(path string) bool {
 	if a.LSPDir == "" || !filepath.IsAbs(path) {
 		return false
 	}
-	return strings.HasPrefix(filepath.Clean(path), a.classFilesDir()+string(filepath.Separator))
+	path = filepath.Clean(path)
+	if strings.HasPrefix(path, a.classFilesDir()+string(filepath.Separator)) {
+		return true
+	}
+	real := a.realLSPDir()
+	return real != "" && strings.HasPrefix(path, filepath.Join(real, "lsp", "library-sources")+string(filepath.Separator))
+}
+
+func (a *App) realLSPDir() string {
+	c := &a.lang.classesReal
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.of == a.LSPDir {
+		return c.dir
+	}
+	real, err := a.Files.EvalSymlinks(a.LSPDir)
+	if err != nil {
+		return ""
+	}
+	c.of, c.dir = a.LSPDir, real
+	return real
 }
 
 func classFiles(ctx context.Context, fsys files.FS, dir string, c classFileReader, locs []lsp.Location) ([]lsp.Location, error) {
+	return classFilesOf(ctx, fsys, dir, c, locs, "")
+}
+
+func classFilesOf(ctx context.Context, fsys files.FS, dir string, c classFileReader, locs []lsp.Location, member string) ([]lsp.Location, error) {
 	var out []lsp.Location
 	var firstErr error
 	written := map[string]string{}
@@ -58,22 +83,28 @@ func classFiles(ctx context.Context, fsys files.FS, dir string, c classFileReade
 				continue
 			}
 			written[l.URI] = path
+			classURIs.Store(path, l.URI)
 		}
 		l.URI = lsp.URI(path)
 		if l.Range == (lsp.Range{}) {
-			l.Range = declarationOf(fsys, path)
+			l.Range = declarationOf(fsys, path, member)
 		}
 		out = append(out, l)
 	}
 	return out, firstErr
 }
 
-func declarationOf(fsys files.FS, path string) lsp.Range {
+func declarationOf(fsys files.FS, path, member string) lsp.Range {
 	b, err := fsys.ReadFile(path)
 	if err != nil {
 		return lsp.Range{}
 	}
 	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	if member != "" && member != name {
+		if r, ok := memberOf(string(b), member); ok {
+			return r
+		}
+	}
 	re := regexp.MustCompile(`\b(?:class|interface|enum|record|object)\s+(` + regexp.QuoteMeta(name) + `)\b`)
 	for i, line := range strings.Split(string(b), "\n") {
 		if m := re.FindStringSubmatchIndex(line); m != nil {
@@ -82,6 +113,24 @@ func declarationOf(fsys files.FS, path string) lsp.Range {
 		}
 	}
 	return lsp.Range{}
+}
+
+func memberOf(text, member string) (lsp.Range, bool) {
+	q := regexp.QuoteMeta(member)
+	decl := regexp.MustCompile(`^\s*(?:@\w+\s+)*(?:(?:public|protected|private|static|abstract|default|final|native|synchronized|transient|volatile|override|suspend|inline|open)\s+)*(?:fun\s+|va[lr]\s+|<[^>]*>\s*)?(?:[\w.$\[\]<>?,]+\s+)*(` + q + `)\s*(?:\(|=|;|:)`)
+	for i, line := range strings.Split(text, "\n") {
+		m := decl.FindStringSubmatchIndex(line)
+		if m == nil {
+			continue
+		}
+		head := strings.Fields(line[:m[2]])
+		if len(head) == 0 || slices.Contains([]string{"return", "new", "throw", "if", "while", "for", "switch", "case", "else", "assert"}, head[0]) || strings.HasSuffix(strings.TrimSpace(line[:m[2]]), ".") {
+			continue
+		}
+		start, end := lsp.ToUTF16(line, len([]rune(line[:m[2]]))), lsp.ToUTF16(line, len([]rune(line[:m[3]])))
+		return lsp.Range{Start: lsp.Position{Line: i, Character: start}, End: lsp.Position{Line: i, Character: end}}, true
+	}
+	return lsp.Range{}, false
 }
 
 func writeClassFile(ctx context.Context, fsys files.FS, dir string, c classFileReader, uri string) (string, error) {

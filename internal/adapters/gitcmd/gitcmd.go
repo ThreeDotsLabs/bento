@@ -352,15 +352,23 @@ func pinPrograms(args []string) []string {
 }
 
 func remote(fsys files.FS, dir string, settings []Setting, asked bool, args []string) *exec.Cmd {
-	u := userConfig(fsys)
-	pre := make([]string, 0, 2*len(settings)+2*len(u.helpers)+8)
+	u := userNet{ssh: "ssh"}
+	if !elsewhereDir(fsys, dir) {
+		u = readUser(fsys, dir)
+	}
+	goesTo := func() []string { return talksTo(fsys, dir, args) }
+	if asked && !isPush(args) || elsewhereDir(fsys, dir) {
+		goesTo = nil
+	}
+	cred, credEnv := credentialArgs(fsys, u, goesTo)
+	if elsewhereDir(fsys, dir) {
+		cred, credEnv = []string{"-c", "credential.helper="}, nil
+	}
+	pre := make([]string, 0, 2*len(settings)+len(cred)+8)
 	for _, s := range settings {
 		pre = append(pre, "-c", s.Key+"="+s.Value)
 	}
-	pre = append(pre, "-c", "credential.helper=")
-	for _, h := range u.helpers {
-		pre = append(pre, "-c", h.Key+"="+h.Value)
-	}
+	pre = append(pre, cred...)
 	pre = append(pre,
 		"-c", "remote.origin.uploadpack=git-upload-pack",
 		"-c", "remote.origin.receivepack=git-receive-pack",
@@ -370,15 +378,39 @@ func remote(fsys files.FS, dir string, settings []Setting, asked bool, args []st
 	cmd := exec.Command("git", append(pre, pinPrograms(args)...)...)
 	cmd.Dir = dir
 	cmd.WaitDelay = PipeWait
-	cmd.Env = environ(fsys.Environ(), asked,
-		"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true", "SSH_ASKPASS=true",
-		"GIT_SSH_COMMAND="+u.ssh+" -o BatchMode=yes -o ConnectTimeout=10"+reuseOptions(fsys))
+	cmd.Env = environ(fsys.Environ(), asked, append([]string{
+		"GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=false", "SSH_ASKPASS=false",
+		"GIT_SSH_COMMAND=" + u.ssh + " -o BatchMode=yes -o ConnectTimeout=10" + reuseOptions(fsys)}, credEnv...)...)
 	return route(fsys, cmd, asked)
+}
+
+func isPush(args []string) bool {
+	i := command(args)
+	return i >= 0 && args[i] == "push"
 }
 
 func Env() []string { return envOf(Hardened) }
 
 func UserEnv() []string { return envOf(user) }
+
+func HooksIn(folder string) []Setting {
+	if folder == "" {
+		return nil
+	}
+	return []Setting{{"core.hooksPath", folder}}
+}
+
+func HooksArgs(folder string) []string {
+	var out []string
+	for _, s := range HooksIn(folder) {
+		out = append(out, "-c", s.Key+"="+s.Value)
+	}
+	return out
+}
+
+func UserEnvHooks(folder string) []string {
+	return envOf(append(slices.Clone(user), HooksIn(folder)...))
+}
 
 func envOf(settings []Setting) []string {
 	env := []string{"GIT_CONFIG_COUNT=" + strconv.Itoa(len(settings))}
@@ -387,46 +419,6 @@ func envOf(settings []Setting) []string {
 		env = append(env, "GIT_CONFIG_KEY_"+n+"="+s.Key, "GIT_CONFIG_VALUE_"+n+"="+s.Value)
 	}
 	return env
-}
-
-type userSettings struct {
-	ssh     string
-	helpers []Setting
-}
-
-var (
-	userOnce sync.Once
-	userVal  userSettings
-)
-
-func userConfig(fsys files.FS) userSettings {
-	userOnce.Do(func() { userVal = readUserConfig(fsys) })
-	return userVal
-}
-
-func ResetUserConfig() {
-	userOnce = sync.Once{}
-}
-
-func readUserConfig(fsys files.FS) userSettings {
-	u := userSettings{ssh: "ssh"}
-	for _, scope := range []string{"--system", "--global"} {
-		if out, err := userGit(fsys, scope, "--get", "core.sshCommand"); err == nil && strings.TrimSpace(out) != "" {
-			u.ssh = strings.TrimSpace(out)
-		}
-		out, err := userGit(fsys, scope, "--get-regexp", `^credential\..*helper$`)
-		if err != nil {
-			continue
-		}
-		for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
-			key, value, ok := strings.Cut(line, " ")
-			if !ok || key == "" {
-				continue
-			}
-			u.helpers = append(u.helpers, Setting{key, value})
-		}
-	}
-	return u
 }
 
 func UserConfig(fsys files.FS, scope string, args ...string) (string, error) {

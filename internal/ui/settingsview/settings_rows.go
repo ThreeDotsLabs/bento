@@ -33,6 +33,7 @@ type pageUI interface {
 	PressRowView(gtx layout.Context, r PressRow) layout.Dimensions
 	lookHeading(id, title string, right layout.Widget) layout.Widget
 	stressedHeading(id, title string, right layout.Widget) layout.Widget
+	ledHeading(id, title, lead string, right layout.Widget) layout.Widget
 }
 
 func (u *SettingsView) lookRow(gtx layout.Context, r LookRow) layout.Dimensions {
@@ -78,6 +79,7 @@ type SettingEntry struct {
 	Row         int
 	Heading     bool
 	then        func(*SettingsState)
+	inFold      bool
 	space       core.ID
 	spaceAs     string
 	tab         uiview.SpaceTab
@@ -87,6 +89,11 @@ type SettingEntry struct {
 }
 
 func (e *SettingEntry) Then(f func()) { e.then = func(*SettingsState) { f() } }
+
+func (e *SettingEntry) InFold(open func()) {
+	e.Then(open)
+	e.inFold = true
+}
 
 func (e SettingEntry) Key() string {
 	if e.space != "" {
@@ -110,6 +117,20 @@ func (b *PageRows) Group(id, title string, right layout.Widget) {
 
 func (b *PageRows) StressedGroup(id, title string, right layout.Widget) {
 	b.group(id, title, right, b.u.stressedHeading)
+}
+
+func (b *PageRows) GroupWithLead(id, title, lead string, right layout.Widget) {
+	b.group(id, title, right, func(id, title string, right layout.Widget) layout.Widget {
+		return b.u.ledHeading(id, title, lead, right)
+	})
+	b.Entries[len(b.Entries)-1].hint = oswords.Say(lead)
+}
+
+func (b *PageRows) Foot(id, text string) {
+	b.InGroup(func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return layout.Inset{Top: lookRowPadY, Bottom: lookRowPadY, Left: lookRowPadX, Right: lookRowPadX}.Layout(gtx, b.u.Area(id, b.u.NoteColour(text, theme.TextDim)))
+	})
 }
 
 func (b *PageRows) group(id, title string, right layout.Widget, heading func(id, title string, right layout.Widget) layout.Widget) {
@@ -265,6 +286,7 @@ type settingsJump struct {
 	page    uiview.SettingsPage
 	section string
 	entry   string
+	again   bool
 }
 
 type landing struct {
@@ -313,6 +335,9 @@ func (u *SettingsView) LayoutRows(gtx layout.Context, b *PageRows) layout.Dimens
 			}
 			top, _ := b.sectionRow(e.section)
 			first, mark, found = max(top, e.Row-landingLead), e.Row, true
+			if e.inFold && !j.again {
+				j.pending, j.again = true, true
+			}
 			break
 		}
 		if found {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -39,6 +40,30 @@ type ControlledSession interface {
 
 type TurnInterrupter interface {
 	InterruptTurn(ctx context.Context) error
+}
+
+type BoxServer interface {
+	BoxServe() (program string, args []string)
+}
+
+func BoxServe(kind core.AgentKind) (program string, args []string, ok bool) {
+	p, ok := ProviderFor(kind).(BoxServer)
+	if !ok {
+		return "", nil, false
+	}
+	program, args = p.BoxServe()
+	return program, args, true
+}
+
+type BoxCommander interface {
+	BoxCommand(command string) (words string, serverEnv []string)
+}
+
+func BoxCommand(kind core.AgentKind, command string) (words string, serverEnv []string) {
+	if p, ok := ProviderFor(kind).(BoxCommander); ok {
+		return p.BoxCommand(command)
+	}
+	return kind.Name(), nil
 }
 
 func CanControlSession(l Launch) bool {
@@ -87,12 +112,89 @@ func CanBackgroundToolResults(kind core.AgentKind) bool {
 	return ok && p.BackgroundToolResults()
 }
 
+type MainCheckoutReader interface {
+	MainCheckoutReads() []string
+}
+
+func MainCheckoutReads() []string {
+	kinds := slices.Sorted(maps.Keys(providers))
+	var out []string
+	for _, k := range kinds {
+		if r, ok := providers[k].(MainCheckoutReader); ok {
+			for _, name := range r.MainCheckoutReads() {
+				if !slices.Contains(out, name) {
+					out = append(out, name)
+				}
+			}
+		}
+	}
+	return out
+}
+
+type SignInRenewer interface {
+	RenewsSignInAt(host string) bool
+}
+
+func RenewsSignInAt(host string) bool {
+	for _, p := range providers {
+		if r, ok := p.(SignInRenewer); ok && r.RenewsSignInAt(host) {
+			return true
+		}
+	}
+	return false
+}
+
+type OwnSignInner interface {
+	OwnSignInHosts() []string
+}
+
+func OwnSignInHosts(kind core.AgentKind) []string {
+	if s, ok := ProviderFor(kind).(OwnSignInner); ok {
+		return s.OwnSignInHosts()
+	}
+	return nil
+}
+
+type OwnSignInsReader interface {
+	ReadOwnSignIns(ctx context.Context, l Launch) ([]core.ProviderConnection, error)
+}
+
+func ReadOwnSignIns(ctx context.Context, l Launch) ([]core.ProviderConnection, error) {
+	if r, ok := ProviderFor(l.AgentKind).(OwnSignInsReader); ok {
+		return r.ReadOwnSignIns(ctx, l)
+	}
+	return nil, nil
+}
+
+type ThroughBentoer interface {
+	ThroughBentoHosts() map[string][]string
+}
+
+func ThroughBentoHosts(kind core.AgentKind) map[string][]string {
+	if t, ok := ProviderFor(kind).(ThroughBentoer); ok {
+		return t.ThroughBentoHosts()
+	}
+	return nil
+}
+
+func ThroughBentoHost(kind core.AgentKind, host string) bool {
+	for _, hosts := range ThroughBentoHosts(kind) {
+		for _, h := range hosts {
+			if strings.EqualFold(h, host) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 type NativeLaunch struct {
 	Program string
 	Own     []string
 	Args    []string
 	Env     []string
 	Bare    bool
+	AsTyped string
 }
 
 var providers = map[core.AgentKind]Provider{
@@ -115,6 +217,14 @@ type claudeProvider struct{}
 
 func (claudeProvider) BackgroundToolResults() bool { return true }
 
+func (claudeProvider) MainCheckoutReads() []string {
+	return []string{".claude/settings.local.json"}
+}
+
+func (claudeProvider) RenewsSignInAt(host string) bool {
+	return strings.EqualFold(host, "platform.claude.com") || strings.EqualFold(host, "console.anthropic.com")
+}
+
 func (claudeProvider) CanFork(l Launch) bool { return IsClaudeCommand(l.Command) }
 
 func (claudeProvider) Kind() core.AgentKind                        { return core.AgentClaude }
@@ -124,14 +234,14 @@ func (claudeProvider) Configure(l Launch) NativeLaunch {
 	n := NativeLaunch{Program: l.Command, Bare: IsBareClaude(l.Command)}
 	if n.Bare {
 		if strings.TrimSpace(l.Command) == "claude" {
-			n.Program = ResolveClaude(l.Files)
+			n.Program = l.claudeProgram()
 		}
 		n.Args = l.claudeArgs()
 	} else if program, own, ok := ClaudeWithArgs(l.Command); ok {
 		l, own = l.WithOwnArgs(own)
 		n.Bare, n.Program, n.Own = true, program, own
 		if program == "claude" {
-			n.Program = ResolveClaude(l.Files)
+			n.Program = l.claudeProgram()
 		}
 		n.Args = l.claudeArgs()
 	}
@@ -163,7 +273,7 @@ func (codexProvider) Configure(l Launch) NativeLaunch {
 	n := NativeLaunch{Program: l.Command, Bare: IsBareCodex(l.Command)}
 	if n.Bare {
 		if strings.TrimSpace(l.Command) == "codex" {
-			n.Program = ResolveCodex(l.Files)
+			n.Program = l.codexProgram()
 		}
 		if l.RemoteURL != "" {
 			n.Args = []string{"--remote", l.RemoteURL}
@@ -198,6 +308,7 @@ func (commandProvider) Configure(l Launch) NativeLaunch     { return NativeLaunc
 
 type ResolvedLaunch struct {
 	Invocation Invocation
+	args       []string
 	line       string
 	key        AccountKey
 	shell      string
@@ -228,23 +339,29 @@ func (l Launch) Resolve(from Provenance) ResolvedLaunch {
 	}
 	inv := Invocation{Kind: p.Kind(), From: from, Env: append(append([]string(nil), env...), key.shown()...)}
 	line := n.Program
+	var args []string
 	if n.Bare {
-		if l.ArgsDir != "" {
-			n.Args = argFiles(l.Files, l.ArgsDir, n.Args)
-		}
 		inv.Program, inv.Own, inv.Args = n.Program, n.Own, n.Args
+		args = n.Args
+		if l.ArgsDir != "" {
+			args = argFiles(l.Files, l.ArgsDir, n.Args)
+		}
 		line = shellQuote(n.Program)
-		for _, arg := range append(slices.Clone(n.Own), n.Args...) {
+		for _, arg := range append(slices.Clone(n.Own), args...) {
 			line += " " + shellQuote(arg)
 		}
+		if l.OpencodeHome != "" && l.RemoteURL != "" && p.Kind() == core.AgentOpencode {
+			line = l.OpencodeHome.screenLine() + line
+		}
 	} else if fields := strings.Fields(l.Command); len(fields) > 0 {
-		inv.Program, inv.Own = fields[0], fields[1:]
+		inv.Program, inv.Own, inv.Wrapped = fields[0], fields[1:], true
 	}
+	inv.AsTyped = n.AsTyped
 	shell := l.Shell
 	if shell == "" {
 		shell = defaultShell(l.Files)
 	}
-	return ResolvedLaunch{Invocation: inv, line: line, key: key, shell: shell, dir: l.Dir, env: env}
+	return ResolvedLaunch{Invocation: inv, args: args, line: line, key: key, shell: shell, dir: l.Dir, env: env}
 }
 
 func (r ResolvedLaunch) Options() term.Options {

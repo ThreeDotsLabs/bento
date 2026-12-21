@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/httpsroute"
+	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi/remenvv1"
 )
@@ -80,7 +81,11 @@ func dialChecked(g remenv.NetGate) func(context.Context, netip.AddrPort) (net.Co
 			}
 			gate := g
 			gate.Own = own
-			if ok, why := gate.Allows(got.Addr(), got.Port()); !ok {
+			check := gate.Allows
+			if named, _ := ctx.Value(listedNameKey{}).(bool); named {
+				check = gate.AllowsListedName
+			}
+			if ok, why := check(got.Addr(), got.Port()); !ok {
 				return errors.New("bento: " + why)
 			}
 			return nil
@@ -88,6 +93,8 @@ func dialChecked(g remenv.NetGate) func(context.Context, netip.AddrPort) (net.Co
 		return d.DialContext(ctx, "tcp", ap.String())
 	}
 }
+
+type listedNameKey struct{}
 
 const ownUnread = "the remote environment's own addresses can't be read, so nothing goes"
 
@@ -216,7 +223,11 @@ func (p *netProxy) serve(ctx context.Context, c net.Conn) {
 	switch {
 	case req.Method == http.MethodConnect && p.opensRemEnv(req.URL.Host) != "":
 		remEnv := p.opensRemEnv(req.URL.Host)
-		serveOpened(p.ca, remEnv, c, br, p.opened.handler(remEnv))
+		h := p.opened.handler(remEnv)
+		if agent.RenewsSignInAt(remEnv) {
+			h = httpsroute.SignInOnly(p.opened.handler(remEnv))
+		}
+		serveOpened(p.ca, remEnv, c, br, h)
 		return
 	case req.Method == http.MethodConnect:
 		target = req.URL.Host
@@ -279,7 +290,12 @@ func (p *netProxy) opensRemEnv(target string) string {
 		return ""
 	}
 	remEnv, port, err := net.SplitHostPort(target)
-	if err != nil || port != "443" || !strings.EqualFold(remEnv, anthropicAPIHost) {
+	switch {
+	case err != nil || port != "443":
+		return ""
+	case strings.EqualFold(remEnv, anthropicAPIHost):
+	case p.gate.OnlyListed() && agent.RenewsSignInAt(remEnv):
+	default:
 		return ""
 	}
 	return strings.ToLower(remEnv)
@@ -296,7 +312,17 @@ func (p *netProxy) connect(ctx context.Context, target string) (net.Conn, refusa
 	}
 	var addrs []netip.Addr
 	asked := ""
+	listed := p.gate.OnlyListed() && !p.byNames
+	if listed {
+		if why := p.gate.ListedRefuses(remEnv, uint16(port)); why != "" {
+			if !p.gate.LocalLets(remEnv) {
+				return nil, refusal{}, why, nil
+			}
+			listed = false
+		}
+	}
 	if a, err := netip.ParseAddr(remEnv); err == nil {
+		listed = false
 		if p.byNames {
 			return nil, refusal{}, "not a download host of the tools' lock", nil
 		}
@@ -331,6 +357,9 @@ func (p *netProxy) connect(ctx context.Context, target string) (net.Conn, refusa
 	var last error
 	for _, a := range addrs {
 		ok, w := g.Allows(a, uint16(port))
+		if listed {
+			ok, w = g.AllowsListedName(a, uint16(port))
+		}
 		if !ok {
 			if why == "" {
 				why, refused = w, refusal{Addr: netip.AddrPortFrom(a.Unmap(), uint16(port)), Asked: asked}
@@ -338,6 +367,9 @@ func (p *netProxy) connect(ctx context.Context, target string) (net.Conn, refusa
 			continue
 		}
 		dctx, cancel := context.WithTimeout(ctx, netDialWait)
+		if listed {
+			dctx = context.WithValue(dctx, listedNameKey{}, true)
+		}
 		c, err := p.dial(dctx, netip.AddrPortFrom(a.Unmap(), uint16(port)))
 		cancel()
 		if err == nil {
@@ -431,7 +463,7 @@ func (s *Server) agentNet(uid uint32, rule *remenvv1.NetworkRule, hub *agentHook
 	report := newBlockedReport(hub)
 	g := remenv.OpenNetGate()
 	if rule != nil {
-		g, err = compileNetRule(remenv.NetRule{Mode: rule.GetMode(), Allow: rule.GetAllow()})
+		g, err = compileNetRule(NetRuleIn(rule))
 		if err != nil {
 			return nil, nil, 0, nil, err
 		}
@@ -458,6 +490,10 @@ func (s *Server) agentNet(uid uint32, rule *remenvv1.NetworkRule, hub *agentHook
 	}
 	init = []string{"--net-port", strconv.FormatUint(uint64(port), 10)}
 	return run, init, port, func() { report.stop(); stop() }, nil
+}
+
+func NetRuleIn(r *remenvv1.NetworkRule) remenv.NetRule {
+	return remenv.NetRule{Mode: r.GetMode(), Allow: r.GetAllow()}
 }
 
 func proxyEnv(proxy string) []string {

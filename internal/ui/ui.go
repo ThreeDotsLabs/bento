@@ -77,6 +77,7 @@ type UI struct {
 	start     startScreen
 	icon      paint.ImageOp
 	fillsPane bool
+	loginOpen bool
 
 	look uiview.Presentation
 
@@ -128,8 +129,12 @@ type UI struct {
 	drawnAt    uint64
 	prStash    *prStash
 
-	updates  updateView
-	titleBar titleBarView
+	updates       updateView
+	whatsNew      whatsNewView
+	whatsNewSrc   WhatsNewSource
+	whatsNewDrawn bool
+	whatsNewNew   widget.Clickable
+	titleBar      titleBarView
 
 	main        tabArea
 	terminal    tabArea
@@ -311,6 +316,7 @@ type UI struct {
 	wakeBoxes                   map[core.ID]*wakeBox
 	history                     uiview.HistorySource
 	commits                     uiview.CommitSource
+	logs                        uiview.LogSource
 	commitTab                   commitTabView
 	diagrams                    uiview.DiagramSource
 	diagramOps                  diagramOps
@@ -318,6 +324,7 @@ type UI struct {
 	noticesHeight               int
 	noticeBoxMax                int
 	rollingRowsAt               map[string]*rollingRowState
+	rollingSheet                rollingSheetState
 	mainX                       int
 	footAsks                    []image.Rectangle
 	rightOfMain                 int
@@ -388,6 +395,7 @@ type UI struct {
 	notifyState     func() settingsview.NotifyState
 	perfTab         settingsview.PerfView
 	perfRead        kit.ReadingList
+	whatsNewRead    kit.ReadingList
 
 	sbxStatus widget.Clickable
 
@@ -495,6 +503,7 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	kit.Fill(gtx, theme.Bg)
 	u.now = gtx.Now
 	u.quitWhenHoldsEnded()
+	u.noteLoginWindow()
 	u.Strokes.NewFrame()
 	u.TermWatch.NewFrame()
 	if k := u.Term.TakeKeysPane(); k != u.state.SecureInput.KeysIn {
@@ -538,6 +547,7 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	u.WinSize = gtx.Constraints.Max
 	u.PressedIDs = u.PressedIDs[:0]
 	u.SweepLoads()
+	u.noteWhatsNewHidden()
 	u.dangerIDs = u.dangerIDs[:0]
 	u.PrimaryIDs = u.PrimaryIDs[:0]
 	u.Tinted = u.Tinted[:0]
@@ -709,9 +719,16 @@ func (u *UI) layoutMain(gtx layout.Context) layout.Dimensions {
 			u.main.paneAt = image.Pt(u.mainX, u.tabsBottom)
 			return dims
 		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			dims := u.FileBand(gtx)
+			u.tabsBottom += dims.Size.Y
+			u.main.paneAt = image.Pt(u.mainX, u.tabsBottom)
+			return dims
+		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			u.TermTop, u.PingsTop, u.PingsBottom, u.PingsUnder, u.cornerPane = 0, 0, 0, 0, ""
 			dims := u.contain(gtx, "this tab", u.main.pane.layout(u, &u.main))
+			u.FileCard(gtx)
 			u.LayoutPings(gtx, u.pingsTop(gtx))
 			return dims
 		}),

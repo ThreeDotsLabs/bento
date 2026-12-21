@@ -16,6 +16,7 @@ type PRView struct {
 	Other     int          `json:"other,omitempty"`
 	Branch    BranchReview `json:"branch,omitzero"`
 	Scope     CommitScope  `json:"scope,omitzero"`
+	Commit    string       `json:"commit,omitempty"`
 	NoSuggest bool         `json:"noSuggest,omitempty"`
 	Suggested string       `json:"suggested,omitempty"`
 	Draft     *PRDraft     `json:"draft,omitempty"`
@@ -68,6 +69,8 @@ type BranchReview struct {
 	Selected string      `json:"selected,omitempty"`
 	InDiff   bool        `json:"inDiff,omitempty"`
 	Scope    CommitScope `json:"scope,omitzero"`
+	Side     BranchSide  `json:"side,omitempty"`
+	History  HistoryView `json:"history,omitzero"`
 }
 
 type SetCommitScope struct {
@@ -294,7 +297,7 @@ func (a *applier) applyPR(cmd Command) error {
 			return ValidationError{"no pull request number"}
 		}
 		if wt.PR.Number != c.Number {
-			wt.PR.Number, wt.PR.Selected, wt.PR.InDiff, wt.PR.Scope = c.Number, "", false, CommitScope{}
+			wt.PR.Number, wt.PR.Selected, wt.PR.InDiff, wt.PR.Scope, wt.PR.Commit = c.Number, "", false, CommitScope{}, ""
 			a.retitleDiffTab(wt)
 		}
 		switch c.As {
@@ -383,7 +386,7 @@ func (a *applier) applyPR(cmd Command) error {
 		if p == "" {
 			return ValidationError{"no file selected"}
 		}
-		wt.PR.Branch.Selected, wt.PR.Branch.InDiff, wt.PR.InDiff = p, true, false
+		wt.PR.Branch.Selected, wt.PR.Branch.InDiff, wt.PR.InDiff, wt.PR.Branch.History.InDiff = p, true, false, false
 		wt.PR.Branch.Open = true
 		a.emit(PRChanged{wt.ID})
 		return a.showDiffTab(sp, wt, BranchDiffTabPrefix+path.Base(p), c.Open, c.Browse)
@@ -411,7 +414,7 @@ func (a *applier) applyPR(cmd Command) error {
 		if p == "" {
 			return ValidationError{"no file selected"}
 		}
-		wt.PR.Selected, wt.PR.InDiff, wt.PR.Branch.InDiff = p, true, false
+		wt.PR.Selected, wt.PR.InDiff, wt.PR.Branch.InDiff, wt.PR.Branch.History.InDiff = p, true, false, false
 		a.emit(PRChanged{wt.ID})
 		tab := diffTabOf(wt)
 		if tab == nil {
@@ -554,6 +557,8 @@ func (a *applier) retitleDiffTab(wt *Worktree) {
 	}
 	title := ""
 	switch {
+	case wt.PR.Branch.History.InDiff && wt.PR.Branch.History.DiffPath != "":
+		title = WindowCommitDiffTitle(wt.PR.Branch.History.DiffOID, wt.PR.Branch.History.DiffPath)
 	case wt.PR.Branch.InDiff && wt.PR.Branch.Selected != "":
 		title = BranchDiffTabPrefix + path.Base(wt.PR.Branch.Selected)
 	case wt.PR.InDiff && wt.PR.Number > 0 && wt.PR.Selected != "":

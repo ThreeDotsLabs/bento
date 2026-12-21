@@ -365,9 +365,6 @@ func (a *App) setBudgetTool(ctx context.Context, caller concierge.Caller, t conc
 	var out any
 	var err error
 	if lerr := a.onLoop(ctx, func() {
-		if err = a.notAnAgentTab(caller); err != nil {
-			return
-		}
 		out, err = a.setBudgets(a.now(), caller, t, raw)
 	}); lerr != nil {
 		return nil, lerr
@@ -404,7 +401,10 @@ func (a *App) setBudgets(now time.Time, caller concierge.Caller, t concierge.Too
 	var rows []core.ApprovalItem
 	var stage []bool
 	for _, ch := range changes {
-		staged := ch.dir == spacesettings.Looser || ch.self || caller.Agent() && ch.reaches
+		askFirst := !caller.Agent() && a.State.Settings.Concierge.AskFirst()
+		owner := a.budgetOwnerSpace(ch.owner)
+		outside := owner != "" && a.outsideItsSpace(sc, owner)
+		staged := ch.dir == spacesettings.Looser || ch.self || caller.Agent() && ch.reaches || askFirst || outside
 		stage = append(stage, staged)
 		if staged {
 			rows = append(rows, a.budgetRow(caller, ch))
@@ -764,6 +764,22 @@ func (a *App) budgetRow(caller concierge.Caller, ch budgetChange) core.ApprovalI
 		}
 	}
 	return row
+}
+
+func (a *App) budgetOwnerSpace(o core.BudgetOwner) core.ID {
+	switch o.Kind {
+	case core.BudgetOfAgent:
+		if ag, ok := a.State.Agent(o.ID); ok {
+			return ag.SpaceID
+		}
+	case core.BudgetOfWorktree:
+		if sp, _, ok := a.worktreeOf(o.ID); ok {
+			return sp.ID
+		}
+	case core.BudgetOfSpace:
+		return o.ID
+	}
+	return ""
 }
 
 func (a *App) budgetAtOnce(now time.Time, caller concierge.Caller, sc toolScope, ch budgetChange) ([]core.ID, []string, error) {

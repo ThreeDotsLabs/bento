@@ -15,7 +15,8 @@ func (p pulls) GitHubAuth() forge.AuthState {
 	return forge.AuthState{Checked: true, LoggedIn: true, Login: "you", Source: forge.SourceGH}
 }
 
-func (pulls) CancelLogin() {}
+func (pulls) CancelLogin()    {}
+func (pulls) LoginShown(bool) {}
 
 func (p pulls) PullRequests(core.ID) (forge.PRList, bool) {
 	return forge.PRList{Repo: forge.Repo{Host: "github.com", Owner: "acme", Name: "shop"}, PRs: p.s.PRs, Viewer: "you", ReadAt: p.s.Now}, true

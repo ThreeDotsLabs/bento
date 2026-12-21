@@ -51,24 +51,25 @@ var moveToGroups = [2][3]dock{{dockLeftTop, dockLeftBottom, dockBottomLeft}, {do
 func (k dock) inRow() bool { return k == dockBottomLeft || k == dockBottomRight }
 
 type toolWindowSpec struct {
-	strip     string
-	saved     string
-	title     string
-	label     string
-	area      uiview.FocusArea
-	dock      dock
-	action    keymap.Action
-	opens     keymap.Action
-	icon      uiview.StripGlyph
-	badge     func(*UI, layout.Context) layout.Widget
-	badgeTip  func(*UI) string
-	body      func(*UI) layout.Widget
-	height    func(u *UI, gtx layout.Context, below uiview.ToolWindowID, row bool) int
-	minHeight func(*UI) unit.Dp
-	available func(*UI) bool
-	onShow    func(*UI)
-	shown     func(*reportpb.Usage)
-	toggle    func(*UI)
+	strip        string
+	saved        string
+	title        string
+	label        string
+	area         uiview.FocusArea
+	dock         dock
+	action       keymap.Action
+	opens        keymap.Action
+	icon         uiview.StripGlyph
+	badge        func(*UI, layout.Context) layout.Widget
+	badgeTip     func(*UI) string
+	body         func(*UI) layout.Widget
+	height       func(u *UI, gtx layout.Context, below uiview.ToolWindowID, row bool) int
+	minHeight    func(*UI) unit.Dp
+	available    func(*UI) bool
+	onShow       func(*UI)
+	shown        func(*reportpb.Usage)
+	toggle       func(*UI)
+	withoutSpace string
 }
 
 var toolWindows [uiview.TwCount]toolWindowSpec
@@ -77,10 +78,11 @@ func init() {
 	toolWindows = [uiview.TwCount]toolWindowSpec{
 		uiview.TwSpaces: {
 			strip: "strip:spaces", title: "Spaces", area: uiview.AreaSpaces, dock: dockLeftTop, action: keymap.ToggleSpaces,
-			shown:  func(c *reportpb.Usage) { c.Tabs.ToolWindowShown.Spaces++ },
-			icon:   setIcon(func(ic *kit.IconSet) *widget.Icon { return ic.Spaces }),
-			body:   func(u *UI) layout.Widget { return u.Spaces.Layout(&u.WindowView) },
-			onShow: func(u *UI) { u.Spaces.FollowAgain() },
+			withoutSpace: "it lists the spaces: with none it says so, with + New Space… of its own",
+			shown:        func(c *reportpb.Usage) { c.Tabs.ToolWindowShown.Spaces++ },
+			icon:         setIcon(func(ic *kit.IconSet) *widget.Icon { return ic.Spaces }),
+			body:         func(u *UI) layout.Widget { return u.Spaces.Layout(&u.WindowView) },
+			onShow:       func(u *UI) { u.Spaces.FollowAgain() },
 			height: func(u *UI, gtx layout.Context, below uiview.ToolWindowID, row bool) int {
 				if below == uiview.TwAgents {
 					return gtx.Constraints.Max.Y / 2
@@ -102,10 +104,11 @@ func init() {
 		},
 		uiview.TwAgents: {
 			strip: "strip:agents", title: "Agents", area: uiview.AreaAgents, dock: dockLeftBottom, action: keymap.ToggleAgents,
-			shown:  func(c *reportpb.Usage) { c.Tabs.ToolWindowShown.Agents++ },
-			icon:   setIcon(func(ic *kit.IconSet) *widget.Icon { return ic.Agents }),
-			body:   func(u *UI) layout.Widget { return u.Agents.Layout(&u.WindowView) },
-			onShow: func(u *UI) { u.Agents.FollowAgain() },
+			withoutSpace: "it lists the agents of the Terminal window's shells too, which need no space",
+			shown:        func(c *reportpb.Usage) { c.Tabs.ToolWindowShown.Agents++ },
+			icon:         setIcon(func(ic *kit.IconSet) *widget.Icon { return ic.Agents }),
+			body:         func(u *UI) layout.Widget { return u.Agents.Layout(&u.WindowView) },
+			onShow:       func(u *UI) { u.Agents.FollowAgain() },
 		},
 		uiview.TwCommit: {
 			strip: "strip:commit", title: "Commit", area: uiview.AreaCommit, dock: dockLeftBottom, action: keymap.ToggleCommit, opens: keymap.Commit,
@@ -161,11 +164,12 @@ func init() {
 			icon: func(_ *kit.IconSet, gtx layout.Context, c color.NRGBA) layout.Dimensions {
 				return kit.ConciergeMark(gtx, gtx.Constraints.Max.X, c)
 			},
-			badge:     func(u *UI, gtx layout.Context) layout.Widget { return u.ConciergeWaiting(gtx) },
-			badgeTip:  (*UI).ConciergeWaitingTip,
-			toggle:    (*UI).ToggleConcierge,
-			body:      func(u *UI) layout.Widget { return u.ConciergeBody },
-			available: func(u *UI) bool { return u.ConciergeSrc != nil },
+			badge:        func(u *UI, gtx layout.Context) layout.Widget { return u.ConciergeWaiting(gtx) },
+			badgeTip:     (*UI).ConciergeWaitingTip,
+			toggle:       (*UI).ToggleConcierge,
+			body:         func(u *UI) layout.Widget { return u.ConciergeBody },
+			available:    func(u *UI) bool { return u.ConciergeSrc != nil },
+			withoutSpace: "the Concierge sets up the first space: it needs none",
 		},
 		uiview.TwCompose: {
 			strip: "strip:compose", title: "Compose", area: uiview.AreaCompose, dock: dockRightTop, action: keymap.ToggleCompose,
@@ -179,10 +183,11 @@ func init() {
 			icon: func(_ *kit.IconSet, gtx layout.Context, c color.NRGBA) layout.Dimensions {
 				return kit.DrawIcon(gtx, outlineIcon("terminal-window"), c)
 			},
-			badge:    func(u *UI, gtx layout.Context) layout.Widget { return u.terminalBadge(gtx) },
-			badgeTip: (*UI).terminalBadgeTip,
-			body:     func(u *UI) layout.Widget { return u.terminalWindowBody },
-			onShow:   (*UI).terminalShown,
+			badge:        func(u *UI, gtx layout.Context) layout.Widget { return u.terminalBadge(gtx) },
+			badgeTip:     (*UI).terminalBadgeTip,
+			body:         func(u *UI) layout.Widget { return u.terminalWindowBody },
+			onShow:       (*UI).terminalShown,
+			withoutSpace: "its shells run in the home folder and belong to no space",
 		},
 	}
 }
@@ -577,10 +582,23 @@ func (u *UI) toolWindowBody(id uiview.ToolWindowID) layout.Widget {
 	}
 	return func(gtx layout.Context) layout.Dimensions {
 		dims := u.contain(gtx, "the "+toolWindows[id].title+" window", func(gtx layout.Context) layout.Dimensions {
+			if len(u.state.Spaces) == 0 && toolWindows[id].withoutSpace == "" {
+				return u.noSpaceWindow(gtx, id)
+			}
 			return toolWindows[id].body(u)(gtx)
 		})
 		return dims
 	}
+}
+
+func (u *UI) noSpaceWindow(gtx layout.Context, id uiview.ToolWindowID) layout.Dimensions {
+	spec := &toolWindows[id]
+	none := func(layout.Context) layout.Dimensions { return layout.Dimensions{} }
+	return u.ToolWindow(gtx, u.windowTitle(id), spec.area, none, func(gtx layout.Context) layout.Dimensions {
+		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return u.NoSpaceHint(gtx, spec.key(), func(c *reportpb.Usage) { c.NewSpace.OpenedFrom.ToolWindow++ })
+		})
+	})
 }
 
 func (u *UI) toolWindowHeight(id uiview.ToolWindowID, gtx layout.Context, below uiview.ToolWindowID, row bool) int {

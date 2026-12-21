@@ -30,13 +30,14 @@ type Launch struct {
 	RemoteEnv          []string
 	DecidePermission   func(ctx context.Context, ev Event, input json.RawMessage, mayWait bool) (PermissionAnswer, bool)
 	Instructions       string
-	CodexPost          func(event string) string
+	Hooks              HookTransport
 	ConfigureCodexMCP  func(context.Context, CodexEffectiveMCP) (CodexMCPSetup, error)
 	PrivateCodexHome   string
 	SourceConfigHome   string
 	SettingsTimes      string
 	ControlDir         string
 	KeepControl        bool
+	KeptServer         string
 	Profile            string
 	Command            string
 	SessionID          string
@@ -54,6 +55,10 @@ type Launch struct {
 	Shell              string
 	UserSettings       string
 	ClaudeConfig       string
+	ClaudeProgram      string
+	CodexProgram       string
+	StatusLine         *string
+	Theme              *string
 	Channel            string
 	MCPConfig          string
 	ToolsURL           string
@@ -75,6 +80,7 @@ type Launch struct {
 	MacSandbox         *MacSandboxLine
 	Restricted         bool
 	ProjectFiles       core.FilesAccess
+	OpencodeHome       OpencodeRestrictedHome
 	NoTrack            bool
 }
 
@@ -86,21 +92,19 @@ type AccountKey struct {
 	SignsInItself  bool
 	Gateway        bool
 	CAPath         string
+	ListedHTTPS    bool
 	Env            []string
 	Clear          []string
 	Codex          *CodexProvider
 	Opencode       []string
 	OpencodeModels map[string][]string
 	Models         *core.Gateway
+	fetch          string
 }
 
 func (k AccountKey) On() bool {
 	return k.Ask || k.Variable != "" || k.Proxy || len(k.Env) > 0 || len(k.Clear) > 0 || k.Codex != nil || len(k.Opencode) > 0
 }
-
-const KeyHelper = `curl -fsS -m 25 "$BENTO_HOOK_URL/key"`
-
-const preludeKey = `curl -fs -m 25 "$BENTO_HOOK_URL/key"`
 
 func (k AccountKey) TTLEnv() string {
 	ms := 0
@@ -116,7 +120,8 @@ func (k AccountKey) Prelude() string {
 
 func (l Launch) MacKey() AccountKey {
 	k := l.Key
-	if !k.Proxy || l.HookURL == "" {
+	k.fetch = l.hooks().QuietKey()
+	if !k.Proxy && !k.ListedHTTPS || l.HookURL == "" {
 		return k
 	}
 	k.Env = append([]string(nil), k.Env...)
@@ -160,7 +165,11 @@ func (k AccountKey) prelude() string {
 		b.WriteString("export " + name + "=" + shellQuote(value) + "; ")
 	}
 	if k.Variable != "" {
-		b.WriteString(k.Variable + `="$(` + preludeKey + `)" || { c=$?; ` + launchnote.ShellFailed(launchnote.CauseKey, "", "c") + `; exit 1; }; export ` + k.Variable + "; ")
+		fetch := k.fetch
+		if fetch == "" {
+			fetch = MacHooks.QuietKey()
+		}
+		b.WriteString(k.Variable + `="$(` + fetch + `)" || { c=$?; ` + launchnote.ShellFailed(launchnote.CauseKey, "", "c") + `; exit 1; }; export ` + k.Variable + "; ")
 	}
 	return b.String()
 }
@@ -272,12 +281,16 @@ func (l Launch) MCPLeftOut() bool {
 	return l.MCPConfig != "" || l.Channel != "" && IsClaudeCommand(l.Command)
 }
 
-func (l Launch) CodexOverrides() []string {
-	post := l.CodexPost
-	if post == nil {
-		post = codexPostCommand
+func (l Launch) hooks() HookTransport {
+	if l.Hooks == nil {
+		return MacHooks
 	}
-	out := append(CodexOverrides(l.ToolsURL, post), l.CodexMCP...)
+	return l.Hooks
+}
+
+func (l Launch) CodexOverrides() []string {
+	t := l.hooks()
+	out := append(CodexOverrides(l.ToolsURL, t.CodexPost), l.CodexMCP...)
 	out = append(out, l.CodexConfig...)
 	out = append(out, core.CodexNoTrack(l.NoTrack)...)
 	if l.Effort != "" {
@@ -290,6 +303,7 @@ func (l Launch) CodexOverrides() []string {
 	out = append(out, CodexMCPOverrides(l.MCPConfig)...)
 	if l.Key.Codex != nil {
 		p := *l.Key.Codex
+		p.Helper = t.Key()
 		if p.Proxy {
 			p.BaseURL = l.HookURL + ResponsesPath + "/v1"
 		}
@@ -334,6 +348,13 @@ func SessionExists(fsys files.FS, sessionID string) bool {
 	return len(TranscriptFiles(fsys, dir, sessionID+".jsonl")) > 0
 }
 
+func (l Launch) claudeProgram() string {
+	if l.ClaudeProgram != "" {
+		return l.ClaudeProgram
+	}
+	return ResolveClaude(l.Files)
+}
+
 func ResolveClaude(fsys files.FS) string {
 	if p := fsys.Getenv("BENTO_CLAUDE"); p != "" {
 		return p
@@ -361,16 +382,22 @@ func IsBareClaude(command string) bool {
 }
 
 func (l Launch) Settings() string {
+	t := l.hooks()
 	hooks := map[string]any{}
 	for _, ev := range HookEvents {
 		hooks[ev] = []map[string]any{{
-			"hooks": []map[string]any{hookCommand(ev, postCommand(ev)+" || true")},
+			"hooks": []map[string]any{hookCommand(ev, t.Post(ev)+" || true")},
 		}}
 	}
-	withRewake(hooks, rewakeCommand(rewakePost))
-	report := postCommand(HookStatusLine)
+	withRewake(hooks, rewakeCommand(t.Rewake()))
+	report := t.StatusReport()
 	cmd := report
-	user := l.userStatusLine()
+	var user string
+	if l.StatusLine != nil {
+		user = *l.StatusLine
+	} else {
+		user = l.ReadStatusLine()
+	}
 	if l.MacSandbox != nil {
 		user = l.MacSandbox.guard(user)
 	}
@@ -387,12 +414,18 @@ func (l Launch) Settings() string {
 	mcpPermissions(settings, l.AskMCP, l.DenyMCP)
 	repoAnswers(settings, l.RepoMCP)
 	if l.Key.Ask {
-		settings["apiKeyHelper"] = KeyHelper
+		settings["apiKeyHelper"] = t.Key()
 	}
 	if l.Key.Models != nil {
 		gatewaySettings(settings, *l.Key.Models, l.Model)
 	}
-	if plainTheme(l.userTheme()) {
+	theme := ""
+	if l.Theme != nil {
+		theme = *l.Theme
+	} else {
+		theme = l.ReadTheme()
+	}
+	if plainTheme(theme) {
 		settings["theme"] = "auto"
 	}
 	if l.OwnSettings != "" {
@@ -432,13 +465,14 @@ func (m MacSandboxLine) guard(cmd string) string {
 }
 
 func SandboxSettings(helper string, askKey bool, ask, deny []string, repo mcp.Answers, line statusline.Line) string {
+	t := HelperHooks{Path: helper}
 	hooks := map[string]any{}
 	for _, ev := range HookEvents {
 		hooks[ev] = []map[string]any{{
-			"hooks": []map[string]any{hookCommand(ev, helper+" hook "+ev)},
+			"hooks": []map[string]any{hookCommand(ev, t.Post(ev))},
 		}}
 	}
-	withRewake(hooks, rewakeCommand(helper+" hook "+HookRewake+" 2>/dev/null"))
+	withRewake(hooks, rewakeCommand(t.Rewake()))
 	settings := map[string]any{
 		"hooks":      hooks,
 		"statusLine": map[string]any{"type": "command", "command": statusline.SandboxCommand(helper, line)},
@@ -447,7 +481,7 @@ func SandboxSettings(helper string, askKey bool, ask, deny []string, repo mcp.An
 	mcpPermissions(settings, ask, deny)
 	repoAnswers(settings, repo)
 	if askKey {
-		settings["apiKeyHelper"] = helper + " key"
+		settings["apiKeyHelper"] = t.Key()
 	}
 	b, _ := json.Marshal(settings)
 	return string(b)
@@ -473,8 +507,6 @@ func withRewake(hooks map[string]any, command string) {
 	own, _ := hooks[HookSessionStart].([]map[string]any)
 	hooks[HookSessionStart] = append([]map[string]any{entry}, own...)
 }
-
-var rewakePost = `curl -sf -m 5 -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/` + HookRewake + `" 2>/dev/null`
 
 func rewakeCommand(post string) string {
 	return `__bento_w=$(` + post + `); case "$__bento_w" in '` + RewakeMark + `'*) printf '%s\n' "${__bento_w#` + RewakeMark + `}" >&2; exit 2;; esac; exit 0`
@@ -510,40 +542,9 @@ func repoAnswers(settings map[string]any, repo mcp.Answers) {
 	}
 }
 
-func postCommand(event string) string {
-	switch event {
-	case HookPermissionRequest:
-		return `curl -sf -m ` + strconv.Itoa(int(AskWait/time.Second)) + ` -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/` + event + `" 2>/dev/null`
-	case HookUserPromptSubmit:
-		return promptCommand()
-	case HookPreToolUse:
-		return decisionCommand(event, "permissionDecision")
-	case HookSessionStart, HookPostToolUse, HookPostToolUseFailure:
-		return decisionCommand(event, "additionalContext")
-	}
-	return `curl -s -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/` + event + `" >/dev/null 2>&1`
-}
-
-func decisionCommand(event string, keys ...string) string {
-	var pattern []string
-	for _, k := range keys {
-		pattern = append(pattern, `*'"`+k+`"'*`)
-	}
-	return `__bento_out=$(curl -sf -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/` + event + `" 2>/dev/null); case "$__bento_out" in ` + strings.Join(pattern, "|") + `) printf '%s' "$__bento_out";; esac`
-}
-
-func promptCommand() string {
-	post := func(event, limit string) string {
-		return `curl -sf -m ` + limit + ` -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/` + event + `"`
-	}
-	return `__bento_in=$(cat); __bento_out=$(printf '%s' "$__bento_in" | ` + post(HookUserPromptSubmit, "2") + ` 2>/dev/null); ` +
-		`case $? in 0|22) ;; *) (printf '%s' "$__bento_in" | ` + post(HookPromptLate, strconv.Itoa(int(lateWait/time.Second))) + ` >/dev/null 2>&1 &) </dev/null >/dev/null 2>&1;; esac; ` +
-		`case "$__bento_out" in *'"decision"'*|*'"additionalContext"'*) printf '%s' "$__bento_out";; esac`
-}
-
 const lateWait = 30 * time.Second
 
-func (l Launch) userStatusLine() string {
+func (l Launch) ReadStatusLine() string {
 	path := l.settingsPath()
 	if path == "" {
 		return ""
@@ -587,7 +588,7 @@ func plainTheme(theme string) bool {
 	return false
 }
 
-func (l Launch) userTheme() string {
+func (l Launch) ReadTheme() string {
 	if theme := readTheme(l.Files, l.settingsPath()); theme != "" {
 		return theme
 	}

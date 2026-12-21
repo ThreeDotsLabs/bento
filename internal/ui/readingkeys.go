@@ -30,6 +30,8 @@ func (u *UI) readingFront() (readingView, bool) {
 		return readingView{scroll: u.PrTab.ReadKey}, true
 	case core.PaneUsage:
 		return readingView{scroll: u.usageTab.ReadKey}, true
+	case core.PaneWhatsNew:
+		return readingView{scroll: func(e key.Event) bool { return u.whatsNewRead.Key(&u.whatsNew.list.List, e) }}, true
 	case core.PanePerf:
 		return readingView{scroll: u.readPerf}, true
 	case core.PaneShip:

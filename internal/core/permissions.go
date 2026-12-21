@@ -203,10 +203,11 @@ type PaneGrant struct {
 	At     time.Time    `json:"at"`
 	Where  string       `json:"where,omitempty"`
 	Show   bool         `json:"show,omitempty"`
+	Change *ChangeGrant `json:"change,omitempty"`
 }
 
 func (g PaneGrant) coversTool(server, tool string) bool {
-	return g.Read == nil && !g.Show && g.Server == server && g.Tool == tool
+	return g.Read == nil && !g.Show && g.Change == nil && g.Server == server && g.Tool == tool
 }
 
 type RuleLevel int

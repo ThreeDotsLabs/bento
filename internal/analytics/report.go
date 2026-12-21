@@ -40,10 +40,17 @@ func (r *Recorder) take(trigger reportpb.Trigger) *reportpb.Report {
 	c.into(rep)
 	r.mu.Lock()
 	if r.gone != nil {
-		add(r.gone.ProtoReflect(), rep.ProtoReflect())
+		add(r.gone.ProtoReflect(), countsOf(rep).ProtoReflect())
 	}
 	r.mu.Unlock()
 	return rep
+}
+
+func countsOf(rep *reportpb.Report) *reportpb.Report {
+	counts := proto.CloneOf(rep)
+	counts.InstallId, counts.LaunchId, counts.Part, counts.SentAt, counts.Trigger, counts.BentoVersion, counts.Os = nil, 0, 0, nil, 0, nil, 0
+	counts.FirstFrameDrawn = false
+	return counts
 }
 
 func (r *Recorder) addFacts(ctx context.Context, rep *reportpb.Report) {
@@ -69,13 +76,14 @@ func (r *Recorder) addFactsFrom(ctx context.Context, rep *reportpb.Report, env f
 
 func (r *Recorder) envelope(trigger reportpb.Trigger) *reportpb.Report {
 	return &reportpb.Report{
-		InstallId:    r.id,
-		LaunchId:     r.launch,
-		Part:         r.part,
-		SentAt:       timestamppb.New(r.cfg.Now().Truncate(time.Second)),
-		Trigger:      trigger,
-		BentoVersion: r.cfg.Version,
-		Os:           r.cfg.OS,
+		InstallId:       r.id,
+		LaunchId:        r.launch,
+		Part:            r.part,
+		SentAt:          timestamppb.New(r.cfg.Now().Truncate(time.Second)),
+		Trigger:         trigger,
+		BentoVersion:    proto.CloneOf(r.cfg.Version),
+		Os:              r.cfg.OS,
+		FirstFrameDrawn: r.firstFrame,
 	}
 }
 
@@ -136,12 +144,12 @@ func (r *Recorder) Counted() Shown {
 	if rep == nil {
 		return Shown{}
 	}
+	rep = countsOf(rep)
 	r.mu.Lock()
 	if r.gone != nil {
 		add(rep.ProtoReflect(), r.gone.ProtoReflect())
 	}
 	r.mu.Unlock()
-	rep.InstallId, rep.LaunchId, rep.Part, rep.SentAt, rep.Trigger, rep.BentoVersion, rep.Os = nil, 0, 0, nil, 0, nil, 0
 	return Show(rep)
 }
 

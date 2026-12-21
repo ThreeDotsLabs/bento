@@ -687,6 +687,9 @@ func (a *App) deliverCard(id core.ID) any {
 	if card.GaveShow && card.State == core.CardDone {
 		out.Next = showGivenWords + " " + out.Next
 	}
+	if next, ok := a.folderReadNext(card); ok {
+		out.Next = next
+	}
 	if card.State != core.CardRevising {
 		for _, it := range card.Items {
 			r := itemResult{Change: it.Title, AddedByUser: it.ByUser, Result: string(it.Result), Error: it.Error, Note: it.Note, Made: it.Out}
@@ -789,6 +792,10 @@ func (a *App) describeEdited(now time.Time, ev core.ApprovalItemEdited) {
 	}
 	if core.ProposesSpace(it) {
 		a.describeProposedSpace(now, card, it)
+		return
+	}
+	if it.Kind == core.KindFolderRead {
+		a.lookAtReadFolder(now, card, it)
 		return
 	}
 	m := make(map[string]any, len(it.Params))

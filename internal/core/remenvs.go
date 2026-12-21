@@ -229,6 +229,8 @@ func UpdateRemEnvWay(name string) string {
 
 const RemEnvNetworkSince = 12
 
+const RemEnvNetPartsSince = 93
+
 const RemEnvShellSince = 52
 
 const RemEnvKeysSince = 16
@@ -1159,7 +1161,7 @@ func RemEnvUpdateSaid(h RemEnv, u RemEnvUpdate) (said, ends string) {
 	if u.OtherBuild != "" {
 		said = fmt.Sprintf("Another build of %s (%s). The binary differs from what's running there.", VersionNamed(to), how)
 	}
-	sentence := u.Effect.Sentence("Update Now", "there")
+	sentence := u.EffectSentence("Update Now", "there")
 	if !u.Effect.AtOnce {
 		return said + " " + sentence, ""
 	}
@@ -1176,6 +1178,13 @@ func RemEnvUpdateSaid(h RemEnv, u RemEnvUpdate) (said, ends string) {
 		amber = append(amber, "Agents working there: "+u.Whose+".")
 	}
 	return said, strings.Join(amber, " ")
+}
+
+func (u RemEnvUpdate) EffectSentence(lead, where string) string {
+	if u.Effect.KeepsEverything() {
+		return RemEnvKeepWorking(1)
+	}
+	return u.Effect.Sentence(lead, where)
 }
 
 func VersionNamed(v semver.Version) string {

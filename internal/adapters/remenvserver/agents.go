@@ -39,7 +39,7 @@ const agentClaudePath = "/opt/bento/claude"
 
 const (
 	agentCodexPath = "/opt/bento/codex"
-	AgentCodexHome = AgentConfigDir + "/codex"
+	AgentCodexHome = remenv.AgentCodexHome
 )
 
 func codexStart(r *remenvv1.StartAgentRequest) bool {
@@ -51,6 +51,10 @@ func ownTypeStart(r *remenvv1.StartAgentRequest) bool {
 }
 
 var ownProgramRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._+-]*$`)
+
+func codexAccount(acc *remenvv1.AgentAccount) bool {
+	return acc.GetAgent() == agentCodex
+}
 
 const agentCodex = "codex"
 
@@ -99,6 +103,23 @@ func (s *Server) startGrant(r *remenvv1.StartAgentRequest) agentGrant {
 	return g
 }
 
+func (s *Server) grantOf(r *remenvv1.StartAgentRequest, opencode bool) (g agentGrant, profile string) {
+	g = s.startGrant(r)
+	switch {
+	case r.GetShell() && r.GetCodexVersion() != "":
+		profile = "bento-" + randomHex(8)
+		g.Codex = &codexGrant{Profile: profile, Settings: r.GetCodexSettings()}
+	case r.GetShell():
+	case codexStart(r):
+		profile = "bento-" + randomHex(8)
+		g.Codex = &codexGrant{Profile: profile, Settings: r.GetCodexSettings()}
+	case opencode:
+		g.ClaudeJSON, g.OAuthAccount = "", nil
+		g.Opencode = &opencodeGrant{Config: r.GetOpencodeConfig(), Password: r.GetOpencodePassword(), Providers: opencodeProviders(r), SignIn: r.GetOpencodeSignIn(), Models: opencodeModels(r)}
+	}
+	return g, profile
+}
+
 func withMacEnv(base, mac []string) []string {
 	mac, _ = remenv.AgentEnv(mac)
 	if len(mac) == 0 {
@@ -139,7 +160,7 @@ func checkStartAgent(r *remenvv1.StartAgentRequest) error {
 		return errors.New("Codex's version is digits and dots, its SHA-256 64 hex digits")
 	case codexStart(r) && (r.GetClaudeVersion() != "" || r.GetClaudeSha256() != ""):
 		return errors.New("a start runs Codex or Claude Code, not both")
-	case codexStart(r) && r.GetAccount().GetAgent() != agentCodex:
+	case codexStart(r) && !codexAccount(r.GetAccount()):
 		return errors.New("Codex runs on an account of Codex's")
 	case r.GetAgent() != agentOpencode && !codexStart(r) && !ownTypeStart(r) && !versionRe.MatchString(r.GetClaudeVersion()):
 		return fmt.Errorf("%q is no Claude Code version", r.GetClaudeVersion())
@@ -173,6 +194,11 @@ func checkStartAgent(r *remenvv1.StartAgentRequest) error {
 		if a := r.GetArgs(); len(a) > 0 && (len(a) != 2 || a[0] != "--cwd" || !insideDir(filepath.Clean(r.GetWorktreeDir()), a[1])) {
 			return errors.New("a shell's start takes only its folder, inside its worktree")
 		}
+		if err := checkShellOthers(r); err != nil {
+			return err
+		}
+	} else if slices.ContainsFunc(r.GetProviders(), func(p *remenvv1.ProviderAccount) bool { return p.GetProvider() == ProviderCodex }) {
+		return errors.New("the provider codex is a shell's alone: an agent's Codex runs on its account")
 	}
 	if r.GetAgent() == agentOpencode {
 		if len(r.GetArgs()) > 0 {
@@ -181,6 +207,50 @@ func checkStartAgent(r *remenvv1.StartAgentRequest) error {
 		return checkOpencodeStart(r)
 	}
 	return nil
+}
+
+func checkShellOthers(r *remenvv1.StartAgentRequest) error {
+	if err := checkProviders(r.GetProviders()); err != nil {
+		return err
+	}
+	codexAccount := slices.ContainsFunc(r.GetProviders(), func(p *remenvv1.ProviderAccount) bool { return p.GetProvider() == ProviderCodex })
+	switch {
+	case r.GetCodexVersion() == "" && (r.GetCodexSha256() != "" || r.GetCodexHelperSha256() != "" || codexAccount || r.GetCodexSettings() != ""):
+		return errors.New("a shell's Codex is named by its version")
+	case r.GetCodexVersion() != "" && (!versionRe.MatchString(r.GetCodexVersion()) || !sha256Re.MatchString(r.GetCodexSha256()) || r.GetCodexHelperSha256() != "" && !sha256Re.MatchString(r.GetCodexHelperSha256())):
+		return errors.New("Codex's version is digits and dots, its SHA-256 64 hex digits")
+	case r.GetCodexVersion() != "" && !codexAccount:
+		return errors.New("a shell's Codex runs on an account of Codex's")
+	case r.GetOpencodePassword() != "":
+		return errors.New("an opencode typed in a shell gets its server's password from the app when it starts")
+	}
+	opencode := r.GetOpencodeVersion() != "" || r.GetOpencodeSha256() != ""
+	var theirs []*remenvv1.ProviderAccount
+	for _, p := range r.GetProviders() {
+		if p.GetProvider() != ProviderCodex {
+			theirs = append(theirs, p)
+		}
+	}
+	if !opencode {
+		if len(theirs) > 0 || r.GetOpencodeConfig() != "" || r.GetOpencodeSignIn() {
+			return errors.New("a shell's OpenCode is named by its version")
+		}
+		return nil
+	}
+	switch {
+	case !versionRe.MatchString(r.GetOpencodeVersion()):
+		return fmt.Errorf("%q is no OpenCode version", r.GetOpencodeVersion())
+	case !sha256Re.MatchString(r.GetOpencodeSha256()):
+		return errors.New("OpenCode's SHA-256 is 64 hex digits")
+	case len(theirs) == 0 && !r.GetOpencodeSignIn():
+		return errors.New("OpenCode in a remote environment runs on an account's key alone: hand one over on its page")
+	}
+	for _, p := range theirs {
+		if !opencodeKey(p.GetAccount()) {
+			return errors.New("OpenCode in a remote environment runs on an account's key alone: hand one over on its page")
+		}
+	}
+	return checkOpencodeConfig(r)
 }
 
 func (s *Server) prepareImage(ctx context.Context, r *remenvv1.PrepareImageRequest, send func(*remenvv1.Progress) error) error {
@@ -314,6 +384,29 @@ func (s *Server) startAgent(ctx context.Context, r *remenvv1.StartAgentRequest) 
 	} else if fileSum(program) != r.GetClaudeSha256() {
 		return "", errNoClaude
 	}
+	var others [][2]string
+	if r.GetShell() && r.GetCodexVersion() != "" {
+		codex := filepath.Join(s.Home, remenv.CodexPath(r.GetCodexVersion()))
+		if fileSum(codex) != r.GetCodexSha256() {
+			return "", errNoCodex
+		}
+		others = append(others, [2]string{codex, agentCodexPath})
+		if r.GetCodexHelperSha256() != "" {
+			helper := filepath.Join(s.Home, remenv.CodexHelperPath(r.GetCodexVersion()))
+			if fileSum(helper) != r.GetCodexHelperSha256() {
+				return "", errNoCodex
+			}
+			others = append(others, [2]string{helper, path.Join(path.Dir(agentCodexPath), remenv.CodexHelperName)})
+		}
+	}
+	shellOpencode := r.GetShell() && r.GetOpencodeVersion() != ""
+	if shellOpencode {
+		oc, err := s.opencodeProgram(r)
+		if err != nil {
+			return "", err
+		}
+		others = append(others, [2]string{oc, agentOpencodePath})
+	}
 	g, err := s.gitOf(ctx, wt, r.GetRepoDir())
 	if err != nil {
 		return "", err
@@ -335,6 +428,9 @@ func (s *Server) startAgent(ctx context.Context, r *remenvv1.StartAgentRequest) 
 	if helper != "" {
 		programs = append(programs, helper)
 	}
+	for _, o := range others {
+		programs = append(programs, o[0])
+	}
 	uid, err := s.letSandboxIn(ctx, which, iu, wt, common, programs...)
 	if err != nil {
 		return "", err
@@ -352,15 +448,7 @@ func (s *Server) startAgent(ctx context.Context, r *remenvv1.StartAgentRequest) 
 			return "", fmt.Errorf("letting the sandbox's user at its Claude config: %s", aclWhy(out, err))
 		}
 	}
-	grant := s.startGrant(r)
-	profile := ""
-	if codexStart(r) {
-		profile = "bento-" + randomHex(8)
-		grant.Codex = &codexGrant{Profile: profile, Settings: r.GetCodexSettings()}
-	}
-	if opencode {
-		grant = agentGrant{Opencode: &opencodeGrant{Config: r.GetOpencodeConfig(), Password: r.GetOpencodePassword(), Providers: opencodeProviders(r), SignIn: r.GetOpencodeSignIn()}}
-	}
+	grant, profile := s.grantOf(r, opencode)
 	sock, done, err := s.grantSocket(uid, grant)
 	if err != nil {
 		return "", err
@@ -395,7 +483,7 @@ func (s *Server) startAgent(ctx context.Context, r *remenvv1.StartAgentRequest) 
 	}
 	var control *agentTools
 	var controlSock string
-	if opencode {
+	if opencode || shellOpencode {
 		var controlDone func()
 		controlSock, control, controlDone, err = s.controlSocket(uid)
 		if err != nil {
@@ -445,7 +533,10 @@ func (s *Server) startAgent(ctx context.Context, r *remenvv1.StartAgentRequest) 
 	if helper != "" {
 		args = append(args, "--mount", "type=bind,src="+helper+",dst="+path.Join(path.Dir(agentCodexPath), remenv.CodexHelperName)+",readonly")
 	}
-	if codexStart(r) {
+	for _, o := range others {
+		args = append(args, "--mount", "type=bind,src="+o[0]+",dst="+o[1]+",readonly")
+	}
+	if codexStart(r) || r.GetShell() && r.GetCodexVersion() != "" {
 		args = append(args, "--env", "CODEX_HOME="+AgentCodexHome)
 	}
 	if controlSock != "" {
@@ -461,7 +552,11 @@ func (s *Server) startAgent(ctx context.Context, r *remenvv1.StartAgentRequest) 
 		return "", err
 	}
 	args = append(args, toolsArgs...)
-	fileArgs, ownFiles, err := s.startFiles(r)
+	modelPort := uint32(20000 + mrand.IntN(40000))
+	for modelPort == r.GetToolsPort() || modelPort == netPort {
+		modelPort = uint32(20000 + mrand.IntN(40000))
+	}
+	fileArgs, ownFiles, err := s.startFiles(r, modelPort)
 	if err != nil {
 		done()
 		hooksDone()
@@ -503,10 +598,6 @@ func (s *Server) startAgent(ctx context.Context, r *remenvv1.StartAgentRequest) 
 	if opened != nil {
 		args = append(args, "--mount", "type=bind,src="+caFile+",dst="+AgentCAPath+",readonly",
 			"--env", "NODE_EXTRA_CA_CERTS="+AgentCAPath, "--env", anthropicOpenedVar+"=1")
-	}
-	modelPort := uint32(20000 + mrand.IntN(40000))
-	for modelPort == r.GetToolsPort() || modelPort == netPort {
-		modelPort = uint32(20000 + mrand.IntN(40000))
 	}
 	args = append(args, r.GetImage(), AgentInitPath, "agent-init", "--port", strconv.FormatUint(uint64(modelPort), 10))
 	if codexStart(r) {
@@ -589,7 +680,7 @@ func (s *Server) startAgent(ctx context.Context, r *remenvv1.StartAgentRequest) 
 }
 
 func makeLogs(common string) error {
-	r, err := files.OpenFenced(files.OS{}, common)
+	r, err := files.OpenFenced(osFiles, common)
 	if err != nil {
 		return err
 	}
@@ -601,7 +692,7 @@ func removeCodexProfile(cfg, profile string) error {
 	if !codexProfileRe.MatchString(profile) {
 		return fmt.Errorf("%q is no profile of bento's", profile)
 	}
-	r, err := files.OpenFenced(files.OS{}, cfg)
+	r, err := files.OpenFenced(osFiles, cfg)
 	if err != nil {
 		return err
 	}
@@ -791,6 +882,7 @@ func letUserAt(uid uint32, p, perm string) error {
 }
 
 func AgentInit(args []string) error {
+	initAsks()
 	port, toolsPort := "0", ""
 	if len(args) > 1 && args[0] == "--port" {
 		if p, err := strconv.ParseUint(args[1], 10, 16); err != nil || p == 0 {
@@ -880,21 +972,21 @@ func AgentInit(args []string) error {
 		if err := writeCodexProfile(AgentCodexHome, g.Codex.Profile, ln.Addr().String(), settings); err != nil {
 			return fmt.Errorf("Codex's config in this container: %w", err)
 		}
+		if err := g.setup(false); err != nil {
+			return err
+		}
 		initHandsOver()
 		return runChild(agentCodexPath, append([]string{"codex", "--profile", g.Codex.Profile}, args...), codexEnv(withMacEnv(os.Environ(), g.Env)))
 	}
 	if g.Opencode != nil {
-		initHandsOver()
-		return opencodeInit(g.Opencode, ln.Addr().String())
-	}
-	if len(g.Setup) > 0 {
-		env := withToolsPath(withMacEnv(os.Environ(), g.Env))
-		if err := runSetup(g.Setup, env, os.Stdout); err != nil {
-			if !shell {
-				return err
-			}
-			fmt.Fprint(os.Stdout, "bento: "+InitWords(err)+"\r\n")
+		if err := g.setup(false); err != nil {
+			return err
 		}
+		initHandsOver()
+		return opencodeInit(g.Opencode, ln.Addr().String(), g.Env)
+	}
+	if err := g.setup(shell); err != nil {
+		return err
 	}
 	if own {
 		return runOwnType(args, withToolsPath(withMacEnv(os.Environ(), g.Env)))
@@ -903,11 +995,33 @@ func AgentInit(args []string) error {
 		if len(args) == 2 && args[0] == "--cwd" {
 			_ = os.Chdir(args[1])
 		}
+		env := withToolsPath(agentEnv(withMacEnv(os.Environ(), g.Env), ln.Addr().String(), os.Getenv("BENTO_KEY_KIND")))
+		if g.Codex != nil {
+			if err := writeCodexProfile(AgentCodexHome, g.Codex.Profile, shellCodexAddr(ln.Addr().String()), g.Codex.Settings); err != nil {
+				fmt.Fprint(os.Stdout, "bento: a codex typed here runs as typed: its config wasn't written: "+err.Error()+"\r\n")
+			} else {
+				env = append(env, codexProfileVar+"="+g.Codex.Profile, codexStandInVar+"="+AgentStandIn)
+			}
+		}
 		initHandsOver()
-		return shellInit(withToolsPath(agentEnv(withMacEnv(os.Environ(), g.Env), ln.Addr().String(), os.Getenv("BENTO_KEY_KIND"))))
+		return shellInit(env)
 	}
 	initHandsOver()
 	return runChild(agentClaudePath, append([]string{"claude"}, args...), withToolsPath(agentEnv(withMacEnv(os.Environ(), g.Env), ln.Addr().String(), os.Getenv("BENTO_KEY_KIND"))))
+}
+
+func (g agentGrant) setup(shell bool) error {
+	if len(g.Setup) == 0 {
+		return nil
+	}
+	env := withToolsPath(withMacEnv(os.Environ(), g.Env))
+	if err := runSetup(g.Setup, env, os.Stdout); err != nil {
+		if !shell {
+			return err
+		}
+		fmt.Fprint(os.Stdout, "bento: "+InitWords(err)+"\r\n")
+	}
+	return nil
 }
 
 func runOwnType(argv, env []string) error {
@@ -954,6 +1068,8 @@ func writeCodexProfile(home, name, addr, settings string) error {
 }
 
 const codexStandInVar = "BENTO_CODEX_KEY"
+
+const codexProfileVar = "BENTO_CODEX_PROFILE"
 
 func codexConfig(addr string, mac []byte) string {
 	lines := []string{
@@ -1241,6 +1357,14 @@ func registryWords(which, line string) string {
 	}
 	return "this remote environment can't reach the image registry: " + remenv.Line(strings.TrimSpace(line), remenv.MaxDetail) +
 		". If it reaches the internet through a proxy, set HTTPS_PROXY (and NO_PROXY) " + where + "."
+}
+
+func (x agentsService) HasOpencode(_ context.Context, r *remenvv1.HasOpencodeRequest) (*remenvv1.ProgramThere, error) {
+	if !versionRe.MatchString(r.GetVersion()) {
+		return nil, status.Error(codes.InvalidArgument, "no OpenCode version")
+	}
+	there := fileSum(filepath.Join(x.s.Home, remenv.OpencodePath(r.GetVersion()))) == r.GetSha256()
+	return &remenvv1.ProgramThere{There: there}, nil
 }
 
 func (x agentsService) HasClaude(_ context.Context, r *remenvv1.HasClaudeRequest) (*remenvv1.HasClaudeReply, error) {

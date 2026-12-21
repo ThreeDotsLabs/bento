@@ -36,6 +36,7 @@ type MdStyle struct {
 	Code, TableCode                   float32
 	CodeColour                        color.NRGBA
 	CodeBox                           ProseBox
+	CodeComment                       color.NRGBA
 	LinkLine                          bool
 	Browser                           bool
 	QuoteBar                          unit.Dp

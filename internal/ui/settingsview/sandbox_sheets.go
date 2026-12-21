@@ -289,7 +289,7 @@ func githubTokenWarning(sec core.Secret) string {
 	if !sec.InSandbox() || sec.Name != "GH_TOKEN" && sec.Name != "GITHUB_TOKEN" {
 		return ""
 	}
-	return sec.Name + " lets agents comment, push and merge as you without a card"
+	return sec.Name + " lets agents comment, push and merge as you without asking"
 }
 
 func sourceSummary(src core.SecretSource) string {

@@ -60,7 +60,7 @@ func (a *App) containedAgent(sb core.Sandbox, command string) (words, from strin
 	case kind == core.AgentCodex && core.AgentKindOf(words) != core.AgentCodex:
 		words = "codex"
 	case kind == core.AgentOpencode:
-		words = "opencode"
+		words, _ = agent.BoxCommand(kind, words)
 	case !kind.BuiltIn():
 		words = ownSandboxCommand(own)
 	}

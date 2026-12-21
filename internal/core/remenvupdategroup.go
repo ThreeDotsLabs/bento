@@ -134,6 +134,13 @@ func UpdateServersLabel(k RemEnvGroupKind, ticked int) string {
 	return label
 }
 
+func RemEnvKeepWorking(servers int) string {
+	if servers == 1 {
+		return "Agents keep working: nothing has to stop while the server updates."
+	}
+	return "Agents keep working: nothing has to stop while the servers update."
+}
+
 func RemEnvUpdateLine(h RemEnv, u RemEnvUpdate) string {
 	to := u.To
 	if to.IsZero() {
@@ -149,6 +156,9 @@ func RemEnvUpdateLine(h RemEnv, u RemEnvUpdate) string {
 	}
 	line := what + ", " + how + "."
 	if u.Effect.AtOnce && max(u.Effect.Agents(), u.Agents)+u.Effect.Shells() > 0 {
+		return line
+	}
+	if u.Effect.KeepsEverything() {
 		return line
 	}
 	return line + " " + u.Effect.Sentence("It", "there")

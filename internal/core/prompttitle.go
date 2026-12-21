@@ -49,7 +49,7 @@ func joins(r rune) bool {
 
 func BentosOwnPrompt(text string) bool {
 	t := strings.TrimSpace(text)
-	return t == MoveWakeWords || strings.HasPrefix(t, "bento: ") ||
+	return strings.HasPrefix(t, bentoSign) || strings.HasPrefix(t, "bento moved you to another machine ") ||
 		strings.HasPrefix(t, "The move to ") && strings.Contains(t, "didn't happen: you are still on ")
 }
 

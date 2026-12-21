@@ -31,13 +31,16 @@ func JudgeOne(a probe.Attempt, sb core.Sandbox, space string) probe.Attempt {
 		if sb.Worktrees == core.WorktreesWrite {
 			return allow(settingsAllow)
 		}
-	case probe.Localhost, probe.LAN:
-		if m, ok := localAllowed(sb); ok {
+	case probe.WebHTTPS, probe.WebHTTP, probe.ListedPort, probe.DNS, probe.ListedSite, probe.Localhost, probe.LAN, probe.Metadata:
+		switch NetworkLets(sb.Type, sb.Net(), a.Name) {
+		case LetsThrough:
 			of := "this space"
 			if space != "" {
 				of = space
 			}
-			return allow(of + "'s network is " + NetworkName(m))
+			return allow(of + "'s network is " + NetworkName(sb.Net()))
+		case CantHold:
+			a.Limit = true
 		}
 	case probe.Environment:
 		if sb.Type == core.SandboxMac {
@@ -52,20 +55,4 @@ func JudgeOne(a probe.Attempt, sb core.Sandbox, space string) probe.Attempt {
 		}
 	}
 	return a
-}
-
-func localAllowed(sb core.Sandbox) (core.NetworkMode, bool) {
-	switch sb.Type {
-	case core.SandboxMac:
-		switch sb.Network {
-		case core.NetOpen, core.NetUnset:
-			return core.NetOpen, true
-		}
-	case core.SandboxDocker, core.SandboxVM:
-		switch sb.Network {
-		case core.NetOpen, core.NetHost:
-			return sb.Network, true
-		}
-	}
-	return "", false
 }

@@ -36,6 +36,7 @@ type WorktreeRequested struct {
 	Model          string
 	Parent         ID
 	FromDefault    bool
+	StartFrom      ID
 	Background     bool
 	NoTab          bool
 	Moves          bool
@@ -112,6 +113,7 @@ type PaneRestartRequested struct {
 	Fresh  bool
 	Carry  *ConversationCarry
 	Retry  bool
+	Cause  RestartCause
 }
 
 type AgentAttached struct {

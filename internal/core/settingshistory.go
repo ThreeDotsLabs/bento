@@ -32,6 +32,7 @@ const (
 	SetByYou             SetBy = "you"
 	SetByAgentAsked      SetBy = "agent-asked"
 	SetByAgentTool       SetBy = "agent-tool"
+	SetByAgentAtOnce     SetBy = "agent-at-once"
 )
 
 const remEnvServerKey = "remenv.server."
@@ -418,6 +419,14 @@ func gitHubGrantChanges(sp Space, was, now []GitHubGrantRow) []SettingsChange {
 		}
 		return GrantAsk
 	}
+	write := func(rows []GitHubGrantRow, repo string, area GitHubArea) GrantAnswer {
+		for _, r := range rows {
+			if r.Repo == repo {
+				return r.Writes[area]
+			}
+		}
+		return GrantAsk
+	}
 	words := func(a GrantAnswer) string {
 		switch a {
 		case GrantYes:
@@ -446,8 +455,31 @@ func gitHubGrantChanges(sp Space, was, now []GitHubGrantRow) []SettingsChange {
 			ch.Before, ch.After = string(b), string(n)
 			out = append(out, ch)
 		}
+		for _, area := range GitHubWriteAreas {
+			b, n := write(was, repo, area), write(now, repo, area)
+			if b == n {
+				continue
+			}
+			ch := macChange(sp, GitHubWriteKey(repo, area), "GitHub › "+repo+" › "+area.Label()+" › Write", writeWords(b), writeWords(n))
+			ch.Before, ch.After = string(b), string(n)
+			out = append(out, ch)
+		}
 	}
 	return out
+}
+
+func GitHubWriteKey(repo string, area GitHubArea) string {
+	return "github.writes." + repo + "." + string(area)
+}
+
+func writeWords(a GrantAnswer) string {
+	switch a {
+	case GrantYes:
+		return "without asking"
+	case GrantNo:
+		return "off"
+	}
+	return "on its card"
 }
 
 func EverywhereRuleKey(r MCPToolRule) string {

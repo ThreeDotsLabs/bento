@@ -26,6 +26,9 @@ func (u *WindowView) OverviewNewEntries(query string) []uiview.SwitcherEntry {
 		out = append(out, e)
 		query = ""
 	}
+	if len(u.State().Spaces) == 0 {
+		return append(out, NewSpaceEntry)
+	}
 	first, firstWT, why := u.ovNewFirst()
 	row := func(sp *core.Space, wt *core.Worktree, detail string, m agentMarks) uiview.SwitcherEntry {
 		e := uiview.SwitcherEntry{Id: "where:" + string(wt.ID), Label: sp.Name + " / " + wt.DisplayName(), Detail: detail}
@@ -69,6 +72,8 @@ func (u *WindowView) OverviewNewEntries(query string) []uiview.SwitcherEntry {
 	}
 	return out
 }
+
+var NewSpaceEntry = uiview.SwitcherEntry{Id: "new-space", Label: "New Space…", Detail: "add your project first"}
 
 func (u *WindowView) ovNewWorktree(sp *core.Space) *core.Worktree {
 	for j := range sp.Worktrees {

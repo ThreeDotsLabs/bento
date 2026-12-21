@@ -20,6 +20,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
+	"github.com/ThreeDotsLabs/bento/internal/changelog"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	gitport "github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/procargs"
@@ -33,10 +34,15 @@ type Status struct {
 	Since      time.Time
 	Error      string
 	Output     string
+	Why        Why
 	Ready      bool
 	Build      bool
 	Cancelling bool
+	Latest     string
+	Commits    int
+	Pending    changelog.Release
 	Recovered  Note
+	UpToDateAt time.Time
 }
 
 type Note struct {
@@ -118,7 +124,7 @@ func (u *Updater) start(pull bool) {
 		return
 	}
 	u.status.Busy = true
-	u.status.Error, u.status.Output = "", ""
+	u.status.clearFailure()
 	u.status.Build = !pull
 	u.status.Stage = "Preparing"
 	u.status.Since = time.Now()
@@ -167,11 +173,31 @@ func (u *Updater) refresh(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
+	var commits int
+	var pending changelog.Release
+	if err == nil && available {
+		commits, pending = u.pending(c)
+	}
 	u.set(func(s *Status) {
 		if err == nil {
 			s.Available = available || u.unbuilt
+			s.Commits, s.Pending = commits, pending
 		}
 	})
+}
+
+func (u *Updater) pending(ctx context.Context) (int, changelog.Release) {
+	out, err := u.git(ctx, "log", "--format=%B%x00", "HEAD..refs/bento-update/main")
+	if err != nil {
+		return 0, changelog.Release{}
+	}
+	var messages []string
+	for _, m := range strings.Split(out, "\x00") {
+		if m = strings.TrimSpace(m); m != "" {
+			messages = append(messages, m)
+		}
+	}
+	return len(messages), changelog.Pending(messages)
 }
 
 func (u *Updater) Run(ctx context.Context) {
@@ -192,7 +218,7 @@ func (u *Updater) Run(ctx context.Context) {
 				case err == errCancelled:
 					s.Available = s.Available || u.unbuilt
 				case err != nil:
-					s.Error, s.Output = err.Error(), outputOf(err)
+					s.failed(err)
 				default:
 					s.Ready = true
 					s.Available = false

@@ -272,7 +272,10 @@ func (u *UI) closedTile(r core.RecentTab) *uiview.TabTile {
 		return &uiview.TabTile{}
 	case core.PaneAgent:
 		kind := core.AgentClaude
-		if r.AgentPick != "" {
+		switch {
+		case r.AgentRan != "":
+			kind = r.AgentRan
+		case r.AgentPick != "":
 			kind = u.state.AgentWordKind(r.AgentPick)
 		}
 		return &uiview.TabTile{Agent: kind}

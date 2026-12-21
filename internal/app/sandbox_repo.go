@@ -82,6 +82,7 @@ func (a *App) loadSpaceFileFrom(now time.Time, spaceID core.ID, ahead *spaceAhea
 	a.settleTrust(now, sp, team.text)
 	told := a.settleTeam(now, sp, team)
 	f, err := ahead.spaceFile(a.Files, expandPath(a.Files, sp.Path))
+	a.noteFileError(now, sp, err)
 	if err != nil {
 		return err
 	}
@@ -278,9 +279,9 @@ func (a *App) sayStale(now time.Time, sp core.Space, p spacefile.Problem) {
 		return
 	}
 	a.staleSaid[sp.ID] = p.String()
-	then := "New agents of " + sp.Name + " start with the last settings that read until it's fixed."
+	then := "Until it's fixed, new agents of " + sp.Name + " use its last working version."
 	if g, ok := a.lastGood(expandPath(a.Files, sp.Path)); ok && !g.kept.IsZero() {
-		then = "New agents of " + sp.Name + " start with the last settings that read, kept from before bento restarted (" + g.kept.Local().Format("2 Jan 15:04") + "), until it's fixed."
+		then = "Until it's fixed, new agents of " + sp.Name + " use its last working version, kept from before Bento restarted (" + g.kept.Local().Format("2 Jan 15:04") + ")."
 	}
 	if p.Typo {
 		then = "Bento doesn't guess what it means: new agents of " + sp.Name + " start with the sandbox as it last read (" + sp.Sandbox.Type.Name() + "), never looser, until it's fixed."
@@ -607,4 +608,14 @@ func (a *App) scriptEnv() []string {
 		return env
 	}
 	return a.Files.Environ()
+}
+
+func (a *App) noteFileError(now time.Time, sp core.Space, err error) {
+	var fe *core.SpaceFileError
+	if err != nil {
+		p := spacefile.ProblemOf(err)
+		_, good := a.lastGood(expandPath(a.Files, sp.Path))
+		fe = &core.SpaceFileError{Head: p.Head(), Path: p.Path, Line: p.Line, Good: good}
+	}
+	a.apply(now, core.SetSpaceFileError{SpaceID: sp.ID, Error: fe})
 }

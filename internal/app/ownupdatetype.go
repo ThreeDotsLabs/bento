@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 type typedUpdates interface{ UpdateCommand() string }
@@ -35,7 +36,7 @@ func (a *App) typeUpdate(now time.Time, command string) {
 	}
 	events, err := core.ApplyAt(a.State, core.NewTab{Home: core.TerminalHome, Kind: core.PaneShell}, now)
 	if err != nil {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not open a terminal for the update", Body: fullStop(upperFirst(err.Error())) + " To update bento, run: " + command, Line: core.NoticeLineFailed}})
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not open a terminal for the update", Body: fullStop(upperFirst(said.Of(err))) + " To update bento, run: " + command, Line: core.NoticeLineFailed}})
 		return
 	}
 	a.handle(now, events)

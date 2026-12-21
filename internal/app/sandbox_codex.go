@@ -138,30 +138,40 @@ func stripCodexModelAuth(settings map[string]any) {
 }
 
 func (a *App) codexRelease(ctx context.Context, who sandbox.Whoami) (version, platform string, store codexbin.Store, err error) {
-	version = a.Sandbox.CodexVersion
-	if version == "" {
-		cmd := a.programs().Command(ctx, agent.ResolveCodex(a.Files), "--version")
-		var stderr strings.Builder
-		cmd.Stderr = &stderr
-		out, e := cmd.Output()
-		switch {
-		case term.IsMissingProgram(e):
-			return "", "", store, errors.New(oswords.Say("Codex isn't installed on this Mac, so bento doesn't know which version to run: install it, or pick another agent for this space."))
-		case e != nil:
-			return "", "", store, errors.New(sandboxSaid(oswords.Say("bento couldn't ask this Mac's codex which version it is."), "codex", stderr.String(), e))
-		}
-		version = codexbin.ParseVersion(string(out))
-	}
-	platform, err = codexbin.Platform(who.Arch)
-	if err != nil {
-		return "", version, store, err
-	}
 	store = a.Sandbox.Codex
 	store.Files = a.Files
 	if store.Dir == "" {
 		store.Dir = filepath.Join(a.sandboxCache(), "codex")
 	}
+	version, err = a.agentVersion(ctx, agentRelease{name: "Codex", mac: a.macCodexVersion, latest: store.Latest})
+	if err != nil {
+		return "", "", store, err
+	}
+	platform, err = codexbin.Platform(who.Arch)
+	if err != nil {
+		return "", version, store, err
+	}
 	return version, platform, store, nil
+}
+
+func (a *App) macCodexVersion(ctx context.Context) (string, error) {
+	if v := a.Sandbox.CodexVersion; v != "" {
+		return v, nil
+	}
+	bin := agent.ResolveCodex(a.Files)
+	return a.macVersion(ctx, bin, func(ctx context.Context) (string, error) {
+		cmd := a.programs().Command(ctx, bin, "--version")
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		switch {
+		case term.IsMissingProgram(err):
+			return "", nil
+		case err != nil:
+			return "", errors.New(sandboxSaid(oswords.Say("bento couldn't ask this Mac's codex which version it is."), "codex", stderr.String(), err))
+		}
+		return codexbin.ParseVersion(string(out)), nil
+	})
 }
 
 func (a *App) codexHeld(ctx context.Context, who sandbox.Whoami) string {

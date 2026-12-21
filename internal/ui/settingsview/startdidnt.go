@@ -90,7 +90,7 @@ func (u *SettingsView) DidntStartCard(gtx layout.Context, pane core.Pane, c uivi
 	}
 	buttons = append(buttons,
 		func(gtx layout.Context) layout.Dimensions {
-			return u.Button(gtx, c.Retry, "btn:retry:"+id, "Try Again", !helperFirst)
+			return u.Button(gtx, c.Retry, "btn:retry:"+id, "Try Again", !helperFirst && !c.FixFirst)
 		},
 		func(gtx layout.Context) layout.Dimensions { return u.MoveOutButton(gtx, pane.ID) },
 	)
@@ -114,7 +114,7 @@ func (u *SettingsView) DidntStartCard(gtx layout.Context, pane core.Pane, c uivi
 	}
 	if c.FixLabel != "" {
 		buttons = append(buttons, func(gtx layout.Context) layout.Dimensions {
-			return u.Button(gtx, c.Fix, "btn:start-fix:"+id, c.FixLabel, false)
+			return u.Button(gtx, c.Fix, "btn:start-fix:"+id, c.FixLabel, c.FixFirst && !helperFirst)
 		})
 	}
 	if c.Feedback != nil {

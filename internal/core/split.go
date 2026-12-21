@@ -643,6 +643,7 @@ func closedPaneEntry(spaceID, worktreeID ID, p Pane) RecentTab {
 		PaneID:     p.ID,
 		Closed:     true,
 		AgentPick:  p.AgentPick,
+		AgentRan:   p.AgentRan,
 		Effort:     p.Effort,
 		Model:      p.Model,
 		Saved:      p.Saved,

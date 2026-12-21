@@ -182,6 +182,13 @@ func (u *SettingsView) addSheet(gtx layout.Context) layout.Dimensions {
 		nextLabel = "Add Account"
 	}
 	next := primary(&p.next, "btn:account-add-continue", nextLabel, false)
+	if off := u.addSignInOff(); off != "" {
+		next = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return u.DisabledButton(gtx, "btn:account-add-continue", nextLabel, off)
+			})
+		})
+	}
 	switch p.step {
 	case addStepWhat:
 		if p.forOpencode {
@@ -275,7 +282,7 @@ func (u *SettingsView) addSheetEvents(gtx layout.Context) {
 		}
 		p.err = ""
 	}
-	if p.next.Clicked(gtx) {
+	if p.next.Clicked(gtx) && u.addSignInOff() == "" {
 		switch {
 		case p.step == addStepWhat && u.addClaudePlan():
 			u.addPlanSignIn()
@@ -510,7 +517,18 @@ func (u *SettingsView) addWhatBody() []layout.FlexChild {
 		name, note := kindName(k, p.draft.Agent)
 		body = append(body, u.choiceRow(&p.kinds[i], "account-kind:"+string(k), name, note, p.draft.Kind == k, false, false))
 	}
+	if off := u.addSignInOff(); off != "" {
+		body = append(body, layout.Rigid(u.Area("account-add:not-installed", u.detailNote(off))))
+	}
 	return append(body, u.addError())
+}
+
+func (u *SettingsView) addSignInOff() string {
+	p := &u.Settings.acc
+	if !u.addSignsIn() || p.forSpace != "" {
+		return ""
+	}
+	return u.State().ProgramMissing(p.draft.Agent)
 }
 
 func (u *SettingsView) addError() layout.FlexChild {

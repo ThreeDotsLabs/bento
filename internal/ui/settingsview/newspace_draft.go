@@ -7,6 +7,7 @@ import (
 
 	"gioui.org/layout"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
@@ -89,6 +90,11 @@ func (u *SettingsView) withDraft(fn func()) {
 
 func (u *SettingsView) dropDraft() {
 	u.NewSpaceCancelled(u.ShownDialog())
+	u.SetDialog(u.NewDialog(uiview.DialogNone, ""))
+}
+
+func (u *SettingsView) handDraftToConcierge() {
+	u.CountUse(func(c *reportpb.Usage) { c.NewSpace.HandedToConcierge++ })
 	u.SetDialog(u.NewDialog(uiview.DialogNone, ""))
 }
 

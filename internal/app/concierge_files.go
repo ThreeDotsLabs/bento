@@ -10,9 +10,11 @@ import (
 	"io/fs"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
@@ -31,50 +33,24 @@ func (a *App) conciergeProjectRead(ctx context.Context, caller concierge.Caller,
 	if err := decode(raw, &in); err != nil {
 		return nil, err
 	}
-	var root string
+	var root, session string
+	var ask bool
 	var refused error
 	if err := a.onLoop(ctx, func() {
-		if !caller.Agent() && strings.TrimSpace(in.Folder) != "" {
-			if a.State.Settings.Concierge.Files == core.FilesOff {
-				refused = errors.New("the Concierge cannot read project files; Settings › Concierge › Project files")
-				return
-			}
-			root, refused = a.folderReadRoot(in.Folder)
-			return
-		}
-		if !caller.Agent() && a.State.ConciergeKind() != core.AgentCodex && a.State.Settings.Concierge.Files != core.FilesOff {
-			refused = errors.New("read a space's files with your own Read, Grep and Glob; read_project_file reads a folder that is no space yet (folder)")
-			return
-		}
-		if caller.Agent() || a.State.ConciergeKind() != core.AgentCodex || a.State.Settings.Concierge.Files == core.FilesOff {
-			refused = errors.New("the Concierge cannot read project files; Settings › Concierge › Project files")
-			return
-		}
-		sp, err := a.findSpace(a.scopeOf(caller.ID), in.Space)
-		if err != nil {
-			refused = err
-			return
-		}
-		root = expandPath(a.Files, sp.Path)
-		perm := a.State.PermBook().Resolve(core.PermissionCall{Caller: core.CallerConcierge, SpaceID: sp.ID, Server: "bento", Tool: tool, Mark: core.MarkUnknown})
-		if perm.Off() {
-			refused = errors.New(projectReadsOff(perm, sp.Name))
-			return
-		}
-		if a.State.Settings.Concierge.Files == core.FilesAsk {
-			key := conciergeFilePermitKey(a.State.Concierge.SessionID, tool, raw)
-			if perm.Runs() {
-				delete(a.conc.filePermits, key)
-				return
-			}
-			if a.conc.filePermits[key] < 1 {
-				refused = errors.New("this project read needs approval in bento; no file was read")
-				return
-			}
-			a.conc.filePermits[key]--
-		}
+		session = a.State.Concierge.SessionID
+		root, ask, refused = a.projectReadRoot(caller, tool, raw, in.Space, in.Folder, false)
 	}); err != nil {
 		return nil, err
+	}
+	if ask {
+		if ok, why := a.askProjectRead(ctx, agent.MCPCall{Server: "bento", Tool: tool, Input: raw, SessionID: session}, root); !ok {
+			return nil, noAccess(errors.New(why))
+		}
+		if err := a.onLoop(ctx, func() {
+			root, _, refused = a.projectReadRoot(caller, tool, raw, in.Space, in.Folder, true)
+		}); err != nil {
+			return nil, err
+		}
 	}
 	if refused != nil {
 		return nil, refused
@@ -129,6 +105,61 @@ func (a *App) conciergeProjectRead(ctx context.Context, caller concierge.Caller,
 		return map[string]any{"path": in.Path, "lines": lines, "truncated": false}, scan.Err()
 	}
 	return searchProjectText(a.Files, ctx, resolved, in.Path, in.Query, in.Glob)
+}
+
+func (a *App) projectReadRoot(caller concierge.Caller, tool string, raw json.RawMessage, space, folder string, asked bool) (root string, ask bool, err error) {
+	files := a.State.Settings.Concierge.Files
+	throughBento := a.State.ConciergeKind().ConciergeReadsThroughBento()
+	if !caller.Agent() && strings.TrimSpace(folder) != "" {
+		if files == core.FilesOff {
+			return "", false, turnedOff(errors.New(projectFilesOff))
+		}
+		root, sp, err := a.folderReadRoot(folder)
+		if err != nil || sp.ID == "" {
+			return root, false, err
+		}
+		space = string(sp.ID)
+	}
+	if caller.Agent() {
+		return "", false, noAccess(errors.New(projectFilesOff))
+	}
+	if files == core.FilesOff {
+		return "", false, turnedOff(errors.New(projectFilesOff))
+	}
+	sp, err := a.findSpace(a.scopeOf(caller.ID), space)
+	if err != nil {
+		return "", false, err
+	}
+	if !throughBento && a.conciergeReachesSpace(sp) {
+		return "", false, noAccess(errors.New("read a space's files with your own Read, Grep and Glob; read_project_file reads a folder that is no space yet (folder), and a space added after your start"))
+	}
+	root = expandPath(a.Files, sp.Path)
+	perm := a.State.PermBook().Resolve(core.PermissionCall{Caller: core.CallerConcierge, SpaceID: sp.ID, Server: "bento", Tool: tool, Mark: core.MarkUnknown})
+	if perm.Off() {
+		return "", false, turnedOff(errors.New(projectReadsOff(perm, sp.Name)))
+	}
+	if files != core.FilesAsk {
+		return root, false, nil
+	}
+	key := conciergeFilePermitKey(a.State.Concierge.SessionID, tool, raw)
+	if perm.Runs() {
+		delete(a.conc.filePermits, key)
+		return root, false, nil
+	}
+	if a.conc.filePermits[key] < 1 {
+		if !throughBento && !asked {
+			return string(sp.ID), true, nil
+		}
+		return "", false, noAccess(errors.New("this project read needs approval in bento; no file was read"))
+	}
+	a.conc.filePermits[key]--
+	return root, false, nil
+}
+
+const projectFilesOff = "the Concierge cannot read project files; Settings › Concierge › Project files"
+
+func (a *App) conciergeReachesSpace(sp core.Space) bool {
+	return slices.Contains(a.conc.reach, expandPath(a.Files, sp.Path))
 }
 
 func openProjectFile(fsys files.FS, root, name string) (files.File, error) {

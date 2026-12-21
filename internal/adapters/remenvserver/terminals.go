@@ -2,12 +2,14 @@ package remenvserver
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -26,6 +28,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi"
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi/remenvv1"
 	"github.com/ThreeDotsLabs/bento/internal/shellinteg"
@@ -157,7 +161,13 @@ func (s *Server) startTerminalWith(cwd string, argv, env []string, exact bool, c
 	if exact {
 		cmd.Env = slices.Clone(env)
 	}
+	if err := startable(cmd); err != nil {
+		return nil, err
+	}
 	f, tty, err := startInPty(cmd, &pty.Winsize{Cols: max(cols, 1), Rows: max(rows, 1)})
+	if errors.Is(err, syscall.E2BIG) {
+		return nil, tooBigToStart(cmd.Args, cmd.Env)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -815,10 +825,8 @@ type terminalService struct {
 }
 
 func (x terminalService) Create(_ context.Context, r *remenvv1.CreateTerminalRequest) (*remenvv1.TerminalReply, error) {
-	for _, kv := range r.GetEnv() {
-		if !strings.Contains(kv, "=") || strings.ContainsAny(kv, "\x00\n") {
-			return nil, status.Error(codes.InvalidArgument, "env is KEY=value")
-		}
+	if err := remenv.CheckTermEnv(r.GetEnv()); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	if r.GetEnvExact() && !x.s.Helper {
 		return nil, status.Error(codes.InvalidArgument, "only Bento's daemon on a Mac starts a program with an environment of the app's")
@@ -999,6 +1007,52 @@ func (s *Server) expandDir(p string) (string, error) {
 		return filepath.Clean(p), nil
 	}
 	return "", errors.New(p + " is no folder of this remote environment")
+}
+
+func startable(cmd *exec.Cmd) error {
+	switch info, err := os.Stat(cmd.Dir); {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("the folder %s to start it in doesn't exist", cmd.Dir)
+	case err == nil && !info.IsDir():
+		return fmt.Errorf("%s to start it in isn't a folder", cmd.Dir)
+	}
+	if filepath.IsAbs(cmd.Path) {
+		if _, err := os.Stat(cmd.Path); errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("the program %s doesn't exist", cmd.Path)
+		}
+	}
+	return nil
+}
+
+func tooBigToStart(args, env []string) error {
+	size := func(s string) int64 { return int64(len(s) + 1) }
+	var total int64
+	for _, a := range args {
+		total += size(a)
+	}
+	type variable struct {
+		name string
+		size int64
+	}
+	vars := make([]variable, 0, len(env))
+	for _, kv := range env {
+		total += size(kv)
+		name, _, _ := strings.Cut(kv, "=")
+		vars = append(vars, variable{name, size(kv)})
+	}
+	slices.SortFunc(vars, func(a, b variable) int { return cmp.Compare(b.size, a.size) })
+	var biggest []string
+	for _, v := range vars[:min(3, len(vars))] {
+		if v.size*10 < total {
+			break
+		}
+		biggest = append(biggest, fmt.Sprintf("%s (%s)", v.name, core.SizeWords(v.size)))
+	}
+	words := fmt.Sprintf("its environment is more than a program can be started with (%s)", core.SizeWords(total))
+	if len(biggest) > 0 {
+		words += ": the biggest variables are " + strings.Join(biggest, ", ")
+	}
+	return errors.New(words)
 }
 
 func newTermID() string {

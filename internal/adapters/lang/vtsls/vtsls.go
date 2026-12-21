@@ -111,3 +111,9 @@ func (Adapter) Capabilities() server.Capabilities {
 func (Adapter) WatchGlobs() []string {
 	return []string{"**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json}"}
 }
+
+func (Adapter) Formatter() string { return "TypeScript's own style" }
+
+func (Adapter) FormatterNote() string {
+	return "Not Prettier: files formatted with Prettier change throughout."
+}

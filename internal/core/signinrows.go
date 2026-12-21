@@ -1,6 +1,10 @@
 package core
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
+)
 
 type SignInRow struct {
 	Place      SignInPlace
@@ -98,4 +102,23 @@ func (s *State) SignInPlaceOff(p SignInPlace) string {
 		return s.SandboxSignIn.Off
 	}
 	return ""
+}
+
+func (s *State) SignInOff(acc Account, p SignInPlace) string {
+	if why := s.SignInPlaceOff(p); why != "" || p != SignInThisMac {
+		return why
+	}
+	return s.ProgramMissing(acc.Agent)
+}
+
+func (s *State) ProgramMissing(kind AgentKind) string {
+	f, known := s.FoundAgentOf(kind.Name())
+	if !known || f.Path != "" {
+		return ""
+	}
+	why := oswords.Say(kind.Display() + " isn't installed on this Mac.")
+	if line := AgentInstallLine(kind.Name()); line != "" {
+		why += " Install it with " + line + ", then come back to bento."
+	}
+	return why
 }

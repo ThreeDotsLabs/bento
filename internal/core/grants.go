@@ -66,6 +66,7 @@ type GrantRef struct {
 	Read       *GitHubGrant `json:"read,omitempty"`
 	Kind       ApprovalKind `json:"kind,omitempty"`
 	Show       bool         `json:"show,omitempty"`
+	Change     *ChangeGrant `json:"change,omitempty"`
 }
 
 type RevokeGrant struct {
@@ -918,12 +919,23 @@ func (a *applier) revokeGrant(c RevokeGrant) error {
 		}
 		a.s.pane(g.Caller).ShowRevoked = true
 		who, what = a.grantWho(g), "show you commits and pull requests in background tabs without asking"
+	case g.Change != nil:
+		p := a.s.pane(g.Caller)
+		if p == nil {
+			return NotFoundError{"pane", g.Caller}
+		}
+		n := len(p.Grants)
+		p.Grants = slices.DeleteFunc(p.Grants, func(x PaneGrant) bool { return x.Change != nil && sameChangeGrant(*x.Change, *g.Change) })
+		if len(p.Grants) == n {
+			return NotFoundError{"grant of changes of pane", g.Caller}
+		}
+		who, what = a.grantWho(g), changeGrantVerb(g.Change.What())
 	case g.Kind != "":
 		if !a.s.SessionAllow[g.Kind] {
 			return NotFoundError{"kind allowed until you quit", ID(g.Kind)}
 		}
 		delete(a.s.SessionAllow, g.Kind)
-		who, what = "The Concierge", g.Kind.Label()+" without a card"
+		who, what = "The Concierge", g.Kind.Label()+" without asking"
 	case g.Read != nil:
 		if err := a.revokeRead(g, on); err != nil {
 			return err
@@ -1115,6 +1127,11 @@ func (a *applier) restoreGrant(c RestoreGrant) error {
 			p.Grants = append(p.Grants, PaneGrant{Show: true, At: c.At, Where: cmpOr(c.Where, "on its card")})
 			p.ShowRevoked = false
 		}
+	case g.Change != nil:
+		if p := a.s.pane(g.Caller); p != nil && !a.s.grantStands(g) {
+			ch := *g.Change
+			p.Grants = append(p.Grants, PaneGrant{Change: &ch, At: c.At, Where: cmpOr(c.Where, "on its card")})
+		}
 	case g.Kind != "":
 		if a.s.SessionAllow == nil {
 			a.s.SessionAllow = map[ApprovalKind]bool{}
@@ -1198,6 +1215,14 @@ func (s *State) StandingOf(caller ID) []Standing {
 				w.SetBy = "you, " + g.Where + ", " + dayWords(g.At)
 			}
 			out = append(out, Standing{Ref: GrantRef{Scope: ScopeSession, Caller: caller, Show: true}, Words: w, At: g.At})
+			continue
+		}
+		if g.Change != nil {
+			w := s.changeGrantWords(caller, *g.Change, false)
+			if g.Where != "" {
+				w.SetBy = "you, " + g.Where + ", " + dayWords(g.At)
+			}
+			out = append(out, Standing{Ref: GrantRef{Scope: ScopeSession, Caller: caller, Change: g.Change}, Words: w, At: g.At})
 			continue
 		}
 		ps := PermSubject{Scope: ScopeSession, Agent: agent, Worktree: wt.DisplayName(), Space: sp.Name, Server: g.Server, Tool: g.Tool, Read: g.Read}
@@ -1353,6 +1378,6 @@ func sessionAllowWords(kinds []ApprovalKind) PermWords {
 	for i, k := range kinds {
 		labels[i] = k.Label()
 	}
-	return PermWords{Who: "the Concierge", What: "runs " + strings.Join(labels, ", ") + " without a card", Where: "in every space",
+	return PermWords{Who: "the Concierge", What: "runs " + strings.Join(labels, ", ") + " without asking", Where: "in every space",
 		Until: "until you quit bento", Not: "anything that leaves the Mac, and what always asks, still asks"}
 }

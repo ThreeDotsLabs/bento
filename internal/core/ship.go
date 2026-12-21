@@ -147,7 +147,15 @@ func PullProblem(c *PullCheck, callee string) string {
 }
 
 type ShipStep struct {
-	Worktree ID `json:"worktree,omitempty"`
+	RemoteTip    string `json:"remoteTip,omitempty"`
+	RemoteAsked  bool   `json:"remoteAsked,omitempty"`
+	PushURL      string `json:"pushUrl,omitempty"`
+	FetchURL     string `json:"fetchUrl,omitempty"`
+	ResolvedRepo string `json:"resolvedRepo,omitempty"`
+	HeadRef      string `json:"headRef,omitempty"`
+	BaseRef      string `json:"baseRef,omitempty"`
+	BaseRepo     string `json:"baseRepo,omitempty"`
+	Worktree     ID     `json:"worktree,omitempty"`
 
 	Head        string           `json:"head,omitempty"`
 	Commits     []ShipCommit     `json:"commits,omitempty"`
@@ -293,6 +301,7 @@ const (
 	FactHeldBack   FactKind = "held_back"
 	FactIdentity   FactKind = "identity"
 	FactWaits      FactKind = "waits"
+	FactOwnRepo    FactKind = "own_repo"
 	FactMoved      FactKind = "moved"
 	FactOverwrite  FactKind = "overwrite"
 	FactOthersPR   FactKind = "someone_elses_pr"

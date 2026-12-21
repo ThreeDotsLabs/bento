@@ -62,12 +62,13 @@ func (u *UI) AddressBlockBar(gtx layout.Context, pane core.Pane, ag core.Agent, 
 		why = "in " + sandbox.PresetOf(r.Sb.Type).Name() + ", localhost is this container, not your Mac"
 	}
 	n, _ := strconv.Atoi(port)
+	lets := sandbox.KeepsOut(sp.Sandbox)
 	switch {
-	case b.Local && sp.Sandbox.Network == core.NetNoLocal && !slices.ContainsFunc(sp.Sandbox.Except, func(e core.NetException) bool { return e.Address == inside }):
+	case b.Local && lets && !slices.ContainsFunc(sp.Sandbox.Except, func(e core.NetException) bool { return e.Address == inside }):
 		v.Actions = append(v.Actions, uiview.StripAction{Id: "btn:block-allow-port", Label: "Allow Port " + port + " for " + sp.Name, Primary: true,
 			Tip: "Agents of " + sp.Name + " reach port " + port + " on your Mac as " + inside + ", nothing else there; from each tab's next start, until you remove it in " + sp.Name + " Settings › Sandbox.",
 			Do:  func() { u.sink.Push(core.LoosenSpaceNetwork{SpaceID: sp.ID, Allow: inside}) }})
-	case b.Local && sp.Sandbox.Network == core.NetNoLocal:
+	case b.Local && lets:
 		why += " · allowed for " + sp.Name + ": code must say " + inside
 	case !b.Local && n > 0 && !slices.ContainsFunc(sp.Sandbox.Ports, func(p core.SandboxPort) bool { return p.Port == n }):
 		next := sp.Sandbox
@@ -80,7 +81,7 @@ func (u *UI) AddressBlockBar(gtx layout.Context, pane core.Pane, ag core.Agent, 
 	case b.Local:
 		v.Actions = append(v.Actions, uiview.StripAction{Id: "btn:block-open-network", Label: "Network Settings…",
 			Tip: "On the Host network, localhost is your Mac's: " + sp.Name + " Settings › Sandbox › Network.",
-			Do:  func() { u.openSpaceSettingsAt(sp, uiview.SpaceTabSandbox, "sandbox.network") }})
+			Do:  func() { u.OpenSpaceSettingsAt(sp, uiview.SpaceTabSandbox, "sandbox.network") }})
 	}
 	v.Note = uiview.JoinNonEmpty(" · ", why, settingsview.ToldWords(pane, b, ag, hasAgent))
 	v.Rows = []asksheet.Row{{ID: "blocked", Kind: "Blocked", Value: b.Detail + timesWords(b.Count), Mono: true}}
@@ -182,7 +183,7 @@ func (u *UI) CommandBlockBar(gtx layout.Context, pane core.Pane, ag core.Agent, 
 	}
 	image := uiview.StripAction{Id: "btn:block-open-image", Label: "Image Settings…",
 		Tip: "Add it with your own image, FROM bento's: " + sp.Name + " Settings › Sandbox › Image.",
-		Do:  func() { u.openSpaceSettingsAt(sp, uiview.SpaceTabSandbox, "sandbox.image.dockerfile") }}
+		Do:  func() { u.OpenSpaceSettingsAt(sp, uiview.SpaceTabSandbox, "sandbox.image.dockerfile") }}
 	switch add, state := u.blockAddAction(gtx, pane, sp, adds); state {
 	case blockAddNone:
 		image.Primary = len(adds) == 0
@@ -393,10 +394,4 @@ func (u *UI) changeSandboxWithUndo(sp core.Space, next core.Sandbox, title strin
 	u.sink.Push(core.AddNotice{Notice: core.Notice{Kind: core.NetworkNoticeKind, SpaceID: sp.ID, Info: true, Title: title,
 		Body: "New agents get it; a running tab gets it when it restarts.", Until: u.now.Add(core.NetworkUndoFor),
 		Actions: []core.NoticeAction{{Label: "Undo", Cmd: core.SetSpaceSandbox{SpaceID: sp.ID, Sandbox: sp.Sandbox}}}}})
-}
-
-func (u *UI) openSpaceSettingsAt(sp core.Space, tab uiview.SpaceTab, key string) {
-	u.OpenSpaceSettingsOn(sp, tab)
-	u.ShowPaneOf(sp, key)
-	u.Settings.Win.Jump = uiview.SpaceJump{Pending: true, Space: sp.ID, Tab: tab, Key: key}
 }

@@ -195,9 +195,6 @@ func (a *App) addRemote(ctx context.Context, caller concierge.Caller, t concierg
 	}
 	seen := make([]remoteSeen, len(items))
 	if lerr := a.onLoop(ctx, func() {
-		if err = a.notAnAgentTab(caller); err != nil {
-			return
-		}
 		sc := a.scopeOf(caller.ID)
 		for i, m := range items {
 			seen[i] = a.remoteSnapshot(sc, arg(m, "space"))

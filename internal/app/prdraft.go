@@ -273,21 +273,23 @@ func readAttachmentPicture(fsys files.FS, dir string, found bool, path string, o
 var videoStill = videoframe.Read
 
 func videoStillIn(fsys files.FS, full string) (videoframe.Frame, error) {
-	if _, ok := fsys.(worktreeFiles); !ok {
+	wt, ok := fsys.(worktreeFiles)
+	if !ok {
 		return videoStill(full)
 	}
-	f, err := fsys.Open(full)
+	f, err := wt.Open(full)
 	if err != nil {
 		return videoframe.Frame{}, err
 	}
 	defer f.Close()
-	dir, err := os.MkdirTemp("", "bento-still-")
+	world := wt.FS
+	dir, err := world.MkdirTemp("", "bento-still-")
 	if err != nil {
 		return videoframe.Frame{}, err
 	}
-	defer os.RemoveAll(dir)
+	defer world.RemoveAll(dir)
 	copyAt := filepath.Join(dir, "video"+filepath.Ext(full))
-	c, err := os.OpenFile(copyAt, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	c, err := world.OpenFile(copyAt, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return videoframe.Frame{}, err
 	}

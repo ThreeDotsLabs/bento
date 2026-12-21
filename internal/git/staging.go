@@ -254,7 +254,7 @@ func (r *repo) Commit(ctx context.Context, c CommitRequest) Op[Event, Oid] {
 		o.Finish("", &gitError{kind: ErrNothingToCommit, err: ErrNothingToCommit})
 		return o
 	}
-	args := []string{"commit", "-F", "-", "--allow-empty"}
+	args := append(gitcmd.HooksArgs(c.HooksPath), "commit", "-F", "-", "--allow-empty")
 	if c.Amend {
 		args = append(args, "--amend")
 	}

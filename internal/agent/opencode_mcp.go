@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 )
@@ -16,7 +17,26 @@ type opencodeMCP struct{}
 
 func (opencodeProvider) MCP() MCPKind { return opencodeMCP{} }
 
-func (opencodeMCP) Servers(_ []mcp.File, config []byte, _ string) []mcp.Server {
+func (opencodeMCP) Servers(project []mcp.File, config []byte, _ string) []mcp.Server {
+	var out []mcp.Server
+	seen := map[string]bool{}
+	for _, f := range project {
+		if f.Unread {
+			continue
+		}
+		for _, s := range mcp.ParseServers(opencodeAsClaude(f.Data), mcp.FromProject) {
+			if seen[s.Name] {
+				continue
+			}
+			seen[s.Name] = true
+			s.File = f.Path
+			out = append(out, s)
+		}
+	}
+	return append(out, mcp.ParseServers(opencodeAsClaude(config), mcp.FromUser)...)
+}
+
+func opencodeAsClaude(config []byte) []byte {
 	var cfg struct {
 		MCP map[string]json.RawMessage `json:"mcp"`
 	}
@@ -53,7 +73,10 @@ func (opencodeMCP) Servers(_ []mcp.File, config []byte, _ string) []mcp.Server {
 		}
 		switch {
 		case s.Type == "remote" || s.URL != "":
-			entry := map[string]any{"type": "http", "url": s.URL, "headers": s.Headers}
+			entry := map[string]any{"type": "http", "url": s.URL}
+			if len(s.Headers) > 0 {
+				entry["headers"] = s.Headers
+			}
 			var app struct {
 				ClientID     string `json:"clientId"`
 				ClientSecret string `json:"clientSecret"`
@@ -63,11 +86,99 @@ func (opencodeMCP) Servers(_ []mcp.File, config []byte, _ string) []mcp.Server {
 			}
 			claude[name] = entry
 		case len(s.Command) > 0:
-			claude[name] = map[string]any{"command": s.Command[0], "args": s.Command[1:], "env": s.Environment}
+			entry := map[string]any{"command": s.Command[0], "args": s.Command[1:]}
+			if len(s.Environment) > 0 {
+				entry["env"] = s.Environment
+			}
+			claude[name] = entry
 		}
 	}
 	b, _ := json.Marshal(claude)
-	return mcp.ParseServers(b, mcp.FromUser)
+	return b
+}
+
+func (opencodeMCP) ProjectFiles(fsys files.FS, dir string) []mcp.File {
+	if dir == "" {
+		return nil
+	}
+	var out []mcp.File
+	inDir := 0
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		for _, name := range opencodeProjectFiles {
+			if f, ok := readRepoFile(fsys, d, name); ok {
+				out = append(out, f)
+			}
+		}
+		if d == filepath.Clean(dir) {
+			inDir = len(out)
+		}
+		if _, err := fsys.Lstat(filepath.Join(d, ".git")); err == nil {
+			return out
+		}
+		if filepath.Dir(d) == d {
+			return out[:inDir]
+		}
+	}
+}
+
+var opencodeProjectFiles = []string{filepath.Join(".opencode", "opencode.jsonc"), filepath.Join(".opencode", "opencode.json"), "opencode.jsonc", "opencode.json"}
+
+type ProjectMCPReader interface {
+	ProjectFiles(fsys files.FS, dir string) []mcp.File
+}
+
+func OwnProjectMCPFiles(kind core.AgentKind, fsys files.FS, dir string) (project []mcp.File, own bool) {
+	r, ok := MCPKindOf(kind).(ProjectMCPReader)
+	if !ok {
+		return nil, false
+	}
+	return r.ProjectFiles(fsys, dir), true
+}
+
+func opencodeRepoServers(answers mcp.Answers, taken map[string]any) map[string]any {
+	out := map[string]any{}
+	for _, name := range answers.Disabled {
+		if _, ok := taken[name]; ok {
+			continue
+		}
+		if def, ok := answers.Servers[name]; ok {
+			if entry := opencodeEntry(def); entry != nil {
+				out[name] = entry
+				continue
+			}
+		}
+		out[name] = map[string]any{"type": "local", "command": []string{"false"}, "disabled": true}
+	}
+	return out
+}
+
+func opencodeEntry(def json.RawMessage) map[string]any {
+	var s struct {
+		Type    string            `json:"type"`
+		Command string            `json:"command"`
+		Args    []string          `json:"args"`
+		Env     map[string]string `json:"env"`
+		URL     string            `json:"url"`
+		Headers map[string]string `json:"headers"`
+	}
+	if json.Unmarshal(def, &s) != nil {
+		return nil
+	}
+	switch {
+	case s.URL != "":
+		entry := map[string]any{"type": "remote", "url": s.URL}
+		if len(s.Headers) > 0 {
+			entry["headers"] = s.Headers
+		}
+		return entry
+	case s.Command != "":
+		entry := map[string]any{"type": "local", "command": append([]string{s.Command}, s.Args...)}
+		if len(s.Env) > 0 {
+			entry["environment"] = s.Env
+		}
+		return entry
+	}
+	return nil
 }
 
 func (opencodeMCP) Swap(config []byte, _ string, _ map[string]bool) ([]byte, error) {

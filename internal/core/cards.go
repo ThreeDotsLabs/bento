@@ -179,6 +179,8 @@ func (k ApprovalKind) Verb(n int) string {
 		one, many = "Rewrite Space File", "Rewrite %d Space Files"
 	case KindRename:
 		one, many = "Rename", "Rename %d"
+	case KindFormatFile:
+		one, many = "Format", "Format %d Files"
 	case KindCloseTab:
 		one, many = "Close Tab", "Close %d Tabs"
 	case KindReply:
@@ -554,10 +556,11 @@ type SuggestChange struct {
 }
 
 type ApproveCard struct {
-	CardID       ID
-	AllowSession bool
-	AllowShow    bool
-	At           time.Time
+	CardID               ID
+	AllowSession         bool
+	AllowShow            bool
+	AllowTab, AllowSpace bool
+	At                   time.Time
 }
 
 type RejectCard struct {
@@ -926,6 +929,12 @@ func (a *applier) applyCards(cmd Command) error {
 				}
 			}
 		}
+		if c.AllowTab || c.AllowSpace {
+			if err := a.allowCardTracks(card, c.AllowSpace, c.At); err != nil {
+				return err
+			}
+		}
+		a.countCard(card, true, c.At)
 		if c.AllowShow {
 			if _, ok := a.s.ShowAllowOffer(*card); ok {
 				a.giveShow(card.Caller, c.At)
@@ -962,6 +971,7 @@ func (a *applier) applyCards(cmd Command) error {
 			return ValidationError{"the card was already decided"}
 		}
 		a.abandonRevision(card)
+		a.countCard(card, false, c.At)
 		card.State, card.Decided, card.Until, card.Large = CardRejected, c.At, c.At.Add(RejectUndoFor), false
 		card.Delivered, card.ActedOn = false, false
 		for i := range card.Items {

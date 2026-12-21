@@ -47,6 +47,46 @@ message Usage {
 message AppUsage {
   AppUpdate update = 2;
   AppFeedback feedback = 3; // Share Feedback: never a word of a report
+  // WindowFroze is the window's freezes by what the watchdog found each
+  // was, beside timings.window_froze, which has their lengths. bento's:
+  // by_bento.
+  AppFreezes window_froze = 4;
+}
+
+// AppFreezes are the window's freezes, a field for each verdict of the
+// watchdog's: what the frame waited on, or why it didn't run.
+message AppFreezes {
+  uint32 waiting_for_a_lock = 1;
+  // InsideLibghostty is a call into the terminal emulator.
+  uint32 inside_libghostty = 2;
+  // BusyComputing is bento's own code running on the window's goroutine.
+  uint32 busy_computing = 3;
+  uint32 waiting_for_a_program_or_the_disk = 4;
+  // BentoStoppedAsAWhole is nothing in bento running: a garbage
+  // collection, or the system stopped the process.
+  uint32 bento_stopped_as_a_whole = 5;
+  // ComputerBusy is everything but bento filling the cores, or memory
+  // pressure critical.
+  uint32 computer_busy = 6;
+  uint32 drawing_on_the_gpu = 7;
+  // Unclear is a freeze its evidence doesn't explain.
+  uint32 unclear = 8;
+  // NotGivenACore is the frame in bento's code with next to no CPU: the
+  // system didn't run it. WaitingForMemory is the same, waiting for
+  // pages the system had put away.
+  uint32 not_given_a_core = 9;
+  uint32 waiting_for_memory = 10;
+  // WaitingForDocker is a call to the container engine on the window's
+  // goroutine, where none is meant to be.
+  uint32 waiting_for_docker = 11;
+  // MainThreadStoppedAnswering is no frame drawn and the main thread
+  // taking no clicks or keys.
+  uint32 main_thread_stopped_answering = 12;
+  // WaitingForMacosToTakeTheFrame and WaitingForTheCompositorToTakeTheFrame
+  // are the frame drawn and the system not taking it: macOS, or a Wayland
+  // compositor, holding it while the window is out of sight.
+  uint32 waiting_for_macos_to_take_the_frame = 13;
+  uint32 waiting_for_the_compositor_to_take_the_frame = 14;
 }
 
 // AppFeedback is Share Feedback: the widget opened, a report posted to
@@ -58,7 +98,34 @@ message AppFeedback {
 
 message AppUpdate {
   uint32 installed = 1;
-  uint32 failed = 2; // any error: where it was decided goes in BentoProblems.unnamed_failures
+  AppUpdateFailed failed_because = 3; // by why, as the updater decided it
+  // failed was any failure, with no reason: counted by why since in
+  // failed_because.
+  reserved 2;
+  reserved "failed";
+}
+
+// AppUpdateFailed is bento's update failing, by what the updater found.
+message AppUpdateFailed {
+  // NothingNewer is an install that ran and brought nothing newer:
+  // Homebrew upgraded to the version that runs.
+  uint32 nothing_newer = 1;
+  // Download is bento not getting the release from its address: the
+  // check for a newer version, or a file of the release.
+  uint32 download = 2;
+  // ChecksumOrSignature is a download that isn't what the release
+  // signed: its checksum, the checksums' signature, or the app's
+  // signature and Gatekeeper on a Mac.
+  uint32 checksum_or_signature = 3;
+  // Homebrew is brew failing: its upgrade, or its update when nothing
+  // came after it.
+  uint32 homebrew = 4;
+  // Replace is the new version not put where bento is: written beside
+  // it, or renamed over it.
+  uint32 replace = 5;
+  // Other is any other: unpacking the release, reading the installed
+  // version, a build from a checkout.
+  uint32 other = 6;
 }
 
 // AgentAccountsUsage is the agents' accounts in Settings › Accounts.
@@ -109,6 +176,7 @@ message AccountTestFailed {
   uint32 provider_refused = 8;
   uint32 provider_unreachable = 9;
   uint32 other = 10;
+  uint32 agent_not_installed = 11; // the agent's program, or an agent type's test command, isn't on this Mac
 }
 
 message AccountsSignIn {
@@ -177,6 +245,8 @@ message GitHostsSignInFailed {
   uint32 token_refused = 4;
   uint32 timed_out = 5;
   uint32 other = 6;
+  uint32 code_expired_page_unopened = 7; // of code_expired: GitHub's page never opened from bento's window (Copy code alone counts here)
+  uint32 code_expired_window_closed = 8; // of code_expired: bento's window with the code wasn't showing as it ran out
 }
 
 message NewSpaceUsage {
@@ -186,6 +256,19 @@ message NewSpaceUsage {
   NewSpaceCancelledWhileShowing cancelled_while_showing = 4; // by the red line it showed when it closed
   NewSpaceClone clone = 5;
   NewSpaceInsideRepository inside_repository = 6; // a folder typed inside a git repository
+  uint32 handed_to_concierge = 7; // Set Up with the Concierge… pressed in the sheet: what it held sent to the Concierge, the sheet closed
+  uint32 settings_opened_over = 8; // Settings opened over the sheet, which waits under the window as it was and comes back when it closes
+  NewSpaceChoose choose = 9; // the folder field's Choose…
+}
+
+// NewSpaceChoose is what became of each press of New Space's Choose…:
+// the window to pick a folder in opened, then a folder picked, Cancel, or
+// a failure (on Linux, zenity or kdialog ending with an error).
+message NewSpaceChoose {
+  uint32 opened = 1;
+  uint32 picked = 2;
+  uint32 cancelled = 3;
+  uint32 failed = 4;
 }
 
 // NewSpaceInsideRepository is New Space's box for a folder inside a git
@@ -202,6 +285,8 @@ message NewSpaceOpened {
   uint32 app_menu = 1;
   uint32 spaces_window = 2;
   uint32 start_screen = 3;
+  uint32 tool_window = 4; // New Space… in a side window that needs a space, shown while bento has none
+  uint32 overview = 5; // New Space… on the Overview's board or as ⌘T's row, while bento has no space
 }
 
 message NewSpaceAdded {
@@ -236,6 +321,7 @@ message NewSpaceCancelledWhileShowing {
   uint32 sandbox_problem = 3;
   uint32 folder_problem = 4;
   uint32 clone_problem = 5;
+  uint32 untouched = 6; // closed as it opened: the folder still the ~/src/ it starts with, nothing else set
 }
 
 message NewSpaceClone {
@@ -288,6 +374,18 @@ message AgentsUsage {
   uint32 next_that_needs_you = 11;
   uint32 turns_finished = 12; // an agent went from working to waiting: how much work agents do
   uint32 notified_you = 13;
+  // Of started: those whose program then reported in, its first hook (a
+  // Codex's title saying its prompt is up counts too). Timings.agent_ready
+  // is how long after the tab's start.
+  uint32 ready = 14;
+  // Of started: those that drew but hadn't reported in 30 s after their
+  // program started, as the outbox bar names it; one that reports later
+  // is in ready too.
+  uint32 silent = 15;
+  // Of started: those whose program ended before it reported in.
+  uint32 exited_before_ready = 16;
+  AgentsStartAsks start_asks = 17; // a question an agent's program asked before its prompt, read off its screen, by question
+  AgentsRestartCause restart_cause = 18; // why a tab's agent was asked to start again (restart counts how those went), at the ask
 }
 
 message AgentsStarted {
@@ -297,6 +395,26 @@ message AgentsStarted {
   // program and its sandbox (always docker there): where it runs, never
   // which remote environment.
   uint32 on_remote_environment = 3;
+  AgentsStartedHow how = 4; // a new conversation, one resumed, or an agent bento's helper kept attached to again
+}
+
+message AgentsStartedHow {
+  uint32 new_conversation = 1;
+  uint32 resumed = 2;
+  uint32 attached = 3;
+}
+
+message AgentsStartAsks {
+  uint32 mcp_servers = 1; // whether to use the repository's new MCP servers (Claude Code)
+  uint32 trust_folder = 2; // whether you trust the folder (Claude Code, Codex)
+  uint32 claude_md_imports = 3; // whether to allow CLAUDE.md's imports from outside the folder (Claude Code)
+}
+
+message AgentsRestartCause {
+  uint32 asked = 1; // a restart you asked for, or an agent with restart_agents: the report's actor says whose
+  uint32 after_answer = 2; // its start waited on your answer: the space's settings file, its commands
+  uint32 after_setting = 3; // its start stopped on a setting that changed since
+  uint32 after_account_change = 4; // it moved to another account
 }
 
 message AgentsStartedAgent {
@@ -501,6 +619,15 @@ message ShippingUsage {
   ShippingRolledBack changes_rolled_back = 6;
   ShippingFiles commit_window_files = 7;
   ShippingShip ship = 8;
+  ShippingStepRefused step_refused = 9; // by why: an agent's ship step bento refused before git or the code host ran
+}
+
+message ShippingStepRefused {
+  uint32 no_remote = 1; // the repository has no remote
+  uint32 unknown_remote = 2; // the remote named isn't one of its remotes
+  uint32 users_ship_open = 3; // the user's own Ship… of the worktree is open
+  uint32 other_agents_card_open = 4; // another agent's proposal holds the worktree
+  uint32 card_holds_other_worktree = 5; // the caller's card holds another worktree's steps
 }
 
 message ShippingCommitted {
@@ -612,7 +739,26 @@ message ApprovalsRequested {
 
 message ConciergeUsage {
   ConciergeOpened opened_from = 1; // by where it was opened
-  uint32 messages_sent = 2;
+  uint32 messages_sent = 2; // what you wrote to it yourself, in its chat or a field of bento's
+  ConciergeMessagesTyped messages_typed = 3; // what bento wrote and sent for you, by which message: apart from messages_sent
+  ConciergeFolderReadFrom folder_read_from = 4; // each read card you allowed, by where its folder came from
+}
+
+// ConciergeFolderReadFrom is where the folder of a read card you allowed
+// came from: the Concierge's guess kept, typed in the card's field, or
+// picked with its Choose….
+message ConciergeFolderReadFrom {
+  uint32 guessed = 1;
+  uint32 typed = 2;
+  uint32 chosen = 3;
+}
+
+message ConciergeMessagesTyped {
+  uint32 set_up = 1; // Set Up Everything with the Concierge's "Set up Bento with me."
+  uint32 space_set_up = 2; // a space's Set Up with the Concierge…
+  uint32 start_work = 3; // Start Work's sheet handed to it
+  uint32 card_answer = 4; // a decided card's answer, typed once the call that waited for it was gone
+  uint32 new_space_set_up = 5; // New Space's sheet handed to it with Set Up with the Concierge…
 }
 
 message ConciergeOpened {
@@ -739,8 +885,12 @@ message CodeHostErrors {
   uint32 not_found_or_deleted = 5;
   uint32 changed_on_host = 6;
   uint32 rate_limited = 7;
-  uint32 remote_environment_unreachable = 8;
+  // remote_environment_unreachable was a write the code host never
+  // answered (the network, a timeout): no remote environment is in it.
+  reserved 8;
+  reserved "remote_environment_unreachable";
   uint32 other = 9;
+  uint32 host_didnt_answer = 10; // the network, or the host too slow to answer in time
 }
 
 message ReviewUsage {
@@ -958,7 +1108,9 @@ message ToolReadsUsage {
 // ToolFailuresUsage is the calls of bento's tools that answered an error:
 // a field per tool, named as the tool, then the refusals bento names,
 // each counted instead of its tool. A call the agent or the person
-// stopped (Esc, its tab closed, bento quitting) is no failure.
+// stopped (Esc, its tab closed, bento quitting) is no failure, nor one a
+// rule turned down or whose input was the caller's mistake: those count
+// in refused and wrong_input, instead of their tool.
 message ToolFailuresUsage {
   uint32 read_project_file = 1;
   uint32 search_project_files = 2;
@@ -1062,6 +1214,27 @@ message ToolFailuresUsage {
   uint32 share_feedback = 100; // a report for bento's makers, posted as an issue (share-feedback)
   uint32 read_language_server_log = 101; // a language server's log read
   uint32 get_problems = 102; // the problems in the code listed
+  uint32 format_file = 105; // a file of a worktree formatted by its language server
+  // Answered with an error but no failure, counted apart from the fields
+  // above and sending no report: a rule of bento's that turned the call
+  // down, and input of the caller's bento can't take.
+  ToolCallsRefused refused = 103;
+  ToolCallsWrongInput wrong_input = 104;
+}
+
+// ToolCallsRefused is calls of bento's tools a rule turned down, by the
+// rule: the rule held, nothing failed.
+message ToolCallsRefused {
+  uint32 card_rules = 1; // the card's rules: a read asked on a card of its own, a card that waits for the user
+  uint32 access = 2; // what the caller may do: another space, a folder the user hasn't let it read, its own tools' part
+  uint32 turned_off = 3; // something the user turned off: Settings › Concierge's Project files, a rule that turns a tool off
+}
+
+// ToolCallsWrongInput is calls of bento's tools whose input bento can't
+// take, by what was wrong: the caller's mistake, the tool answers why.
+message ToolCallsWrongInput {
+  uint32 arguments = 1; // arguments that don't fit the tool: malformed, missing, a relative folder, a name that fits several
+  uint32 not_there = 2; // what it names isn't there: a space, a worktree, a folder, a page of the docs
 }
 
 // DemoUsage is the demo: how its first window was answered, how far a run
@@ -1081,6 +1254,8 @@ message DemoUsage {
   // Skipping ahead is next_scene.
   repeated uint32 furthest_scene = 9;
   uint32 started_muted = 10; // a run started with the sound off
+  uint32 first_window_shown = 11; // a launch's first window came on screen (not Watch the demo's)
+  uint32 quit_on_first_window = 12; // bento quit while a launch's first window was up and nobody had chosen there
 }
 
 // DemoStarted is where a run started.

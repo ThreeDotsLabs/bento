@@ -49,6 +49,7 @@ type helperRun struct {
 	told             []helper.KeptState
 	keys             func(helper.KeptKeys) error
 	keysSig          string
+	carriedReading   bool
 	keysGen          int
 	relayNext        time.Time
 	relayOwed        bool
@@ -58,6 +59,7 @@ type helperRun struct {
 	counts           bool
 	renewsAlways     bool
 	renews           map[core.ID]bool
+	servers          map[core.ID]string
 	sendMu           sync.Mutex
 	byHand           map[string]bool
 	gone             map[core.ID]bool
@@ -514,6 +516,11 @@ func (a *App) adoptKept(o helper.Opened) error {
 			continue
 		}
 		a.hooks.Adopt(w.Pane, agent.Tokens{Hook: w.Hook, Tools: w.Tools})
+		a.helperRun.setServer(w.Pane, w.Server)
+		if w.Server != "" {
+			pane := w.Pane
+			a.post(func() { a.attachKeptServerAgain(pane) })
+		}
 		if slices.Contains(o.Cut, term) {
 			cut = append(cut, w.Pane)
 		}
@@ -657,15 +664,20 @@ func (a *App) startHelperTermOr(paneID core.ID, had string, opts term.Options, a
 }
 
 func helperAgentNotStarted(err error) error {
-	const sentence = "Bento couldn't start the agent in its daemon."
-	why := said.Of(err)
-	if why == "" || bentosPlace.MatchString(why) {
-		return errors.New(sentence)
-	}
-	return errors.New(sentence + " " + sentenceCase(why))
+	return errors.New(helperNotStartedWords("Bento couldn't start the agent in its daemon.", err))
 }
 
-var bentosPlace = regexp.MustCompile(`\.sock\b|(^|\s)(/private)?/tmp/|(^|\s)/var/folders/`)
+func helperNotStartedWords(sentence string, err error) string {
+	why := said.Of(err)
+	if why == "" || bentosPlace.MatchString(why) {
+		return sentence
+	}
+	return sentence + " " + sentenceCase(said.Cut(why, helperWhyMax))
+}
+
+const helperWhyMax = 400
+
+var bentosPlace = regexp.MustCompile(`\.sock\b|(^|\s)(/private)?/(tmp|var/folders)/`)
 
 func (a *App) helperRoad(paneID core.ID, what string) termRoad {
 	return termRoad{
@@ -677,7 +689,11 @@ func (a *App) helperRoad(paneID core.ID, what string) termRoad {
 				a.post(a.helperOfOtherWire)
 				return "Bento's daemon runs from an older Bento, which this one can't talk to: update the daemon from the balloon to reach " + what + "."
 			}
-			return a.helperSaid(paneID, "Bento's daemon didn't start "+what+".", err)
+			plain := "Bento's daemon didn't start " + what + "."
+			if say := a.helperSaid(paneID, plain, err); say != plain || errors.Is(err, helper.ErrNotRunning) {
+				return say
+			}
+			return helperNotStartedWords(plain, err)
 		},
 		fresh: func(ctx context.Context) (remenv.API, func(), error) {
 			if a.helperRun.silent.Load() {

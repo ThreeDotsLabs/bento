@@ -248,7 +248,7 @@ func (a *App) commitThen(now time.Time, ev core.CommitRequested, then func(oid s
 }
 
 func (a *App) commitWith(now time.Time, ev core.CommitRequested, step gitdiff.Selection, then func(oid string, err error), prepare ...func(dir string) error) {
-	_, wt, ok := a.worktreeOf(ev.WorktreeID)
+	sp, wt, ok := a.worktreeOf(ev.WorktreeID)
 	if !ok {
 		if then != nil {
 			then("", errors.New("the worktree is gone"))
@@ -344,7 +344,7 @@ func (a *App) commitWith(now time.Time, ev core.CommitRequested, step gitdiff.Se
 				changed(func() { run.end(core.CommitStepStage, false, "", files, a.now()) })
 			}
 			{
-				res = gitdiff.RunCommit(ctx, r, ev.Message, ev.Amend, a.commitEnv(), gitdiff.CommitWatch{
+				res = gitdiff.RunCommit(ctx, r, ev.Message, ev.Amend, a.commitEnv(), gitHooks(rd, sp, r, dir), gitdiff.CommitWatch{
 					Line: func(line string) {
 						at := a.now()
 						changed(func() { run.line(line, at) })

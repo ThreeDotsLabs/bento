@@ -41,6 +41,7 @@ type GitHubConfig struct {
 	Keychain          github.Keychain
 	RepoOf            func(dir string) (forge.Repo, error)
 	RemoteRepo        func(dir, remote string) (forge.Repo, error)
+	URLRepo           func(dir, url string) (forge.Repo, error)
 	CloneURL          func(repo forge.Repo) string
 	OpenURL           func(url string) error
 	HTTP              *http.Client
@@ -120,14 +121,15 @@ type prDefaults struct {
 const CreatePRDefaultsFor = 10 * time.Second
 
 type pullsCache struct {
-	mu       sync.Mutex
-	bySpace  map[core.ID]*spacePulls
-	auth     AuthState
-	token    string
-	checking bool
-	loginGen int
-	hosts    map[string]*hostSignIn
-	creating map[core.ID]*prCreateRun
+	mu                      sync.Mutex
+	bySpace                 map[core.ID]*spacePulls
+	auth                    AuthState
+	token                   string
+	checking                bool
+	loginGen                int
+	loginShown, loginOpened bool
+	hosts                   map[string]*hostSignIn
+	creating                map[core.ID]*prCreateRun
 }
 
 func (c *pullsCache) space(id core.ID) *spacePulls {
@@ -256,6 +258,8 @@ func (a *App) login(now time.Time) {
 					a.signInFailed(err)
 				} else {
 					a.pulls.auth.Device = &dc
+					a.pulls.auth.Expires = a.now().Add(time.Duration(dc.ExpiresIn) * time.Second)
+					a.pulls.loginOpened = false
 				}
 			}
 			a.pulls.mu.Unlock()
@@ -304,11 +308,11 @@ func (a *App) pollLogin(gen int, c forge.API, dc forge.DeviceCode) {
 				a.pulls.mu.Unlock()
 				return
 			}
-			a.pulls.auth.Device = nil
+			a.pulls.auth.Device, a.pulls.auth.Expires = nil, time.Time{}
 			if err != nil && tok == "" {
 				a.pulls.auth.Err = loginError(err)
 				a.pulls.mu.Unlock()
-				a.signInFailed(err)
+				a.loginFailed(err)
 				return
 			}
 			a.pulls.auth = AuthState{Checked: true, LoggedIn: true, Login: login, Source: forge.SourceKeychain}
@@ -329,14 +333,47 @@ func (a *App) pollLogin(gen int, c forge.API, dc forge.DeviceCode) {
 		a.pulls.mu.Lock()
 		expired := gen == a.pulls.loginGen
 		if expired {
-			a.pulls.auth.Device = nil
+			a.pulls.auth.Device, a.pulls.auth.Expires = nil, time.Time{}
 			a.pulls.auth.Err = loginError(forge.ErrExpired)
 		}
 		a.pulls.mu.Unlock()
 		if expired {
-			a.signInFailed(forge.ErrExpired)
+			a.loginFailed(forge.ErrExpired)
 		}
 	})
+}
+
+func (a *App) loginFailed(err error) {
+	if !errors.Is(err, forge.ErrExpired) {
+		a.signInFailed(err)
+		return
+	}
+	a.pulls.mu.Lock()
+	shown, opened := a.pulls.loginShown, a.pulls.loginOpened
+	a.pulls.mu.Unlock()
+	a.signInFailed(analytics.WrapFailure(err, func(u *reportpb.Usage) {
+		u.CodeHostSignIn.SignInFailed.CodeExpired++
+		if !opened {
+			u.CodeHostSignIn.SignInFailed.CodeExpiredPageUnopened++
+		}
+		if !shown {
+			u.CodeHostSignIn.SignInFailed.CodeExpiredWindowClosed++
+		}
+	}))
+	if shown {
+		return
+	}
+	a.apply(a.now(), core.AddNotice{Notice: core.Notice{
+		Title:   "The GitHub sign-in code ran out",
+		Body:    "It wasn't entered on GitHub in time. Sign In Again shows a new code.",
+		Actions: []core.NoticeAction{{Label: "Sign In Again", Cmd: core.GitHubLogin{}}},
+	}})
+}
+
+func (a *App) LoginShown(open bool) {
+	a.pulls.mu.Lock()
+	a.pulls.loginShown = open
+	a.pulls.mu.Unlock()
 }
 
 func loginError(err error) string {
@@ -352,7 +389,7 @@ func loginError(err error) string {
 func (a *App) CancelLogin() {
 	a.pulls.mu.Lock()
 	a.pulls.loginGen++
-	a.pulls.auth.Device = nil
+	a.pulls.auth.Device, a.pulls.auth.Expires = nil, time.Time{}
 	a.pulls.mu.Unlock()
 }
 
@@ -1855,6 +1892,11 @@ func (a *App) createPRThen(now time.Time, req core.CreatePR, then func(number in
 }
 
 func (a *App) OpenURL(url string) {
+	a.pulls.mu.Lock()
+	if d := a.pulls.auth.Device; d != nil && url == d.VerificationURI {
+		a.pulls.loginOpened = true
+	}
+	a.pulls.mu.Unlock()
 	if l, err := a.parseLink(url); err == nil && l.Pull {
 		a.Analytics.CountBy(cmp.Or(a.actor, analytics.You), func(u *reportpb.Usage) { u.CodeHost.PullRequests.OpenedOnWeb++ })
 	}

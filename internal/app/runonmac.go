@@ -749,9 +749,18 @@ func (a *App) countUpdate() {
 		a.Analytics.CountBy(actor, func(u *reportpb.Usage) { u.App.Update.Installed++ })
 	}
 	if st.Error != "" && st.Error != a.updateErr && !card {
-		a.Analytics.Error(analytics.WithActor(context.Background(), actor), analytics.NewFailure(st.Error, func(u *reportpb.Usage) { u.App.Update.Failed++ }))
+		a.Analytics.Error(analytics.WithActor(context.Background(), actor), analytics.NewFailure(st.Error, updateFailed[st.Why]))
 	}
 	a.updateReady, a.updateErr = st.Ready, st.Error
+}
+
+var updateFailed = map[selfupdate.Why]func(*reportpb.Usage){
+	selfupdate.WhyOther:        func(u *reportpb.Usage) { u.App.Update.FailedBecause.Other++ },
+	selfupdate.WhyNothingNewer: func(u *reportpb.Usage) { u.App.Update.FailedBecause.NothingNewer++ },
+	selfupdate.WhyDownload:     func(u *reportpb.Usage) { u.App.Update.FailedBecause.Download++ },
+	selfupdate.WhyChecksum:     func(u *reportpb.Usage) { u.App.Update.FailedBecause.ChecksumOrSignature++ },
+	selfupdate.WhyHomebrew:     func(u *reportpb.Usage) { u.App.Update.FailedBecause.Homebrew++ },
+	selfupdate.WhyReplace:      func(u *reportpb.Usage) { u.App.Update.FailedBecause.Replace++ },
 }
 
 func (a *App) tickBentoRestart() {
@@ -763,7 +772,7 @@ func (a *App) tickBentoRestart() {
 		st := a.Updates.Snapshot()
 		if st.Error != "" {
 			a.bentoRestart = nil
-			r.done.onErr(analytics.NewFailure("the update failed: "+st.Error, func(u *reportpb.Usage) { u.App.Update.Failed++ }))
+			r.done.onErr(analytics.NewFailure("the update failed: "+st.Error, updateFailed[st.Why]))
 			return
 		}
 		if !st.Ready {

@@ -23,6 +23,10 @@ func initWords(words string) error {
 	return &InitFailed{Note: launchnote.Note{Kind: launchnote.KindFailed, Cause: launchnote.CauseOther, Words: words, Line: words}}
 }
 
+func initAsks() {
+	_, _ = io.WriteString(initOut, launchnote.Note{Kind: launchnote.KindAsking}.String())
+}
+
 func initHandsOver() {
 	_, _ = io.WriteString(initOut, launchnote.Note{Kind: launchnote.KindExec}.String())
 }

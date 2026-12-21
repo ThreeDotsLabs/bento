@@ -408,6 +408,16 @@ func (s *shaperImpl) splitBidi(input shaping.Input) []shaping.Input {
 // field and ensuring that any faces loaded as part of the search are registered with
 // ids so that they can be referred to by a GlyphID.
 func (s *shaperImpl) ResolveFace(r rune) *font.Face {
+	// bento: the font map falls back to the system fonts of a script only
+	// when it is told the script, and faces are split before scripts are,
+	// so tell it here: without it Thai, CJK, Arabic or Devanagari that the
+	// asked families lack came out as empty boxes (ThreeDotsLabs/bento#5).
+	// Runes shared between scripts keep the script-less search they had.
+	script := language.LookupScript(r)
+	if script == language.Common || script == language.Inherited {
+		script = 0
+	}
+	s.fontMap.SetScript(script)
 	face := s.fontMap.ResolveFace(r)
 	if face != nil {
 		family, aspect := s.fontMap.FontMetadata(face.Font)

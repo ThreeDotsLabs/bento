@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
@@ -114,5 +115,8 @@ func (a *App) gitFactsOf(sp core.Space, dir string) (sandbox.GitFacts, error) {
 		return sandbox.GitFacts{}, notAWorktree(dir, err)
 	}
 	g, err := inspect.GitOf(context.Background(), a.Files, dir, r)
-	return g, notAWorktree(dir, err)
+	if err != nil {
+		return g, notAWorktree(dir, err)
+	}
+	return inspect.AgentReads(a.Files, g, agent.MainCheckoutReads()), nil
 }

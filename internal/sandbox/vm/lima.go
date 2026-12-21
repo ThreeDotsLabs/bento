@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -402,6 +403,7 @@ func ForwardScript(ports []int) (string, error) {
 	b.WriteString(`set -e
 sysctl -qw net.ipv4.conf.all.route_localnet=1
 mac=$(getent ahostsv4 host.lima.internal | awk 'NR==1{print $1}')
+[ -n "$mac" ] || { echo "host.lima.internal has no address in the VM" >&2; exit 1; }
 gw=$(ip -4 -o addr show docker0 2>/dev/null | awk '{split($4,a,"/"); print a[1]}')
 iptables -t nat -N BENTO 2>/dev/null || true
 iptables -t nat -F BENTO
@@ -422,19 +424,32 @@ if [ -n "$gw" ]; then iptables -t nat -A BENTO -p tcp -d "$gw" -j DNAT --to-dest
 		}
 		fmt.Fprintf(&b, "iptables -t nat -A BENTO -p tcp -d 127.0.0.1 --dport %d -j DNAT --to-destination \"$mac:%d\"\n", p, p)
 	}
+	b.WriteString(`echo "` + MacLine + `$mac"` + "\n")
 	return b.String(), nil
 }
 
-func (l Lima) Forward(ctx context.Context, name string, ports []int) error {
+const MacLine = "bento-mac: "
+
+func (l Lima) Forward(ctx context.Context, name string, ports []int) (netip.Addr, error) {
 	if !Owned(name) {
-		return fmt.Errorf("%q isn't one of bento's VMs", name)
+		return netip.Addr{}, fmt.Errorf("%q isn't one of bento's VMs", name)
 	}
 	script, err := ForwardScript(ports)
 	if err != nil {
-		return err
+		return netip.Addr{}, err
 	}
-	_, err = l.Run.Run(ctx, "shell", name, "sudo", "sh", "-c", script)
-	return err
+	out, err := l.Run.Run(ctx, "shell", name, "sudo", "sh", "-c", script)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), MacLine); ok {
+			if a, err := netip.ParseAddr(v); err == nil {
+				return a, nil
+			}
+		}
+	}
+	return netip.Addr{}, fmt.Errorf("the VM didn't say this Mac's address (host.lima.internal): %q", strings.TrimSpace(string(out)))
 }
 
 func (l Lima) Fill(ctx context.Context, name string) (used, size int64, err error) {

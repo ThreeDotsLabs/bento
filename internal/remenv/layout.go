@@ -2,6 +2,7 @@ package remenv
 
 import (
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -101,5 +102,27 @@ const (
 	AgentStartSettings = "/home/agent/.bento-start/settings.json"
 	AgentStartMCP      = "/home/agent/.bento-start/mcp.json"
 )
+
+const AgentStartOpencode = "/home/agent/.bento-start/opencode.json"
+
+const AgentCodexHome = AgentClaudeDir + "/codex"
+
+func AgentCodexProfile(name string) string {
+	if !codexProfileName.MatchString(name) {
+		return ""
+	}
+	return path.Join(AgentCodexHome, name+".config.toml")
+}
+
+func CodexProfileOf(p string) string {
+	dir, file := path.Split(p)
+	name, ok := strings.CutSuffix(file, ".config.toml")
+	if !ok || path.Clean(dir) != AgentCodexHome || !codexProfileName.MatchString(name) {
+		return ""
+	}
+	return name
+}
+
+var codexProfileName = regexp.MustCompile(`^bento-[0-9a-f]{16}$`)
 
 func AgentConfigDir(home, name string) string { return path.Join(home, AgentsRoot, name) }

@@ -1180,8 +1180,9 @@ type SandboxingUsualNetworkSetting int32
 const (
 	SandboxingUsualNetworkSetting_SANDBOXING_USUAL_NETWORK_SETTING_UNSPECIFIED SandboxingUsualNetworkSetting = 0
 	SandboxingUsualNetworkSetting_SANDBOXING_USUAL_NETWORK_SETTING_ASK         SandboxingUsualNetworkSetting = 1
-	SandboxingUsualNetworkSetting_SANDBOXING_USUAL_NETWORK_SETTING_OPEN        SandboxingUsualNetworkSetting = 2
+	SandboxingUsualNetworkSetting_SANDBOXING_USUAL_NETWORK_SETTING_LISTED      SandboxingUsualNetworkSetting = 5
 	SandboxingUsualNetworkSetting_SANDBOXING_USUAL_NETWORK_SETTING_NO_LOCAL    SandboxingUsualNetworkSetting = 3
+	SandboxingUsualNetworkSetting_SANDBOXING_USUAL_NETWORK_SETTING_OPEN        SandboxingUsualNetworkSetting = 2
 	SandboxingUsualNetworkSetting_SANDBOXING_USUAL_NETWORK_SETTING_HOST        SandboxingUsualNetworkSetting = 4
 )
 
@@ -1189,15 +1190,17 @@ var (
 	SandboxingUsualNetworkSetting_name = map[int32]string{
 		0: "SANDBOXING_USUAL_NETWORK_SETTING_UNSPECIFIED",
 		1: "SANDBOXING_USUAL_NETWORK_SETTING_ASK",
-		2: "SANDBOXING_USUAL_NETWORK_SETTING_OPEN",
+		5: "SANDBOXING_USUAL_NETWORK_SETTING_LISTED",
 		3: "SANDBOXING_USUAL_NETWORK_SETTING_NO_LOCAL",
+		2: "SANDBOXING_USUAL_NETWORK_SETTING_OPEN",
 		4: "SANDBOXING_USUAL_NETWORK_SETTING_HOST",
 	}
 	SandboxingUsualNetworkSetting_value = map[string]int32{
 		"SANDBOXING_USUAL_NETWORK_SETTING_UNSPECIFIED": 0,
 		"SANDBOXING_USUAL_NETWORK_SETTING_ASK":         1,
-		"SANDBOXING_USUAL_NETWORK_SETTING_OPEN":        2,
+		"SANDBOXING_USUAL_NETWORK_SETTING_LISTED":      5,
 		"SANDBOXING_USUAL_NETWORK_SETTING_NO_LOCAL":    3,
+		"SANDBOXING_USUAL_NETWORK_SETTING_OPEN":        2,
 		"SANDBOXING_USUAL_NETWORK_SETTING_HOST":        4,
 	}
 )
@@ -1824,6 +1827,19 @@ type EditorSettings struct {
 	EditorAutosave                   EditorAutosaveSetting  `protobuf:"varint,2,opt,name=editor_autosave,json=editorAutosave,proto3,enum=bento.reports.v1.EditorAutosaveSetting" json:"editor_autosave,omitempty"`
 	MarkdownOpensIn                  MarkdownOpensInSetting `protobuf:"varint,3,opt,name=markdown_opens_in,json=markdownOpensIn,proto3,enum=bento.reports.v1.MarkdownOpensInSetting" json:"markdown_opens_in,omitempty"`
 	MarkdownRemoteImages             *bool                  `protobuf:"varint,4,opt,name=markdown_remote_images,json=markdownRemoteImages,proto3,oneof" json:"markdown_remote_images,omitempty"`
+	EditorHoverDocs                  *bool                  `protobuf:"varint,18,opt,name=editor_hover_docs,json=editorHoverDocs,proto3,oneof" json:"editor_hover_docs,omitempty"`
+	EditorFormatOnSaveGo             *bool                  `protobuf:"varint,19,opt,name=editor_format_on_save_go,json=editorFormatOnSaveGo,proto3,oneof" json:"editor_format_on_save_go,omitempty"`
+	EditorFormatOnSaveTypescript     *bool                  `protobuf:"varint,20,opt,name=editor_format_on_save_typescript,json=editorFormatOnSaveTypescript,proto3,oneof" json:"editor_format_on_save_typescript,omitempty"`
+	EditorFormatOnSaveRust           *bool                  `protobuf:"varint,21,opt,name=editor_format_on_save_rust,json=editorFormatOnSaveRust,proto3,oneof" json:"editor_format_on_save_rust,omitempty"`
+	EditorFormatOnSavePython         *bool                  `protobuf:"varint,22,opt,name=editor_format_on_save_python,json=editorFormatOnSavePython,proto3,oneof" json:"editor_format_on_save_python,omitempty"`
+	EditorFormatOnSaveC              *bool                  `protobuf:"varint,23,opt,name=editor_format_on_save_c,json=editorFormatOnSaveC,proto3,oneof" json:"editor_format_on_save_c,omitempty"`
+	EditorFormatOnSaveJava           *bool                  `protobuf:"varint,24,opt,name=editor_format_on_save_java,json=editorFormatOnSaveJava,proto3,oneof" json:"editor_format_on_save_java,omitempty"`
+	EditorFormatOnSaveKotlin         *bool                  `protobuf:"varint,25,opt,name=editor_format_on_save_kotlin,json=editorFormatOnSaveKotlin,proto3,oneof" json:"editor_format_on_save_kotlin,omitempty"`
+	EditorFormatOnSaveCsharp         *bool                  `protobuf:"varint,26,opt,name=editor_format_on_save_csharp,json=editorFormatOnSaveCsharp,proto3,oneof" json:"editor_format_on_save_csharp,omitempty"`
+	EditorFormatOnSavePhp            *bool                  `protobuf:"varint,27,opt,name=editor_format_on_save_php,json=editorFormatOnSavePhp,proto3,oneof" json:"editor_format_on_save_php,omitempty"`
+	EditorFormatOnSaveSwift          *bool                  `protobuf:"varint,28,opt,name=editor_format_on_save_swift,json=editorFormatOnSaveSwift,proto3,oneof" json:"editor_format_on_save_swift,omitempty"`
+	EditorFormatOnSaveShellscript    *bool                  `protobuf:"varint,29,opt,name=editor_format_on_save_shellscript,json=editorFormatOnSaveShellscript,proto3,oneof" json:"editor_format_on_save_shellscript,omitempty"`
+	EditorFormatOnSaveSql            *bool                  `protobuf:"varint,30,opt,name=editor_format_on_save_sql,json=editorFormatOnSaveSql,proto3,oneof" json:"editor_format_on_save_sql,omitempty"`
 	EditorLanguageServersGo          *bool                  `protobuf:"varint,5,opt,name=editor_language_servers_go,json=editorLanguageServersGo,proto3,oneof" json:"editor_language_servers_go,omitempty"`
 	EditorLanguageServersTypescript  *bool                  `protobuf:"varint,6,opt,name=editor_language_servers_typescript,json=editorLanguageServersTypescript,proto3,oneof" json:"editor_language_servers_typescript,omitempty"`
 	EditorLanguageServersRust        *bool                  `protobuf:"varint,7,opt,name=editor_language_servers_rust,json=editorLanguageServersRust,proto3,oneof" json:"editor_language_servers_rust,omitempty"`
@@ -1894,6 +1910,97 @@ func (x *EditorSettings) GetMarkdownOpensIn() MarkdownOpensInSetting {
 func (x *EditorSettings) GetMarkdownRemoteImages() bool {
 	if x != nil && x.MarkdownRemoteImages != nil {
 		return *x.MarkdownRemoteImages
+	}
+	return false
+}
+
+func (x *EditorSettings) GetEditorHoverDocs() bool {
+	if x != nil && x.EditorHoverDocs != nil {
+		return *x.EditorHoverDocs
+	}
+	return false
+}
+
+func (x *EditorSettings) GetEditorFormatOnSaveGo() bool {
+	if x != nil && x.EditorFormatOnSaveGo != nil {
+		return *x.EditorFormatOnSaveGo
+	}
+	return false
+}
+
+func (x *EditorSettings) GetEditorFormatOnSaveTypescript() bool {
+	if x != nil && x.EditorFormatOnSaveTypescript != nil {
+		return *x.EditorFormatOnSaveTypescript
+	}
+	return false
+}
+
+func (x *EditorSettings) GetEditorFormatOnSaveRust() bool {
+	if x != nil && x.EditorFormatOnSaveRust != nil {
+		return *x.EditorFormatOnSaveRust
+	}
+	return false
+}
+
+func (x *EditorSettings) GetEditorFormatOnSavePython() bool {
+	if x != nil && x.EditorFormatOnSavePython != nil {
+		return *x.EditorFormatOnSavePython
+	}
+	return false
+}
+
+func (x *EditorSettings) GetEditorFormatOnSaveC() bool {
+	if x != nil && x.EditorFormatOnSaveC != nil {
+		return *x.EditorFormatOnSaveC
+	}
+	return false
+}
+
+func (x *EditorSettings) GetEditorFormatOnSaveJava() bool {
+	if x != nil && x.EditorFormatOnSaveJava != nil {
+		return *x.EditorFormatOnSaveJava
+	}
+	return false
+}
+
+func (x *EditorSettings) GetEditorFormatOnSaveKotlin() bool {
+	if x != nil && x.EditorFormatOnSaveKotlin != nil {
+		return *x.EditorFormatOnSaveKotlin
+	}
+	return false
+}
+
+func (x *EditorSettings) GetEditorFormatOnSaveCsharp() bool {
+	if x != nil && x.EditorFormatOnSaveCsharp != nil {
+		return *x.EditorFormatOnSaveCsharp
+	}
+	return false
+}
+
+func (x *EditorSettings) GetEditorFormatOnSavePhp() bool {
+	if x != nil && x.EditorFormatOnSavePhp != nil {
+		return *x.EditorFormatOnSavePhp
+	}
+	return false
+}
+
+func (x *EditorSettings) GetEditorFormatOnSaveSwift() bool {
+	if x != nil && x.EditorFormatOnSaveSwift != nil {
+		return *x.EditorFormatOnSaveSwift
+	}
+	return false
+}
+
+func (x *EditorSettings) GetEditorFormatOnSaveShellscript() bool {
+	if x != nil && x.EditorFormatOnSaveShellscript != nil {
+		return *x.EditorFormatOnSaveShellscript
+	}
+	return false
+}
+
+func (x *EditorSettings) GetEditorFormatOnSaveSql() bool {
+	if x != nil && x.EditorFormatOnSaveSql != nil {
+		return *x.EditorFormatOnSaveSql
 	}
 	return false
 }
@@ -2771,29 +2878,55 @@ const file_bento_reports_v1_settings_proto_rawDesc = "" +
 	"\x18_terminal_secure_promptsB!\n" +
 	"\x1f_terminal_secure_keyboard_entryB\x1d\n" +
 	"\x1b_terminal_shell_integrationB\x17\n" +
-	"\x15_terminal_offer_rerun\"\x89\r\n" +
+	"\x15_terminal_offer_rerun\"\xf7\x16\n" +
 	"\x0eEditorSettings\x12K\n" +
 	"\x0eeditor_open_in\x18\x01 \x01(\x0e2%.bento.reports.v1.EditorOpenInSettingR\feditorOpenIn\x12P\n" +
 	"\x0feditor_autosave\x18\x02 \x01(\x0e2'.bento.reports.v1.EditorAutosaveSettingR\x0eeditorAutosave\x12T\n" +
 	"\x11markdown_opens_in\x18\x03 \x01(\x0e2(.bento.reports.v1.MarkdownOpensInSettingR\x0fmarkdownOpensIn\x129\n" +
-	"\x16markdown_remote_images\x18\x04 \x01(\bH\x00R\x14markdownRemoteImages\x88\x01\x01\x12@\n" +
-	"\x1aeditor_language_servers_go\x18\x05 \x01(\bH\x01R\x17editorLanguageServersGo\x88\x01\x01\x12P\n" +
-	"\"editor_language_servers_typescript\x18\x06 \x01(\bH\x02R\x1feditorLanguageServersTypescript\x88\x01\x01\x12D\n" +
-	"\x1ceditor_language_servers_rust\x18\a \x01(\bH\x03R\x19editorLanguageServersRust\x88\x01\x01\x12H\n" +
-	"\x1eeditor_language_servers_python\x18\t \x01(\bH\x04R\x1beditorLanguageServersPython\x88\x01\x01\x12>\n" +
+	"\x16markdown_remote_images\x18\x04 \x01(\bH\x00R\x14markdownRemoteImages\x88\x01\x01\x12/\n" +
+	"\x11editor_hover_docs\x18\x12 \x01(\bH\x01R\x0feditorHoverDocs\x88\x01\x01\x12;\n" +
+	"\x18editor_format_on_save_go\x18\x13 \x01(\bH\x02R\x14editorFormatOnSaveGo\x88\x01\x01\x12K\n" +
+	" editor_format_on_save_typescript\x18\x14 \x01(\bH\x03R\x1ceditorFormatOnSaveTypescript\x88\x01\x01\x12?\n" +
+	"\x1aeditor_format_on_save_rust\x18\x15 \x01(\bH\x04R\x16editorFormatOnSaveRust\x88\x01\x01\x12C\n" +
+	"\x1ceditor_format_on_save_python\x18\x16 \x01(\bH\x05R\x18editorFormatOnSavePython\x88\x01\x01\x129\n" +
+	"\x17editor_format_on_save_c\x18\x17 \x01(\bH\x06R\x13editorFormatOnSaveC\x88\x01\x01\x12?\n" +
+	"\x1aeditor_format_on_save_java\x18\x18 \x01(\bH\aR\x16editorFormatOnSaveJava\x88\x01\x01\x12C\n" +
+	"\x1ceditor_format_on_save_kotlin\x18\x19 \x01(\bH\bR\x18editorFormatOnSaveKotlin\x88\x01\x01\x12C\n" +
+	"\x1ceditor_format_on_save_csharp\x18\x1a \x01(\bH\tR\x18editorFormatOnSaveCsharp\x88\x01\x01\x12=\n" +
+	"\x19editor_format_on_save_php\x18\x1b \x01(\bH\n" +
+	"R\x15editorFormatOnSavePhp\x88\x01\x01\x12A\n" +
+	"\x1beditor_format_on_save_swift\x18\x1c \x01(\bH\vR\x17editorFormatOnSaveSwift\x88\x01\x01\x12M\n" +
+	"!editor_format_on_save_shellscript\x18\x1d \x01(\bH\fR\x1deditorFormatOnSaveShellscript\x88\x01\x01\x12=\n" +
+	"\x19editor_format_on_save_sql\x18\x1e \x01(\bH\rR\x15editorFormatOnSaveSql\x88\x01\x01\x12@\n" +
+	"\x1aeditor_language_servers_go\x18\x05 \x01(\bH\x0eR\x17editorLanguageServersGo\x88\x01\x01\x12P\n" +
+	"\"editor_language_servers_typescript\x18\x06 \x01(\bH\x0fR\x1feditorLanguageServersTypescript\x88\x01\x01\x12D\n" +
+	"\x1ceditor_language_servers_rust\x18\a \x01(\bH\x10R\x19editorLanguageServersRust\x88\x01\x01\x12H\n" +
+	"\x1eeditor_language_servers_python\x18\t \x01(\bH\x11R\x1beditorLanguageServersPython\x88\x01\x01\x12>\n" +
 	"\x19editor_language_servers_c\x18\n" +
-	" \x01(\bH\x05R\x16editorLanguageServersC\x88\x01\x01\x12D\n" +
-	"\x1ceditor_language_servers_java\x18\v \x01(\bH\x06R\x19editorLanguageServersJava\x88\x01\x01\x12H\n" +
-	"\x1eeditor_language_servers_kotlin\x18\f \x01(\bH\aR\x1beditorLanguageServersKotlin\x88\x01\x01\x12H\n" +
-	"\x1eeditor_language_servers_csharp\x18\r \x01(\bH\bR\x1beditorLanguageServersCsharp\x88\x01\x01\x12B\n" +
-	"\x1beditor_language_servers_php\x18\x0e \x01(\bH\tR\x18editorLanguageServersPhp\x88\x01\x01\x12F\n" +
-	"\x1deditor_language_servers_swift\x18\x0f \x01(\bH\n" +
-	"R\x1aeditorLanguageServersSwift\x88\x01\x01\x12R\n" +
-	"#editor_language_servers_shellscript\x18\x10 \x01(\bH\vR editorLanguageServersShellscript\x88\x01\x01\x12B\n" +
-	"\x1beditor_language_servers_sql\x18\x11 \x01(\bH\fR\x18editorLanguageServersSql\x88\x01\x01\x12\"\n" +
+	" \x01(\bH\x12R\x16editorLanguageServersC\x88\x01\x01\x12D\n" +
+	"\x1ceditor_language_servers_java\x18\v \x01(\bH\x13R\x19editorLanguageServersJava\x88\x01\x01\x12H\n" +
+	"\x1eeditor_language_servers_kotlin\x18\f \x01(\bH\x14R\x1beditorLanguageServersKotlin\x88\x01\x01\x12H\n" +
+	"\x1eeditor_language_servers_csharp\x18\r \x01(\bH\x15R\x1beditorLanguageServersCsharp\x88\x01\x01\x12B\n" +
+	"\x1beditor_language_servers_php\x18\x0e \x01(\bH\x16R\x18editorLanguageServersPhp\x88\x01\x01\x12F\n" +
+	"\x1deditor_language_servers_swift\x18\x0f \x01(\bH\x17R\x1aeditorLanguageServersSwift\x88\x01\x01\x12R\n" +
+	"#editor_language_servers_shellscript\x18\x10 \x01(\bH\x18R editorLanguageServersShellscript\x88\x01\x01\x12B\n" +
+	"\x1beditor_language_servers_sql\x18\x11 \x01(\bH\x19R\x18editorLanguageServersSql\x88\x01\x01\x12\"\n" +
 	"\n" +
-	"editor_vim\x18\b \x01(\bH\rR\teditorVim\x88\x01\x01B\x19\n" +
-	"\x17_markdown_remote_imagesB\x1d\n" +
+	"editor_vim\x18\b \x01(\bH\x1aR\teditorVim\x88\x01\x01B\x19\n" +
+	"\x17_markdown_remote_imagesB\x14\n" +
+	"\x12_editor_hover_docsB\x1b\n" +
+	"\x19_editor_format_on_save_goB#\n" +
+	"!_editor_format_on_save_typescriptB\x1d\n" +
+	"\x1b_editor_format_on_save_rustB\x1f\n" +
+	"\x1d_editor_format_on_save_pythonB\x1a\n" +
+	"\x18_editor_format_on_save_cB\x1d\n" +
+	"\x1b_editor_format_on_save_javaB\x1f\n" +
+	"\x1d_editor_format_on_save_kotlinB\x1f\n" +
+	"\x1d_editor_format_on_save_csharpB\x1c\n" +
+	"\x1a_editor_format_on_save_phpB\x1e\n" +
+	"\x1c_editor_format_on_save_swiftB$\n" +
+	"\"_editor_format_on_save_shellscriptB\x1c\n" +
+	"\x1a_editor_format_on_save_sqlB\x1d\n" +
 	"\x1b_editor_language_servers_goB%\n" +
 	"#_editor_language_servers_typescriptB\x1f\n" +
 	"\x1d_editor_language_servers_rustB!\n" +
@@ -3007,12 +3140,13 @@ const file_bento_reports_v1_settings_proto_rawDesc = "" +
 	"/SANDBOXING_NEW_SPACES_RUN_IN_SETTING_NO_SANDBOX\x10\x01\x124\n" +
 	"0SANDBOXING_NEW_SPACES_RUN_IN_SETTING_MAC_SANDBOX\x10\x02\x12/\n" +
 	"+SANDBOXING_NEW_SPACES_RUN_IN_SETTING_DOCKER\x10\x03\x123\n" +
-	"/SANDBOXING_NEW_SPACES_RUN_IN_SETTING_PRIVATE_VM\x10\x04*\x80\x02\n" +
+	"/SANDBOXING_NEW_SPACES_RUN_IN_SETTING_PRIVATE_VM\x10\x04*\xad\x02\n" +
 	"\x1dSandboxingUsualNetworkSetting\x120\n" +
 	",SANDBOXING_USUAL_NETWORK_SETTING_UNSPECIFIED\x10\x00\x12(\n" +
-	"$SANDBOXING_USUAL_NETWORK_SETTING_ASK\x10\x01\x12)\n" +
-	"%SANDBOXING_USUAL_NETWORK_SETTING_OPEN\x10\x02\x12-\n" +
+	"$SANDBOXING_USUAL_NETWORK_SETTING_ASK\x10\x01\x12+\n" +
+	"'SANDBOXING_USUAL_NETWORK_SETTING_LISTED\x10\x05\x12-\n" +
 	")SANDBOXING_USUAL_NETWORK_SETTING_NO_LOCAL\x10\x03\x12)\n" +
+	"%SANDBOXING_USUAL_NETWORK_SETTING_OPEN\x10\x02\x12)\n" +
 	"%SANDBOXING_USUAL_NETWORK_SETTING_HOST\x10\x04*\xd0\x01\n" +
 	"\x1cUsageRulesBurstActionSetting\x120\n" +
 	",USAGE_RULES_BURST_ACTION_SETTING_UNSPECIFIED\x10\x00\x12)\n" +

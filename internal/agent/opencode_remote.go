@@ -67,6 +67,7 @@ func StartRemoteOpencode(ctx context.Context, l Launch, r OpencodeRemote, onEven
 	if r.Dial == nil || r.Password == "" {
 		return nil, errors.New("OpenCode's server elsewhere needs a way there and its password")
 	}
+	l = l.withOpencodeCommand()
 	s := &OpencodeServer{
 		base:      "http://opencode",
 		password:  r.Password,

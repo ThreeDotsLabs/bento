@@ -819,7 +819,7 @@ func (a *App) remEnvAgentsEnded(remEnv core.ID) {
 	}
 	a.apply(a.now(), core.AddNotice{Notice: core.Notice{Kind: kind, Title: title,
 		Body:    h.Name + " or bento's server restarted, stopping its agents.",
-		Actions: []core.NoticeAction{{Label: "Start Again", Cmd: core.RestartAgents{PaneIDs: panes}}}}})
+		Actions: []core.NoticeAction{{Label: "Resume", Cmd: core.RestartAgents{PaneIDs: panes}}}}})
 }
 
 func (a *App) closeRemEnvPaneTerm(paneID core.ID) (ended func()) {

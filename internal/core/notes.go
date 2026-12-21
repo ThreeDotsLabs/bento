@@ -68,7 +68,7 @@ func (a *applier) noteAgent(ag *Agent, text string, cardID ID, at time.Time) {
 }
 
 func (s *State) addNote(ag *Agent, text string, cardID ID, at time.Time) (inOutbox bool) {
-	if s.paneKind(ag.PaneID) == AgentOpencode {
+	if f, _ := FactsOf(s.paneKind(ag.PaneID)); f.NotesThroughOutbox {
 		ag.Outbox = append(ag.Outbox, OutboxItem{ID: s.newID("ob"), WorktreeID: ag.WorktreeID, Text: text, CardID: cardID, Note: true, Created: at})
 		return true
 	}
@@ -87,7 +87,7 @@ func (a *applier) dropCardNotes(ag *Agent, cardID ID) {
 func (s *State) upgradeNotes() {
 	for i := range s.Agents {
 		ag := &s.Agents[i]
-		if s.paneKind(ag.PaneID) == AgentOpencode {
+		if f, _ := FactsOf(s.paneKind(ag.PaneID)); f.NotesThroughOutbox {
 			continue
 		}
 		ag.Outbox = slices.DeleteFunc(ag.Outbox, func(it OutboxItem) bool {

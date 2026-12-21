@@ -17,11 +17,14 @@ const (
 )
 
 const (
-	CIParamRuns     = "runs"
-	CIParamJob      = "job"
-	CIParamWorkflow = "workflow"
-	CIParamRef      = "ref"
-	CIParamInputs   = "inputs"
+	CIParamRuns      = "runs"
+	CIParamJob       = "job"
+	CIParamWorkflow  = "workflow"
+	CIParamRef       = "ref"
+	CIParamInputs    = "inputs"
+	CIParamRunBranch = "run_branch"
+	CIParamRunHeads  = "run_heads"
+	CIParamRunPRs    = "run_prs"
 )
 
 type CIActionKind string

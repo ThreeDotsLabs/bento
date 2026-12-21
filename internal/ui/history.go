@@ -32,6 +32,11 @@ func (u *UI) CommitMenuItems(gtx layout.Context, wt core.Worktree, src uiview.Fi
 	c := commits[i]
 	one := core.CommitScope{From: c.OID + "^", To: c.OID, Count: 1}
 	items := []menus.MenuItem{{
+		Id:     "commit-open",
+		Label:  "Open Commit",
+		Hint:   keymap.Spell("↩"),
+		Action: func() { u.OpenReviewCommit(wt, src, c) },
+	}, menus.Separator(), {
 		Id:     "commit-only",
 		Label:  "Show Only This Commit",
 		Action: func() { u.setScope(wt, src, one); u.ReviewOf(src).Hist.StopCompare() },

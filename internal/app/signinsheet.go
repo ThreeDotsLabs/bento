@@ -32,6 +32,9 @@ type sheetRun struct {
 	id          core.ID
 	view        core.SignInView
 	session     *term.Session
+	before      []core.ProviderConnection
+	beforeRead  bool
+	ended       *int
 	dir         string
 	running     bool
 	cols        int
@@ -51,7 +54,7 @@ func (a *App) SignInSheet() (core.SignInView, bool) {
 	v := r.view
 	v.Running = r.running
 	if acc, ok := a.State.Account(v.Account.ID); ok {
-		v.Account = acc
+		v.Account = ownSignInNamed(acc)
 	}
 	return v, true
 }
@@ -63,8 +66,13 @@ func (a *App) SignInScreen() string {
 	return ""
 }
 
-func (a *App) openSignIn(now time.Time, id core.ID, from core.SignInFrom) {
+func (a *App) openSignIn(now time.Time, id core.ID, from core.SignInFrom, signOut bool) {
 	if r := a.signIn; r != nil {
+		if r.id == id && r.view.SignOut != signOut && !a.signInRetrying {
+			r.view.SignOut = signOut
+			a.startSheetLogin(now, r)
+			return
+		}
 		if r.id == id {
 			if a.signInRetrying {
 				return
@@ -84,7 +92,10 @@ func (a *App) openSignIn(now time.Time, id core.ID, from core.SignInFrom) {
 		a.apply(now, core.CloseSignIn{})
 		return
 	}
-	r := &sheetRun{id: id, cols: 100, from: from, view: core.SignInView{Account: acc, Program: acc.Agent.Display(), Mac: acc.Way == core.WayTerminal, Adding: adding}}
+	acc = ownSignInNamed(acc)
+	_, own := core.OwnProviderSignInOf(id)
+	r := &sheetRun{id: id, cols: 100, from: from, view: core.SignInView{Account: acc, Program: acc.Agent.Display(), Mac: acc.Way == core.WayTerminal, Adding: adding,
+		SignOut: signOut, Terminal: own}}
 	if adding {
 		r.draft = acc.ID
 	}
@@ -102,7 +113,7 @@ func (a *App) startSheetLogin(now time.Time, r *sheetRun) {
 	r.gen = a.signInGen
 	acc := r.view.Account
 	r.view = core.SignInView{Account: acc, Program: r.view.Program, Mac: r.view.Mac, Adding: r.view.Adding, Started: now, State: core.SignInWaiting,
-		Concierge: a.conciergeWaitsOn(acc.ID), Phase: core.PhaseStarting, FlashAt: r.view.FlashAt}
+		Concierge: a.conciergeWaitsOn(acc.ID), Phase: core.PhaseStarting, FlashAt: r.view.FlashAt, SignOut: r.view.SignOut, Terminal: r.view.Terminal}
 	r.pastedLines, r.stopping = 0, false
 	opts, err := a.signInOptions(r, acc)
 	if err != nil {
@@ -127,6 +138,9 @@ func (a *App) startSheetLogin(now time.Time, r *sheetRun) {
 		return
 	}
 	r.session, r.running = s, true
+	if r.view.Terminal {
+		a.providerSignInStarted(r)
+	}
 	step := "started"
 	if r.runs > 0 {
 		step = "start again"
@@ -141,6 +155,15 @@ func (a *App) signInOptions(r *sheetRun, acc core.Account) (term.Options, error)
 	env := withoutVars(a.Files.Environ(), "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL",
 		"CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_OAUTH_SCOPES", "OPENAI_API_KEY", "CODEX_API_KEY", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy")
 	env = append(env, a.ExtraEnv...)
+	if kind, own := core.OwnProviderSignInOf(acc.ID); own {
+		f, _ := core.FactsOf(kind)
+		args := f.ProviderLoginArgs
+		if r.view.SignOut {
+			args = f.ProviderLogoutArgs
+		}
+		opts.Command, opts.Args, opts.Env = a.signInProgram(kind), args, env
+		return opts, nil
+	}
 	if acc.Agent.Name() != string(core.AgentCodex) {
 		return opts, errString(acc.Name + " signs in with claude, from Settings › Accounts")
 	}
@@ -167,6 +190,12 @@ func (a *App) signInProgram(kind core.AgentKind) string {
 	}
 	if kind == core.AgentCodex {
 		return agent.ResolveCodex(a.Files)
+	}
+	if _, own := core.OwnProviderSignIn(kind); own {
+		if f, ok := a.State.FoundAgentOf(string(kind)); ok && f.Installed() {
+			return f.Path
+		}
+		return string(kind)
 	}
 	return agent.ResolveClaude(a.Files)
 }
@@ -284,6 +313,10 @@ func (a *App) signInExited(now time.Time, r *sheetRun, code int) {
 		return
 	}
 	text := s.Text(false)
+	if _, own := core.OwnProviderSignInOf(r.view.Account.ID); own {
+		a.providerSignInEnded(r, code)
+		return
+	}
 	if r.view.Mac && code == 0 {
 		a.macSignInEnded(r)
 		return
@@ -570,6 +603,18 @@ func (a *App) RetrySignIn() {
 		r.view.Phase, r.view.Started = core.PhaseStopping, now
 		a.logSignIn(now, r, "start again", "stopping the old login")
 		a.signInChanged()
+		return
+	}
+	if r.view.State == core.SignInNoProgram {
+		r.view.State, r.view.Phase, r.view.Started = core.SignInWaiting, core.PhaseStarting, now
+		a.signInChanged()
+		gen := a.signInGen
+		a.rereadShellEnv(func() {
+			a.RefreshInstalledAgents()
+			if a.signIn == r && a.signInGen == gen && !r.running {
+				a.startSheetLogin(a.clock(), r)
+			}
+		})
 		return
 	}
 	a.startSheetLogin(now, r)

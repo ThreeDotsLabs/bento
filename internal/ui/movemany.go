@@ -315,7 +315,7 @@ func (u *UI) moveManySpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 			spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-open:" + id, Kind: "Branch", Warn: true, Prose: true, Name: own.Branch, What: words})
 		}
 		if f.ThereTaken != "" {
-			spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-taken:" + id, Kind: "There", Prose: true, Name: f.ThereTaken})
+			spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-taken:" + id, Kind: "There", Prose: true, Name: f.ThereTaken, What: f.ThereTakenNote})
 		}
 		if look == folderNone && f.ThereHeld != "" {
 			spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-held:" + id, Kind: "There", Warn: true, Prose: true, Name: f.ThereHeld})

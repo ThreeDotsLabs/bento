@@ -27,6 +27,8 @@ func (b broken) IsAncestor(context.Context, Oid, Oid) (bool, error)        { ret
 func (b broken) Reflog(context.Context, Ref, int) ([]ReflogEntry, error)   { return nil, b.err }
 func (b broken) Config(context.Context) (Config, error)                    { return Config{}, b.err }
 func (b broken) Paths(context.Context) (Paths, error)                      { return Paths{}, b.err }
+func (b broken) Shallow(context.Context) (bool, error)                     { return false, b.err }
+func (b broken) Count(context.Context, LogQuery) (int, error)              { return 0, b.err }
 func (b broken) Status(context.Context, StatusOptions) (Status, error)     { return Status{}, b.err }
 func (b broken) Tracked(context.Context, ...string) ([]string, error)      { return nil, b.err }
 func (b broken) HiddenFromStatus(context.Context) ([]string, error)        { return nil, b.err }
@@ -74,7 +76,9 @@ func (b broken) Reset(context.Context, Oid, ResetMode) error                { re
 func (b broken) UpdateRef(context.Context, Ref, Oid, Oid, string) error     { return b.err }
 func (b broken) Checkout(context.Context, ...string) error                  { return b.err }
 func (b broken) KeepFolder(context.Context, string) (Oid, Oid, error)       { return "", "", b.err }
+func (b broken) RemoteURLs(context.Context, string) (string, string, error) { return "", "", b.err }
 func (b broken) CanPush(context.Context, PushRequest) error                 { return b.err }
+func (b broken) RemoteHead(context.Context, string, string) (Oid, error)    { return "", b.err }
 func (b broken) SetUpstream(context.Context, string, string, Ref) error     { return b.err }
 func (b broken) CreateRemote(context.Context, string, string) error         { return b.err }
 func (b broken) List(context.Context) ([]WorktreeInfo, error)               { return nil, b.err }
@@ -115,7 +119,7 @@ func (b broken) Add(context.Context, AddWorktree) Op[Event, struct{}] {
 func (b broken) Remove(context.Context, string, bool) Op[Event, struct{}] {
 	return failed[struct{}](b.err)
 }
-func (b broken) Merge(context.Context, Ref, Oid, MergeHow) Op[Event, struct{}] {
+func (b broken) Merge(context.Context, Ref, Oid, MergeHow, string) Op[Event, struct{}] {
 	return failed[struct{}](b.err)
 }
 

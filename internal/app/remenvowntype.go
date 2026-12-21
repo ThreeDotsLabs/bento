@@ -117,6 +117,9 @@ func (a *App) startRemEnvOwnType(now time.Time, paneID core.ID, wt core.Worktree
 		if !slices.Contains(hello.Capabilities, remenvapi.AgentsCommand) {
 			return "", fmt.Errorf("%s on %s needs bento's server %s there.", name, h.Name, strconv.Itoa(remenvapi.OwnTypeSince))
 		}
+		if err := remEnvNetHeld(spec.Network, hello.Revision, h); err != nil {
+			return "", err
+		}
 		fmt.Fprintf(screen, "Readying bento's sandbox image on %s (built there once)…\r\n", h.Name)
 		run.enter(stepImage, "built there once")
 		if err := api.PrepareImage(ctx, image.Tag(), image.Dockerfile(), spec.Docker, a.remEnvBuildLines(paneID, screen, "bento's image")); err != nil {

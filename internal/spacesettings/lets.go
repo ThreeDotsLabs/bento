@@ -246,6 +246,14 @@ func LetsOf(c LetsChange) Lets {
 			return Lets{}
 		}
 		return Lets{agents, "get " + name + " " + scriptText(c.New) + ", installed where they run", ""}
+	case ChangesKey:
+		if looser {
+			return changesLets(agents, c.Old, c.New)
+		}
+	case GitHubWritesKey:
+		if looser {
+			return githubWritesLets(agents, c.Old, c.New)
+		}
 	case "mac.agent-tools":
 		if !looser {
 			return Lets{agents, "no longer notify you or propose worktrees", ""}
@@ -347,11 +355,21 @@ func runsInLets(agents, old, now string, looser bool) Lets {
 }
 
 func networkLets(agents, old, now string, looser bool, runs core.SandboxType) Lets {
+	if !isPresetWord(old) || !isPresetWord(now) {
+		return partsLets(agents, old, now, runs)
+	}
+	mac := runs == core.SandboxMac
+	if mac && now == "host" {
+		now = "open"
+	}
 	if !looser {
 		switch now {
 		case "listed":
 			return Lets{agents, "no longer reach ssh, plain HTTP, databases or servers you didn't list", "HTTPS still goes anywhere"}
 		case "no-local":
+			if mac {
+				return Lets{agents, "no longer reach your Mac's ports but bento's and the ones you list", "macOS can't block the local network: it stays in reach"}
+			}
 			return Lets{agents, "no longer reach your Mac's ports or your network", "the internet stays"}
 		case "open":
 			return Lets{agents, "no longer share your Mac's network", "your Mac's ports stay in reach"}
@@ -360,9 +378,17 @@ func networkLets(agents, old, now string, looser bool, runs core.SandboxType) Le
 	}
 	switch now {
 	case "listed":
+		if !mac {
+			return Lets{agents, "reach HTTPS on the internet, bento and the addresses in Let through", "no other port, not your Mac or your network"}
+		}
 		return Lets{agents, "reach HTTPS anywhere, bento and the localhost ports you list", "no other port"}
 	case "no-local":
-		if old == "listed" {
+		switch {
+		case mac && old == "listed":
+			return Lets{agents, "reach the internet and your local network on every port, not only HTTPS: ssh, plain HTTP", "still not your Mac's ports"}
+		case mac:
+			return Lets{agents, "reach the internet and your local network", "not your Mac's ports"}
+		case old == "listed":
 			return Lets{agents, "reach the internet on every port, not only HTTPS: ssh, plain HTTP", "still not your Mac's ports"}
 		}
 		return Lets{agents, "reach the internet", "not your Mac's ports or your network"}
@@ -486,9 +512,9 @@ func portsLets(agents, old, now string, looser bool) Lets {
 func gitLets(agents, now string, looser bool, runs core.SandboxType) Lets {
 	switch {
 	case looser && now == "commit" && runs.Containers():
-		return Lets{agents, "commit with git, in the main checkout and in worktrees", MainCheckoutStays + "; pushing still asks"}
+		return Lets{agents, "use git almost as you do outside the sandbox: they commit in the main checkout and in worktrees and can change the repository's git config, where a push goes and which hooks run when you use git there", MainCheckoutStays + "; pushing still goes through bento"}
 	case looser && now == "commit":
-		return Lets{agents, "commit with git, in the main checkout and in worktrees", "config, hooks and other worktrees stay read-only, pushing still asks"}
+		return Lets{agents, "commit with git, in the main checkout and in worktrees", "config, hooks and other worktrees stay read-only, pushing still goes through bento"}
 	case looser && now == "read-only":
 		return Lets{agents, "read history and diffs", "they can't commit: each commit waits on a card for you"}
 	case !looser && now == "hidden":
@@ -499,7 +525,7 @@ func gitLets(agents, now string, looser bool, runs core.SandboxType) Lets {
 	return Lets{}
 }
 
-const MainCheckoutStays = "config, hooks, info and other worktrees stay read-only, but by redirecting config an agent could still add a hook that runs when you use git here"
+const MainCheckoutStays = "the hooks folder, info and other worktrees stay read-only"
 
 func worktreesLets(agents, now string, looser bool) Lets {
 	switch {
@@ -921,4 +947,55 @@ func WorktreeOutside(p string) bool {
 	}
 	c := path.Clean(p)
 	return c == ".." || strings.HasPrefix(c, "../")
+}
+
+func isPresetWord(text string) bool {
+	switch text {
+	case "", "listed", "no-local", "open", "host":
+		return true
+	}
+	return false
+}
+
+func partsLets(agents, old, now string, runs core.SandboxType) Lets {
+	run := func(text string) core.NetParts {
+		m, _ := spacefile.NetworkOf(text)
+		return sandbox.NetworkRun(runs, m).Parts
+	}
+	a, b := run(old), run(now)
+	if b.Host {
+		return Lets{agents, "share the host's network: nothing of the network row applies", ""}
+	}
+	var gains, losses []string
+	level := map[core.NetInternet]string{
+		core.InternetEveryPort: "the internet on every port",
+		core.InternetHTTPS:     "HTTPS anywhere on the internet",
+		core.InternetListed:    "only the addresses listed and their model, through bento",
+	}
+	switch {
+	case core.LevelRank(b.Internet) > core.LevelRank(a.Internet):
+		gains = append(gains, level[b.Internet])
+	case core.LevelRank(b.Internet) < core.LevelRank(a.Internet):
+		losses = append(losses, level[a.Internet])
+		gains = append(gains, level[b.Internet])
+	}
+	box := func(had, has bool, words string) {
+		switch {
+		case has && !had:
+			gains = append(gains, words)
+		case had && !has:
+			losses = append(losses, words)
+		}
+	}
+	box(a.MacPorts, b.MacPorts, "your Mac's ports")
+	box(a.Local, b.Local, "the local network: LAN and VPN hosts")
+	switch {
+	case len(gains) == 0 && len(losses) == 0:
+		return Lets{}
+	case len(losses) == 0:
+		return Lets{agents, "reach " + andList(gains), ""}
+	case len(gains) == 0:
+		return Lets{agents, "no longer reach " + andList(losses), ""}
+	}
+	return Lets{agents, "reach " + andList(gains), "no longer " + andList(losses)}
 }

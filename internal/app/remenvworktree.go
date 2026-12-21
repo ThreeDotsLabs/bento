@@ -205,6 +205,9 @@ func (a *App) createOnRemEnv(ctx context.Context, run *createRun) {
 				return
 			}
 			spec.Existing = true
+			if run.startFrom != "" {
+				start, spec.Start = nil, ""
+			}
 		}
 		unseen := false
 		if run.moves {
@@ -470,12 +473,8 @@ func (a *App) startRemEnvAgent(now time.Time, paneID core.ID, wt core.Worktree, 
 	if len(pkgs) > 0 {
 		spec.Image = image.PackagesTag(image.Tag(), pkgs)
 	}
-	store := a.Sandbox.Claude
-	store.Files = a.Files
-	if store.Dir == "" {
-		store.Dir = filepath.Join(a.sandboxCache(), "claude")
-	}
-	version, link, fsys := a.Sandbox.ClaudeVersion, a.RemEnvs.Link, a.Files
+	store, claudeRel := a.claudeStore(), a.claudeRelease()
+	link, fsys := a.RemEnvs.Link, a.Files
 	receiver := a.hooks
 	var tokens agent.Tokens
 	if receiver != nil {
@@ -599,6 +598,9 @@ func (a *App) startRemEnvAgent(now time.Time, paneID core.ID, wt core.Worktree, 
 				forkArgs = []string{"--resume", fork, "--fork-session", "--session-id", p.SessionID}
 			}
 		}
+		if err := remEnvNetHeldNow(ctx, raw, spec.Network, h); err != nil {
+			return "", err
+		}
 		job := moveCopy{pane: paneID, remEnv: h, docker: spec.Docker, pkgs: pkgs, stepped: stepped, log: screen, step: stepImage, run: run, checked: checked}
 		if forkFile != "" {
 			b, err := readTranscript(fsys, forkFile)
@@ -630,11 +632,9 @@ func (a *App) startRemEnvAgent(now time.Time, paneID core.ID, wt core.Worktree, 
 				checked("the space's tools on "+h.Name, said.outcome())
 			}
 		}
-		if version == "" {
-			version = claudebin.ParseVersion(agent.CheckClaude(fsys, "claude").Version)
-		}
-		if version == "" {
-			return "", fmt.Errorf("Claude Code isn't installed on this Mac, so bento doesn't know which version to run on %s", h.Name)
+		version, err := a.agentVersion(ctx, claudeRel)
+		if err != nil {
+			return "", err
 		}
 		fmt.Fprintf(screen, "Readying Claude Code %s for %s…\r\n", version, h.Name)
 		run.enter(stepClaude, version)
@@ -644,19 +644,20 @@ func (a *App) startRemEnvAgent(now time.Time, paneID core.ID, wt core.Worktree, 
 		if err != nil {
 			return "", err
 		}
-		program, err := fsys.ReadFile(filepath.Join(dir, "claude"))
+		program := filepath.Join(dir, "claude")
+		sum, err := a.fileSHA256(program)
 		if err != nil {
 			return "", err
 		}
-		sum := sha256.Sum256(program)
-		spec.ClaudeVersion, spec.ClaudeSHA256 = version, hex.EncodeToString(sum[:])
+		spec.ClaudeVersion, spec.ClaudeSHA256 = version, sum
 		spec.Cols, spec.Rows = cols, rows
 		spec.ClaudeJSON = macClaudeJSON(fsys, macDir, remote)
 		if there, err := api.HasClaude(ctx, version, spec.ClaudeSHA256); err == nil && !there {
-			if err := a.sendRemEnvClaude(ctx, run, link, h, version, program, spec.ClaudeSHA256, screen); err != nil {
+			n, err := a.sendRemEnvClaude(ctx, run, link, h, version, program, spec.ClaudeSHA256, screen)
+			if err != nil {
 				return "", err
 			}
-			checked("Claude Code "+version, "sent again: "+remenv.MB(int64(len(program))))
+			checked("Claude Code "+version, "sent again: "+remenv.MB(n))
 		} else if err == nil {
 			checked("Claude Code "+version, "same: "+h.Name+" holds it, by its SHA-256")
 		}
@@ -773,7 +774,7 @@ func (a *App) startRemEnvAgent(now time.Time, paneID core.ID, wt core.Worktree, 
 		id, err := api.StartAgent(ctx, start)
 		started(err)
 		if errors.Is(err, remenv.ErrNoClaude) {
-			if err := a.sendRemEnvClaude(ctx, run, link, h, version, program, spec.ClaudeSHA256, screen); err != nil {
+			if _, err := a.sendRemEnvClaude(ctx, run, link, h, version, program, spec.ClaudeSHA256, screen); err != nil {
 				return "", err
 			}
 			id, err = api.StartAgent(ctx, start)
@@ -989,18 +990,38 @@ func remEnvSandbox(sb core.Sandbox, h core.RemEnv, docker remenv.DockerAnswer) (
 	return git, noNetwork, memoryMB, cpus
 }
 
-func remEnvNetRule(sb core.Sandbox) *remenv.NetRule {
-	switch sb.Network {
-	case core.NetNoLocal:
-		r := &remenv.NetRule{Mode: remenv.NetNoLocal}
-		for _, e := range sb.Except {
-			r.Allow = append(r.Allow, e.Address)
-		}
-		return r
-	case core.NetListed:
-		return &remenv.NetRule{Mode: remenv.NetListed}
+func remEnvNetNeedsParts(r *remenv.NetRule) bool {
+	return r != nil && r.Mode != remenv.NetNoLocal && r.Mode != remenv.NetListed
+}
+
+func remEnvNetHeld(r *remenv.NetRule, rev uint64, h core.RemEnv) error {
+	if !remEnvNetNeedsParts(r) || rev >= core.RemEnvNetPartsSince {
+		return nil
 	}
-	return nil
+	return &remenv.Failed{Sentence: h.NeedsNewerServer("This space's network")}
+}
+
+func remEnvNetHeldNow(ctx context.Context, api remenv.API, r *remenv.NetRule, h core.RemEnv) error {
+	if !remEnvNetNeedsParts(r) {
+		return nil
+	}
+	hello, err := api.Hello(ctx)
+	if err != nil {
+		return err
+	}
+	return remEnvNetHeld(r, hello.Revision, h)
+}
+
+func remEnvNetRule(sb core.Sandbox) *remenv.NetRule {
+	p, ok := sb.NetParts()
+	if !ok || p.Open() {
+		return nil
+	}
+	r := &remenv.NetRule{Mode: string(sandbox.GateParts(p).Mode())}
+	for _, e := range sb.Except {
+		r.Allow = append(r.Allow, e.Address)
+	}
+	return r
 }
 
 func (a *App) macTranscript(session string) string {

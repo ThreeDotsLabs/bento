@@ -48,8 +48,12 @@ func (a *App) readLanguageServerLog(caller concierge.Caller, raw json.RawMessage
 		}
 		args.Worktree = string(own.ID)
 	}
-	_, wt, err := a.findSeenWorktree(a.scopeOf(caller.ID), args.Worktree)
+	sc := a.scopeOf(caller.ID)
+	sp, wt, err := a.findSeenWorktree(sc, args.Worktree)
 	if err != nil {
+		return nil, err
+	}
+	if err := a.readsCode(sc, sp); err != nil {
 		return nil, err
 	}
 	l := lang.ForPath(args.Path)

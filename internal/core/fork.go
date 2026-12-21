@@ -34,11 +34,6 @@ func (s *State) ForkRefusedFor(paneID, cardID, rowID ID, now time.Time) string {
 	case wt.Gone:
 		return wt.DisplayName() + " was removed outside bento"
 	case wt.RemEnv != "":
-		ag, _ := s.AgentForPane(paneID)
-		kind := cmp.Or(p.AgentRan, AgentKindOfName(ag.Name))
-		if kind == AgentOpencode {
-			return OpencodeCrossWhy
-		}
 	}
 	if why := s.moveBegunWhy(paneID); why != "" {
 		return why

@@ -43,8 +43,6 @@ func PresetOf(t core.SandboxType) Preset {
 	return Presets[0]
 }
 
-func NetworkModeOffered(t core.SandboxType, m core.NetworkMode) bool { return canDo(t, m) }
-
 type Change struct {
 	Opt           Option
 	Label         string
@@ -75,10 +73,11 @@ var presetParts = func() []presetPart {
 	var out []presetPart
 	add := func(p presetPart) { out = append(out, p) }
 	{
-		eq, cp := field(func(s *core.Sandbox) *core.NetworkMode { return &s.Network })
+		_, cp := field(func(s *core.Sandbox) *core.NetworkMode { return &s.Network })
+		eq := func(a, b core.Sandbox) bool { return a.Net() == b.Net() }
 		add(presetPart{opt: OptNetwork, label: "Network", keys: []string{"sandbox.network"}, equal: eq, copy: cp,
-			words: func(sb core.Sandbox) string { return NetworkShort(sb.Network) },
-			means: func(t core.SandboxType, sb core.Sandbox) bool { return canDo(t, sb.Network) }})
+			words: func(sb core.Sandbox) string { return NetworkShort(sb.Net()) },
+			means: func(t core.SandboxType, sb core.Sandbox) bool { return t != core.SandboxNone }})
 	}
 	{
 		eq, cp := field(func(s *core.Sandbox) *[]core.NetException { return &s.Except })
@@ -316,6 +315,11 @@ func SwitchPreset(sb core.Sandbox, to core.SandboxType) (core.Sandbox, Switch) {
 		p.copy(&next, sb)
 		sw.Carried = append(sw.Carried, c)
 	}
+	if sb.Network != core.NetUnset && next.Network != sb.Network {
+		sw.Carried = append(sw.Carried, Change{Opt: OptNetwork, Label: "Network", Keys: []string{"sandbox.network"},
+			Before: NetworkShort(next.Network), After: NetworkShort(sb.Network)})
+		next.Network = sb.Network
+	}
 	return next, sw
 }
 
@@ -339,28 +343,14 @@ func dropWhy(p presetPart, to core.SandboxType) string {
 	return "not used by " + PresetOf(to).Name()
 }
 
-func NetworkShort(m core.NetworkMode) string {
-	switch m {
-	case core.NetListed:
-		return "HTTPS and listed ports"
-	case core.NetNoLocal:
-		return "Internet"
-	case core.NetOpen:
-		return "Internet and your Mac's ports"
-	case core.NetHost:
-		return "Host"
-	case core.NetUnset:
-		return "Not chosen"
-	}
-	return string(m)
-}
+func NetworkShort(m core.NetworkMode) string { return NetworkName(m) }
 
 func GitName(g core.GitLevel) string {
 	switch g {
 	case core.GitHidden:
 		return "Hidden"
 	case core.GitCommit:
-		return "Commit"
+		return "Read and write"
 	}
 	return "Read-only"
 }

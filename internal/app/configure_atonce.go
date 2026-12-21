@@ -6,6 +6,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 )
 
@@ -23,9 +24,10 @@ func (a *App) atOnceBlocks(ch core.SettingChange) string {
 	sp, _ := a.State.Space(ch.SpaceID)
 	switch ch.Key {
 	case "sandbox.network":
+		m, _ := spacefile.NetworkOf(v)
 		for _, t := range []core.SandboxType{sp.Sandbox.Type, core.SandboxDocker, core.SandboxVM, core.SandboxMac} {
 			for _, w := range sandbox.NetworkWords(t) {
-				if string(w.Mode) == v && w.Wont != "" {
+				if w.Mode == m && m != core.NetUnset && w.Wont != "" {
 					return "Blocks " + w.Wont
 				}
 			}

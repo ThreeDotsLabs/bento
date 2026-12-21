@@ -25,15 +25,8 @@ type Started struct {
 }
 
 func (c Cmd) Start(out io.Writer) (*Started, error) {
-	if c.Runner != nil {
-		return nil, fmt.Errorf("start %s: it runs elsewhere, only Output reaches it", c.Path)
-	}
-	noio.Check("exec")
-	path, err := lookPath(c.Path, c.Env)
+	path, err := c.startable()
 	if err != nil {
-		return nil, err
-	}
-	if path, err = filepath.Abs(path); err != nil {
 		return nil, err
 	}
 	outR, outW, err := os.Pipe()
@@ -77,6 +70,26 @@ func (c Cmd) Start(out io.Writer) (*Started, error) {
 		close(s.wrote)
 	}
 	return s, nil
+}
+
+func (c Cmd) StartWith(stdin, stdout, stderr *os.File) (*os.Process, error) {
+	path, err := c.startable()
+	if err != nil {
+		return nil, err
+	}
+	return c.startProcess(path, lastOfEach(c.Env), stdin, stdout, stderr)
+}
+
+func (c Cmd) startable() (string, error) {
+	if c.Runner != nil {
+		return "", fmt.Errorf("start %s: it runs elsewhere, only Output reaches it", c.Path)
+	}
+	noio.Check("exec")
+	path, err := lookPath(c.Path, c.Env)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(path)
 }
 
 func (s *Started) Signal(sig os.Signal) error { return s.proc.Signal(sig) }

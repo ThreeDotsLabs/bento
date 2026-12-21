@@ -31,6 +31,7 @@ func (a *App) VerifyRemEnvIsolation(id, space core.ID) {
 	var spec remenv.AgentSpec
 	var name, spaceName string
 	var pkgs []string
+	var runSb core.Sandbox
 	spaces := slices.Clone(a.State.Spaces)
 	slices.SortStableFunc(spaces, func(x, y core.Space) int {
 		return boolRank(x.ID != space) - boolRank(y.ID != space)
@@ -54,7 +55,7 @@ func (a *App) VerifyRemEnvIsolation(id, space core.ID) {
 			if len(pkgs) > 0 {
 				spec.Image = image.PackagesTag(image.Tag(), pkgs)
 			}
-			name, spaceName = sp.Name+" / "+wt.DisplayName(), sp.Name
+			name, spaceName, runSb = sp.Name+" / "+wt.DisplayName(), sp.Name, sp.Sandbox
 		}
 	}
 	if spec.WorktreeDir == "" {
@@ -66,11 +67,11 @@ func (a *App) VerifyRemEnvIsolation(id, space core.ID) {
 		if len(pkgs) > 0 {
 			spec.Image = image.PackagesTag(image.Tag(), pkgs)
 		}
-		name = remenv.ScratchWorktree
+		name, runSb = remenv.ScratchWorktree, sb
 	}
 	if spec.Docker == "" {
 		spec.Docker = remenv.AnswerAccount
 	}
 	st.verified[id] = remenv.Isolation{Running: true, Worktree: name}
-	a.runRemEnvVerify(h, spec, pkgs, name, spaceName, space)
+	a.runRemEnvVerify(h, spec, pkgs, name, spaceName, space, runSb)
 }

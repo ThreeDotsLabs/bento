@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
@@ -132,13 +134,17 @@ type shipRead struct {
 	commitFacts         []core.RowFact
 	generated           []core.GeneratedLabel
 
-	target     gitdiff.Target
-	targets    []core.PushChoice
-	remoteHead string
-	incoming   []gitdiff.OutCommit
-	rewritten  bool
-	pushFacts  []core.RowFact
-	pull       *core.PullCheck
+	target                                    gitdiff.Target
+	targets                                   []core.PushChoice
+	remoteHead                                string
+	remoteTip                                 string
+	remoteAsked                               bool
+	pushURL, fetchURL, resolvedRepo, plainURL string
+	baseHost                                  string
+	incoming                                  []gitdiff.OutCommit
+	rewritten                                 bool
+	pushFacts                                 []core.RowFact
+	pull                                      *core.PullCheck
 
 	host        string
 	baseRepo    forge.RepoFacts
@@ -236,16 +242,19 @@ func (a *App) shipSnapshot(caller concierge.Caller, args shipArgs) (shipSeen, er
 		case core.IsShipCaller(other.Caller) && userDraftLeft(wt, other):
 			replaces = other.Caller
 		case core.IsShipCaller(other.Caller):
-			return shipSeen{}, fmt.Errorf("the user's own Ship… of %s is open in its Ship tab, drafted %s: wait for them to decide it, or work on without proposing yours", wt.Branch, other.Created.Format("2 Jan"))
+			return shipSeen{}, analytics.WrapFailure(fmt.Errorf("the user's own Ship… of %s is open in its Ship tab, drafted %s: wait for them to decide it, or work on without proposing yours", wt.Branch, other.Created.Format("2 Jan")),
+				func(u *reportpb.Usage) { u.Shipping.StepRefused.UsersShipOpen++ })
 		default:
 			name := cmp.Or(other.CallerName, "another agent")
-			return shipSeen{}, fmt.Errorf("%s has a proposal open here: wait for the user to decide it, or work on without proposing yours", name)
+			return shipSeen{}, analytics.WrapFailure(fmt.Errorf("%s has a proposal open here: wait for the user to decide it, or work on without proposing yours", name),
+				func(u *reportpb.Usage) { u.Shipping.StepRefused.OtherAgentsCardOpen++ })
 		}
 	}
 	if card, ok := a.State.ProposalOf(caller.ID); ok && (card.Open() || card.State == core.CardRevising) {
 		if ships := shipsOn(card); ships != "" && ships != wt.ID {
 			_, other, _ := a.worktreeOf(ships)
-			return shipSeen{}, fmt.Errorf("your card holds %s's steps already, and a card holds one worktree's: call request_approval for it first, then stage %s's steps", other.DisplayName(), wt.DisplayName())
+			return shipSeen{}, analytics.WrapFailure(fmt.Errorf("your card holds %s's steps already, and a card holds one worktree's: call request_approval for it first, then stage %s's steps", other.DisplayName(), wt.DisplayName()),
+				func(u *reportpb.Usage) { u.Shipping.StepRefused.CardHoldsOtherWorktree++ })
 		}
 	}
 	seen := shipSeen{sp: sp, wt: wt, dir: expandHome(a.Files, wt.Path), root: expandHome(a.Files, sp.Path), caller: caller.ID, by: a.callerName(caller.ID),
@@ -300,7 +309,9 @@ func pullRow(wt core.Worktree, r shipRead, byBento, heard bool, callee string) c
 	row := core.ApprovalItem{Ref: core.RefPull, Kind: core.KindPull, Verb: "Pull",
 		Title:  "Pull " + pullCount(in) + " from " + t.String(),
 		Detail: "rebases onto them, then the push sends the branch",
-		Step:   &core.ShipStep{Worktree: wt.ID, Target: core.PushTarget{Remote: t.Remote, Branch: t.Branch}, Sha: r.head, RemoteHead: r.remoteHead, Pull: &check, Overwrites: in}}
+		Step: &core.ShipStep{Worktree: wt.ID, Target: core.PushTarget{Remote: t.Remote, Branch: t.Branch}, Sha: r.head, RemoteHead: r.remoteHead, Pull: &check, Overwrites: in,
+			HeadRepo: r.headRepo.Name, RemoteTip: r.remoteTip, RemoteAsked: r.remoteAsked,
+			PushURL: r.pushURL, FetchURL: r.fetchURL, ResolvedRepo: r.resolvedRepo, HeadRef: core.CanonRepo(cmp.Or(r.host, core.DefaultCodeHost), r.headRepo.Name)}}
 	row.Problem = core.PullProblem(&check, callee)
 	return row
 }
@@ -492,6 +503,22 @@ func (a *App) shipReads(ctx context.Context, s shipSeen, args shipArgs) (shipRea
 			return r, err
 		}
 	}
+	if args.Push != nil {
+		if push, fetch, err := r.git.RemoteURLs(ctx, s.target.Remote); err == nil && push != "" && !strings.Contains(push, "\n") {
+			r.pushURL, r.fetchURL = push, fetch
+			r.resolvedRepo = a.resolvedRepo(s.dir, push, fetch)
+			if tip, err := r.git.RemoteHead(ctx, push, s.target.Branch); err == nil {
+				r.remoteTip, r.remoteAsked = string(tip), true
+			}
+		}
+		if c, err := r.git.Config(ctx); err == nil {
+			for _, rm := range c.Remotes {
+				if rm.Name == s.target.Remote {
+					r.plainURL = rm.FetchURL
+				}
+			}
+		}
+	}
 	if args.Push != nil || args.OpenPR != nil || args.Merge != nil {
 		r.remoteHead = s.target.Head(ctx, r.git)
 		r.incoming, r.rewritten, _ = gitdiff.Apart(ctx, r.git, r.branch, r.head, r.remoteHead)
@@ -548,9 +575,11 @@ func checkPushTarget(ctx context.Context, repo git.Facts, t gitdiff.Target) erro
 		names = append(names, rm.Name)
 	}
 	if len(names) == 0 {
-		return fmt.Errorf("push.remote %q is no remote of this repository, which has none", t.Remote)
+		return analytics.WrapFailure(fmt.Errorf("push.remote %q is no remote of this repository, which has none", t.Remote),
+			func(u *reportpb.Usage) { u.Shipping.StepRefused.NoRemote++ })
 	}
-	return fmt.Errorf("push.remote %q is no remote of this repository: its remotes are %s", t.Remote, strings.Join(names, ", "))
+	return analytics.WrapFailure(fmt.Errorf("push.remote %q is no remote of this repository: its remotes are %s", t.Remote, strings.Join(names, ", ")),
+		func(u *reportpb.Usage) { u.Shipping.StepRefused.UnknownRemote++ })
 }
 
 func (a *App) shipBase(ctx context.Context, s shipSeen, r *shipRead) {
@@ -909,6 +938,7 @@ func (a *App) shipGitHubReads(ctx context.Context, s shipSeen, args shipArgs, r 
 	if err != nil {
 		return fmt.Errorf("the space's origin is not a %s repository: %w", w.Site, err)
 	}
+	r.baseHost = baseRepo.Host
 	if r.baseRepo, err = c.Repository(ctx, baseRepo); err != nil {
 		r.ghErr = err
 		return hostFailedAs("Could not read "+baseRepo.String()+" on "+w.Site, err)
@@ -1140,7 +1170,7 @@ func (a *App) stageShip(now time.Time, caller concierge.Caller, s shipSeen, args
 				"reviewers": strings.Join(core.Logins(strings.Join(args.OpenPR.Reviewers, ",")), ", ")},
 			Editable: []string{"title", "body", "base", "draft", "reviewers", "stack", core.ParamAttachments},
 			Needs:    []core.RowNeed{{Ref: core.RefPush, Met: r.remoteHead != "", Why: target.Branch + " isn't on " + target.Remote + " yet"}},
-			Step:     &core.ShipStep{Worktree: wt.ID, Target: tgt, Base: base, Sha: r.head}}
+			Step:     &core.ShipStep{Worktree: wt.ID, Target: tgt, Base: base, Sha: r.head, BaseRepo: r.baseRepo.Name, BaseRef: core.CanonRepo(cmp.Or(r.baseHost, core.DefaultCodeHost), r.baseRepo.Name)}}
 		putWords(row.Params, w)
 		if r.headRepo.ID != "" && r.headRepo.ID != r.baseRepo.ID {
 			row.Step.HeadRepo, row.Step.HeadRepoID = r.headRepo.Name, r.headRepo.ID
@@ -1170,6 +1200,14 @@ func (a *App) stageShip(now time.Time, caller concierge.Caller, s shipSeen, args
 		s.place.pin(rows, stepNoun(rows[0]))
 	}
 	a.stepRowsOf(caller.ID, args, rows)
+	if caller.Agent() && len(rows) > 0 {
+		switch ans := a.stepAnswerOf(caller.ID, "", rows, r.baseRepo.Name); {
+		case ans.Verdict == core.StepRefused:
+			return nil, refusedErr(ans)
+		case ans.RunsAtOnce() && !a.pendingOnCard(caller.ID, rows):
+			return a.runAgentAtOnce(a.scopeOf(caller.ID), now, caller, rows, ans), nil
+		}
+	}
 	if s.replaces != "" {
 		if other, ok := a.State.ShipCardOf(wt.ID); ok && other.Caller == s.replaces && userDraftLeft(wt, other) {
 			a.apply(now, core.WithdrawCard{Caller: s.replaces, Why: s.by + " proposed its own: " + cmp.Or(other.Stale, "your draft's Ship tab was closed"), At: now})
@@ -1326,7 +1364,11 @@ func (a *App) pushRow(wt core.Worktree, r shipRead, args shipArgs, hasCommit boo
 		Editable: []string{"remote", "branch", "pull_first"},
 		Facts:    slices.Clone(r.pushFacts),
 		Step: &core.ShipStep{Worktree: wt.ID, Target: core.PushTarget{Remote: t.Remote, Branch: t.Branch}, Targets: r.targets, Sha: r.head, RemoteHead: r.remoteHead,
-			HeadRepo: r.headRepo.Name, Important: importantFiles(args.pushImportant)}}
+			HeadRepo: r.headRepo.Name, Important: importantFiles(args.pushImportant), RemoteTip: r.remoteTip, RemoteAsked: r.remoteAsked,
+			PushURL: r.pushURL, FetchURL: r.fetchURL, ResolvedRepo: r.resolvedRepo, HeadRef: core.CanonRepo(cmp.Or(r.host, core.DefaultCodeHost), r.headRepo.Name)}}
+	if r.pushURL != "" && r.plainURL != "" && r.pushURL != r.plainURL {
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactPush, Text: "Pushes to " + r.pushURL + " (the remote's push URL)", Warn: true})
+	}
 	if hasCommit {
 		row.Needs = []core.RowNeed{{Ref: core.RefCommit, Met: unpushed > 0, Why: "nothing else to push"}}
 	}
@@ -1340,6 +1382,7 @@ func (a *App) pushRow(wt core.Worktree, r shipRead, args shipArgs, hasCommit boo
 	}
 	if len(r.incoming) == 0 {
 		if args.Push.ForceWithLease != "" {
+			row.Params["force_with_lease"] = args.Push.ForceWithLease
 			row.Facts = append(row.Facts, core.RowFact{Kind: core.FactAsked, Text: "The agent asked for a forced push; nothing on " + t.String() + " needs it, so it pushes plainly"})
 		}
 		return row
@@ -1349,6 +1392,9 @@ func (a *App) pushRow(wt core.Worktree, r shipRead, args shipArgs, hasCommit boo
 		row.Step.Overwrites = append(row.Step.Overwrites, core.OriginCommit{Short: c.Short, Subject: c.Subject, Author: c.Author, When: c.When})
 	}
 	lease := args.Push.ForceWithLease
+	if lease != "" {
+		row.Params["force_with_lease"] = lease
+	}
 	switch {
 	case lease != "" && (lease == r.remoteHead || strings.HasPrefix(r.remoteHead, lease)):
 		row.Step.Force, row.Danger = true, true
@@ -1445,7 +1491,7 @@ func (a *App) mergeRow(wt core.Worktree, r shipRead, args shipArgs) core.Approva
 	row := core.ApprovalItem{Ref: core.RefMerge, Kind: core.KindMergeOn,
 		Params:   map[string]string{"when": string(when), "method": method},
 		Editable: []string{"when", "method", "title", "body"},
-		Step:     &core.ShipStep{Worktree: wt.ID, Merge: &facts, Existing: r.existing.Number, PRHead: cmp.Or(r.detail.PR.HeadOID, r.existing.HeadOID), Base: r.base}}
+		Step:     &core.ShipStep{Worktree: wt.ID, Merge: &facts, Existing: r.existing.Number, PRHead: cmp.Or(r.detail.PR.HeadOID, r.existing.HeadOID), Base: r.base, BaseRepo: r.baseRepo.Name, BaseRef: core.CanonRepo(cmp.Or(r.baseHost, core.DefaultCodeHost), r.baseRepo.Name)}}
 	putWords(row.Params, w)
 	if r.exists {
 		if text, ok := r.detail.CommitTextFor(method); ok {

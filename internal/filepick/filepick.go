@@ -13,6 +13,7 @@ type Request struct {
 	Title  string
 	Button string
 	Hidden bool
+	Stop   <-chan struct{}
 }
 
 type Picker interface {

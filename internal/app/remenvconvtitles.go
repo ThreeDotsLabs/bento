@@ -172,21 +172,34 @@ func (a *App) readPrompts(id core.ID) {
 }
 
 func promptFile(r core.RemEnvConversation) (string, func([]byte) string) {
+	read := agent.ConversationTitle(r.Kind)
+	if f, ok := sessionInfoFile(r); ok {
+		return f, read
+	}
 	switch r.Kind {
 	case core.AgentClaude:
 		for _, f := range r.Files {
 			if path.Base(f) == r.Session+".jsonl" && !strings.Contains(f, "/"+r.Session+"/") {
-				return f, agent.ClaudeFirstPrompt
+				return f, read
 			}
 		}
 	case core.AgentCodex:
 		for _, f := range r.Files {
 			if codexRolloutID.MatchString(path.Base(f)) {
-				return f, agent.CodexFirstPrompt
+				return f, read
 			}
 		}
 	}
 	return "", nil
+}
+
+func sessionInfoFile(r core.RemEnvConversation) (string, bool) {
+	for _, f := range r.Files {
+		if path.Base(f) == r.Session+".json" && path.Base(path.Dir(path.Dir(f))) == "session" {
+			return f, true
+		}
+	}
+	return "", false
 }
 
 func (a *App) readPrompt(ctx context.Context, h core.RemEnv, file string, read func([]byte) string) (string, error) {

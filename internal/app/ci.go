@@ -102,6 +102,18 @@ func (a *App) runCIRow(ctx context.Context, seen gitToolSeen, raw json.RawMessag
 		b, _ := json.Marshal(runs)
 		row.Params[core.CIParamRuns] = string(b)
 	}
+	ranOn := func(branch string) { row.Params[core.CIParamRunBranch] = branch }
+	heads, prs := []string{}, []string{}
+	ranAt := func(r forge.Run) {
+		ranOn(r.Branch)
+		if r.HeadSHA != "" {
+			heads = append(heads, r.HeadSHA)
+		}
+		for _, n := range r.PRs {
+			prs = append(prs, strconv.Itoa(n))
+		}
+		row.Params[core.CIParamRunHeads], row.Params[core.CIParamRunPRs] = strings.Join(heads, ","), strings.Join(prs, ",")
+	}
 	readRun := func() (forge.Run, error) {
 		if args.RunID == 0 {
 			return forge.Run{}, fmt.Errorf("run_id is required for %s: a %s's id, from the github server's actions tools or get_pull_request's checks", word, coreWords(w).CIRun())
@@ -110,6 +122,7 @@ func (a *App) runCIRow(ctx context.Context, seen gitToolSeen, raw json.RawMessag
 		if err != nil {
 			return r, fmt.Errorf("%s can't read %s %d of %s: %w", w.Site, coreWords(w).CIRun(), args.RunID, repo, err)
 		}
+		ranAt(r)
 		return r, nil
 	}
 	row.Detail = remEnv.detail(repo)
@@ -124,6 +137,8 @@ func (a *App) runCIRow(ctx context.Context, seen gitToolSeen, raw json.RawMessag
 				return row, fmt.Errorf("no CI job of %s failed (another app's check is re-run on its side)", w.Ref(args.Number))
 			}
 			setRuns(runs)
+			ranOn(seen.pr.PR.HeadRef)
+			row.Params[core.CIParamRunPRs] = strconv.Itoa(args.Number)
 			what := core.AndList(names)
 			if what == "" {
 				what = plural(len(runs), "run", "runs")
@@ -181,6 +196,7 @@ func (a *App) runCIRow(ctx context.Context, seen gitToolSeen, raw json.RawMessag
 			return row, fmt.Errorf("the job %s is still running: cancel its run, or wait until it ends", j.Name)
 		}
 		r, _ := c.RunOf(ctx, repo, j.RunID)
+		ranAt(r)
 		row.Params[core.CIParamJob] = strconv.FormatInt(j.ID, 10)
 		row.Params["name"] = j.Name
 		row.Title, row.Verb = "Re-run the job "+j.Name+" of "+runWords(r), "Re-run Job"

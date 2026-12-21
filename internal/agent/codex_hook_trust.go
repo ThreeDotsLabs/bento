@@ -262,7 +262,7 @@ func withCodexTrustLock(ctx context.Context, fsys files.FS, home string, write f
 func withCodexConfig(ctx context.Context, l Launch, env []string, use func(codexConfigCall) error) error {
 	program := l.Command
 	if program == "codex" {
-		program = ResolveCodex(l.Files)
+		program = l.codexProgram()
 	}
 	cmd := exec.CommandContext(ctx, program, "app-server")
 	cmd.Dir = l.Dir

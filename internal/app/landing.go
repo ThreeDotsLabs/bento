@@ -284,7 +284,7 @@ func (a *App) landNext() {
 	}
 }
 
-func (a *App) mergeIntoBase(now time.Time, wtID core.ID, row bool, by core.ID, actor analytics.Actor, then func(updateEnd)) {
+func (a *App) mergeIntoBase(now time.Time, wtID core.ID, row, quiet bool, by core.ID, actor analytics.Actor, then func(updateEnd)) {
 	sp, wt, ok := a.worktreeOf(wtID)
 	if !ok {
 		then(updateEnd{err: errors.New("the worktree is gone")})
@@ -304,7 +304,7 @@ func (a *App) mergeIntoBase(now time.Time, wtID core.ID, row bool, by core.ID, a
 		then(updateEnd{err: err})
 		return
 	}
-	facts := landFacts(base, wt)
+	facts := landFacts(base, wt, quiet)
 	title, busy := a.landRunning(base.ID, wt.ID)
 	queued := slices.ContainsFunc(a.landWaits, func(w landWait) bool { return w.base == base.ID })
 	if busy || queued {
@@ -313,7 +313,7 @@ func (a *App) mergeIntoBase(now time.Time, wtID core.ID, row bool, by core.ID, a
 			what = title
 		}
 		a.apply(now, core.AddNotice{Notice: core.Notice{
-			Title: facts.running(), Info: true, Kind: core.UpdateKind, WorktreeID: base.ID,
+			Title: facts.running(), Info: true, Kind: core.UpdateKind, WorktreeID: base.ID, Hidden: quiet,
 			Body: "It waits for " + what + " to end, then runs against " + base.Branch + " as it is then.",
 			Progress: &core.NoticeProgress{Running: true, Started: now, Steps: []core.ProgressStep{
 				{Kind: landWaitStep, Name: "Wait for the update before it", State: core.StepNow, Start: now},
@@ -321,19 +321,19 @@ func (a *App) mergeIntoBase(now time.Time, wtID core.ID, row bool, by core.ID, a
 		}})
 		id := a.State.Notices[len(a.State.Notices)-1].ID
 		a.landWaits = append(a.landWaits, landWait{base: base.ID, branch: wt.ID, notice: id, run: func(at time.Time) {
-			a.landNow(at, wtID, id, row, by, actor, then)
+			a.landNow(at, wtID, id, row, quiet, by, actor, then)
 		}})
 		return
 	}
 	a.dismissUpdateNotice(now, base.ID)
-	a.landNow(now, wtID, "", row, by, actor, then)
+	a.landNow(now, wtID, "", row, quiet, by, actor, then)
 }
 
-func landFacts(base, wt core.Worktree) updateFacts {
-	return updateFacts{how: core.UpdateMergeIntoBase, branch: base.Branch, ref: wt.Branch, from: wt.ID}
+func landFacts(base, wt core.Worktree, quiet bool) updateFacts {
+	return updateFacts{how: core.UpdateMergeIntoBase, branch: base.Branch, ref: wt.Branch, from: wt.ID, quiet: quiet}
 }
 
-func (a *App) landNow(now time.Time, wtID, notice core.ID, row bool, by core.ID, actor analytics.Actor, then func(updateEnd)) {
+func (a *App) landNow(now time.Time, wtID, notice core.ID, row, quiet bool, by core.ID, actor analytics.Actor, then func(updateEnd)) {
 	sp, wt, ok := a.worktreeOf(wtID)
 	var base core.Worktree
 	err := errors.New("the worktree is gone")
@@ -351,10 +351,10 @@ func (a *App) landNow(now time.Time, wtID, notice core.ID, row bool, by core.ID,
 		a.landNext()
 		return
 	}
-	facts := landFacts(base, wt)
+	facts := landFacts(base, wt, quiet)
 	progress := &core.NoticeProgress{Running: true, Started: now}
 	if !slices.ContainsFunc(a.State.Notices, func(n core.Notice) bool { return n.ID == notice }) {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: facts.running(), Info: true, Kind: core.UpdateKind, WorktreeID: base.ID, Progress: progress}})
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: facts.running(), Info: true, Kind: core.UpdateKind, WorktreeID: base.ID, Progress: progress, Hidden: quiet}})
 		notice = a.State.Notices[len(a.State.Notices)-1].ID
 	} else {
 		a.updateNotice(notice, func(n *core.Notice) { n.Title, n.Body, n.Progress = facts.running(), "", progress })
@@ -403,7 +403,7 @@ func (a *App) landDecide(ended time.Time, wt, base core.Worktree, notice core.ID
 			Retry: retry,
 		}, errors.New(why))
 	case l.arrive == 0:
-		a.autoStopped(ended, base.ID, notice, nil, started, core.Notice{Title: facts.done(0), Info: true, Until: ended.Add(DoneNoticeFor)})
+		a.autoStopped(ended, base.ID, notice, nil, started, core.Notice{Title: facts.done(0), Info: true, Until: ended.Add(DoneNoticeFor), Hidden: facts.quiet})
 		then(updateEnd{facts: facts, note: facts.done(0)})
 	case len(l.ignored) > 0:
 		body := ignoredInTheWayWords(l.ignored, l.ignoredOwn, l.ignoredIn, l.ignoredPlace, l.ignoredFrom, l.ignoredBranch, "merge again")
@@ -467,6 +467,7 @@ func (a *App) landRun(wt, base core.Worktree, notice core.ID, started time.Time,
 		n.Progress = &core.NoticeProgress{Running: true, Steps: slices.Clone(steps), Started: started}
 	})
 	dir := expandHome(a.Files, wt.Path)
+	sp, _, _ := a.worktreeOf(wt.ID)
 	facts.held = a.quitHold(core.ID("land:" + string(wt.ID)))
 	held := facts.held
 	hold := landHold(wt.DisplayName(), facts.branch)
@@ -478,7 +479,8 @@ func (a *App) landRun(wt, base core.Worktree, notice core.ID, started time.Time,
 		if l.brought != "" {
 			onto = l.mainAt
 		}
-		put := gitdiff.RunUpdate(a.Files, ctx, a.realAt(dir), gitdiff.Update{Ref: onto, How: how}, func(gitdiff.UpdateStep, time.Time) {})
+		r := a.realAt(dir)
+		put := gitdiff.RunUpdate(a.Files, ctx, r, gitdiff.Update{Ref: onto, How: how}, gitHooks(ctx, sp, r, dir), func(gitdiff.UpdateStep, time.Time) {})
 		var abortErr error
 		if len(put.Conflicts) > 0 {
 			abortErr = gitdiff.AbortOwnUpdate(a.Files, ctx, a.realAt(dir), map[git.MergeHow]string{git.Rebase: "rebase", git.MergeCommit: "merge"}[how], put.Before, put.Onto)

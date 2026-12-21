@@ -21,6 +21,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -1458,11 +1459,15 @@ func (b *OvBoard) revealSelected(id core.ID) bool {
 const ovRevealGap = 8
 
 func (b *OvBoard) empty(u *WindowView, gtx layout.Context) {
+	noSpace := len(u.State().Spaces) == 0
 	layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(u.Area("overview:empty", u.Label(theme.FontUIBold, theme.TextSizeDisplay, theme.Text, "No agents yet").Layout)),
 			kit.Vspace(10),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if noSpace {
+					return u.NoSpaceHint(gtx, "overview", func(c *reportpb.Usage) { c.NewSpace.OpenedFrom.Overview++ })
+				}
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Keycap(gtx, u.Hint(keymap.NewTab)) }),
 					kit.Hspace(8),

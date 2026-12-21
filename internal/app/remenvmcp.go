@@ -17,13 +17,12 @@ import (
 func (a *App) remEnvMCPStart(pane core.ID, sp core.Space, wt core.Worktree, port uint32, users bool, kind core.AgentKind) mcpStart {
 	at := wt
 	at.Path = ""
-	st := a.mcpStartFor(pane, sp, at, kind, wt.Path, true, false)
+	st := a.mcpStartFor(pane, sp, at, kind, wt.Path, true, false, codexRouteOf(kind, codexWhere{remote: true}))
 	if !users {
 		st.config = ""
 	}
 	st.dir, st.root = wt.Path, wt.Path
 	st.base = remEnvToolsBase(port)
-	st.noHandshake = true
 	return st
 }
 

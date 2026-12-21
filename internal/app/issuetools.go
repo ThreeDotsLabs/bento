@@ -107,9 +107,6 @@ func (a *App) issueTool(ctx context.Context, caller concierge.Caller, t concierg
 }
 
 func (a *App) issueSnapshot(caller concierge.Caller, args issueArgs) (issueSeen, error) {
-	if err := a.notAnAgentTab(caller); err != nil {
-		return issueSeen{}, err
-	}
 	sc := a.scopeOf(caller.ID)
 	place, err := a.remEnvPlaceOf(sc, args.Space, args.Repo)
 	if err != nil {

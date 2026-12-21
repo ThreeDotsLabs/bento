@@ -35,9 +35,11 @@ type spaceClone struct {
 func (a *App) createSpace(now time.Time, c core.CreateSpace) {
 	if c.MakeFolder {
 		dir := expandPath(a.Files, c.Space.Path)
+		actor := cmp.Or(a.actor, analytics.Bento)
 		a.background(func() {
 			err := a.Files.MkdirAll(dir, 0o755)
 			a.post(func() {
+				defer a.acting(actor)()
 				if err != nil {
 					a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Couldn't add " + c.Space.Name, Body: "Couldn't create " + c.Space.Path + ". " + errWords(pathless(err))}})
 					return

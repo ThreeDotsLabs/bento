@@ -331,8 +331,9 @@ func (u *UI) opencodeModelRows(f *taskField, now string, pick func(string) func(
 	var order []string
 	byProvider := map[string][]core.ListedModel{}
 	names := map[string]string{}
+	keyed := u.ownKeyed(u.modelKind(f))
 	for _, m := range models {
-		if sandboxed && !u.state.OpencodeRunsBoxed(m.Provider) {
+		if sandboxed && !u.state.OpencodeRunsBoxed(m.Provider, !onRemEnv, keyed) {
 			continue
 		}
 		if _, seen := byProvider[m.Provider]; !seen {
@@ -665,8 +666,9 @@ func (u *UI) taskModelOptions(f *taskField) []string {
 		_, onRemEnv := u.state.RemEnv(f.remEnv)
 		boxed := sp.Sandbox.On() || onRemEnv
 		models, _ := u.opencodeModels(f)
+		keyed := u.ownKeyed(u.modelKind(f))
 		for _, m := range models {
-			if boxed && !u.state.OpencodeRunsBoxed(m.Provider) {
+			if boxed && !u.state.OpencodeRunsBoxed(m.Provider, !onRemEnv, keyed) {
 				continue
 			}
 			out = append(out, m.Ref)
@@ -741,3 +743,11 @@ const (
 	taskFieldModelMinWidth = 110
 	taskModelListWidth     = 340
 )
+
+func (u *UI) ownKeyed(kind core.AgentKind) []string {
+	own, ok := core.OwnProviderSignIn(kind)
+	if !ok {
+		return nil
+	}
+	return core.KeyedProviders(u.OwnSignIns(own))
+}

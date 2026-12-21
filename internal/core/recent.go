@@ -26,6 +26,7 @@ type RecentTab struct {
 	Cwd           string            `json:"cwd,omitempty"`
 	AgentPick     string            `json:"agentPick,omitempty"`
 	SandboxPick   *SandboxType      `json:"sandboxPick,omitempty"`
+	AgentRan      AgentKind         `json:"agentRan,omitempty"`
 	Effort        string            `json:"effort,omitempty"`
 	Model         string            `json:"model,omitempty"`
 	Closed        bool              `json:"closed,omitempty"`
@@ -39,6 +40,7 @@ type RecentTab struct {
 	Path          string            `json:"path,omitempty"`
 	PR            int               `json:"pr,omitempty"`
 	Branch        bool              `json:"branch,omitempty"`
+	Commit        string            `json:"commit,omitempty"`
 	Service       string            `json:"service,omitempty"`
 	ShowsSpace    ID                `json:"showsSpace,omitempty"`
 	ShowsRemEnv   ID                `json:"showsRemoteEnvironment,omitempty"`

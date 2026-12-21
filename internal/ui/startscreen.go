@@ -3,11 +3,13 @@ package ui
 import (
 	"image"
 	"strings"
+	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 
 	"gioui.org/f32"
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/paint"
@@ -23,11 +25,17 @@ type startScreen struct {
 	setUp, newSpace, startWork, signIn, settings widget.Clickable
 	watch, checkAgain                            widget.Clickable
 	list                                         widget.List
+	shownAt                                      time.Time
+	lastFrame                                    uint64
 	checked                                      bool
 	cards                                        map[string]*startAgentCard
 }
 
+func (u *UI) StartScreenArrives(now time.Time) { u.start.shownAt = now }
+
 func (u *UI) SetIcon(plain paint.ImageOp) { u.icon = plain }
+
+const startReturnGuard = 600 * time.Millisecond
 
 const startBodyWidth = 920
 
@@ -57,9 +65,21 @@ const (
 	startHandTitle      = "Do it yourself"
 	startConciergeTitle = "Ask the Concierge"
 	startHandLine       = "Add your project as a space, then take a look at Settings."
-	startWhyNoProgram   = "Needs Claude Code or Codex installed on this Mac."
 	startWhyNone        = "The Concierge isn't available in this window."
 )
+
+var startWhyNoProgram = func() string {
+	var names []string
+	for _, k := range core.BuiltInAgents {
+		if startSuggestsInstall(k) {
+			names = append(names, k.Display())
+		}
+	}
+	if len(names) > 1 {
+		names = append(names[:len(names)-2], names[len(names)-2]+" or "+names[len(names)-1])
+	}
+	return "Needs " + strings.Join(names, ", ") + " installed on this Mac."
+}()
 
 var handWays = []struct {
 	id, label, line string
@@ -96,7 +116,7 @@ func (u *UI) conciergeSetUpWhy() string {
 		return name + " isn't on this Mac: pick another above, or install it."
 	}
 	if _, ok := s.ConciergeRuns(); !ok {
-		return name + " can't run the Concierge: pick Claude Code or Codex above."
+		return name + " can't run the Concierge: pick Claude Code, Codex or OpenCode above."
 	}
 	if u.pickSignedOut(pick.Word) {
 		return "Sign in to " + name + " first: Sign In… on its card."
@@ -113,7 +133,7 @@ func (u *UI) noAgentProgram() bool {
 		return false
 	}
 	for _, f := range found {
-		if (f.Word == core.AgentClaude.Name() || f.Word == core.AgentCodex.Name()) && f.Installed() {
+		if r, builtIn := core.FactsOf(core.AgentKind(f.Word)); builtIn && r.RunsConcierge && f.Installed() {
 			return false
 		}
 	}
@@ -135,7 +155,7 @@ func (u *UI) setUpWithConcierge(from setUpFrom) {
 	if !u.setUpReady(from) || u.state.Concierge.SettingUp() {
 		return
 	}
-	u.sink.Push(core.ConciergeType{Text: core.SetUpMessage, Submit: true, SetUp: true})
+	u.sink.Push(core.ConciergeType{Text: core.SetUpMessage, Submit: true, SetUp: true, Typed: core.TypedSetUp})
 }
 
 func (u *UI) setUpReady(from setUpFrom) bool {
@@ -168,13 +188,13 @@ func (u *UI) SetUpWithConcierge() { u.setUpWithConcierge(fromElsewhere) }
 
 func (u *UI) SetUpSpaceWithConcierge(space string) {
 	if u.setUpReady(fromElsewhere) {
-		u.sink.Push(core.ConciergeType{Text: core.SetUpSpaceMessage(space), Submit: true})
+		u.sink.Push(core.ConciergeType{Text: core.SetUpSpaceMessage(space), Submit: true, Typed: core.TypedSpaceSetUp})
 	}
 }
 
 func (u *UI) SetUpNewSpaceWithConcierge(words string) {
 	if u.setUpReady(fromElsewhere) {
-		u.sink.Push(core.ConciergeType{Text: words})
+		u.sink.Push(core.ConciergeType{Text: words, Submit: true, Typed: core.TypedNewSpaceSetUp})
 	}
 }
 
@@ -211,6 +231,9 @@ func (u *UI) conciergeRunsLine() string {
 }
 
 func (u *UI) pickSignedOut(word string) bool {
+	if own, ok := core.OwnProviderSignIn(u.state.AgentWordKind(word)); ok {
+		return u.SignInProblem(own) != ""
+	}
 	acc, ok := u.state.DefaultAccount(u.state.AgentWordKind(word))
 	return ok && u.SignInProblem(acc.ID) != ""
 }
@@ -243,6 +266,10 @@ func versionNumber(v string) string {
 
 func (u *UI) layoutStartScreen(gtx layout.Context) layout.Dimensions {
 	v := &u.start
+	if v.shownAt.IsZero() || v.lastFrame+1 != u.frameN {
+		v.shownAt = gtx.Now
+	}
+	v.lastFrame = u.frameN
 	if !v.checked {
 		v.checked = true
 		u.checkAgents(false)
@@ -290,8 +317,7 @@ func (u *UI) startInput(gtx layout.Context) {
 		}
 	}
 	if v.newSpace.Clicked(gtx) {
-		u.CountUse(func(c *reportpb.Usage) { c.NewSpace.OpenedFrom.StartScreen++ })
-		u.OpenNewSpaceSheet()
+		u.startNewSpace()
 	}
 	if v.startWork.Clicked(gtx) {
 		u.openStartAsk()
@@ -305,6 +331,25 @@ func (u *UI) startInput(gtx layout.Context) {
 	if v.watch.Clicked(gtx) && u.demoOffered() {
 		u.watchDemo()
 	}
+	for u.Modal() == "" {
+		ev, ok := gtx.Event(key.Filter{Name: key.NameReturn}, key.Filter{Name: key.NameEnter})
+		if !ok {
+			break
+		}
+		e, ok := ev.(key.Event)
+		if !ok || e.State != key.Press || e.Modifiers != 0 {
+			continue
+		}
+		if u.Modal() != "" || gtx.Now.Sub(v.shownAt) < startReturnGuard {
+			continue
+		}
+		u.startNewSpace()
+	}
+}
+
+func (u *UI) startNewSpace() {
+	u.CountUse(func(c *reportpb.Usage) { c.NewSpace.OpenedFrom.StartScreen++ })
+	u.OpenNewSpaceSheet()
 }
 
 func (u *UI) startBody(gtx layout.Context, two bool) layout.Dimensions {
@@ -546,7 +591,7 @@ func (u *UI) startHandAction(gtx layout.Context, i int, beside bool) layout.Dime
 		if w.action != "" {
 			hint = u.Hint(w.action)
 		}
-		return u.ChordButton(gtx, clicks[i], w.id, w.label, hint, false)
+		return u.ChordButton(gtx, clicks[i], w.id, w.label, hint, i == 0)
 	}
 	line := func(gtx layout.Context) layout.Dimensions {
 		l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, w.line)

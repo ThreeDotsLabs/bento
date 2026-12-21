@@ -50,8 +50,10 @@ func (u *UI) BudgetPlaceName(owner core.BudgetOwner) string {
 		}
 	case core.BudgetOfAgent:
 		return u.state.AgentTitle(owner.ID)
+	case core.BudgetOfEverything:
+		return "every agent"
 	}
-	return "every agent"
+	return ""
 }
 
 func (u *UI) BudgetRows(owner core.BudgetOwner) []menus.MenuItem {

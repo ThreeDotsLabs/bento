@@ -53,6 +53,10 @@ func (a *App) bindConciergeAccount(acc core.Account) agent.AccountKey {
 
 func (a *App) moveConciergeAccount(now time.Time) {
 	st, _ := a.State.ConciergeRuns()
+	if st.AgentKind() == core.AgentOpencode {
+		a.bindOpencodeConcierge()
+		return
+	}
 	var acc core.Account
 	var ok bool
 	if st.Account != "" {

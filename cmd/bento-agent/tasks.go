@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/user"
@@ -113,6 +114,26 @@ var sendLate = func(body []byte) {
 	_ = cmd.Process.Release()
 }
 
+func checkHooks(base string) error {
+	if base == "" {
+		return fmt.Errorf("no BENTO_HOOK_URL: this agent was not started by bento")
+	}
+	c := &http.Client{Timeout: 5 * time.Second}
+	resp, err := c.Post(base+"/"+hookevent.Check, "application/json", strings.NewReader("{}"))
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return fmt.Errorf("bento didn't answer: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("bento refused it (%d): this tab's hooks token isn't bento's any more", resp.StatusCode)
+	}
+	return nil
+}
+
 func fetchKey(base string, out io.Writer) error {
 	if base == "" {
 		return fmt.Errorf("no BENTO_HOOK_URL: this agent was not started by bento")
@@ -134,7 +155,7 @@ func fetchKey(base string, out io.Writer) error {
 func whoami(w io.Writer) error {
 	u, err := user.Current()
 	if err != nil {
-		return err
+		return whoamiFailed(err, os.Getuid(), user.LookupId)
 	}
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(u.Gid)
@@ -145,6 +166,14 @@ func whoami(w io.Writer) error {
 		}
 	}
 	return json.NewEncoder(w).Encode(sandbox.Whoami{User: u.Username, UID: uid, GID: gid, Home: u.HomeDir, Musl: musl, Arch: runtime.GOARCH})
+}
+
+func whoamiFailed(err error, uid int, lookup func(uid string) (*user.User, error)) error {
+	var unknown user.UnknownUserIdError
+	if _, lerr := lookup(strconv.Itoa(uid)); errors.As(lerr, &unknown) {
+		return fmt.Errorf("the image has no user with uid %d in /etc/passwd", uid)
+	}
+	return err
 }
 
 func prepare(args []string) error {

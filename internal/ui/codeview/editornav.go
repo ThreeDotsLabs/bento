@@ -52,10 +52,17 @@ type LangSource interface {
 	Navigate(kind lang.Kind, wt core.ID, path string, line, col int) int
 	NavResult(id int) (locs []lang.Location, done bool, errMsg string)
 	Symbols(query string) int
-	SymbolResult(id int) ([]lang.Location, bool, string)
+	SymbolResult(id int) (locs []lang.Location, done bool, failed string, loading []string)
 	SelectionLadder(wt core.ID, path string, version uint64, line, col int) (lang.Ladder, bool)
 	SemanticSpans(wt core.ID, path string, version uint64) ([][]highlight.Span, bool)
 	Arrows(wt core.ID, path string, version uint64) (map[int]lang.Arrow, bool)
+	Hover(wt core.ID, path string, line, col int) int
+	HoverResult(id int) (lang.Hover, bool, string)
+	Format(wt core.ID, path string, part *lang.Span) int
+	FormatResult(id int) ([]lang.Edit, bool, string)
+	LinkTarget(wt core.ID, path, link string) int
+	CancelAsk(id int)
+	UsualAnswer(wt core.ID, path, what string) time.Duration
 }
 
 func (u *CodeView) SetLangSource(s LangSource) { u.LangSrc = s }
@@ -63,14 +70,18 @@ func (u *CodeView) SetLangSource(s LangSource) { u.LangSrc = s }
 const docChangeDebounce = 150 * time.Millisecond
 
 type navRequest struct {
-	id      int
-	sent    bool
-	kind    lang.Kind
-	from    buffer.Pos
-	at      buffer.Pos
-	version uint64
-	word    string
-	inFile  bool
+	id           int
+	sent         bool
+	kind         lang.Kind
+	from         buffer.Pos
+	at           buffer.Pos
+	version      uint64
+	word         string
+	inFile       bool
+	link         string
+	asked, again time.Time
+	byClick      bool
+	cancel       func()
 }
 
 func (st *EditorState) NavText() string {
@@ -102,10 +113,17 @@ func LangText(s lang.Status) string {
 		return s.Detail
 	}
 	t := langText(s)
-	if t != "" && s.RemEnv != "" && s.State != "none" {
-		t += " · " + RemEnvWhere(s.RemEnv)
+	if w := serverWhere(s); t != "" && w != "" && s.State != "none" {
+		t += " · " + w
 	}
 	return t
+}
+
+func serverWhere(s lang.Status) string {
+	if s.RemEnv == "" {
+		return ""
+	}
+	return RemEnvWhere(s.RemEnv)
 }
 
 func LangClock(s lang.Status, now time.Time) string {
@@ -692,7 +710,12 @@ func (v *EditorPane) navigate(u *CodeView, st *EditorState, kind lang.Kind, at b
 	if u.LangSrc == nil || st.Buf == nil || st.rev != "" {
 		return
 	}
-	req := &navRequest{kind: kind, from: st.Caret(), at: at, version: st.Buf.Version(), word: st.wordAt(at), inFile: inFile}
+	if n := st.nav; n != nil && !st.navMovedOn() && n.kind == kind && n.at == at && n.inFile == inFile && n.link == "" {
+		n.again = u.Now()
+		return
+	}
+	st.dropNav()
+	req := &navRequest{kind: kind, from: st.Caret(), at: at, version: st.Buf.Version(), word: st.wordAt(at), inFile: inFile, asked: u.Now()}
 	switch s := u.LangStatus(st); s.State {
 	case "ready", "loading":
 		v.sendNav(u, st, req)
@@ -708,11 +731,18 @@ func (v *EditorPane) navigate(u *CodeView, st *EditorState, kind lang.Kind, at b
 }
 
 func (v *EditorPane) sendNav(u *CodeView, st *EditorState, req *navRequest) {
-	req.id = u.LangSrc.Navigate(req.kind, st.Wt, st.Path, req.at.Line, req.at.Col)
-	req.sent = true
+	id := u.LangSrc.Navigate(req.kind, st.Wt, st.Path, req.at.Line, req.at.Col)
+	req.id, req.sent = id, true
+	src := u.LangSrc
+	req.cancel = func() { src.CancelAsk(id) }
 }
 
-func (st *EditorState) dropNav() { st.nav = nil }
+func (st *EditorState) dropNav() {
+	if st.nav != nil && st.nav.cancel != nil {
+		st.nav.cancel()
+	}
+	st.nav = nil
+}
 
 func (st *EditorState) navMovedOn() bool {
 	return st.Buf == nil || st.Caret() != st.nav.from || st.Buf.Version() != st.nav.version
@@ -723,6 +753,16 @@ func (v *EditorPane) pollNav(u *CodeView, st *EditorState, wt core.Worktree, gtx
 		return
 	}
 	if st.navMovedOn() {
+		if st.Buf != nil && st.Caret() == st.nav.from && st.Buf.Version() != st.nav.version && st.nav.sent {
+			at, server := st.nav.at, serverName(u.LangStatus(st))
+			st.dropNav()
+			u.saidAtCaret(st, at, "Not looked up", "the file changed while "+server+" worked")
+			return
+		}
+		st.dropNav()
+		return
+	}
+	if s := u.LangStatus(st); st.nav.sent && (s.State == "failed" || s.State == "stopped") {
 		st.dropNav()
 		return
 	}
@@ -746,16 +786,20 @@ func (v *EditorPane) pollNav(u *CodeView, st *EditorState, wt core.Worktree, gtx
 	}
 	req := *st.nav
 	st.nav = nil
+	if strings.Contains(errMsg, "didn't answer within") {
+		v.failAt(u, st, req, "Could not find the "+req.kind.String(), errMsg)
+		return
+	}
+	if req.link != "" {
+		v.landLink(u, st, req, locs, errMsg)
+		return
+	}
 	if errMsg != "" {
-		u.editorFailed("Could not find the "+req.kind.String(), errMsg)
+		v.failAt(u, st, req, "Could not find the "+req.kind.String(), errMsg)
 		return
 	}
 	if len(locs) == 1 && locs[0].OutsideOn != "" {
-		name := "the remote environment"
-		if h, ok := u.State().RemEnv(core.ID(locs[0].OutsideOn)); ok {
-			name = h.Name
-		}
-		u.editorSaid("No "+req.kind.String()+" to open", "The "+req.kind.String()+" is on "+name+", outside the worktree.")
+		u.editorSaid("No "+req.kind.String()+" to open", u.OutsideWords(req.kind.String(), locs[0]))
 		return
 	}
 	if req.inFile {
@@ -775,8 +819,8 @@ func (v *EditorPane) pollNav(u *CodeView, st *EditorState, wt core.Worktree, gtx
 	case 0:
 		u.nothingFound(st, req.at, "No "+req.kind.String()+" found", req.word)
 	case 1:
-		if req.kind == lang.Definition && v.atLocation(st, locs[0], req.from) {
-			v.navigate(u, st, lang.References, req.from, false)
+		if req.kind == lang.Definition && v.atLocation(st, locs[0], req.at) {
+			v.navigate(u, st, lang.References, req.at, false)
 			return
 		}
 		u.countNav(req.kind)
@@ -875,6 +919,7 @@ type navChooser struct {
 	Locs     []lang.Location
 	headings bool
 	failed   string
+	loading  []string
 }
 
 func (u *CodeView) openNavChooser(v *EditorPane, st *EditorState, req navRequest, locs []lang.Location) {
@@ -1074,9 +1119,9 @@ func (u *CodeView) LayoutSymbols(gtx layout.Context) {
 		}
 	}
 	if p.symID != 0 {
-		locs, done, failed := u.LangSrc.SymbolResult(p.symID)
+		locs, done, failed, loading := u.LangSrc.SymbolResult(p.symID)
 		if done {
-			c.failed = failed
+			c.failed, c.loading = failed, loading
 			c.Locs, p.symID, p.Selected, p.Scroll = locs, 0, 0, 0
 		} else {
 			u.WakeAt(gtx.Now.Add(40 * time.Millisecond))
@@ -1188,6 +1233,9 @@ func (u *CodeView) LayoutSymbols(gtx layout.Context) {
 		for i := p.Scroll; i < min(p.Scroll+GotoFileRows, n); i++ {
 			children = append(children, layout.Rigid(u.navRow(c, i)))
 		}
+		if line := SymbolsLoadingLine(c.loading); line != "" && !c.headings && q != "" && p.symID == 0 {
+			children = append(children, layout.Rigid(u.symbolsLoadingRow(line)))
+		}
 		children = append(children, kit.Vspace(6))
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
@@ -1198,13 +1246,23 @@ func (v *EditorPane) semanticSpans(u *CodeView, st *EditorState) [][]highlight.S
 		return st.Spans
 	}
 	version := st.docVersion
-	if st.semVer == version && st.semSpansGen == st.spansGen && st.sem != nil {
+	fresh := st.semVer == version && st.semSpansGen == st.spansGen && st.sem != nil
+	if fresh && !st.semStale {
 		return st.sem
 	}
 	sem, ok := u.LangSrc.SemanticSpans(st.Wt, st.Path, version)
 	if !ok {
+		if fresh {
+			return st.sem
+		}
+		if st.semServer != nil && len(st.semServer) == st.Buf.LineCount() {
+			st.sem = mergeSpans(st.Spans, st.semServer)
+			st.semVer, st.semSpansGen, st.semStale = version, st.spansGen, true
+			return st.sem
+		}
 		return st.Spans
 	}
+	st.semServer, st.semStale = sem, false
 	st.sem = mergeSpans(st.Spans, sem)
 	st.semVer, st.semSpansGen = version, st.spansGen
 	return st.sem

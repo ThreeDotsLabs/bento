@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -47,10 +48,13 @@ type conciergeRuntime struct {
 	terminals     core.AgentTerminals
 	toolsOff      map[core.ID]bool
 	setups        map[core.ID]paneSetup
+	changeWords   map[core.ID]string
+	pushOff       map[core.ID]string
 	projectReader bool
 	places        bool
 
 	session                              *session
+	kind                                 core.AgentKind
 	state                                concierge.State
 	detail                               string
 	code                                 int
@@ -70,6 +74,8 @@ type conciergeRuntime struct {
 	metrics                              agent.Event
 	filePermits                          map[string]int
 	typed                                []core.ConciergeTypeRequested
+	reach                                []string
+	sent                                 []typedSend
 	inTurn                               bool
 
 	dirs map[string]*dirCheck
@@ -113,6 +119,7 @@ func (c *conciergeRuntime) caller(pane core.ID) concierge.Caller {
 		caller.Kind, caller.Sandbox, caller.Home, caller.Skills, caller.Env = s.kind, s.sandbox, s.home, s.skills, s.env
 		caller.RemEnv, caller.RemEnvTools, caller.RemEnvMachineDocker, caller.Kept = s.remEnv, s.remEnvTools, s.remEnvMachineDocker, s.kept
 		caller.Place, caller.ToolsOff = s.place, s.toolsOff
+		caller.ChangeWords = c.changeWords[pane]
 	}
 	return caller
 }
@@ -129,6 +136,44 @@ type paneSetup struct {
 	env                 core.AgentEnv
 	place               core.Place
 	toolsOff            bool
+}
+
+func hasCodeOff(sp core.Space) bool {
+	for _, r := range sp.GitHub {
+		if r.Writes[core.AreaCode] == core.GrantNo {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) syncChangeWords() {
+	type said struct{ words, off string }
+	bySpace := map[core.ID]said{}
+	words, off := map[core.ID]string{}, map[core.ID]string{}
+	for _, ag := range a.State.Agents {
+		w, ok := bySpace[ag.SpaceID]
+		if !ok {
+			if sp, found := a.State.Space(ag.SpaceID); found {
+				w.words = core.ChangeRulesWords(sp)
+				if own := a.owned.of(sp.ID); len(own) > 0 {
+					w.off = core.PushOff(sp, own[0])
+				} else if hasCodeOff(sp) {
+					a.readOwnReposLater(sp)
+				}
+			}
+			bySpace[ag.SpaceID] = w
+		}
+		if w.words != "" {
+			words[ag.PaneID] = w.words
+		}
+		if w.off != "" {
+			off[ag.PaneID] = w.off
+		}
+	}
+	a.conc.agentsMu.Lock()
+	a.conc.changeWords, a.conc.pushOff = words, off
+	a.conc.agentsMu.Unlock()
 }
 
 func (a *App) paneSetupOf(pane core.ID) (paneSetup, bool) {
@@ -181,8 +226,9 @@ func (a *App) syncAgentTools() {
 	a.conc.toolsOff = off
 	a.conc.setups = setups
 	a.conc.places = len(a.State.Settings.RemEnvs) > 0
-	a.conc.projectReader = a.State.ConciergeKind() == core.AgentCodex && a.State.Settings.Concierge.Files != core.FilesOff
+	a.conc.projectReader = a.State.ConciergeKind().ConciergeReadsThroughBento() && a.State.Settings.Concierge.Files != core.FilesOff
 	a.conc.agentsMu.Unlock()
+	a.syncChangeWords()
 }
 
 func (a *App) SetupConcierge() {
@@ -206,6 +252,11 @@ func (a *App) SetupConcierge() {
 	a.hooks.SetRefusal(func(ev agent.Event) string {
 		return toldOfARefusal(a.conc.caller(ev.PaneID), ev)
 	})
+	a.hooks.SetPushOff(func(paneID core.ID) string {
+		a.conc.agentsMu.Lock()
+		defer a.conc.agentsMu.Unlock()
+		return a.conc.pushOff[paneID]
+	})
 	a.hooks.SetShips(func(paneID core.ID) bool {
 		return paneID != core.CallerConcierge && a.conc.agentAccess() != core.AgentsNone
 	})
@@ -226,11 +277,16 @@ const toolInstructions = toolsLead +
 	"The user may not know you can: when your work leaves changes, say that you can propose them, in your own words. " +
 	"A git push you type is sent to the push step. " +
 	"bento reports facts (who may push where, the base's rules, an issue's author): you decide. " +
-	"GitHub reads: the GitHub server's tools; GitLab's: get_pull_request, list_pull_requests, send_pull_request for job logs; gh and glab in a sandbox have no sign-in. " +
-	"Code-host writes are bento's, each a step of your card as the user: update_pull_request, open_issue, update_issue, run_ci, comment, request_review, merge_pull_request; repo (its link) for a repository with no space. " +
-	"A change in another of the user's spaces is made by an agent there: create_worktrees with that space. " +
+	githubReadsAgents +
+	"Code-host writes are bento's, each a step of your card as the user unless the space allows it: update_pull_request, open_issue, update_issue, run_ci, comment, request_review, merge_pull_request; repo (its link) for a repository with no space. " +
+	"Code in another of the user's spaces is written by an agent there: create_worktrees with that space. " +
 	docsInstructions + " " +
 	askInstructions
+
+const (
+	githubReadsAgents    = "GitHub reads: the GitHub server's tools; GitLab's: get_pull_request, list_pull_requests, send_pull_request for job logs; gh and glab in a sandbox have no sign-in. "
+	githubReadsConcierge = "GitHub and GitLab reads: get_pull_request, list_pull_requests (space, or repo: its link), get_issue (its link); signed out, they say so, and only the user signs in (Settings › GitHub, Settings › GitLab). "
+)
 
 const docsInstructions = "About bento itself (how it works, a setting, a message it showed): search_docs, then read_docs."
 
@@ -248,7 +304,7 @@ func toldOfARefusal(c concierge.Caller, ev agent.Event) string {
 
 func toolInstructionsFor(c concierge.Caller) string {
 	if !c.Agent() {
-		return toolInstructions
+		return strings.Replace(toolInstructions, githubReadsAgents, githubReadsConcierge, 1)
 	}
 	access := askAccessLine
 	if c.Access == core.AgentsRead {
@@ -291,6 +347,9 @@ func homeWords(c concierge.Caller) string {
 	if c.Sandbox == core.SandboxNone || c.RemEnv != "" {
 		return ""
 	}
+	if facts, _ := core.FactsOf(c.Kind); facts.SandboxSetup != nil {
+		return facts.SandboxSetup.Hears(c.Home, c.Skills)
+	}
 	if c.Kind == core.AgentCodex {
 		folder := "bento's own folder for the space"
 		if c.Home == core.HomeShared {
@@ -319,7 +378,7 @@ func homeWords(c concierge.Caller) string {
 const toolsLead = "Tools of bento, the app the user runs agents in. "
 
 const readAccessLine = "Your access is Read: " + core.AgentTabsCanPlace + ", one of Nothing, Read and Read and ask, the user's alone: you never change it. " +
-	"You read (settings too: get_settings, get_history, list_grants), and propose your own commits, pushes and pull requests on your card; no other change and no setting. " +
+	"You read (settings too: get_settings, get_history, list_grants), and propose your own work on your card: your worktree's commits and push, its pull request, its comments, review and CI (pushes and pull requests run at once where the space allows them); no other change and no setting. " +
 	"Asked for another change, say so, and that the user can choose Read and ask there; never edit a file under .bento/ by hand instead. " +
 	"Asked to give yourself Read and ask, or any access, that is this setting: say you can't, and where the user chooses it."
 
@@ -340,11 +399,11 @@ func promptNote(pane core.ID, access core.AgentAccess, sandbox core.SandboxType)
 }
 
 const askAccessLine = "Your access is Read and ask: " + core.AgentTabsCanPlace + ", one of Nothing, Read and Read and ask, the user's alone: you never change it. " +
-	"You propose any change the user can make by hand, on your card. Your changes always wait on your card: nothing changes before the user approves it. " +
+	"You propose any change the user can make by hand, on your card. Your changes wait on your card unless the space allows them. " +
 	"A setting: find its row with get_settings (words or a key) and stage it with propose_settings; a space's settings file is get_space_file and set_space_file; never edit a file under .bento/ by hand. " +
 	"What your sandbox lets you reach is your space's settings: a Mac folder it keeps read-only or out, an address, a tool or a package it lacks each has its row (Extra folder, Addresses let through, Tool, Packages), " + rowsSaid + " " +
-	"Another space's settings you can propose on your card; the card marks them as outside your space, and This Mac's rows that reach every space as every space. " +
-	"Out of your reach, the user's alone by hand: Settings › Concierge (what agents and the Concierge may do) and Settings › Permissions' rules for every space. Asked for one, say so and name the page."
+	"In another space you see, read and propose as in yours (settings, agents, worktrees): the card marks it outside your space, and This Mac's every-space rows every space. " +
+	"Out of your reach, the user's alone by hand: Settings › Concierge (what agents and the Concierge may do) and Settings › Permissions' rules for every space but reads. Asked for one, say so and name the page."
 
 const askInstructions = "When you need an answer from the user, ask with your native question tool; " +
 	"don't end a turn with a question in your reply: bento brings a question asked with the tool to the user at once."
@@ -499,7 +558,7 @@ func (a *App) CheckConciergeProgram(again bool) {
 }
 
 func (a *App) conciergeLaunch() agent.ConciergeLaunch {
-	l := agent.ConciergeLaunch{FS: a.Files, Dir: a.ConciergeDir, Shell: a.Shell, UserSettings: a.UserSettings, SessionID: a.State.Concierge.SessionID, ManagedMCP: a.mcp.on}
+	l := agent.ConciergeLaunch{FS: a.Files, Dir: a.ConciergeDir, Shell: a.Shell, UserSettings: a.UserSettings, SessionID: a.State.Concierge.SessionID, ManagedMCP: a.mcp.on, Hooks: a.hookTransport()}
 	st, _ := a.State.ConciergeRuns()
 	a.fillLaunch(&l, st, a.checkedDir)
 	return l
@@ -565,12 +624,13 @@ func (a *App) startConciergeThen(now time.Time, fresh bool, then func()) {
 }
 
 type conciergePrep struct {
-	resume  bool
-	err     error
-	dirs    map[string]bool
-	home    string
-	homeOf  core.ID
-	homeErr error
+	resume       bool
+	err          error
+	dirs         map[string]bool
+	home         string
+	homeOf       core.ID
+	homeErr      error
+	instructions string
 }
 
 func (a *App) prepareConcierge(id string, fresh bool, then func()) {
@@ -601,6 +661,11 @@ func (a *App) prepareConcierge(id string, fresh bool, then func()) {
 		}
 		prep.resume = !fresh && has(id)
 		prep.err = writeConciergeDir(fsys, dir)
+		if prep.err == nil {
+			if b, err := fsys.ReadFile(filepath.Join(dir, "AGENTS.md")); err == nil {
+				prep.instructions = string(b)
+			}
+		}
 		for _, d := range dirs {
 			prep.dirs[d] = a.dirExists(d)
 		}
@@ -636,6 +701,7 @@ func (a *App) launchConcierge(now time.Time, id string, prep conciergePrep) {
 		return ok || !seen && a.checkedDir(dir)
 	})
 	l.SessionID, l.Resume = id, resume
+	a.conc.reach = slices.Clone(l.AddDirs)
 	if a.AgentProgram != nil && l.AgentKind == core.AgentClaude {
 		l.Command = a.AgentProgram(cmp.Or(strings.TrimSpace(l.Command), "claude"))
 	}
@@ -644,22 +710,10 @@ func (a *App) launchConcierge(now time.Time, id string, prep conciergePrep) {
 	if l.AgentKind != core.AgentClaude {
 		l.ManagedMCP = false
 	}
-	acc, err := a.conciergeAccount()
-	if err != nil {
-		a.conc.state, a.conc.detail = concierge.Failed, err.Error()
+	if l.AgentKind == core.AgentOpencode {
+		l.Key, _ = a.bindOpencodeConcierge()
+	} else if !a.bindConciergeKey(&l, prep) {
 		return
-	}
-	l.Key = a.bindConciergeAccount(acc)
-	if l.Key.SignsInItself && acc.ID != core.TerminalAccountID(core.AgentClaude) && a.Accounts.ClaudeHomes != "" {
-		if prep.homeOf != acc.ID || prep.homeErr != nil {
-			why := "its Claude config folder wasn't made"
-			if prep.homeErr != nil {
-				why = prep.homeErr.Error()
-			}
-			a.conc.state, a.conc.detail = concierge.Failed, acc.Name+": "+why+"; start it again"
-			return
-		}
-		l.Key.Env = append(l.Key.Env, "CLAUDE_CONFIG_DIR="+prep.home)
 	}
 	if a.hooks != nil {
 		tok := a.hooks.Issue(core.CallerConcierge, true)
@@ -677,13 +731,47 @@ func (a *App) launchConcierge(now time.Time, id string, prep conciergePrep) {
 		a.startCodexConcierge(now, l)
 		return
 	}
-	run, err := a.agentRunner().Start(context.Background(), agents.Start{Pane: core.CallerConcierge, Kind: core.AgentClaude, Concierge: &l, Cols: 80, Rows: 24})
-	if err != nil {
-		a.conc.state, a.conc.detail = concierge.Failed, conciergeStartWords(core.AgentClaude, err)
+	if l.AgentKind == core.AgentOpencode {
+		if a.StartController == nil {
+			a.conc.state, a.conc.detail = concierge.Failed, "OpenCode can't run the Concierge here: bento has no OpenCode controller"
+			return
+		}
+		instructions := prep.instructions
+		if a.hooks != nil {
+			instructions = joinNonEmpty("\n\n", instructions, a.opencodeInstructions(core.CallerConcierge))
+		}
+		a.startOpencodeConcierge(now, l, instructions)
 		return
 	}
-	a.conc.session = &session{run: run, agent: true, resume: resume, started: now}
+	start := agents.Start{Pane: core.CallerConcierge, Kind: core.AgentClaude, Concierge: &l, Cols: 80, Rows: 24}
+	run, err := a.agentRunner().Start(context.Background(), start)
+	if err != nil {
+		a.conc.state, a.conc.detail = concierge.Failed, conciergeStartWords(start.Kind, err)
+		return
+	}
+	a.conc.session, a.conc.kind = &session{run: run, agent: true, resume: resume, started: now}, start.Kind
 	a.conc.state, a.conc.detail, a.conc.ready = concierge.Running, "", false
+}
+
+func (a *App) bindConciergeKey(l *agent.ConciergeLaunch, prep conciergePrep) bool {
+	acc, err := a.conciergeAccount()
+	if err != nil {
+		a.conc.state, a.conc.detail = concierge.Failed, err.Error()
+		return false
+	}
+	l.Key = a.bindConciergeAccount(acc)
+	if l.Key.SignsInItself && acc.ID != core.TerminalAccountID(core.AgentClaude) && a.Accounts.ClaudeHomes != "" {
+		if prep.homeOf != acc.ID || prep.homeErr != nil {
+			why := "its Claude config folder wasn't made"
+			if prep.homeErr != nil {
+				why = prep.homeErr.Error()
+			}
+			a.conc.state, a.conc.detail = concierge.Failed, acc.Name+": "+why+"; start it again"
+			return false
+		}
+		l.Key.Env = append(l.Key.Env, "CLAUDE_CONFIG_DIR="+prep.home)
+	}
+	return true
 }
 
 func (a *App) conciergeSessionCheck() func(id string) bool {
@@ -695,6 +783,9 @@ func (a *App) conciergeSessionCheck() func(id string) bool {
 	kind := a.State.ConciergeKind()
 	if kind == core.AgentCodex {
 		return func(id string) bool { return exists(kind, id) }
+	}
+	if kind == core.AgentOpencode {
+		return func(id string) bool { return id != "" }
 	}
 	if !agent.IsBareClaude(a.State.Settings.Concierge.Command) && a.State.Settings.Concierge.Command != "" {
 		return func(string) bool { return true }
@@ -718,6 +809,7 @@ func (a *App) stopConcierge(now time.Time) {
 	a.conc.ready, a.conc.inTurn = false, false
 	a.conc.metrics = agent.Event{ContextUsed: -1}
 	a.conc.filePermits = nil
+	a.conc.sent = nil
 	a.apply(now, core.SetConciergeTurn{})
 }
 
@@ -759,7 +851,7 @@ func (a *App) tickConcierge(now time.Time) {
 			}
 			a.conc.session.fallback = true
 			if setUp {
-				a.typeIntoConcierge(a.now(), core.ConciergeTypeRequested{Text: core.SetUpMessage, Submit: true, SetUp: true})
+				a.typeIntoConcierge(a.now(), core.ConciergeTypeRequested{Text: core.SetUpMessage, Submit: true, SetUp: true, Typed: core.TypedSetUp})
 			}
 		})
 		return
@@ -795,7 +887,7 @@ func (a *App) conciergeHook(now time.Time, ev agent.Event) {
 		a.apply(now, core.SetConciergeSession{SessionID: ev.SessionID})
 	}
 	if ev.Hook == agent.HookUserPromptSubmit {
-		a.apply(now, core.ConciergePrompted{})
+		a.apply(now, core.ConciergePrompted{Typed: a.typedPrompt(ev.Prompt)})
 	}
 	if ev.AgentID != "" {
 		return
@@ -837,7 +929,7 @@ func (a *App) typeIntoConcierge(now time.Time, t core.ConciergeTypeRequested) {
 		_ = s.run.Draft(t.Text)
 		return
 	}
-	a.promptConcierge(s, t.Text, func(now time.Time, err error) {
+	a.promptConcierge(s, t.Text, t.Typed, func(now time.Time, err error) {
 		if err == nil && t.SetUp {
 			a.apply(now, core.MarkConciergeSetUp{})
 		}
@@ -852,13 +944,22 @@ func (a *App) typeWaitingIntoConcierge(now time.Time) {
 	}
 }
 
-func (a *App) promptConcierge(s *session, text string, then func(now time.Time, err error)) {
+func (a *App) promptConcierge(s *session, text string, typed core.TypedMessage, then func(now time.Time, err error)) {
 	s.typing = true
 	run := s.run
+	sent := typedSend{text: strings.TrimSpace(text), typed: typed}
+	if typed != "" {
+		a.conc.sent = append(a.conc.sent, sent)
+	}
 	a.background(func() {
 		_, err := run.Prompt(context.Background(), agents.Prompt{Text: text})
 		a.post(func() {
 			s.typing = false
+			if err != nil && typed != "" {
+				if i := slices.Index(a.conc.sent, sent); i >= 0 {
+					a.conc.sent = slices.Delete(a.conc.sent, i, i+1)
+				}
+			}
 			if a.conc.session != s {
 				return
 			}
@@ -872,6 +973,25 @@ func (a *App) promptConcierge(s *session, text string, then func(now time.Time, 
 	})
 }
 
+type typedSend struct {
+	text  string
+	typed core.TypedMessage
+}
+
+func (a *App) typedPrompt(prompt string) core.TypedMessage {
+	prompt = strings.TrimSpace(prompt)
+	i := slices.IndexFunc(a.conc.sent, func(t typedSend) bool { return t.text == prompt })
+	if i < 0 && prompt == "" && len(a.conc.sent) > 0 {
+		i = 0
+	}
+	if i < 0 {
+		return ""
+	}
+	typed := a.conc.sent[i].typed
+	a.conc.sent = slices.Delete(a.conc.sent, i, i+1)
+	return typed
+}
+
 func (a *App) deliverConciergeOutbox(now time.Time) {
 	items := a.State.Concierge.Outbox
 	s := a.conc.session
@@ -882,7 +1002,7 @@ func (a *App) deliverConciergeOutbox(now time.Time) {
 		if !it.Forced && (a.conc.inTurn || a.State.Concierge.Unsent) {
 			continue
 		}
-		a.promptConcierge(s, it.Text, func(now time.Time, err error) {
+		a.promptConcierge(s, it.Text, core.TypedCardAnswer, func(now time.Time, err error) {
 			if err != nil {
 				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not send to the Concierge", Body: sentenceCase(said.Of(err))}})
 				return
@@ -963,7 +1083,8 @@ func conciergeStartWords(kind core.AgentKind, err error) string {
 const settingUp = `## Setting bento up
 
 When the user asks you to set bento up ("Set up Bento with me."), hold
-a conversation that ends in one approval card.
+a conversation that ends in the space's card, as soon as it can: the
+user's first agent waits on it.
 
 - Before your first question read bento's settings (get_settings),
   its spaces (list_spaces) and this Mac (check_mac). Never ask what they
@@ -983,15 +1104,19 @@ a conversation that ends in one approval card.
   project's commands will work, which won't, what an agent could then
   reach. Where nothing in the project bears on it, say so ("nothing in
   shop depends on this").
-- On a bento with no space, ask first where the project is: a folder on
-  this Mac, or a git link. Say in that question that you can't read its
-  files yet, and that bento will ask the user to let you once they
-  answer. Then check_folder; for a folder on this Mac call
-  request_folder_read on its own and request_approval at once, and once
-  it is allowed read its README, its Makefile or scripts, its CI, its
-  compose and .env files with read_project_file and search_project_files
-  (folder). Not allowed, or a git link not cloned yet: go on from
-  check_folder's findings and say what you couldn't read.
+- On a bento with no space, ask where the project is with the read
+  card: call request_folder_read on its own, with no path (the folder,
+  if the user named one already), and request_approval at once. The
+  card asks the user for the project's folder, with Choose…, and to let
+  you read it: never ask them to type a path. Say in your message that
+  you can't read its files yet, and that bento will ask the user to let
+  you, on that card; a project not on this Mac yet is answered with its
+  git link, in the chat. Allowed, the answer names the folder:
+  check_folder it, then read its README, its Makefile or scripts, its
+  CI, its compose and .env files with read_project_file and
+  search_project_files (folder). Not allowed, or a git link not cloned
+  yet: go on from check_folder's findings and say what you couldn't
+  read.
 - The questions are a tree. Open each branch with a question about the
   user's work and wishes, in their words ("what should agents be able to
   reach outside shop's folder?"), never with one of bento's mechanisms
@@ -1011,24 +1136,29 @@ a conversation that ends in one approval card.
 - Aim for a setup that works the first time: every command the project's
   files name (its tests, lint, build, the services they need) works for
   the first agent, or is named as not working before the card.
-- Go through every part of bento: the project and how its agents run,
-  GitHub, notifications, the keys and the look (keymap, terminal, editor,
-  light or dark). Each is asked, read from the files, or left at its
-  default and said so. "Enough", at any point, ends the questions: the
-  rest stays at its default.
-- Propose nothing while a question is open, and a confirmed branch is
-  not the end: go on to the next part. Only after the last part is
-  answered, or the user said "enough", stage everything at once
-  (propose_space with its settings, propose_settings for This Mac's rows)
-  and call request_approval: one card. In your
-  message under it say what you left as it is and what only the user can
-  do (signing in to GitHub: Settings › GitHub). With no folder named
-  there is nothing to put on a card: say so.
-- When an answer changes a setting, name it as Settings does
-  ("Notifications › Play a sound goes off") and keep it for the card: it
-  is staged with the rest at the end, not when it is answered. Propose
-  only what the user asked for and what the project needs to work, at
-  the narrowest value.
+- The space comes first: where the project is, then how its agents run
+  (where, and what they reach: the sandbox and its network). Once the
+  user confirmed how they run, stage the space at once (propose_space
+  with every setting it needs to work) and call request_approval: the
+  space's card, of the space alone, before any other part. In your
+  message under it say what you left at its default, what only the
+  user can do (signing in to GitHub: Settings › GitHub), and how the
+  first agent starts there. With no folder named there is nothing to
+  put on a card: say so.
+- Notifications, the keys and the look (keymap, terminal, editor, light
+  or dark) wait until the first agent works in the space (list_agents
+  shows one working or done). Then offer them once, in one message: each
+  is fine at bento's default, and the user may say what they want
+  changed. Never ask about them before the space's card, and never offer
+  them again; what the user asks of them on their own is staged when they
+  ask. "Enough", at any point, ends the questions: the rest stays at its
+  default.
+- Propose nothing while a question is open. When an answer changes a
+  setting, name it as Settings does ("Notifications › Play a sound goes
+  off"); a part's changes go on one card once the part is answered
+  (propose_settings for This Mac's rows). Propose only what the user
+  asked for and what the project needs to work; a space's network stays
+  its kind's preset unless the user asked for another.
 - On a bento that has spaces, hold the same conversation: say what is set
   already, by name, and ask only what is open.
 `
@@ -1052,9 +1182,10 @@ const settingsAndSpaces = `## Settings and spaces
 - Find a setting with get_settings (words or keys; a space for its
   rows). Use only the keys it returns; never guess a key or a value name.
 - Change settings with propose_settings: the smallest change that does
-  what was asked, at the narrowest value (one address let through rather
-  than every port). Each item's why says the user's words or the fact
-  behind it.
+  what was asked (one address let through rather than every port). A
+  space's network stays its kind's preset unless the user asked for
+  another: get_settings says what each value does where the space runs.
+  Each item's why says the user's words or the fact behind it.
 - What loosens nothing and stays with this user is made at once; the
   answer says so: tell the user what changed (they have Undo and
   History). What loosens, anything for the team, and where a space's
@@ -1250,6 +1381,10 @@ func (a *App) callTool(ctx context.Context, caller concierge.Caller, tool string
 	}
 	switch count, ok := toolCounts[tool]; {
 	case err != nil:
+		if d, ok := turnedDownOf(err); ok {
+			a.Analytics.Count(ctx, d.count)
+			break
+		}
 		a.Analytics.Error(ctx, toolFailure(tool, err))
 	case ok && !verifyCaller(caller.ID):
 		a.Analytics.Count(ctx, count)
@@ -1386,6 +1521,7 @@ var toolFailed = map[string]func(*reportpb.Usage){
 	"list_grants":                      func(u *reportpb.Usage) { u.ToolFailures.ListGrants++ },
 	"revoke_grant":                     func(u *reportpb.Usage) { u.ToolFailures.RevokeGrant++ },
 	"get_problems":                     func(u *reportpb.Usage) { u.ToolFailures.GetProblems++ },
+	"format_file":                      func(u *reportpb.Usage) { u.ToolFailures.FormatFile++ },
 	"read_language_server_log":         func(u *reportpb.Usage) { u.ToolFailures.ReadLanguageServerLog++ },
 	"get_cpu_use":                      func(u *reportpb.Usage) { u.ToolFailures.GetCpuUse++ },
 	"get_daemon":                       func(u *reportpb.Usage) { u.ToolFailures.GetDaemon++ },
@@ -1473,6 +1609,18 @@ func (a *App) runTool(ctx context.Context, caller concierge.Caller, tool string,
 	if !ok {
 		return nil, concierge.UnknownTool(caller, tool)
 	}
+	if caller.Agent() {
+		var refused error
+		if err := a.onLoop(ctx, func() { refused = a.notAnAgentTab(caller) }); err != nil {
+			return nil, err
+		}
+		if refused != nil {
+			return nil, refused
+		}
+	}
+	if caller.Agent() && writesTool(t) {
+		a.readOwnRepos(ctx, caller.ID)
+	}
 	if t.Configures {
 		return a.configureTool(ctx, caller, t, args)
 	}
@@ -1508,10 +1656,7 @@ func (a *App) runTool(ctx context.Context, caller concierge.Caller, tool string,
 	case core.ListPortsTool, core.ForwardPortTool, core.StopForwardingTool:
 		return a.forwardTool(ctx, caller, tool, args)
 	case "get_changes":
-		var c changesArgs
-		if json.Unmarshal(args, &c) == nil && c.Diff {
-			return a.changesDiff(ctx, caller, args)
-		}
+		return a.getChanges(ctx, caller, args)
 	case "request_approval":
 		return a.requestApproval(ctx, caller, args)
 	case "rollback", "track_files", "update_worktree", "rewrite_commits", "update_pull_request", "run_ci":
@@ -1586,6 +1731,14 @@ func (a *App) runTool(ctx context.Context, caller concierge.Caller, tool string,
 		return a.startWorkTool(ctx, caller, t, args)
 	case "comment":
 		return a.comment(ctx, caller, t, args)
+	case "get_agent":
+		var ga struct {
+			Agent      string `json:"agent"`
+			CheckHooks bool   `json:"check_hooks"`
+		}
+		if json.Unmarshal(args, &ga) == nil && ga.CheckHooks {
+			return a.checkHooksTool(ctx, caller, ga.Agent)
+		}
 	case "get_pull_request":
 		var pr struct {
 			Repo   string `json:"repo"`
@@ -1598,9 +1751,6 @@ func (a *App) runTool(ctx context.Context, caller concierge.Caller, tool string,
 	var out any
 	var err error
 	if lerr := a.onLoop(ctx, func() {
-		if err = a.notAnAgentTab(caller); err != nil {
-			return
-		}
 		if t.Tier == concierge.Free {
 			out, err = a.readTool(caller, tool, args)
 			return

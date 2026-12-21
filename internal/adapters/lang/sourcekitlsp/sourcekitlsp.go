@@ -95,3 +95,5 @@ func (Adapter) NothingFoundHint(fsys files.FS, root, where string) string {
 	}
 	return "sourcekit-lsp reads Swift packages; an Xcode project needs a build server."
 }
+
+func (Adapter) Formatter() string { return "swift-format" }

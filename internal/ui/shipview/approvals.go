@@ -61,6 +61,7 @@ type CardWidgets struct {
 	Proposal                                    proposalWidgets
 	OpenTool                                    widget.Clickable
 	HandOpen                                    widget.Clickable
+	ReadChosen, ReadWhy                         string
 }
 
 func (u *ShipView) CardShown(card core.ApprovalCard, now time.Time) bool {
@@ -85,7 +86,7 @@ func (u *ShipView) KindIcon(k core.ApprovalKind) *widget.Icon {
 		return u.Icons().Generated
 	case core.KindSpaceFile:
 		return u.Icons().Settings
-	case core.KindRename:
+	case core.KindRename, core.KindFormatFile:
 		return u.Icons().Edit
 	case core.KindCloseTab, core.KindKillAgent:
 		return u.Icons().Close

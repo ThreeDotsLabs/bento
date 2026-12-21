@@ -170,6 +170,7 @@ func (u *SettingsView) editorRows(b *PageRows) {
 	b.Row(u.macRow("editor.autosave", LookRow{ID: "settings:editor-autosave", Label: "Autosave", Control: u.autosavePopUp(f, autosave),
 		Line: u.Hint(keymap.EditorSave) + " always saves; undo history survives saves."}),
 		fmt.Sprintf("The idle wait is %d seconds.", int(uiview.AutosaveIdle.Seconds())))
+	u.formatSaveRows(b, f)
 	sw("editor.hide_unsaved_dot", "settings:editor-mark-off", &f.MarkOff, "Hide the unsaved dot on tabs", "")
 
 	b.Group("font", "Text", nil)
@@ -254,6 +255,7 @@ func (u *SettingsView) editorRows(b *PageRows) {
 
 	b.Group("results", "Results", nil)
 	sw("editor.usages_popup", "settings:editor-usages-popup", &f.UsagesPop, "Usages in a popup at the caret", "Opens usages inline instead of in the Find window.")
+	sw("editor.hover_docs", "settings:editor-hover-docs", &f.HoverDocs, "Show a name's documentation when the pointer rests on it", keymap.Spell("Off, it still comes on F1 at the caret."))
 	sw("editor.find_panel", "settings:editor-find-panel", &f.FindPanel, "Find in Files opens in the Find window", u.Hint(keymap.FindInFiles)+" puts the keyboard in the Find window's query instead of opening the dialog.")
 
 	b.Group("servers", "Language servers", nil)

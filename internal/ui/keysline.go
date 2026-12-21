@@ -38,6 +38,7 @@ type lineEntry struct {
 	lit              func(u *UI) bool
 	hideUnlit        bool
 	press            func(u *UI, gtx layout.Context, k key.Name)
+	pair             []lineEntry
 }
 
 func (e *lineEntry) isLit(u *UI) bool { return e.lit == nil || e.lit(u) }
@@ -376,6 +377,9 @@ func (u *UI) lineEntry(gtx layout.Context, km keymap.Keymap, e *lineEntry) layou
 		}
 		return u.QuietControl(gtx, c, id, w)
 	}
+	if len(e.pair) == 2 {
+		return u.linePair(gtx, km, e, keyInk, wordInk, suffix, lit)
+	}
 	keys := e.keyWords(km)
 	if len(e.keys) < 2 {
 		var k key.Name
@@ -408,6 +412,67 @@ func (u *UI) lineEntry(gtx layout.Context, km keymap.Keymap, e *lineEntry) layou
 		}))
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, children...)
+}
+
+func (u *UI) linePair(gtx layout.Context, km keymap.Keymap, e *lineEntry, keyInk, wordInk color.NRGBA, suffix string, lit bool) layout.Dimensions {
+	l := &u.line
+	label := func(f font.Font, ink color.NRGBA, s string) layout.Widget {
+		return u.Label(f, theme.TextSizeSmall, ink, s).Layout
+	}
+	first, second := &e.pair[0], &e.pair[1]
+	k1, k2 := actionKeyWords(km, first.action), actionKeyWords(km, second.action)
+	button := func(gtx layout.Context, part *lineEntry, w layout.Widget) layout.Dimensions {
+		id := "keys-line:" + part.id
+		c := l.btn(id)
+		if c.Clicked(gtx) {
+			l.byKey = true
+			u.pressLineEntry(gtx, part, "")
+		}
+		if !lit {
+			return kit.LabelBox(gtx, id+suffix, w)
+		}
+		return u.QuietControl(gtx, c, id, w)
+	}
+	word := " " + e.wordsNow(u)
+	switch {
+	case k1 == "" && k2 == "":
+		return button(gtx, first, label(theme.FontUI, wordInk, e.wordsNow(u)))
+	case k1 == "" || k2 == "":
+		part, k := first, k1
+		if k1 == "" {
+			part, k = second, k2
+		}
+		return button(gtx, part, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+				layout.Rigid(label(theme.FontUIMedium, keyInk, k)), layout.Rigid(label(theme.FontUI, wordInk, word)))
+		})
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return button(gtx, first, label(theme.FontUIMedium, keyInk, k1+" / "))
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return button(gtx, second, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+					layout.Rigid(label(theme.FontUIMedium, keyInk, pairTail(k1, k2))), layout.Rigid(label(theme.FontUI, wordInk, word)))
+			})
+		}),
+	)
+}
+
+func pairTail(first, second string) string {
+	a, b := []rune(first), []rune(second)
+	n := 0
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
+	}
+	for n > 0 && !strings.ContainsRune("+⌘⌥⇧⌃", b[n-1]) {
+		n--
+	}
+	if n == len(b) {
+		return second
+	}
+	return string(b[n:])
 }
 
 func lineKeyWord(k key.Name) string {

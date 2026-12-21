@@ -84,3 +84,7 @@ func (Adapter) Capabilities() server.Capabilities {
 }
 
 func (Adapter) WatchGlobs() []string { return []string{"**/*.{sh,bash,zsh}"} }
+
+func (Adapter) Formatter() string { return "shfmt" }
+
+func (Adapter) FormatterNote() string { return "Needs shfmt on this computer's PATH." }

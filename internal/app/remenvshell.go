@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -67,9 +65,14 @@ func (a *App) startRemEnvContainerShell(paneID core.ID, h core.RemEnv, wt core.W
 	} else {
 		spec.Git = remenv.GitReadOnly
 	}
+	others := a.remEnvShellOthersOf(paneID, h, toolSpace, wt, remote)
 	takeTyped := func(id string, caps []string) {
 		if receiver == nil || !remEnvServesTyped(caps) {
 			return
+		}
+		typed.term = id
+		if slices.Contains(caps, remenvapi.AgentsTypedOthers) {
+			typed.others = true
 		}
 		a.post(func() { a.keepRemEnvTypedShell(paneID, typed) })
 		a.attachRemEnvHooks(h, paneID, id, receiver, tokens)
@@ -84,12 +87,8 @@ func (a *App) startRemEnvContainerShell(paneID core.ID, h core.RemEnv, wt core.W
 	if toolSpace != nil {
 		syncOf.hold = a.skillHoldFor(*toolSpace, envIn.sb, toolSettings)
 	}
-	store := a.Sandbox.Claude
-	store.Files = a.Files
-	if store.Dir == "" {
-		store.Dir = filepath.Join(a.sandboxCache(), "claude")
-	}
-	version, link, fsys := a.Sandbox.ClaudeVersion, a.RemEnvs.Link, a.Files
+	store, claudeRel := a.claudeStore(), a.claudeRelease()
+	link, fsys := a.RemEnvs.Link, a.Files
 	var run *remEnvRun
 	begin := func() {
 		now := a.now()
@@ -141,6 +140,9 @@ func (a *App) startRemEnvContainerShell(paneID core.ID, h core.RemEnv, wt core.W
 			}
 			under = hello.VersionOf()
 		}
+		if err := remEnvNetHeldNow(ctx, raw, spec.Network, h); err != nil {
+			return "", err
+		}
 		api := run.api(raw)
 		run.enter(stepGit, wt.Branch)
 		cfg, err := api.AgentConfig(ctx, spec.Volume)
@@ -160,11 +162,9 @@ func (a *App) startRemEnvContainerShell(paneID core.ID, h core.RemEnv, wt core.W
 				return "", err
 			}
 		}
-		if version == "" {
-			version = claudebin.ParseVersion(agent.CheckClaude(fsys, "claude").Version)
-		}
-		if version == "" {
-			return "", fmt.Errorf("Claude Code isn't installed on this Mac, so bento doesn't know which version to run on %s", h.Name)
+		version, err := a.agentVersion(ctx, claudeRel)
+		if err != nil {
+			return "", err
 		}
 		fmt.Fprintf(screen, "Readying Claude Code %s for %s…\r\n", version, h.Name)
 		run.enter(stepClaude, version)
@@ -174,19 +174,21 @@ func (a *App) startRemEnvContainerShell(paneID core.ID, h core.RemEnv, wt core.W
 		if err != nil {
 			return "", err
 		}
-		program, err := fsys.ReadFile(filepath.Join(bin, "claude"))
+		program := filepath.Join(bin, "claude")
+		sum, err := a.fileSHA256(program)
 		if err != nil {
 			return "", err
 		}
-		sum := sha256.Sum256(program)
-		start.ClaudeVersion, start.ClaudeSHA256 = version, hex.EncodeToString(sum[:])
+		start.ClaudeVersion, start.ClaudeSHA256 = version, sum
 		start.Cols, start.Rows = cols, rows
 		start.ClaudeJSON = macClaudeJSON(fsys, macDir, remote)
-		if there, err := api.HasClaude(ctx, version, start.ClaudeSHA256); err == nil && !there {
-			if err := a.sendRemEnvClaude(ctx, run, link, h, version, program, start.ClaudeSHA256, screen); err != nil {
+		there, hasErr := api.HasClaude(ctx, version, start.ClaudeSHA256)
+		if hasErr == nil && !there {
+			if _, err := a.sendRemEnvClaude(ctx, run, link, h, version, program, start.ClaudeSHA256, screen); err != nil {
 				return "", err
 			}
 		}
+		claudeThere := hasErr == nil
 		copying := run.line("copy ~/.claude", "ssh", "This Mac is copying ~/.claude to "+h.Name+" over ssh")
 		skipped, err := a.syncRemEnvConfig(ctx, rawAPI(api), cfg, h.Name, syncOf, func(done, total int) {
 			copying.count(int64(done), int64(total), core.WaitFiles)
@@ -212,7 +214,12 @@ func (a *App) startRemEnvContainerShell(paneID core.ID, h core.RemEnv, wt core.W
 			withTools := tools && remEnvServesTools(caps)
 			start.SettingsJSON, start.MCPConfigJSON = remEnvTypedFiles(withTools, toolsPort, a.remEnvStatusLine(toolSpace, h.Name))
 			if withTools {
-				start.ToolsPort = toolsPort
+				start.ToolsPort, typed.toolsPort = toolsPort, toolsPort
+			}
+			if slices.Contains(caps, remenvapi.AgentsTypedOthers) {
+				if err := a.addShellOthers(ctx, api, run, h, others, &start, typed, withTools, toolsPort, screen); err != nil {
+					return "", err
+				}
 			}
 		case typedOld != "":
 			fmt.Fprintf(tty, "%s\r\n", typedOld)
@@ -224,8 +231,14 @@ func (a *App) startRemEnvContainerShell(paneID core.ID, h core.RemEnv, wt core.W
 		started := run.call("start", "starting the container")
 		id, err := api.StartAgent(ctx, start)
 		started(err)
-		if errors.Is(err, remenv.ErrNoClaude) {
-			if err := a.sendRemEnvClaude(ctx, run, link, h, version, program, start.ClaudeSHA256, screen); err != nil {
+		if errors.Is(err, remenv.ErrNoClaude) && !claudeThere {
+			if _, err := a.sendRemEnvClaude(ctx, run, link, h, version, program, start.ClaudeSHA256, screen); err != nil {
+				return "", err
+			}
+			id, err = api.StartAgent(ctx, start)
+		}
+		if errors.Is(err, remenv.ErrNoClaude) && start.CodexVersion != "" {
+			if err := a.sendShellCodex(ctx, run, h, start, typed.codexDir, screen); err != nil {
 				return "", err
 			}
 			id, err = api.StartAgent(ctx, start)

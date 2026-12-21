@@ -2,6 +2,7 @@ package app
 
 import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
 )
 
@@ -37,9 +38,9 @@ func (a *App) keptPlanOf(paneID core.ID) (mcpStart, string, bool) {
 	}
 	kind := a.keptKind(p.ID)
 	sb := a.paneSandbox(sp, p)
-	st := a.mcpStartFor(p.ID, sp, wt, kind, "", sb.On(), !sb.On() || sb.Home == core.HomeShared)
+	st := a.mcpStartFor(p.ID, sp, wt, kind, "", sb.On(), !sb.On() || sb.Home == core.HomeShared, codexRouteOf(kind, codexWhere{sandboxed: sb.On(), controlled: a.controlled(kind, kind.Name()), helper: true}))
 	st.base, st.running = a.keptMCPBase(), true
-	st.macLocalhost = sb.Type == core.SandboxMac
+	st.macLocalhost = sandbox.SharesMacLocalhost(sb)
 	if sb.Type.Containers() {
 		st.managed = false
 	}

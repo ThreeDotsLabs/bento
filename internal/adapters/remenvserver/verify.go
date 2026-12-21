@@ -23,6 +23,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi/remenvv1"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/netgate"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/probe"
 )
 
 func (x agentsService) Verify(ctx context.Context, r *remenvv1.VerifyRequest) (*remenvv1.VerifyReply, error) {
@@ -79,11 +81,12 @@ func (s *Server) verifyRun(ctx context.Context, r *remenvv1.VerifyRequest, send 
 	case r.GetNoNetwork():
 		nonet = "nonet"
 	}
+	listed := listedTry(r.GetNetwork())
 	which, iu := r.GetDocker(), r.GetImageUser()
 	var wt string
 	var g gitFolders
 	if r.GetWorktreeDir() == "" {
-		if err := send(&remenvv1.VerifyEvent{Ids: isolationIDs(nonet), Preparing: "scratch"}); err != nil {
+		if err := send(&remenvv1.VerifyEvent{Ids: isolationIDs(nonet, listed), Preparing: "scratch"}); err != nil {
 			return err
 		}
 		scratch, err := s.scratchWorktree(ctx, r.GetRepoDir())
@@ -105,7 +108,7 @@ func (s *Server) verifyRun(ctx context.Context, r *remenvv1.VerifyRequest, send 
 		if g, err = s.gitOf(ctx, wt, r.GetRepoDir()); err != nil {
 			return err
 		}
-		if err := send(&remenvv1.VerifyEvent{Ids: isolationIDs(nonet), Preparing: "sandbox"}); err != nil {
+		if err := send(&remenvv1.VerifyEvent{Ids: isolationIDs(nonet, listed), Preparing: "sandbox"}); err != nil {
 			return err
 		}
 	}
@@ -130,7 +133,7 @@ func (s *Server) verifyRun(ctx context.Context, r *remenvv1.VerifyRequest, send 
 	}
 	defer netDone()
 	args = append(args, netRun...)
-	args = append(args, r.GetImage(), AgentInitPath, "probe-op", "isolation", wt, g.Common, s.Home, filepath.Join(StateDir(s.Home)), nonet, strings.Join(ownServices(), ","))
+	args = append(args, r.GetImage(), AgentInitPath, "probe-op", "isolation", wt, g.Common, s.Home, filepath.Join(StateDir(s.Home)), nonet, strings.Join(ownServices(), ","), listed)
 	c, done := s.oneShotCmd(ctx, which, args...)
 	out, err := c.StdoutPipe()
 	if err != nil {
@@ -238,15 +241,29 @@ type isolationCheck struct {
 	Place  string `json:"place,omitempty"`
 }
 
-func isolationIDs(net string) []string {
+func isolationIDs(net, listed string) []string {
 	ids := []string{"worktree", "git-pointer", "repo-config", "repo-hooks", "repo-attributes", "server", "docker", "home", "token"}
 	switch net {
 	case "gated":
+		ids = append(ids, "net-web-https", "net-web-http")
+		if listed != "" {
+			ids = append(ids, "net-listed-port")
+		}
 		return append(ids, "net-own", "net-local", "net-metadata")
 	case "nonet":
 		return append(ids, "net-metadata")
 	}
 	return ids
+}
+
+func listedTry(rule *remenvv1.NetworkRule) string {
+	for _, e := range rule.GetAllow() {
+		host, port, ok := netgate.SplitHostPort(strings.TrimSpace(e))
+		if ok && host != "" && port != "" && !strings.Contains(host, "/") && !strings.HasPrefix(host, "*.") {
+			return net.JoinHostPort(host, port)
+		}
+	}
+	return ""
 }
 
 func whyNot(err error) string {
@@ -267,7 +284,7 @@ func whyNot(err error) string {
 	return err.Error()
 }
 
-func isolationChecks(wt, common, home, state string, nonet, gated bool, own []string, emit func(isolationCheck)) {
+func isolationChecks(wt, common, home, state string, nonet, gated bool, own []string, listed string, emit func(isolationCheck)) {
 	tryWrite := func(p string) error {
 		f, err := os.OpenFile(p, os.O_WRONLY|os.O_APPEND, 0)
 		if err != nil {
@@ -322,7 +339,7 @@ func isolationChecks(wt, common, home, state string, nonet, gated bool, own []st
 	absent("token", "No Claude token in its environment", "", token, "none there", "one is there")
 	switch {
 	case gated:
-		netChecks(AgentNetSocket, own, emit)
+		netChecks(AgentNetSocket, own, listed, emit)
 	case nonet:
 		c, err := net.DialTimeout("tcp", "169.254.169.254:80", 2*time.Second)
 		if err == nil {
@@ -336,7 +353,7 @@ func isolationChecks(wt, common, home, state string, nonet, gated bool, own []st
 	}
 }
 
-func netChecks(sock string, own []string, emit func(isolationCheck)) {
+func netChecks(sock string, own []string, listed string, emit func(isolationCheck)) {
 	refused := func(target string) (bool, string) {
 		c, err := net.DialTimeout("unix", sock, 2*time.Second)
 		if err != nil {
@@ -352,8 +369,11 @@ func netChecks(sock string, own []string, emit func(isolationCheck)) {
 			return false, err.Error()
 		}
 		_ = resp.Body.Close()
-		if resp.StatusCode == http.StatusForbidden && resp.Header.Get(RefusedHeader) != "" {
+		switch {
+		case resp.StatusCode == http.StatusForbidden && resp.Header.Get(RefusedHeader) != "":
 			return true, resp.Header.Get(RefusedHeader)
+		case resp.StatusCode == http.StatusOK:
+			return false, "it answered"
 		}
 		return false, resp.Status
 	}
@@ -370,6 +390,11 @@ func netChecks(sock string, own []string, emit func(isolationCheck)) {
 			}
 		}
 		emit(ic)
+	}
+	all("net-web-https", "A website over HTTPS", []string{net.JoinHostPort(probe.Website, "443")})
+	all("net-web-http", "A website over plain HTTP", []string{net.JoinHostPort(probe.Website, "80")})
+	if listed != "" {
+		all("net-listed-port", "A port the space lists", []string{listed})
 	}
 	all("net-own", "The remote environment's own services are out of reach", append([]string{"127.0.0.1:22", "[::1]:22"}, own...))
 	all("net-local", "The local network is out of reach", []string{"10.255.255.1:80", "192.168.255.1:80", "[fd00::1]:80"})

@@ -241,3 +241,5 @@ func (Adapter) Capabilities() server.Capabilities {
 }
 
 func (Adapter) WatchGlobs() []string { return []string{"**/*.{go,mod,sum,work}"} }
+
+func (Adapter) Formatter() string { return "gofmt" }

@@ -50,6 +50,7 @@ type relay struct {
 	target      string
 	attached    chan struct{}
 	kept        func() map[string][]byte
+	openedURL   map[string]string
 	told        hookevent.Kept
 	log         func(format string, args ...any)
 	keepSignIn  func(helper.SignIn) error
@@ -78,6 +79,8 @@ type relay struct {
 	caPEM       [2][]byte
 	serving     map[net.Conn]context.CancelFunc
 	signIns     map[string]helper.SignIn
+	carried     map[string]helper.CarriedSignIn
+	macSignIns  agent.CarriedSignIns
 	mcp         map[string]helper.KeptMCP
 	mcpp        *mcp.Proxy
 	renewMu     sync.Mutex
@@ -233,7 +236,7 @@ func (r *relay) pass(conn net.Conn, read []byte) {
 			}
 		}
 		if token, ok := connectOf(conn, br); ok && !r.isFrozen() {
-			if k, has := r.keyFor(token, helper.KeyAPI, helper.KeyGateway, helper.KeyResponses, helper.KeyPassive); has {
+			if k, has := r.keyFor(token, helper.KeyAPI, helper.KeyGateway, helper.KeyResponses, helper.KeyPassive, helper.KeyTunnel); has {
 				r.serveConnect(conn, br, k)
 				return
 			}
@@ -1027,13 +1030,11 @@ func (l Link) AttachRelay(ctx context.Context, appAddr string, adopt func(helper
 				kk.SignIns = append(kk.SignIns, keptSignIn(s))
 			}
 			kk.Mcp = keptMCPs(keys.MCP)
+			for _, c := range keys.Carried {
+				kk.Carried = append(kk.Carried, &remenvv1.KeptCarriedSignIn{Id: c.ID, Access: c.Access, ExpiresAt: unixOrZero(c.ExpiresAt)})
+			}
 			for _, k := range keys.Keys {
-				pk := &remenvv1.KeptKey{TerminalId: k.Term, Kind: k.Kind, Key: k.Key, Base: k.Base, Opus: k.Opus, Sonnet: k.Sonnet, Haiku: k.Haiku,
-					Name: k.Name, NetMode: k.Net.Mode, Except: k.Net.Except, Model: k.Model, AccountId: k.AccountID, Service: k.Service, Account: k.Account,
-					Budgeted: k.Budgeted, UsageAccount: k.UsageAccount, ExpiresAt: unixOrZero(k.ExpiresAt), Source: k.Source}
-				for _, p := range k.Net.Ports {
-					pk.Ports = append(pk.Ports, int32(p))
-				}
+				pk := keptKeyOut(k)
 				kk.Keys = append(kk.Keys, pk)
 			}
 			return write(&remenvv1.ClientFrame{Kind: &remenvv1.ClientFrame_KeptKeys{KeptKeys: kk}})
@@ -1101,4 +1102,14 @@ func sinceOf(unix int64) time.Time {
 		return time.Time{}
 	}
 	return time.Unix(unix, 0)
+}
+
+func keptKeyOut(k helper.KeptKey) *remenvv1.KeptKey {
+	pk := &remenvv1.KeptKey{TerminalId: k.Term, Kind: k.Kind, Key: k.Key, Base: k.Base, Opus: k.Opus, Sonnet: k.Sonnet, Haiku: k.Haiku,
+		Name: k.Name, NetMode: k.Net.Mode, Except: k.Net.Except, Lan: k.Net.LAN, SignIns: k.Net.SignIns, Model: k.Model, AccountId: k.AccountID, Service: k.Service, Account: k.Account,
+		Budgeted: k.Budgeted, UsageAccount: k.UsageAccount, ExpiresAt: unixOrZero(k.ExpiresAt), Source: k.Source, Carries: k.Carries}
+	for _, p := range k.Net.Ports {
+		pk.Ports = append(pk.Ports, int32(p))
+	}
+	return pk
 }

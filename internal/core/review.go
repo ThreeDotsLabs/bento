@@ -370,6 +370,30 @@ type AgentSetRunning struct {
 	Running []string
 }
 
+type CheckHooks struct{ AgentID ID }
+
+type HookChecked struct {
+	AgentID ID
+	Started time.Time
+	Err     string
+}
+
+type HookCheck struct {
+	Running, Done bool
+	Err           string
+}
+
+const SilentAfter = 30 * time.Second
+
+func (ag Agent) Silent(now time.Time) bool {
+	return !ag.Ready && ag.StartAsks == "" && !ag.StartedAt.IsZero() && now.Sub(ag.StartedAt) >= SilentAfter
+}
+
+type HookCheckRequested struct {
+	AgentID, PaneID ID
+	Started         time.Time
+}
+
 type AgentStartAsks struct {
 	AgentID ID
 	What    string
@@ -424,6 +448,8 @@ func (AgentSetActivity) isCommand()    {}
 func (AgentSetRunning) isCommand()     {}
 func (AgentReady) isCommand()          {}
 func (AgentStartAsks) isCommand()      {}
+func (CheckHooks) isCommand()          {}
+func (HookChecked) isCommand()         {}
 func (AgentEdited) isCommand()         {}
 func (RevealThread) isCommand()        {}
 func (MoveThread) isCommand()          {}
@@ -440,9 +466,10 @@ type ThreadsDone struct {
 	Paths      []string
 }
 
-func (OutboxChanged) isEvent() {}
-func (ReviewChanged) isEvent() {}
-func (ThreadsDone) isEvent()   {}
+func (OutboxChanged) isEvent()      {}
+func (ReviewChanged) isEvent()      {}
+func (HookCheckRequested) isEvent() {}
+func (ThreadsDone) isEvent()        {}
 
 func (s *State) ThreadsOn(worktreeID ID, path string) []Thread {
 	_, wt := s.worktree(worktreeID)
@@ -986,6 +1013,29 @@ func (a *applier) applyReview(cmd Command) error {
 			a.emit(OutboxChanged{ag.ID})
 		}
 		return nil
+	case CheckHooks:
+		ag := a.s.agent(c.AgentID)
+		if ag == nil {
+			return NotFoundError{"agent", c.AgentID}
+		}
+		if ag.HookCheck.Running {
+			return nil
+		}
+		ag.HookCheck = HookCheck{Running: true}
+		a.emit(HookCheckRequested{AgentID: ag.ID, PaneID: ag.PaneID, Started: ag.StartedAt})
+		a.emit(PaneChanged{ag.PaneID})
+		return nil
+	case HookChecked:
+		ag := a.s.agent(c.AgentID)
+		if ag == nil {
+			return NotFoundError{"agent", c.AgentID}
+		}
+		if !ag.StartedAt.Equal(c.Started) {
+			return nil
+		}
+		ag.HookCheck = HookCheck{Done: true, Err: c.Err}
+		a.emit(PaneChanged{ag.PaneID})
+		return nil
 	case AgentStartAsks:
 		ag := a.s.agent(c.AgentID)
 		if ag == nil {
@@ -1149,7 +1199,7 @@ func (a *applier) reveal(sp *Space, wt *Worktree, t Thread) error {
 			wt.PR.Number = t.Context.PR
 			a.emit(PROpened{WorktreeID: wt.ID, Number: t.Context.PR})
 		}
-		wt.PR.Selected, wt.PR.InDiff, wt.PR.Branch.InDiff = t.Path, true, false
+		wt.PR.Selected, wt.PR.InDiff, wt.PR.Branch.InDiff, wt.PR.Branch.History.InDiff = t.Path, true, false, false
 		a.emit(PRChanged{wt.ID})
 	case ContextCommit:
 		return a.apply(OpenCommit{WorktreeID: wt.ID, OID: t.Context.Commit, Path: t.Path})
@@ -1158,11 +1208,11 @@ func (a *applier) reveal(sp *Space, wt *Worktree, t Thread) error {
 			wt.PR.Branch.Open = true
 			a.emit(BranchReviewRequested{wt.ID})
 		}
-		wt.PR.Branch.Selected, wt.PR.Branch.InDiff, wt.PR.InDiff = t.Path, true, false
+		wt.PR.Branch.Selected, wt.PR.Branch.InDiff, wt.PR.InDiff, wt.PR.Branch.History.InDiff = t.Path, true, false, false
 		a.emit(PRChanged{wt.ID})
 	default:
 		wt.Changes.Selected = t.Path
-		wt.PR.InDiff, wt.PR.Branch.InDiff = false, false
+		wt.PR.InDiff, wt.PR.Branch.InDiff, wt.PR.Branch.History.InDiff = false, false, false
 		a.emit(ChangesChanged{wt.ID})
 	}
 	tab := diffTabOf(wt)

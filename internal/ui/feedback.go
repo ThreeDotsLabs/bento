@@ -14,6 +14,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -31,7 +32,7 @@ type feedbackView struct {
 	signedIn         bool
 	pictures         []core.PostedFile
 	problem          string
-	picked           chan pathAnswer
+	picked           picking
 	titlePaste       uiview.WritePreview
 	rest             int
 	headH            int
@@ -131,6 +132,7 @@ func (u *UI) openFeedbackDrafted(place core.FeedbackPlace, f core.FeedbackFacts,
 	v.title.MaxLen = core.FeedbackTitleMax
 	v.body.Axis = layout.Vertical
 	u.sink.Push(core.OpenFeedback{Facts: f, Place: place, Fresh: fresh, Drafted: v.drafted})
+	u.CountUse(func(c *reportpb.Usage) { c.App.Feedback.Opened++ })
 	if u.feedbackSrc != nil {
 		u.feedbackSrc.FeedbackOpened()
 	}

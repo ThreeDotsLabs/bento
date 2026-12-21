@@ -58,6 +58,7 @@ func (a *applier) judgeUsage(now time.Time) {
 
 func (a *applier) judge(run *judgeRun) {
 	a.s.pruneLately(run.now)
+	a.pruneBudgets()
 	a.pruneAllowances(run.now)
 	a.holdsBroke(run.now)
 	run.was = a.s.holdPhases()

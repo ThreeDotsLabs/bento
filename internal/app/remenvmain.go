@@ -24,6 +24,7 @@ type remEnvMainSync struct {
 	wtName, place    string
 	space, remEnv    core.ID
 	names            map[string]string
+	sp               core.Space
 	replace          bool
 	acted            int
 }
@@ -74,7 +75,7 @@ func (a *App) remEnvMainSyncOf(macDir string, wt core.Worktree) (remEnvMainSync,
 	}
 	s := remEnvMainSync{macDir: macDir, worktree: wt.Path, wt: wt.ID, wtName: wt.DisplayName(), place: place, remEnv: wt.RemEnv}
 	if sp, _, ok := a.worktreeOf(wt.ID); ok {
-		s.space = sp.ID
+		s.space, s.sp = sp.ID, sp
 		s.names = map[string]string{}
 		for _, w := range sp.Worktrees {
 			s.names[filepath.Clean(expandHome(a.Files, w.Path))] = w.DisplayName()
@@ -220,7 +221,7 @@ func (a *App) moveMainThere(ctx context.Context, s remEnvMainSync, remEnv git.Re
 		main = &gitdiff.MainAct{Act: gitdiff.MainUse, Branch: branch, RemEnv: string(s.remEnv), Worktree: string(s.wt)}
 	}
 	if forward {
-		res := gitdiff.RunUpdate(a.Files, ctx, r, gitdiff.Update{Ref: to, How: git.MergeFastForward, Main: main}, func(gitdiff.UpdateStep, time.Time) {})
+		res := gitdiff.RunUpdate(a.Files, ctx, r, gitdiff.Update{Ref: to, How: git.MergeFastForward, Main: main}, gitHooks(ctx, s.sp, r, dir), func(gitdiff.UpdateStep, time.Time) {})
 		return mainUpdateRefused(res, name, s.place, "this Mac's "+branch)
 	}
 	st, err := r.Status(ctx, git.StatusOptions{})
@@ -582,7 +583,7 @@ func (a *App) bringRemEnvMainOnce(ctx context.Context, s remEnvMainSync) (mainBr
 			return got, nil, errMainCutWaits(branch, core.ThisMac)
 		}
 		main := &gitdiff.MainAct{Act: gitdiff.MainBring, Branch: branch, RemEnv: string(s.remEnv), Worktree: string(s.wt)}
-		res := gitdiff.RunUpdate(a.Files, ctx, r, gitdiff.Update{Ref: there, How: git.MergeFastForward, Main: main}, func(gitdiff.UpdateStep, time.Time) {})
+		res := gitdiff.RunUpdate(a.Files, ctx, r, gitdiff.Update{Ref: there, How: git.MergeFastForward, Main: main}, gitHooks(ctx, s.sp, r, dir), func(gitdiff.UpdateStep, time.Time) {})
 		if err := mainUpdateRefused(res, s.nameOf(dir), core.ThisMac, branch+" on "+s.place); err != nil {
 			if now := refAt(ctx, mac, ref); now != local {
 				return a.bringMovedMeanwhile(ctx, mac, got, there, now)

@@ -5,9 +5,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"sort"
 	"time"
 
@@ -47,32 +49,12 @@ func install(p fwPlan, record bool) error {
 			}
 		}
 	}
-	accept := nftables.ChainPolicyAccept
+	policy := chainPolicy(p)
 	ch := c.AddChain(&nftables.Chain{
 		Name: "output", Table: t, Type: nftables.ChainTypeFilter,
-		Hooknum: nftables.ChainHookOutput, Priority: nftables.ChainPriorityFilter, Policy: &accept,
+		Hooknum: nftables.ChainHookOutput, Priority: nftables.ChainPriorityFilter, Policy: &policy,
 	})
-	rules := [][]expr.Any{
-		{&expr.Meta{Key: expr.MetaKeyOIFNAME, Register: 1}, &expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: ifname("lo")}, verdict(expr.VerdictAccept)},
-		{
-			&expr.Ct{Register: 1, Key: expr.CtKeySTATE},
-			&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 4, Mask: binaryutil.NativeEndian.PutUint32(expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED), Xor: binaryutil.NativeEndian.PutUint32(0)},
-			&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte{0, 0, 0, 0}},
-			verdict(expr.VerdictAccept),
-		},
-		append(proto(unix.IPPROTO_UDP), append(dport(53), verdict(expr.VerdictAccept))...),
-		append(proto(unix.IPPROTO_TCP), append(dport(53), verdict(expr.VerdictAccept))...),
-	}
-	for _, a := range append([]fwTarget{p.Bento}, p.Allow...) {
-		rules = append(rules, target(a, verdict(expr.VerdictAccept)))
-	}
-	for _, r := range p.Reject {
-		end := []expr.Any{&expr.Reject{Type: unix.NFT_REJECT_ICMPX_UNREACH, Code: unix.NFT_REJECT_ICMPX_ADMIN_PROHIBITED}}
-		if record {
-			end = append(counted(r), end...)
-		}
-		rules = append(rules, target(r, end...))
-	}
+	rules := ruleExprs(p, record)
 	for _, exprs := range rules {
 		c.AddRule(&nftables.Rule{Table: t, Chain: ch, Exprs: exprs})
 	}
@@ -86,12 +68,111 @@ func install(p fwPlan, record bool) error {
 	if len(got) != len(rules) {
 		return fmt.Errorf("%d rules installed, %d read back", len(rules), len(got))
 	}
+	back, err := c.ListChain(t, ch.Name)
+	if err != nil {
+		return fmt.Errorf("reading the chain back: %w", err)
+	}
+	if back.Policy == nil || *back.Policy != policy {
+		return errors.New("the chain's policy read back isn't the one installed")
+	}
 	return nil
 }
 
-func counted(r fwTarget) []expr.Any {
+func chainPolicy(p fwPlan) nftables.ChainPolicy {
+	if p.DropsTheRest() {
+		return nftables.ChainPolicyDrop
+	}
+	return nftables.ChainPolicyAccept
+}
+
+func ruleExprs(p fwPlan, record bool) [][]expr.Any {
+	var rules [][]expr.Any
+	if !p.Parts.DNS() {
+		reject := func(six bool) []expr.Any {
+			end := []expr.Any{&expr.Reject{Type: unix.NFT_REJECT_ICMPX_UNREACH, Code: unix.NFT_REJECT_ICMPX_ADMIN_PROHIBITED}}
+			if record {
+				end = append(counted(six), end...)
+			}
+			return end
+		}
+		for _, l4 := range []byte{unix.IPPROTO_UDP, unix.IPPROTO_TCP} {
+			for _, fam := range []struct {
+				proto byte
+				six   bool
+			}{{unix.NFPROTO_IPV4, false}, {unix.NFPROTO_IPV6, true}} {
+				rules = append(rules, cat(
+					[]expr.Any{&expr.Meta{Key: expr.MetaKeyNFPROTO, Register: 1}, &expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{fam.proto}}},
+					proto(l4), dport(53), reject(fam.six)))
+			}
+		}
+		rules = append(rules, cat(addrMatch(netip.PrefixFrom(dockerResolver, 32)), reject(false)))
+	}
+	rules = append(rules, [][]expr.Any{
+		{&expr.Meta{Key: expr.MetaKeyOIFNAME, Register: 1}, &expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: ifname("lo")}, verdict(expr.VerdictAccept)},
+		{
+			&expr.Ct{Register: 1, Key: expr.CtKeySTATE},
+			&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 4, Mask: binaryutil.NativeEndian.PutUint32(expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED), Xor: binaryutil.NativeEndian.PutUint32(0)},
+			&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte{0, 0, 0, 0}},
+			verdict(expr.VerdictAccept),
+		},
+	}...)
+	if p.Parts.DNS() {
+		for _, l4 := range []byte{unix.IPPROTO_UDP, unix.IPPROTO_TCP} {
+			rules = append(rules, cat(proto(l4), dport(53), []expr.Any{verdict(expr.VerdictAccept)}))
+		}
+	}
+	rules = append(rules, cat(
+		[]expr.Any{&expr.Meta{Key: expr.MetaKeyNFPROTO, Register: 1}, &expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.NFPROTO_IPV6}}},
+		proto(unix.IPPROTO_ICMPV6),
+		[]expr.Any{
+			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 0, Len: 1},
+			&expr.Cmp{Op: expr.CmpOpGte, Register: 1, Data: []byte{ndFirst}},
+			&expr.Cmp{Op: expr.CmpOpLte, Register: 1, Data: []byte{ndLast}},
+			verdict(expr.VerdictAccept),
+		}))
+	for _, r := range p.Rules {
+		var port []expr.Any
+		if r.Port != 0 {
+			port = cat(proto(unix.IPPROTO_TCP), dport(int(r.Port)))
+		}
+		if r.Accept {
+			rules = append(rules, cat(addrMatch(r.Prefix), port, []expr.Any{verdict(expr.VerdictAccept)}))
+			continue
+		}
+		refuse := func(six bool) []expr.Any {
+			end := []expr.Any{&expr.Reject{Type: unix.NFT_REJECT_ICMPX_UNREACH, Code: unix.NFT_REJECT_ICMPX_ADMIN_PROHIBITED}}
+			if record {
+				end = append(counted(six), end...)
+			}
+			return end
+		}
+		if r.Prefix.IsValid() {
+			rules = append(rules, cat(addrMatch(r.Prefix), port, refuse(r.Prefix.Addr().Is6())))
+			continue
+		}
+		for _, fam := range []struct {
+			proto byte
+			six   bool
+		}{{unix.NFPROTO_IPV4, false}, {unix.NFPROTO_IPV6, true}} {
+			rules = append(rules, cat(
+				[]expr.Any{&expr.Meta{Key: expr.MetaKeyNFPROTO, Register: 1}, &expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{fam.proto}}},
+				port, refuse(fam.six)))
+		}
+	}
+	return rules
+}
+
+func cat(parts ...[]expr.Any) []expr.Any {
+	var out []expr.Any
+	for _, p := range parts {
+		out = append(out, p...)
+	}
+	return out
+}
+
+func counted(six bool) []expr.Any {
 	set, offset, size := "blocked4", uint32(16), uint32(4)
-	if r.Net.IP.To4() == nil {
+	if six {
 		set, offset, size = "blocked6", 24, 16
 	}
 	return []expr.Any{
@@ -177,26 +258,21 @@ func dport(port int) []expr.Any {
 	}
 }
 
-func target(t fwTarget, end ...expr.Any) []expr.Any {
+func addrMatch(p netip.Prefix) []expr.Any {
+	if !p.IsValid() {
+		return nil
+	}
 	family, offset, size := byte(unix.NFPROTO_IPV4), uint32(16), uint32(4)
-	ip, mask := t.Net.IP.To4(), []byte(t.Net.Mask)
-	if ip == nil {
+	if p.Addr().Is6() {
 		family, offset, size = unix.NFPROTO_IPV6, 24, 16
-		ip = t.Net.IP.To16()
 	}
-	if len(mask) != int(size) {
-		mask = net.CIDRMask(int(size)*8, int(size)*8)
-	}
-	out := []expr.Any{
+	mask := net.CIDRMask(p.Bits(), int(size)*8)
+	ip := p.Masked().Addr().AsSlice()
+	return []expr.Any{
 		&expr.Meta{Key: expr.MetaKeyNFPROTO, Register: 1},
 		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{family}},
 		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: offset, Len: size},
 		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: size, Mask: mask, Xor: make([]byte, size)},
-		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: ip.Mask(mask)},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: ip},
 	}
-	if t.Port != 0 {
-		out = append(out, proto(unix.IPPROTO_TCP)...)
-		out = append(out, dport(t.Port)...)
-	}
-	return append(out, end...)
 }

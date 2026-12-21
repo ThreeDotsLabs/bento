@@ -18,9 +18,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
-var errCommandNotConcierge = errors.New("a command you write runs on the Mac only for the Concierge: ask the user to run it in a shell, or propose it as the space's run: (propose_settings, key run)")
-
-var errCommandsOff = errors.New("commands the Concierge writes are Off in Settings › Concierge › Commands on your Mac: ask the user to run it in a shell, or to turn them on there")
+var errCommandsOff = errors.New("commands that agents and the Concierge write are Off in Settings › Concierge › Commands on your Mac: ask the user to run it in a shell, or to turn them on there")
 
 const commandStopGrace = runStopGrace
 
@@ -65,9 +63,6 @@ func (a *App) commandRow(row *core.ApprovalItem) error {
 }
 
 func (a *App) stageCommand(caller core.ID, row *core.ApprovalItem, args runArgs) error {
-	if caller != core.CallerConcierge {
-		return errCommandNotConcierge
-	}
 	if a.State.Settings.Concierge.CommandsOff {
 		return errCommandsOff
 	}

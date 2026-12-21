@@ -248,7 +248,7 @@ func (a *App) testSignIn(acc core.Account) (AccountTest, error) {
 		a.apply(a.now(), core.ReportSignIn{AccountID: acc.ID, Place: core.SignInThisMac, Reading: r})
 	})
 	if !r.SignedIn {
-		return testFailed(acc.Name+" isn't signed in on this Mac", func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
+		return testFailed(acc.Name+" isn't signed in on this Mac", func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInMissing++ })
 	}
 	who := r.Email
 	if who == "" {
@@ -277,7 +277,7 @@ func (a *App) askClaudeAsAgent(ctx context.Context, acc core.Account, b keyBindi
 		a.hooks.Unregister(binding)
 	}()
 	hook := a.hooks.Issue(binding, false).HookURL(a.hooks.Base())
-	return askClaude(a.Files, ctx, a.programs(), claude, acc, agentRoute(k, hook), key, a.clock())
+	return askClaude(a.Files, ctx, a.programs(), claude, acc, agentRoute(k, hook, a.hookTransport()), key, a.clock())
 }
 
 func (a *App) testBinding() core.ID {
@@ -293,12 +293,12 @@ type claudeRoute struct {
 	settings string
 }
 
-func agentRoute(k agent.AccountKey, hook string) claudeRoute {
-	k = agent.Launch{Key: k, HookURL: hook}.MacKey()
+func agentRoute(k agent.AccountKey, hook string, reach agent.HookTransport) claudeRoute {
+	k = agent.Launch{Key: k, HookURL: hook, Hooks: reach}.MacKey()
 	r := claudeRoute{clear: k.Clear, env: slices.Clone(k.Env)}
 	if k.Ask {
 		r.env = append(r.env, "BENTO_HOOK_URL="+hook, k.TTLEnv())
-		settings, _ := json.Marshal(map[string]string{"apiKeyHelper": agent.KeyHelper})
+		settings, _ := json.Marshal(map[string]string{"apiKeyHelper": reach.Key()})
 		r.settings = string(settings)
 	}
 	return r
@@ -380,7 +380,7 @@ func readClaudeTest(out, errOut string, runErr error, acc core.Account, key secr
 		if line := core.AgentInstallLine(string(core.AgentClaude)); line != "" {
 			why += " Install it with " + line + ", then Test again."
 		}
-		return testFailed(why, func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
+		return testFailed(why, func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.AgentNotInstalled++ })
 	}
 	why := scrub(cmp.Or(told, said.Why(plain.String()+errOut)), key)
 	if status == 429 {
@@ -468,12 +468,20 @@ func askOwnAgent(fsys files.FS, ctx context.Context, progs Programs, acc core.Ac
 		if said.Why(string(out)) == "" {
 			line = "The test command failed. " + upperFirst(said.Of(err)) + " and said nothing."
 		}
-		t, failed := testFailed(line, func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
+		count := func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ }
+		if notFound(err) {
+			count = func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.AgentNotInstalled++ }
+		}
+		t, failed := testFailed(line, count)
 		t.Output = testOutput(string(out), key)
 		return t, failed
 	}
 	return AccountTest{OK: true, Line: testCmd + " answered"}, nil
 }
+
+type programMissing string
+
+func (e programMissing) Error() string { return string(e) }
 
 func scrub(s string, key secrets.Value) string {
 	if k := key.Reveal(); len(k) > 6 {

@@ -38,6 +38,8 @@ type Invocation struct {
 	Secrets   []string
 	Transport []string
 	From      Provenance
+	Wrapped   bool
+	AsTyped   string
 }
 
 type Provenance struct {
@@ -66,6 +68,9 @@ func Explain(inv Invocation) []core.CommandLine {
 		why += ", in " + inv.From.Sandbox
 	}
 	add(core.CommandLine{Text: inv.Program, Why: why, Setting: cmdFrom})
+	if inv.AsTyped != "" {
+		add(core.CommandLine{Text: "as typed", Why: inv.AsTyped, Setting: cmdFrom})
+	}
 	for i := 0; i < len(inv.Own); i++ {
 		a := inv.Own[i]
 		if strings.HasPrefix(a, "-") && i+1 < len(inv.Own) && !strings.HasPrefix(inv.Own[i+1], "-") {
@@ -378,6 +383,8 @@ func envWhy(name string) (string, string) {
 		return "the same overrides, for a wrapper command", ""
 	case CodexControlledEnv:
 		return "supervisor configuration: the wrapper forwards it to bento codex-controlled", core.CommandFromAgents
+	case KeptServerEnv:
+		return "its server's start, for bento opencode-controlled in bento's daemon", core.CommandFromAgents
 	case "BENTO_PERMISSION_MODE":
 		return "the task's mode, for a wrapper command", core.CommandFromTask
 	case "TERM_PROGRAM", "TERM_PROGRAM_VERSION":

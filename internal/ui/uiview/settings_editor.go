@@ -45,9 +45,11 @@ type EditorSettingsForm struct {
 	YanksOnly    widget.Bool
 	HintsOff     widget.Bool
 	UsagesPop    widget.Bool
+	HoverDocs    widget.Bool
 	FindPanel    widget.Bool
 	InlineBlame  widget.Bool
 	Servers      map[string]*widget.Bool
+	FormatOnSave map[string]*widget.Bool
 }
 
 func (f *EditorSettingsForm) Load(s core.EditorSettings) {
@@ -97,6 +99,7 @@ func (f *EditorSettingsForm) Load(s core.EditorSettings) {
 	f.YanksOnly.Value = s.VimYanksOnly
 	f.HintsOff.Value = s.VimHintsOff
 	f.UsagesPop.Value = s.UsagesPopup
+	f.HoverDocs.Value = !s.NoHoverDocs
 	f.FindPanel.Value = s.FindPanel
 	if f.Servers == nil {
 		f.Servers = map[string]*widget.Bool{}
@@ -108,6 +111,17 @@ func (f *EditorSettingsForm) Load(s core.EditorSettings) {
 			f.Servers[l.ID] = b
 		}
 		b.Value = lang.ServerOn(s.Servers, l)
+	}
+	if f.FormatOnSave == nil {
+		f.FormatOnSave = map[string]*widget.Bool{}
+	}
+	for _, l := range lang.ServerGroups() {
+		b, ok := f.FormatOnSave[l.ID]
+		if !ok {
+			b = &widget.Bool{}
+			f.FormatOnSave[l.ID] = b
+		}
+		b.Value = s.FormatsOnSave(l.ID)
 	}
 }
 
@@ -154,11 +168,17 @@ func (f *EditorSettingsForm) Staged(cur core.EditorSettings) core.EditorSettings
 	s.VimYanksOnly = f.YanksOnly.Value
 	s.VimHintsOff = f.HintsOff.Value
 	s.UsagesPopup = f.UsagesPop.Value
+	s.NoHoverDocs = !f.HoverDocs.Value
 	s.FindPanel = f.FindPanel.Value
 	s.Servers = nil
 	for _, l := range lang.ServerGroups() {
 		if b, ok := f.Servers[l.ID]; ok {
 			s.Servers = lang.SetServerOn(s.Servers, l, b.Value)
+		}
+	}
+	for _, l := range lang.ServerGroups() {
+		if b, ok := f.FormatOnSave[l.ID]; ok {
+			s.SetFormatOnSave(l.ID, b.Value)
 		}
 	}
 	return s
@@ -199,6 +219,12 @@ func SameEditorSettings(a, b core.EditorSettings) bool {
 	}
 	if len(b.Servers) == 0 {
 		b.Servers = nil
+	}
+	if len(a.FormatOnSave) == 0 {
+		a.FormatOnSave = nil
+	}
+	if len(b.FormatOnSave) == 0 {
+		b.FormatOnSave = nil
 	}
 	return reflect.DeepEqual(a, b)
 }

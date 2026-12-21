@@ -24,7 +24,7 @@ variable "service_name" {
 variable "format_url" {
   description = "Where a version's report format is; {version} stands for 0.15.0."
   type        = string
-  default     = "https://github.com/ThreeDotsLabs/homebrew-tap/releases/download/v{version}/report-format.binpb"
+  default     = "https://github.com/ThreeDotsLabs/bento/releases/download/v{version}/report-format.binpb"
 }
 
 variable "cloudflare_account_id" {

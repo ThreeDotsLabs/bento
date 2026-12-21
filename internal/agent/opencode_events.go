@@ -325,7 +325,8 @@ func (t *opencodeEvents) feed(raw opencodeRawEvent, snap *SessionSnapshot) (out 
 		}
 		ev := hook(HookStop)
 		ev.Reply = reply
-		if raw.Type == "session.execution.failed" && d.Error != nil {
+		ev.StopFailed = raw.Type == "session.execution.failed"
+		if ev.StopFailed && d.Error != nil {
 			ev.Reply = strings.TrimSpace(reply + "\n\n" + opencodeFailure(d.Error.Type, d.Error.Message))
 		}
 		return []Event{ev}, changed

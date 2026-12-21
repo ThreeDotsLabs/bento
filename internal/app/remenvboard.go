@@ -244,6 +244,10 @@ func (t timedRemEnvAPI) HasClaude(ctx context.Context, version, sum string) (boo
 	return timedCall(t, "has claude", "checking it has Claude Code "+version, func() (bool, error) { return t.API.HasClaude(ctx, version, sum) })
 }
 
+func (t timedRemEnvAPI) HasOpencode(ctx context.Context, version, sum string) (bool, error) {
+	return timedCall(t, "has opencode", "checking it has OpenCode "+version, func() (bool, error) { return t.API.HasOpencode(ctx, version, sum) })
+}
+
 func (t timedRemEnvAPI) ReadFile(ctx context.Context, p string) ([]byte, error) {
 	return timedCall(t, "read", "reading "+path.Base(p), func() ([]byte, error) { return t.API.ReadFile(ctx, p) })
 }
@@ -429,11 +433,15 @@ func spaceNameOf(sp *core.Space) string {
 	return sp.Name
 }
 
-func (a *App) sendRemEnvClaude(ctx context.Context, run *remEnvRun, link remenv.Link, h core.RemEnv, version string, program []byte, sum string, screen io.Writer) error {
-	fmt.Fprintf(screen, "Sending Claude Code %s to %s (%s), checked there…\r\n", version, h.Name, remenv.MB(int64(len(program))))
+func (a *App) sendRemEnvClaude(ctx context.Context, run *remEnvRun, link remenv.Link, h core.RemEnv, version, program, sum string, screen io.Writer) (int64, error) {
+	data, err := a.Files.ReadFile(program)
+	if err != nil {
+		return 0, err
+	}
+	fmt.Fprintf(screen, "Sending Claude Code %s to %s (%s), checked there…\r\n", version, h.Name, remenv.MB(int64(len(data))))
 	l := run.sending("Claude Code", version)
 	defer l.close()
-	return run.sendRetrying(ctx, l, func() error {
-		return link.PutClaude(ctx, h.Name, h.Target, version, program, sum, sent(l))
+	return int64(len(data)), run.sendRetrying(ctx, l, func() error {
+		return link.PutClaude(ctx, h.Name, h.Target, version, data, sum, sent(l))
 	})
 }

@@ -61,6 +61,8 @@ type Run struct {
 	Status, Conclusion  string
 	URL                 string
 	Created             time.Time
+	HeadSHA             string
+	PRs                 []int
 }
 
 func (r Run) Running() bool { return r.Status != "" && r.Status != "completed" }

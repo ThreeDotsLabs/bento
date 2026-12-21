@@ -27,6 +27,7 @@ import (
 )
 
 type SettingsState struct {
+	format                      formatSaveState
 	IconPick                    *IconPicker
 	Page                        uiview.SettingsPage
 	countedPage                 uiview.SettingsPage
@@ -143,6 +144,7 @@ type settingsRow struct {
 func (u *SettingsView) SeedSettingsForm(state *core.State) {
 	u.Settings.search.SingleLine = true
 	u.Settings.Find.Ed.SingleLine = true
+	u.Settings.format.open, u.Settings.format.order = false, nil
 	u.Settings.list.Axis = layout.Vertical
 	u.Settings.pageBtns = make([]widget.Clickable, len(uiview.SettingsPages))
 	st := state.Settings

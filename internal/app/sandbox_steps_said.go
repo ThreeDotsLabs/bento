@@ -8,6 +8,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/oswords"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/helperbin"
 )
 
@@ -57,4 +58,6 @@ func vmNotGiven(missing []string, err error) error {
 	return failedThen("bento couldn't give the VM "+strings.Join(missing, ", ")+".", err)
 }
 
-const noLocalNetworkYet = "No local network isn't available in this version of bento."
+func noFirewallYet(fw *sandbox.Firewall) string {
+	return sandbox.NetworkName(fw.Mode) + " isn't available in this version of bento."
+}

@@ -128,6 +128,9 @@ func (u *UI) remEnvGroupSheet(gtx layout.Context, g core.RemEnvUpdateGroup, anch
 
 func (u *UI) remEnvGroupAsk(g core.RemEnvUpdateGroup, anchor core.Notice) asksheet.Ask {
 	a := asksheet.Ask{ID: "notice:" + string(anchor.ID), Title: core.RemEnvGroupTitle(g), Close: true}
+	if g.Kind == core.GroupOffersKeep {
+		a.Fact = core.RemEnvKeepWorking(len(g.Notices))
+	}
 	shown := g.Notices
 	more := 0
 	if !u.remEnvGroups.all[g.Kind] && len(shown) > remEnvGroupRows {

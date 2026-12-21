@@ -665,6 +665,14 @@ func BentosOwnEdits(cmds []core.Command) []SideEdit {
 			out = append(out, SideEdit{Side: core.SideMac, Key: core.AgentToolsKey, Value: strconv.FormatBool(!c.Off)})
 		case core.SetGitHubGrants:
 			out = append(out, SideEdit{Side: core.SideMac, Key: "mac.github-reads", Value: spacesettings.GitHubReadsText(c.Rows)})
+		case core.SetSpaceChanges:
+			out = append(out, SideEdit{Side: core.SideMac, Key: "mac.changes", Value: spacesettings.ChangesText(c.Changes)})
+		case core.SetGitHubWritesAll:
+			rows := make([]core.GitHubGrantRow, len(c.Rows))
+			for i, r := range c.Rows {
+				rows[i] = core.GitHubGrantRow{Repo: r.Repo, Writes: r.Writes}
+			}
+			out = append(out, SideEdit{Side: core.SideMac, Key: "mac.github-writes", Value: spacesettings.GitHubWritesText(rows)})
 		}
 	}
 	return out
@@ -721,6 +729,7 @@ func WritesSettings(cmd core.Command) bool {
 	case core.WriteSpaceSetting, core.RemoveSpaceSetting, core.SetSpaceSandbox, core.SaveSpaceConfig, core.SetSpaceAccount, core.SetSpaceRun,
 		core.EditSpaceReview, core.EditSpaceReviews, core.GrantSandbox, core.SaveSpaceWorktree, core.SaveSpaceMCP, core.SaveSpaceRules,
 		core.SetGitHubGrants, core.SetSpaceAgentTools, core.RenameSpace,
+		core.SetSpaceChanges, core.SetGitHubWritesAll,
 		core.DecideMCPServer,
 		core.CreateSpace, core.NewSpace,
 		core.AddAccount, core.RemoveAccount, core.RestoreAccount, core.SetAgentTypes,

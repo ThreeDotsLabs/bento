@@ -77,22 +77,25 @@ func LookValueX(gtx layout.Context, w int) int {
 }
 
 type LookRow struct {
-	ID      string
-	Label   string
-	Mono    bool
-	Sub     string
-	Named   string
-	Control layout.Widget
-	Word    layout.Widget
-	Says    string
-	SaysInk *kit.Colour
-	Line    string
-	LineW   layout.Widget
-	Caution bool
-	Grey    string
-	Problem string
-	More    layout.Widget
-	Indent  bool
+	ID       string
+	Label    string
+	Mono     bool
+	Sub      string
+	SubWraps bool
+	Named    string
+	Control  layout.Widget
+	Word     layout.Widget
+	Says     string
+	SaysInk  *kit.Colour
+	Line     string
+	LineW    layout.Widget
+	Caution  bool
+	Grey     string
+	Problem  string
+	More     layout.Widget
+	Indent   bool
+	Before   layout.Widget
+	Tip      string
 }
 
 func (u *SettingsView) LookRowView(gtx layout.Context, r LookRow) layout.Dimensions {
@@ -110,33 +113,46 @@ func (u *SettingsView) LookRowView(gtx layout.Context, r LookRow) layout.Dimensi
 			l.MaxLines = 4
 			return kit.LabelledBox("setting-label:"+r.ID, l.Layout)(gtx)
 		}
+		mark := r.Before
 		if r.Caution {
+			mark = func(gtx layout.Context) layout.Dimensions {
+				defer op.Offset(image.Pt(0, gtx.Dp(1))).Push(gtx.Ops).Pop()
+				return u.Caution(gtx, "setting:"+r.ID, kit.CautionSizeSmall)
+			}
+		}
+		if mark != nil {
 			plain := name
 			name = func(gtx layout.Context) layout.Dimensions {
 				first := u.textLine(gtx, font, size)
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return inMiddle(gtx, first, func(gtx layout.Context) layout.Dimensions {
-							defer op.Offset(image.Pt(0, gtx.Dp(1))).Push(gtx.Ops).Pop()
-							return u.Caution(gtx, "setting:"+r.ID, kit.CautionSizeSmall)
-						})
+						return inMiddle(gtx, first, mark)
 					}),
 					kit.Hspace(5),
 					layout.Rigid(plain),
 				)
 			}
 		}
-		if r.Sub == "" {
-			return name(gtx)
+		whole := name
+		if r.Sub != "" {
+			whole = func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(name),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, r.Sub)
+						l.MaxLines = 1
+						if r.SubWraps {
+							l.MaxLines = 0
+						}
+						return kit.LabelledBox("setting-sub:"+r.ID, l.Layout)(gtx)
+					}),
+				)
+			}
 		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(name),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, r.Sub)
-				l.MaxLines = 1
-				return kit.LabelledBox("setting-sub:"+r.ID, l.Layout)(gtx)
-			}),
-		)
+		if r.Tip == "" {
+			return whole(gtx)
+		}
+		return u.Tipped(gtx, "setting-tip:"+r.ID, r.Tip, whole)
 	}
 	line := r.LineW
 	if line == nil {
@@ -260,7 +276,7 @@ func (u *SettingsView) wordWiderThan(gtx layout.Context, f font.Font, size unit.
 	g := gtx
 	g.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
 	em, mark := gtx.Sp(size), 0
-	if r.Caution {
+	if r.Caution || r.Before != nil {
 		mark = gtx.Dp(kit.CautionSizeSmall)*9/8 + gtx.Dp(5)
 	}
 	for i, w := range strings.Fields(r.Label) {
@@ -451,10 +467,26 @@ func (u *SettingsView) stressedHeading(label, title string, right layout.Widget)
 	return u.heading(label, title, right, theme.TextSizeTitle, theme.Text)
 }
 
+func (u *SettingsView) ledHeading(label, title, lead string, right layout.Widget) layout.Widget {
+	head := u.headingUnder(label, title, right, theme.TextSizeNote, theme.TextDim, 2)
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(head),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Bottom: 8}.Layout(gtx, u.Area(label+":lead", u.NoteColour(lead, theme.TextDim)))
+			}),
+		)
+	}
+}
+
 func (u *SettingsView) heading(label, title string, right layout.Widget, size unit.Sp, ink kit.Colour) layout.Widget {
+	return u.headingUnder(label, title, right, size, ink, 8)
+}
+
+func (u *SettingsView) headingUnder(label, title string, right layout.Widget, size unit.Sp, ink kit.Colour, under unit.Dp) layout.Widget {
 	return u.Area(label, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		return layout.Inset{Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Bottom: under}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					l := u.Label(theme.FontUIBold, size, ink, title)

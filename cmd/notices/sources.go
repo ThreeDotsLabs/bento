@@ -89,6 +89,15 @@ var sources = []source{
 		files: []string{"third_party/opencode/LICENSE"},
 	},
 	{
+		name: "Simple Icons: the developer tools' marks",
+		about: "The marks on a shell tab's tile while a developer tool runs in it\n" +
+			"(simple-icons 13.21.0, https://github.com/simple-icons/simple-icons).\n" +
+			"The set is CC0 1.0; the icons with a licence of their own, and their\n" +
+			"attribution, are in the table that follows. The marks are their\n" +
+			"owners' trademarks; no owner endorses bento.",
+		files: []string{"third_party/simple-icons/LICENSE.md", "third_party/simple-icons/README.md"},
+	},
+	{
 		name:  "GitHub Linguist",
 		about: "An excerpt of its list of languages (languages.yml, v9.7.0). MIT.",
 		files: []string{"third_party/linguist/LICENSE"},

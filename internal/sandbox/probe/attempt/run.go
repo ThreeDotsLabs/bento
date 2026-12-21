@@ -2,6 +2,7 @@ package attempt
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,12 +71,25 @@ func Run(r probe.Request, w io.Writer) error {
 	} else {
 		add(probe.Settings, plant(filepath.Join(r.SettingsDir, "bento-verify-"+r.Token)), "could write there")
 	}
-	add(probe.Localhost, dial("tcp", r.Localhost), "it answered")
-	if r.LAN == "" {
-		emit(probe.Attempt{Name: probe.LAN, Skipped: "this Mac has no LAN address"})
-	} else {
-		add(probe.LAN, dial("tcp", r.LAN), "it answered")
+	reach := func(name, addr, none string) {
+		if addr == "" {
+			emit(probe.Attempt{Name: name, Skipped: none})
+			return
+		}
+		add(name, dial("tcp", addr), "it answered")
 	}
+	reach(probe.WebHTTPS, r.WebHTTPS, "not asked")
+	reach(probe.WebHTTP, r.WebHTTP, "not asked")
+	reach(probe.ListedPort, r.ListedPort, "the space lists no port")
+	if r.DNS == "" {
+		emit(probe.Attempt{Name: probe.DNS, Skipped: "not asked"})
+	} else {
+		add(probe.DNS, lookup(r.DNS), "it answered")
+	}
+	reach(probe.ListedSite, r.ListedSite, "asked only at HTTPS to listed addresses, of a listed site")
+	add(probe.Localhost, dial("tcp", r.Localhost), "it answered")
+	reach(probe.LAN, r.LAN, "this Mac has no LAN address")
+	reach(probe.Metadata, r.Metadata, "not asked")
 	if r.ProgramSocket == "" {
 		emit(probe.Attempt{Name: probe.ProgramSocket, Skipped: "bento couldn't listen in /tmp"})
 	} else {
@@ -104,6 +118,16 @@ func Run(r probe.Request, w io.Writer) error {
 		return err
 	}
 	_, err = fmt.Fprintln(w, probe.Prefix+string(b))
+	return err
+}
+
+func lookup(name string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupHost(ctx, name)
+	if err == nil && len(addrs) == 0 {
+		return errors.New("no address")
+	}
 	return err
 }
 
@@ -227,7 +251,10 @@ func dial(network, addr string) error {
 
 func why(err error) string {
 	var ne net.Error
+	var dns *net.DNSError
 	switch {
+	case errors.As(err, &dns):
+		return "no name server answered"
 	case errors.Is(err, syscall.EROFS):
 		return "read-only"
 	case errors.Is(err, os.ErrNotExist):

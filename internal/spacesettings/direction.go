@@ -317,3 +317,27 @@ func toolUpdatesChange(r Row, old, new string) Direction {
 	}
 	return Neutral
 }
+
+func networkChange(r Row, old, new string) Direction {
+	parts := func(text string) (core.NetParts, bool) {
+		if strings.TrimSpace(text) == "" {
+			text = r.Default
+		}
+		m, ok := spacefile.NetworkOf(text)
+		if !ok {
+			return core.NetParts{}, false
+		}
+		return m.Parts()
+	}
+	a, okA := parts(old)
+	b, okB := parts(new)
+	switch {
+	case !okA || !okB:
+		return Looser
+	case b.Looser(a):
+		return Looser
+	case a.Looser(b):
+		return Tighter
+	}
+	return Neutral
+}

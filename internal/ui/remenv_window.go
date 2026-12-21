@@ -318,6 +318,12 @@ func (u *UI) activateOverviewNew() {
 		u.StartWorkFrom(link)
 		return
 	}
+	if id == windowview.NewSpaceEntry.Id {
+		u.ClosePopup()
+		u.CountUse(func(c *reportpb.Usage) { c.NewSpace.OpenedFrom.Overview++ })
+		u.OpenNewSpaceSheet()
+		return
+	}
 	wtID := core.ID(strings.TrimPrefix(id, "where:"))
 	for i := range u.state.Spaces {
 		sp := &u.state.Spaces[i]
@@ -842,7 +848,7 @@ func (u *UI) ApprovalAskView(gtx layout.Context, card core.ApprovalCard, where s
 		}
 		v.Actions = u.askFootActions(card, foot, review)
 		v.Foot = "Nothing runs until you approve."
-		if slices.ContainsFunc(card.Items, func(x core.ApprovalItem) bool { return !x.Off && x.Kind.LeavesMac() }) {
+		if card.Caller == core.CallerConcierge && slices.ContainsFunc(card.Items, func(x core.ApprovalItem) bool { return !x.Off && x.Kind.LeavesMac() }) {
 			v.Foot = "What leaves the Mac always asks."
 		}
 	default:

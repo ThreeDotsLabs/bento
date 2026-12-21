@@ -488,9 +488,11 @@ func (a *App) vmEngine(ctx context.Context, s *sandboxStart) (sandbox.Engine, de
 	if err != nil {
 		return nil, detect.Engine{}, failedThen("The space's VM didn't start.", err)
 	}
-	if err := l.Forward(ctx, name, a.vmPorts(s)); err != nil {
+	mac, err := l.Forward(ctx, name, a.vmPorts(s))
+	if err != nil {
 		return nil, detect.Engine{}, failedThen(oswords.Say("The VM couldn't reach this Mac's ports."), err)
 	}
+	s.vmMac = mac
 	return a.vmDocker(ctx, sock)
 }
 
@@ -563,8 +565,15 @@ func (a *App) vmCover(ctx context.Context, s *sandboxStart, plan sandbox.Plan) (
 	if _, err := a.ensureVM(ctx, l, a.vmSpec(s.sp, all), s.say); err != nil {
 		return plan, vmNotGiven(missing, err)
 	}
-	if err := l.Forward(ctx, name, a.vmPorts(s)); err != nil {
+	mac, err := l.Forward(ctx, name, a.vmPorts(s))
+	if err != nil {
 		return plan, failedThen(oswords.Say("The VM couldn't reach this Mac's ports."), err)
+	}
+	if mac != s.vmMac {
+		s.vmMac = mac
+		if plan.Firewall != nil {
+			plan.Firewall.MacAddrs = a.macAddrs(s)
+		}
 	}
 	return plan, nil
 }

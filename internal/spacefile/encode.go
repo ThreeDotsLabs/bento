@@ -53,7 +53,7 @@ func sandboxValues(sb core.Sandbox) map[string]*yaml.Node {
 		out["runs-in"] = str(word(typeWords, sb.Type))
 	}
 	if sb.Network != core.NetUnset {
-		out["network"] = str(word(netWords, sb.Network))
+		out["network"] = networkNode(sb.Network)
 	}
 	if len(sb.Except) > 0 {
 		n := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
@@ -724,4 +724,23 @@ func TextOf(values map[string]string) ([]byte, error) {
 		return nil, errors.New(k + " can't be set alone")
 	}
 	return yaml.Marshal(&doc)
+}
+
+func networkNode(m core.NetworkMode) *yaml.Node {
+	if w := word(netWords, m); w != "" {
+		return str(w)
+	}
+	p, ok := m.Parts()
+	if !ok {
+		return str(string(m))
+	}
+	n := flow(mapping())
+	put(n, "internet", str(word(internetWords, p.Internet)))
+	if p.MacPorts {
+		put(n, "mac-ports", yes())
+	}
+	if p.Local {
+		put(n, "local-network", yes())
+	}
+	return n
 }

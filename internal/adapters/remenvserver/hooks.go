@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -48,18 +49,18 @@ type hookRequest struct {
 }
 
 type agentHooks struct {
-	mu              sync.Mutex
-	next            uint64
-	apps            []*hookApp
-	waiting         map[uint64]*pendingHook
-	attached        chan struct{}
-	pending         int
-	starter, status string
-	relayed         bool
-	relay           remenv.AskRelay
-	told            *toldKeeper
-	over, line      []byte
-	ended           bool
+	mu                sync.Mutex
+	next              uint64
+	apps              []*hookApp
+	waiting           map[uint64]*pendingHook
+	attached          chan struct{}
+	pending           int
+	starter, status   string
+	relayed, followed bool
+	relay             remenv.AskRelay
+	told              *toldKeeper
+	over, line        []byte
+	ended             bool
 }
 
 func toldRaw(event string, body []byte) []byte {
@@ -335,7 +336,7 @@ func (h *agentHooks) statusNow() string {
 func (h *agentHooks) stateNow() (status string, away bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.relayed {
+	if !h.relayed || h.followed {
 		return h.status, false
 	}
 	if !slices.ContainsFunc(h.apps, func(a *hookApp) bool { return a.device == h.starter }) {
@@ -360,6 +361,31 @@ func (h *agentHooks) relayState(from *hookApp, state string) {
 		if a != from {
 			h.send(a, &remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_State{State: &remenvv1.AgentState{State: state, ByName: from.name}}})
 		}
+	}
+}
+
+const agentStateEvent = "bento-agent-state"
+
+func (s *Server) containerSays(h *agentHooks, body []byte, starterName string) {
+	var b struct {
+		State string `json:"state"`
+	}
+	if json.Unmarshal(body, &b) != nil || b.State != remenv.AgentWorking && b.State != remenv.AgentAsking && b.State != remenv.AgentIdle {
+		return
+	}
+	h.mu.Lock()
+	if !h.relayed {
+		h.mu.Unlock()
+		return
+	}
+	h.status, h.followed = b.State, true
+	var tell []*hookApp
+	if !slices.ContainsFunc(h.apps, func(a *hookApp) bool { return a.device == h.starter }) {
+		tell = slices.Clone(h.apps)
+	}
+	h.mu.Unlock()
+	for _, a := range tell {
+		h.send(a, &remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_State{State: &remenvv1.AgentState{State: b.State, ByName: starterName}}})
 	}
 }
 
@@ -588,7 +614,20 @@ func (s *Server) serveHook(c net.Conn, uid uint32, h *agentHooks) {
 		return
 	}
 	var req hookRequest
-	if err := json.NewDecoder(io.LimitReader(c, 4<<20)).Decode(&req); err != nil || !remenv.AgentHook(req.Event) {
+	if err := json.NewDecoder(io.LimitReader(c, 4<<20)).Decode(&req); err != nil {
+		return
+	}
+	if req.Event == agentStateEvent {
+		h.mu.Lock()
+		starter := h.starter
+		h.mu.Unlock()
+		s.mu.Lock()
+		name := s.deviceNames[starter]
+		s.mu.Unlock()
+		s.containerSays(h, req.Body, name)
+		return
+	}
+	if !remenv.AgentHook(req.Event) {
 		return
 	}
 	_, _ = c.Write(h.call(req.Event, req.Body))
@@ -686,7 +725,10 @@ func sendHook(sock, event string, in io.Reader, out io.Writer) error {
 
 func AskTyped(req agent.TypedRequest, _ time.Duration) (agent.TypedLaunch, error) {
 	var l agent.TypedLaunch
-	req.Files = startFilesHere()
+	req.Files = typedFilesOf(os.Environ(), func(p string) bool {
+		_, err := os.Stat(p)
+		return err == nil
+	})
 	body, err := json.Marshal(req)
 	if err != nil {
 		return l, err
@@ -706,11 +748,18 @@ func AskTyped(req agent.TypedRequest, _ time.Duration) (agent.TypedLaunch, error
 	return l, nil
 }
 
-func startFilesHere() []string {
+func typedFilesOf(environ []string, exists func(string) bool) []string {
 	var out []string
-	for _, f := range []string{remenv.AgentStartSettings, remenv.AgentStartMCP} {
-		if _, err := os.Stat(f); err == nil {
+	for _, f := range []string{remenv.AgentStartSettings, remenv.AgentStartMCP, remenv.AgentStartOpencode} {
+		if exists(f) {
 			out = append(out, f)
+		}
+	}
+	for _, kv := range environ {
+		if name, ok := strings.CutPrefix(kv, codexProfileVar+"="); ok {
+			if p := remenv.AgentCodexProfile(name); p != "" && exists(p) {
+				out = append(out, p)
+			}
 		}
 	}
 	return out

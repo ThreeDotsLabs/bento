@@ -48,7 +48,7 @@ func openOperation(op git.Operation) string {
 	return map[git.Operation]string{git.Rebasing: "rebase", git.Merging: "merge", git.CherryPicking: "cherry-pick", git.Reverting: "revert"}[op]
 }
 
-func RunUpdate(fsys files.FS, ctx context.Context, r git.Real, u Update, began func(UpdateStep, time.Time)) UpdateResult {
+func RunUpdate(fsys files.FS, ctx context.Context, r git.Real, u Update, hooks string, began func(UpdateStep, time.Time)) UpdateResult {
 	var res UpdateResult
 	h, err := r.Head(ctx)
 	if err != nil {
@@ -111,14 +111,14 @@ func RunUpdate(fsys files.FS, ctx context.Context, r git.Real, u Update, began f
 	runAs := mergeRunsAs(ctx, r, h.Oid, res.Onto, u.How)
 	_ = keepOwnUpdate(fsys, ctx, r, OwnUpdate{Op: updateOp(u.How), From: res.Before, Onto: res.Onto, Began: time.Now(), Main: mainWithDirty(ctx, r, u.Main)})
 	defer settleOwnUpdate(fsys, ctx, r)
-	res.Output, err = runMerge(ctx, r, u.Ref, res.Onto, runAs)
+	res.Output, err = runMerge(ctx, r, u.Ref, res.Onto, runAs, hooks)
 	if err != nil && runAs == git.MergeFastForward && u.How == git.MergeCommit && res.Onto != "" {
 		if now, herr := r.Head(ctx); herr == nil && now.Open == git.NoOperation && now.Oid != h.Oid {
 			if lookStops(ctx, r, now.Oid, git.Oid(res.Onto), u, &res) {
 				return res
 			}
 			res.Before = string(now.Oid)
-			res.Output, err = runMerge(ctx, r, u.Ref, res.Onto, git.MergeCommit)
+			res.Output, err = runMerge(ctx, r, u.Ref, res.Onto, git.MergeCommit, hooks)
 		}
 	}
 	if err != nil {
@@ -146,8 +146,8 @@ func settleOwnUpdate(fsys files.FS, ctx context.Context, r git.Real) {
 	}
 }
 
-func runMerge(ctx context.Context, r git.Real, ref, at string, how git.MergeHow) (string, error) {
-	op := r.Merge(ctx, git.Ref(ref), git.Oid(at), how)
+func runMerge(ctx context.Context, r git.Real, ref, at string, how git.MergeHow, hooks string) (string, error) {
+	op := r.Merge(ctx, git.Ref(ref), git.Oid(at), how, hooks)
 	var out strings.Builder
 	for e := range op.Events() {
 		if o, ok := e.(git.Output); ok {

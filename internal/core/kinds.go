@@ -9,7 +9,7 @@ import (
 var approvalKinds = []ApprovalKind{
 	KindUseSpace, KindAddRemote, KindCreateWorktree,
 	KindReply, KindComment, KindReview, KindMergePR, KindRequestReview,
-	KindSendPrompt, KindRestartAgent, KindMoveAccount, KindMoveAgent, KindSetBudget, KindKillAgent, KindCloseTab, KindRename,
+	KindSendPrompt, KindRestartAgent, KindMoveAccount, KindMoveAgent, KindSetBudget, KindKillAgent, KindCloseTab, KindRename, KindFormatFile,
 	KindRemoveWorktree, KindMoveChanges,
 	KindRollback, KindTrackFiles, KindUpdateWorktree, KindRewriteCommits, KindUpdatePR, KindRunCI,
 	KindUpdateIssue, KindOpenIssue, KindShareFeedback, KindStarBento,
@@ -72,6 +72,7 @@ var (
 		KindKillAgent:          "nothing is typed or sent: the agent stops",
 		KindCloseTab:           "nothing is typed or sent: the tab closes",
 		KindRename:             "a name stays in bento",
+		KindFormatFile:         "a worktree's file is formatted on disk by its language server, as Reformat File does",
 		KindRemoveWorktree:     "nothing is sent: the checkout leaves the disk",
 		KindMoveChanges:        "the files move between two checkouts on this Mac",
 		KindReviewRule:         "a review rule ranks files in bento only",

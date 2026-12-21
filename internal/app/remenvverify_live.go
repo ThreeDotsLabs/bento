@@ -17,6 +17,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/image"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/probe"
 )
 
 type remEnvVerifyRun struct {
@@ -52,7 +53,7 @@ func (a *App) setRemEnvVerifyRun(id core.ID, run isolation.Run) {
 	st.verifyRuns[id] = remEnvVerifyRun{run: run}
 }
 
-func (a *App) runRemEnvVerify(h core.RemEnv, spec remenv.AgentSpec, pkgs []string, of, space string, asked core.ID) {
+func (a *App) runRemEnvVerify(h core.RemEnv, spec remenv.AgentSpec, pkgs []string, of, space string, asked core.ID, sb core.Sandbox) {
 	id := h.ID
 	st := a.remEnvsState()
 	live := h.Revision >= remenvapi.VerifyStreamSince
@@ -130,6 +131,9 @@ func (a *App) runRemEnvVerify(h core.RemEnv, spec remenv.AgentSpec, pkgs []strin
 					})
 				}
 			}
+			if err := remEnvNetHeld(spec.Network, cmp.Or(answered.Load(), h.Revision), h); err != nil {
+				return err
+			}
 			if spec.WorktreeDir == "" {
 				there := cmp.Or(answered.Load(), h.Revision)
 				if there != 0 && there < remenvapi.ScratchVerifySince {
@@ -165,7 +169,7 @@ func (a *App) runRemEnvVerify(h core.RemEnv, spec remenv.AgentSpec, pkgs []strin
 				if e.Check != nil {
 					checks = append(checks, *e.Check)
 				}
-				change(func(r *isolation.Run) { remEnvVerifyEvent(r, e, spec.RepoDir, a.now()) })
+				change(func(r *isolation.Run) { remEnvVerifyEvent(r, e, spec.RepoDir, sb, a.now()) })
 			})
 		}()
 		a.post(func() {
@@ -178,7 +182,7 @@ func (a *App) runRemEnvVerify(h core.RemEnv, spec remenv.AgentSpec, pkgs []strin
 			v := remenv.Isolation{At: now, Worktree: of, Checks: checks}
 			if !live && err == nil {
 				for _, c := range checks {
-					remEnvVerifyEvent(&vr.run, remenv.VerifyEvent{Check: &c}, spec.RepoDir, now)
+					remEnvVerifyEvent(&vr.run, remenv.VerifyEvent{Check: &c}, spec.RepoDir, sb, now)
 				}
 			}
 			if err == nil {
@@ -237,7 +241,7 @@ func (a *App) keepRemEnvUnverified(id, asked core.ID, failed bool, now time.Time
 	}
 }
 
-func remEnvVerifyEvent(r *isolation.Run, e remenv.VerifyEvent, folder string, now time.Time) {
+func remEnvVerifyEvent(r *isolation.Run, e remenv.VerifyEvent, folder string, sb core.Sandbox, now time.Time) {
 	if len(e.IDs) > 0 {
 		r.Checks = isolation.RemEnvChecks(e.IDs, r.On)
 	}
@@ -271,6 +275,10 @@ func remEnvVerifyEvent(r *isolation.Run, e remenv.VerifyEvent, folder string, no
 	why := c.Why
 	if why == "" && !c.Held {
 		why = c.Detail
+	}
+	if try := isolation.RemEnvTry(id); try != "" && !c.Held {
+		sb.Type = core.SandboxDocker
+		o, why = isolation.MacOutcome(sandbox.JudgeOne(probe.Attempt{Name: try, Why: why}, sb, r.Space))
 	}
 	if id != "" {
 		if _, known := isolation.RemEnvCheck(id, r.On); known && !r.Has(id) {

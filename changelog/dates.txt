@@ -1,0 +1,5 @@
+# The day each version came out, which the changelog shows:
+#   version  date (UTC)
+0.2.0 2026-12-17
+0.2.1 2026-12-17
+0.2.2 2026-12-21

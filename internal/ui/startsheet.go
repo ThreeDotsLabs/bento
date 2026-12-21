@@ -1561,5 +1561,5 @@ func (u *UI) writeWithConcierge(card core.ApprovalCard, row, use core.ApprovalIt
 	}
 	u.sink.Push(core.CancelStartWork{At: u.now})
 	u.ShowConcierge()
-	u.sink.Push(core.ConciergeType{Text: text, Submit: true})
+	u.sink.Push(core.ConciergeType{Text: text, Submit: true, Typed: core.TypedStartWork})
 }

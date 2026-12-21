@@ -145,7 +145,7 @@ func (a *App) signInBridge(endpoint, id string) term.Options {
 	if a.Sandbox.Terminal != nil {
 		return a.Sandbox.Terminal(t)
 	}
-	return term.Options{Command: a.SelfBinary, Args: bridgeArgs(t, ""), Dir: a.Files.TempDir()}
+	return bridgeOptions(a.SelfBinary, t, "")
 }
 
 func agentPlaceStatus() []string {

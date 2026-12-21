@@ -137,9 +137,9 @@ func LetsOf(key, old, new string, d Direction) Lets {
 		return say("Bento", "reads "+name(codeHostKindKey, key)+" as a GitLab and sends it the token in GITLAB_TOKEN, if you set one", "it signs in with nothing else: a token of yours for it is pasted in Settings › GitLab")
 	case r.Key == "opencode.sign_in_in_sandboxes":
 		if !looser {
-			return say("new OpenCode tabs in sandboxes and on remote environments", "no longer get a copy of OpenCode's sign-ins on this Mac", "existing copies stay until you remove them")
+			return say("new OpenCode tabs in sandboxes and on remote environments", "no longer get a copy of the API keys OpenCode has on this Mac", "existing copies stay until you remove them; your OpenCode account still works in sandboxes on this Mac")
 		}
-		return say("every OpenCode tab started in a sandbox or on a remote environment, in every space", "gets a copy of OpenCode's sign-ins from this Mac, kept there until removed", "Anthropic and OpenAI models still use bento's accounts")
+		return say("every OpenCode tab started in a sandbox or on a remote environment, in every space", "gets a copy of the API keys OpenCode has on this Mac, kept there until removed", "GitHub Copilot and ChatGPT sign-ins aren't copied; Anthropic and OpenAI models still use bento's accounts")
 	case r.Key == "github.viewed_sync":
 		if !looser {
 			return say("bento", "no longer ticks GitHub's Viewed box with your ✓", "")

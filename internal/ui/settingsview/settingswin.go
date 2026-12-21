@@ -117,9 +117,6 @@ func (u *SettingsView) spaceHeld(d SettingsDialog) (heldValue, bool) {
 	if f := d.Agent(); f.DirHeld() {
 		return heldValue{tab: uiview.SpaceTabAgent, what: "Starts in " + f.Values().Dir, why: f.dirErr}, true
 	}
-	if f := d.Sandbox(); f.NetworkHeld() {
-		return heldValue{tab: uiview.SpaceTabSandbox, what: "Runs in " + uiview.PresetName(f.Sb.Type), why: f.Sb.Type.Name() + " needs a network"}, true
-	}
 	if title, typed, why := u.toolHeld(d.Target()); why != "" {
 		what := title + "'s version"
 		if typed != "" {
@@ -251,6 +248,16 @@ func (u *SettingsView) OpenSpaceSettingsOn(sp core.Space, tab uiview.SpaceTab) {
 	u.ShowSpacePage(sp, tab)
 }
 
+func (u *SettingsView) OpenSpaceSettingsAt(sp core.Space, tab uiview.SpaceTab, key string) {
+	u.OpenSpaceSettingsOn(sp, tab)
+	u.ShowPaneOf(sp, key)
+	u.Settings.Win.Jump = uiview.SpaceJump{Pending: true, Space: sp.ID, Tab: tab, Key: key}
+}
+
+func (u *SettingsView) OpenSpaceSettingsRow(sp core.Space, key string) {
+	u.OpenSpaceSettingsAt(sp, uiview.TabOfKey(key), key)
+}
+
 func (u *SettingsView) OpenSpaceSettings(sp core.Space) {
 	u.OpenSpaceSettingsOn(sp, uiview.SpaceTabOverview)
 }
@@ -293,6 +300,15 @@ func (u *SettingsView) ShowSpacePage(sp core.Space, tab uiview.SpaceTab) {
 }
 
 func (u *SettingsView) SeedSettings() {
+	if d := u.ShownDialog(); d != nil && d.Kind() == uiview.DialogNewSpace && d.IsDraft() {
+		u.CountUse(func(c *reportpb.Usage) { c.NewSpace.SettingsOpenedOver++ })
+		u.StackDialog(u.seedSettings)
+		return
+	}
+	u.seedSettings()
+}
+
+func (u *SettingsView) seedSettings() {
 	was := u.SettingsWas
 	u.SetDialog(u.NewDialog(uiview.DialogSettings, ""))
 	u.Settings = SettingsState{Page: u.Settings.Page, preset: u.Km().Preset, pending: map[keymap.Action]*string{}, rows: map[keymap.Action]*settingsRow{}}
@@ -693,6 +709,7 @@ type spaceFormVals struct {
 	agentTools bool
 	mcp        core.MCPSettings
 	rules      []core.MCPToolRule
+	changes    core.ChangeRules
 }
 
 func (u *SettingsView) spaceFormsSaved(d SettingsDialog) *spaceFormVals {
@@ -707,6 +724,7 @@ func (u *SettingsView) spaceFormsSaved(d SettingsDialog) *spaceFormVals {
 	deepCopy(d.Review().loaded, &v.review)
 	if sp, ok := u.State().Space(d.Target()); ok {
 		v.mcp = cloneMCP(sp.MCP)
+		v.changes = cloneChanges(sp.Changes)
 		for _, e := range d.MCP().edits {
 			was := u.State().RuleAt(sp.ID, e)
 			e.Rule = was.Rule
@@ -742,6 +760,7 @@ func (u *SettingsView) restoreSpaceForms(d SettingsDialog, v *spaceFormVals) {
 	if d.MCP().Loaded == d.Target() {
 		d.MCP().staged = cloneMCP(v.mcp)
 		d.MCP().edits = slices.Clone(v.rules)
+		d.MCP().changes = cloneChanges(v.changes)
 		d.MCP().edited++
 	}
 }
@@ -888,15 +907,13 @@ func (u *SettingsView) saveSpaceForms(d SettingsDialog, stay bool) bool {
 	if !d.IsDraft() {
 		d.MCP().saved()
 	}
-	if !d.Sandbox().NetworkHeld() {
-		deepCopy(d.Sandbox().Sb, &d.Sandbox().Loaded)
-		d.Sandbox().grants = nil
-		d.Sandbox().skillLinks, d.Sandbox().takeLinks = nil, false
-	}
+	deepCopy(d.Sandbox().Sb, &d.Sandbox().Loaded)
+	d.Sandbox().grants = nil
+	d.Sandbox().skillLinks, d.Sandbox().takeLinks = nil, false
 	d.Agent().settle()
 	d.Review().settle()
 	d.Worktrees().Loaded = d.Worktrees().value()
-	d.GitHub().loaded = cloneGrantRows(d.GitHub().rows)
+	d.GitHub().saved()
 	d.SetAgentToolsWas(d.AgentTools().Value)
 	if _, held := u.spaceHeld(d); !held {
 		d.SetUnsaved(false)

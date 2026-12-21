@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -33,40 +32,38 @@ type changesDiffOut struct {
 	Worktree string        `json:"worktree"`
 	Files    []fileDiffOut `json:"files"`
 	Note     string        `json:"note,omitempty"`
+	Hidden   []string      `json:"hidden,omitempty"`
 }
 
-func (a *App) changesDiff(ctx context.Context, caller concierge.Caller, raw json.RawMessage) (any, error) {
+func (a *App) getChanges(ctx context.Context, caller concierge.Caller, raw json.RawMessage) (any, error) {
 	var args changesArgs
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, err
 	}
-	var files []gitdiff.File
-	var dir, name string
+	var wt core.Worktree
+	var dir string
 	var side gitdiff.Side
 	var refused error
-	reading := false
+	hint := ""
+	var hides []terminalHide
 	if err := a.onLoop(ctx, func() {
-		if refused = a.notAnAgentTab(caller); refused != nil {
-			return
-		}
 		sc := a.scopeOf(caller.ID)
-		sp, wt, err := a.findSeenWorktree(sc, args.Worktree)
-		if err != nil {
+		var sp core.Space
+		var err error
+		if sp, wt, err = a.findSeenWorktree(sc, args.Worktree); err != nil {
 			refused = err
 			return
 		}
-		if caller.Agent() {
-			if refused = a.agentsDiff(sc, sp, wt); refused != nil {
+		if args.Diff && caller.Agent() {
+			if refused = a.readsCode(sc, sp); refused != nil {
 				return
 			}
+			hint = a.ownDiff(sc, wt)
 		}
-		ch, loaded := a.Changes(wt.ID)
-		if !loaded {
-			reading = true
-			return
+		if args.Diff {
+			hides = a.terminalHides(sc)
 		}
 		dir, _ = a.worktreeDir(wt.ID)
-		name, files = wt.DisplayName(), ch.Files
 		side = gitdiff.AgainstHead
 		if a.State.Settings.ChangesStaged {
 			side = gitdiff.Unstaged
@@ -74,14 +71,20 @@ func (a *App) changesDiff(ctx context.Context, caller concierge.Caller, raw json
 	}); err != nil {
 		return nil, err
 	}
-	switch {
-	case refused != nil:
+	if refused != nil {
 		return nil, refused
-	case reading:
-		return "Still reading the worktree's status; call get_changes again in a moment.", nil
 	}
+	ch, err := a.awaitChanges(ctx, wt)
+	if err != nil {
+		return nil, err
+	}
+	if !args.Diff {
+		return ch.Counts(), nil
+	}
+	name, files := wt.DisplayName(), ch.Files
 	out := changesDiffOut{Worktree: name, Files: []fileDiffOut{}}
 	size, left := 0, 0
+	var hidden []string
 	for _, f := range files {
 		if args.Path != "" && f.Path != args.Path {
 			continue
@@ -97,7 +100,7 @@ func (a *App) changesDiff(ctx context.Context, caller concierge.Caller, raw json
 			return nil, fmt.Errorf("reading %s's diff: %w", f.Path, err)
 		}
 		fo.Binary = d.Binary
-		fo.Diff = hunksText(d)
+		fo.Diff, hidden = hideTerminal(hunksText(d), hides, hidden)
 		if size+len(fo.Diff) > diffCap {
 			fo.Diff = cutAtLine(fo.Diff, diffCap-size) + "\n… cut here"
 			left++
@@ -111,18 +114,31 @@ func (a *App) changesDiff(ctx context.Context, caller concierge.Caller, raw json
 	if left > 0 {
 		out.Note = fmt.Sprintf("Cut at %d KB: %d of the files' hunks are not here, or not whole. Read one at a time with path.", diffCap>>10, left)
 	}
+	out.Hidden = hiddenWords(hidden)
+	if hint != "" {
+		out.Note = strings.TrimSpace(out.Note + " " + strings.ToUpper(hint[:1]) + hint[1:] + ".")
+	}
 	return out, nil
 }
 
-func (a *App) agentsDiff(sc toolScope, sp core.Space, wt core.Worktree) error {
-	if !sc.allows(sp.ID) {
-		return fmt.Errorf("%s is another of the user's spaces: you see its changed files, not its code (Space Settings › Sandbox › Your other spaces)", sp.Name)
+func otherPlace(own, wt core.Worktree) bool { return own.RemEnv != wt.RemEnv }
+
+func (a *App) readsCode(sc toolScope, sp core.Space) error {
+	if sc.allows(sp.ID) || sc.reach[sp.ID].Read {
+		return nil
 	}
+	return fmt.Errorf("you see what is in progress in %s, not its code: the user lets this space's agents read it with Read its files (Space Settings › Sandbox › Your other spaces)", sp.Name)
+}
+
+func (a *App) ownDiff(sc toolScope, wt core.Worktree) string {
 	_, own, _, _ := a.State.Pane(sc.pane)
-	if access := sc.access(wt.ID == own.ID); access == "" || access == "read" || access == "write" {
-		return errors.New("your sandbox reads " + wt.DisplayName() + ": run git diff there yourself (" + wt.Path + "); diff is for a worktree your sandbox can't read")
+	if otherPlace(own, wt) {
+		return ""
 	}
-	return nil
+	if access := sc.access(wt.ID == own.ID); access == "" || access == "read" || access == "write" {
+		return "git diff in " + wt.Path + " reads the same, in your own shell"
+	}
+	return ""
 }
 
 func hunksText(d gitdiff.FileDiff) string {

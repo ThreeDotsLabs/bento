@@ -112,10 +112,10 @@ func (r *RepoRecord) LastAllowed() time.Time {
 	return at
 }
 
-func (e *FileWaits) Error() string { return e.Space + "'s space.yml waits for you" }
+func (e *FileWaits) Error() string { return e.Space + "'s space.yml needs your review" }
 
 func (e *FileWaits) ToolWords() string {
-	return "Not started: " + e.Space + "'s space.yml waits for the user, in Settings › " + e.Space + " › Overview. Call again after they answer."
+	return "Not started: " + e.Space + "'s space.yml needs the user's review, in Settings › " + e.Space + " › Overview. Call again after they review it."
 }
 
 func FileWaitsOf(err error) *FileWaits {
@@ -281,3 +281,5 @@ func mergeRecords(rs []RepoRecord) []RepoRecord {
 	}
 	return out
 }
+
+func (e *NotAllowedError) SettingRow() string { return e.Key }

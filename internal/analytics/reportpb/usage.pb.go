@@ -260,6 +260,7 @@ type AppUsage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Update        *AppUpdate             `protobuf:"bytes,2,opt,name=update,proto3" json:"update,omitempty"`
 	Feedback      *AppFeedback           `protobuf:"bytes,3,opt,name=feedback,proto3" json:"feedback,omitempty"`
+	WindowFroze   *AppFreezes            `protobuf:"bytes,4,opt,name=window_froze,json=windowFroze,proto3" json:"window_froze,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -307,28 +308,47 @@ func (x *AppUsage) GetFeedback() *AppFeedback {
 	return nil
 }
 
-type AppFeedback struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Opened        uint32                 `protobuf:"varint,1,opt,name=opened,proto3" json:"opened,omitempty"`
-	Posted        uint32                 `protobuf:"varint,2,opt,name=posted,proto3" json:"posted,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+func (x *AppUsage) GetWindowFroze() *AppFreezes {
+	if x != nil {
+		return x.WindowFroze
+	}
+	return nil
 }
 
-func (x *AppFeedback) Reset() {
-	*x = AppFeedback{}
+type AppFreezes struct {
+	state                                 protoimpl.MessageState `protogen:"open.v1"`
+	WaitingForALock                       uint32                 `protobuf:"varint,1,opt,name=waiting_for_a_lock,json=waitingForALock,proto3" json:"waiting_for_a_lock,omitempty"`
+	InsideLibghostty                      uint32                 `protobuf:"varint,2,opt,name=inside_libghostty,json=insideLibghostty,proto3" json:"inside_libghostty,omitempty"`
+	BusyComputing                         uint32                 `protobuf:"varint,3,opt,name=busy_computing,json=busyComputing,proto3" json:"busy_computing,omitempty"`
+	WaitingForAProgramOrTheDisk           uint32                 `protobuf:"varint,4,opt,name=waiting_for_a_program_or_the_disk,json=waitingForAProgramOrTheDisk,proto3" json:"waiting_for_a_program_or_the_disk,omitempty"`
+	BentoStoppedAsAWhole                  uint32                 `protobuf:"varint,5,opt,name=bento_stopped_as_a_whole,json=bentoStoppedAsAWhole,proto3" json:"bento_stopped_as_a_whole,omitempty"`
+	ComputerBusy                          uint32                 `protobuf:"varint,6,opt,name=computer_busy,json=computerBusy,proto3" json:"computer_busy,omitempty"`
+	DrawingOnTheGpu                       uint32                 `protobuf:"varint,7,opt,name=drawing_on_the_gpu,json=drawingOnTheGpu,proto3" json:"drawing_on_the_gpu,omitempty"`
+	Unclear                               uint32                 `protobuf:"varint,8,opt,name=unclear,proto3" json:"unclear,omitempty"`
+	NotGivenACore                         uint32                 `protobuf:"varint,9,opt,name=not_given_a_core,json=notGivenACore,proto3" json:"not_given_a_core,omitempty"`
+	WaitingForMemory                      uint32                 `protobuf:"varint,10,opt,name=waiting_for_memory,json=waitingForMemory,proto3" json:"waiting_for_memory,omitempty"`
+	WaitingForDocker                      uint32                 `protobuf:"varint,11,opt,name=waiting_for_docker,json=waitingForDocker,proto3" json:"waiting_for_docker,omitempty"`
+	MainThreadStoppedAnswering            uint32                 `protobuf:"varint,12,opt,name=main_thread_stopped_answering,json=mainThreadStoppedAnswering,proto3" json:"main_thread_stopped_answering,omitempty"`
+	WaitingForMacosToTakeTheFrame         uint32                 `protobuf:"varint,13,opt,name=waiting_for_macos_to_take_the_frame,json=waitingForMacosToTakeTheFrame,proto3" json:"waiting_for_macos_to_take_the_frame,omitempty"`
+	WaitingForTheCompositorToTakeTheFrame uint32                 `protobuf:"varint,14,opt,name=waiting_for_the_compositor_to_take_the_frame,json=waitingForTheCompositorToTakeTheFrame,proto3" json:"waiting_for_the_compositor_to_take_the_frame,omitempty"`
+	unknownFields                         protoimpl.UnknownFields
+	sizeCache                             protoimpl.SizeCache
+}
+
+func (x *AppFreezes) Reset() {
+	*x = AppFreezes{}
 	mi := &file_bento_reports_v1_usage_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *AppFeedback) String() string {
+func (x *AppFreezes) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*AppFeedback) ProtoMessage() {}
+func (*AppFreezes) ProtoMessage() {}
 
-func (x *AppFeedback) ProtoReflect() protoreflect.Message {
+func (x *AppFreezes) ProtoReflect() protoreflect.Message {
 	mi := &file_bento_reports_v1_usage_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -340,8 +360,143 @@ func (x *AppFeedback) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-func (*AppFeedback) Descriptor() ([]byte, []int) {
+func (*AppFreezes) Descriptor() ([]byte, []int) {
 	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *AppFreezes) GetWaitingForALock() uint32 {
+	if x != nil {
+		return x.WaitingForALock
+	}
+	return 0
+}
+
+func (x *AppFreezes) GetInsideLibghostty() uint32 {
+	if x != nil {
+		return x.InsideLibghostty
+	}
+	return 0
+}
+
+func (x *AppFreezes) GetBusyComputing() uint32 {
+	if x != nil {
+		return x.BusyComputing
+	}
+	return 0
+}
+
+func (x *AppFreezes) GetWaitingForAProgramOrTheDisk() uint32 {
+	if x != nil {
+		return x.WaitingForAProgramOrTheDisk
+	}
+	return 0
+}
+
+func (x *AppFreezes) GetBentoStoppedAsAWhole() uint32 {
+	if x != nil {
+		return x.BentoStoppedAsAWhole
+	}
+	return 0
+}
+
+func (x *AppFreezes) GetComputerBusy() uint32 {
+	if x != nil {
+		return x.ComputerBusy
+	}
+	return 0
+}
+
+func (x *AppFreezes) GetDrawingOnTheGpu() uint32 {
+	if x != nil {
+		return x.DrawingOnTheGpu
+	}
+	return 0
+}
+
+func (x *AppFreezes) GetUnclear() uint32 {
+	if x != nil {
+		return x.Unclear
+	}
+	return 0
+}
+
+func (x *AppFreezes) GetNotGivenACore() uint32 {
+	if x != nil {
+		return x.NotGivenACore
+	}
+	return 0
+}
+
+func (x *AppFreezes) GetWaitingForMemory() uint32 {
+	if x != nil {
+		return x.WaitingForMemory
+	}
+	return 0
+}
+
+func (x *AppFreezes) GetWaitingForDocker() uint32 {
+	if x != nil {
+		return x.WaitingForDocker
+	}
+	return 0
+}
+
+func (x *AppFreezes) GetMainThreadStoppedAnswering() uint32 {
+	if x != nil {
+		return x.MainThreadStoppedAnswering
+	}
+	return 0
+}
+
+func (x *AppFreezes) GetWaitingForMacosToTakeTheFrame() uint32 {
+	if x != nil {
+		return x.WaitingForMacosToTakeTheFrame
+	}
+	return 0
+}
+
+func (x *AppFreezes) GetWaitingForTheCompositorToTakeTheFrame() uint32 {
+	if x != nil {
+		return x.WaitingForTheCompositorToTakeTheFrame
+	}
+	return 0
+}
+
+type AppFeedback struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Opened        uint32                 `protobuf:"varint,1,opt,name=opened,proto3" json:"opened,omitempty"`
+	Posted        uint32                 `protobuf:"varint,2,opt,name=posted,proto3" json:"posted,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AppFeedback) Reset() {
+	*x = AppFeedback{}
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AppFeedback) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AppFeedback) ProtoMessage() {}
+
+func (x *AppFeedback) ProtoReflect() protoreflect.Message {
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (*AppFeedback) Descriptor() ([]byte, []int) {
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *AppFeedback) GetOpened() uint32 {
@@ -361,14 +516,14 @@ func (x *AppFeedback) GetPosted() uint32 {
 type AppUpdate struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Installed     uint32                 `protobuf:"varint,1,opt,name=installed,proto3" json:"installed,omitempty"`
-	Failed        uint32                 `protobuf:"varint,2,opt,name=failed,proto3" json:"failed,omitempty"`
+	FailedBecause *AppUpdateFailed       `protobuf:"bytes,3,opt,name=failed_because,json=failedBecause,proto3" json:"failed_because,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AppUpdate) Reset() {
 	*x = AppUpdate{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[3]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -380,7 +535,7 @@ func (x *AppUpdate) String() string {
 func (*AppUpdate) ProtoMessage() {}
 
 func (x *AppUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[3]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -392,7 +547,7 @@ func (x *AppUpdate) ProtoReflect() protoreflect.Message {
 }
 
 func (*AppUpdate) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{3}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *AppUpdate) GetInstalled() uint32 {
@@ -402,9 +557,92 @@ func (x *AppUpdate) GetInstalled() uint32 {
 	return 0
 }
 
-func (x *AppUpdate) GetFailed() uint32 {
+func (x *AppUpdate) GetFailedBecause() *AppUpdateFailed {
 	if x != nil {
-		return x.Failed
+		return x.FailedBecause
+	}
+	return nil
+}
+
+type AppUpdateFailed struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	NothingNewer        uint32                 `protobuf:"varint,1,opt,name=nothing_newer,json=nothingNewer,proto3" json:"nothing_newer,omitempty"`
+	Download            uint32                 `protobuf:"varint,2,opt,name=download,proto3" json:"download,omitempty"`
+	ChecksumOrSignature uint32                 `protobuf:"varint,3,opt,name=checksum_or_signature,json=checksumOrSignature,proto3" json:"checksum_or_signature,omitempty"`
+	Homebrew            uint32                 `protobuf:"varint,4,opt,name=homebrew,proto3" json:"homebrew,omitempty"`
+	Replace             uint32                 `protobuf:"varint,5,opt,name=replace,proto3" json:"replace,omitempty"`
+	Other               uint32                 `protobuf:"varint,6,opt,name=other,proto3" json:"other,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *AppUpdateFailed) Reset() {
+	*x = AppUpdateFailed{}
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AppUpdateFailed) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AppUpdateFailed) ProtoMessage() {}
+
+func (x *AppUpdateFailed) ProtoReflect() protoreflect.Message {
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (*AppUpdateFailed) Descriptor() ([]byte, []int) {
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *AppUpdateFailed) GetNothingNewer() uint32 {
+	if x != nil {
+		return x.NothingNewer
+	}
+	return 0
+}
+
+func (x *AppUpdateFailed) GetDownload() uint32 {
+	if x != nil {
+		return x.Download
+	}
+	return 0
+}
+
+func (x *AppUpdateFailed) GetChecksumOrSignature() uint32 {
+	if x != nil {
+		return x.ChecksumOrSignature
+	}
+	return 0
+}
+
+func (x *AppUpdateFailed) GetHomebrew() uint32 {
+	if x != nil {
+		return x.Homebrew
+	}
+	return 0
+}
+
+func (x *AppUpdateFailed) GetReplace() uint32 {
+	if x != nil {
+		return x.Replace
+	}
+	return 0
+}
+
+func (x *AppUpdateFailed) GetOther() uint32 {
+	if x != nil {
+		return x.Other
 	}
 	return 0
 }
@@ -426,7 +664,7 @@ type AgentAccountsUsage struct {
 
 func (x *AgentAccountsUsage) Reset() {
 	*x = AgentAccountsUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[4]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -438,7 +676,7 @@ func (x *AgentAccountsUsage) String() string {
 func (*AgentAccountsUsage) ProtoMessage() {}
 
 func (x *AgentAccountsUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[4]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -450,7 +688,7 @@ func (x *AgentAccountsUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*AgentAccountsUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{4}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *AgentAccountsUsage) GetTestButtonPressed() *AccountTestResults {
@@ -527,7 +765,7 @@ type ConciergeAccountChosenFrom struct {
 
 func (x *ConciergeAccountChosenFrom) Reset() {
 	*x = ConciergeAccountChosenFrom{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[5]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -539,7 +777,7 @@ func (x *ConciergeAccountChosenFrom) String() string {
 func (*ConciergeAccountChosenFrom) ProtoMessage() {}
 
 func (x *ConciergeAccountChosenFrom) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[5]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -551,7 +789,7 @@ func (x *ConciergeAccountChosenFrom) ProtoReflect() protoreflect.Message {
 }
 
 func (*ConciergeAccountChosenFrom) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{5}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ConciergeAccountChosenFrom) GetUsagePopup() uint32 {
@@ -588,7 +826,7 @@ type AccountChosenFrom struct {
 
 func (x *AccountChosenFrom) Reset() {
 	*x = AccountChosenFrom{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[6]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -600,7 +838,7 @@ func (x *AccountChosenFrom) String() string {
 func (*AccountChosenFrom) ProtoMessage() {}
 
 func (x *AccountChosenFrom) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[6]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -612,7 +850,7 @@ func (x *AccountChosenFrom) ProtoReflect() protoreflect.Message {
 }
 
 func (*AccountChosenFrom) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{6}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *AccountChosenFrom) GetUsagePopup() uint32 {
@@ -660,7 +898,7 @@ type AccountTestResults struct {
 
 func (x *AccountTestResults) Reset() {
 	*x = AccountTestResults{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[7]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -672,7 +910,7 @@ func (x *AccountTestResults) String() string {
 func (*AccountTestResults) ProtoMessage() {}
 
 func (x *AccountTestResults) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[7]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -684,7 +922,7 @@ func (x *AccountTestResults) ProtoReflect() protoreflect.Message {
 }
 
 func (*AccountTestResults) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{7}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *AccountTestResults) GetPassed() uint32 {
@@ -713,13 +951,14 @@ type AccountTestFailed struct {
 	ProviderRefused      uint32                 `protobuf:"varint,8,opt,name=provider_refused,json=providerRefused,proto3" json:"provider_refused,omitempty"`
 	ProviderUnreachable  uint32                 `protobuf:"varint,9,opt,name=provider_unreachable,json=providerUnreachable,proto3" json:"provider_unreachable,omitempty"`
 	Other                uint32                 `protobuf:"varint,10,opt,name=other,proto3" json:"other,omitempty"`
+	AgentNotInstalled    uint32                 `protobuf:"varint,11,opt,name=agent_not_installed,json=agentNotInstalled,proto3" json:"agent_not_installed,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
 
 func (x *AccountTestFailed) Reset() {
 	*x = AccountTestFailed{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[8]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -731,7 +970,7 @@ func (x *AccountTestFailed) String() string {
 func (*AccountTestFailed) ProtoMessage() {}
 
 func (x *AccountTestFailed) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[8]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -743,7 +982,7 @@ func (x *AccountTestFailed) ProtoReflect() protoreflect.Message {
 }
 
 func (*AccountTestFailed) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{8}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *AccountTestFailed) GetSignInExpired() uint32 {
@@ -816,6 +1055,13 @@ func (x *AccountTestFailed) GetOther() uint32 {
 	return 0
 }
 
+func (x *AccountTestFailed) GetAgentNotInstalled() uint32 {
+	if x != nil {
+		return x.AgentNotInstalled
+	}
+	return 0
+}
+
 type AccountsSignIn struct {
 	state         protoimpl.MessageState  `protogen:"open.v1"`
 	SignedInFrom  *AccountsSignInSignedIn `protobuf:"bytes,1,opt,name=signed_in_from,json=signedInFrom,proto3" json:"signed_in_from,omitempty"`
@@ -827,7 +1073,7 @@ type AccountsSignIn struct {
 
 func (x *AccountsSignIn) Reset() {
 	*x = AccountsSignIn{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[9]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -839,7 +1085,7 @@ func (x *AccountsSignIn) String() string {
 func (*AccountsSignIn) ProtoMessage() {}
 
 func (x *AccountsSignIn) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[9]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -851,7 +1097,7 @@ func (x *AccountsSignIn) ProtoReflect() protoreflect.Message {
 }
 
 func (*AccountsSignIn) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{9}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *AccountsSignIn) GetSignedInFrom() *AccountsSignInSignedIn {
@@ -890,7 +1136,7 @@ type AccountsSignInSignedIn struct {
 
 func (x *AccountsSignInSignedIn) Reset() {
 	*x = AccountsSignInSignedIn{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[10]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -902,7 +1148,7 @@ func (x *AccountsSignInSignedIn) String() string {
 func (*AccountsSignInSignedIn) ProtoMessage() {}
 
 func (x *AccountsSignInSignedIn) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[10]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -914,7 +1160,7 @@ func (x *AccountsSignInSignedIn) ProtoReflect() protoreflect.Message {
 }
 
 func (*AccountsSignInSignedIn) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{10}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *AccountsSignInSignedIn) GetSettingsAccounts() uint32 {
@@ -980,7 +1226,7 @@ type AccountsSignInFailed struct {
 
 func (x *AccountsSignInFailed) Reset() {
 	*x = AccountsSignInFailed{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[11]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -992,7 +1238,7 @@ func (x *AccountsSignInFailed) String() string {
 func (*AccountsSignInFailed) ProtoMessage() {}
 
 func (x *AccountsSignInFailed) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[11]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1004,7 +1250,7 @@ func (x *AccountsSignInFailed) ProtoReflect() protoreflect.Message {
 }
 
 func (*AccountsSignInFailed) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{11}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *AccountsSignInFailed) GetAgentNotInstalled() uint32 {
@@ -1060,7 +1306,7 @@ type AccountsAgentMoved struct {
 
 func (x *AccountsAgentMoved) Reset() {
 	*x = AccountsAgentMoved{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[12]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1072,7 +1318,7 @@ func (x *AccountsAgentMoved) String() string {
 func (*AccountsAgentMoved) ProtoMessage() {}
 
 func (x *AccountsAgentMoved) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[12]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1084,7 +1330,7 @@ func (x *AccountsAgentMoved) ProtoReflect() protoreflect.Message {
 }
 
 func (*AccountsAgentMoved) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{12}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *AccountsAgentMoved) GetMovedFrom() *AccountMovedFrom {
@@ -1121,7 +1367,7 @@ type AccountMovedFrom struct {
 
 func (x *AccountMovedFrom) Reset() {
 	*x = AccountMovedFrom{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[13]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1133,7 +1379,7 @@ func (x *AccountMovedFrom) String() string {
 func (*AccountMovedFrom) ProtoMessage() {}
 
 func (x *AccountMovedFrom) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[13]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1145,7 +1391,7 @@ func (x *AccountMovedFrom) ProtoReflect() protoreflect.Message {
 }
 
 func (*AccountMovedFrom) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{13}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *AccountMovedFrom) GetUsagePopup() uint32 {
@@ -1193,7 +1439,7 @@ type AccountsBudget struct {
 
 func (x *AccountsBudget) Reset() {
 	*x = AccountsBudget{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[14]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1205,7 +1451,7 @@ func (x *AccountsBudget) String() string {
 func (*AccountsBudget) ProtoMessage() {}
 
 func (x *AccountsBudget) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[14]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1217,7 +1463,7 @@ func (x *AccountsBudget) ProtoReflect() protoreflect.Message {
 }
 
 func (*AccountsBudget) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{14}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *AccountsBudget) GetSet() uint32 {
@@ -1244,7 +1490,7 @@ type CodeHostSignInUsage struct {
 
 func (x *CodeHostSignInUsage) Reset() {
 	*x = CodeHostSignInUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[15]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1256,7 +1502,7 @@ func (x *CodeHostSignInUsage) String() string {
 func (*CodeHostSignInUsage) ProtoMessage() {}
 
 func (x *CodeHostSignInUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[15]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1268,7 +1514,7 @@ func (x *CodeHostSignInUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostSignInUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{15}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *CodeHostSignInUsage) GetSignedIn() *GitHostsSignedIn {
@@ -1295,7 +1541,7 @@ type GitHostsSignedIn struct {
 
 func (x *GitHostsSignedIn) Reset() {
 	*x = GitHostsSignedIn{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[16]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1307,7 +1553,7 @@ func (x *GitHostsSignedIn) String() string {
 func (*GitHostsSignedIn) ProtoMessage() {}
 
 func (x *GitHostsSignedIn) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[16]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1319,7 +1565,7 @@ func (x *GitHostsSignedIn) ProtoReflect() protoreflect.Message {
 }
 
 func (*GitHostsSignedIn) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{16}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GitHostsSignedIn) GetGithub() uint32 {
@@ -1337,20 +1583,22 @@ func (x *GitHostsSignedIn) GetGitlab() uint32 {
 }
 
 type GitHostsSignInFailed struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	DeniedInBrowser uint32                 `protobuf:"varint,1,opt,name=denied_in_browser,json=deniedInBrowser,proto3" json:"denied_in_browser,omitempty"`
-	CodeExpired     uint32                 `protobuf:"varint,2,opt,name=code_expired,json=codeExpired,proto3" json:"code_expired,omitempty"`
-	GlabFailed      uint32                 `protobuf:"varint,3,opt,name=glab_failed,json=glabFailed,proto3" json:"glab_failed,omitempty"`
-	TokenRefused    uint32                 `protobuf:"varint,4,opt,name=token_refused,json=tokenRefused,proto3" json:"token_refused,omitempty"`
-	TimedOut        uint32                 `protobuf:"varint,5,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
-	Other           uint32                 `protobuf:"varint,6,opt,name=other,proto3" json:"other,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state                   protoimpl.MessageState `protogen:"open.v1"`
+	DeniedInBrowser         uint32                 `protobuf:"varint,1,opt,name=denied_in_browser,json=deniedInBrowser,proto3" json:"denied_in_browser,omitempty"`
+	CodeExpired             uint32                 `protobuf:"varint,2,opt,name=code_expired,json=codeExpired,proto3" json:"code_expired,omitempty"`
+	GlabFailed              uint32                 `protobuf:"varint,3,opt,name=glab_failed,json=glabFailed,proto3" json:"glab_failed,omitempty"`
+	TokenRefused            uint32                 `protobuf:"varint,4,opt,name=token_refused,json=tokenRefused,proto3" json:"token_refused,omitempty"`
+	TimedOut                uint32                 `protobuf:"varint,5,opt,name=timed_out,json=timedOut,proto3" json:"timed_out,omitempty"`
+	Other                   uint32                 `protobuf:"varint,6,opt,name=other,proto3" json:"other,omitempty"`
+	CodeExpiredPageUnopened uint32                 `protobuf:"varint,7,opt,name=code_expired_page_unopened,json=codeExpiredPageUnopened,proto3" json:"code_expired_page_unopened,omitempty"`
+	CodeExpiredWindowClosed uint32                 `protobuf:"varint,8,opt,name=code_expired_window_closed,json=codeExpiredWindowClosed,proto3" json:"code_expired_window_closed,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *GitHostsSignInFailed) Reset() {
 	*x = GitHostsSignInFailed{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[17]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1362,7 +1610,7 @@ func (x *GitHostsSignInFailed) String() string {
 func (*GitHostsSignInFailed) ProtoMessage() {}
 
 func (x *GitHostsSignInFailed) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[17]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1374,7 +1622,7 @@ func (x *GitHostsSignInFailed) ProtoReflect() protoreflect.Message {
 }
 
 func (*GitHostsSignInFailed) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{17}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GitHostsSignInFailed) GetDeniedInBrowser() uint32 {
@@ -1419,6 +1667,20 @@ func (x *GitHostsSignInFailed) GetOther() uint32 {
 	return 0
 }
 
+func (x *GitHostsSignInFailed) GetCodeExpiredPageUnopened() uint32 {
+	if x != nil {
+		return x.CodeExpiredPageUnopened
+	}
+	return 0
+}
+
+func (x *GitHostsSignInFailed) GetCodeExpiredWindowClosed() uint32 {
+	if x != nil {
+		return x.CodeExpiredWindowClosed
+	}
+	return 0
+}
+
 type NewSpaceUsage struct {
 	state                 protoimpl.MessageState         `protogen:"open.v1"`
 	OpenedFrom            *NewSpaceOpened                `protobuf:"bytes,1,opt,name=opened_from,json=openedFrom,proto3" json:"opened_from,omitempty"`
@@ -1427,13 +1689,16 @@ type NewSpaceUsage struct {
 	CancelledWhileShowing *NewSpaceCancelledWhileShowing `protobuf:"bytes,4,opt,name=cancelled_while_showing,json=cancelledWhileShowing,proto3" json:"cancelled_while_showing,omitempty"`
 	Clone                 *NewSpaceClone                 `protobuf:"bytes,5,opt,name=clone,proto3" json:"clone,omitempty"`
 	InsideRepository      *NewSpaceInsideRepository      `protobuf:"bytes,6,opt,name=inside_repository,json=insideRepository,proto3" json:"inside_repository,omitempty"`
+	HandedToConcierge     uint32                         `protobuf:"varint,7,opt,name=handed_to_concierge,json=handedToConcierge,proto3" json:"handed_to_concierge,omitempty"`
+	SettingsOpenedOver    uint32                         `protobuf:"varint,8,opt,name=settings_opened_over,json=settingsOpenedOver,proto3" json:"settings_opened_over,omitempty"`
+	Choose                *NewSpaceChoose                `protobuf:"bytes,9,opt,name=choose,proto3" json:"choose,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
 
 func (x *NewSpaceUsage) Reset() {
 	*x = NewSpaceUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[18]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1445,7 +1710,7 @@ func (x *NewSpaceUsage) String() string {
 func (*NewSpaceUsage) ProtoMessage() {}
 
 func (x *NewSpaceUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[18]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1457,7 +1722,7 @@ func (x *NewSpaceUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*NewSpaceUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{18}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *NewSpaceUsage) GetOpenedFrom() *NewSpaceOpened {
@@ -1502,6 +1767,94 @@ func (x *NewSpaceUsage) GetInsideRepository() *NewSpaceInsideRepository {
 	return nil
 }
 
+func (x *NewSpaceUsage) GetHandedToConcierge() uint32 {
+	if x != nil {
+		return x.HandedToConcierge
+	}
+	return 0
+}
+
+func (x *NewSpaceUsage) GetSettingsOpenedOver() uint32 {
+	if x != nil {
+		return x.SettingsOpenedOver
+	}
+	return 0
+}
+
+func (x *NewSpaceUsage) GetChoose() *NewSpaceChoose {
+	if x != nil {
+		return x.Choose
+	}
+	return nil
+}
+
+type NewSpaceChoose struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Opened        uint32                 `protobuf:"varint,1,opt,name=opened,proto3" json:"opened,omitempty"`
+	Picked        uint32                 `protobuf:"varint,2,opt,name=picked,proto3" json:"picked,omitempty"`
+	Cancelled     uint32                 `protobuf:"varint,3,opt,name=cancelled,proto3" json:"cancelled,omitempty"`
+	Failed        uint32                 `protobuf:"varint,4,opt,name=failed,proto3" json:"failed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NewSpaceChoose) Reset() {
+	*x = NewSpaceChoose{}
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NewSpaceChoose) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NewSpaceChoose) ProtoMessage() {}
+
+func (x *NewSpaceChoose) ProtoReflect() protoreflect.Message {
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (*NewSpaceChoose) Descriptor() ([]byte, []int) {
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *NewSpaceChoose) GetOpened() uint32 {
+	if x != nil {
+		return x.Opened
+	}
+	return 0
+}
+
+func (x *NewSpaceChoose) GetPicked() uint32 {
+	if x != nil {
+		return x.Picked
+	}
+	return 0
+}
+
+func (x *NewSpaceChoose) GetCancelled() uint32 {
+	if x != nil {
+		return x.Cancelled
+	}
+	return 0
+}
+
+func (x *NewSpaceChoose) GetFailed() uint32 {
+	if x != nil {
+		return x.Failed
+	}
+	return 0
+}
+
 type NewSpaceInsideRepository struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	SheetsShown        uint32                 `protobuf:"varint,1,opt,name=sheets_shown,json=sheetsShown,proto3" json:"sheets_shown,omitempty"`
@@ -1514,7 +1867,7 @@ type NewSpaceInsideRepository struct {
 
 func (x *NewSpaceInsideRepository) Reset() {
 	*x = NewSpaceInsideRepository{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[19]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1526,7 +1879,7 @@ func (x *NewSpaceInsideRepository) String() string {
 func (*NewSpaceInsideRepository) ProtoMessage() {}
 
 func (x *NewSpaceInsideRepository) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[19]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1538,7 +1891,7 @@ func (x *NewSpaceInsideRepository) ProtoReflect() protoreflect.Message {
 }
 
 func (*NewSpaceInsideRepository) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{19}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *NewSpaceInsideRepository) GetSheetsShown() uint32 {
@@ -1574,13 +1927,15 @@ type NewSpaceOpened struct {
 	AppMenu       uint32                 `protobuf:"varint,1,opt,name=app_menu,json=appMenu,proto3" json:"app_menu,omitempty"`
 	SpacesWindow  uint32                 `protobuf:"varint,2,opt,name=spaces_window,json=spacesWindow,proto3" json:"spaces_window,omitempty"`
 	StartScreen   uint32                 `protobuf:"varint,3,opt,name=start_screen,json=startScreen,proto3" json:"start_screen,omitempty"`
+	ToolWindow    uint32                 `protobuf:"varint,4,opt,name=tool_window,json=toolWindow,proto3" json:"tool_window,omitempty"`
+	Overview      uint32                 `protobuf:"varint,5,opt,name=overview,proto3" json:"overview,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *NewSpaceOpened) Reset() {
 	*x = NewSpaceOpened{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[20]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1592,7 +1947,7 @@ func (x *NewSpaceOpened) String() string {
 func (*NewSpaceOpened) ProtoMessage() {}
 
 func (x *NewSpaceOpened) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[20]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1604,7 +1959,7 @@ func (x *NewSpaceOpened) ProtoReflect() protoreflect.Message {
 }
 
 func (*NewSpaceOpened) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{20}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *NewSpaceOpened) GetAppMenu() uint32 {
@@ -1628,6 +1983,20 @@ func (x *NewSpaceOpened) GetStartScreen() uint32 {
 	return 0
 }
 
+func (x *NewSpaceOpened) GetToolWindow() uint32 {
+	if x != nil {
+		return x.ToolWindow
+	}
+	return 0
+}
+
+func (x *NewSpaceOpened) GetOverview() uint32 {
+	if x != nil {
+		return x.Overview
+	}
+	return 0
+}
+
 type NewSpaceAdded struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Source        *NewSpaceAddedSource   `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
@@ -1638,7 +2007,7 @@ type NewSpaceAdded struct {
 
 func (x *NewSpaceAdded) Reset() {
 	*x = NewSpaceAdded{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[21]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1650,7 +2019,7 @@ func (x *NewSpaceAdded) String() string {
 func (*NewSpaceAdded) ProtoMessage() {}
 
 func (x *NewSpaceAdded) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[21]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1662,7 +2031,7 @@ func (x *NewSpaceAdded) ProtoReflect() protoreflect.Message {
 }
 
 func (*NewSpaceAdded) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{21}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *NewSpaceAdded) GetSource() *NewSpaceAddedSource {
@@ -1689,7 +2058,7 @@ type NewSpaceAddedSource struct {
 
 func (x *NewSpaceAddedSource) Reset() {
 	*x = NewSpaceAddedSource{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[22]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1701,7 +2070,7 @@ func (x *NewSpaceAddedSource) String() string {
 func (*NewSpaceAddedSource) ProtoMessage() {}
 
 func (x *NewSpaceAddedSource) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[22]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1713,7 +2082,7 @@ func (x *NewSpaceAddedSource) ProtoReflect() protoreflect.Message {
 }
 
 func (*NewSpaceAddedSource) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{22}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *NewSpaceAddedSource) GetFolder() uint32 {
@@ -1742,7 +2111,7 @@ type NewSpaceAddedSandbox struct {
 
 func (x *NewSpaceAddedSandbox) Reset() {
 	*x = NewSpaceAddedSandbox{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[23]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1754,7 +2123,7 @@ func (x *NewSpaceAddedSandbox) String() string {
 func (*NewSpaceAddedSandbox) ProtoMessage() {}
 
 func (x *NewSpaceAddedSandbox) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[23]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1766,7 +2135,7 @@ func (x *NewSpaceAddedSandbox) ProtoReflect() protoreflect.Message {
 }
 
 func (*NewSpaceAddedSandbox) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{23}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *NewSpaceAddedSandbox) GetNone() uint32 {
@@ -1809,7 +2178,7 @@ type NewSpaceAddFailed struct {
 
 func (x *NewSpaceAddFailed) Reset() {
 	*x = NewSpaceAddFailed{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[24]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1821,7 +2190,7 @@ func (x *NewSpaceAddFailed) String() string {
 func (*NewSpaceAddFailed) ProtoMessage() {}
 
 func (x *NewSpaceAddFailed) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[24]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1833,7 +2202,7 @@ func (x *NewSpaceAddFailed) ProtoReflect() protoreflect.Message {
 }
 
 func (*NewSpaceAddFailed) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{24}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *NewSpaceAddFailed) GetFolderMissing() uint32 {
@@ -1871,13 +2240,14 @@ type NewSpaceCancelledWhileShowing struct {
 	SandboxProblem uint32                 `protobuf:"varint,3,opt,name=sandbox_problem,json=sandboxProblem,proto3" json:"sandbox_problem,omitempty"`
 	FolderProblem  uint32                 `protobuf:"varint,4,opt,name=folder_problem,json=folderProblem,proto3" json:"folder_problem,omitempty"`
 	CloneProblem   uint32                 `protobuf:"varint,5,opt,name=clone_problem,json=cloneProblem,proto3" json:"clone_problem,omitempty"`
+	Untouched      uint32                 `protobuf:"varint,6,opt,name=untouched,proto3" json:"untouched,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
 
 func (x *NewSpaceCancelledWhileShowing) Reset() {
 	*x = NewSpaceCancelledWhileShowing{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[25]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1889,7 +2259,7 @@ func (x *NewSpaceCancelledWhileShowing) String() string {
 func (*NewSpaceCancelledWhileShowing) ProtoMessage() {}
 
 func (x *NewSpaceCancelledWhileShowing) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[25]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1901,7 +2271,7 @@ func (x *NewSpaceCancelledWhileShowing) ProtoReflect() protoreflect.Message {
 }
 
 func (*NewSpaceCancelledWhileShowing) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{25}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *NewSpaceCancelledWhileShowing) GetNoProblem() uint32 {
@@ -1939,6 +2309,13 @@ func (x *NewSpaceCancelledWhileShowing) GetCloneProblem() uint32 {
 	return 0
 }
 
+func (x *NewSpaceCancelledWhileShowing) GetUntouched() uint32 {
+	if x != nil {
+		return x.Untouched
+	}
+	return 0
+}
+
 type NewSpaceClone struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ok            uint32                 `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
@@ -1949,7 +2326,7 @@ type NewSpaceClone struct {
 
 func (x *NewSpaceClone) Reset() {
 	*x = NewSpaceClone{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[26]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1961,7 +2338,7 @@ func (x *NewSpaceClone) String() string {
 func (*NewSpaceClone) ProtoMessage() {}
 
 func (x *NewSpaceClone) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[26]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1973,7 +2350,7 @@ func (x *NewSpaceClone) ProtoReflect() protoreflect.Message {
 }
 
 func (*NewSpaceClone) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{26}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *NewSpaceClone) GetOk() uint32 {
@@ -2004,7 +2381,7 @@ type NewSpaceCloneFailed struct {
 
 func (x *NewSpaceCloneFailed) Reset() {
 	*x = NewSpaceCloneFailed{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[27]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2016,7 +2393,7 @@ func (x *NewSpaceCloneFailed) String() string {
 func (*NewSpaceCloneFailed) ProtoMessage() {}
 
 func (x *NewSpaceCloneFailed) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[27]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2028,7 +2405,7 @@ func (x *NewSpaceCloneFailed) ProtoReflect() protoreflect.Message {
 }
 
 func (*NewSpaceCloneFailed) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{27}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *NewSpaceCloneFailed) GetHostNotFound() uint32 {
@@ -2088,7 +2465,7 @@ type SpacesUsage struct {
 
 func (x *SpacesUsage) Reset() {
 	*x = SpacesUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[28]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2100,7 +2477,7 @@ func (x *SpacesUsage) String() string {
 func (*SpacesUsage) ProtoMessage() {}
 
 func (x *SpacesUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[28]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2112,7 +2489,7 @@ func (x *SpacesUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*SpacesUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{28}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *SpacesUsage) GetGitRemote() *SpacesGitRemote {
@@ -2174,7 +2551,7 @@ type SpacesRowsDragged struct {
 
 func (x *SpacesRowsDragged) Reset() {
 	*x = SpacesRowsDragged{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[29]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2186,7 +2563,7 @@ func (x *SpacesRowsDragged) String() string {
 func (*SpacesRowsDragged) ProtoMessage() {}
 
 func (x *SpacesRowsDragged) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[29]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2198,7 +2575,7 @@ func (x *SpacesRowsDragged) ProtoReflect() protoreflect.Message {
 }
 
 func (*SpacesRowsDragged) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{29}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *SpacesRowsDragged) GetSpace() uint32 {
@@ -2225,7 +2602,7 @@ type SpacesGitRemote struct {
 
 func (x *SpacesGitRemote) Reset() {
 	*x = SpacesGitRemote{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[30]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2237,7 +2614,7 @@ func (x *SpacesGitRemote) String() string {
 func (*SpacesGitRemote) ProtoMessage() {}
 
 func (x *SpacesGitRemote) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[30]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2249,7 +2626,7 @@ func (x *SpacesGitRemote) ProtoReflect() protoreflect.Message {
 }
 
 func (*SpacesGitRemote) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{30}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *SpacesGitRemote) GetAddFailed() uint32 {
@@ -2267,27 +2644,32 @@ func (x *SpacesGitRemote) GetAdded() uint32 {
 }
 
 type AgentsUsage struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	Started          *AgentsStarted         `protobuf:"bytes,1,opt,name=started,proto3" json:"started,omitempty"`
-	StartFailed      *AgentsStartFailed     `protobuf:"bytes,2,opt,name=start_failed,json=startFailed,proto3" json:"start_failed,omitempty"`
-	Restart          *AgentsRestart         `protobuf:"bytes,3,opt,name=restart,proto3" json:"restart,omitempty"`
-	PutToSleep       *AgentsPutToSleep      `protobuf:"bytes,4,opt,name=put_to_sleep,json=putToSleep,proto3" json:"put_to_sleep,omitempty"`
-	WokeUp           uint32                 `protobuf:"varint,5,opt,name=woke_up,json=wokeUp,proto3" json:"woke_up,omitempty"`
-	Closed           uint32                 `protobuf:"varint,6,opt,name=closed,proto3" json:"closed,omitempty"`
-	Interrupted      uint32                 `protobuf:"varint,7,opt,name=interrupted,proto3" json:"interrupted,omitempty"`
-	Renamed          uint32                 `protobuf:"varint,8,opt,name=renamed,proto3" json:"renamed,omitempty"`
-	InfoOpened       uint32                 `protobuf:"varint,9,opt,name=info_opened,json=infoOpened,proto3" json:"info_opened,omitempty"`
-	PromptsSent      uint32                 `protobuf:"varint,10,opt,name=prompts_sent,json=promptsSent,proto3" json:"prompts_sent,omitempty"`
-	NextThatNeedsYou uint32                 `protobuf:"varint,11,opt,name=next_that_needs_you,json=nextThatNeedsYou,proto3" json:"next_that_needs_you,omitempty"`
-	TurnsFinished    uint32                 `protobuf:"varint,12,opt,name=turns_finished,json=turnsFinished,proto3" json:"turns_finished,omitempty"`
-	NotifiedYou      uint32                 `protobuf:"varint,13,opt,name=notified_you,json=notifiedYou,proto3" json:"notified_you,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Started           *AgentsStarted         `protobuf:"bytes,1,opt,name=started,proto3" json:"started,omitempty"`
+	StartFailed       *AgentsStartFailed     `protobuf:"bytes,2,opt,name=start_failed,json=startFailed,proto3" json:"start_failed,omitempty"`
+	Restart           *AgentsRestart         `protobuf:"bytes,3,opt,name=restart,proto3" json:"restart,omitempty"`
+	PutToSleep        *AgentsPutToSleep      `protobuf:"bytes,4,opt,name=put_to_sleep,json=putToSleep,proto3" json:"put_to_sleep,omitempty"`
+	WokeUp            uint32                 `protobuf:"varint,5,opt,name=woke_up,json=wokeUp,proto3" json:"woke_up,omitempty"`
+	Closed            uint32                 `protobuf:"varint,6,opt,name=closed,proto3" json:"closed,omitempty"`
+	Interrupted       uint32                 `protobuf:"varint,7,opt,name=interrupted,proto3" json:"interrupted,omitempty"`
+	Renamed           uint32                 `protobuf:"varint,8,opt,name=renamed,proto3" json:"renamed,omitempty"`
+	InfoOpened        uint32                 `protobuf:"varint,9,opt,name=info_opened,json=infoOpened,proto3" json:"info_opened,omitempty"`
+	PromptsSent       uint32                 `protobuf:"varint,10,opt,name=prompts_sent,json=promptsSent,proto3" json:"prompts_sent,omitempty"`
+	NextThatNeedsYou  uint32                 `protobuf:"varint,11,opt,name=next_that_needs_you,json=nextThatNeedsYou,proto3" json:"next_that_needs_you,omitempty"`
+	TurnsFinished     uint32                 `protobuf:"varint,12,opt,name=turns_finished,json=turnsFinished,proto3" json:"turns_finished,omitempty"`
+	NotifiedYou       uint32                 `protobuf:"varint,13,opt,name=notified_you,json=notifiedYou,proto3" json:"notified_you,omitempty"`
+	Ready             uint32                 `protobuf:"varint,14,opt,name=ready,proto3" json:"ready,omitempty"`
+	Silent            uint32                 `protobuf:"varint,15,opt,name=silent,proto3" json:"silent,omitempty"`
+	ExitedBeforeReady uint32                 `protobuf:"varint,16,opt,name=exited_before_ready,json=exitedBeforeReady,proto3" json:"exited_before_ready,omitempty"`
+	StartAsks         *AgentsStartAsks       `protobuf:"bytes,17,opt,name=start_asks,json=startAsks,proto3" json:"start_asks,omitempty"`
+	RestartCause      *AgentsRestartCause    `protobuf:"bytes,18,opt,name=restart_cause,json=restartCause,proto3" json:"restart_cause,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *AgentsUsage) Reset() {
 	*x = AgentsUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[31]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2299,7 +2681,7 @@ func (x *AgentsUsage) String() string {
 func (*AgentsUsage) ProtoMessage() {}
 
 func (x *AgentsUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[31]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2311,7 +2693,7 @@ func (x *AgentsUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*AgentsUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{31}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *AgentsUsage) GetStarted() *AgentsStarted {
@@ -2405,18 +2787,54 @@ func (x *AgentsUsage) GetNotifiedYou() uint32 {
 	return 0
 }
 
+func (x *AgentsUsage) GetReady() uint32 {
+	if x != nil {
+		return x.Ready
+	}
+	return 0
+}
+
+func (x *AgentsUsage) GetSilent() uint32 {
+	if x != nil {
+		return x.Silent
+	}
+	return 0
+}
+
+func (x *AgentsUsage) GetExitedBeforeReady() uint32 {
+	if x != nil {
+		return x.ExitedBeforeReady
+	}
+	return 0
+}
+
+func (x *AgentsUsage) GetStartAsks() *AgentsStartAsks {
+	if x != nil {
+		return x.StartAsks
+	}
+	return nil
+}
+
+func (x *AgentsUsage) GetRestartCause() *AgentsRestartCause {
+	if x != nil {
+		return x.RestartCause
+	}
+	return nil
+}
+
 type AgentsStarted struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	Agent               *AgentsStartedAgent    `protobuf:"bytes,1,opt,name=agent,proto3" json:"agent,omitempty"`
 	Sandbox             *AgentsStartedSandbox  `protobuf:"bytes,2,opt,name=sandbox,proto3" json:"sandbox,omitempty"`
 	OnRemoteEnvironment uint32                 `protobuf:"varint,3,opt,name=on_remote_environment,json=onRemoteEnvironment,proto3" json:"on_remote_environment,omitempty"`
+	How                 *AgentsStartedHow      `protobuf:"bytes,4,opt,name=how,proto3" json:"how,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
 
 func (x *AgentsStarted) Reset() {
 	*x = AgentsStarted{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[32]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2428,7 +2846,7 @@ func (x *AgentsStarted) String() string {
 func (*AgentsStarted) ProtoMessage() {}
 
 func (x *AgentsStarted) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[32]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2440,7 +2858,7 @@ func (x *AgentsStarted) ProtoReflect() protoreflect.Message {
 }
 
 func (*AgentsStarted) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{32}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *AgentsStarted) GetAgent() *AgentsStartedAgent {
@@ -2464,6 +2882,198 @@ func (x *AgentsStarted) GetOnRemoteEnvironment() uint32 {
 	return 0
 }
 
+func (x *AgentsStarted) GetHow() *AgentsStartedHow {
+	if x != nil {
+		return x.How
+	}
+	return nil
+}
+
+type AgentsStartedHow struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	NewConversation uint32                 `protobuf:"varint,1,opt,name=new_conversation,json=newConversation,proto3" json:"new_conversation,omitempty"`
+	Resumed         uint32                 `protobuf:"varint,2,opt,name=resumed,proto3" json:"resumed,omitempty"`
+	Attached        uint32                 `protobuf:"varint,3,opt,name=attached,proto3" json:"attached,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *AgentsStartedHow) Reset() {
+	*x = AgentsStartedHow{}
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AgentsStartedHow) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AgentsStartedHow) ProtoMessage() {}
+
+func (x *AgentsStartedHow) ProtoReflect() protoreflect.Message {
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (*AgentsStartedHow) Descriptor() ([]byte, []int) {
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *AgentsStartedHow) GetNewConversation() uint32 {
+	if x != nil {
+		return x.NewConversation
+	}
+	return 0
+}
+
+func (x *AgentsStartedHow) GetResumed() uint32 {
+	if x != nil {
+		return x.Resumed
+	}
+	return 0
+}
+
+func (x *AgentsStartedHow) GetAttached() uint32 {
+	if x != nil {
+		return x.Attached
+	}
+	return 0
+}
+
+type AgentsStartAsks struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	McpServers      uint32                 `protobuf:"varint,1,opt,name=mcp_servers,json=mcpServers,proto3" json:"mcp_servers,omitempty"`
+	TrustFolder     uint32                 `protobuf:"varint,2,opt,name=trust_folder,json=trustFolder,proto3" json:"trust_folder,omitempty"`
+	ClaudeMdImports uint32                 `protobuf:"varint,3,opt,name=claude_md_imports,json=claudeMdImports,proto3" json:"claude_md_imports,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *AgentsStartAsks) Reset() {
+	*x = AgentsStartAsks{}
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AgentsStartAsks) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AgentsStartAsks) ProtoMessage() {}
+
+func (x *AgentsStartAsks) ProtoReflect() protoreflect.Message {
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (*AgentsStartAsks) Descriptor() ([]byte, []int) {
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *AgentsStartAsks) GetMcpServers() uint32 {
+	if x != nil {
+		return x.McpServers
+	}
+	return 0
+}
+
+func (x *AgentsStartAsks) GetTrustFolder() uint32 {
+	if x != nil {
+		return x.TrustFolder
+	}
+	return 0
+}
+
+func (x *AgentsStartAsks) GetClaudeMdImports() uint32 {
+	if x != nil {
+		return x.ClaudeMdImports
+	}
+	return 0
+}
+
+type AgentsRestartCause struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Asked              uint32                 `protobuf:"varint,1,opt,name=asked,proto3" json:"asked,omitempty"`
+	AfterAnswer        uint32                 `protobuf:"varint,2,opt,name=after_answer,json=afterAnswer,proto3" json:"after_answer,omitempty"`
+	AfterSetting       uint32                 `protobuf:"varint,3,opt,name=after_setting,json=afterSetting,proto3" json:"after_setting,omitempty"`
+	AfterAccountChange uint32                 `protobuf:"varint,4,opt,name=after_account_change,json=afterAccountChange,proto3" json:"after_account_change,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *AgentsRestartCause) Reset() {
+	*x = AgentsRestartCause{}
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AgentsRestartCause) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AgentsRestartCause) ProtoMessage() {}
+
+func (x *AgentsRestartCause) ProtoReflect() protoreflect.Message {
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (*AgentsRestartCause) Descriptor() ([]byte, []int) {
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *AgentsRestartCause) GetAsked() uint32 {
+	if x != nil {
+		return x.Asked
+	}
+	return 0
+}
+
+func (x *AgentsRestartCause) GetAfterAnswer() uint32 {
+	if x != nil {
+		return x.AfterAnswer
+	}
+	return 0
+}
+
+func (x *AgentsRestartCause) GetAfterSetting() uint32 {
+	if x != nil {
+		return x.AfterSetting
+	}
+	return 0
+}
+
+func (x *AgentsRestartCause) GetAfterAccountChange() uint32 {
+	if x != nil {
+		return x.AfterAccountChange
+	}
+	return 0
+}
+
 type AgentsStartedAgent struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ClaudeCode    uint32                 `protobuf:"varint,1,opt,name=claude_code,json=claudeCode,proto3" json:"claude_code,omitempty"`
@@ -2476,7 +3086,7 @@ type AgentsStartedAgent struct {
 
 func (x *AgentsStartedAgent) Reset() {
 	*x = AgentsStartedAgent{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[33]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2488,7 +3098,7 @@ func (x *AgentsStartedAgent) String() string {
 func (*AgentsStartedAgent) ProtoMessage() {}
 
 func (x *AgentsStartedAgent) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[33]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2500,7 +3110,7 @@ func (x *AgentsStartedAgent) ProtoReflect() protoreflect.Message {
 }
 
 func (*AgentsStartedAgent) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{33}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *AgentsStartedAgent) GetClaudeCode() uint32 {
@@ -2543,7 +3153,7 @@ type AgentsStartedSandbox struct {
 
 func (x *AgentsStartedSandbox) Reset() {
 	*x = AgentsStartedSandbox{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[34]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2555,7 +3165,7 @@ func (x *AgentsStartedSandbox) String() string {
 func (*AgentsStartedSandbox) ProtoMessage() {}
 
 func (x *AgentsStartedSandbox) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[34]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2567,7 +3177,7 @@ func (x *AgentsStartedSandbox) ProtoReflect() protoreflect.Message {
 }
 
 func (*AgentsStartedSandbox) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{34}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *AgentsStartedSandbox) GetNone() uint32 {
@@ -2612,7 +3222,7 @@ type AgentsStartFailed struct {
 
 func (x *AgentsStartFailed) Reset() {
 	*x = AgentsStartFailed{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[35]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2624,7 +3234,7 @@ func (x *AgentsStartFailed) String() string {
 func (*AgentsStartFailed) ProtoMessage() {}
 
 func (x *AgentsStartFailed) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[35]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2636,7 +3246,7 @@ func (x *AgentsStartFailed) ProtoReflect() protoreflect.Message {
 }
 
 func (*AgentsStartFailed) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{35}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *AgentsStartFailed) GetNotInstalled() uint32 {
@@ -2691,7 +3301,7 @@ type AgentsRestart struct {
 
 func (x *AgentsRestart) Reset() {
 	*x = AgentsRestart{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[36]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2703,7 +3313,7 @@ func (x *AgentsRestart) String() string {
 func (*AgentsRestart) ProtoMessage() {}
 
 func (x *AgentsRestart) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[36]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2715,7 +3325,7 @@ func (x *AgentsRestart) ProtoReflect() protoreflect.Message {
 }
 
 func (*AgentsRestart) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{36}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *AgentsRestart) GetOk() uint32 {
@@ -2743,7 +3353,7 @@ type AgentsPutToSleep struct {
 
 func (x *AgentsPutToSleep) Reset() {
 	*x = AgentsPutToSleep{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[37]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2755,7 +3365,7 @@ func (x *AgentsPutToSleep) String() string {
 func (*AgentsPutToSleep) ProtoMessage() {}
 
 func (x *AgentsPutToSleep) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[37]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2767,7 +3377,7 @@ func (x *AgentsPutToSleep) ProtoReflect() protoreflect.Message {
 }
 
 func (*AgentsPutToSleep) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{37}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *AgentsPutToSleep) GetAsked() uint32 {
@@ -2804,7 +3414,7 @@ type SandboxesUsage struct {
 
 func (x *SandboxesUsage) Reset() {
 	*x = SandboxesUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[38]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2816,7 +3426,7 @@ func (x *SandboxesUsage) String() string {
 func (*SandboxesUsage) ProtoMessage() {}
 
 func (x *SandboxesUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[38]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2828,7 +3438,7 @@ func (x *SandboxesUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*SandboxesUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{38}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *SandboxesUsage) GetStartFailed() *SandboxesStartFailed {
@@ -2877,7 +3487,7 @@ type SandboxesStartStopped struct {
 
 func (x *SandboxesStartStopped) Reset() {
 	*x = SandboxesStartStopped{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[39]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2889,7 +3499,7 @@ func (x *SandboxesStartStopped) String() string {
 func (*SandboxesStartStopped) ProtoMessage() {}
 
 func (x *SandboxesStartStopped) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[39]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2901,7 +3511,7 @@ func (x *SandboxesStartStopped) ProtoReflect() protoreflect.Message {
 }
 
 func (*SandboxesStartStopped) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{39}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *SandboxesStartStopped) GetAtStep() *SandboxesStoppedAtStep {
@@ -2945,7 +3555,7 @@ type SandboxesStoppedAtStep struct {
 
 func (x *SandboxesStoppedAtStep) Reset() {
 	*x = SandboxesStoppedAtStep{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[40]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2957,7 +3567,7 @@ func (x *SandboxesStoppedAtStep) String() string {
 func (*SandboxesStoppedAtStep) ProtoMessage() {}
 
 func (x *SandboxesStoppedAtStep) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[40]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2969,7 +3579,7 @@ func (x *SandboxesStoppedAtStep) ProtoReflect() protoreflect.Message {
 }
 
 func (*SandboxesStoppedAtStep) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{40}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *SandboxesStoppedAtStep) GetVm() uint32 {
@@ -3068,7 +3678,7 @@ type SandboxesStoppedCause struct {
 
 func (x *SandboxesStoppedCause) Reset() {
 	*x = SandboxesStoppedCause{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[41]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3080,7 +3690,7 @@ func (x *SandboxesStoppedCause) String() string {
 func (*SandboxesStoppedCause) ProtoMessage() {}
 
 func (x *SandboxesStoppedCause) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[41]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3092,7 +3702,7 @@ func (x *SandboxesStoppedCause) ProtoReflect() protoreflect.Message {
 }
 
 func (*SandboxesStoppedCause) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{41}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *SandboxesStoppedCause) GetSpaceSetting() uint32 {
@@ -3140,7 +3750,7 @@ type SandboxesStoppedThen struct {
 
 func (x *SandboxesStoppedThen) Reset() {
 	*x = SandboxesStoppedThen{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[42]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3152,7 +3762,7 @@ func (x *SandboxesStoppedThen) String() string {
 func (*SandboxesStoppedThen) ProtoMessage() {}
 
 func (x *SandboxesStoppedThen) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[42]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3164,7 +3774,7 @@ func (x *SandboxesStoppedThen) ProtoReflect() protoreflect.Message {
 }
 
 func (*SandboxesStoppedThen) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{42}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *SandboxesStoppedThen) GetFixedFromItsScreen() uint32 {
@@ -3249,7 +3859,7 @@ type SandboxesStartFailed struct {
 
 func (x *SandboxesStartFailed) Reset() {
 	*x = SandboxesStartFailed{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[43]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3261,7 +3871,7 @@ func (x *SandboxesStartFailed) String() string {
 func (*SandboxesStartFailed) ProtoMessage() {}
 
 func (x *SandboxesStartFailed) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[43]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3273,7 +3883,7 @@ func (x *SandboxesStartFailed) ProtoReflect() protoreflect.Message {
 }
 
 func (*SandboxesStartFailed) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{43}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *SandboxesStartFailed) GetEngineNotRunning() uint32 {
@@ -3364,7 +3974,7 @@ type SandboxesStarted struct {
 
 func (x *SandboxesStarted) Reset() {
 	*x = SandboxesStarted{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[44]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3376,7 +3986,7 @@ func (x *SandboxesStarted) String() string {
 func (*SandboxesStarted) ProtoMessage() {}
 
 func (x *SandboxesStarted) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[44]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3388,7 +3998,7 @@ func (x *SandboxesStarted) ProtoReflect() protoreflect.Message {
 }
 
 func (*SandboxesStarted) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{44}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *SandboxesStarted) GetMacSandbox() uint32 {
@@ -3423,7 +4033,7 @@ type SandboxesBlocked struct {
 
 func (x *SandboxesBlocked) Reset() {
 	*x = SandboxesBlocked{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[45]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3435,7 +4045,7 @@ func (x *SandboxesBlocked) String() string {
 func (*SandboxesBlocked) ProtoMessage() {}
 
 func (x *SandboxesBlocked) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[45]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3447,7 +4057,7 @@ func (x *SandboxesBlocked) ProtoReflect() protoreflect.Message {
 }
 
 func (*SandboxesBlocked) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{45}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *SandboxesBlocked) GetAddress() uint32 {
@@ -3492,7 +4102,7 @@ type WorktreesUsage struct {
 
 func (x *WorktreesUsage) Reset() {
 	*x = WorktreesUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[46]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3504,7 +4114,7 @@ func (x *WorktreesUsage) String() string {
 func (*WorktreesUsage) ProtoMessage() {}
 
 func (x *WorktreesUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[46]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3516,7 +4126,7 @@ func (x *WorktreesUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*WorktreesUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{46}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *WorktreesUsage) GetCreateFailed() *WorktreesCreateFailed {
@@ -3622,7 +4232,7 @@ type WorktreesCreateFailed struct {
 
 func (x *WorktreesCreateFailed) Reset() {
 	*x = WorktreesCreateFailed{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[47]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3634,7 +4244,7 @@ func (x *WorktreesCreateFailed) String() string {
 func (*WorktreesCreateFailed) ProtoMessage() {}
 
 func (x *WorktreesCreateFailed) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[47]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3646,7 +4256,7 @@ func (x *WorktreesCreateFailed) ProtoReflect() protoreflect.Message {
 }
 
 func (*WorktreesCreateFailed) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{47}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *WorktreesCreateFailed) GetBranchExists() uint32 {
@@ -3687,7 +4297,7 @@ type WorktreesWorkFromLink struct {
 
 func (x *WorktreesWorkFromLink) Reset() {
 	*x = WorktreesWorkFromLink{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[48]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3699,7 +4309,7 @@ func (x *WorktreesWorkFromLink) String() string {
 func (*WorktreesWorkFromLink) ProtoMessage() {}
 
 func (x *WorktreesWorkFromLink) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[48]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3711,7 +4321,7 @@ func (x *WorktreesWorkFromLink) ProtoReflect() protoreflect.Message {
 }
 
 func (*WorktreesWorkFromLink) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{48}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *WorktreesWorkFromLink) GetStarted() uint32 {
@@ -3738,7 +4348,7 @@ type WorktreesChangesMoved struct {
 
 func (x *WorktreesChangesMoved) Reset() {
 	*x = WorktreesChangesMoved{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[49]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3750,7 +4360,7 @@ func (x *WorktreesChangesMoved) String() string {
 func (*WorktreesChangesMoved) ProtoMessage() {}
 
 func (x *WorktreesChangesMoved) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[49]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3762,7 +4372,7 @@ func (x *WorktreesChangesMoved) ProtoReflect() protoreflect.Message {
 }
 
 func (*WorktreesChangesMoved) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{49}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *WorktreesChangesMoved) GetOk() uint32 {
@@ -3790,7 +4400,7 @@ type WorktreesRemoved struct {
 
 func (x *WorktreesRemoved) Reset() {
 	*x = WorktreesRemoved{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[50]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3802,7 +4412,7 @@ func (x *WorktreesRemoved) String() string {
 func (*WorktreesRemoved) ProtoMessage() {}
 
 func (x *WorktreesRemoved) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[50]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3814,7 +4424,7 @@ func (x *WorktreesRemoved) ProtoReflect() protoreflect.Message {
 }
 
 func (*WorktreesRemoved) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{50}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *WorktreesRemoved) GetOk() uint32 {
@@ -3850,7 +4460,7 @@ type WorktreesUpdateFailed struct {
 
 func (x *WorktreesUpdateFailed) Reset() {
 	*x = WorktreesUpdateFailed{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[51]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3862,7 +4472,7 @@ func (x *WorktreesUpdateFailed) String() string {
 func (*WorktreesUpdateFailed) ProtoMessage() {}
 
 func (x *WorktreesUpdateFailed) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[51]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3874,7 +4484,7 @@ func (x *WorktreesUpdateFailed) ProtoReflect() protoreflect.Message {
 }
 
 func (*WorktreesUpdateFailed) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{51}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *WorktreesUpdateFailed) GetConflicts() uint32 {
@@ -3916,7 +4526,7 @@ type WorktreesMainFetchFailed struct {
 
 func (x *WorktreesMainFetchFailed) Reset() {
 	*x = WorktreesMainFetchFailed{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[52]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3928,7 +4538,7 @@ func (x *WorktreesMainFetchFailed) String() string {
 func (*WorktreesMainFetchFailed) ProtoMessage() {}
 
 func (x *WorktreesMainFetchFailed) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[52]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3940,7 +4550,7 @@ func (x *WorktreesMainFetchFailed) ProtoReflect() protoreflect.Message {
 }
 
 func (*WorktreesMainFetchFailed) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{52}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *WorktreesMainFetchFailed) GetOriginUnreachable() uint32 {
@@ -3974,7 +4584,7 @@ type WorktreesBranchPull struct {
 
 func (x *WorktreesBranchPull) Reset() {
 	*x = WorktreesBranchPull{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[53]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3986,7 +4596,7 @@ func (x *WorktreesBranchPull) String() string {
 func (*WorktreesBranchPull) ProtoMessage() {}
 
 func (x *WorktreesBranchPull) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[53]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3998,7 +4608,7 @@ func (x *WorktreesBranchPull) ProtoReflect() protoreflect.Message {
 }
 
 func (*WorktreesBranchPull) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{53}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *WorktreesBranchPull) GetOk() uint32 {
@@ -4026,7 +4636,7 @@ type WorktreesCreated struct {
 
 func (x *WorktreesCreated) Reset() {
 	*x = WorktreesCreated{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[54]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4038,7 +4648,7 @@ func (x *WorktreesCreated) String() string {
 func (*WorktreesCreated) ProtoMessage() {}
 
 func (x *WorktreesCreated) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[54]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4050,7 +4660,7 @@ func (x *WorktreesCreated) ProtoReflect() protoreflect.Message {
 }
 
 func (*WorktreesCreated) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{54}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *WorktreesCreated) GetNewWorktreeSheet() uint32 {
@@ -4086,7 +4696,7 @@ type WorktreesUpdatedFromMain struct {
 
 func (x *WorktreesUpdatedFromMain) Reset() {
 	*x = WorktreesUpdatedFromMain{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[55]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4098,7 +4708,7 @@ func (x *WorktreesUpdatedFromMain) String() string {
 func (*WorktreesUpdatedFromMain) ProtoMessage() {}
 
 func (x *WorktreesUpdatedFromMain) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[55]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4110,7 +4720,7 @@ func (x *WorktreesUpdatedFromMain) ProtoReflect() protoreflect.Message {
 }
 
 func (*WorktreesUpdatedFromMain) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{55}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *WorktreesUpdatedFromMain) GetMerge() uint32 {
@@ -4151,7 +4761,7 @@ type WorktreesRun struct {
 
 func (x *WorktreesRun) Reset() {
 	*x = WorktreesRun{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[56]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4163,7 +4773,7 @@ func (x *WorktreesRun) String() string {
 func (*WorktreesRun) ProtoMessage() {}
 
 func (x *WorktreesRun) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[56]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4175,7 +4785,7 @@ func (x *WorktreesRun) ProtoReflect() protoreflect.Message {
 }
 
 func (*WorktreesRun) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{56}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *WorktreesRun) GetStarted() uint32 {
@@ -4202,13 +4812,14 @@ type ShippingUsage struct {
 	ChangesRolledBack *ShippingRolledBack       `protobuf:"bytes,6,opt,name=changes_rolled_back,json=changesRolledBack,proto3" json:"changes_rolled_back,omitempty"`
 	CommitWindowFiles *ShippingFiles            `protobuf:"bytes,7,opt,name=commit_window_files,json=commitWindowFiles,proto3" json:"commit_window_files,omitempty"`
 	Ship              *ShippingShip             `protobuf:"bytes,8,opt,name=ship,proto3" json:"ship,omitempty"`
+	StepRefused       *ShippingStepRefused      `protobuf:"bytes,9,opt,name=step_refused,json=stepRefused,proto3" json:"step_refused,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
 
 func (x *ShippingUsage) Reset() {
 	*x = ShippingUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[57]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4220,7 +4831,7 @@ func (x *ShippingUsage) String() string {
 func (*ShippingUsage) ProtoMessage() {}
 
 func (x *ShippingUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[57]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4232,7 +4843,7 @@ func (x *ShippingUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*ShippingUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{57}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *ShippingUsage) GetCommittedFrom() *ShippingCommitted {
@@ -4291,6 +4902,88 @@ func (x *ShippingUsage) GetShip() *ShippingShip {
 	return nil
 }
 
+func (x *ShippingUsage) GetStepRefused() *ShippingStepRefused {
+	if x != nil {
+		return x.StepRefused
+	}
+	return nil
+}
+
+type ShippingStepRefused struct {
+	state                  protoimpl.MessageState `protogen:"open.v1"`
+	NoRemote               uint32                 `protobuf:"varint,1,opt,name=no_remote,json=noRemote,proto3" json:"no_remote,omitempty"`
+	UnknownRemote          uint32                 `protobuf:"varint,2,opt,name=unknown_remote,json=unknownRemote,proto3" json:"unknown_remote,omitempty"`
+	UsersShipOpen          uint32                 `protobuf:"varint,3,opt,name=users_ship_open,json=usersShipOpen,proto3" json:"users_ship_open,omitempty"`
+	OtherAgentsCardOpen    uint32                 `protobuf:"varint,4,opt,name=other_agents_card_open,json=otherAgentsCardOpen,proto3" json:"other_agents_card_open,omitempty"`
+	CardHoldsOtherWorktree uint32                 `protobuf:"varint,5,opt,name=card_holds_other_worktree,json=cardHoldsOtherWorktree,proto3" json:"card_holds_other_worktree,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *ShippingStepRefused) Reset() {
+	*x = ShippingStepRefused{}
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShippingStepRefused) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShippingStepRefused) ProtoMessage() {}
+
+func (x *ShippingStepRefused) ProtoReflect() protoreflect.Message {
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (*ShippingStepRefused) Descriptor() ([]byte, []int) {
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *ShippingStepRefused) GetNoRemote() uint32 {
+	if x != nil {
+		return x.NoRemote
+	}
+	return 0
+}
+
+func (x *ShippingStepRefused) GetUnknownRemote() uint32 {
+	if x != nil {
+		return x.UnknownRemote
+	}
+	return 0
+}
+
+func (x *ShippingStepRefused) GetUsersShipOpen() uint32 {
+	if x != nil {
+		return x.UsersShipOpen
+	}
+	return 0
+}
+
+func (x *ShippingStepRefused) GetOtherAgentsCardOpen() uint32 {
+	if x != nil {
+		return x.OtherAgentsCardOpen
+	}
+	return 0
+}
+
+func (x *ShippingStepRefused) GetCardHoldsOtherWorktree() uint32 {
+	if x != nil {
+		return x.CardHoldsOtherWorktree
+	}
+	return 0
+}
+
 type ShippingCommitted struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	CommitWindow  uint32                 `protobuf:"varint,1,opt,name=commit_window,json=commitWindow,proto3" json:"commit_window,omitempty"`
@@ -4302,7 +4995,7 @@ type ShippingCommitted struct {
 
 func (x *ShippingCommitted) Reset() {
 	*x = ShippingCommitted{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[58]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4314,7 +5007,7 @@ func (x *ShippingCommitted) String() string {
 func (*ShippingCommitted) ProtoMessage() {}
 
 func (x *ShippingCommitted) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[58]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4326,7 +5019,7 @@ func (x *ShippingCommitted) ProtoReflect() protoreflect.Message {
 }
 
 func (*ShippingCommitted) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{58}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *ShippingCommitted) GetCommitWindow() uint32 {
@@ -4363,7 +5056,7 @@ type ShippingCommitFailed struct {
 
 func (x *ShippingCommitFailed) Reset() {
 	*x = ShippingCommitFailed{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[59]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4375,7 +5068,7 @@ func (x *ShippingCommitFailed) String() string {
 func (*ShippingCommitFailed) ProtoMessage() {}
 
 func (x *ShippingCommitFailed) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[59]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4387,7 +5080,7 @@ func (x *ShippingCommitFailed) ProtoReflect() protoreflect.Message {
 }
 
 func (*ShippingCommitFailed) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{59}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *ShippingCommitFailed) GetNoMessage() uint32 {
@@ -4441,7 +5134,7 @@ type ShippingPushFailed struct {
 
 func (x *ShippingPushFailed) Reset() {
 	*x = ShippingPushFailed{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[60]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4453,7 +5146,7 @@ func (x *ShippingPushFailed) String() string {
 func (*ShippingPushFailed) ProtoMessage() {}
 
 func (x *ShippingPushFailed) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[60]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4465,7 +5158,7 @@ func (x *ShippingPushFailed) ProtoReflect() protoreflect.Message {
 }
 
 func (*ShippingPushFailed) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{60}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *ShippingPushFailed) GetBranchMovedOnOrigin() uint32 {
@@ -4534,7 +5227,7 @@ type ShippingCommitsRewritten struct {
 
 func (x *ShippingCommitsRewritten) Reset() {
 	*x = ShippingCommitsRewritten{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[61]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4546,7 +5239,7 @@ func (x *ShippingCommitsRewritten) String() string {
 func (*ShippingCommitsRewritten) ProtoMessage() {}
 
 func (x *ShippingCommitsRewritten) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[61]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4558,7 +5251,7 @@ func (x *ShippingCommitsRewritten) ProtoReflect() protoreflect.Message {
 }
 
 func (*ShippingCommitsRewritten) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{61}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *ShippingCommitsRewritten) GetOk() uint32 {
@@ -4585,7 +5278,7 @@ type ShippingRolledBack struct {
 
 func (x *ShippingRolledBack) Reset() {
 	*x = ShippingRolledBack{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[62]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4597,7 +5290,7 @@ func (x *ShippingRolledBack) String() string {
 func (*ShippingRolledBack) ProtoMessage() {}
 
 func (x *ShippingRolledBack) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[62]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4609,7 +5302,7 @@ func (x *ShippingRolledBack) ProtoReflect() protoreflect.Message {
 }
 
 func (*ShippingRolledBack) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{62}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *ShippingRolledBack) GetOk() uint32 {
@@ -4638,7 +5331,7 @@ type ShippingFiles struct {
 
 func (x *ShippingFiles) Reset() {
 	*x = ShippingFiles{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[63]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4650,7 +5343,7 @@ func (x *ShippingFiles) String() string {
 func (*ShippingFiles) ProtoMessage() {}
 
 func (x *ShippingFiles) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[63]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4662,7 +5355,7 @@ func (x *ShippingFiles) ProtoReflect() protoreflect.Message {
 }
 
 func (*ShippingFiles) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{63}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *ShippingFiles) GetAddedToGit() uint32 {
@@ -4706,7 +5399,7 @@ type ShippingShip struct {
 
 func (x *ShippingShip) Reset() {
 	*x = ShippingShip{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[64]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4718,7 +5411,7 @@ func (x *ShippingShip) String() string {
 func (*ShippingShip) ProtoMessage() {}
 
 func (x *ShippingShip) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[64]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4730,7 +5423,7 @@ func (x *ShippingShip) ProtoReflect() protoreflect.Message {
 }
 
 func (*ShippingShip) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{64}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *ShippingShip) GetOpened() uint32 {
@@ -4781,7 +5474,7 @@ type ApprovalsUsage struct {
 
 func (x *ApprovalsUsage) Reset() {
 	*x = ApprovalsUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[65]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4793,7 +5486,7 @@ func (x *ApprovalsUsage) String() string {
 func (*ApprovalsUsage) ProtoMessage() {}
 
 func (x *ApprovalsUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[65]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4805,7 +5498,7 @@ func (x *ApprovalsUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*ApprovalsUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{65}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *ApprovalsUsage) GetPermissions() *ApprovalsPermissions {
@@ -4854,7 +5547,7 @@ type ApprovalsPermissions struct {
 
 func (x *ApprovalsPermissions) Reset() {
 	*x = ApprovalsPermissions{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[66]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4866,7 +5559,7 @@ func (x *ApprovalsPermissions) String() string {
 func (*ApprovalsPermissions) ProtoMessage() {}
 
 func (x *ApprovalsPermissions) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[66]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4878,7 +5571,7 @@ func (x *ApprovalsPermissions) ProtoReflect() protoreflect.Message {
 }
 
 func (*ApprovalsPermissions) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{66}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *ApprovalsPermissions) GetAllowed() *ApprovalsPermissionsAllowed {
@@ -4915,7 +5608,7 @@ type ApprovalsPermissionsAllowed struct {
 
 func (x *ApprovalsPermissionsAllowed) Reset() {
 	*x = ApprovalsPermissionsAllowed{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[67]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4927,7 +5620,7 @@ func (x *ApprovalsPermissionsAllowed) String() string {
 func (*ApprovalsPermissionsAllowed) ProtoMessage() {}
 
 func (x *ApprovalsPermissionsAllowed) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[67]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4939,7 +5632,7 @@ func (x *ApprovalsPermissionsAllowed) ProtoReflect() protoreflect.Message {
 }
 
 func (*ApprovalsPermissionsAllowed) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{67}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *ApprovalsPermissionsAllowed) GetBentoTool() uint32 {
@@ -4991,7 +5684,7 @@ type ApprovalsPermissionsDenied struct {
 
 func (x *ApprovalsPermissionsDenied) Reset() {
 	*x = ApprovalsPermissionsDenied{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[68]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5003,7 +5696,7 @@ func (x *ApprovalsPermissionsDenied) String() string {
 func (*ApprovalsPermissionsDenied) ProtoMessage() {}
 
 func (x *ApprovalsPermissionsDenied) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[68]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5015,7 +5708,7 @@ func (x *ApprovalsPermissionsDenied) ProtoReflect() protoreflect.Message {
 }
 
 func (*ApprovalsPermissionsDenied) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{68}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *ApprovalsPermissionsDenied) GetBentoTool() uint32 {
@@ -5073,7 +5766,7 @@ type ApprovalsCards struct {
 
 func (x *ApprovalsCards) Reset() {
 	*x = ApprovalsCards{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[69]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5085,7 +5778,7 @@ func (x *ApprovalsCards) String() string {
 func (*ApprovalsCards) ProtoMessage() {}
 
 func (x *ApprovalsCards) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[69]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5097,7 +5790,7 @@ func (x *ApprovalsCards) ProtoReflect() protoreflect.Message {
 }
 
 func (*ApprovalsCards) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{69}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *ApprovalsCards) GetProposed() uint32 {
@@ -5146,7 +5839,7 @@ type ApprovalsProposed struct {
 
 func (x *ApprovalsProposed) Reset() {
 	*x = ApprovalsProposed{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[70]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5158,7 +5851,7 @@ func (x *ApprovalsProposed) String() string {
 func (*ApprovalsProposed) ProtoMessage() {}
 
 func (x *ApprovalsProposed) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[70]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5170,7 +5863,7 @@ func (x *ApprovalsProposed) ProtoReflect() protoreflect.Message {
 }
 
 func (*ApprovalsProposed) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{70}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *ApprovalsProposed) GetPermissionRule() uint32 {
@@ -5204,7 +5897,7 @@ type ApprovalsRequested struct {
 
 func (x *ApprovalsRequested) Reset() {
 	*x = ApprovalsRequested{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[71]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5216,7 +5909,7 @@ func (x *ApprovalsRequested) String() string {
 func (*ApprovalsRequested) ProtoMessage() {}
 
 func (x *ApprovalsRequested) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[71]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5228,7 +5921,7 @@ func (x *ApprovalsRequested) ProtoReflect() protoreflect.Message {
 }
 
 func (*ApprovalsRequested) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{71}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *ApprovalsRequested) GetMcpServer() uint32 {
@@ -5246,16 +5939,18 @@ func (x *ApprovalsRequested) GetFolderRead() uint32 {
 }
 
 type ConciergeUsage struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	OpenedFrom    *ConciergeOpened       `protobuf:"bytes,1,opt,name=opened_from,json=openedFrom,proto3" json:"opened_from,omitempty"`
-	MessagesSent  uint32                 `protobuf:"varint,2,opt,name=messages_sent,json=messagesSent,proto3" json:"messages_sent,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState   `protogen:"open.v1"`
+	OpenedFrom     *ConciergeOpened         `protobuf:"bytes,1,opt,name=opened_from,json=openedFrom,proto3" json:"opened_from,omitempty"`
+	MessagesSent   uint32                   `protobuf:"varint,2,opt,name=messages_sent,json=messagesSent,proto3" json:"messages_sent,omitempty"`
+	MessagesTyped  *ConciergeMessagesTyped  `protobuf:"bytes,3,opt,name=messages_typed,json=messagesTyped,proto3" json:"messages_typed,omitempty"`
+	FolderReadFrom *ConciergeFolderReadFrom `protobuf:"bytes,4,opt,name=folder_read_from,json=folderReadFrom,proto3" json:"folder_read_from,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ConciergeUsage) Reset() {
 	*x = ConciergeUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[72]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5267,7 +5962,7 @@ func (x *ConciergeUsage) String() string {
 func (*ConciergeUsage) ProtoMessage() {}
 
 func (x *ConciergeUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[72]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5279,7 +5974,7 @@ func (x *ConciergeUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*ConciergeUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{72}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *ConciergeUsage) GetOpenedFrom() *ConciergeOpened {
@@ -5296,6 +5991,154 @@ func (x *ConciergeUsage) GetMessagesSent() uint32 {
 	return 0
 }
 
+func (x *ConciergeUsage) GetMessagesTyped() *ConciergeMessagesTyped {
+	if x != nil {
+		return x.MessagesTyped
+	}
+	return nil
+}
+
+func (x *ConciergeUsage) GetFolderReadFrom() *ConciergeFolderReadFrom {
+	if x != nil {
+		return x.FolderReadFrom
+	}
+	return nil
+}
+
+type ConciergeFolderReadFrom struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Guessed       uint32                 `protobuf:"varint,1,opt,name=guessed,proto3" json:"guessed,omitempty"`
+	Typed         uint32                 `protobuf:"varint,2,opt,name=typed,proto3" json:"typed,omitempty"`
+	Chosen        uint32                 `protobuf:"varint,3,opt,name=chosen,proto3" json:"chosen,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConciergeFolderReadFrom) Reset() {
+	*x = ConciergeFolderReadFrom{}
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConciergeFolderReadFrom) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConciergeFolderReadFrom) ProtoMessage() {}
+
+func (x *ConciergeFolderReadFrom) ProtoReflect() protoreflect.Message {
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (*ConciergeFolderReadFrom) Descriptor() ([]byte, []int) {
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{80}
+}
+
+func (x *ConciergeFolderReadFrom) GetGuessed() uint32 {
+	if x != nil {
+		return x.Guessed
+	}
+	return 0
+}
+
+func (x *ConciergeFolderReadFrom) GetTyped() uint32 {
+	if x != nil {
+		return x.Typed
+	}
+	return 0
+}
+
+func (x *ConciergeFolderReadFrom) GetChosen() uint32 {
+	if x != nil {
+		return x.Chosen
+	}
+	return 0
+}
+
+type ConciergeMessagesTyped struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SetUp         uint32                 `protobuf:"varint,1,opt,name=set_up,json=setUp,proto3" json:"set_up,omitempty"`
+	SpaceSetUp    uint32                 `protobuf:"varint,2,opt,name=space_set_up,json=spaceSetUp,proto3" json:"space_set_up,omitempty"`
+	StartWork     uint32                 `protobuf:"varint,3,opt,name=start_work,json=startWork,proto3" json:"start_work,omitempty"`
+	CardAnswer    uint32                 `protobuf:"varint,4,opt,name=card_answer,json=cardAnswer,proto3" json:"card_answer,omitempty"`
+	NewSpaceSetUp uint32                 `protobuf:"varint,5,opt,name=new_space_set_up,json=newSpaceSetUp,proto3" json:"new_space_set_up,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConciergeMessagesTyped) Reset() {
+	*x = ConciergeMessagesTyped{}
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[81]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConciergeMessagesTyped) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConciergeMessagesTyped) ProtoMessage() {}
+
+func (x *ConciergeMessagesTyped) ProtoReflect() protoreflect.Message {
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[81]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (*ConciergeMessagesTyped) Descriptor() ([]byte, []int) {
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{81}
+}
+
+func (x *ConciergeMessagesTyped) GetSetUp() uint32 {
+	if x != nil {
+		return x.SetUp
+	}
+	return 0
+}
+
+func (x *ConciergeMessagesTyped) GetSpaceSetUp() uint32 {
+	if x != nil {
+		return x.SpaceSetUp
+	}
+	return 0
+}
+
+func (x *ConciergeMessagesTyped) GetStartWork() uint32 {
+	if x != nil {
+		return x.StartWork
+	}
+	return 0
+}
+
+func (x *ConciergeMessagesTyped) GetCardAnswer() uint32 {
+	if x != nil {
+		return x.CardAnswer
+	}
+	return 0
+}
+
+func (x *ConciergeMessagesTyped) GetNewSpaceSetUp() uint32 {
+	if x != nil {
+		return x.NewSpaceSetUp
+	}
+	return 0
+}
+
 type ConciergeOpened struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	ToolWindow         uint32                 `protobuf:"varint,1,opt,name=tool_window,json=toolWindow,proto3" json:"tool_window,omitempty"`
@@ -5308,7 +6151,7 @@ type ConciergeOpened struct {
 
 func (x *ConciergeOpened) Reset() {
 	*x = ConciergeOpened{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[73]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5320,7 +6163,7 @@ func (x *ConciergeOpened) String() string {
 func (*ConciergeOpened) ProtoMessage() {}
 
 func (x *ConciergeOpened) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[73]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5332,7 +6175,7 @@ func (x *ConciergeOpened) ProtoReflect() protoreflect.Message {
 }
 
 func (*ConciergeOpened) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{73}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *ConciergeOpened) GetToolWindow() uint32 {
@@ -5376,7 +6219,7 @@ type CodeHostUsage struct {
 
 func (x *CodeHostUsage) Reset() {
 	*x = CodeHostUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[74]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5388,7 +6231,7 @@ func (x *CodeHostUsage) String() string {
 func (*CodeHostUsage) ProtoMessage() {}
 
 func (x *CodeHostUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[74]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5400,7 +6243,7 @@ func (x *CodeHostUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{74}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *CodeHostUsage) GetPullRequests() *CodeHostPullRequests {
@@ -5457,7 +6300,7 @@ type CodeHostPullRequests struct {
 
 func (x *CodeHostPullRequests) Reset() {
 	*x = CodeHostPullRequests{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[75]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5469,7 +6312,7 @@ func (x *CodeHostPullRequests) String() string {
 func (*CodeHostPullRequests) ProtoMessage() {}
 
 func (x *CodeHostPullRequests) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[75]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5481,7 +6324,7 @@ func (x *CodeHostPullRequests) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostPullRequests) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{75}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *CodeHostPullRequests) GetCreated() *CodeHostPullRequestsCreated {
@@ -5571,7 +6414,7 @@ type CodeHostPullRequestsCreated struct {
 
 func (x *CodeHostPullRequestsCreated) Reset() {
 	*x = CodeHostPullRequestsCreated{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[76]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5583,7 +6426,7 @@ func (x *CodeHostPullRequestsCreated) String() string {
 func (*CodeHostPullRequestsCreated) ProtoMessage() {}
 
 func (x *CodeHostPullRequestsCreated) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[76]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5595,7 +6438,7 @@ func (x *CodeHostPullRequestsCreated) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostPullRequestsCreated) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{76}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *CodeHostPullRequestsCreated) GetOk() uint32 {
@@ -5622,7 +6465,7 @@ type CodeHostPullRequestsMerged struct {
 
 func (x *CodeHostPullRequestsMerged) Reset() {
 	*x = CodeHostPullRequestsMerged{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[77]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5634,7 +6477,7 @@ func (x *CodeHostPullRequestsMerged) String() string {
 func (*CodeHostPullRequestsMerged) ProtoMessage() {}
 
 func (x *CodeHostPullRequestsMerged) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[77]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5646,7 +6489,7 @@ func (x *CodeHostPullRequestsMerged) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostPullRequestsMerged) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{77}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *CodeHostPullRequestsMerged) GetOk() uint32 {
@@ -5673,7 +6516,7 @@ type CodeHostPullRequestsClosed struct {
 
 func (x *CodeHostPullRequestsClosed) Reset() {
 	*x = CodeHostPullRequestsClosed{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[78]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5685,7 +6528,7 @@ func (x *CodeHostPullRequestsClosed) String() string {
 func (*CodeHostPullRequestsClosed) ProtoMessage() {}
 
 func (x *CodeHostPullRequestsClosed) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[78]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5697,7 +6540,7 @@ func (x *CodeHostPullRequestsClosed) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostPullRequestsClosed) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{78}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *CodeHostPullRequestsClosed) GetOk() uint32 {
@@ -5724,7 +6567,7 @@ type CodeHostPullRequestsReopened struct {
 
 func (x *CodeHostPullRequestsReopened) Reset() {
 	*x = CodeHostPullRequestsReopened{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[79]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5736,7 +6579,7 @@ func (x *CodeHostPullRequestsReopened) String() string {
 func (*CodeHostPullRequestsReopened) ProtoMessage() {}
 
 func (x *CodeHostPullRequestsReopened) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[79]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5748,7 +6591,7 @@ func (x *CodeHostPullRequestsReopened) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostPullRequestsReopened) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{79}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *CodeHostPullRequestsReopened) GetOk() uint32 {
@@ -5775,7 +6618,7 @@ type CodeHostPullRequestsEdited struct {
 
 func (x *CodeHostPullRequestsEdited) Reset() {
 	*x = CodeHostPullRequestsEdited{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[80]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5787,7 +6630,7 @@ func (x *CodeHostPullRequestsEdited) String() string {
 func (*CodeHostPullRequestsEdited) ProtoMessage() {}
 
 func (x *CodeHostPullRequestsEdited) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[80]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5799,7 +6642,7 @@ func (x *CodeHostPullRequestsEdited) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostPullRequestsEdited) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{80}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *CodeHostPullRequestsEdited) GetOk() uint32 {
@@ -5826,7 +6669,7 @@ type CodeHostPullRequestsMarkedReady struct {
 
 func (x *CodeHostPullRequestsMarkedReady) Reset() {
 	*x = CodeHostPullRequestsMarkedReady{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[81]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5838,7 +6681,7 @@ func (x *CodeHostPullRequestsMarkedReady) String() string {
 func (*CodeHostPullRequestsMarkedReady) ProtoMessage() {}
 
 func (x *CodeHostPullRequestsMarkedReady) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[81]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5850,7 +6693,7 @@ func (x *CodeHostPullRequestsMarkedReady) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostPullRequestsMarkedReady) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{81}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *CodeHostPullRequestsMarkedReady) GetOk() uint32 {
@@ -5877,7 +6720,7 @@ type CodeHostPullRequestsConvertedToDraft struct {
 
 func (x *CodeHostPullRequestsConvertedToDraft) Reset() {
 	*x = CodeHostPullRequestsConvertedToDraft{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[82]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5889,7 +6732,7 @@ func (x *CodeHostPullRequestsConvertedToDraft) String() string {
 func (*CodeHostPullRequestsConvertedToDraft) ProtoMessage() {}
 
 func (x *CodeHostPullRequestsConvertedToDraft) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[82]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5901,7 +6744,7 @@ func (x *CodeHostPullRequestsConvertedToDraft) ProtoReflect() protoreflect.Messa
 }
 
 func (*CodeHostPullRequestsConvertedToDraft) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{82}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *CodeHostPullRequestsConvertedToDraft) GetOk() uint32 {
@@ -5928,7 +6771,7 @@ type CodeHostPullRequestsReviewRerequested struct {
 
 func (x *CodeHostPullRequestsReviewRerequested) Reset() {
 	*x = CodeHostPullRequestsReviewRerequested{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[83]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5940,7 +6783,7 @@ func (x *CodeHostPullRequestsReviewRerequested) String() string {
 func (*CodeHostPullRequestsReviewRerequested) ProtoMessage() {}
 
 func (x *CodeHostPullRequestsReviewRerequested) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[83]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5952,7 +6795,7 @@ func (x *CodeHostPullRequestsReviewRerequested) ProtoReflect() protoreflect.Mess
 }
 
 func (*CodeHostPullRequestsReviewRerequested) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{83}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *CodeHostPullRequestsReviewRerequested) GetOk() uint32 {
@@ -5979,7 +6822,7 @@ type CodeHostCi struct {
 
 func (x *CodeHostCi) Reset() {
 	*x = CodeHostCi{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[84]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5991,7 +6834,7 @@ func (x *CodeHostCi) String() string {
 func (*CodeHostCi) ProtoMessage() {}
 
 func (x *CodeHostCi) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[84]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6003,7 +6846,7 @@ func (x *CodeHostCi) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostCi) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{84}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *CodeHostCi) GetFailedJobsRerun() *CodeHostCiFailedJobsRerun {
@@ -6030,7 +6873,7 @@ type CodeHostCiFailedJobsRerun struct {
 
 func (x *CodeHostCiFailedJobsRerun) Reset() {
 	*x = CodeHostCiFailedJobsRerun{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[85]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6042,7 +6885,7 @@ func (x *CodeHostCiFailedJobsRerun) String() string {
 func (*CodeHostCiFailedJobsRerun) ProtoMessage() {}
 
 func (x *CodeHostCiFailedJobsRerun) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[85]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6054,7 +6897,7 @@ func (x *CodeHostCiFailedJobsRerun) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostCiFailedJobsRerun) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{85}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *CodeHostCiFailedJobsRerun) GetOk() uint32 {
@@ -6081,7 +6924,7 @@ type CodeHostCiWorkflowRun struct {
 
 func (x *CodeHostCiWorkflowRun) Reset() {
 	*x = CodeHostCiWorkflowRun{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[86]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6093,7 +6936,7 @@ func (x *CodeHostCiWorkflowRun) String() string {
 func (*CodeHostCiWorkflowRun) ProtoMessage() {}
 
 func (x *CodeHostCiWorkflowRun) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[86]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6105,7 +6948,7 @@ func (x *CodeHostCiWorkflowRun) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostCiWorkflowRun) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{86}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *CodeHostCiWorkflowRun) GetOk() uint32 {
@@ -6134,7 +6977,7 @@ type CodeHostIssues struct {
 
 func (x *CodeHostIssues) Reset() {
 	*x = CodeHostIssues{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[87]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6146,7 +6989,7 @@ func (x *CodeHostIssues) String() string {
 func (*CodeHostIssues) ProtoMessage() {}
 
 func (x *CodeHostIssues) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[87]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6158,7 +7001,7 @@ func (x *CodeHostIssues) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostIssues) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{87}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *CodeHostIssues) GetCreated() *CodeHostIssuesCreated {
@@ -6199,7 +7042,7 @@ type CodeHostIssuesCreated struct {
 
 func (x *CodeHostIssuesCreated) Reset() {
 	*x = CodeHostIssuesCreated{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[88]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6211,7 +7054,7 @@ func (x *CodeHostIssuesCreated) String() string {
 func (*CodeHostIssuesCreated) ProtoMessage() {}
 
 func (x *CodeHostIssuesCreated) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[88]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6223,7 +7066,7 @@ func (x *CodeHostIssuesCreated) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostIssuesCreated) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{88}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *CodeHostIssuesCreated) GetOk() uint32 {
@@ -6250,7 +7093,7 @@ type CodeHostIssuesClosed struct {
 
 func (x *CodeHostIssuesClosed) Reset() {
 	*x = CodeHostIssuesClosed{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[89]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6262,7 +7105,7 @@ func (x *CodeHostIssuesClosed) String() string {
 func (*CodeHostIssuesClosed) ProtoMessage() {}
 
 func (x *CodeHostIssuesClosed) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[89]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6274,7 +7117,7 @@ func (x *CodeHostIssuesClosed) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostIssuesClosed) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{89}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *CodeHostIssuesClosed) GetOk() uint32 {
@@ -6301,7 +7144,7 @@ type CodeHostIssuesReopened struct {
 
 func (x *CodeHostIssuesReopened) Reset() {
 	*x = CodeHostIssuesReopened{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[90]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6313,7 +7156,7 @@ func (x *CodeHostIssuesReopened) String() string {
 func (*CodeHostIssuesReopened) ProtoMessage() {}
 
 func (x *CodeHostIssuesReopened) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[90]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6325,7 +7168,7 @@ func (x *CodeHostIssuesReopened) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostIssuesReopened) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{90}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *CodeHostIssuesReopened) GetOk() uint32 {
@@ -6352,7 +7195,7 @@ type CodeHostIssuesEdited struct {
 
 func (x *CodeHostIssuesEdited) Reset() {
 	*x = CodeHostIssuesEdited{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[91]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6364,7 +7207,7 @@ func (x *CodeHostIssuesEdited) String() string {
 func (*CodeHostIssuesEdited) ProtoMessage() {}
 
 func (x *CodeHostIssuesEdited) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[91]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6376,7 +7219,7 @@ func (x *CodeHostIssuesEdited) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostIssuesEdited) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{91}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *CodeHostIssuesEdited) GetOk() uint32 {
@@ -6403,7 +7246,7 @@ type CodeHostComments struct {
 
 func (x *CodeHostComments) Reset() {
 	*x = CodeHostComments{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[92]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6415,7 +7258,7 @@ func (x *CodeHostComments) String() string {
 func (*CodeHostComments) ProtoMessage() {}
 
 func (x *CodeHostComments) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[92]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6427,7 +7270,7 @@ func (x *CodeHostComments) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostComments) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{92}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *CodeHostComments) GetCommentsAdded() uint32 {
@@ -6445,23 +7288,23 @@ func (x *CodeHostComments) GetFailed() uint32 {
 }
 
 type CodeHostErrors struct {
-	state                        protoimpl.MessageState `protogen:"open.v1"`
-	SignedOutOfHost              uint32                 `protobuf:"varint,1,opt,name=signed_out_of_host,json=signedOutOfHost,proto3" json:"signed_out_of_host,omitempty"`
-	TokenRejected                uint32                 `protobuf:"varint,2,opt,name=token_rejected,json=tokenRejected,proto3" json:"token_rejected,omitempty"`
-	SsoBlocked                   uint32                 `protobuf:"varint,3,opt,name=sso_blocked,json=ssoBlocked,proto3" json:"sso_blocked,omitempty"`
-	NotAllowed                   uint32                 `protobuf:"varint,4,opt,name=not_allowed,json=notAllowed,proto3" json:"not_allowed,omitempty"`
-	NotFoundOrDeleted            uint32                 `protobuf:"varint,5,opt,name=not_found_or_deleted,json=notFoundOrDeleted,proto3" json:"not_found_or_deleted,omitempty"`
-	ChangedOnHost                uint32                 `protobuf:"varint,6,opt,name=changed_on_host,json=changedOnHost,proto3" json:"changed_on_host,omitempty"`
-	RateLimited                  uint32                 `protobuf:"varint,7,opt,name=rate_limited,json=rateLimited,proto3" json:"rate_limited,omitempty"`
-	RemoteEnvironmentUnreachable uint32                 `protobuf:"varint,8,opt,name=remote_environment_unreachable,json=remoteEnvironmentUnreachable,proto3" json:"remote_environment_unreachable,omitempty"`
-	Other                        uint32                 `protobuf:"varint,9,opt,name=other,proto3" json:"other,omitempty"`
-	unknownFields                protoimpl.UnknownFields
-	sizeCache                    protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	SignedOutOfHost   uint32                 `protobuf:"varint,1,opt,name=signed_out_of_host,json=signedOutOfHost,proto3" json:"signed_out_of_host,omitempty"`
+	TokenRejected     uint32                 `protobuf:"varint,2,opt,name=token_rejected,json=tokenRejected,proto3" json:"token_rejected,omitempty"`
+	SsoBlocked        uint32                 `protobuf:"varint,3,opt,name=sso_blocked,json=ssoBlocked,proto3" json:"sso_blocked,omitempty"`
+	NotAllowed        uint32                 `protobuf:"varint,4,opt,name=not_allowed,json=notAllowed,proto3" json:"not_allowed,omitempty"`
+	NotFoundOrDeleted uint32                 `protobuf:"varint,5,opt,name=not_found_or_deleted,json=notFoundOrDeleted,proto3" json:"not_found_or_deleted,omitempty"`
+	ChangedOnHost     uint32                 `protobuf:"varint,6,opt,name=changed_on_host,json=changedOnHost,proto3" json:"changed_on_host,omitempty"`
+	RateLimited       uint32                 `protobuf:"varint,7,opt,name=rate_limited,json=rateLimited,proto3" json:"rate_limited,omitempty"`
+	Other             uint32                 `protobuf:"varint,9,opt,name=other,proto3" json:"other,omitempty"`
+	HostDidntAnswer   uint32                 `protobuf:"varint,10,opt,name=host_didnt_answer,json=hostDidntAnswer,proto3" json:"host_didnt_answer,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *CodeHostErrors) Reset() {
 	*x = CodeHostErrors{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[93]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6473,7 +7316,7 @@ func (x *CodeHostErrors) String() string {
 func (*CodeHostErrors) ProtoMessage() {}
 
 func (x *CodeHostErrors) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[93]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6485,7 +7328,7 @@ func (x *CodeHostErrors) ProtoReflect() protoreflect.Message {
 }
 
 func (*CodeHostErrors) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{93}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *CodeHostErrors) GetSignedOutOfHost() uint32 {
@@ -6537,16 +7380,16 @@ func (x *CodeHostErrors) GetRateLimited() uint32 {
 	return 0
 }
 
-func (x *CodeHostErrors) GetRemoteEnvironmentUnreachable() uint32 {
+func (x *CodeHostErrors) GetOther() uint32 {
 	if x != nil {
-		return x.RemoteEnvironmentUnreachable
+		return x.Other
 	}
 	return 0
 }
 
-func (x *CodeHostErrors) GetOther() uint32 {
+func (x *CodeHostErrors) GetHostDidntAnswer() uint32 {
 	if x != nil {
-		return x.Other
+		return x.HostDidntAnswer
 	}
 	return 0
 }
@@ -6562,7 +7405,7 @@ type ReviewUsage struct {
 
 func (x *ReviewUsage) Reset() {
 	*x = ReviewUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[94]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6574,7 +7417,7 @@ func (x *ReviewUsage) String() string {
 func (*ReviewUsage) ProtoMessage() {}
 
 func (x *ReviewUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[94]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6586,7 +7429,7 @@ func (x *ReviewUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*ReviewUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{94}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *ReviewUsage) GetFileMarkedReviewed() uint32 {
@@ -6622,7 +7465,7 @@ type OverviewUsage struct {
 
 func (x *OverviewUsage) Reset() {
 	*x = OverviewUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[95]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6634,7 +7477,7 @@ func (x *OverviewUsage) String() string {
 func (*OverviewUsage) ProtoMessage() {}
 
 func (x *OverviewUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[95]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6646,7 +7489,7 @@ func (x *OverviewUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*OverviewUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{95}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *OverviewUsage) GetOpened() uint32 {
@@ -6691,7 +7534,7 @@ type NavigationUsage struct {
 
 func (x *NavigationUsage) Reset() {
 	*x = NavigationUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[96]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6703,7 +7546,7 @@ func (x *NavigationUsage) String() string {
 func (*NavigationUsage) ProtoMessage() {}
 
 func (x *NavigationUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[96]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6715,7 +7558,7 @@ func (x *NavigationUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*NavigationUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{96}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *NavigationUsage) GetSearchEverywhere() uint32 {
@@ -6775,7 +7618,7 @@ type TabsUsage struct {
 
 func (x *TabsUsage) Reset() {
 	*x = TabsUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[97]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6787,7 +7630,7 @@ func (x *TabsUsage) String() string {
 func (*TabsUsage) ProtoMessage() {}
 
 func (x *TabsUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[97]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6799,7 +7642,7 @@ func (x *TabsUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*TabsUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{97}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *TabsUsage) GetOpened() *TabsOpened {
@@ -6865,7 +7708,7 @@ type TabsToolWindowMovedTo struct {
 
 func (x *TabsToolWindowMovedTo) Reset() {
 	*x = TabsToolWindowMovedTo{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[98]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6877,7 +7720,7 @@ func (x *TabsToolWindowMovedTo) String() string {
 func (*TabsToolWindowMovedTo) ProtoMessage() {}
 
 func (x *TabsToolWindowMovedTo) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[98]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6889,7 +7732,7 @@ func (x *TabsToolWindowMovedTo) ProtoReflect() protoreflect.Message {
 }
 
 func (*TabsToolWindowMovedTo) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{98}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *TabsToolWindowMovedTo) GetLeftTop() uint32 {
@@ -6947,7 +7790,7 @@ type TabsOpened struct {
 
 func (x *TabsOpened) Reset() {
 	*x = TabsOpened{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[99]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6959,7 +7802,7 @@ func (x *TabsOpened) String() string {
 func (*TabsOpened) ProtoMessage() {}
 
 func (x *TabsOpened) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[99]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6971,7 +7814,7 @@ func (x *TabsOpened) ProtoReflect() protoreflect.Message {
 }
 
 func (*TabsOpened) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{99}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *TabsOpened) GetShell() uint32 {
@@ -7027,7 +7870,7 @@ type TabsToolWindowShown struct {
 
 func (x *TabsToolWindowShown) Reset() {
 	*x = TabsToolWindowShown{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[100]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7039,7 +7882,7 @@ func (x *TabsToolWindowShown) String() string {
 func (*TabsToolWindowShown) ProtoMessage() {}
 
 func (x *TabsToolWindowShown) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[100]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7051,7 +7894,7 @@ func (x *TabsToolWindowShown) ProtoReflect() protoreflect.Message {
 }
 
 func (*TabsToolWindowShown) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{100}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *TabsToolWindowShown) GetAgents() uint32 {
@@ -7135,7 +7978,7 @@ type DiffsUsage struct {
 
 func (x *DiffsUsage) Reset() {
 	*x = DiffsUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[101]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7147,7 +7990,7 @@ func (x *DiffsUsage) String() string {
 func (*DiffsUsage) ProtoMessage() {}
 
 func (x *DiffsUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[101]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7159,7 +8002,7 @@ func (x *DiffsUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*DiffsUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{101}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *DiffsUsage) GetOpened() uint32 {
@@ -7202,7 +8045,7 @@ type EditorUsage struct {
 
 func (x *EditorUsage) Reset() {
 	*x = EditorUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[102]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7214,7 +8057,7 @@ func (x *EditorUsage) String() string {
 func (*EditorUsage) ProtoMessage() {}
 
 func (x *EditorUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[102]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7226,7 +8069,7 @@ func (x *EditorUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*EditorUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{102}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *EditorUsage) GetFileOpenedFrom() *EditorFileOpened {
@@ -7319,7 +8162,7 @@ type EditorLanguageServers struct {
 
 func (x *EditorLanguageServers) Reset() {
 	*x = EditorLanguageServers{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[103]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7331,7 +8174,7 @@ func (x *EditorLanguageServers) String() string {
 func (*EditorLanguageServers) ProtoMessage() {}
 
 func (x *EditorLanguageServers) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[103]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7343,7 +8186,7 @@ func (x *EditorLanguageServers) ProtoReflect() protoreflect.Message {
 }
 
 func (*EditorLanguageServers) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{103}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *EditorLanguageServers) GetInstalled() uint32 {
@@ -7392,7 +8235,7 @@ type EditorLanguageServerInstallFailed struct {
 
 func (x *EditorLanguageServerInstallFailed) Reset() {
 	*x = EditorLanguageServerInstallFailed{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[104]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7404,7 +8247,7 @@ func (x *EditorLanguageServerInstallFailed) String() string {
 func (*EditorLanguageServerInstallFailed) ProtoMessage() {}
 
 func (x *EditorLanguageServerInstallFailed) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[104]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7416,7 +8259,7 @@ func (x *EditorLanguageServerInstallFailed) ProtoReflect() protoreflect.Message 
 }
 
 func (*EditorLanguageServerInstallFailed) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{104}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *EditorLanguageServerInstallFailed) GetDownloadFailed() uint32 {
@@ -7453,7 +8296,7 @@ type EditorFileOpened struct {
 
 func (x *EditorFileOpened) Reset() {
 	*x = EditorFileOpened{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[105]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7465,7 +8308,7 @@ func (x *EditorFileOpened) String() string {
 func (*EditorFileOpened) ProtoMessage() {}
 
 func (x *EditorFileOpened) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[105]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7477,7 +8320,7 @@ func (x *EditorFileOpened) ProtoReflect() protoreflect.Message {
 }
 
 func (*EditorFileOpened) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{105}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *EditorFileOpened) GetGoToFile() uint32 {
@@ -7525,7 +8368,7 @@ type EditorFilesEdited struct {
 
 func (x *EditorFilesEdited) Reset() {
 	*x = EditorFilesEdited{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[106]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7537,7 +8380,7 @@ func (x *EditorFilesEdited) String() string {
 func (*EditorFilesEdited) ProtoMessage() {}
 
 func (x *EditorFilesEdited) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[106]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7549,7 +8392,7 @@ func (x *EditorFilesEdited) ProtoReflect() protoreflect.Message {
 }
 
 func (*EditorFilesEdited) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{106}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *EditorFilesEdited) GetIn() *EditorFilesEditedIn {
@@ -7577,7 +8420,7 @@ type EditorFilesEditedIn struct {
 
 func (x *EditorFilesEditedIn) Reset() {
 	*x = EditorFilesEditedIn{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[107]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7589,7 +8432,7 @@ func (x *EditorFilesEditedIn) String() string {
 func (*EditorFilesEditedIn) ProtoMessage() {}
 
 func (x *EditorFilesEditedIn) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[107]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7601,7 +8444,7 @@ func (x *EditorFilesEditedIn) ProtoReflect() protoreflect.Message {
 }
 
 func (*EditorFilesEditedIn) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{107}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *EditorFilesEditedIn) GetEditor() uint32 {
@@ -7636,7 +8479,7 @@ type EditorFilesEditedKind struct {
 
 func (x *EditorFilesEditedKind) Reset() {
 	*x = EditorFilesEditedKind{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[108]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7648,7 +8491,7 @@ func (x *EditorFilesEditedKind) String() string {
 func (*EditorFilesEditedKind) ProtoMessage() {}
 
 func (x *EditorFilesEditedKind) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[108]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7660,7 +8503,7 @@ func (x *EditorFilesEditedKind) ProtoReflect() protoreflect.Message {
 }
 
 func (*EditorFilesEditedKind) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{108}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *EditorFilesEditedKind) GetCode() uint32 {
@@ -7695,7 +8538,7 @@ type SettingsUsage struct {
 
 func (x *SettingsUsage) Reset() {
 	*x = SettingsUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[109]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7707,7 +8550,7 @@ func (x *SettingsUsage) String() string {
 func (*SettingsUsage) ProtoMessage() {}
 
 func (x *SettingsUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[109]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7719,7 +8562,7 @@ func (x *SettingsUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*SettingsUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{109}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *SettingsUsage) GetPageOpened() *SettingsOpened {
@@ -7775,7 +8618,7 @@ type SettingsOpened struct {
 
 func (x *SettingsOpened) Reset() {
 	*x = SettingsOpened{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[110]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7787,7 +8630,7 @@ func (x *SettingsOpened) String() string {
 func (*SettingsOpened) ProtoMessage() {}
 
 func (x *SettingsOpened) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[110]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7799,7 +8642,7 @@ func (x *SettingsOpened) ProtoReflect() protoreflect.Message {
 }
 
 func (*SettingsOpened) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{110}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *SettingsOpened) GetGeneral() uint32 {
@@ -7981,7 +8824,7 @@ type NotificationsUsage struct {
 
 func (x *NotificationsUsage) Reset() {
 	*x = NotificationsUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[111]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7993,7 +8836,7 @@ func (x *NotificationsUsage) String() string {
 func (*NotificationsUsage) ProtoMessage() {}
 
 func (x *NotificationsUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[111]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8005,7 +8848,7 @@ func (x *NotificationsUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*NotificationsUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{111}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *NotificationsUsage) GetMuted() uint32 {
@@ -8075,7 +8918,7 @@ type ToolReadsUsage struct {
 
 func (x *ToolReadsUsage) Reset() {
 	*x = ToolReadsUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[112]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8087,7 +8930,7 @@ func (x *ToolReadsUsage) String() string {
 func (*ToolReadsUsage) ProtoMessage() {}
 
 func (x *ToolReadsUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[112]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8099,7 +8942,7 @@ func (x *ToolReadsUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*ToolReadsUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{112}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *ToolReadsUsage) GetAgentList() uint32 {
@@ -8472,13 +9315,16 @@ type ToolFailuresUsage struct {
 	ShareFeedback                 uint32                 `protobuf:"varint,100,opt,name=share_feedback,json=shareFeedback,proto3" json:"share_feedback,omitempty"`
 	ReadLanguageServerLog         uint32                 `protobuf:"varint,101,opt,name=read_language_server_log,json=readLanguageServerLog,proto3" json:"read_language_server_log,omitempty"`
 	GetProblems                   uint32                 `protobuf:"varint,102,opt,name=get_problems,json=getProblems,proto3" json:"get_problems,omitempty"`
+	FormatFile                    uint32                 `protobuf:"varint,105,opt,name=format_file,json=formatFile,proto3" json:"format_file,omitempty"`
+	Refused                       *ToolCallsRefused      `protobuf:"bytes,103,opt,name=refused,proto3" json:"refused,omitempty"`
+	WrongInput                    *ToolCallsWrongInput   `protobuf:"bytes,104,opt,name=wrong_input,json=wrongInput,proto3" json:"wrong_input,omitempty"`
 	unknownFields                 protoimpl.UnknownFields
 	sizeCache                     protoimpl.SizeCache
 }
 
 func (x *ToolFailuresUsage) Reset() {
 	*x = ToolFailuresUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[113]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8490,7 +9336,7 @@ func (x *ToolFailuresUsage) String() string {
 func (*ToolFailuresUsage) ProtoMessage() {}
 
 func (x *ToolFailuresUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[113]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8502,7 +9348,7 @@ func (x *ToolFailuresUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*ToolFailuresUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{113}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *ToolFailuresUsage) GetReadProjectFile() uint32 {
@@ -9219,6 +10065,137 @@ func (x *ToolFailuresUsage) GetGetProblems() uint32 {
 	return 0
 }
 
+func (x *ToolFailuresUsage) GetFormatFile() uint32 {
+	if x != nil {
+		return x.FormatFile
+	}
+	return 0
+}
+
+func (x *ToolFailuresUsage) GetRefused() *ToolCallsRefused {
+	if x != nil {
+		return x.Refused
+	}
+	return nil
+}
+
+func (x *ToolFailuresUsage) GetWrongInput() *ToolCallsWrongInput {
+	if x != nil {
+		return x.WrongInput
+	}
+	return nil
+}
+
+type ToolCallsRefused struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CardRules     uint32                 `protobuf:"varint,1,opt,name=card_rules,json=cardRules,proto3" json:"card_rules,omitempty"`
+	Access        uint32                 `protobuf:"varint,2,opt,name=access,proto3" json:"access,omitempty"`
+	TurnedOff     uint32                 `protobuf:"varint,3,opt,name=turned_off,json=turnedOff,proto3" json:"turned_off,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ToolCallsRefused) Reset() {
+	*x = ToolCallsRefused{}
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[123]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ToolCallsRefused) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ToolCallsRefused) ProtoMessage() {}
+
+func (x *ToolCallsRefused) ProtoReflect() protoreflect.Message {
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[123]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (*ToolCallsRefused) Descriptor() ([]byte, []int) {
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{123}
+}
+
+func (x *ToolCallsRefused) GetCardRules() uint32 {
+	if x != nil {
+		return x.CardRules
+	}
+	return 0
+}
+
+func (x *ToolCallsRefused) GetAccess() uint32 {
+	if x != nil {
+		return x.Access
+	}
+	return 0
+}
+
+func (x *ToolCallsRefused) GetTurnedOff() uint32 {
+	if x != nil {
+		return x.TurnedOff
+	}
+	return 0
+}
+
+type ToolCallsWrongInput struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Arguments     uint32                 `protobuf:"varint,1,opt,name=arguments,proto3" json:"arguments,omitempty"`
+	NotThere      uint32                 `protobuf:"varint,2,opt,name=not_there,json=notThere,proto3" json:"not_there,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ToolCallsWrongInput) Reset() {
+	*x = ToolCallsWrongInput{}
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[124]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ToolCallsWrongInput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ToolCallsWrongInput) ProtoMessage() {}
+
+func (x *ToolCallsWrongInput) ProtoReflect() protoreflect.Message {
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[124]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (*ToolCallsWrongInput) Descriptor() ([]byte, []int) {
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{124}
+}
+
+func (x *ToolCallsWrongInput) GetArguments() uint32 {
+	if x != nil {
+		return x.Arguments
+	}
+	return 0
+}
+
+func (x *ToolCallsWrongInput) GetNotThere() uint32 {
+	if x != nil {
+		return x.NotThere
+	}
+	return 0
+}
+
 type DemoUsage struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	FirstWindowSkipped uint32                 `protobuf:"varint,1,opt,name=first_window_skipped,json=firstWindowSkipped,proto3" json:"first_window_skipped,omitempty"`
@@ -9231,13 +10208,15 @@ type DemoUsage struct {
 	Sound              *DemoSound             `protobuf:"bytes,8,opt,name=sound,proto3" json:"sound,omitempty"`
 	FurthestScene      []uint32               `protobuf:"varint,9,rep,packed,name=furthest_scene,json=furthestScene,proto3" json:"furthest_scene,omitempty"`
 	StartedMuted       uint32                 `protobuf:"varint,10,opt,name=started_muted,json=startedMuted,proto3" json:"started_muted,omitempty"`
+	FirstWindowShown   uint32                 `protobuf:"varint,11,opt,name=first_window_shown,json=firstWindowShown,proto3" json:"first_window_shown,omitempty"`
+	QuitOnFirstWindow  uint32                 `protobuf:"varint,12,opt,name=quit_on_first_window,json=quitOnFirstWindow,proto3" json:"quit_on_first_window,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
 
 func (x *DemoUsage) Reset() {
 	*x = DemoUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[114]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9249,7 +10228,7 @@ func (x *DemoUsage) String() string {
 func (*DemoUsage) ProtoMessage() {}
 
 func (x *DemoUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[114]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9261,7 +10240,7 @@ func (x *DemoUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*DemoUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{114}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{125}
 }
 
 func (x *DemoUsage) GetFirstWindowSkipped() uint32 {
@@ -9334,6 +10313,20 @@ func (x *DemoUsage) GetStartedMuted() uint32 {
 	return 0
 }
 
+func (x *DemoUsage) GetFirstWindowShown() uint32 {
+	if x != nil {
+		return x.FirstWindowShown
+	}
+	return 0
+}
+
+func (x *DemoUsage) GetQuitOnFirstWindow() uint32 {
+	if x != nil {
+		return x.QuitOnFirstWindow
+	}
+	return 0
+}
+
 type DemoStarted struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	FirstWindow    uint32                 `protobuf:"varint,1,opt,name=first_window,json=firstWindow,proto3" json:"first_window,omitempty"`
@@ -9345,7 +10338,7 @@ type DemoStarted struct {
 
 func (x *DemoStarted) Reset() {
 	*x = DemoStarted{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[115]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9357,7 +10350,7 @@ func (x *DemoStarted) String() string {
 func (*DemoStarted) ProtoMessage() {}
 
 func (x *DemoStarted) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[115]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9369,7 +10362,7 @@ func (x *DemoStarted) ProtoReflect() protoreflect.Message {
 }
 
 func (*DemoStarted) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{115}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *DemoStarted) GetFirstWindow() uint32 {
@@ -9404,7 +10397,7 @@ type DemoEnded struct {
 
 func (x *DemoEnded) Reset() {
 	*x = DemoEnded{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[116]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9416,7 +10409,7 @@ func (x *DemoEnded) String() string {
 func (*DemoEnded) ProtoMessage() {}
 
 func (x *DemoEnded) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[116]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9428,7 +10421,7 @@ func (x *DemoEnded) ProtoReflect() protoreflect.Message {
 }
 
 func (*DemoEnded) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{116}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *DemoEnded) GetFinished() uint32 {
@@ -9462,7 +10455,7 @@ type DemoSound struct {
 
 func (x *DemoSound) Reset() {
 	*x = DemoSound{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[117]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9474,7 +10467,7 @@ func (x *DemoSound) String() string {
 func (*DemoSound) ProtoMessage() {}
 
 func (x *DemoSound) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[117]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9486,7 +10479,7 @@ func (x *DemoSound) ProtoReflect() protoreflect.Message {
 }
 
 func (*DemoSound) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{117}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{128}
 }
 
 func (x *DemoSound) GetTurnedOff() uint32 {
@@ -9528,7 +10521,7 @@ type RemoteEnvironmentsUsage struct {
 
 func (x *RemoteEnvironmentsUsage) Reset() {
 	*x = RemoteEnvironmentsUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[118]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9540,7 +10533,7 @@ func (x *RemoteEnvironmentsUsage) String() string {
 func (*RemoteEnvironmentsUsage) ProtoMessage() {}
 
 func (x *RemoteEnvironmentsUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[118]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9552,7 +10545,7 @@ func (x *RemoteEnvironmentsUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*RemoteEnvironmentsUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{118}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{129}
 }
 
 func (x *RemoteEnvironmentsUsage) GetRemoteEnvironmentsAdded() *RemoteEnvironmentsAdded {
@@ -9685,7 +10678,7 @@ type RemoteEnvironmentsMovesByIgnoredFiles struct {
 
 func (x *RemoteEnvironmentsMovesByIgnoredFiles) Reset() {
 	*x = RemoteEnvironmentsMovesByIgnoredFiles{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[119]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9697,7 +10690,7 @@ func (x *RemoteEnvironmentsMovesByIgnoredFiles) String() string {
 func (*RemoteEnvironmentsMovesByIgnoredFiles) ProtoMessage() {}
 
 func (x *RemoteEnvironmentsMovesByIgnoredFiles) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[119]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9709,7 +10702,7 @@ func (x *RemoteEnvironmentsMovesByIgnoredFiles) ProtoReflect() protoreflect.Mess
 }
 
 func (*RemoteEnvironmentsMovesByIgnoredFiles) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{119}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{130}
 }
 
 func (x *RemoteEnvironmentsMovesByIgnoredFiles) GetAll() uint32 {
@@ -9743,7 +10736,7 @@ type RemoteEnvironmentsMovedShellPrograms struct {
 
 func (x *RemoteEnvironmentsMovedShellPrograms) Reset() {
 	*x = RemoteEnvironmentsMovedShellPrograms{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[120]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9755,7 +10748,7 @@ func (x *RemoteEnvironmentsMovedShellPrograms) String() string {
 func (*RemoteEnvironmentsMovedShellPrograms) ProtoMessage() {}
 
 func (x *RemoteEnvironmentsMovedShellPrograms) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[120]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9767,7 +10760,7 @@ func (x *RemoteEnvironmentsMovedShellPrograms) ProtoReflect() protoreflect.Messa
 }
 
 func (*RemoteEnvironmentsMovedShellPrograms) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{120}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{131}
 }
 
 func (x *RemoteEnvironmentsMovedShellPrograms) GetEnded() uint32 {
@@ -9795,7 +10788,7 @@ type RemoteEnvironmentsMovesCut struct {
 
 func (x *RemoteEnvironmentsMovesCut) Reset() {
 	*x = RemoteEnvironmentsMovesCut{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[121]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9807,7 +10800,7 @@ func (x *RemoteEnvironmentsMovesCut) String() string {
 func (*RemoteEnvironmentsMovesCut) ProtoMessage() {}
 
 func (x *RemoteEnvironmentsMovesCut) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[121]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9819,7 +10812,7 @@ func (x *RemoteEnvironmentsMovesCut) ProtoReflect() protoreflect.Message {
 }
 
 func (*RemoteEnvironmentsMovesCut) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{121}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{132}
 }
 
 func (x *RemoteEnvironmentsMovesCut) GetFinished() uint32 {
@@ -9853,7 +10846,7 @@ type RemoteEnvironmentsMovesBegun struct {
 
 func (x *RemoteEnvironmentsMovesBegun) Reset() {
 	*x = RemoteEnvironmentsMovesBegun{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[122]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9865,7 +10858,7 @@ func (x *RemoteEnvironmentsMovesBegun) String() string {
 func (*RemoteEnvironmentsMovesBegun) ProtoMessage() {}
 
 func (x *RemoteEnvironmentsMovesBegun) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[122]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9877,7 +10870,7 @@ func (x *RemoteEnvironmentsMovesBegun) ProtoReflect() protoreflect.Message {
 }
 
 func (*RemoteEnvironmentsMovesBegun) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{122}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{133}
 }
 
 func (x *RemoteEnvironmentsMovesBegun) GetMoveNow() uint32 {
@@ -9904,7 +10897,7 @@ type RemoteEnvironmentsAdded struct {
 
 func (x *RemoteEnvironmentsAdded) Reset() {
 	*x = RemoteEnvironmentsAdded{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[123]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9916,7 +10909,7 @@ func (x *RemoteEnvironmentsAdded) String() string {
 func (*RemoteEnvironmentsAdded) ProtoMessage() {}
 
 func (x *RemoteEnvironmentsAdded) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[123]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9928,7 +10921,7 @@ func (x *RemoteEnvironmentsAdded) ProtoReflect() protoreflect.Message {
 }
 
 func (*RemoteEnvironmentsAdded) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{123}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{134}
 }
 
 func (x *RemoteEnvironmentsAdded) GetOk() uint32 {
@@ -9956,7 +10949,7 @@ type RemoteEnvironmentsSetUp struct {
 
 func (x *RemoteEnvironmentsSetUp) Reset() {
 	*x = RemoteEnvironmentsSetUp{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[124]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9968,7 +10961,7 @@ func (x *RemoteEnvironmentsSetUp) String() string {
 func (*RemoteEnvironmentsSetUp) ProtoMessage() {}
 
 func (x *RemoteEnvironmentsSetUp) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[124]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9980,7 +10973,7 @@ func (x *RemoteEnvironmentsSetUp) ProtoReflect() protoreflect.Message {
 }
 
 func (*RemoteEnvironmentsSetUp) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{124}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{135}
 }
 
 func (x *RemoteEnvironmentsSetUp) GetDone() uint32 {
@@ -10016,7 +11009,7 @@ type RemoteEnvironmentsSetupStep struct {
 
 func (x *RemoteEnvironmentsSetupStep) Reset() {
 	*x = RemoteEnvironmentsSetupStep{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[125]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[136]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10028,7 +11021,7 @@ func (x *RemoteEnvironmentsSetupStep) String() string {
 func (*RemoteEnvironmentsSetupStep) ProtoMessage() {}
 
 func (x *RemoteEnvironmentsSetupStep) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[125]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[136]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10040,7 +11033,7 @@ func (x *RemoteEnvironmentsSetupStep) ProtoReflect() protoreflect.Message {
 }
 
 func (*RemoteEnvironmentsSetupStep) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{125}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{136}
 }
 
 func (x *RemoteEnvironmentsSetupStep) GetServer() uint32 {
@@ -10082,7 +11075,7 @@ type RemoteEnvironmentsServerUpdated struct {
 
 func (x *RemoteEnvironmentsServerUpdated) Reset() {
 	*x = RemoteEnvironmentsServerUpdated{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[126]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10094,7 +11087,7 @@ func (x *RemoteEnvironmentsServerUpdated) String() string {
 func (*RemoteEnvironmentsServerUpdated) ProtoMessage() {}
 
 func (x *RemoteEnvironmentsServerUpdated) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[126]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10106,7 +11099,7 @@ func (x *RemoteEnvironmentsServerUpdated) ProtoReflect() protoreflect.Message {
 }
 
 func (*RemoteEnvironmentsServerUpdated) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{126}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{137}
 }
 
 func (x *RemoteEnvironmentsServerUpdated) GetOk() uint32 {
@@ -10142,7 +11135,7 @@ type RemoteEnvironmentsAgentMoved struct {
 
 func (x *RemoteEnvironmentsAgentMoved) Reset() {
 	*x = RemoteEnvironmentsAgentMoved{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[127]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10154,7 +11147,7 @@ func (x *RemoteEnvironmentsAgentMoved) String() string {
 func (*RemoteEnvironmentsAgentMoved) ProtoMessage() {}
 
 func (x *RemoteEnvironmentsAgentMoved) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[127]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10166,7 +11159,7 @@ func (x *RemoteEnvironmentsAgentMoved) ProtoReflect() protoreflect.Message {
 }
 
 func (*RemoteEnvironmentsAgentMoved) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{127}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{138}
 }
 
 func (x *RemoteEnvironmentsAgentMoved) GetMacToRemoteEnvironment() uint32 {
@@ -10207,7 +11200,7 @@ type RemoteEnvironmentsWorktreeCreated struct {
 
 func (x *RemoteEnvironmentsWorktreeCreated) Reset() {
 	*x = RemoteEnvironmentsWorktreeCreated{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[128]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10219,7 +11212,7 @@ func (x *RemoteEnvironmentsWorktreeCreated) String() string {
 func (*RemoteEnvironmentsWorktreeCreated) ProtoMessage() {}
 
 func (x *RemoteEnvironmentsWorktreeCreated) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[128]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10231,7 +11224,7 @@ func (x *RemoteEnvironmentsWorktreeCreated) ProtoReflect() protoreflect.Message 
 }
 
 func (*RemoteEnvironmentsWorktreeCreated) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{128}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{139}
 }
 
 func (x *RemoteEnvironmentsWorktreeCreated) GetClonedThere() uint32 {
@@ -10259,7 +11252,7 @@ type RemoteEnvironmentsKeyKinds struct {
 
 func (x *RemoteEnvironmentsKeyKinds) Reset() {
 	*x = RemoteEnvironmentsKeyKinds{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[129]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[140]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10271,7 +11264,7 @@ func (x *RemoteEnvironmentsKeyKinds) String() string {
 func (*RemoteEnvironmentsKeyKinds) ProtoMessage() {}
 
 func (x *RemoteEnvironmentsKeyKinds) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[129]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[140]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10283,7 +11276,7 @@ func (x *RemoteEnvironmentsKeyKinds) ProtoReflect() protoreflect.Message {
 }
 
 func (*RemoteEnvironmentsKeyKinds) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{129}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{140}
 }
 
 func (x *RemoteEnvironmentsKeyKinds) GetApiKey() uint32 {
@@ -10325,7 +11318,7 @@ type KeepRunningUsage struct {
 
 func (x *KeepRunningUsage) Reset() {
 	*x = KeepRunningUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[130]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[141]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10337,7 +11330,7 @@ func (x *KeepRunningUsage) String() string {
 func (*KeepRunningUsage) ProtoMessage() {}
 
 func (x *KeepRunningUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[130]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[141]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10349,7 +11342,7 @@ func (x *KeepRunningUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*KeepRunningUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{130}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{141}
 }
 
 func (x *KeepRunningUsage) GetQuitsWithProgramsKept() uint32 {
@@ -10432,7 +11425,7 @@ type KeepRunningAgentsGone struct {
 
 func (x *KeepRunningAgentsGone) Reset() {
 	*x = KeepRunningAgentsGone{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[131]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[142]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10444,7 +11437,7 @@ func (x *KeepRunningAgentsGone) String() string {
 func (*KeepRunningAgentsGone) ProtoMessage() {}
 
 func (x *KeepRunningAgentsGone) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[131]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[142]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10456,7 +11449,7 @@ func (x *KeepRunningAgentsGone) ProtoReflect() protoreflect.Message {
 }
 
 func (*KeepRunningAgentsGone) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{131}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{142}
 }
 
 func (x *KeepRunningAgentsGone) GetLost() uint32 {
@@ -10485,7 +11478,7 @@ type KeepRunningHelperUpdated struct {
 
 func (x *KeepRunningHelperUpdated) Reset() {
 	*x = KeepRunningHelperUpdated{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[132]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[143]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10497,7 +11490,7 @@ func (x *KeepRunningHelperUpdated) String() string {
 func (*KeepRunningHelperUpdated) ProtoMessage() {}
 
 func (x *KeepRunningHelperUpdated) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[132]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[143]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10509,7 +11502,7 @@ func (x *KeepRunningHelperUpdated) ProtoReflect() protoreflect.Message {
 }
 
 func (*KeepRunningHelperUpdated) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{132}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{143}
 }
 
 func (x *KeepRunningHelperUpdated) GetHandedOver() uint32 {
@@ -10550,7 +11543,7 @@ type KeepRunningUpdateAnswered struct {
 
 func (x *KeepRunningUpdateAnswered) Reset() {
 	*x = KeepRunningUpdateAnswered{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[133]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[144]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10562,7 +11555,7 @@ func (x *KeepRunningUpdateAnswered) String() string {
 func (*KeepRunningUpdateAnswered) ProtoMessage() {}
 
 func (x *KeepRunningUpdateAnswered) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[133]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[144]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10574,7 +11567,7 @@ func (x *KeepRunningUpdateAnswered) ProtoReflect() protoreflect.Message {
 }
 
 func (*KeepRunningUpdateAnswered) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{133}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{144}
 }
 
 func (x *KeepRunningUpdateAnswered) GetWhenIdle() uint32 {
@@ -10601,7 +11594,7 @@ type KeepRunningQuitAndEnd struct {
 
 func (x *KeepRunningQuitAndEnd) Reset() {
 	*x = KeepRunningQuitAndEnd{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[134]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[145]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10613,7 +11606,7 @@ func (x *KeepRunningQuitAndEnd) String() string {
 func (*KeepRunningQuitAndEnd) ProtoMessage() {}
 
 func (x *KeepRunningQuitAndEnd) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[134]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[145]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10625,7 +11618,7 @@ func (x *KeepRunningQuitAndEnd) ProtoReflect() protoreflect.Message {
 }
 
 func (*KeepRunningQuitAndEnd) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{134}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{145}
 }
 
 func (x *KeepRunningQuitAndEnd) GetOk() uint32 {
@@ -10653,7 +11646,7 @@ type KeepRunningSignInsRenewed struct {
 
 func (x *KeepRunningSignInsRenewed) Reset() {
 	*x = KeepRunningSignInsRenewed{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[135]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[146]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10665,7 +11658,7 @@ func (x *KeepRunningSignInsRenewed) String() string {
 func (*KeepRunningSignInsRenewed) ProtoMessage() {}
 
 func (x *KeepRunningSignInsRenewed) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[135]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[146]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10677,7 +11670,7 @@ func (x *KeepRunningSignInsRenewed) ProtoReflect() protoreflect.Message {
 }
 
 func (*KeepRunningSignInsRenewed) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{135}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{146}
 }
 
 func (x *KeepRunningSignInsRenewed) GetClaude() uint32 {
@@ -10716,7 +11709,7 @@ type StarAskUsage struct {
 
 func (x *StarAskUsage) Reset() {
 	*x = StarAskUsage{}
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[136]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[147]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10728,7 +11721,7 @@ func (x *StarAskUsage) String() string {
 func (*StarAskUsage) ProtoMessage() {}
 
 func (x *StarAskUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_usage_proto_msgTypes[136]
+	mi := &file_bento_reports_v1_usage_proto_msgTypes[147]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10740,7 +11733,7 @@ func (x *StarAskUsage) ProtoReflect() protoreflect.Message {
 }
 
 func (*StarAskUsage) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{136}
+	return file_bento_reports_v1_usage_proto_rawDescGZIP(), []int{147}
 }
 
 func (x *StarAskUsage) GetShown() uint32 {
@@ -10825,16 +11818,41 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"\rtool_failures\x18\x17 \x01(\v2#.bento.reports.v1.ToolFailuresUsageR\ftoolFailures\x12Z\n" +
 	"\x13remote_environments\x18\x18 \x01(\v2).bento.reports.v1.RemoteEnvironmentsUsageR\x12remoteEnvironments\x12E\n" +
 	"\fkeep_running\x18\x19 \x01(\v2\".bento.reports.v1.KeepRunningUsageR\vkeepRunning\x129\n" +
-	"\bstar_ask\x18\x1a \x01(\v2\x1e.bento.reports.v1.StarAskUsageR\astarAsk\"z\n" +
+	"\bstar_ask\x18\x1a \x01(\v2\x1e.bento.reports.v1.StarAskUsageR\astarAsk\"\xbb\x01\n" +
 	"\bAppUsage\x123\n" +
 	"\x06update\x18\x02 \x01(\v2\x1b.bento.reports.v1.AppUpdateR\x06update\x129\n" +
-	"\bfeedback\x18\x03 \x01(\v2\x1d.bento.reports.v1.AppFeedbackR\bfeedback\"=\n" +
+	"\bfeedback\x18\x03 \x01(\v2\x1d.bento.reports.v1.AppFeedbackR\bfeedback\x12?\n" +
+	"\fwindow_froze\x18\x04 \x01(\v2\x1c.bento.reports.v1.AppFreezesR\vwindowFroze\"\xea\x05\n" +
+	"\n" +
+	"AppFreezes\x12+\n" +
+	"\x12waiting_for_a_lock\x18\x01 \x01(\rR\x0fwaitingForALock\x12+\n" +
+	"\x11inside_libghostty\x18\x02 \x01(\rR\x10insideLibghostty\x12%\n" +
+	"\x0ebusy_computing\x18\x03 \x01(\rR\rbusyComputing\x12F\n" +
+	"!waiting_for_a_program_or_the_disk\x18\x04 \x01(\rR\x1bwaitingForAProgramOrTheDisk\x126\n" +
+	"\x18bento_stopped_as_a_whole\x18\x05 \x01(\rR\x14bentoStoppedAsAWhole\x12#\n" +
+	"\rcomputer_busy\x18\x06 \x01(\rR\fcomputerBusy\x12+\n" +
+	"\x12drawing_on_the_gpu\x18\a \x01(\rR\x0fdrawingOnTheGpu\x12\x18\n" +
+	"\aunclear\x18\b \x01(\rR\aunclear\x12'\n" +
+	"\x10not_given_a_core\x18\t \x01(\rR\rnotGivenACore\x12,\n" +
+	"\x12waiting_for_memory\x18\n" +
+	" \x01(\rR\x10waitingForMemory\x12,\n" +
+	"\x12waiting_for_docker\x18\v \x01(\rR\x10waitingForDocker\x12A\n" +
+	"\x1dmain_thread_stopped_answering\x18\f \x01(\rR\x1amainThreadStoppedAnswering\x12J\n" +
+	"#waiting_for_macos_to_take_the_frame\x18\r \x01(\rR\x1dwaitingForMacosToTakeTheFrame\x12[\n" +
+	",waiting_for_the_compositor_to_take_the_frame\x18\x0e \x01(\rR%waitingForTheCompositorToTakeTheFrame\"=\n" +
 	"\vAppFeedback\x12\x16\n" +
 	"\x06opened\x18\x01 \x01(\rR\x06opened\x12\x16\n" +
-	"\x06posted\x18\x02 \x01(\rR\x06posted\"A\n" +
+	"\x06posted\x18\x02 \x01(\rR\x06posted\"\x81\x01\n" +
 	"\tAppUpdate\x12\x1c\n" +
-	"\tinstalled\x18\x01 \x01(\rR\tinstalled\x12\x16\n" +
-	"\x06failed\x18\x02 \x01(\rR\x06failed\"\x87\x05\n" +
+	"\tinstalled\x18\x01 \x01(\rR\tinstalled\x12H\n" +
+	"\x0efailed_because\x18\x03 \x01(\v2!.bento.reports.v1.AppUpdateFailedR\rfailedBecauseJ\x04\b\x02\x10\x03R\x06failed\"\xd2\x01\n" +
+	"\x0fAppUpdateFailed\x12#\n" +
+	"\rnothing_newer\x18\x01 \x01(\rR\fnothingNewer\x12\x1a\n" +
+	"\bdownload\x18\x02 \x01(\rR\bdownload\x122\n" +
+	"\x15checksum_or_signature\x18\x03 \x01(\rR\x13checksumOrSignature\x12\x1a\n" +
+	"\bhomebrew\x18\x04 \x01(\rR\bhomebrew\x12\x18\n" +
+	"\areplace\x18\x05 \x01(\rR\areplace\x12\x14\n" +
+	"\x05other\x18\x06 \x01(\rR\x05other\"\x87\x05\n" +
 	"\x12AgentAccountsUsage\x12T\n" +
 	"\x13test_button_pressed\x18\x01 \x01(\v2$.bento.reports.v1.AccountTestResultsR\x11testButtonPressed\x129\n" +
 	"\asign_in\x18\x02 \x01(\v2 .bento.reports.v1.AccountsSignInR\x06signIn\x12d\n" +
@@ -10859,7 +11877,7 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"\x05other\x18\x05 \x01(\rR\x05other\"i\n" +
 	"\x12AccountTestResults\x12\x16\n" +
 	"\x06passed\x18\x01 \x01(\rR\x06passed\x12;\n" +
-	"\x06failed\x18\x02 \x01(\v2#.bento.reports.v1.AccountTestFailedR\x06failed\"\xca\x03\n" +
+	"\x06failed\x18\x02 \x01(\v2#.bento.reports.v1.AccountTestFailedR\x06failed\"\xfa\x03\n" +
 	"\x11AccountTestFailed\x12&\n" +
 	"\x0fsign_in_expired\x18\x01 \x01(\rR\rsignInExpired\x12&\n" +
 	"\x0fsign_in_missing\x18\x02 \x01(\rR\rsignInMissing\x12,\n" +
@@ -10871,7 +11889,8 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"\x10provider_refused\x18\b \x01(\rR\x0fproviderRefused\x121\n" +
 	"\x14provider_unreachable\x18\t \x01(\rR\x13providerUnreachable\x12\x14\n" +
 	"\x05other\x18\n" +
-	" \x01(\rR\x05other\"\xbe\x01\n" +
+	" \x01(\rR\x05other\x12.\n" +
+	"\x13agent_not_installed\x18\v \x01(\rR\x11agentNotInstalled\"\xbe\x01\n" +
 	"\x0eAccountsSignIn\x12N\n" +
 	"\x0esigned_in_from\x18\x01 \x01(\v2(.bento.reports.v1.AccountsSignInSignedInR\fsignedInFrom\x12\x1c\n" +
 	"\tcancelled\x18\x02 \x01(\rR\tcancelled\x12>\n" +
@@ -10912,7 +11931,7 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"\x0esign_in_failed\x18\x02 \x01(\v2&.bento.reports.v1.GitHostsSignInFailedR\fsignInFailed\"B\n" +
 	"\x10GitHostsSignedIn\x12\x16\n" +
 	"\x06github\x18\x01 \x01(\rR\x06github\x12\x16\n" +
-	"\x06gitlab\x18\x02 \x01(\rR\x06gitlab\"\xde\x01\n" +
+	"\x06gitlab\x18\x02 \x01(\rR\x06gitlab\"\xd8\x02\n" +
 	"\x14GitHostsSignInFailed\x12*\n" +
 	"\x11denied_in_browser\x18\x01 \x01(\rR\x0fdeniedInBrowser\x12!\n" +
 	"\fcode_expired\x18\x02 \x01(\rR\vcodeExpired\x12\x1f\n" +
@@ -10920,7 +11939,9 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"glabFailed\x12#\n" +
 	"\rtoken_refused\x18\x04 \x01(\rR\ftokenRefused\x12\x1b\n" +
 	"\ttimed_out\x18\x05 \x01(\rR\btimedOut\x12\x14\n" +
-	"\x05other\x18\x06 \x01(\rR\x05other\"\xc6\x03\n" +
+	"\x05other\x18\x06 \x01(\rR\x05other\x12;\n" +
+	"\x1acode_expired_page_unopened\x18\a \x01(\rR\x17codeExpiredPageUnopened\x12;\n" +
+	"\x1acode_expired_window_closed\x18\b \x01(\rR\x17codeExpiredWindowClosed\"\xe2\x04\n" +
 	"\rNewSpaceUsage\x12A\n" +
 	"\vopened_from\x18\x01 \x01(\v2 .bento.reports.v1.NewSpaceOpenedR\n" +
 	"openedFrom\x125\n" +
@@ -10929,17 +11950,28 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"add_failed\x18\x03 \x01(\v2#.bento.reports.v1.NewSpaceAddFailedR\taddFailed\x12g\n" +
 	"\x17cancelled_while_showing\x18\x04 \x01(\v2/.bento.reports.v1.NewSpaceCancelledWhileShowingR\x15cancelledWhileShowing\x125\n" +
 	"\x05clone\x18\x05 \x01(\v2\x1f.bento.reports.v1.NewSpaceCloneR\x05clone\x12W\n" +
-	"\x11inside_repository\x18\x06 \x01(\v2*.bento.reports.v1.NewSpaceInsideRepositoryR\x10insideRepository\"\xae\x01\n" +
+	"\x11inside_repository\x18\x06 \x01(\v2*.bento.reports.v1.NewSpaceInsideRepositoryR\x10insideRepository\x12.\n" +
+	"\x13handed_to_concierge\x18\a \x01(\rR\x11handedToConcierge\x120\n" +
+	"\x14settings_opened_over\x18\b \x01(\rR\x12settingsOpenedOver\x128\n" +
+	"\x06choose\x18\t \x01(\v2 .bento.reports.v1.NewSpaceChooseR\x06choose\"v\n" +
+	"\x0eNewSpaceChoose\x12\x16\n" +
+	"\x06opened\x18\x01 \x01(\rR\x06opened\x12\x16\n" +
+	"\x06picked\x18\x02 \x01(\rR\x06picked\x12\x1c\n" +
+	"\tcancelled\x18\x03 \x01(\rR\tcancelled\x12\x16\n" +
+	"\x06failed\x18\x04 \x01(\rR\x06failed\"\xae\x01\n" +
 	"\x18NewSpaceInsideRepository\x12!\n" +
 	"\fsheets_shown\x18\x01 \x01(\rR\vsheetsShown\x12\x1b\n" +
 	"\tused_root\x18\x02 \x01(\rR\busedRoot\x12\x1f\n" +
 	"\vkept_folder\x18\x03 \x01(\rR\n" +
 	"keptFolder\x121\n" +
-	"\x15added_as_folder_space\x18\x04 \x01(\rR\x12addedAsFolderSpace\"s\n" +
+	"\x15added_as_folder_space\x18\x04 \x01(\rR\x12addedAsFolderSpace\"\xb0\x01\n" +
 	"\x0eNewSpaceOpened\x12\x19\n" +
 	"\bapp_menu\x18\x01 \x01(\rR\aappMenu\x12#\n" +
 	"\rspaces_window\x18\x02 \x01(\rR\fspacesWindow\x12!\n" +
-	"\fstart_screen\x18\x03 \x01(\rR\vstartScreen\"\x90\x01\n" +
+	"\fstart_screen\x18\x03 \x01(\rR\vstartScreen\x12\x1f\n" +
+	"\vtool_window\x18\x04 \x01(\rR\n" +
+	"toolWindow\x12\x1a\n" +
+	"\boverview\x18\x05 \x01(\rR\boverview\"\x90\x01\n" +
 	"\rNewSpaceAdded\x12=\n" +
 	"\x06source\x18\x01 \x01(\v2%.bento.reports.v1.NewSpaceAddedSourceR\x06source\x12@\n" +
 	"\asandbox\x18\x02 \x01(\v2&.bento.reports.v1.NewSpaceAddedSandboxR\asandbox\"A\n" +
@@ -10956,14 +11988,15 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"\x0efolder_missing\x18\x01 \x01(\rR\rfolderMissing\x12\x1a\n" +
 	"\tis_a_file\x18\x02 \x01(\rR\aisAFile\x122\n" +
 	"\x15sandbox_network_unset\x18\x03 \x01(\rR\x13sandboxNetworkUnset\x12\x14\n" +
-	"\x05other\x18\x04 \x01(\rR\x05other\"\xdc\x01\n" +
+	"\x05other\x18\x04 \x01(\rR\x05other\"\xfa\x01\n" +
 	"\x1dNewSpaceCancelledWhileShowing\x12\x1d\n" +
 	"\n" +
 	"no_problem\x18\x01 \x01(\rR\tnoProblem\x12'\n" +
 	"\x0faccount_problem\x18\x02 \x01(\rR\x0eaccountProblem\x12'\n" +
 	"\x0fsandbox_problem\x18\x03 \x01(\rR\x0esandboxProblem\x12%\n" +
 	"\x0efolder_problem\x18\x04 \x01(\rR\rfolderProblem\x12#\n" +
-	"\rclone_problem\x18\x05 \x01(\rR\fcloneProblem\"^\n" +
+	"\rclone_problem\x18\x05 \x01(\rR\fcloneProblem\x12\x1c\n" +
+	"\tuntouched\x18\x06 \x01(\rR\tuntouched\"^\n" +
 	"\rNewSpaceClone\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\rR\x02ok\x12=\n" +
 	"\x06failed\x18\x02 \x01(\v2%.bento.reports.v1.NewSpaceCloneFailedR\x06failed\"\xed\x01\n" +
@@ -10989,7 +12022,7 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"\x0fSpacesGitRemote\x12\x1d\n" +
 	"\n" +
 	"add_failed\x18\x01 \x01(\rR\taddFailed\x12\x14\n" +
-	"\x05added\x18\x02 \x01(\rR\x05added\"\xbb\x04\n" +
+	"\x05added\x18\x02 \x01(\rR\x05added\"\xa6\x06\n" +
 	"\vAgentsUsage\x129\n" +
 	"\astarted\x18\x01 \x01(\v2\x1f.bento.reports.v1.AgentsStartedR\astarted\x12F\n" +
 	"\fstart_failed\x18\x02 \x01(\v2#.bento.reports.v1.AgentsStartFailedR\vstartFailed\x129\n" +
@@ -11006,11 +12039,32 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	" \x01(\rR\vpromptsSent\x12-\n" +
 	"\x13next_that_needs_you\x18\v \x01(\rR\x10nextThatNeedsYou\x12%\n" +
 	"\x0eturns_finished\x18\f \x01(\rR\rturnsFinished\x12!\n" +
-	"\fnotified_you\x18\r \x01(\rR\vnotifiedYou\"\xc1\x01\n" +
+	"\fnotified_you\x18\r \x01(\rR\vnotifiedYou\x12\x14\n" +
+	"\x05ready\x18\x0e \x01(\rR\x05ready\x12\x16\n" +
+	"\x06silent\x18\x0f \x01(\rR\x06silent\x12.\n" +
+	"\x13exited_before_ready\x18\x10 \x01(\rR\x11exitedBeforeReady\x12@\n" +
+	"\n" +
+	"start_asks\x18\x11 \x01(\v2!.bento.reports.v1.AgentsStartAsksR\tstartAsks\x12I\n" +
+	"\rrestart_cause\x18\x12 \x01(\v2$.bento.reports.v1.AgentsRestartCauseR\frestartCause\"\xf7\x01\n" +
 	"\rAgentsStarted\x12:\n" +
 	"\x05agent\x18\x01 \x01(\v2$.bento.reports.v1.AgentsStartedAgentR\x05agent\x12@\n" +
 	"\asandbox\x18\x02 \x01(\v2&.bento.reports.v1.AgentsStartedSandboxR\asandbox\x122\n" +
-	"\x15on_remote_environment\x18\x03 \x01(\rR\x13onRemoteEnvironment\"\x88\x01\n" +
+	"\x15on_remote_environment\x18\x03 \x01(\rR\x13onRemoteEnvironment\x124\n" +
+	"\x03how\x18\x04 \x01(\v2\".bento.reports.v1.AgentsStartedHowR\x03how\"s\n" +
+	"\x10AgentsStartedHow\x12)\n" +
+	"\x10new_conversation\x18\x01 \x01(\rR\x0fnewConversation\x12\x18\n" +
+	"\aresumed\x18\x02 \x01(\rR\aresumed\x12\x1a\n" +
+	"\battached\x18\x03 \x01(\rR\battached\"\x81\x01\n" +
+	"\x0fAgentsStartAsks\x12\x1f\n" +
+	"\vmcp_servers\x18\x01 \x01(\rR\n" +
+	"mcpServers\x12!\n" +
+	"\ftrust_folder\x18\x02 \x01(\rR\vtrustFolder\x12*\n" +
+	"\x11claude_md_imports\x18\x03 \x01(\rR\x0fclaudeMdImports\"\xa4\x01\n" +
+	"\x12AgentsRestartCause\x12\x14\n" +
+	"\x05asked\x18\x01 \x01(\rR\x05asked\x12!\n" +
+	"\fafter_answer\x18\x02 \x01(\rR\vafterAnswer\x12#\n" +
+	"\rafter_setting\x18\x03 \x01(\rR\fafterSetting\x120\n" +
+	"\x14after_account_change\x18\x04 \x01(\rR\x12afterAccountChange\"\x88\x01\n" +
 	"\x12AgentsStartedAgent\x12\x1f\n" +
 	"\vclaude_code\x18\x01 \x01(\rR\n" +
 	"claudeCode\x12\x14\n" +
@@ -11159,7 +12213,7 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"\x10merge_with_agent\x18\x04 \x01(\rR\x0emergeWithAgent\"B\n" +
 	"\fWorktreesRun\x12\x18\n" +
 	"\astarted\x18\x01 \x01(\rR\astarted\x12\x18\n" +
-	"\astopped\x18\x02 \x01(\rR\astopped\"\xbb\x04\n" +
+	"\astopped\x18\x02 \x01(\rR\astopped\"\x85\x05\n" +
 	"\rShippingUsage\x12J\n" +
 	"\x0ecommitted_from\x18\x01 \x01(\v2#.bento.reports.v1.ShippingCommittedR\rcommittedFrom\x12K\n" +
 	"\rcommit_failed\x18\x02 \x01(\v2&.bento.reports.v1.ShippingCommitFailedR\fcommitFailed\x12\x16\n" +
@@ -11169,7 +12223,14 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"\x11commits_rewritten\x18\x05 \x01(\v2*.bento.reports.v1.ShippingCommitsRewrittenR\x10commitsRewritten\x12T\n" +
 	"\x13changes_rolled_back\x18\x06 \x01(\v2$.bento.reports.v1.ShippingRolledBackR\x11changesRolledBack\x12O\n" +
 	"\x13commit_window_files\x18\a \x01(\v2\x1f.bento.reports.v1.ShippingFilesR\x11commitWindowFiles\x122\n" +
-	"\x04ship\x18\b \x01(\v2\x1e.bento.reports.v1.ShippingShipR\x04ship\"z\n" +
+	"\x04ship\x18\b \x01(\v2\x1e.bento.reports.v1.ShippingShipR\x04ship\x12H\n" +
+	"\fstep_refused\x18\t \x01(\v2%.bento.reports.v1.ShippingStepRefusedR\vstepRefused\"\xf1\x01\n" +
+	"\x13ShippingStepRefused\x12\x1b\n" +
+	"\tno_remote\x18\x01 \x01(\rR\bnoRemote\x12%\n" +
+	"\x0eunknown_remote\x18\x02 \x01(\rR\runknownRemote\x12&\n" +
+	"\x0fusers_ship_open\x18\x03 \x01(\rR\rusersShipOpen\x123\n" +
+	"\x16other_agents_card_open\x18\x04 \x01(\rR\x13otherAgentsCardOpen\x129\n" +
+	"\x19card_holds_other_worktree\x18\x05 \x01(\rR\x16cardHoldsOtherWorktree\"z\n" +
 	"\x11ShippingCommitted\x12#\n" +
 	"\rcommit_window\x18\x01 \x01(\rR\fcommitWindow\x12\x1b\n" +
 	"\tship_card\x18\x02 \x01(\rR\bshipCard\x12#\n" +
@@ -11252,11 +12313,26 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"\n" +
 	"mcp_server\x18\x01 \x01(\rR\tmcpServer\x12\x1f\n" +
 	"\vfolder_read\x18\x02 \x01(\rR\n" +
-	"folderRead\"y\n" +
+	"folderRead\"\x9f\x02\n" +
 	"\x0eConciergeUsage\x12B\n" +
 	"\vopened_from\x18\x01 \x01(\v2!.bento.reports.v1.ConciergeOpenedR\n" +
 	"openedFrom\x12#\n" +
-	"\rmessages_sent\x18\x02 \x01(\rR\fmessagesSent\"\xad\x01\n" +
+	"\rmessages_sent\x18\x02 \x01(\rR\fmessagesSent\x12O\n" +
+	"\x0emessages_typed\x18\x03 \x01(\v2(.bento.reports.v1.ConciergeMessagesTypedR\rmessagesTyped\x12S\n" +
+	"\x10folder_read_from\x18\x04 \x01(\v2).bento.reports.v1.ConciergeFolderReadFromR\x0efolderReadFrom\"a\n" +
+	"\x17ConciergeFolderReadFrom\x12\x18\n" +
+	"\aguessed\x18\x01 \x01(\rR\aguessed\x12\x14\n" +
+	"\x05typed\x18\x02 \x01(\rR\x05typed\x12\x16\n" +
+	"\x06chosen\x18\x03 \x01(\rR\x06chosen\"\xba\x01\n" +
+	"\x16ConciergeMessagesTyped\x12\x15\n" +
+	"\x06set_up\x18\x01 \x01(\rR\x05setUp\x12 \n" +
+	"\fspace_set_up\x18\x02 \x01(\rR\n" +
+	"spaceSetUp\x12\x1d\n" +
+	"\n" +
+	"start_work\x18\x03 \x01(\rR\tstartWork\x12\x1f\n" +
+	"\vcard_answer\x18\x04 \x01(\rR\n" +
+	"cardAnswer\x12'\n" +
+	"\x10new_space_set_up\x18\x05 \x01(\rR\rnewSpaceSetUp\"\xad\x01\n" +
 	"\x0fConciergeOpened\x12\x1f\n" +
 	"\vtool_window\x18\x01 \x01(\rR\n" +
 	"toolWindow\x12#\n" +
@@ -11335,7 +12411,7 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"\x06failed\x18\x02 \x01(\rR\x06failed\"Q\n" +
 	"\x10CodeHostComments\x12%\n" +
 	"\x0ecomments_added\x18\x01 \x01(\rR\rcommentsAdded\x12\x16\n" +
-	"\x06failed\x18\x02 \x01(\rR\x06failed\"\xfe\x02\n" +
+	"\x06failed\x18\x02 \x01(\rR\x06failed\"\x8a\x03\n" +
 	"\x0eCodeHostErrors\x12+\n" +
 	"\x12signed_out_of_host\x18\x01 \x01(\rR\x0fsignedOutOfHost\x12%\n" +
 	"\x0etoken_rejected\x18\x02 \x01(\rR\rtokenRejected\x12\x1f\n" +
@@ -11345,9 +12421,10 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"notAllowed\x12/\n" +
 	"\x14not_found_or_deleted\x18\x05 \x01(\rR\x11notFoundOrDeleted\x12&\n" +
 	"\x0fchanged_on_host\x18\x06 \x01(\rR\rchangedOnHost\x12!\n" +
-	"\frate_limited\x18\a \x01(\rR\vrateLimited\x12D\n" +
-	"\x1eremote_environment_unreachable\x18\b \x01(\rR\x1cremoteEnvironmentUnreachable\x12\x14\n" +
-	"\x05other\x18\t \x01(\rR\x05other\"\xa5\x01\n" +
+	"\frate_limited\x18\a \x01(\rR\vrateLimited\x12\x14\n" +
+	"\x05other\x18\t \x01(\rR\x05other\x12*\n" +
+	"\x11host_didnt_answer\x18\n" +
+	" \x01(\rR\x0fhostDidntAnswerJ\x04\b\b\x10\tR\x1eremote_environment_unreachable\"\xa5\x01\n" +
 	"\vReviewUsage\x120\n" +
 	"\x14file_marked_reviewed\x18\x01 \x01(\rR\x12fileMarkedReviewed\x12,\n" +
 	"\x12comment_batch_sent\x18\x02 \x01(\rR\x10commentBatchSent\x126\n" +
@@ -11534,7 +12611,7 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"\vdocs_listed\x18$ \x01(\rR\n" +
 	"docsListed\x12.\n" +
 	"\x13language_server_log\x18% \x01(\rR\x11languageServerLog\x12\x1a\n" +
-	"\bproblems\x18& \x01(\rR\bproblems\"\x9d\x1e\n" +
+	"\bproblems\x18& \x01(\rR\bproblems\"\xc4\x1f\n" +
 	"\x11ToolFailuresUsage\x12*\n" +
 	"\x11read_project_file\x18\x01 \x01(\rR\x0freadProjectFile\x120\n" +
 	"\x14search_project_files\x18\x02 \x01(\rR\x12searchProjectFiles\x12\x1f\n" +
@@ -11656,7 +12733,21 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"\tlist_docs\x18c \x01(\rR\blistDocs\x12%\n" +
 	"\x0eshare_feedback\x18d \x01(\rR\rshareFeedback\x127\n" +
 	"\x18read_language_server_log\x18e \x01(\rR\x15readLanguageServerLog\x12!\n" +
-	"\fget_problems\x18f \x01(\rR\vgetProblems\"\xa5\x03\n" +
+	"\fget_problems\x18f \x01(\rR\vgetProblems\x12\x1f\n" +
+	"\vformat_file\x18i \x01(\rR\n" +
+	"formatFile\x12<\n" +
+	"\arefused\x18g \x01(\v2\".bento.reports.v1.ToolCallsRefusedR\arefused\x12F\n" +
+	"\vwrong_input\x18h \x01(\v2%.bento.reports.v1.ToolCallsWrongInputR\n" +
+	"wrongInput\"h\n" +
+	"\x10ToolCallsRefused\x12\x1d\n" +
+	"\n" +
+	"card_rules\x18\x01 \x01(\rR\tcardRules\x12\x16\n" +
+	"\x06access\x18\x02 \x01(\rR\x06access\x12\x1d\n" +
+	"\n" +
+	"turned_off\x18\x03 \x01(\rR\tturnedOff\"P\n" +
+	"\x13ToolCallsWrongInput\x12\x1c\n" +
+	"\targuments\x18\x01 \x01(\rR\targuments\x12\x1b\n" +
+	"\tnot_there\x18\x02 \x01(\rR\bnotThere\"\x84\x04\n" +
 	"\tDemoUsage\x120\n" +
 	"\x14first_window_skipped\x18\x01 \x01(\rR\x12firstWindowSkipped\x127\n" +
 	"\astarted\x18\x02 \x01(\v2\x1d.bento.reports.v1.DemoStartedR\astarted\x121\n" +
@@ -11670,7 +12761,9 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"\x05sound\x18\b \x01(\v2\x1b.bento.reports.v1.DemoSoundR\x05sound\x12%\n" +
 	"\x0efurthest_scene\x18\t \x03(\rR\rfurthestScene\x12#\n" +
 	"\rstarted_muted\x18\n" +
-	" \x01(\rR\fstartedMuted\"w\n" +
+	" \x01(\rR\fstartedMuted\x12,\n" +
+	"\x12first_window_shown\x18\v \x01(\rR\x10firstWindowShown\x12/\n" +
+	"\x14quit_on_first_window\x18\f \x01(\rR\x11quitOnFirstWindow\"w\n" +
 	"\vDemoStarted\x12!\n" +
 	"\ffirst_window\x18\x01 \x01(\rR\vfirstWindow\x12\x1b\n" +
 	"\thelp_menu\x18\x02 \x01(\rR\bhelpMenu\x12(\n" +
@@ -11800,12 +12893,14 @@ func file_bento_reports_v1_usage_proto_rawDescGZIP() []byte {
 	return file_bento_reports_v1_usage_proto_rawDescData
 }
 
-var file_bento_reports_v1_usage_proto_msgTypes = make([]protoimpl.MessageInfo, 137)
+var file_bento_reports_v1_usage_proto_msgTypes = make([]protoimpl.MessageInfo, 148)
 var file_bento_reports_v1_usage_proto_goTypes = []any{
 	(*Usage)(nil),
 	(*AppUsage)(nil),
+	(*AppFreezes)(nil),
 	(*AppFeedback)(nil),
 	(*AppUpdate)(nil),
+	(*AppUpdateFailed)(nil),
 	(*AgentAccountsUsage)(nil),
 	(*ConciergeAccountChosenFrom)(nil),
 	(*AccountChosenFrom)(nil),
@@ -11821,6 +12916,7 @@ var file_bento_reports_v1_usage_proto_goTypes = []any{
 	(*GitHostsSignedIn)(nil),
 	(*GitHostsSignInFailed)(nil),
 	(*NewSpaceUsage)(nil),
+	(*NewSpaceChoose)(nil),
 	(*NewSpaceInsideRepository)(nil),
 	(*NewSpaceOpened)(nil),
 	(*NewSpaceAdded)(nil),
@@ -11835,6 +12931,9 @@ var file_bento_reports_v1_usage_proto_goTypes = []any{
 	(*SpacesGitRemote)(nil),
 	(*AgentsUsage)(nil),
 	(*AgentsStarted)(nil),
+	(*AgentsStartedHow)(nil),
+	(*AgentsStartAsks)(nil),
+	(*AgentsRestartCause)(nil),
 	(*AgentsStartedAgent)(nil),
 	(*AgentsStartedSandbox)(nil),
 	(*AgentsStartFailed)(nil),
@@ -11860,6 +12959,7 @@ var file_bento_reports_v1_usage_proto_goTypes = []any{
 	(*WorktreesUpdatedFromMain)(nil),
 	(*WorktreesRun)(nil),
 	(*ShippingUsage)(nil),
+	(*ShippingStepRefused)(nil),
 	(*ShippingCommitted)(nil),
 	(*ShippingCommitFailed)(nil),
 	(*ShippingPushFailed)(nil),
@@ -11875,6 +12975,8 @@ var file_bento_reports_v1_usage_proto_goTypes = []any{
 	(*ApprovalsProposed)(nil),
 	(*ApprovalsRequested)(nil),
 	(*ConciergeUsage)(nil),
+	(*ConciergeFolderReadFrom)(nil),
+	(*ConciergeMessagesTyped)(nil),
 	(*ConciergeOpened)(nil),
 	(*CodeHostUsage)(nil),
 	(*CodeHostPullRequests)(nil),
@@ -11916,6 +13018,8 @@ var file_bento_reports_v1_usage_proto_goTypes = []any{
 	(*NotificationsUsage)(nil),
 	(*ToolReadsUsage)(nil),
 	(*ToolFailuresUsage)(nil),
+	(*ToolCallsRefused)(nil),
+	(*ToolCallsWrongInput)(nil),
 	(*DemoUsage)(nil),
 	(*DemoStarted)(nil),
 	(*DemoEnded)(nil),
@@ -11942,147 +13046,158 @@ var file_bento_reports_v1_usage_proto_goTypes = []any{
 }
 var file_bento_reports_v1_usage_proto_depIdxs = []int32{
 	1,
-	4,
-	15,
-	18,
-	28,
-	31,
-	38,
-	46,
-	57,
-	65,
-	72,
-	74,
-	94,
-	95,
-	96,
-	97,
-	101,
-	102,
-	109,
-	111,
-	112,
-	114,
-	113,
-	118,
-	130,
-	136,
-	3,
-	2,
-	7,
-	9,
-	12,
-	14,
 	6,
-	5,
-	8,
-	10,
-	11,
-	13,
-	16,
 	17,
 	20,
-	21,
+	31,
+	34,
+	44,
+	52,
+	63,
+	72,
+	79,
+	83,
+	103,
+	104,
+	105,
+	106,
+	110,
+	111,
+	118,
+	120,
+	121,
+	125,
+	122,
+	129,
+	141,
+	147,
+	4,
+	3,
+	2,
+	5,
+	9,
+	11,
+	14,
+	16,
+	8,
+	7,
+	10,
+	12,
+	13,
+	15,
+	18,
+	19,
+	23,
 	24,
+	27,
+	28,
+	29,
+	22,
+	21,
 	25,
 	26,
-	19,
-	22,
-	23,
-	27,
 	30,
-	29,
+	33,
 	32,
 	35,
-	36,
-	37,
-	33,
-	34,
-	43,
-	44,
-	45,
-	39,
-	40,
 	41,
 	42,
-	47,
-	48,
+	43,
+	37,
+	38,
+	39,
+	40,
+	36,
 	49,
 	50,
 	51,
-	52,
+	45,
+	46,
+	47,
+	48,
 	53,
 	54,
 	55,
 	56,
+	57,
 	58,
 	59,
 	60,
 	61,
 	62,
-	63,
-	64,
+	65,
 	66,
+	67,
+	68,
 	69,
 	70,
 	71,
-	67,
-	68,
+	64,
 	73,
-	75,
-	84,
-	87,
-	92,
-	93,
 	76,
 	77,
 	78,
-	79,
-	80,
-	81,
+	74,
+	75,
 	82,
-	83,
+	81,
+	80,
+	84,
+	93,
+	96,
+	101,
+	102,
 	85,
 	86,
+	87,
 	88,
 	89,
 	90,
 	91,
+	92,
+	94,
+	95,
+	97,
+	98,
 	99,
 	100,
-	98,
-	105,
-	106,
-	103,
-	104,
-	107,
 	108,
-	110,
+	109,
+	107,
+	114,
 	115,
+	112,
+	113,
 	116,
 	117,
+	119,
 	123,
 	124,
 	126,
 	127,
 	128,
-	129,
-	129,
-	122,
-	121,
-	120,
-	119,
-	125,
-	125,
-	131,
-	132,
-	133,
 	134,
 	135,
+	137,
 	138,
-	138,
-	138,
-	138,
+	139,
+	140,
+	140,
+	133,
+	132,
+	131,
+	130,
+	136,
+	136,
+	142,
+	143,
+	144,
+	145,
+	146,
+	149,
+	149,
+	149,
+	149,
 	0,
 }
 
@@ -12097,7 +13212,7 @@ func file_bento_reports_v1_usage_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bento_reports_v1_usage_proto_rawDesc), len(file_bento_reports_v1_usage_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   137,
+			NumMessages:   148,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

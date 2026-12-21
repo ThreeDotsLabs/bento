@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"strings"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -42,7 +43,7 @@ func WordsOf(t core.SandboxType) Words {
 			Protects: []Point{
 				{"Your files outside this space", Works},
 				{"Your Mac's Docker and its other containers", Works},
-				{"Your Mac's localhost and network: reachable (as in Docker) unless set to No local network", NotAvailable},
+				{"Your Mac's localhost and network: reachable (as in Docker) unless set to Internet or HTTPS and listed ports", NotAvailable},
 			},
 		}
 	}
@@ -70,32 +71,120 @@ func NetworkWords(t core.SandboxType) []NetWords {
 }
 
 func netWords(t core.SandboxType, m core.NetworkMode) NetWords {
+	name := NetworkName(m)
 	switch m {
 	case core.NetOpen:
 		if t == core.SandboxMac {
-			return NetWords{m, "Open", "everything", "nothing: the agent can reach services on your Mac and your network"}
+			return NetWords{m, name, "everything", "nothing: the agent can reach services on your Mac and your network"}
 		}
-		return NetWords{m, "Open", "everything plain Docker does today", "nothing, but the agent can reach services on your Mac and your network"}
+		return NetWords{m, name, "everything plain Docker does today", "nothing, but the agent can reach services on your Mac and your network"}
 	case core.NetNoLocal:
-		return NetWords{m, "No local network", "the internet, package registries, GitHub, bento", "a database or API on your Mac, local MCP servers, Ollama, Tailscale, LAN and VPN hosts, unless you list them"}
-	case core.NetHost:
-		if t == core.SandboxVM {
-			return NetWords{m, "Host", "code using localhost (as most test suites do): VM ports appear on your Mac's localhost, and bento forwards needed Mac services", "two agents on the same port; the VM can still reach other services on your Mac and your network"}
+		if t == core.SandboxMac {
+			return NetWords{m, name, "the internet, package registries, GitHub, bento, your local network",
+				"a database or API on your Mac, local MCP servers, Ollama, unless you list their ports; macOS can't block the local network, so other machines on it stay reachable"}
 		}
-		return NetWords{m, "Host", "code using localhost (as most test suites do)", "two agents on the same port; servers on 0.0.0.0 are visible on your network"}
+		return NetWords{m, name, "the internet, package registries, GitHub, bento", "a database or API on your Mac, local MCP servers, Ollama, Tailscale, LAN and VPN hosts, unless you list them"}
+	case core.NetHost:
+		switch t {
+		case core.SandboxVM:
+			return NetWords{m, name, "code using localhost (as most test suites do): VM ports appear on your Mac's localhost, and bento forwards needed Mac services", "two agents on the same port; the VM can still reach other services on your Mac and your network"}
+		case core.SandboxMac:
+			return NetWords{m, name, "everything, as Internet and your Mac's ports: the Mac sandbox is on your Mac's network already", "nothing: the agent can reach services on your Mac and your network"}
+		}
+		return NetWords{m, name, "code using localhost (as most test suites do)", "two agents on the same port; servers on 0.0.0.0 are visible on your network"}
 	case core.NetListed:
-		return NetWords{m, "Only bento, listed ports and HTTPS", "bento, the localhost ports you list, and HTTPS to anywhere (Claude's API, packages, GitHub)",
+		if t.Containers() {
+			return NetWords{m, name, "bento, HTTPS to the internet (Claude's API, packages, GitHub), and the addresses you let through",
+				"all other ports (SSH, plain HTTP, unlisted databases and servers), your Mac and the local network unless you let them through"}
+		}
+		return NetWords{m, name, "bento, the localhost ports you list, and HTTPS to anywhere (Claude's API, packages, GitHub)",
 			"all other ports (SSH, plain HTTP, unlisted databases and servers)"}
 	}
-	return NetWords{Mode: m, Name: string(m)}
+	r := NetworkRun(t, m)
+	if r.Choice != m || t == core.SandboxNone {
+		return NetWords{Mode: m, Name: name}
+	}
+	return partsWords(m, name, r)
+}
+
+func partsWords(m core.NetworkMode, name string, r NetRun) NetWords {
+	p := r.Parts
+	var works, wont []string
+	switch p.Internet {
+	case core.InternetListed:
+		works = append(works, "bento, the agent's model, and the addresses you list")
+		wont = append(wont, "the rest of the internet, and names no address you list (no name server)")
+	case core.InternetHTTPS:
+		works = append(works, "bento, HTTPS to the internet (Claude's API, packages, GitHub)")
+		wont = append(wont, "other ports on the internet (SSH, plain HTTP)")
+	default:
+		works = append(works, "bento, the internet on every port")
+	}
+	if p.MacPorts {
+		works = append(works, "your Mac's ports")
+	} else {
+		wont = append(wont, "your Mac's ports unless you list them")
+	}
+	switch {
+	case p.Local && p.Internet == core.InternetListed && !r.HostBox:
+		works = append(works, "the local network, through bento")
+	case p.Local:
+		works = append(works, "the local network")
+	default:
+		wont = append(wont, "the local network unless you list its addresses")
+	}
+	return NetWords{Mode: m, Name: name, Works: strings.Join(works, ", "), Wont: strings.Join(wont, "; ")}
 }
 
 func NetworkName(m core.NetworkMode) string {
-	if m == core.NetUnset {
-		return "not chosen"
+	switch m {
+	case core.NetListed:
+		return "HTTPS and listed ports"
+	case core.NetNoLocal:
+		return "Internet"
+	case core.NetOpen:
+		return "Internet and your Mac's ports"
+	case core.NetHost:
+		return "Host"
+	case core.NetUnset:
+		return "the kind's preset"
 	}
-	return netWords(core.SandboxDocker, m).Name
+	p, ok := m.Parts()
+	if !ok {
+		return string(m)
+	}
+	name := LevelName(p.Internet)
+	if p.Internet == core.InternetEveryPort {
+		name = "Internet"
+	}
+	switch {
+	case p.MacPorts && p.Local:
+		return name + ", your Mac's ports and the local network"
+	case p.MacPorts && p.Internet == core.InternetEveryPort:
+		return name + " and your Mac's ports, without the local network"
+	case p.MacPorts:
+		return name + " and your Mac's ports"
+	case p.Local:
+		return name + " and the local network"
+	}
+	return name
 }
+
+func LevelName(l core.NetInternet) string {
+	switch l {
+	case core.InternetListed:
+		return "HTTPS to listed addresses"
+	case core.InternetHTTPS:
+		return "HTTPS"
+	}
+	return "Every port"
+}
+
+const (
+	MacPortsBox = "Your Mac's ports"
+	LocalBox    = "The local network"
+	HostBox     = "The host's network"
+)
 
 type SecretStatus struct {
 	Resolved bool

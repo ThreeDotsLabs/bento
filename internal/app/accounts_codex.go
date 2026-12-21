@@ -51,7 +51,7 @@ func agentInWorktree(s *core.State, paneID core.ID, name string) string {
 
 func (a *App) codexKeyFor(acc core.Account) agent.AccountKey {
 	return agent.AccountKey{
-		Codex: &agent.CodexProvider{Proxy: true, Helper: agent.KeyHelper, KeepMinutes: -1},
+		Codex: &agent.CodexProvider{Proxy: true, KeepMinutes: -1},
 		Env:   core.StartEnv(nil, acc.Gets, nil),
 		Clear: []string{"OPENAI_API_KEY", "CODEX_API_KEY"},
 	}
@@ -145,7 +145,7 @@ func askCodexAccount(fsys files.FS, ctx context.Context, progs Programs, codex, 
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		if term.IsMissingProgram(err) {
-			return codexInfo{}, errors.New(oswords.Say("Codex isn't installed on this Mac.") + " Install it with " + core.AgentInstallLine(string(core.AgentCodex)))
+			return codexInfo{}, programMissing(oswords.Say("Codex isn't installed on this Mac.") + " Install it with " + core.AgentInstallLine(string(core.AgentCodex)))
 		}
 		return codexInfo{}, fmt.Errorf("Codex didn't start: %s", said.Of(err))
 	}
@@ -344,7 +344,10 @@ func (a *App) testCodex(ctx context.Context, acc core.Account, key secrets.Value
 			return testFailed(err.Error(), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
 		}
 		info, err := askCodexAccount(a.Files, ctx, a.programs(), agent.ResolveCodex(a.Files), home, false, acc.Way != core.WayTerminal)
+		var missing programMissing
 		switch {
+		case errors.As(err, &missing):
+			return testFailed(err.Error(), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.AgentNotInstalled++ })
 		case err != nil:
 			t, failed := testFailed(err.Error(), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
 			t.Output = testOutput(errOutput(err), secrets.Value{})

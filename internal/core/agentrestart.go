@@ -33,13 +33,11 @@ type RestartAgents struct {
 	Wake    bool
 }
 
-const SelfRestartWakeWords = "You are back after the restart you asked for with restart_agents: go on from where you were."
+const SelfRestartWakeWords = "you are back after the restart you asked for with restart_agents: go on from where you were."
 
-const SelfRestartLine = "bento: you are back after the restart you asked for. Go on from where you were."
-
-const RestartCutWakeWords = "A restart cut your turn off: go on from where you stopped. If you were waiting on the user, ask again."
-
-const RestartCutLine = "bento: a restart cut your turn off. Go on from where you stopped; if you were waiting on the user, ask again."
+const RestartCutWakeWords = "I restarted your program in the middle of your turn, for a restart or a switch to another account, " +
+	"and resumed this conversation in the same folder, with the same files. The processes you started ended with it. " +
+	CutTurnGoOn + " If you were waiting on the user's answer, ask again."
 
 type CancelRestart struct{ PaneID ID }
 
@@ -326,9 +324,9 @@ func (a *applier) restartNow(p *Pane, ag *Agent, how PendingRestart) restarted {
 	switch {
 	case r.out == newConversation:
 	case how.Wake:
-		a.rewakeAgent(ag, a.s.paneKind(p.ID), SelfRestartWakeWords, SelfRestartLine)
+		a.rewakeAgent(ag, a.s.paneKind(p.ID), SelfRestartWakeWords)
 	case cut:
-		a.rewakeAgent(ag, a.s.paneKind(p.ID), RestartCutWakeWords, RestartCutLine)
+		a.rewakeAgent(ag, a.s.paneKind(p.ID), RestartCutWakeWords)
 	}
 	a.emit(PaneRestartRequested{PaneID: p.ID, Fresh: r.out == newConversation, Carry: carry})
 	return r

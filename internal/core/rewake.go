@@ -8,9 +8,18 @@ import (
 
 const RewakeAfter = 10 * time.Second
 
+const bentoSign = "bento: "
+
+func WakeLine(words string) string {
+	words = strings.TrimSpace(words)
+	if words == "" || strings.HasPrefix(words, bentoSign) {
+		return words
+	}
+	return bentoSign + words
+}
+
 type Rewake struct {
 	Text    string    `json:"text"`
-	Line    string    `json:"line"`
 	Told    bool      `json:"told,omitempty"`
 	ReadyAt time.Time `json:"-"`
 }
@@ -60,38 +69,40 @@ func (a *applier) applyRewake(cmd Command) error {
 			a.dropRewake(ag)
 			return nil
 		}
-		line := ag.Rewake.Line
+		text := ag.Rewake.Text
 		a.dropRewake(ag)
-		ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: line, ByOthers: true, Created: a.now})
-		a.emit(OutboxChanged{ag.ID})
+		a.typeWake(ag, text)
 		return nil
 	}
 	return ErrUnknownCommand
 }
 
-func (s *State) MoveGoOnHeard(paneID ID, to, from string) string {
-	if s.paneKind(paneID) == AgentClaude {
-		return MoveWakeWords
-	}
-	return MoveGoOnLine(to, from)
+func (a *applier) rewakeAgent(ag *Agent, kind AgentKind, words string) {
+	f, _ := FactsOf(kind)
+	a.wakeAgent(ag, f.WakesByHook, words)
 }
 
-func (a *applier) rewakeAgent(ag *Agent, kind AgentKind, text, line string) {
+func (a *applier) wakeAgent(ag *Agent, byHook bool, words string) {
+	line := WakeLine(words)
 	if line == "" {
 		return
 	}
-	if kind != AgentClaude {
-		ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: line, ByOthers: true, Created: a.now})
-		a.emit(OutboxChanged{ag.ID})
+	if !byHook {
+		a.typeWake(ag, line)
 		return
 	}
-	ag.Rewake = &Rewake{Text: cmpOr(text, MoveWakeWords), Line: line}
+	ag.Rewake = &Rewake{Text: line}
 	a.emit(RewakeChanged{ag.ID})
 }
 
-func MoveWakeOf(pc PendingContinue, to, from string) (text, line string) {
+func (a *applier) typeWake(ag *Agent, words string) {
+	ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: WakeLine(words), ByOthers: true, Created: a.now})
+	a.emit(OutboxChanged{ag.ID})
+}
+
+func MoveWakeOf(pc PendingContinue) string {
 	if !pc.Moves {
-		return "", ""
+		return ""
 	}
 	card := ""
 	if pc.CardRows > 0 {
@@ -100,19 +111,10 @@ func MoveWakeOf(pc PendingContinue, to, from string) (text, line string) {
 	if pc.Background > 0 {
 		card = strings.TrimSpace(MoveBackgroundEndedWords(pc.Background) + " " + card)
 	}
-	switch again := MoveAskedAgain(pc.Asked, pc.AskedTool); {
-	case pc.Cut:
-		text, line = MoveWakeWords, MoveGoOnLine(to, from)
-	case again != "" || card != "":
-		text = strings.TrimSpace(again + " " + card)
-		return text, MovedPart(to, from) + " " + text
-	default:
-		return "", ""
+	if pc.Cut {
+		return strings.TrimSpace(MoveWakeWords + " " + card)
 	}
-	if card != "" {
-		text, line = text+" "+card, line+" "+card
-	}
-	return text, line
+	return strings.TrimSpace(MoveAskedAgain(pc.Asked, pc.AskedTool) + " " + card)
 }
 
 func (a *applier) rewakeReady(ag *Agent) {
@@ -135,15 +137,15 @@ func (a *applier) dropRewake(ag *Agent) {
 	a.emit(RewakeChanged{ag.ID})
 }
 
-func carriedWake(old *Rewake, to, wake, goOn string) (string, string) {
+func carriedWake(old *Rewake, to, wake string) string {
 	if old == nil || old.Told {
-		return wake, goOn
+		return wake
 	}
-	parts := []string{old.Text, "Then you were moved on to " + to + "."}
+	parts := []string{strings.TrimPrefix(old.Text, bentoSign), "Then you were moved on to " + to + "."}
 	if wake != "" {
 		parts = append(parts, wake)
 	}
-	return strings.Join(parts, "\n\n"), cmpOr(goOn, old.Line)
+	return strings.Join(parts, "\n\n")
 }
 
 func MoveBackgroundEndedWords(n int) string {

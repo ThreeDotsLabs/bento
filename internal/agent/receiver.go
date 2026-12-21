@@ -91,6 +91,7 @@ type Receiver struct {
 	turnNotes      func(paneID core.ID) string
 	rewake         func(paneID core.ID) string
 	promptNote     func(paneID core.ID) string
+	pushOff        func(paneID core.ID) string
 	sessionContext func(paneID core.ID) string
 	refusal        func(ev Event) string
 	ask            func(ctx context.Context, paneID core.ID, payload []byte) []byte
@@ -757,6 +758,18 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 		_ = json.NewEncoder(w).Encode(l)
 		return
 	}
+	if req.Method == http.MethodPost && len(parts) == 3 && parts[0] == "hook" && parts[2] == HookCheck {
+		r.mu.Lock()
+		_, ok := r.hooks[parts[1]]
+		r.mu.Unlock()
+		_, _ = io.Copy(io.Discard, io.LimitReader(req.Body, 1<<20))
+		if !ok {
+			http.NotFound(w, req)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	if req.Method == http.MethodPost && len(parts) == 3 && parts[0] == "hook" && parts[2] == HookRewake {
 		r.mu.Lock()
 		paneID, ok := r.hooks[parts[1]]
@@ -900,6 +913,8 @@ func writeContext(w http.ResponseWriter, event, text string) {
 
 const HookRewake = hookevent.Rewake
 
+const HookCheck = hookevent.Check
+
 const RewakeMark = "bento-rewake: "
 
 func writeRewake(w http.ResponseWriter, words string) {
@@ -954,8 +969,8 @@ type PermissionAnswer struct {
 
 func (r *Receiver) DecidePermission(ctx context.Context, ev Event, input json.RawMessage, mayWait bool) (PermissionAnswer, bool) {
 	ev.Hook = HookPermissionRequest
-	if r.pushDenial(ev) != nil {
-		return PermissionAnswer{Message: PushToShip}, true
+	if words := r.pushWords(ev); words != "" {
+		return PermissionAnswer{Message: words}, true
 	}
 	if !mayWait {
 		return PermissionAnswer{}, false
@@ -1016,19 +1031,38 @@ func (r *Receiver) SetShips(f func(paneID core.ID) bool) {
 	r.ships = f
 }
 
-const PushToShip = "bento: don't push with git here. Stage the push with bento's push tool (below your commit steps, with open_pr and the replies after it if they belong to it), then call request_approval: the user approves the list on one card, and bento pushes what they approved."
+func (r *Receiver) SetPushOff(f func(paneID core.ID) string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pushOff = f
+}
+
+const PushToShip = "bento: don't push with git here. Stage the push with bento's push tool (below your commit steps, with open_pr and the replies after it if they belong to it), then call request_approval: the user approves the list on one card, and bento pushes what they approved (a push the space allows runs at once, and the answer says so)."
 
 func (r *Receiver) pushDenial(ev Event) []byte {
-	if !isPushHook(ev) {
+	words := r.pushWords(ev)
+	if words == "" {
 		return nil
+	}
+	return denial(ev.Hook, words)
+}
+
+func (r *Receiver) pushWords(ev Event) string {
+	if !isPushHook(ev) {
+		return ""
 	}
 	r.mu.Lock()
-	ships, hasTools := r.ships, r.panes[ev.PaneID].Tools != ""
+	ships, off, hasTools := r.ships, r.pushOff, r.panes[ev.PaneID].Tools != ""
 	r.mu.Unlock()
 	if !hasTools || ships == nil || !ships(ev.PaneID) {
-		return nil
+		return ""
 	}
-	return denial(ev.Hook, PushToShip)
+	if off != nil {
+		if words := off(ev.PaneID); words != "" {
+			return "bento: don't push with git here. " + words
+		}
+	}
+	return PushToShip
 }
 
 const (

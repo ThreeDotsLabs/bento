@@ -31,7 +31,11 @@ type remEnvAgentTools struct {
 }
 
 func (a *App) remEnvToolsOn(sp core.Space) bool {
-	return a.State.Settings.Concierge.Agents != core.AgentsNone && a.ConciergeDir != "" && sp.Sandbox.Tools != core.ToolsOff
+	return a.agentsGetTools(sp.Sandbox)
+}
+
+func (a *App) agentsGetTools(sb core.Sandbox) bool {
+	return a.State.Settings.Concierge.Agents != core.AgentsNone && a.ConciergeDir != "" && sb.Tools != core.ToolsOff
 }
 
 func (a *App) remEnvToolScope(sp core.Space) toolScope {

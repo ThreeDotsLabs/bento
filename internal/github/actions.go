@@ -193,10 +193,18 @@ type restRun struct {
 	Conclusion string    `json:"conclusion"`
 	URL        string    `json:"html_url"`
 	Created    time.Time `json:"created_at"`
+	HeadSHA    string    `json:"head_sha"`
+	PRs        []struct {
+		Number int `json:"number"`
+	} `json:"pull_requests"`
 }
 
 func (r restRun) run() forge.Run {
-	return forge.Run{ID: r.ID, Name: r.Name, Branch: r.Branch, Event: r.Event, Status: r.Status, Conclusion: r.Conclusion, URL: r.URL, Created: r.Created}
+	out := forge.Run{ID: r.ID, Name: r.Name, Branch: r.Branch, Event: r.Event, Status: r.Status, Conclusion: r.Conclusion, URL: r.URL, Created: r.Created, HeadSHA: r.HeadSHA}
+	for _, p := range r.PRs {
+		out.PRs = append(out.PRs, p.Number)
+	}
+	return out
 }
 
 func (c *Client) RunOf(ctx context.Context, repo forge.Repo, runID int64) (forge.Run, error) {

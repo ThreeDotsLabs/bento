@@ -169,6 +169,9 @@ func (u *UI) OpenConfirm(spec uiview.ConfirmSpec) {
 }
 
 func (u *UI) CloseDialog() {
+	if u.dialog.kind == uiview.DialogGitHubLogin && u.pulls != nil && !u.pulls.GitHubAuth().LoggedIn {
+		u.pulls.CancelLogin()
+	}
 	if u.dialog.isDraft() {
 		u.NewSpaceCancelled(u.dialog)
 	}
@@ -386,9 +389,6 @@ func (u *UI) LayoutDialog(gtx layout.Context) {
 		return
 	}
 	if d.cancel.Clicked(gtx) {
-		if d.kind == uiview.DialogGitHubLogin && u.pulls != nil {
-			u.pulls.CancelLogin()
-		}
 		if d.kind == uiview.DialogSandboxMove {
 			u.CancelSandboxMove()
 			return
@@ -673,6 +673,8 @@ func (d *dialogState) focusTargets() []event.Tag {
 			return append(head, &d.worktrees.Path)
 		case d.spaceTab == uiview.SpaceTabMCP && d.mcp.Perms.Chosen == settingsview.PermChosenGitHub:
 			return append(d.mcp.PermsKeyTargets(), d.github.Targets()...)
+		case d.spaceTab == uiview.SpaceTabMCP && d.mcp.Perms.Chosen == settingsview.PermChosenBento:
+			return d.mcp.PermsKeyTargets()
 		case d.spaceTab == uiview.SpaceTabMCP:
 			return append(head, d.mcp.PermsKeyTargets()...)
 		case d.spaceTab == uiview.SpaceTabGitHub:

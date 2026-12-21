@@ -92,6 +92,22 @@ func (u *SettingsView) LookTrack(gtx layout.Context, id string, ids, words []str
 	return u.LevelTrack(gtx, segs, nil, labels, words, on, arrows, "", nil)
 }
 
+func (u *SettingsView) LookTrackOrPopUp(gtx layout.Context, id string, ids, words []string, on int, arrows kit.Arrows, pick func(i int)) layout.Dimensions {
+	m := op.Record(gtx.Ops)
+	g := gtx.Disabled()
+	g.Constraints.Min = image.Point{}
+	d := u.LookTrack(g, id, ids, words, on, arrows, func(int) {})
+	m.Stop()
+	if d.Size.X <= gtx.Constraints.Max.X {
+		return u.LookTrack(gtx, id, ids, words, on, arrows, pick)
+	}
+	items := make([]popItem, len(ids))
+	for i := range ids {
+		items[i] = popItem{id: ids[i], words: words[i]}
+	}
+	return u.choicePopUp(id, items, on, pick)(gtx)
+}
+
 func (w *spaceWidgets) segs(id string, n int) []widget.Clickable {
 	if w.tracks == nil {
 		w.tracks = map[string][]widget.Clickable{}

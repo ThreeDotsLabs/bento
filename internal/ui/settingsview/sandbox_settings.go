@@ -187,7 +187,7 @@ func worktreesConfirm(mode core.WorktreesMode, git core.GitLevel) *sandboxConfir
 			{kind: "Until", value: consentUntil},
 		}
 		if git == core.GitCommit {
-			c.rows[1].value = "each worktree's .git pointer, the hooks and .bento read-only; it commits in its own, and moves main in the main checkout (Git: Commit)"
+			c.rows[1].value = "each worktree's .git pointer, the hooks and .bento read-only; it commits in its own, and moves main in the main checkout (Git: Read and write)"
 		}
 		c.button = "Let Them Write"
 	}
@@ -195,18 +195,40 @@ func worktreesConfirm(mode core.WorktreesMode, git core.GitLevel) *sandboxConfir
 }
 
 func (u *SettingsView) skillsHelp(f *SandboxForm) string {
+	if setup := u.spaceSetup(f); setup != nil {
+		return setup.Skills(f.Sb.Skills)
+	}
 	cfg, known := u.macConfig(f)
 	return SkillsWords(f.Sb.Skills, u.spaceRunsCodex(f), u.spaceWords(f), cfg, known)
 }
 
 func (u *SettingsView) homeHelp(f *SandboxForm) string {
+	if setup := u.spaceSetup(f); setup != nil {
+		return setup.Home(f.Sb.Home, u.spaceWords(f))
+	}
 	cfg, known := u.macConfig(f)
 	return HomeConfigWordsIn(f.Sb, u.spaceRunsCodex(f), f.Sb.Type == core.SandboxMac, u.spaceWords(f), string(f.spaceID), cfg, known)
 }
 
 func (u *SettingsView) spaceRunsCodex(f *SandboxForm) bool {
+	return u.spaceRuns(f) == core.AgentCodex
+}
+
+func (u *SettingsView) spaceSetup(f *SandboxForm) *core.SandboxSetup {
+	kind := u.spaceRuns(f)
+	if kind == "" {
+		return nil
+	}
+	facts, _ := core.FactsOf(kind)
+	return facts.SandboxSetup
+}
+
+func (u *SettingsView) spaceRuns(f *SandboxForm) core.AgentKind {
 	sp, ok := u.State().Space(f.spaceID)
-	return ok && core.AgentKindOf(kit.CmpOr(u.SpaceConfigOf(sp, u.Now()).Agent.Command, string(core.AgentClaude))) == core.AgentCodex
+	if !ok {
+		return ""
+	}
+	return core.AgentKindOf(kit.CmpOr(u.SpaceConfigOf(sp, u.Now()).Agent.Command, string(core.AgentClaude)))
 }
 
 const macConfigEvery = 10 * time.Second
@@ -285,12 +307,15 @@ func tildeIn(home, p string) string {
 	return p
 }
 
-func GitRowHelp(level core.GitLevel) string {
-	switch level {
+func GitRowHelp(sb core.Sandbox) string {
+	switch sb.Git {
 	case core.GitHidden:
 		return "No git inside: the agent sees the files only."
 	case core.GitCommit:
-		return "The agent commits with git, in the main checkout and in worktrees; config, hooks and other worktrees stay read-only. Pushing still asks."
+		if sb.AgentsWriteGitConfig() {
+			return "The agent uses git almost as you do outside the sandbox. It commits in the main checkout and in worktrees, and it can change the repository's git config: where a push goes, which hooks run when you use git there. The hooks folder, info and other worktrees stay read-only. Pushing still goes through bento."
+		}
+		return "The agent commits with git, in the main checkout and in worktrees; config, hooks and other worktrees stay read-only. Pushing still goes through bento."
 	}
 	return "The agent reads history and diffs; each commit waits on a card for you."
 }
@@ -302,14 +327,14 @@ func gitCommitConfirm(w core.WorktreesMode) *sandboxConfirm {
 	}
 	return &sandboxConfirm{
 		id:    "sandbox-git-commit-ask",
-		title: "Let agents in %s commit with git?",
+		title: "Let agents in %s write to git?",
 		rows: []confirmRow{
 			{kind: "Reaches", value: reaches},
-			{kind: "Keeps", value: "config, hooks, info and the other worktrees' folders read-only; pushing still asks"},
-			{kind: "Could", value: "by redirecting config, an agent could still add a hook that runs when you use git there"},
+			{kind: "Keeps", value: "the hooks folder, info and the other worktrees' folders read-only; pushing still goes through bento"},
+			{kind: "Could", value: "change the repository's git config: where a push goes, which hooks run when you use git there"},
 			{kind: "Until", value: "you change Git here"},
 		},
-		button: "Let Them Commit",
+		button: "Let Them Write",
 		apply:  func(f *SandboxForm) { f.Sb.Git = core.GitCommit },
 	}
 }
@@ -391,13 +416,7 @@ func (u *SettingsView) optionEffect(f *SandboxForm, o sandbox.Option) (effect, s
 	sb := f.Sb
 	switch o {
 	case sandbox.OptGit:
-		switch sb.Git {
-		case core.GitHidden:
-			return "Hidden: no git inside", "The agent sees the files only; bento commits for you.", false
-		case core.GitCommit:
-			return "Commit: the agent commits with git, in the main checkout and in worktrees", "config, hooks and other worktrees stay read-only; pushing still asks", true
-		}
-		return "Read-only: history and diffs, no commits", "Each commit waits on a card for you; no level lets an agent change .git/config or hooks.", false
+		return GitEffect(sb)
 	case sandbox.OptWorktrees:
 		n := ""
 		if sp, ok := u.State().Space(f.spaceID); ok && len(sp.Worktrees) > 1 {
@@ -438,11 +457,8 @@ func (u *SettingsView) optionEffect(f *SandboxForm, o sandbox.Option) (effect, s
 		}
 		return strings.Join(names, ", "), "", hasMacCache(sb)
 	case sandbox.OptNetwork:
-		if sb.Network == core.NetUnset && !sb.Type.Containers() {
-			return "None chosen: as Open", "agents reach services on your Mac and local network", false
-		}
 		if sb.Network == core.NetUnset {
-			return "Not chosen: choose one to start agents", "", true
+			return sandbox.NetworkName(sb.Net()) + " (" + sb.Type.Name() + "'s preset)", sandbox.NetworkRun(sb.Type, sb.Net()).Line, false
 		}
 		sub := ""
 		if len(sb.Ports) > 0 {
@@ -679,7 +695,7 @@ func (u *SettingsView) networkLists(gtx layout.Context, f *SandboxForm) layout.D
 			return l.Layout(gtx)
 		})), kit.Vspace(8))
 	}
-	if f.Sb.Network == core.NetNoLocal {
+	if f.Sb.Type.Containers() && sandbox.KeepsOut(f.Sb) {
 		children = append(children,
 			layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "Addresses let through anyway").Layout), kit.Vspace(4))
 		for i, e := range f.Sb.Except {
@@ -833,4 +849,20 @@ func dockerChoiceWhy(t core.SandboxType) string {
 		return "docker, compose, and container tests use the VM's Docker daemon; they can see everything in the VM regardless of git and .bento rules, never your Mac. Asks first."
 	}
 	return "Gives the agent access to your Docker socket and any folder on your Mac. Asks first."
+}
+
+func GitEffect(sb core.Sandbox) (effect, sub string, amber bool) {
+	switch sb.Git {
+	case core.GitHidden:
+		return "Hidden: no git inside", "The agent sees the files only; bento commits for you.", false
+	case core.GitCommit:
+		if sb.AgentsWriteGitConfig() {
+			return "Read and write: the agent uses git almost as you do outside the sandbox", "it commits in the main checkout and in worktrees, and can change the repository's git config: where a push goes, which hooks run when you use git there; pushing still goes through bento", true
+		}
+		return "Read and write: the agent commits with git, in the main checkout and in worktrees", "config, hooks and other worktrees stay read-only; pushing still goes through bento", true
+	}
+	if sb.Type.Containers() {
+		return "Read-only: history and diffs, no commits", "Each commit waits on a card for you; at this level an agent can't change .git/config or hooks.", false
+	}
+	return "Read-only: history and diffs, no commits", "Each commit waits on a card for you; no level lets an agent change .git/config or hooks.", false
 }

@@ -4,9 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/claudebin"
 	"io"
 	"io/fs"
@@ -291,8 +289,11 @@ func (a *App) sendAheadTo(ctx context.Context, s *aheadSend, pass *aheadPass, wo
 			f()
 		})
 	}
-	if s.kind == core.AgentClaude {
+	switch s.kind {
+	case core.AgentClaude:
 		run(func() { a.claudeAhead(ctx, h, words) })
+	case core.AgentOpencode:
+		run(func() { a.opencodeAhead(ctx, h, words) })
 	}
 	run(func() {
 		if second {
@@ -586,43 +587,74 @@ func (a *App) aheadHad(remEnv core.ID, session string) bool {
 
 func (a *App) claudeAhead(parent context.Context, h core.RemEnv, words *aheadWords) {
 	link := a.RemEnvs.Link
-	store := a.Sandbox.Claude
-	store.Files = a.Files
-	if store.Dir == "" {
-		store.Dir = filepath.Join(a.sandboxCache(), "claude")
-	}
-	version := a.Sandbox.ClaudeVersion
-	if version == "" {
-		version = claudebin.ParseVersion(agent.CheckClaude(a.Files, "claude").Version)
-	}
-	if version == "" || link == nil {
+	if link == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
 	defer cancel()
+	store := a.claudeStore()
+	version, err := a.agentVersion(ctx, a.claudeRelease())
+	if err != nil {
+		return
+	}
 	dir, err := store.Ensure(ctx, version, claudebin.Platform(h.Facts.Arch, false), nil)
 	if err != nil {
 		words.failed(parent, "0claude", "bento sends Claude Code "+version, err)
 		return
 	}
-	program, err := a.Files.ReadFile(filepath.Join(dir, "claude"))
+	path := filepath.Join(dir, "claude")
+	sum, err := a.fileSHA256(path)
 	if err != nil {
 		return
 	}
-	sum := sha256.Sum256(program)
 	api, release, err := a.remEnvAPI(h)
 	if err != nil {
 		return
 	}
-	there, err := api.HasClaude(ctx, version, hex.EncodeToString(sum[:]))
+	there, err := api.HasClaude(ctx, version, sum)
 	release()
 	if err != nil || there || ctx.Err() != nil {
 		return
 	}
+	program, err := a.Files.ReadFile(path)
+	if err != nil {
+		return
+	}
 	words.set("0claude", "Claude Code "+version+" to "+h.Name+" · "+remenv.MB(int64(len(program))))
 	defer words.set("0claude", "")
-	err = link.PutClaude(ctx, h.Name, h.Target, version, program, hex.EncodeToString(sum[:]), func(remenv.Sent) {})
+	err = link.PutClaude(ctx, h.Name, h.Target, version, program, sum, func(remenv.Sent) {})
 	words.failed(parent, "0claude", "bento sends Claude Code "+version, err)
+}
+
+func (a *App) opencodeAhead(parent context.Context, h core.RemEnv, words *aheadWords) {
+	link := a.RemEnvs.Link
+	if link == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
+	defer cancel()
+	prog, err := a.remEnvOpencodeProgram(h)(ctx, io.Discard)
+	if err != nil {
+		return
+	}
+	api, release, err := a.remEnvAPI(h)
+	if err != nil {
+		return
+	}
+	there, err := api.HasOpencode(ctx, prog.version, prog.sum)
+	release()
+	if err != nil || there || ctx.Err() != nil {
+		return
+	}
+	words.set("0opencode", "OpenCode "+prog.version+" to "+h.Name+" · "+remenv.MB(prog.size))
+	defer words.set("0opencode", "")
+	f, err := a.Files.Open(prog.file)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	err = link.PutOpencode(ctx, h.Name, h.Target, prog.version, f, prog.size, prog.sum, func(remenv.Sent) {})
+	words.failed(parent, "0opencode", "bento sends OpenCode "+prog.version, err)
 }
 
 func codeWords(host string, commits, files int, bytes int64) string {

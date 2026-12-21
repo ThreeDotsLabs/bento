@@ -27,6 +27,7 @@ func pastBlocks(a keymap.Action) bool {
 	case keymap.EditorSave, keymap.EditorDuplicate, keymap.EditorDeleteLine, keymap.EditorMoveLineUp, keymap.EditorMoveLineDown,
 		keymap.EditorMoveStmtUp, keymap.EditorMoveStmtDown,
 		keymap.EditorComment, keymap.EditorReplace, keymap.EditorCommentLines, keymap.EditorRollbackLines,
+		keymap.EditorReformat, keymap.EditorReformatFile, keymap.EditorShowDocs,
 		keymap.EditorDeclaration, keymap.EditorImplementation, keymap.EditorUsages, keymap.EditorUsagesInFile,
 		keymap.EditorToggleRendered, keymap.EditorPinTab, keymap.EditorToggleVim, keymap.EditorVimKeys,
 		keymap.MarkdownBold, keymap.MarkdownItalic, keymap.MarkdownStrike, keymap.MarkdownCode, keymap.MarkdownLink, keymap.MarkdownTask:

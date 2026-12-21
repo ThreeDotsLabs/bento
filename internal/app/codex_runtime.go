@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -154,10 +155,7 @@ func (a *App) startControlledPane(now time.Time, id core.ID, l agent.Launch, rel
 		return false
 	}
 	a.cancelCodexStart(id)
-	if data, ok := a.carriedIn[id]; ok {
-		l.CarryIn = data
-		delete(a.carriedIn, id)
-	}
+	l.CarryIn = a.carriedFor(id, l.ForkFrom)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	run := &codexStart{cancel: cancel, done: make(chan struct{})}
 	if a.codexStarts == nil {
@@ -217,9 +215,9 @@ func (a *App) startControlledPane(now time.Time, id core.ID, l agent.Launch, rel
 			}
 			resolved := l.Resolve(agent.Provenance{Command: core.CommandFromAgents})
 			if traced, ok := backend.(agent.SessionLaunchExplainer); ok {
-				a.setPaneCommand(id, agent.ExplainControlled(l, traced.LaunchTrace(), resolved.Invocation))
+				a.setPaneCommand(id, agent.ExplainControlled(l, traced.LaunchTrace(), resolved.Invocation), resolved.Invocation.Wrapped)
 			} else {
-				a.setPaneCommand(id, agent.Explain(resolved.Invocation))
+				a.setPaneCommand(id, agent.Explain(resolved.Invocation), resolved.Invocation.Wrapped)
 			}
 			opts := resolved.Options()
 			opts.OnOutput = a.OnOutput
@@ -392,6 +390,43 @@ func (a *App) deliverCodexOutbox(s *session, ag core.Agent, item core.OutboxItem
 			}
 			a.Notify.Hurry(a.now(), ag.ID)
 			a.noteCodexSent(ag.PaneID, text, ordered)
+			a.apply(a.now(), core.OutboxDelivered{AgentID: ag.ID, ItemIDs: []core.ID{item.ID}})
+		})
+	})
+	return true
+}
+
+func (a *App) deliverNotes(s *session, ag core.Agent) bool {
+	taker, ok := s.codex.(agent.NoteTaker)
+	if !ok || !ag.Ready || a.now().Before(s.noteAfter) {
+		return false
+	}
+	i := slices.IndexFunc(ag.Outbox, func(it core.OutboxItem) bool { return it.Note })
+	if i < 0 {
+		return false
+	}
+	item := ag.Outbox[i]
+	text := a.State.RenderOutboxItem(item)
+	if text == "" {
+		a.apply(a.now(), core.OutboxDelivered{AgentID: ag.ID, ItemIDs: []core.ID{item.ID}})
+		return false
+	}
+	s.codexSending = true
+	a.apply(a.now(), core.OutboxDelivering{AgentID: ag.ID, ItemID: item.ID})
+	a.background(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		err := taker.Note(ctx, text)
+		a.post(func() {
+			if a.sessions.get(ag.PaneID) != s {
+				return
+			}
+			s.codexSending = false
+			if err != nil {
+				s.noteAfter = a.now().Add(5 * time.Second)
+				slog.Warn("a note didn't reach the agent's conversation: sent again in 5 s", "pane", ag.PaneID, "err", err)
+				return
+			}
 			a.apply(a.now(), core.OutboxDelivered{AgentID: ag.ID, ItemIDs: []core.ID{item.ID}})
 		})
 	})

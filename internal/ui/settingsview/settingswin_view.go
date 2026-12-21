@@ -694,7 +694,7 @@ func (u *SettingsView) spacePageBody(gtx layout.Context, d SettingsDialog) layou
 }
 
 func (u *SettingsView) changeForRow(gtx layout.Context, d SettingsDialog, sp core.Space) layout.Dimensions {
-	if d.SpaceTab() == uiview.SpaceTabMCP && d.MCP().Perms.Chosen == PermChosenGitHub {
+	if PermsKeptByBento(d) {
 		return u.Area("space-settings:kept-by-bento", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Kept by bento on this Mac: not in the space's files").Layout)(gtx)
 	}
 	path, _ := saveForFileOf(d)
@@ -744,7 +744,7 @@ func (u *SettingsView) changeForTrack(gtx layout.Context, d SettingsDialog, sp c
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if sp.NoGit {
-					return u.levelSegmentGreyed(gtx, look, segH, &opts[0], "savefor:project", "The team", noGitWhy(sp.Name), team)
+					return u.levelSegmentGreyed(gtx, look, segH, &opts[0], "savefor:project", "The team", noGitWhy(sp.Name), team, false)
 				}
 				return u.levelSegment(gtx, look, segH, &opts[0], "savefor:project", "The team", team)
 			}),
@@ -810,12 +810,20 @@ func (u *SettingsView) spacePageHead(gtx layout.Context, d SettingsDialog, sp co
 			case d.SpaceTab() == uiview.SpaceTabGitHub:
 				site := uiview.HostOfSpace(u.Pulls(), u.State(), sp.ID).Words.Site
 				return layout.Inset{Top: 4}.Layout(gtx, u.NoteColour("What bento read from "+site+" for this space. Nothing here is saved.", theme.TextDim))
-			case d.SpaceTab() == uiview.SpaceTabMCP && d.MCP().Perms.Chosen == PermChosenGitHub:
+			case PermsKeptByBento(d):
 				return layout.Inset{Top: 4}.Layout(gtx, u.NoteColour("Not in the space's files: yours on this Mac, whatever Change for says for the other servers.", theme.TextDim))
 			}
 			return layout.Dimensions{}
 		}),
 	)
+}
+
+func PermsKeptByBento(d SettingsDialog) bool {
+	if d.SpaceTab() != uiview.SpaceTabMCP {
+		return false
+	}
+	c := d.MCP().Perms.Chosen
+	return c == PermChosenGitHub || c == PermChosenBento
 }
 
 func (u *SettingsView) pageHeadLine(gtx layout.Context, id string, crumbs []CrumbPart, title, sub string, mono bool, help []string) layout.Dimensions {

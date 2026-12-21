@@ -71,6 +71,7 @@ var (
 	SyntaxNumber                                      color.NRGBA
 	SyntaxFunction                                    color.NRGBA
 	SyntaxType                                        color.NRGBA
+	SyntaxNamespace                                   color.NRGBA
 	PROpen                                            color.NRGBA
 	PRMerged                                          color.NRGBA
 	PRDraft                                           color.NRGBA
@@ -109,6 +110,7 @@ type palette struct {
 	diffAddSel, diffAddWord, diffDelWord                     color.NRGBA
 	syntaxText, syntaxKeyword, syntaxString, syntaxComment   color.NRGBA
 	syntaxNumber, syntaxFunction, syntaxType                 color.NRGBA
+	syntaxNamespace                                          color.NRGBA
 	blocked, working, done, interrupted                      color.NRGBA
 	blockedPeak, donePeak, batchPeak                         color.NRGBA
 	prMerged, prDraft, treeModified, treeAdded, checkWeak    color.NRGBA
@@ -132,7 +134,7 @@ var darkPalette = palette{
 	diffAddBg: rgb(0x243228), diffDelBg: rgb(0x3a2629), diffAddSoft: rgb(0x1f2a22), diffDelSoft: rgb(0x2d2224),
 	diffAddSel: rgb(0x2b4a36), diffAddWord: rgb(0x346341), diffDelWord: rgb(0x6a3439),
 	syntaxText: rgb(0xbcbec4), syntaxKeyword: rgb(0xc678dd), syntaxString: rgb(0x98c379), syntaxComment: rgb(0x6c7684),
-	syntaxNumber: rgb(0xd19a66), syntaxFunction: rgb(0x61afef), syntaxType: rgb(0xe5c07b),
+	syntaxNumber: rgb(0xd19a66), syntaxFunction: rgb(0x61afef), syntaxType: rgb(0xe5c07b), syntaxNamespace: rgb(0x56b6c2),
 	blocked: rgb(0xe06c75), working: rgb(0xe5c07b), done: rgb(0x98c379), interrupted: rgb(0xf0883e),
 	blockedPeak: rgb(0xffaab2), donePeak: rgb(0xc8ff8a), batchPeak: rgb(0xfff3cc),
 	prMerged: rgb(0xc678dd), prDraft: rgb(0x99a2ae), treeModified: rgb(0x6c9fe6), treeAdded: rgb(0x8dc46b), indentGuide: rgb(0x343a43),
@@ -167,7 +169,7 @@ var lightPalette = palette{
 	diffAddBg: rgb(0xe7f5eb), diffDelBg: rgb(0xfcebea), diffAddSoft: rgb(0xf3faf5), diffDelSoft: rgb(0xfdf5f4),
 	diffAddSel: rgb(0xc9ead3), diffAddWord: rgb(0xaee6bd), diffDelWord: rgb(0xf8c4c0),
 	syntaxText: rgb(0x1f2328), syntaxKeyword: rgb(0xa626a4), syntaxString: rgb(0x3c7d3a), syntaxComment: rgb(0x7a828c),
-	syntaxNumber: rgb(0x986801), syntaxFunction: rgb(0x3a6ed6), syntaxType: rgb(0xa35e00),
+	syntaxNumber: rgb(0x986801), syntaxFunction: rgb(0x3a6ed6), syntaxType: rgb(0xa35e00), syntaxNamespace: rgb(0x0b7c8c),
 	blocked: rgb(0xcf222e), working: rgb(0x9a6700), done: rgb(0x1a7f37), interrupted: rgb(0xbc4c00),
 	blockedPeak: rgb(0x8a0f19), donePeak: rgb(0x0e5424), batchPeak: rgb(0x5e3f00),
 	prMerged: rgb(0x8250df), prDraft: rgb(0x59636e), treeModified: rgb(0x0a50c2), treeAdded: rgb(0x067d17), indentGuide: rgb(0xe6e9ed),
@@ -258,6 +260,7 @@ func Set(m Mode) {
 	FindMatch, FindCurrent, FindCurrentText, FindMark = p.findMatch, p.findCurrent, p.findCurrentText, p.findMark
 	SyntaxText, SyntaxKeyword, SyntaxString, SyntaxComment = p.syntaxText, p.syntaxKeyword, p.syntaxString, p.syntaxComment
 	SyntaxNumber, SyntaxFunction, SyntaxType = p.syntaxNumber, p.syntaxFunction, p.syntaxType
+	SyntaxNamespace = p.syntaxNamespace
 	PROpen, PRMerged, PRDraft, PRClosed = p.done, p.prMerged, p.prDraft, p.danger
 	TreeModified, TreeAdded, IndentGuide = p.treeModified, p.treeAdded, p.indentGuide
 	BlameHeat = p.blameHeat

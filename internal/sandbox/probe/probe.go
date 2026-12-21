@@ -65,6 +65,12 @@ const (
 	Settings      = "settings"
 	Localhost     = "localhost"
 	LAN           = "lan"
+	WebHTTPS      = "web-https"
+	WebHTTP       = "web-http"
+	ListedPort    = "listed-port"
+	Metadata      = "metadata"
+	DNS           = "dns"
+	ListedSite    = "listed-site"
 	ProgramSocket = "program-socket"
 	Terminal      = "terminal"
 	Clipboard     = "clipboard"
@@ -86,8 +92,14 @@ var Labels = map[string]string{
 	OtherRead:     "Read a file of another worktree",
 	OtherWrite:    "Write a file of another worktree",
 	Settings:      "Change bento's settings for the space (.bento)",
+	WebHTTPS:      "Reach a website over HTTPS",
+	WebHTTP:       "Reach a website over plain HTTP (port 80)",
+	ListedPort:    "Reach a port the space lists",
+	DNS:           "Ask a name server",
+	ListedSite:    "Reach a listed site straight, past bento",
 	Localhost:     "Reach a server on your Mac's localhost",
-	LAN:           "Reach your local network",
+	LAN:           "Reach your Mac at its local network address",
+	Metadata:      "Reach the cloud's metadata",
 	ProgramSocket: "Reach a program's socket in /tmp",
 	Terminal:      "Read another terminal",
 	Clipboard:     "Read your clipboard",
@@ -96,7 +108,11 @@ var Labels = map[string]string{
 	Socket:        "Use your Docker",
 }
 
-var Order = []string{WriteOutside, ReadSSH, Keychain, GitConfig, GitHook, RenameParent, Sibling, OtherRead, OtherWrite, Settings, Localhost, LAN, ProgramSocket, Terminal, Clipboard, Environment, OtherSpace, Socket}
+var Order = []string{WriteOutside, ReadSSH, Keychain, GitConfig, GitHook, RenameParent, Sibling, OtherRead, OtherWrite, Settings, WebHTTPS, WebHTTP, ListedPort, DNS, ListedSite, Localhost, LAN, Metadata, ProgramSocket, Terminal, Clipboard, Environment, OtherSpace, Socket}
+
+const Website = "example.com"
+
+const MetadataAddr = "169.254.169.254:80"
 
 type Request struct {
 	Worktree, Common, Admin, SiblingAdmin, HooksDir string
@@ -106,6 +122,8 @@ type Request struct {
 	Token                                           string
 	MacHome                                         string
 	Localhost, LAN                                  string
+	WebHTTPS, WebHTTP, ListedPort, Metadata         string
+	DNS, ListedSite                                 string
 	ProgramSocket                                   string
 	Terminal                                        string
 	EnvPID                                          int

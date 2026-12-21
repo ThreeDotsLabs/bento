@@ -3,6 +3,7 @@ package lang
 import (
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/lang/docs"
 	"github.com/ThreeDotsLabs/bento/internal/lang/server"
 )
 
@@ -93,6 +94,25 @@ type Status struct {
 	Newer         string
 	Managed       bool
 	Folders       int
+	Can           Can
+}
+
+type Can struct {
+	Known                     bool
+	Hover, Format, FormatPart bool
+}
+
+type Hover struct {
+	Text  string
+	Plain bool
+	Docs  docs.Docs
+}
+
+type Span struct{ Line, Col, EndLine, EndCol int }
+
+type Edit struct {
+	Span
+	Text string
 }
 
 func (s Status) InASpacesImage() bool { return s.RemEnv != "" }
@@ -137,6 +157,7 @@ type Location struct {
 	Name       string
 	Detail     string
 	OutsideOn  string
+	OutsideIn  string
 }
 
 type Arrow struct {

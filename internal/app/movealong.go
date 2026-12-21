@@ -425,7 +425,7 @@ func (a *App) takeAlongNew(now time.Time) {
 			if ag.WorktreeID != from || ag.PaneID == lead {
 				continue
 			}
-			if _, _, p, ok := a.State.Pane(ag.PaneID); !ok || p.ContinueNext != nil {
+			if _, _, p, ok := a.State.Pane(ag.PaneID); !ok || p.ContinueNext != nil || a.launchReading[ag.PaneID] {
 				continue
 			}
 			pc := core.PendingContinue{WorktreeID: run.target, Goes: true, Moves: true, From: from, Along: lead, Part: run.ask.pc.Part,

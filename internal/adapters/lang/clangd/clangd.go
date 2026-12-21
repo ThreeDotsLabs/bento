@@ -137,3 +137,7 @@ func (Adapter) NothingFoundHint(fsys files.FS, root, where string) string {
 	}
 	return "clangd is guessing the compiler's flags: no compile_commands.json in " + where + "."
 }
+
+func (Adapter) Formatter() string { return "clang-format" }
+
+func (Adapter) FormatterNote() string { return "Reads the project's .clang-format." }

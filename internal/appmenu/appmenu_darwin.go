@@ -18,6 +18,7 @@ package appmenu
 //extern void bentoMenuSetUp(void);
 //extern void bentoMenuKeys(void);
 //extern void bentoMenuFeedback(void);
+//extern void bentoMenuWhatsNew(void);
 //extern void bentoMenuStar(void);
 //extern void bentoMenuSecure(int);
 //static const NSInteger bentoQuitTag = 0x68717574;
@@ -47,6 +48,7 @@ package appmenu
 //- (void)setUp:(id)sender;
 //- (void)keys:(id)sender;
 //- (void)feedback:(id)sender;
+//- (void)whatsNew:(id)sender;
 //- (void)star:(id)sender;
 //- (void)secure:(id)sender;
 //@end
@@ -86,6 +88,9 @@ package appmenu
 //}
 //- (void)feedback:(id)sender {
 //	bentoMenuFeedback();
+//}
+//- (void)whatsNew:(id)sender {
+//	bentoMenuWhatsNew();
 //}
 //- (void)star:(id)sender {
 //	bentoMenuStar();
@@ -425,6 +430,28 @@ package appmenu
 //		}
 //	});
 //}
+//static const NSInteger bentoWhatsNewTag = 0x68776e77;
+//static void bentoAddWhatsNew(const char *title) {
+//	NSString *name = [NSString stringWithUTF8String:title];
+//	dispatch_async(dispatch_get_main_queue(), ^{
+//		NSMenuItem *top = [[NSApp mainMenu] itemWithTag:bentoHelpTag];
+//		if (top == nil || [top.submenu itemWithTag:bentoWhatsNewTag] != nil) {
+//			return;
+//		}
+//		if (bentoTarget == nil) {
+//			bentoTarget = [BentoMenuTarget new];
+//		}
+//		NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:name action:@selector(whatsNew:) keyEquivalent:@""];
+//		it.target = bentoTarget;
+//		it.tag = bentoWhatsNewTag;
+//		NSInteger keys = [top.submenu indexOfItemWithTag:bentoKeysTag];
+//		if (keys >= 0) {
+//			[top.submenu insertItem:it atIndex:keys];
+//		} else {
+//			[top.submenu addItem:it];
+//		}
+//	});
+//}
 //static void bentoSetFeedback(const char *title) {
 //	NSString *name = [NSString stringWithUTF8String:title];
 //	dispatch_async(dispatch_get_main_queue(), ^{
@@ -553,6 +580,12 @@ func addShareFeedback() {
 	t := C.CString(ShareFeedbackTitle)
 	defer C.free(unsafe.Pointer(t))
 	C.bentoAddFeedback(t)
+}
+
+func addWhatsNew() {
+	t := C.CString(WhatsNewTitle)
+	defer C.free(unsafe.Pointer(t))
+	C.bentoAddWhatsNew(t)
 }
 
 func setShareFeedback(title string) {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,19 +25,31 @@ import (
 
 const boxOpencodeUp = 10 * time.Minute
 
-func (a *App) macOpencodeVersion(where string) (string, error) {
+func (a *App) opencodeVersion(ctx context.Context) (string, error) {
+	return a.agentVersion(ctx, agentRelease{name: "OpenCode", mac: a.macOpencodeVersion, latest: a.opencodeStore().Latest})
+}
+
+func (a *App) macOpencodeVersion(ctx context.Context) (string, error) {
 	version := a.Sandbox.OpencodeVersion
 	if version == "" {
-		res := agent.CheckOpencode(a.Files, "opencode")
-		if res.Err != "" {
-			return "", errors.New(res.Err)
+		var err error
+		opencode := agent.MacOpencode(a.Files)
+		version, err = a.macVersion(ctx, opencode.Path, func(context.Context) (string, error) {
+			res := opencode.Check()
+			if res.Missing {
+				return "", nil
+			}
+			if res.Err != "" {
+				return "", errors.New(res.Err)
+			}
+			v, _ := agent.OpencodeVersion(res.Version)
+			return v, nil
+		})
+		if err != nil {
+			return "", err
 		}
-		version, _ = agent.OpencodeVersion(res.Version)
 	}
-	if version == "" {
-		return "", fmt.Errorf("OpenCode isn't installed on this Mac, so bento doesn't know which version to run in %s", where)
-	}
-	if why := agent.OpencodeTooOld(version); why != "" {
+	if why := agent.OpencodeTooOld(version); version != "" && why != "" {
 		return "", errors.New(why)
 	}
 	return version, nil
@@ -52,7 +65,7 @@ func (a *App) opencodeStore() opencodebin.Store {
 }
 
 func (a *App) opencodeForSandbox(ctx context.Context, s *sandboxStart, who sandbox.Whoami, update func(func(*core.PaneSandbox))) (dir, version string, err error) {
-	version, err = a.macOpencodeVersion(s.sb.Type.Name())
+	version, err = a.opencodeVersion(ctx)
 	if err != nil {
 		return "", "", err
 	}
@@ -80,7 +93,45 @@ func (a *App) opencodeStateOf(spaceID core.ID) string {
 	return filepath.Join(a.sandboxCache(), "opencode-state", string(spaceID))
 }
 
-func opencodeBoxSettings(fsys files.FS, from string, mode core.HomeMode) (entries []sandbox.HomeEntry, keyless []byte, err error) {
+func (a *App) opencodeCarriedOf(spaceID core.ID) string {
+	return filepath.Join(a.sandboxCache(), "opencode-config", string(spaceID))
+}
+
+func carryOpencodeSettings(fsys files.FS, keyless []byte, to string, mode core.HomeMode) (declared []byte, err error) {
+	if err := ownWritable(fsys, to); err != nil {
+		return nil, err
+	}
+	r, rel, err := inOwn(fsys, to)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	sandboxCopy := readOwnJSON(r, filepath.Join(rel, "opencode.json"))
+	base := readOwnJSON(r, filepath.Join(rel, opencodeBase))
+	var mac map[string]any
+	if len(keyless) == 0 || json.Unmarshal(keyless, &mac) != nil {
+		_ = r.Remove(filepath.Join(rel, opencodeBase))
+		if sandboxCopy != nil && mode != core.HomeNone {
+			return opencodeOwnServers(sandboxCopy, nil), nil
+		}
+		return nil, nil
+	}
+	if err := replaceInOwn(fsys, to, opencodeBase, keyless); err != nil {
+		return nil, err
+	}
+	cfg := mac
+	if sandboxCopy != nil {
+		cfg = merge3(base, mac, sandboxCopy)
+		declared = opencodeOwnServers(cfg, mac)
+	}
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return declared, replaceInOwn(fsys, to, "opencode.json", b)
+}
+
+func opencodeBoxSettings(fsys files.FS, from string, mode core.HomeMode, skills core.SkillsMode) (entries []sandbox.HomeEntry, keyless []byte, err error) {
 	if mode == core.HomeNone {
 		return nil, nil, nil
 	}
@@ -90,6 +141,9 @@ func opencodeBoxSettings(fsys files.FS, from string, mode core.HomeMode) (entrie
 	}
 	for _, e := range es {
 		src := filepath.Join(from, e.Name())
+		if !opencodeSettingComes(e.Name(), mode, skills) {
+			continue
+		}
 		switch e.Name() {
 		case "opencode.json", "opencode.jsonc", "config.json":
 			b, err := fsys.ReadFile(src)
@@ -121,11 +175,12 @@ func opencodeBoxSettings(fsys files.FS, from string, mode core.HomeMode) (entrie
 
 func (a *App) opencodeBoot(s *sandboxStart, b *sandbox.Boot) error {
 	l := agent.Launch{Files: a.Files, AgentKind: core.AgentOpencode, Command: "opencode", HookURL: s.hookURL, ToolsURL: s.toolsURL, Key: s.key,
-		AskMCP: s.mcp.out.ask, DenyMCP: s.mcp.out.deny}
+		AskMCP: s.mcp.out.ask, DenyMCP: s.mcp.out.deny, RepoMCP: s.mcp.out.repo}
 	if s.toolsURL != "" {
 		l.MCPConfig = concierge.Config(s.toolsURL)
 	}
 	l.MCPConfig = withServers(l.MCPConfig, s.mcp.out.servers)
+	a.proxyOpencodeDeclared(s, &l, s.ocDeclared)
 	config, err := agent.OpencodeConfig(l)
 	if err != nil {
 		return err
@@ -136,6 +191,11 @@ func (a *App) opencodeBoot(s *sandboxStart, b *sandbox.Boot) error {
 		b.Env["OPENCODE_CONFIG_CONTENT"] = config
 	}
 	b.Env["XDG_DATA_HOME"] = sandbox.OpencodeData
+	_, serverEnv := agent.BoxCommand(s.agentKind(), s.command)
+	for _, kv := range serverEnv {
+		name, value, _ := strings.Cut(kv, "=")
+		b.Env[name] = value
+	}
 	b.Env["OPENCODE_DISABLE_AUTOUPDATE"] = "1"
 	if len(s.ocSettings) > 0 {
 		b.Files = append(b.Files, sandbox.BootFile{Path: agentinit.ControlDir + "/config/opencode.json", Mode: 0o600, Content: string(s.ocSettings)})
@@ -173,15 +233,12 @@ func (c *boxControl) set(srv io.Closer, ctx context.Context) bool {
 
 func (a *App) attachBoxOpencode(s *sandboxStart, sess *session, id string, eng sandbox.Engine) {
 	paneID := s.paneID
-	l := agent.Launch{Files: a.Files, PaneID: paneID, AgentKind: core.AgentOpencode, Command: "opencode", Dir: s.startDir,
+	l := agent.Launch{Files: a.Files, PaneID: paneID, AgentKind: core.AgentOpencode, Command: cmp.Or(s.command, "opencode"), Dir: s.startDir,
 		SessionID: s.sessionID, Resume: s.resume, ForkFrom: s.forkFrom, Model: a.opencodeStartModel(s.model, s.resume || s.forkFrom != ""), Effort: s.effort}
 	if s.forkFrom != "" {
 		l.Resume = false
 	}
-	if data, ok := a.carriedIn[paneID]; ok {
-		l.CarryIn = data
-		delete(a.carriedIn, paneID)
-	}
+	l.CarryIn = a.carriedFor(paneID, l.ForkFrom)
 	hooks := a.hooks
 	if hooks != nil {
 		l.DecidePermission = hooks.DecidePermission

@@ -69,7 +69,7 @@ func ParseTypedOpencode(args []string) (t TypedOpencode, ok bool) {
 			}
 			t.Session = v
 			continue
-		case "--prompt":
+		case "-p", "--prompt":
 			v, has := next()
 			if !has {
 				return t, false

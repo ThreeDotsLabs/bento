@@ -15,6 +15,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/term"
 )
 
 const moveSettleLimit = 30 * time.Second
@@ -234,13 +235,22 @@ func (a *App) settleCutMove(ev core.MoveSettleAsked) {
 	others := a.termsBut(c.Pane)
 	src, srcKnown := a.convAtOfSource(ev.PaneID, c, agent)
 	dst, dstKnown := a.convAtOf(c.Pane)
+	facts, _ := core.FactsOf(core.AgentKindOfName(agent))
+	exported := facts.CarriedByExport
+	esrc, esrcKnown := a.exportConvOf(ev.PaneID)
+	edst, edstKnown := a.exportConvOf(c.Pane)
+	readLen := a.exportConvLen()
 	run := &continueRun{caller: ev.PaneID, pc: c}
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), moveSettleLimit)
 		defer cancel()
 		runs, err := a.targetRuns(ctx, twt, o, others)
 		grew, unread := false, error(nil)
-		if err == nil && !runs {
+		switch {
+		case err != nil || runs:
+		case exported:
+			grew, unread = exportConvGrew(ctx, readLen, esrc, esrcKnown, edst, edstKnown)
+		default:
 			grew, unread = a.convGrew(ctx, src, srcKnown, dst, dstKnown)
 		}
 		a.post(func() {
@@ -283,6 +293,61 @@ func (a *App) convGrew(ctx context.Context, src convAt, srcKnown bool, dst convA
 	}
 	there, err := a.convSize(ctx, dst)
 	if err != nil {
+		return false, err
+	}
+	return there > sent, nil
+}
+
+type exportConv struct {
+	data, session string
+}
+
+func (a *App) exportConvOf(pane core.ID) (exportConv, bool) {
+	sp, wt, p, ok := a.State.Pane(pane)
+	if !ok || wt.RemEnv != "" || p.SessionID == "" {
+		return exportConv{}, false
+	}
+	c := exportConv{session: agent.ServerConversationID(a.paneAgentKind(pane), p.SessionID)}
+	switch sb := a.paneSandbox(sp, p); {
+	case !sb.On():
+	case sb.Type == core.SandboxMac:
+		c.data = filepath.Join(a.macDirs(sp.ID).root, "opencode", "data")
+	default:
+		c.data = a.opencodeStateOf(sp.ID)
+	}
+	return c, true
+}
+
+func (a *App) exportConvLen() func(ctx context.Context, c exportConv) (int, bool, error) {
+	base, read := a.opencodeMacLaunch(), a.ReadConversationLength
+	if read == nil {
+		read = agent.ServerConversationLength
+	}
+	return func(ctx context.Context, c exportConv) (int, bool, error) {
+		l := base
+		if data := c.data; data != "" {
+			l.ServerWrap = func(o term.Options) term.Options {
+				o.Env = append(o.Env, "XDG_DATA_HOME="+data, "OPENCODE_DISABLE_AUTOUPDATE=1")
+				return o
+			}
+		}
+		return read(ctx, l, c.session)
+	}
+}
+
+func exportConvGrew(ctx context.Context, read func(context.Context, exportConv) (int, bool, error), src exportConv, srcKnown bool, dst exportConv, dstKnown bool) (bool, error) {
+	if !srcKnown || !dstKnown {
+		return false, errors.New("bento doesn't know where its conversation is")
+	}
+	sent, found, err := read(ctx, src)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, errors.New("its conversation isn't where it was moved from")
+	}
+	there, found, err := read(ctx, dst)
+	if err != nil || !found {
 		return false, err
 	}
 	return there > sent, nil

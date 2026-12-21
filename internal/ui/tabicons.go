@@ -74,6 +74,8 @@ func (u *UI) tabGlyphFor(wt core.Worktree, tab core.Tab) (uiview.TabGlyph, bool)
 		return uiview.TabGlyph{Name: "perf", Icon: u.icons.Perf(), Colour: theme.TextDim}, true
 	case core.PaneUsage:
 		return uiview.TabGlyph{Name: "usage", Icon: u.icons.Trend, Colour: theme.TextDim}, true
+	case core.PaneWhatsNew:
+		return uiview.TabGlyph{Name: "whats-new", Icon: u.icons.Up, Colour: theme.TextDim}, true
 	case core.PaneFeedback:
 		return uiview.TabGlyph{Name: "feedback", Icon: u.icons.Feedback, Colour: theme.TextDim}, true
 	case core.PanePushed:

@@ -102,12 +102,16 @@ func (v *PullsView) Layout(u *ShipView) layout.Widget {
 		if v.authorise.Clicked(gtx) && u.Pulls() != nil {
 			u.Pulls().OpenURL(list.SSOURL)
 		}
-		v.handleTreeTools(u, gtx)
+		tools := v
+		if hasWT && tab == core.TabPR && wt.PR.Commit != "" {
+			tools = &u.PrCommit.Tree
+		}
+		tools.handleTreeTools(u, gtx)
 		inPR := hasWT && tab == core.TabPR
 		toolbar := func(gtx layout.Context) layout.Dimensions {
 			var children []layout.FlexChild
 			if inPR {
-				children = append(children, v.treeTools(u)...)
+				children = append(children, tools.treeTools(u)...)
 			}
 			children = append(children,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -151,7 +155,11 @@ func (v *PullsView) Layout(u *ShipView) layout.Widget {
 			case !hasWT:
 				return u.EmptyHint(gtx, "Open a worktree to see its pull requests.")
 			}
+			if tab == core.TabPR && wt.PR.Commit != "" {
+				return v.layoutWindowCommit(u, gtx, wt, core.SidePR)
+			}
 			if tab == core.TabPR {
+				u.PrCommit.SeenList(wt.ID, core.SidePR)
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.backRow(u, gtx, wt, w) }),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

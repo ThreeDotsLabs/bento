@@ -536,6 +536,7 @@ func (u *SettingsView) goToSetting(e SettingEntry) {
 			return
 		}
 		u.ShowSpacePage(sp, e.tab)
+		u.ShowPaneOf(sp, e.Setting)
 		s.Find.landed = true
 		s.Win.Jump = uiview.SpaceJump{Pending: true, Space: e.space, Tab: e.tab, Key: e.Setting}
 		return

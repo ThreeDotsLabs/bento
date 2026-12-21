@@ -43,6 +43,10 @@ type SessionController interface {
 
 type CodexController = SessionController
 
+type NoteTaker interface {
+	Note(ctx context.Context, text string) error
+}
+
 type CodexBackend struct {
 	endpoint         string
 	controlEndpoint  string
@@ -119,7 +123,7 @@ func StartCodexBackendConfigured(ctx context.Context, l Launch, overrides, env [
 	return startCodexBackend(ctx, l, func(endpoint string) term.Options {
 		bin := l.Command
 		if strings.TrimSpace(bin) == "codex" {
-			bin = ResolveCodex(l.Files)
+			bin = l.codexProgram()
 		}
 		line := "exec " + shellQuote(bin)
 		line += " app-server --listen " + shellQuote(endpoint)
@@ -361,7 +365,7 @@ func codexBackendOverrides(l Launch) []string {
 func (l Launch) codexBackendOptions(endpoint string, overrides []string) term.Options {
 	bin := l.Command
 	if strings.TrimSpace(bin) == "codex" {
-		bin = ResolveCodex(l.Files)
+		bin = l.codexProgram()
 	}
 	line := "exec " + shellQuote(bin)
 	line += " app-server --listen " + shellQuote(endpoint)

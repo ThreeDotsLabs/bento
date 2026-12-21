@@ -164,6 +164,8 @@ type PermElem struct {
 	State  PermState
 	Top    unit.Dp
 	Amber  bool
+	Head   bool
+	Kinds  []core.ApprovalKind
 }
 
 type PermsSeen struct {

@@ -3,6 +3,7 @@ package remenvserver
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
@@ -11,8 +12,20 @@ import (
 
 const startFilesName = "start-files"
 
-func (s *Server) startFiles(r *remenvv1.StartAgentRequest) (mounts []string, dir string, err error) {
-	if r.GetSettingsJson() == "" && r.GetMcpConfigJson() == "" {
+func (s *Server) startFiles(r *remenvv1.StartAgentRequest, modelPort uint32) (mounts []string, dir string, err error) {
+	opencode := ""
+	if r.GetShell() && r.GetOpencodeVersion() != "" {
+		var providers []string
+		for _, p := range r.GetProviders() {
+			if p.GetProvider() != ProviderCodex {
+				providers = append(providers, p.GetProvider())
+			}
+		}
+		if opencode, err = opencodeConfigOf(r.GetOpencodeConfig(), "127.0.0.1:"+strconv.FormatUint(uint64(modelPort), 10), providers, opencodeModels(r), r.GetOpencodeSignIn()); err != nil {
+			return nil, "", err
+		}
+	}
+	if r.GetSettingsJson() == "" && r.GetMcpConfigJson() == "" && opencode == "" {
 		return nil, "", nil
 	}
 	root := filepath.Join(StateDir(s.Home), startFilesName)
@@ -25,6 +38,7 @@ func (s *Server) startFiles(r *remenvv1.StartAgentRequest) (mounts []string, dir
 	for _, f := range []struct{ data, name, dst string }{
 		{r.GetSettingsJson(), "settings.json", remenv.AgentStartSettings},
 		{r.GetMcpConfigJson(), "mcp.json", remenv.AgentStartMCP},
+		{opencode, "opencode.json", remenv.AgentStartOpencode},
 	} {
 		if f.data == "" {
 			continue

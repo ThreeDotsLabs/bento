@@ -14,11 +14,14 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/agentinit"
+	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/hookevent"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi/remenvv1"
 )
@@ -40,10 +43,25 @@ var (
 const maxOpencodeConfig = 256 << 10
 
 type opencodeGrant struct {
-	Config    string   `json:"config,omitempty"`
-	Password  string   `json:"password"`
-	Providers []string `json:"providers,omitempty"`
-	SignIn    bool     `json:"signIn,omitempty"`
+	Config    string              `json:"config,omitempty"`
+	Password  string              `json:"password"`
+	Providers []string            `json:"providers,omitempty"`
+	SignIn    bool                `json:"signIn,omitempty"`
+	Models    map[string][]string `json:"models,omitempty"`
+}
+
+const maxOpencodeModels = 256
+
+func checkOpencodeModels(names []string) error {
+	if len(names) > maxOpencodeModels {
+		return fmt.Errorf("a provider lists %d of its own models at most", maxOpencodeModels)
+	}
+	for _, m := range names {
+		if m == "" || len(m) > 200 || strings.ContainsFunc(m, func(c rune) bool { return c <= ' ' || c == 0x7f }) {
+			return errors.New("a gateway's model name is up to 200 characters, no spaces")
+		}
+	}
+	return nil
 }
 
 func checkOpencodeStart(r *remenvv1.StartAgentRequest) error {
@@ -56,8 +74,18 @@ func checkOpencodeStart(r *remenvv1.StartAgentRequest) error {
 		return errors.New("OpenCode in a remote environment runs on an account's key alone: hand one over on its page")
 	case !opencodePasswordRe.MatchString(r.GetOpencodePassword()):
 		return errors.New("OpenCode's password is 32 to 128 hex digits")
-	case len(r.GetOpencodeConfig()) > maxOpencodeConfig:
+	}
+	return checkOpencodeConfig(r)
+}
+
+func checkOpencodeConfig(r *remenvv1.StartAgentRequest) error {
+	if len(r.GetOpencodeConfig()) > maxOpencodeConfig {
 		return errors.New("OpenCode's configuration is over 256 KiB")
+	}
+	for _, p := range r.GetProviders() {
+		if err := checkOpencodeModels(p.GetModels()); err != nil {
+			return err
+		}
 	}
 	if c := r.GetOpencodeConfig(); c != "" {
 		var m map[string]json.RawMessage
@@ -97,6 +125,20 @@ func opencodeProviders(r *remenvv1.StartAgentRequest) []string {
 	return out
 }
 
+func opencodeModels(r *remenvv1.StartAgentRequest) map[string][]string {
+	var out map[string][]string
+	for _, p := range r.GetProviders() {
+		if len(p.GetModels()) == 0 {
+			continue
+		}
+		if out == nil {
+			out = map[string][]string{}
+		}
+		out[p.GetProvider()] = p.GetModels()
+	}
+	return out
+}
+
 func (s *Server) opencodeProgram(r *remenvv1.StartAgentRequest) (string, error) {
 	p := path.Join(s.Home, remenv.OpencodePath(r.GetOpencodeVersion()))
 	if fileSum(p) != r.GetOpencodeSha256() {
@@ -127,6 +169,10 @@ func (s *Server) controlOf(id string) (*agentTools, bool) {
 }
 
 func opencodeConfig(fromMac, modelAddr string, providers []string, signIn bool) (string, error) {
+	return opencodeConfigOf(fromMac, modelAddr, providers, nil, signIn)
+}
+
+func opencodeConfigOf(fromMac, modelAddr string, providers []string, models map[string][]string, signIn bool) (string, error) {
 	cfg := map[string]any{}
 	if fromMac != "" {
 		if err := json.Unmarshal([]byte(fromMac), &cfg); err != nil {
@@ -147,6 +193,21 @@ func opencodeConfig(fromMac, modelAddr string, providers []string, signIn bool) 
 			given["openai"] = map[string]any{"settings": map[string]any{"baseURL": "http://" + modelAddr + "/responses/v1", "apiKey": AgentStandIn, "transport": "http"}}
 			enabled = append(enabled, "openai")
 		}
+	}
+	for p, names := range models {
+		key := p
+		if p == ProviderResponses {
+			key = "openai"
+		}
+		entry, ok := given[key].(map[string]any)
+		if !ok || len(names) == 0 {
+			continue
+		}
+		list := map[string]any{}
+		for _, n := range names {
+			list[n] = map[string]any{"name": n}
+		}
+		entry["models"] = list
 	}
 	cfg["providers"] = given
 	if !signIn {
@@ -194,14 +255,43 @@ func opencodeEnv(base []string, password, config, own string) []string {
 	)
 }
 
-func opencodeInit(g *opencodeGrant, modelAddr string) error {
+var opencodeOwnVars = []string{"OPENCODE_PASSWORD", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR", "OPENCODE_CLI_CONFIG_CONTENT",
+	"XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "OPENCODE_DISABLE_AUTOUPDATE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_FREE_MODELS"}
+
+func opencodeWithMac(env, mac []string) []string {
+	var keep []string
+	for _, kv := range mac {
+		if name, _, _ := strings.Cut(kv, "="); !slices.Contains(opencodeOwnVars, name) {
+			keep = append(keep, kv)
+		}
+	}
+	return withMacEnv(env, keep)
+}
+
+func opencodeInit(g *opencodeGrant, modelAddr string, mac []string) error {
 	if !opencodePasswordRe.MatchString(g.Password) {
 		return errors.New("the remote environment handed this agent no password for OpenCode's server")
 	}
-	config, err := opencodeConfig(g.Config, modelAddr, g.Providers, g.SignIn)
+	config, err := opencodeConfigOf(g.Config, modelAddr, g.Providers, g.Models, g.SignIn)
 	if err != nil {
 		return err
 	}
+	return runOpencode(config, g.Password, mac, true, nil)
+}
+
+func OpencodeTyped(screen []string) error {
+	password := os.Getenv("OPENCODE_PASSWORD")
+	if !opencodePasswordRe.MatchString(password) {
+		return initWords("bento gave this opencode no password for its server")
+	}
+	b, err := os.ReadFile(remenv.AgentStartOpencode)
+	if err != nil || !json.Valid(b) {
+		return initWords("this shell started without bento's OpenCode: a new shell tab has it")
+	}
+	return runOpencode(string(b), password, nil, false, screen)
+}
+
+func runOpencode(config, password string, mac []string, follow bool, screen []string) error {
 	if err := os.MkdirAll(opencodeData+"/data", 0o700); err != nil {
 		return err
 	}
@@ -209,7 +299,7 @@ func opencodeInit(g *opencodeGrant, modelAddr string) error {
 	if err != nil {
 		return fmt.Errorf("OpenCode's own folders in this container: %w", err)
 	}
-	env := withToolsPath(opencodeEnv(os.Environ(), g.Password, config, own))
+	env := withToolsPath(opencodeWithMac(opencodeEnv(os.Environ(), password, config, own), mac))
 	base, err := startOpencodeServe(agentOpencodePath, env, 60*time.Second)
 	if err != nil {
 		return err
@@ -217,8 +307,24 @@ func opencodeInit(g *opencodeGrant, modelAddr string) error {
 	sessions := make(chan string, 1)
 	go keepControl(context.Background(), AgentControlSocket, base.Host, sessions)
 	id := <-sessions
-	return runChild(agentOpencodePath, []string{"opencode", "--server", base.String(), "--session", id},
-		append(env, `OPENCODE_CLI_CONFIG_CONTENT={"tabs":{"mode":"off"}}`))
+	if follow {
+		go agent.FollowOpencodeState(context.Background(), strings.TrimSuffix(base.String(), "/"), password, id, stateSayer(AgentHooksSocket))
+	}
+	argv := append(append([]string{"opencode"}, screen...), "--server", base.String(), "--session", id)
+	return runChild(agentOpencodePath, argv, append(env, `OPENCODE_CLI_CONFIG_CONTENT={"tabs":{"mode":"off"}}`))
+}
+
+func stateSayer(sock string) func(hook string) {
+	last := ""
+	return func(hook string) {
+		st := hookevent.Status(hook)
+		if st == "" || st == last {
+			return
+		}
+		last = st
+		body, _ := json.Marshal(map[string]string{"state": st})
+		_, _ = askAppAt(sock, agentStateEvent, body)
+	}
 }
 
 var heldServe struct {

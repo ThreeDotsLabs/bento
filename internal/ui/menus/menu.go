@@ -146,6 +146,7 @@ type Menu struct {
 	hoverAt     time.Time
 	hoverSet    bool
 	First       bool
+	LightAt     string
 	AtTicked    bool
 	atTicked    bool
 	FilterHint  string
@@ -305,7 +306,7 @@ func (m *Menu) LayoutLazy(u *Menus, gtx layout.Context, trigger layout.Widget, b
 		if active && (m.First || m.keyed) {
 			m.sel = 0
 		}
-		m.atTicked = active && (m.AtTicked || m.keyed)
+		m.atTicked = active && (m.AtTicked || m.keyed || m.LightAt != "")
 		if m.FilterHint != "" {
 			m.filter.SingleLine = true
 			m.filter.SetText("")
@@ -1459,6 +1460,15 @@ func (m *Menu) lightTicked(items []MenuItem) {
 		return
 	}
 	m.atTicked = false
+	if id := m.LightAt; id != "" {
+		m.LightAt = ""
+		for i, it := range items {
+			if it.Id == id && !it.Disabled {
+				m.sel = i
+				return
+			}
+		}
+	}
 	if !m.AtTicked {
 		if c := currentChoice(items); c >= 0 {
 			m.sel = c

@@ -10,10 +10,10 @@ import (
 )
 
 type gitPlace struct {
-	sp      core.Space
-	wt      core.Worktree
-	notIts  bool
-	working []string
+	sp              core.Space
+	wt              core.Worktree
+	notIts, outside bool
+	working         []string
 }
 
 func (a *App) gitPlaceOf(sc toolScope, ref string) (gitPlace, error) {
@@ -37,10 +37,12 @@ func (a *App) gitPlaceOf(sc toolScope, ref string) (gitPlace, error) {
 	if err != nil {
 		return gitPlace{}, err
 	}
-	if agent && sp.ID != ownSp.ID {
-		return gitPlace{}, fmt.Errorf("%s is in %s, another of the user's spaces: code there is made by an agent there. Send its agent what you need (send_prompts), or start one there with create_worktrees with that space", wt.DisplayName(), sp.Name)
+	place := gitPlace{sp: sp, wt: wt, notIts: agent && wt.ID != own.ID, outside: agent && sp.ID != ownSp.ID}
+	if place.outside {
+		if err := a.canWrite(sc, wt); err != nil {
+			return gitPlace{}, err
+		}
 	}
-	place := gitPlace{sp: sp, wt: wt, notIts: agent && wt.ID != own.ID}
 	if agent && wt.ID == own.ID {
 		return place, nil
 	}
@@ -68,6 +70,9 @@ func (p gitPlace) pin(rows []core.ApprovalItem, noun string) {
 			rows[i].Params = map[string]string{}
 		}
 		rows[i].Params[core.ParamReach], rows[i].Params[core.ParamReachName] = core.ReachWorktree, p.wt.DisplayName()
+		if p.outside {
+			rows[i].Params[core.ParamReach] = core.ReachOutside
+		}
 	}
 	if len(rows) == 0 {
 		return

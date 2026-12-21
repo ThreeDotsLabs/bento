@@ -9,6 +9,13 @@ type DemoUnfinishedChanged struct{ On bool }
 func (SetDemoUnfinished) isCommand()   {}
 func (DemoUnfinishedChanged) isEvent() {}
 
+type SetFirstWindowUnanswered struct{ On bool }
+
+type FirstWindowUnansweredChanged struct{ On bool }
+
+func (SetFirstWindowUnanswered) isCommand()   {}
+func (FirstWindowUnansweredChanged) isEvent() {}
+
 type SetDemoPlaying struct {
 	On bool
 	At time.Time
@@ -24,6 +31,13 @@ func (a *applier) applyDemo(cmd Command) error {
 		}
 		a.s.DemoUnfinished = c.On
 		a.emit(DemoUnfinishedChanged{On: c.On})
+		return nil
+	case SetFirstWindowUnanswered:
+		if a.s.FirstWindowUnanswered == c.On {
+			return nil
+		}
+		a.s.FirstWindowUnanswered = c.On
+		a.emit(FirstWindowUnansweredChanged{On: c.On})
 		return nil
 	case SetDemoPlaying:
 		if a.s.DemoPlaying == c.On {

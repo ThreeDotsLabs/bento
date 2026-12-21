@@ -436,6 +436,12 @@ func (u *UI) feedbackPictures(gtx layout.Context) layout.Dimensions {
 		kit.Vspace(10),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return uiview.FlowRowMiddle(gtx, 10, 8, ws...) }),
 	}
+	switch {
+	case v.picked.waiting():
+		rows = append(rows, kit.Vspace(6), layout.Rigid(u.Area(feedbackID+":choosing", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, pickingWords("Choose File…")).Layout)))
+	case u.picker != nil && why != "":
+		rows = append(rows, kit.Vspace(6), layout.Rigid(u.Area(feedbackID+":choose-why", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, why).Layout)))
+	}
 	if v.problem != "" {
 		rows = append(rows, kit.Vspace(6), layout.Rigid(u.Area(feedbackID+":picture-problem", u.Label(theme.FontUI, theme.TextSizeNote, theme.Danger, v.problem).Layout)))
 	}
@@ -467,25 +473,23 @@ func (u *UI) addFeedbackPicture(path string, _ bool) {
 
 func (u *UI) feedbackPicked(gtx layout.Context) {
 	v := &u.fb
-	if v.btn.choose.Clicked(gtx) && u.picker != nil && v.picked == nil {
-		ch := make(chan pathAnswer, 1)
-		v.picked = ch
-		u.picker.Pick(filepick.Request{Kind: filepick.File, Title: "A screenshot for your feedback", Button: "Add"}, func(p string, err error) { ch <- pathAnswer{path: p, err: err} })
+	if v.btn.choose.Clicked(gtx) && u.picker != nil {
+		stop, done := v.picked.start()
+		u.picker.Pick(filepick.Request{Kind: filepick.File, Title: "A screenshot for your feedback", Button: "Add", Stop: stop}, done)
 	}
-	if v.picked == nil {
+	if !v.picked.waiting() {
 		return
 	}
-	select {
-	case got := <-v.picked:
-		v.picked = nil
-		switch {
-		case got.err != nil:
-			v.problem = "The file panel didn't open: " + got.err.Error() + "."
-		case got.path != "":
-			u.addFeedbackPicture(got.path, false)
-		}
-	default:
+	got, ok := v.picked.take()
+	if !ok {
 		u.WakeAt(gtx.Now.Add(100 * time.Millisecond))
+		return
+	}
+	switch {
+	case got.err != nil:
+		v.problem = "The file panel didn't open: " + got.err.Error() + "."
+	case got.path != "":
+		u.addFeedbackPicture(got.path, false)
 	}
 }
 

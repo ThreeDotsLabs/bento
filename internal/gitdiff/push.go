@@ -175,10 +175,11 @@ func CommitFiles(ctx context.Context, r git.Repo, oid string) ([]File, error) {
 }
 
 type Push struct {
-	Sha    string
-	Target Target
-	Force  bool
-	Lease  string
+	Sha       string
+	Target    Target
+	Force     bool
+	Lease     string
+	HooksPath string
 }
 
 type PushResult struct {
@@ -196,7 +197,7 @@ type PushResult struct {
 }
 
 func RunPush(ctx context.Context, r git.Remotes, p Push, watch PushWatch) PushResult {
-	req := git.PushRequest{Remote: p.Target.Remote, Commit: git.Oid(p.Sha), Branch: p.Target.Branch}
+	req := git.PushRequest{Remote: p.Target.Remote, Commit: git.Oid(p.Sha), Branch: p.Target.Branch, HooksPath: p.HooksPath}
 	if p.Force {
 		req.Lease, req.LeaseAny = git.Oid(p.Lease), p.Lease == ""
 	}

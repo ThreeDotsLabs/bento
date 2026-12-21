@@ -1,6 +1,9 @@
 package core
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 type Provider string
 
@@ -70,6 +73,24 @@ func (s *State) OpencodeGoInUse() bool {
 
 func OpencodeGoAccount() Account {
 	return Account{ID: OpencodeOwnSignIn, Name: "OpenCode Go", Agent: AgentOpencode, Kind: AccountPlan, Way: WayTerminal}
+}
+
+func OwnSignInRow() Account {
+	a := OpencodeGoAccount()
+	a.Name = OpencodeOwnSignInName
+	return a
+}
+
+func (s *State) ProviderDefaultKeys() map[ID][]string {
+	out := map[ID][]string{}
+	for _, p := range Providers {
+		id := OpencodeOwnSignIn
+		if a, ok := s.DefaultProviderAccount(p); ok {
+			id = a.ID
+		}
+		out[id] = append(out[id], DefaultProviderAccountKey(p))
+	}
+	return out
 }
 
 func (s *State) ProviderAccounts(p Provider) []Account {
@@ -296,10 +317,36 @@ func (s *State) CanMoveAccount(paneID ID) bool {
 	return false
 }
 
-func (s *State) OpencodeRunsBoxed(provider string) bool {
+func (s *State) OpencodeRunsBoxed(provider string, onMac bool, keyed []string) bool {
 	p := Provider(provider)
 	if p.Agent() != "" {
 		return len(s.ProviderAccounts(p)) > 0
 	}
-	return s.Settings.OpencodeSignInBoxed && provider != "ollama"
+	if onMac && slices.Contains(OpencodeAccountProviders, provider) {
+		return true
+	}
+	return s.Settings.OpencodeSignInBoxed && provider != "ollama" && slices.Contains(keyed, provider)
 }
+
+func KeyedProviders(conns []ProviderConnection) []string {
+	var out []string
+	for _, c := range conns {
+		if c.Key && !c.Env && c.Provider != "" {
+			out = append(out, c.Provider)
+		}
+	}
+	return out
+}
+
+var OpencodeAccountProviders = []string{"opencode", "opencode-go"}
+
+type ProviderConnection struct {
+	ID       string
+	Name     string
+	How      string
+	Env      bool
+	Provider string
+	Key      bool
+}
+
+const ConnectedThroughBento = "through bento"

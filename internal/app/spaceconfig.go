@@ -458,7 +458,7 @@ func conversationGone(paneID core.ID, kind core.AgentKind, why string) core.SetP
 }
 
 func startFailed(paneID core.ID, err error) core.SetPaneStart {
-	cmd := core.SetPaneStart{PaneID: paneID, Error: didntStartWords(err), Output: errOutput(err)}
+	cmd := core.SetPaneStart{PaneID: paneID, Error: didntStartWords(err), Output: errOutput(err), Row: core.RowOf(err)}
 	var f *agent.StartFailed
 	if cmd.Output == "" && errors.As(err, &f) {
 		cmd.Output = f.Output
@@ -495,14 +495,21 @@ func bentosSentence(s string) bool {
 }
 
 func expandPath(fsys files.FS, p string) string {
-	if p != "~" && !strings.HasPrefix(p, "~/") {
+	rest, ok := "", false
+	for _, home := range []string{"~", "$HOME", "${HOME}"} {
+		if p == home || strings.HasPrefix(p, home+"/") {
+			rest, ok = strings.TrimPrefix(p, home), true
+			break
+		}
+	}
+	if !ok {
 		return p
 	}
 	home, err := fsys.UserHomeDir()
 	if err != nil {
 		return p
 	}
-	return filepath.Join(home, strings.TrimPrefix(p, "~"))
+	return filepath.Join(home, rest)
 }
 
 func (a *App) SpaceDirs(root string) []string {

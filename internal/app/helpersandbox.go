@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,11 +36,11 @@ func (a *App) keptRecord(paneID core.ID, t agent.Tokens) []byte {
 	if a.hooks != nil {
 		aliases = a.hooks.MCPAliasesOf(paneID)
 	}
-	return keptWith(paneID, t, aliases)
+	return keptWith(paneID, t, aliases, a.helperRun.serverOf(paneID))
 }
 
-func keptWith(paneID core.ID, t agent.Tokens, aliases map[string]string) []byte {
-	b, _ := json.Marshal(agent.Kept{Pane: paneID, Hook: t.Hook, Tools: t.Tools, MCPAliases: aliases})
+func keptWith(paneID core.ID, t agent.Tokens, aliases map[string]string, server string) []byte {
+	b, _ := json.Marshal(agent.Kept{Pane: paneID, Hook: t.Hook, Tools: t.Tools, MCPAliases: aliases, Server: server})
 	return b
 }
 
@@ -117,23 +118,26 @@ func (a *App) reclaimKeptContainer(paneID core.ID) {
 		return
 	}
 	s := &sandboxStart{settings: settingsSnapshot(a.State.Sandboxing)}
-	worktree := dirOrHome(a.Files, wt.Path)
 	kind := sandbox.KindAgent
 	if p.Kind == core.PaneShell {
 		kind = sandbox.KindShell
 	}
 	a.background(func() {
+		worktree := dirOrHome(a.Files, wt.Path)
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		eng, err := engineOf(ctx)
 		if err != nil {
 			return
 		}
-		list, err := eng.List(ctx, map[string]string{sandbox.LabelOwner: s.settings.InstallID, sandbox.LabelPane: string(paneID), sandbox.LabelKind: kind})
-		if err != nil || len(list) == 0 {
+		list, err := eng.List(ctx, map[string]string{sandbox.LabelOwner: s.settings.InstallID, sandbox.LabelPane: string(paneID)})
+		if err != nil {
 			return
 		}
-		id := list[0].ID
+		id := keptContainerOf(list, kind)
+		if id == "" {
+			return
+		}
 		a.post(func() {
 			_, _, p, ok := a.State.Pane(paneID)
 			if !ok {
@@ -148,8 +152,20 @@ func (a *App) reclaimKeptContainer(paneID core.ID) {
 			}
 			_, relay, _ := a.helperSandboxBase()
 			a.sbx.containers[paneID] = sandboxContainer{id: id, engine: eng, worktree: worktree, locked: true, pane: paneID, began: a.now(), bentoPorts: bentoPortsOf(relay)}
+			a.attachKeptServerAgain(paneID)
 		})
 	})
+}
+
+func keptContainerOf(list []sandbox.Container, kind string) string {
+	for _, want := range []string{kind, sandbox.KindShell} {
+		for _, c := range list {
+			if c.Labels[sandbox.LabelKind] == want {
+				return c.ID
+			}
+		}
+	}
+	return ""
 }
 
 func (a *App) dropKeptContainer(paneID core.ID) {
@@ -182,6 +198,20 @@ func (a *App) dropKeptContainer(paneID core.ID) {
 		}
 	})
 }
+
+func bridgeOptions(self string, t SandboxTerminal, pane core.ID) term.Options {
+	return term.Options{Command: self, Args: bridgeArgs(t, pane), Dir: "/"}
+}
+
+func (a *App) selfGone() bool {
+	if a.SelfBinary == "" {
+		return false
+	}
+	_, err := a.Files.Stat(a.SelfBinary)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+var errSelfGone = errors.New("Bento was moved or removed since it opened, and its sandboxes need it where it was: quit Bento and open it again")
 
 func bridgeArgs(t SandboxTerminal, pane core.ID) []string {
 	args := []string{"sandbox-attach", "--endpoint", t.Endpoint, "--container", t.Container}

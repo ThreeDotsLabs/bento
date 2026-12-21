@@ -34,6 +34,8 @@ func addKeyboardShortcuts() {}
 
 func addShareFeedback() {}
 
+func addWhatsNew() {}
+
 func setShareFeedback(string) {}
 
 func addStar() {}

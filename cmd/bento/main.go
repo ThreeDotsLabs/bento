@@ -13,9 +13,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"runtime/pprof"
-	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -39,6 +37,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/agentrun"
+	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/app"
@@ -71,6 +70,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/winframe"
 )
 
+func init() { core.MacCores = runtime.NumCPU() }
+
 func main() {
 	if err := leaveAppImage(); err != nil {
 		log.Print(err)
@@ -80,12 +81,16 @@ func main() {
 	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case gitcmd.LendCommand:
+			os.Exit(gitcmd.LendMain(os.Args[2:], os.Getenv, os.Stdin, os.Stdout, os.Stderr))
 		case "codex-controlled":
 			if err := agent.RunControlledCodexFromEnv(macFiles, os.Args[2:], macFiles.Environ(), os.Stdin, os.Stdout, os.Stderr); err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(1)
 			}
 			return
+		case "opencode-controlled":
+			os.Exit(keptServer())
 		case "hook":
 			agent.RunHook(os.Stdin, os.Getenv)
 			return
@@ -135,6 +140,9 @@ func main() {
 	flag.BoolVar(&profiling, "profile", false, "record a CPU profile every 10 minutes, each followed by a heap snapshot, into "+osdirs.LogShown("profiles")+" (a build from source records both without it); on macOS Go's CPU profiler can end bento, go.dev/issue/52672")
 	flag.BoolVar(&forceUpdate, "force-update", false, "offer the latest release even when this build is that version, to try the update itself (a release build)")
 	flag.Parse()
+	if exe, err := os.Executable(); err == nil {
+		gitcmd.SetLendProgram(exe)
+	}
 	if play != nil && play.cpuProfile != "" {
 		f, err := macFiles.Create(play.cpuProfile)
 		if err != nil {
@@ -453,6 +461,7 @@ func run(statePath string) error {
 		scrollAtOnce                   bool
 		keysChosen                     atomic.Bool
 		feedbackChosen                 atomic.Bool
+		whatsNewChosen                 atomic.Bool
 		starChosen                     atomic.Bool
 	)
 	var (
@@ -506,6 +515,7 @@ func run(statePath string) error {
 	updates, stopUpdates := startUpdates(w.Invalidate)
 	defer stopUpdates()
 	var restartAsked atomic.Bool
+	var updateAsked atomic.Bool
 	var quitAndStopAsked atomic.Bool
 	updateStep := func(start func()) func() {
 		return func() {
@@ -591,7 +601,10 @@ func run(statePath string) error {
 				if updates.build != nil {
 					build = updateStep(updates.build)
 				}
-				appmenu.AddRebuild(build, updateStep(updates.source.Start))
+				appmenu.AddRebuild(build, func() {
+					updateAsked.Store(true)
+					w.Invalidate()
+				})
 			}
 			appmenu.AddQuit(quit)
 			appmenu.AddQuitAndStop(func() {
@@ -639,6 +652,10 @@ func run(statePath string) error {
 			})
 			appmenu.AddKeyboardShortcuts(func() {
 				keysChosen.Store(true)
+				w.Invalidate()
+			})
+			appmenu.AddWhatsNew(func() {
+				whatsNewChosen.Store(true)
 				w.Invalidate()
 			})
 			appmenu.AddShareFeedback(func() {
@@ -810,6 +827,9 @@ func run(statePath string) error {
 			if restartAsked.Swap(false) {
 				crash.Guard("restarting to update", view.RestartToUpdate)
 			}
+			if updateAsked.Swap(false) {
+				crash.Guard("updating the app", view.PressUpdate)
+			}
 			if quitAndStopAsked.Swap(false) {
 				view.AskQuitAndStop(func(everywhere, afterMoves bool) {
 					a.QuitAndStop(everywhere, func() {
@@ -900,6 +920,9 @@ func run(statePath string) error {
 			}
 			if feedbackChosen.Swap(false) {
 				view.OpenShareFeedbackFromHelp()
+			}
+			if whatsNewChosen.Swap(false) {
+				view.OpenWhatsNewFromHelp()
 			}
 			appmenu.SetShareFeedbackDraft(a.State.FeedbackWaits())
 			if starChosen.Swap(false) {
@@ -1084,6 +1107,7 @@ func run(statePath string) error {
 				launchLog.Screen = view.Screen()
 				endLaunchProfile()
 				a.Analytics.Took(end.Sub(launchLog.start), func(t *reportpb.Timings) *reportpb.Spread { return t.AppStart })
+				a.Analytics.FirstFrame()
 				launchLog.Queued = a.QueuedAgents()
 				a.FirstFrameDrawn()
 				w.Invalidate()
@@ -1254,13 +1278,14 @@ func versionLabel(release, commit string, settings []debug.BuildSetting) string 
 }
 
 func typedAgent(args []string) int {
-	if len(args) == 0 || !slices.Contains(agent.TypedAgents, args[0]) {
-		fmt.Fprintln(os.Stderr, "usage: bento typed-agent "+strings.Join(agent.TypedAgents, "|")+" [arguments]")
+	c, ok := agent.ParseTypedCommand(args)
+	if !ok {
+		fmt.Fprintln(os.Stderr, "usage: bento "+agent.TypedUsage)
 		return 2
 	}
 	dir, _ := os.Getwd()
-	err := agent.RunTyped(args[0], args[1:], agent.TypedRun{Files: macFiles, Environ: os.Environ(), Dir: dir})
-	fmt.Fprintln(os.Stderr, agent.TypedFailedLine(args[0], err))
+	err := agent.RunTyped(c.Name, c.Args, agent.TypedRun{Files: macFiles, Environ: os.Environ(), Dir: dir, As: c.As})
+	fmt.Fprintln(os.Stderr, agent.TypedFailedLine(c.Name, err))
 	return 127
 }
 

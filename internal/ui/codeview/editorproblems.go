@@ -9,10 +9,8 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/layout"
-	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
-	"gioui.org/unit"
 
 	"github.com/ThreeDotsLabs/bento/internal/lang"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -143,21 +141,7 @@ func (v *EditorPane) problemsAt(st *EditorState, pt image.Point) []lang.Diagnost
 
 const problemsSaid = 3
 
-func (v *EditorPane) drawProblemWords(u *CodeView, gtx layout.Context, st *EditorState, size image.Point) {
-	if !st.probe.on || st.plus.dragging || u.Modal() != "" {
-		return
-	}
-	on := v.problemsAt(st, st.probe.at)
-	if len(on) == 0 {
-		return
-	}
-	if due := st.probe.since.Add(problemRest); gtx.Now.Before(due) {
-		u.WakeAt(due)
-		return
-	}
-	rec := op.Record(gtx.Ops)
-	mgtx := gtx
-	mgtx.Constraints = layout.Constraints{Max: image.Pt(min(gtx.Dp(560), size.X-gtx.Dp(16)), size.Y)}
+func (v *EditorPane) problemRows(u *CodeView, gtx layout.Context, on []lang.Diagnostic) layout.Dimensions {
 	var rows []layout.FlexChild
 	for i, d := range on[:min(len(on), problemsSaid)] {
 		if i > 0 {
@@ -170,29 +154,13 @@ func (v *EditorPane) drawProblemWords(u *CodeView, gtx layout.Context, st *Edito
 		}), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			l := u.Label(theme.FontUI, theme.TextSize, theme.Text, d.Message)
 			l.MaxLines = 8
-			return l.Layout(gtx)
+			return u.Area("editor:problem", l.Layout)(gtx)
 		}))
 	}
 	if more := len(on) - problemsSaid; more > 0 {
 		rows = append(rows, kit.Vspace(6), layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, fmt.Sprintf("and %d more", more)).Layout))
 	}
-	dims := u.Surface(mgtx, 4, u.Area("editor:problem", func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: 6, Bottom: 7, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
-		})
-	}))
-	box := rec.Stop()
-	line := v.lineAt(st, st.probe.at.Y+st.ScrollY)
-	top := v.LineTop(st, line) - st.ScrollY
-	gap := gtx.Dp(unit.Dp(4))
-	y := top - dims.Size.Y - gap
-	if y < 0 {
-		y = top + v.lineHeight(st, line) + gap
-	}
-	x := max(min(max(st.probe.at.X, st.GutterW), size.X-dims.Size.X-gap), 0)
-	off := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
-	box.Add(gtx.Ops)
-	off.Pop()
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 }
 
 func ProblemsWord(s lang.Status) (string, lang.Severity) {

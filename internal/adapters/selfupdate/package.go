@@ -155,7 +155,10 @@ func (p *Package) check(ctx context.Context) {
 	p.mu.Lock()
 	p.latest = latest
 	p.mu.Unlock()
-	p.set(func(s *Status) { s.Available = newerVersion(latest, p.Version) || p.Force })
+	p.set(func(s *Status) {
+		s.Available = newerVersion(latest, p.Version) || p.Force
+		s.Latest = strings.TrimPrefix(latest, "v")
+	})
 }
 
 func (p *Package) lookAtDisk() {

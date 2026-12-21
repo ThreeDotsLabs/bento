@@ -10,42 +10,21 @@ type Model struct {
 	ID, Name string
 }
 
-type AgentModels interface {
-	Kind() AgentKind
-	Models() []Model
+type AgentModels struct {
+	kind   AgentKind
+	models []Model
 }
 
-type claudeModels struct{}
+func (m AgentModels) Kind() AgentKind { return m.kind }
 
-func (claudeModels) Kind() AgentKind { return AgentClaude }
-func (claudeModels) Models() []Model {
-	return []Model{{ID: "fable", Name: "Fable"}, {ID: "opus", Name: "Opus"}, {ID: "sonnet", Name: "Sonnet"}, {ID: "haiku", Name: "Haiku"}}
-}
-
-type codexModels struct{}
-
-func (codexModels) Kind() AgentKind { return AgentCodex }
-
-func (codexModels) Models() []Model { return nil }
-
-type opencodeModels struct{}
-
-func (opencodeModels) Kind() AgentKind { return AgentOpencode }
-
-func (opencodeModels) Models() []Model { return nil }
-
-var agentModels = []AgentModels{claudeModels{}, codexModels{}, opencodeModels{}}
+func (m AgentModels) Models() []Model { return m.models }
 
 func ModelsOf(kind AgentKind) (AgentModels, bool) {
-	if kind == "" {
-		kind = AgentClaude
+	f, _ := FactsOf(kind)
+	if !f.TakesModel {
+		return AgentModels{}, false
 	}
-	for _, m := range agentModels {
-		if m.Kind() == kind {
-			return m, true
-		}
-	}
-	return nil, false
+	return AgentModels{kind: f.Kind, models: f.Models}, true
 }
 
 func ModelLabel(kind AgentKind, id string) string {

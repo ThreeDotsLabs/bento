@@ -172,12 +172,24 @@ func (v *PullsView) Window() uiview.ToolWindowID {
 
 func (u *ShipView) Review() *PullsView {
 	if u.FocusArea() == uiview.AreaBranch {
+		if u.Log.Commit.Frame == u.Br.Frame && u.Br.Frame > 0 {
+			return &u.Log.Commit.Tree
+		}
 		return &u.Br
+	}
+	if u.PrCommit.Frame == u.Prs.Frame && u.Prs.Frame > 0 {
+		return &u.PrCommit.Tree
 	}
 	return &u.Prs
 }
 
 func (u *ShipView) ReviewOf(src uiview.FileSource) *PullsView {
+	if src.Commit != "" && src.Window {
+		if u.PrCommit.Tree.Src.Commit == src.Commit && u.Log.Commit.Tree.Src.Commit != src.Commit {
+			return &u.PrCommit.Tree
+		}
+		return &u.Log.Commit.Tree
+	}
 	if src.Commit != "" {
 		return &u.Cm.Tree
 	}
@@ -2020,7 +2032,13 @@ func (u *ShipView) StepPulls(step int) bool {
 const PullsList = "pulls"
 
 func (u *ShipView) NavigatePulls(e key.Event, buttons bool) bool {
+	if u.FocusArea() == uiview.AreaBranch && u.NavigateHistory(e) {
+		return true
+	}
 	v := u.Review()
+	if u.NavigateCommits(v, e) {
+		return true
+	}
 	wt, ok := u.DockWorktree()
 	if ok && v.ListShown() && v.keys.key(v.ShownList(), e) {
 		return true
@@ -2288,6 +2306,9 @@ func (u *ShipView) PrDiffActive(wt core.Worktree) bool {
 
 func (u *ShipView) TreeSourceFor(wt core.Worktree) (uiview.FileSource, string, bool) {
 	switch {
+	case wt.PR.Branch.History.InDiff && u.Commits() != nil:
+		h := wt.PR.Branch.History
+		return uiview.FileSource{Commit: h.DiffOID, Window: true}, h.DiffPath, true
 	case u.BranchDiffActive(wt):
 		return uiview.FileSource{Branch: true}, wt.PR.Branch.Selected, true
 	case u.PrDiffActive(wt):

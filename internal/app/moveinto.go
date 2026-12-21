@@ -111,9 +111,6 @@ func (a *App) moveChangesTool(ctx context.Context, caller concierge.Caller, t co
 	type startFrom struct{ dst, src, main, name string }
 	starts := make([]startFrom, len(items))
 	if lerr := a.onLoop(ctx, func() {
-		if err = a.notAnAgentTab(caller); err != nil {
-			return
-		}
 		sc := a.scopeOf(caller.ID)
 		for i, m := range items {
 			delete(m, paramIntoDirty)

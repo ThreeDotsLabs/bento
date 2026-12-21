@@ -19,6 +19,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -206,7 +207,7 @@ func (u *SettingsView) mcpSwitchFacts() mcpSwitchFacts {
 				}
 				f.own = append(f.own, o)
 			}
-			if plan.Sandboxed && sp.Sandbox.Network == core.NetNoLocal {
+			if runs, ok := sandbox.NetworkPartsRun(sp.Sandbox); ok && plan.Sandboxed && sp.Sandbox.Type.Containers() && !runs.Open() && !runs.Local {
 				host := mcpHostPort(x.URL)
 				if onLocalNetwork(host) && !slices.ContainsFunc(sp.Sandbox.Except, func(e core.NetException) bool { return e.Address == host }) {
 					a := mcpSheetAddr{space: sp.ID, name: sp.Name, address: host}

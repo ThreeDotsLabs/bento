@@ -1,6 +1,10 @@
 package sandbox
 
-import "github.com/ThreeDotsLabs/bento/internal/core"
+import (
+	"slices"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
+)
 
 type Option string
 
@@ -127,9 +131,9 @@ var table = map[Option]map[core.SandboxType]Cell{
 	},
 	OptNetwork: {
 		core.SandboxNone:   na("everything is reachable"),
-		core.SandboxMac:    works("Open, or only bento, the localhost ports you list and HTTPS"),
-		core.SandboxDocker: works("Open · No local network, with exceptions · Host"),
-		core.SandboxVM:     works("Open · No local network, with exceptions · Host (the VM's)"),
+		core.SandboxMac:    works("HTTPS and listed ports · Internet, your Mac's ports closed, the local network reachable · Internet and your Mac's ports · Host, as Internet and your Mac's ports"),
+		core.SandboxDocker: works("HTTPS and listed ports · Internet · Internet and your Mac's ports · Host; addresses let through for the first two"),
+		core.SandboxVM:     works("HTTPS and listed ports · Internet · Internet and your Mac's ports · Host (the VM's); addresses let through for the first two"),
 	},
 	OptSecrets: {
 		core.SandboxNone:   na("it has your whole environment and Keychain"),
@@ -209,15 +213,10 @@ func Availability(t core.SandboxType, o Option) Cell {
 }
 
 func NetworkModes(t core.SandboxType) []core.NetworkMode {
-	switch t {
-	case core.SandboxMac:
-		return []core.NetworkMode{core.NetOpen, core.NetListed}
-	case core.SandboxDocker:
-		return []core.NetworkMode{core.NetOpen, core.NetNoLocal, core.NetHost}
-	case core.SandboxVM:
-		return []core.NetworkMode{core.NetOpen, core.NetNoLocal, core.NetHost}
+	if t == core.SandboxNone {
+		return nil
 	}
-	return nil
+	return slices.Clone(NetworkChoices)
 }
 
 var implemented = map[core.SandboxType]bool{core.SandboxNone: true, core.SandboxDocker: true, core.SandboxMac: true, core.SandboxVM: true}

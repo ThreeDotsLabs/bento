@@ -1,6 +1,7 @@
 package core
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,9 +17,12 @@ const (
 	AreaCI           GitHubArea = "actions"
 	AreaSecurity     GitHubArea = "security"
 	AreaDiscussions  GitHubArea = "discussions"
+	AreaMerges       GitHubArea = "merges"
 )
 
 var GitHubAreas = []GitHubArea{AreaCode, AreaIssues, AreaPullRequests, AreaCI, AreaSecurity, AreaDiscussions}
+
+var GitHubWriteAreas = []GitHubArea{AreaCode, AreaPullRequests, AreaIssues, AreaCI, AreaMerges}
 
 func (a GitHubArea) Label() string {
 	switch a {
@@ -36,6 +40,8 @@ func (a GitHubArea) Label() string {
 		return "Discussions"
 	case AreaAccount:
 		return "Your account and people"
+	case AreaMerges:
+		return "Merges"
 	}
 	return string(a)
 }
@@ -102,6 +108,29 @@ const (
 
 const EveryOtherRepo = "*"
 
+const (
+	EveryOtherPublic  = "*public"
+	EveryOtherPrivate = "*private"
+)
+
+type Visibility int
+
+const (
+	VisibilityUnknown Visibility = iota
+	VisibilityPublic
+	VisibilityPrivate
+)
+
+func VisibilityOf(r GitHubRead) Visibility {
+	switch {
+	case !r.Seen:
+		return VisibilityUnknown
+	case r.Private:
+		return VisibilityPrivate
+	}
+	return VisibilityPublic
+}
+
 const SearchesRow = "searches"
 
 func rowFor(repo string) string {
@@ -112,16 +141,29 @@ func rowFor(repo string) string {
 }
 
 type GitHubGrantRow struct {
-	Repo  string                     `json:"repo"`
-	Areas map[GitHubArea]GrantAnswer `json:"areas,omitempty"`
+	Repo   string                     `json:"repo"`
+	Areas  map[GitHubArea]GrantAnswer `json:"areas,omitempty"`
+	Writes map[GitHubArea]GrantAnswer `json:"writes,omitempty"`
+	Own    bool                       `json:"own,omitempty"`
 }
 
-func (r GitHubGrantRow) Matches(repo string) bool {
+func (r GitHubGrantRow) EveryOther() bool {
+	return r.Repo == EveryOtherRepo || r.Repo == EveryOtherPublic || r.Repo == EveryOtherPrivate
+}
+
+func (r GitHubGrantRow) Matches(repo string) bool { return r.MatchesIn(repo, VisibilityUnknown) }
+
+func (r GitHubGrantRow) MatchesIn(repo string, vis Visibility) bool {
+	across := repo == EveryOtherRepo || repo == ""
 	switch {
 	case r.Repo == SearchesRow:
-		return repo == EveryOtherRepo || repo == ""
+		return across
 	case r.Repo == EveryOtherRepo:
 		return true
+	case r.Repo == EveryOtherPublic:
+		return !across && vis == VisibilityPublic
+	case r.Repo == EveryOtherPrivate:
+		return across || vis != VisibilityPublic
 	case strings.HasSuffix(r.Repo, "/*"):
 		owner, _, _ := strings.Cut(repo, "/")
 		return strings.EqualFold(strings.TrimSuffix(r.Repo, "/*"), owner)
@@ -179,7 +221,7 @@ type GitHubRead struct {
 }
 
 func (s *State) GitHubAskWhy(r GitHubRead) string {
-	if answer, set := s.GitHubGrantOf(r.Caller, r.Repo, r.Area, r.Number); set && answer == GrantAsk {
+	if answer, set := s.GitHubGrantIn(r.Caller, r.Repo, r.Area, r.Number, VisibilityOf(r)); set && answer == GrantAsk {
 		space := "the space"
 		if sp, ok := s.Space(r.SpaceID); ok {
 			space = sp.Name
@@ -235,6 +277,10 @@ func (s *State) GitHubAnswer(caller ID, repo string, area GitHubArea) GrantAnswe
 }
 
 func (s *State) GitHubGrantOf(caller ID, repo string, area GitHubArea, number int) (answer GrantAnswer, set bool) {
+	return s.GitHubGrantIn(caller, repo, area, number, VisibilityUnknown)
+}
+
+func (s *State) GitHubGrantIn(caller ID, repo string, area GitHubArea, number int, vis Visibility) (answer GrantAnswer, set bool) {
 	everywhere := slices.ContainsFunc(s.Settings.Permissions.GitHub, func(g GitHubGrant) bool { return g.covers(repo, area, number) })
 	if caller == CallerConcierge {
 		if everywhere || slices.ContainsFunc(s.MCP.Concierge, func(g GitHubGrant) bool { return g.covers(repo, area, number) }) {
@@ -246,14 +292,8 @@ func (s *State) GitHubGrantOf(caller ID, repo string, area GitHubArea, number in
 	if !ok {
 		return GrantNo, true
 	}
-	var row *GitHubGrantRow
-	for i := range sp.GitHub {
-		if sp.GitHub[i].Matches(repo) {
-			row = &sp.GitHub[i]
-			break
-		}
-	}
-	if row != nil && row.Repo != EveryOtherRepo && row.Areas[area] == GrantNo {
+	row, said := rowSaying(sp.GitHub, repo, vis, func(r GitHubGrantRow) map[GitHubArea]GrantAnswer { return r.Areas }, area)
+	if said && !row.EveryOther() && row.Areas[area] == GrantNo {
 		return GrantNo, true
 	}
 	if slices.ContainsFunc(p.Grants, func(g PaneGrant) bool { return g.Read != nil && g.Read.covers(repo, area, number) }) {
@@ -262,16 +302,44 @@ func (s *State) GitHubGrantOf(caller ID, repo string, area GitHubArea, number in
 	if slices.ContainsFunc(wt.GitHubGrants, func(g GitHubGrant) bool { return g.covers(repo, area, number) }) {
 		return GrantYes, true
 	}
-	if row != nil && row.Areas[area] != GrantAsk {
+	if said && row.Areas[area] != GrantAsk {
 		return row.Areas[area], true
 	}
 	if everywhere {
 		return GrantYes, true
 	}
-	if row != nil {
+	if said {
 		return GrantAsk, true
 	}
 	return GrantAsk, false
+}
+
+func rowSaying(rows []GitHubGrantRow, repo string, vis Visibility, of func(GitHubGrantRow) map[GitHubArea]GrantAnswer, area GitHubArea) (GitHubGrantRow, bool) {
+	for _, r := range rows {
+		if !r.MatchesIn(repo, vis) {
+			continue
+		}
+		if _, ok := of(r)[area]; ok {
+			return r, true
+		}
+	}
+	return GitHubGrantRow{}, false
+}
+
+func GitHubReadIn(rows []GitHubGrantRow, repo string, area GitHubArea, vis Visibility) (answer GrantAnswer, set bool) {
+	row, said := rowSaying(rows, repo, vis, func(r GitHubGrantRow) map[GitHubArea]GrantAnswer { return r.Areas }, area)
+	if !said {
+		return GrantAsk, false
+	}
+	return row.Areas[area], true
+}
+
+func GitHubWriteOf(sp Space, repo string, area GitHubArea, vis Visibility) (answer GrantAnswer, own, set bool) {
+	row, said := rowSaying(sp.GitHub, repo, vis, func(r GitHubGrantRow) map[GitHubArea]GrantAnswer { return r.Writes }, area)
+	if !said {
+		return GrantAsk, false, false
+	}
+	return row.Writes[area], row.Own, true
 }
 
 func GitHubDefault(r GitHubRead, own bool) GrantAnswer {
@@ -311,6 +379,13 @@ type AnswerGitHubRead struct {
 type SetGitHubGrants struct {
 	SpaceID ID
 	Rows    []GitHubGrantRow
+}
+
+type SetGitHubWrites struct {
+	SpaceID ID
+	Repo    string
+	Writes  map[GitHubArea]GrantAnswer
+	Own     []string
 }
 
 type RevokeGitHubGrant struct {
@@ -438,15 +513,56 @@ func (a *applier) applyGitHubGrants(cmd Command) error {
 		if sp == nil {
 			return NotFoundError{"space", c.SpaceID}
 		}
-		for _, r := range c.Rows {
-			if r.Repo != EveryOtherRepo && r.Repo != SearchesRow && !strings.Contains(r.Repo, "/") {
+		rows := slices.Clone(c.Rows)
+		for i, r := range rows {
+			if !r.EveryOther() && r.Repo != SearchesRow && !strings.Contains(r.Repo, "/") {
 				return ValidationError{"a row is owner/name, owner/*, or every other repository, not " + r.Repo}
 			}
+			rows[i].Writes, rows[i].Own = nil, false
+			if j := slices.IndexFunc(sp.GitHub, func(x GitHubGrantRow) bool { return strings.EqualFold(x.Repo, r.Repo) }); j >= 0 {
+				rows[i].Writes, rows[i].Own = maps.Clone(sp.GitHub[j].Writes), sp.GitHub[j].Own
+			}
 		}
-		for _, ch := range gitHubGrantChanges(*sp, sp.GitHub, c.Rows) {
+		if err := checkEveryOtherRows(rows); err != nil {
+			return err
+		}
+		for _, ch := range gitHubGrantChanges(*sp, sp.GitHub, rows) {
 			a.made(ch)
 		}
-		sp.GitHub = slices.Clone(c.Rows)
+		sp.GitHub = rows
+		a.emit(MCPChanged{})
+		return nil
+	case SetGitHubWrites:
+		sp := a.s.space(c.SpaceID)
+		if sp == nil {
+			return NotFoundError{"space", c.SpaceID}
+		}
+		if err := checkGitHubWrites(sp.Name, c); err != nil {
+			return err
+		}
+		own := isPlainRepo(c.Repo) && slices.ContainsFunc(c.Own, func(o string) bool { return strings.EqualFold(o, c.Repo) })
+		for area, answer := range c.Writes {
+			if answer == GrantYes && !own {
+				return ValidationError{RepoWords(c.Repo) + " isn't one of " + sp.Name + "'s repositories: a change there always asks, so its " + area.Label() + " can't be Allow"}
+			}
+		}
+		was := cloneGitHubRows(sp.GitHub)
+		i := slices.IndexFunc(sp.GitHub, func(r GitHubGrantRow) bool { return strings.EqualFold(r.Repo, c.Repo) })
+		if i < 0 {
+			sp.GitHub = append([]GitHubGrantRow{{Repo: c.Repo}}, sp.GitHub...)
+			i = 0
+		}
+		sp.GitHub[i].Writes, sp.GitHub[i].Own = maps.Clone(c.Writes), own
+		if len(sp.GitHub[i].Writes) == 0 {
+			sp.GitHub[i].Writes = nil
+		}
+		if err := checkEveryOtherRows(sp.GitHub); err != nil {
+			sp.GitHub = was
+			return err
+		}
+		for _, ch := range gitHubGrantChanges(*sp, was, sp.GitHub) {
+			a.made(ch)
+		}
 		a.emit(MCPChanged{})
 		return nil
 	case RevokeGitHubGrant:
@@ -515,7 +631,39 @@ func allowInSpace(sp *Space, repo string, area GitHubArea) {
 func (AskGitHubRead) isCommand()      {}
 func (AnswerGitHubRead) isCommand()   {}
 func (SetGitHubGrants) isCommand()    {}
+func (SetGitHubWrites) isCommand()    {}
 func (RevokeGitHubGrant) isCommand()  {}
 func (RestoreGitHubGrant) isCommand() {}
 
 func (GitHubReadAnswered) isEvent() {}
+
+func isPlainRepo(repo string) bool {
+	owner, name, ok := strings.Cut(repo, "/")
+	return ok && owner != "" && name != "" && name != "*" && !strings.Contains(name, "/")
+}
+
+func checkEveryOtherRows(rows []GitHubGrantRow) error {
+	old := slices.ContainsFunc(rows, func(r GitHubGrantRow) bool { return r.Repo == EveryOtherRepo })
+	split := slices.ContainsFunc(rows, func(r GitHubGrantRow) bool { return r.Repo == EveryOtherPublic || r.Repo == EveryOtherPrivate })
+	if old && split {
+		return ValidationError{"every other repository is either one row or a public and a private row, not both"}
+	}
+	return nil
+}
+
+func checkGitHubWrites(space string, c SetGitHubWrites) error {
+	if c.Repo == SearchesRow || (!c.EveryOther() && !strings.Contains(c.Repo, "/")) {
+		return ValidationError{"a write is set on owner/name, owner/* or every other repository, not " + c.Repo}
+	}
+	for area, answer := range c.Writes {
+		if !slices.Contains(GitHubWriteAreas, area) {
+			return ValidationError{area.Label() + " has no write in " + space}
+		}
+		if answer != GrantAsk && answer != GrantYes && answer != GrantNo {
+			return ValidationError{"a write is Off, Ask or Allow, not " + string(answer)}
+		}
+	}
+	return nil
+}
+
+func (c SetGitHubWrites) EveryOther() bool { return GitHubGrantRow{Repo: c.Repo}.EveryOther() }

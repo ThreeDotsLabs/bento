@@ -39,6 +39,7 @@ type Server struct {
 	closeReapFor         time.Duration
 	shellInteg           sync.Once
 	shellIntegErr        error
+	probeImages          sync.Mutex
 	starts               startIDs
 	selinux              selinuxCache
 	Home                 string

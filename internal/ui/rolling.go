@@ -41,6 +41,7 @@ func (u *UI) RollingBar(pane core.Pane) uiview.SlotView {
 	}
 	w := u.rollingWords(v)
 	id := string(pane.ID)
+	off := w.NothingNow(pane.ID)
 	return uiview.SlotView{
 		Strip: "rolling:" + id, Accent: uiview.SbAmber(), Icon: u.icons.History, IconInk: uiview.SbAmber(),
 		TextID: "rolling-bar:" + id, Text: "Restarts when " + core.RollWaitWords(rp), Ink: theme.Text,
@@ -48,7 +49,7 @@ func (u *UI) RollingBar(pane core.Pane) uiview.SlotView {
 		Actions: []uiview.StripAction{
 			{Id: "btn:rolling-show:" + id, Label: "Show the Update",
 				Do: func() { u.showRollingNotice(v.Place) }},
-			{Id: "btn:rolling-restart:" + id, Label: core.RestartNowLabel,
+			{Id: "btn:rolling-restart:" + id, Label: core.RestartNowLabel, Off: off,
 				Do: func() { u.AskForceRolling(v.Place, pane.ID) }},
 		},
 	}
@@ -82,8 +83,8 @@ func (u *UI) rollingAsShown(n core.Notice) core.Notice {
 }
 
 type rollingRowState struct {
-	unfold, way widget.Clickable
-	open        bool
+	unfold, way, also widget.Clickable
+	open              bool
 }
 
 func (u *UI) rollingRow(place core.ID, key string) *rollingRowState {
@@ -157,7 +158,7 @@ func (u *UI) rollingRows(n core.Notice, ask string) []asksheet.Row {
 		row := asksheet.Row{ID: "group:" + g.Key, Mark: asksheet.MarkWaits, Value: g.Title}
 		switch {
 		case g.DidntStart:
-			row.Mark, row.Aside, row.AsideRed = asksheet.MarkFailed, g.Line, true
+			row.Mark, row.Sub = asksheet.MarkFailed, g.Line
 		case g.NeedsYou || len(g.PaneIDs) > 1:
 			row.Sub = g.Line
 			if g.NeedsYou {
@@ -186,10 +187,16 @@ func (u *UI) rollingRows(n core.Notice, ask string) []asksheet.Row {
 			})
 		}
 		if g.NeedsYou && g.Way.Label != "" {
-			label := g.Way.Label
-			below = append(below, u.remEnvRowButtons(id, func(gtx layout.Context) layout.Dimensions {
+			label, also := g.Way.Label, g.Also.Label
+			btns := []layout.Widget{func(gtx layout.Context) layout.Dimensions {
 				return u.Button(gtx, &st.way, id+":way", label, false)
-			}))
+			}}
+			if also != "" {
+				btns = append(btns, func(gtx layout.Context) layout.Dimensions {
+					return u.Button(gtx, &st.also, id+":also", also, false)
+				})
+			}
+			below = append(below, u.remEnvRowButtons(id, btns...))
 		}
 		switch len(below) {
 		case 0:
@@ -216,22 +223,21 @@ func (u *UI) rollingRowPresses(gtx layout.Context, n core.Notice) {
 		if st.way.Clicked(gtx) {
 			u.rollingWay(g.Way)
 		}
+		if st.also.Clicked(gtx) {
+			u.rollingWay(g.Also)
+		}
 	}
 }
 
 func (u *UI) rollingWay(c core.RollCantWhy) {
 	switch c.Way {
-	case core.RollWayReview, core.RollWayChoose:
+	case core.RollWayReview:
 		for i := range u.state.Spaces {
 			sp := &u.state.Spaces[i]
 			if sp.ID != c.Space {
 				continue
 			}
-			if c.Way == core.RollWayReview {
-				u.OpenSpaceSettingsOn(*sp, uiview.SpaceTabOverview)
-			} else {
-				u.OpenSpaceSettingsOn(*sp, uiview.SpaceTabSandbox)
-			}
+			u.OpenSpaceSettingsOn(*sp, uiview.SpaceTabOverview)
 		}
 	case core.RollWayStartEngine:
 		u.sink.Push(core.StartEngine{Key: c.Engine})
@@ -310,23 +316,64 @@ func (u *UI) AskForceRolling(place, pane core.ID) {
 		return
 	}
 	w := u.rollingWords(v)
-	title := "Restart the rest now?"
-	if pane != "" {
-		title = "Restart this tab now?"
+	if w.NothingNow(pane) != "" {
+		return
 	}
+	if !w.Sheet(pane).Cuts() {
+		u.sink.Push(core.ForceRolling{Place: place, PaneID: pane})
+		return
+	}
+	u.rollingSheet = rollingSheetState{place: place, pane: pane, open: map[string]bool{}}
+	u.OpenConfirm(u.rollingSheetSpec())
+}
+
+func (u *UI) RollingNowOff(place core.ID) string {
+	v, ok := u.state.RollingAt(place)
+	if !ok {
+		return ""
+	}
+	return u.rollingWords(v).NothingNow("")
+}
+
+type rollingSheetState struct {
+	place, pane core.ID
+	open        map[string]bool
+}
+
+func (u *UI) rollingSheetSpec() uiview.ConfirmSpec {
+	st := u.rollingSheet
+	v, _ := u.state.RollingAt(st.place)
+	sh := u.rollingWords(v).Sheet(st.pane)
 	spec := uiview.ConfirmSpec{
-		Title:   title,
-		Message: w.Force(pane),
-		Action:  "Restart Now",
-		Cmd:     core.ForceRolling{Place: place, PaneID: pane},
-		Plain:   true,
+		Title:    sh.Title,
+		Message:  sh.Line,
+		Action:   "Restart Now",
+		Cmd:      core.ForceRolling{Place: st.place, PaneID: st.pane},
+		Plain:    true,
+		FootLine: sh.Left,
 	}
-	if !slices.ContainsFunc(v.Waiting, func(p core.RollingPane) bool {
-		return (pane == "" || p.PaneID == pane) && !p.ForceSkips()
-	}) {
-		spec.Off, spec.None = true, "Each waits for you (an answer, what you typed), its start, its place to be reached, or what would stop its new start."
+	for _, r := range sh.Rows {
+		row := uiview.ConfirmRow{Id: "rolling:" + r.Key, Name: r.Title, What: r.Line, Prose: true}
+		if len(r.Names) > 0 {
+			key := r.Key
+			row.Link, row.LinkDo = "Show Names ›", func() { u.unfoldRollingSheet(key) }
+			if st.open[key] {
+				row.Link, row.Under = "Hide Names", r.Names
+			}
+		}
+		spec.Rows = append(spec.Rows, row)
 	}
-	u.OpenConfirm(spec)
+	return spec
+}
+
+func (u *UI) unfoldRollingSheet(key string) {
+	d := u.dialog
+	if d == nil || d.kind != uiview.DialogConfirm || u.rollingSheet.open == nil {
+		return
+	}
+	u.rollingSheet.open[key] = !u.rollingSheet.open[key]
+	d.confirm = u.rollingSheetSpec()
+	d.confirmTicks(d.confirm)
 }
 
 func (u *UI) RollingRowWords(place core.ID) (string, bool) {

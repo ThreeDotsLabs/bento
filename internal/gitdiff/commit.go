@@ -46,8 +46,8 @@ type CommitResult struct {
 	HookCode  int
 }
 
-func RunCommit(ctx context.Context, r git.Staging, message string, amend bool, env []string, watch CommitWatch) CommitResult {
-	op := r.Commit(ctx, git.CommitRequest{Message: message, Amend: amend, Env: env})
+func RunCommit(ctx context.Context, r git.Staging, message string, amend bool, env []string, hooks string, watch CommitWatch) CommitResult {
+	op := r.Commit(ctx, git.CommitRequest{Message: message, Amend: amend, Env: env, HooksPath: hooks})
 	var out strings.Builder
 	var res CommitResult
 	for e := range op.Events() {

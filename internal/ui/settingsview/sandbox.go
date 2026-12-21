@@ -231,17 +231,6 @@ func (f *SandboxForm) takeSkillLinks(links []core.SkillLink) {
 	f.skillLinks, f.takeLinks = slices.Clone(links), true
 }
 
-func (f *SandboxForm) Ready() bool {
-	return !f.Sb.On() || f.Sb.Network != core.NetUnset
-}
-
-func (f *SandboxForm) NetworkHeld() bool {
-	if !f.Sb.Type.Containers() || f.Sb.Network != core.NetUnset {
-		return false
-	}
-	return f.Loaded.Type != f.Sb.Type || f.Loaded.Network != core.NetUnset
-}
-
 func (f *SandboxForm) SetType(t core.SandboxType, usual core.NetworkMode) {
 	if f.Sb.Type == t {
 		return
@@ -252,9 +241,6 @@ func (f *SandboxForm) SetType(t core.SandboxType, usual core.NetworkMode) {
 		f.Sb.OtherSpaces = others
 	}
 	f.Sb.Type = t
-	if f.Sb.Network != core.NetUnset && !containsNet(sandbox.NetworkModes(t), f.Sb.Network) {
-		f.Sb.Network = core.NetUnset
-	}
 	if f.Sb.Network == core.NetUnset && containsNet(sandbox.NetworkModes(t), usual) {
 		f.Sb.Network = usual
 	}
@@ -294,9 +280,6 @@ func (f *SandboxForm) grant(kind core.GrantKind, value string) {
 }
 
 func (f *SandboxForm) commands(spaceID core.ID) []core.Command {
-	if f.NetworkHeld() {
-		return nil
-	}
 	var out []core.Command
 	for _, g := range f.grants {
 		g.SpaceID = spaceID
@@ -410,9 +393,6 @@ func (u *SettingsView) sandboxPicker(gtx layout.Context, f *SandboxForm) layout.
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.typeRow(gtx, f, i, t)
 		}), kit.Vspace(6))
-	}
-	if f.Sb.On() && f.Sb.Network == core.NetUnset {
-		children = append(children, layout.Rigid(u.Area("sandbox-needs-network", u.Label(theme.FontUI, theme.TextSizeSmall, uiview.SbAmber(), "Choose a network to continue").Layout)))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
@@ -589,18 +569,12 @@ func (u *SettingsView) networkChoice(gtx layout.Context, f *SandboxForm, remembe
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "Network").Layout),
 				kit.Hspace(8),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if f.Sb.Network != core.NetUnset {
-						return layout.Dimensions{}
-					}
-					return u.Pill(gtx, uiview.SbAmber(), theme.TextOnAccent, "choose one")
-				}),
 			)
 		}),
 		kit.Vspace(6),
 	}
 	for i, w := range words {
-		on := f.Sb.Network == w.Mode
+		on := f.Sb.Net() == w.Mode
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return f.nets[i].Layout(gtx, kit.LabelledBox("sandbox-net:"+string(w.Mode), func(gtx layout.Context) layout.Dimensions {
 				return u.netCard(gtx, w, on)

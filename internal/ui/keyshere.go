@@ -20,7 +20,7 @@ func (u *UI) keysHereRows() ([]keyslist.Row, keyPlace) {
 	}
 	km := u.Km()
 	var keys []keyslist.HereKey
-	entries := spec.entriesNow(u)
+	entries := hereEntries(spec.entriesNow(u))
 	for i := range entries {
 		e := &entries[i]
 		k := keyslist.HereKey{Entry: e.id, Label: e.name, Action: e.action, Lit: e.isLit(u)}
@@ -50,9 +50,21 @@ func (u *UI) keysHereRows() ([]keyslist.Row, keyPlace) {
 	return keyslist.Here(spec.title(u), keys), place
 }
 
+func hereEntries(entries []lineEntry) []lineEntry {
+	var out []lineEntry
+	for _, e := range entries {
+		if len(e.pair) > 0 {
+			out = append(out, e.pair...)
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
 func (u *UI) hereEntry(place keyPlace, id string) *lineEntry {
 	spec := keyPlaces[place]
-	entries := spec.entriesNow(u)
+	entries := hereEntries(spec.entriesNow(u))
 	for i := range entries {
 		if entries[i].id == id {
 			return &entries[i]

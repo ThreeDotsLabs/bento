@@ -2,6 +2,7 @@ package settingsview
 
 import (
 	"fmt"
+	"gioui.org/unit"
 	"image"
 	"math"
 	"runtime"
@@ -30,7 +31,7 @@ func blocksOf(sb core.Sandbox) []string {
 		return nil
 	}
 	var out []string
-	if sb.Type.Containers() && sb.Network != core.NetOpen && sb.Network != core.NetHost || sb.Network == core.NetListed {
+	if p, ok := sandbox.NetworkPartsRun(sb); ok && !p.MacPorts {
 		out = append(out, "your Mac's ports")
 	}
 	if sb.Docker != core.DockerSocket {
@@ -419,23 +420,8 @@ func (u *SettingsView) sandboxFoot(p *SpacePage) {
 	p.InGroup(func(gtx layout.Context) layout.Dimensions { return u.scriptsLine(gtx, d) }, "mac.script-consent")
 }
 
-const macNoNetwork = "None chosen: agents reach services on your Mac and local network, as with Open."
-
 func networkLine(t core.SandboxType, m core.NetworkMode) string {
-	switch m {
-	case core.NetNoLocal:
-		return "Internet and bento; your Mac and local network only as listed in Let through."
-	case core.NetOpen:
-		return "Agents reach services on your Mac and local network."
-	case core.NetHost:
-		if t == core.SandboxVM {
-			return "VM ports bind to your Mac's localhost; agents reach your Mac and local network."
-		}
-		return "Agents share your Mac's network: all ports on your Mac and local network are reachable."
-	case core.NetListed:
-		return "bento, listed ports, and HTTPS anywhere; all other ports are blocked."
-	}
-	return sandbox.NetworkName(m) + "."
+	return sandbox.NetworkRun(t, m).Line
 }
 
 func (u *SettingsView) sandboxOptionRow(gtx layout.Context, p *SpacePage, o sandbox.Option) {
@@ -464,8 +450,8 @@ func (u *SettingsView) sandboxOptionRow(gtx layout.Context, p *SpacePage, o sand
 		ids := []string{"hidden", "read-only", "commit"}
 		on := gitRank[f.Sb.Git]
 		levels := []core.GitLevel{core.GitHidden, core.GitReadOnly, core.GitCommit}
-		p.Row(uiview.SetRow{Key: "sandbox.git", Label: "Git", Help: GitRowHelp(f.Sb.Git), Grey: grey, Caution: gitRank[f.Sb.Git] > gitRank[pre.Git], Control: func(gtx layout.Context) layout.Dimensions {
-			return u.sbTrack(gtx, "sandbox-git", []string{"Hidden", "Read-only", "Commit"}, ids, on, grey != "", func(i int) {
+		p.Row(uiview.SetRow{Key: "sandbox.git", Label: "Git", Help: GitRowHelp(f.Sb), Grey: grey, Caution: gitRank[f.Sb.Git] > gitRank[pre.Git], Control: func(gtx layout.Context) layout.Dimensions {
+			return u.sbTrack(gtx, "sandbox-git", []string{"Hidden", "Read-only", "Read and write"}, ids, on, grey != "", func(i int) {
 				if levels[i] == core.GitCommit && f.Sb.Git != core.GitCommit && f.Sb.Type.Containers() {
 					f.Confirm = gitCommitConfirm(f.Sb.Worktrees)
 					return
@@ -537,7 +523,7 @@ func (u *SettingsView) sandboxOptionRow(gtx layout.Context, p *SpacePage, o sand
 		modes := []core.HomeMode{core.HomeNone, core.HomeShared, core.HomeLive}
 		on := map[core.HomeMode]int{core.HomeNone: 0, core.HomeShared: 1, core.HomeLive: 2}[f.Sb.Home]
 		p.Row(uiview.SetRow{Key: "sandbox.home", Label: "Home config", Grey: grey, Help: u.homeHelp(f), Control: func(gtx layout.Context) layout.Dimensions {
-			return u.sbTrack(gtx, "sandbox-home", HomeConfigLabels(u.spaceRunsCodex(f)), []string{"none", "shared", "live"}, on, grey != "", func(i int) { f.Sb.Home = modes[i] })
+			return u.sbTrack(gtx, "sandbox-home", u.homeLabels(f), []string{"none", "shared", "live"}, on, grey != "", func(i int) { f.Sb.Home = modes[i] })
 		}})
 	case sandbox.OptSkills:
 		modes := []core.SkillsMode{core.SkillsOff, core.SkillsRead, core.SkillsWrite}
@@ -826,33 +812,13 @@ func dockerHelp(sb core.Sandbox) string {
 func (u *SettingsView) networkRow(gtx layout.Context, p *SpacePage, grey string) {
 	f := p.D.Sandbox()
 	w := &u.Settings.Win.Sp
-	words := sandbox.NetworkWords(f.Sb.Type)
-	slices.SortStableFunc(words, func(a, b sandbox.NetWords) int { return netRank[a.Mode] - netRank[b.Mode] })
-	var labels, ids []string
-	on := -1
-	for i, nw := range words {
-		labels = append(labels, netShort(nw.Mode))
-		ids = append(ids, string(nw.Mode))
-		if nw.Mode == f.Sb.Network {
-			on = i
-		}
-	}
-	help := "Not chosen: choose one to start agents."
-	switch {
-	case on >= 0:
-		help = networkLine(f.Sb.Type, words[on].Mode)
-	case !f.Sb.Type.Containers():
-		help = macNoNetwork
-	case f.NetworkHeld():
-		help = "Not chosen: Runs in " + uiview.PresetName(f.Sb.Type) + " isn't saved until you choose one."
-	}
-	if on >= 0 {
-		help += remEnvNetworkWords(u.State(), p.Sp, f.Sb)
-	}
-	wider := on >= 0 && netRank[f.Sb.Network] > netRank[presetSandbox(f.Sb.Type).Network]
-	p.Row(uiview.SetRow{Key: "sandbox.network", Keys: []string{"sandbox.except"}, Label: "Network", Grey: grey, Help: help, Caution: wider, Control: func(gtx layout.Context) layout.Dimensions {
-		return u.sbTrack(gtx, "sandbox-network", labels, ids, on, grey != "", func(i int) { u.chooseNetwork(f, words[i].Mode) })
-	}})
+	run := sandbox.NetworkRun(f.Sb.Type, f.Sb.Net())
+	help := run.Line + remEnvNetworkWords(u.State(), p.Sp, f.Sb)
+	hostHelp := sandbox.HostBoxHelp + remEnvHostWords(u.State(), p.Sp, f.Sb)
+	p.Row(uiview.SetRow{Key: "sandbox.network", Keys: []string{"sandbox.except"}, Label: "Network", Grey: grey, Caution: sandbox.NetworkWider(f.Sb),
+		Control: func(gtx layout.Context) layout.Dimensions {
+			return u.networkParts(gtx, f, run, help, hostHelp, grey != "")
+		}})
 	if grey != "" {
 		return
 	}
@@ -874,6 +840,17 @@ func (u *SettingsView) networkRow(gtx layout.Context, p *SpacePage, grey string)
 	}
 	row := LookRow{ID: "sandbox.let-through", Label: "Let through", Indent: true, More: more,
 		Control: u.valueWithButton("sandbox-network-through", what, "sandbox-option:network", btn, false)}
+	var lines []string
+	if idle := sandbox.IdleWildcards(f.Sb); len(idle) > 0 {
+		lines = append(lines, strings.Join(idle, ", ")+": "+sandbox.WildcardIdleLine)
+	}
+	for _, h := range sandbox.IdleModelHosts(f.Sb) {
+		lines = append(lines, h+": "+sandbox.ModelHostIdleLine)
+	}
+	if idle := sandbox.IdleMacPorts(f.Sb); len(idle) > 0 {
+		lines = append(lines, strings.Join(idle, ", ")+": "+sandbox.MacPortIdleLine)
+	}
+	row.Line = strings.Join(lines, " ")
 	p.InGroup(func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, row) })
 	if u.alwaysForwardShown(f) {
 		u.alwaysForwardRow(p, f)
@@ -998,20 +975,6 @@ func (u *SettingsView) forwardRuleLine(gtx layout.Context, id string, port int, 
 		kit.Hspace(10),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Link(gtx, drop, dropID, "Remove") }),
 	)
-}
-
-func netShort(m core.NetworkMode) string {
-	switch m {
-	case core.NetListed:
-		return "HTTPS and listed ports"
-	case core.NetNoLocal:
-		return "Internet"
-	case core.NetOpen:
-		return "Internet and your Mac's ports"
-	case core.NetHost:
-		return "Host"
-	}
-	return string(m)
 }
 
 func addressesWords(sb core.Sandbox) string {
@@ -1348,22 +1311,82 @@ func (u *SettingsView) scriptsLine(gtx layout.Context, d SettingsDialog) layout.
 }
 
 func remEnvNetworkWords(s *core.State, sp core.Space, sb core.Sandbox) string {
-	var held, old []string
+	parts := sb.NetNeedsParts()
+	var held, refused, none, all []string
 	for _, wt := range sp.Worktrees {
 		h, ok := s.RemEnv(wt.RemEnv)
-		if !ok || slices.Contains(held, h.Name) || slices.Contains(old, h.Name) {
+		if !ok || slices.Contains(all, h.Name) {
 			continue
 		}
-		if h.Revision >= core.RemEnvNetworkSince {
+		all = append(all, h.Name)
+		switch {
+		case parts && h.Revision < core.RemEnvNetPartsSince:
+			refused = append(refused, h.Name)
+		case h.Revision >= core.RemEnvNetworkSince:
 			held = append(held, h.Name)
-		} else {
-			old = append(old, h.Name)
+		default:
+			none = append(none, h.Name)
 		}
 	}
-	all := append(slices.Clone(held), old...)
-	if len(all) == 0 && sb.Network == core.NetHost {
-		for _, h := range s.Settings.RemEnvs {
-			if h.Setup.State == core.SetupDone {
+	if len(all) == 0 || sb.Net() == core.NetHost {
+		return ""
+	}
+	if !sb.NoNetworkOnRemEnv() {
+		return " On " + strings.Join(all, " and ") + ", agents use Docker's own network rather than the machine's addresses."
+	}
+	out := ""
+	if len(held) > 0 {
+		p, _ := sb.NetParts()
+		out += remEnvHeldWords(p.Normal(), held)
+	}
+	if len(refused) > 0 {
+		on := strings.Join(refused, " and ")
+		out += fmt.Sprintf(" On %s, agents don't start with this network: it requires bento's server %d there, an update in Settings › Remote Environments.", on, core.RemEnvNetPartsSince)
+	}
+	if len(none) > 0 {
+		on := strings.Join(none, " and ")
+		out += " On " + on + fmt.Sprintf(", agents run without network access (requires bento's server %d on %s; the model still responds).", core.RemEnvNetworkSince, on)
+	}
+	return out
+}
+
+func remEnvHeldWords(p core.NetParts, on []string) string {
+	var reach []string
+	switch p.Internet {
+	case core.InternetEveryPort:
+		reach = append(reach, "the internet")
+	case core.InternetHTTPS:
+		reach = append(reach, "HTTPS to the internet")
+	}
+	if p.Local {
+		reach = append(reach, "the local network")
+	}
+	reach = append(reach, "Let through entries")
+	where := strings.Join(on, " and ")
+	out := " On " + where + ": " + core.AndList(reach) + " only, excluding " + remEnvOwnAddresses(on)
+	if p.MacPorts {
+		out += "; " + sandbox.MacPortsBox + " opens nothing there"
+	}
+	return out + "; programs that don't use a proxy reach nothing."
+}
+
+func remEnvOwnAddresses(on []string) string {
+	if len(on) == 1 {
+		return on[0] + "'s own addresses"
+	}
+	return "each machine's own addresses"
+}
+
+func remEnvHostWords(s *core.State, sp core.Space, sb core.Sandbox) string {
+	var all []string
+	for i := range sp.Worktrees {
+		if h, ok := s.RemEnv(sp.Worktrees[i].RemEnv); ok && !slices.Contains(all, h.Name) {
+			all = append(all, h.Name)
+		}
+	}
+	if len(all) == 0 && sb.Net() == core.NetHost {
+		for i := range s.Settings.RemEnvs {
+			if h := &s.Settings.RemEnvs[i]; h.Setup.State == core.SetupDone {
 				all = append(all, h.Name)
 			}
 		}
@@ -1371,33 +1394,7 @@ func remEnvNetworkWords(s *core.State, sp core.Space, sb core.Sandbox) string {
 	if len(all) == 0 {
 		return ""
 	}
-	own := "the machine's own addresses"
-	if len(all) == 1 {
-		own = all[0] + "'s own addresses"
-	}
-	hostIs := "Docker's own network (the internet and whatever that network reaches, excluding " + own + ")."
-	if sb.Network == core.NetHost {
-		return " On " + strings.Join(all, " and ") + ", Host uses " + hostIs
-	}
-	if !sb.NoNetworkOnRemEnv() {
-		return " On " + strings.Join(all, " and ") + ", agents use Docker's own network rather than the machine's addresses. Host uses " + hostIs
-	}
-	out := ""
-	if len(held) > 0 {
-		on := strings.Join(held, " and ")
-		if sb.Network == core.NetListed {
-			out += " On " + on + ": HTTPS to the internet only; programs that don't use a proxy reach nothing."
-		} else {
-			out += " On " + on + ": the internet and Let through entries only, excluding " + on + "'s own network; programs that don't use a proxy reach nothing."
-		}
-	}
-	if len(old) > 0 {
-		out += " On " + strings.Join(old, " and ") + fmt.Sprintf(", agents run without network access (requires bento's server %d on %s; the model still responds).", core.RemEnvNetworkSince, strings.Join(old, " and "))
-	}
-	if out != "" {
-		out += " Host uses " + hostIs
-	}
-	return out
+	return " On " + strings.Join(all, " and ") + ", Docker's own network instead: the internet and whatever that network reaches, excluding " + remEnvOwnAddresses(all) + "."
 }
 
 func cpuLimitRemEnv(s *core.State, sp core.Space, l core.SandboxLimits) (core.RemEnv, bool) {
@@ -1442,4 +1439,92 @@ func SkillLinksWords(links []core.SkillLink, chosen bool, home string) string {
 		names = append(names, tildeIn(home, l.Path)+" → "+tildeIn(home, l.To))
 	}
 	return "Read-only where they lead: " + strings.Join(names, "; ") + ". A link made later, or led elsewhere, is left out."
+}
+
+var netLevels = []core.NetInternet{core.InternetEveryPort, core.InternetHTTPS, core.InternetListed}
+
+func (u *SettingsView) networkParts(gtx layout.Context, f *SandboxForm, run sandbox.NetRun, help, hostHelp string, grey bool) layout.Dimensions {
+	asked := run.Asked.Normal()
+	if f.Sb.Type == core.SandboxMac && asked.Host {
+		asked = run.Parts
+	}
+	set := func(p core.NetParts) { u.chooseNetwork(f, p.Mode()) }
+	hostOn := run.Parts.Host
+	var labels, ids []string
+	on := -1
+	for i, l := range netLevels {
+		labels = append(labels, sandbox.LevelName(l))
+		ids = append(ids, string(l))
+		if l == run.Parts.Internet {
+			on = i
+		}
+	}
+	children := []layout.FlexChild{
+		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Internet").Layout), kit.Vspace(4),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.sbTrackOrPopUp(gtx, "sandbox-network", labels, ids, on, grey || hostOn, func(i int) {
+				next := asked
+				next.Internet = netLevels[i]
+				set(next)
+			})
+		}), kit.Vspace(4),
+		layout.Rigid(u.Area("setting-line:sandbox.network", u.NoteColour(help, theme.TextDim))), kit.Vspace(8),
+	}
+	box := func(id, words string, ticked, greyed bool, flip func(bool)) {
+		id = "sandbox-network-box:" + id
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if grey || greyed {
+				return u.CheckboxGreyed(id, ticked, words)(gtx)
+			}
+			state := ":off"
+			if ticked {
+				state = ":on"
+			}
+			return kit.LabelledBox(id+state, func(gtx layout.Context) layout.Dimensions {
+				return u.checkRow(gtx, id, ticked, words, false, flip)
+			})(gtx)
+		}))
+	}
+	note := func(id, words string, caution bool) {
+		ink := theme.TextDim
+		if caution {
+			ink = theme.Caution
+		}
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			left := float32(gtx.Dp(26)*4/3+gtx.Dp(2)) / gtx.Metric.PxPerDp
+			return layout.Inset{Left: unit.Dp(left)}.Layout(gtx, u.Area(id, u.NoteColour(words, ink)))
+		}), kit.Vspace(4))
+	}
+	box("mac-ports", sandbox.MacPortsBox, run.Parts.MacPorts, hostOn, func(v bool) {
+		next := asked
+		next.MacPorts = v
+		set(next)
+	})
+	box("local-network", sandbox.LocalBox, run.Parts.Local, hostOn || run.LocalFixed != "", func(v bool) {
+		next := asked
+		next.Local = v
+		set(next)
+	})
+	if run.LocalFixed != "" {
+		note("sandbox-network-local-why", run.LocalFixed, true)
+	}
+	if run.HostBox {
+		box("host", sandbox.HostBox, hostOn, false, func(v bool) {
+			next := asked
+			next.Host = v
+			set(next)
+		})
+		note("sandbox-network-host-help", hostHelp, false)
+	}
+	if run.Warn != "" && !grey {
+		children = append(children, kit.Vspace(4), layout.Rigid(u.Area("sandbox-network-warn", u.NoteColour(run.Warn, theme.Caution))))
+	}
+	if run.OlderBento && !grey {
+		children = append(children, kit.Vspace(4), layout.Rigid(u.Area("sandbox-network-older", u.NoteColour(sandbox.OlderBentoLine, theme.TextDim))))
+	}
+	if run.Parts.Internet != core.InternetListed || hostOn {
+		children = append(children, kit.Vspace(4), layout.Rigid(u.Area("sandbox-network-always", u.NoteColour(sandbox.AlwaysLine, theme.TextDim))))
+	}
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }

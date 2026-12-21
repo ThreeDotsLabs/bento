@@ -11,6 +11,7 @@ type AuthState struct {
 	Login    string
 	Source   TokenSource
 	Device   *DeviceCode
+	Expires  time.Time
 	Err      string
 }
 

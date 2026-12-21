@@ -13,12 +13,8 @@ func (s *State) rollCant(p *Pane, place ID) (RollCantWhy, bool) {
 	sp := &s.Spaces[at.sp]
 	asks := p.Kind == PaneAgent || p.InSandbox || s.agentByPane(p.ID) != nil
 	if w := s.StartStops(sp.ID); asks && w != nil {
-		return RollCantWhy{Key: "file:" + string(sp.ID), Why: w.Space + "'s space.yml waits for your answer",
+		return RollCantWhy{Key: "file:" + string(sp.ID), Why: w.Space + "'s space.yml needs your review",
 			Until: "you answer " + w.Space + "'s space.yml", Way: RollWayReview, Label: WayReview, Space: sp.ID}, true
-	}
-	if t := rollSandbox(p, sp); place == "" && t.Containers() && sp.Sandbox.Network == NetUnset {
-		return RollCantWhy{Key: "network:" + string(sp.ID), Why: t.Name() + " has no network in " + sp.Name,
-			Until: sp.Name + "'s " + t.Name() + " has a network", Way: RollWayChoose, Label: WayChoose, Space: sp.ID}, true
 	}
 	if f, ok := s.rollEngine(p, place); ok {
 		c := RollCantWhy{Key: "engine:" + f.Key, Engine: f.Key}
@@ -94,7 +90,7 @@ func (s *State) rollFailedBeside(pane, space, place ID) *Pane {
 			if !ok || s.Spaces[at.sp].ID != space {
 				continue
 			}
-			if q := &s.Spaces[at.sp].Worktrees[at.wt].Tabs[at.tab].Panes[at.p]; rollStartFailed(q) {
+			if q := &s.Spaces[at.sp].Worktrees[at.wt].Tabs[at.tab].Panes[at.p]; s.rollFailed(&r, q) {
 				return q
 			}
 		}
@@ -110,6 +106,23 @@ func imageFailed(p *Pane) bool {
 		}
 	}
 	return p.Sandbox.Stop != nil && image(p.Sandbox.Stop.Step)
+}
+
+func (s *State) rollStopStep(pane ID) string {
+	p := s.pane(pane)
+	if p == nil {
+		return ""
+	}
+	if st := p.Sandbox.Stop; st != nil && st.Step != "" {
+		return st.Step
+	}
+	for _, st := range p.Sandbox.Steps {
+		if st.State == StepFailed {
+			return st.Name
+		}
+	}
+	before, _, _ := strings.Cut(p.StartError, ": ")
+	return strings.TrimSuffix(before, ".")
 }
 
 func rollOutput(p *Pane) string {

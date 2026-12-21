@@ -83,20 +83,24 @@ func (b *Binary) Check(ctx context.Context) (latest string, newer bool, err erro
 	return latest, newerVersion(latest, b.Version), nil
 }
 
-func (b *Binary) check(ctx context.Context) {
+func (b *Binary) check(ctx context.Context) error {
 	if b.disabled {
-		return
+		return errors.New(BinaryNoCheckEnv + " is set")
 	}
 	c, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	latest, newer, err := b.Check(c)
-	if err != nil || ctx.Err() != nil {
-		return
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	b.mu.Lock()
 	b.latest = latest
 	b.mu.Unlock()
-	b.set(func(s *Status) { s.Available = newer || b.Force })
+	b.set(func(s *Status) { s.Available, s.Latest = newer || b.Force, strings.TrimPrefix(latest, "v") })
+	return nil
 }
 
 func (b *Binary) update(ctx context.Context) error {
@@ -106,7 +110,7 @@ func (b *Binary) update(ctx context.Context) error {
 	version := strings.TrimPrefix(b.latest, "v")
 	b.mu.Unlock()
 	if version == "" {
-		return errors.New("no newer release is known to download")
+		return failedBecause(WhyNothingNewer, errors.New("no newer release is known to download"))
 	}
 	if b.stopped() {
 		return errCancelled
@@ -126,7 +130,7 @@ func (b *Binary) update(ctx context.Context) error {
 			if b.stopped() {
 				return nil, errCancelled
 			}
-			return nil, &Failed{Sentence: "bento couldn't download " + name + ".", Program: "the download", Err: err}
+			return nil, failedBecause(WhyDownload, &Failed{Sentence: "bento couldn't download " + name + ".", Program: "the download", Err: err})
 		}
 		return data, nil
 	}
@@ -140,7 +144,7 @@ func (b *Binary) update(ctx context.Context) error {
 			return err
 		}
 		if err := b.Verify(sums, sig); err != nil {
-			return fmt.Errorf("The release's checksums are not signed by bento's key, so nothing was installed: %w", err)
+			return failedBecause(WhyChecksum, fmt.Errorf("The release's checksums are not signed by bento's key, so nothing was installed: %w", err))
 		}
 	}
 	data, err := get(archive)
@@ -153,7 +157,7 @@ func (b *Binary) update(ctx context.Context) error {
 	b.set(func(s *Status) { s.Stage = "Checking" })
 	want, ok := checksumOf(sums, archive)
 	if !ok {
-		return fmt.Errorf("The release's checksums don't list %s.", archive)
+		return failedBecause(WhyChecksum, fmt.Errorf("The release's checksums don't list %s.", archive))
 	}
 	if err := checkSum(data, want, archive); err != nil {
 		return err
@@ -164,7 +168,7 @@ func (b *Binary) update(ctx context.Context) error {
 func checkSum(data []byte, want, name string) error {
 	got := sha256.Sum256(data)
 	if hex.EncodeToString(got[:]) != want {
-		return fmt.Errorf("%s doesn't match its checksum, so it was not installed.", name)
+		return failedBecause(WhyChecksum, fmt.Errorf("%s doesn't match its checksum, so it was not installed.", name))
 	}
 	return nil
 }
@@ -177,7 +181,7 @@ func (b *Binary) replace(asset []byte) (err error) {
 	dir := filepath.Dir(b.Target)
 	tmp, err := os.CreateTemp(dir, binaryTempPrefix+"*")
 	if err != nil {
-		return fmt.Errorf("bento couldn't write the new version into %s: %w", dir, err)
+		return failedBecause(WhyReplace, fmt.Errorf("bento couldn't write the new version into %s: %w", dir, err))
 	}
 	renamed := false
 	defer func() {
@@ -188,19 +192,19 @@ func (b *Binary) replace(asset []byte) (err error) {
 	}()
 	b.set(func(s *Status) { s.Stage = "Installing" })
 	if _, err := tmp.Write(bin); err != nil {
-		return fmt.Errorf("bento couldn't write the new version: %w", err)
+		return failedBecause(WhyReplace, fmt.Errorf("bento couldn't write the new version: %w", err))
 	}
 	if err := tmp.Chmod(0o755); err != nil {
-		return err
+		return failedBecause(WhyReplace, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return failedBecause(WhyReplace, err)
 	}
 	if b.stopped() {
 		return errCancelled
 	}
 	if err := os.Rename(tmp.Name(), b.Target); err != nil {
-		return fmt.Errorf("bento couldn't replace %s: %w", b.Target, err)
+		return failedBecause(WhyReplace, fmt.Errorf("bento couldn't replace %s: %w", b.Target, err))
 	}
 	renamed = true
 	return nil

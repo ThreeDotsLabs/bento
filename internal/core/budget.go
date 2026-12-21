@@ -146,15 +146,18 @@ type OpenUsageTab struct{}
 
 type OpenUsageSettings struct{}
 
+type SetOwnBudgetsShown struct{ Shown bool }
+
 type BudgetsChanged struct{}
 
-func (SetBudget) isCommand()         {}
-func (RemoveBudget) isCommand()      {}
-func (UndoBudget) isCommand()        {}
-func (AllowBudgetMore) isCommand()   {}
-func (OpenBudgetSheet) isCommand()   {}
-func (OpenUsageTab) isCommand()      {}
-func (OpenUsageSettings) isCommand() {}
+func (SetBudget) isCommand()          {}
+func (RemoveBudget) isCommand()       {}
+func (UndoBudget) isCommand()         {}
+func (AllowBudgetMore) isCommand()    {}
+func (OpenBudgetSheet) isCommand()    {}
+func (OpenUsageTab) isCommand()       {}
+func (OpenUsageSettings) isCommand()  {}
+func (SetOwnBudgetsShown) isCommand() {}
 
 func (BudgetsChanged) isEvent() {}
 
@@ -319,6 +322,10 @@ func (a *applier) applyBudgets(cmd Command) error {
 		return nil
 	case AllowBudgetMore:
 		return a.allowBudgetMore(c)
+	case SetOwnBudgetsShown:
+		a.s.Settings.OwnBudgetsShown = c.Shown
+		a.emit(SettingsChanged{})
+		return nil
 	}
 	return ErrUnknownCommand
 }

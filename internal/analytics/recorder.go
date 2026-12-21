@@ -16,20 +16,21 @@ import (
 type Recorder struct {
 	cfg Config
 
-	mu                  sync.Mutex
-	c                   *counts
-	firstFailure        time.Time
-	onboardingDone      bool
-	dirty               bool
-	ever                *reportpb.Onboarding
-	demo                time.Duration
-	id                  []byte
-	launch              uint64
-	part                uint32
-	first               time.Time
-	started, factsGiven bool
-	stop                func()
-	done                chan struct{}
+	mu                              sync.Mutex
+	c                               *counts
+	firstFailure                    time.Time
+	onboardingDone                  bool
+	dirty                           bool
+	ever                            *reportpb.Onboarding
+	demo                            time.Duration
+	id                              []byte
+	launch                          uint64
+	part                            uint32
+	first                           time.Time
+	started, factsGiven, firstFrame bool
+	stop                            func()
+	done                            chan struct{}
+	kick                            chan struct{}
 
 	files   sync.Mutex
 	sending sync.Mutex
@@ -42,7 +43,20 @@ type Recorder struct {
 }
 
 func New(cfg Config) *Recorder {
-	return &Recorder{cfg: cfg.withDefaults(), launch: newLaunch(), part: 1}
+	return &Recorder{cfg: cfg.withDefaults(), launch: newLaunch(), part: 1, kick: make(chan struct{}, 1)}
+}
+
+func (r *Recorder) FirstFrame() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.firstFrame, r.dirty = true, true
+	r.mu.Unlock()
+	select {
+	case r.kick <- struct{}{}:
+	default:
+	}
 }
 
 func newLaunch() uint64 {

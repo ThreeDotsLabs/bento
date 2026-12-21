@@ -172,7 +172,7 @@ func keepReplaced(ctx context.Context, r git.Repo, branch, there string, now tim
 	}
 }
 
-func keepLeftTip(ctx context.Context, r git.Repo, branch, there, head string, now time.Time) (git.Ref, error) {
+func keepLeftTip(ctx context.Context, r, mac git.Repo, branch, there, head string, now time.Time) (git.Ref, error) {
 	if there == "" || there == head {
 		return "", nil
 	}
@@ -190,6 +190,9 @@ func keepLeftTip(ctx context.Context, r git.Repo, branch, there, head string, no
 		if in, err := r.IsAncestor(ctx, git.Oid(there), h); err == nil && in {
 			return "", nil
 		}
+	}
+	if held, err := macMainHolds(ctx, mac, []git.CommitInfo{{Oid: git.Oid(there)}}); err == nil && held[git.Oid(there)] {
+		return "", nil
 	}
 	return keepReplaced(ctx, r, branch, there, now)
 }
@@ -375,6 +378,7 @@ type moveThereRead struct {
 	free            int64
 	err             string
 	taken, held     string
+	takenNote       string
 	listErr, unread string
 	beside          besidePick
 }
@@ -383,7 +387,7 @@ func (m *moveFactsRead) facts(remote bool) core.MoveFacts {
 	f := m.MoveFacts
 	if remote {
 		f.There, f.ThereCapped, f.Free, f.ThereErr, f.ThereReading = m.there.commits, m.there.capped, m.there.free, m.there.err, m.there.reading
-		f.ThereTaken, f.ThereHeld, f.ThereListErr, f.ThereUnread = m.there.taken, m.there.held, m.there.listErr, m.there.unread
+		f.ThereTaken, f.ThereTakenNote, f.ThereHeld, f.ThereListErr, f.ThereUnread = m.there.taken, m.there.takenNote, m.there.held, m.there.listErr, m.there.unread
 		if m.there.beside.branch != "" {
 			besideFacts(&f, m.there.beside)
 		}
@@ -507,7 +511,7 @@ func (a *App) MoveFacts(pane, to core.ID) core.MoveFacts {
 		a.background(func() {
 			var f core.MoveFacts
 			tellThere(1, 3, "reading "+branch+"'s commits here", 0, 0, "")
-			f.There, f.ThereCapped, f.ThereUnread = a.readMoveThereCapped(dir, main, branch, left)
+			f.There, f.ThereCapped, f.ThereUnread = a.readMoveThereCapped(dir, main, branch, left, "")
 			if len(tries) > 0 {
 				tellThere(2, 3, "looking at what this move's stopped try left", 0, 0, "")
 			} else {
@@ -519,7 +523,7 @@ func (a *App) MoveFacts(pane, to core.ID) core.MoveFacts {
 			if settingsErr == nil && !thereOpen {
 				r := a.takenThere(main, settings, branch, agentName)
 				took = r.branchAt
-				f.ThereTaken, f.ThereHeld, f.ThereListErr = r.taken, r.held, r.listErr
+				f.ThereTaken, f.ThereTakenNote, f.ThereHeld, f.ThereListErr = r.taken, r.takenNote, r.held, r.listErr
 			}
 			if free, ok := freeSpace(main); ok {
 				f.Free = int64(min(free, 1<<62))
@@ -527,7 +531,7 @@ func (a *App) MoveFacts(pane, to core.ID) core.MoveFacts {
 			a.post(func() {
 				if a.moveFacts[key] == m {
 					g := &m.MoveFacts
-					g.There, g.ThereCapped, g.ThereUnread, g.ThereTaken, g.ThereHeld, g.ThereListErr, g.Free = f.There, f.ThereCapped, f.ThereUnread, f.ThereTaken, f.ThereHeld, f.ThereListErr, f.Free
+					g.There, g.ThereCapped, g.ThereUnread, g.ThereTaken, g.ThereTakenNote, g.ThereHeld, g.ThereListErr, g.Free = f.There, f.ThereCapped, f.ThereUnread, f.ThereTaken, f.ThereTakenNote, f.ThereHeld, f.ThereListErr, f.Free
 					g.BesideBranch, g.BesideTried, g.BesideSkipped, g.BesideSkippedWhy, g.BesideLeft = f.BesideBranch, f.BesideTried, f.BesideSkipped, f.BesideSkippedWhy, f.BesideLeft
 					a.endRead(m, there, f.ThereListErr == "" && f.ThereUnread == "")
 				}
@@ -631,13 +635,13 @@ func (a *App) readMoveTargetAsync(key moveFactsKey, m *moveFactsRead, run *moveR
 	link := a.RemEnvs.Link
 	tell := a.moveReadTeller(key, m, run)
 	a.background(func() {
-		t := a.readMoveTarget(h, link, inClone, clone, src, branch, left, tell)
+		t := a.readMoveTarget(h, link, inClone, clone, src, expandHome(a.Files, sp.Path), branch, left, tell)
 		took := ""
 		if takeAt != "" && t.err == "" {
 			tell(4, 4, "looking at what stands where its worktree goes", 0, 0, "")
 			r := a.takenAt(takeRepo, takeAt, branch, h.Name, agent, remEnvForm(h.ID))
 			took = r.branchAt
-			t.taken, t.held, t.listErr = r.taken, r.held, r.listErr
+			t.taken, t.takenNote, t.held, t.listErr = r.taken, r.takenNote, r.held, r.listErr
 		}
 		if clone != "" || inClone != "" {
 			if len(tries) > 0 {
@@ -657,7 +661,7 @@ func (a *App) readMoveTargetAsync(key moveFactsKey, m *moveFactsRead, run *moveR
 	})
 }
 
-func (a *App) readMoveTarget(h core.RemEnv, link remenv.Link, inClone, clone, src, branch string, left []git.Oid, tell moveReadTell) moveThereRead {
+func (a *App) readMoveTarget(h core.RemEnv, link remenv.Link, inClone, clone, src, mac, branch string, left []git.Oid, tell moveReadTell) moveThereRead {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	tell(1, 4, "reaching bento's server there", 0, 0, "")
@@ -674,7 +678,7 @@ func (a *App) readMoveTarget(h core.RemEnv, link remenv.Link, inClone, clone, sr
 	}
 	if clone != "" {
 		tell(2, 4, "reading "+branch+"'s commits there", 0, 0, "")
-		out.commits, out.capped, out.unread = a.readMoveThereCapped(src, clone, branch, left)
+		out.commits, out.capped, out.unread = a.readMoveThereCapped(src, clone, branch, left, mac)
 	}
 	if link != nil {
 		tell(3, 4, "reading the room in its source folder", 0, 0, "")
@@ -1869,7 +1873,7 @@ func staysWords(stays []string) string {
 	return ", with " + core.NamesAndMore(stays, 2) + " in it: files git ignores the move didn't take"
 }
 
-func moveOwnCommits(ctx context.Context, there git.Repo, tip git.Oid, left []git.Oid, here git.Repo, head git.Oid) ([]git.CommitInfo, error) {
+func moveOwnCommits(ctx context.Context, there git.Repo, tip git.Oid, left []git.Oid, here git.Repo, head git.Oid, mac git.Repo) ([]git.CommitInfo, error) {
 	if tip == "" || tip == head || slices.Contains(left, tip) {
 		return nil, nil
 	}
@@ -1877,7 +1881,69 @@ func moveOwnCommits(ctx context.Context, there git.Repo, tip git.Oid, left []git
 	if err != nil || len(own) == 0 {
 		return own, err
 	}
-	return withoutLanded(ctx, there, q, own)
+	own, err = withoutLanded(ctx, there, q, own)
+	if err != nil || len(own) == 0 {
+		return own, err
+	}
+	return withoutMacMain(ctx, mac, own), nil
+}
+
+func withoutMacMain(ctx context.Context, mac git.Repo, own []git.CommitInfo) []git.CommitInfo {
+	held, err := macMainHolds(ctx, mac, own)
+	if err != nil {
+		log.Printf("move: This Mac's main couldn't be read for the own-commits check, only the target's main counts: %v", err)
+		return own
+	}
+	return slices.DeleteFunc(own, func(c git.CommitInfo) bool { return held[c.Oid] })
+}
+
+func (a *App) macRepoAt(dir string) git.Repo {
+	if dir == "" {
+		return nil
+	}
+	return a.gitAt(dir)
+}
+
+func macMainHolds(ctx context.Context, mac git.Repo, commits []git.CommitInfo) (map[git.Oid]bool, error) {
+	if mac == nil {
+		return nil, nil
+	}
+	def := worktree.DefaultBranchIn(ctx, mac)
+	mains := []git.Ref{git.Ref("refs/heads/" + def), git.Ref("refs/remotes/origin/" + def)}
+	refs := slices.Clone(mains)
+	for _, c := range commits {
+		refs = append(refs, git.Ref(c.Oid))
+	}
+	got, err := mac.Resolve(ctx, refs...)
+	if err != nil {
+		return nil, err
+	}
+	var tips, here []git.Oid
+	for _, ref := range mains {
+		if o := got[ref]; o != "" {
+			tips = append(tips, o)
+		}
+	}
+	for _, c := range commits {
+		if got[git.Ref(c.Oid)] != "" {
+			here = append(here, c.Oid)
+		}
+	}
+	if len(tips) == 0 || len(here) == 0 {
+		return nil, nil
+	}
+	not, err := mac.Log(ctx, git.LogQuery{Include: here, Exclude: tips})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[git.Oid]bool, len(here))
+	for _, o := range here {
+		out[o] = true
+	}
+	for _, c := range not {
+		delete(out, c.Oid)
+	}
+	return out, nil
 }
 
 func ownOfTip(ctx context.Context, there git.Repo, tip git.Oid, left []git.Oid, here git.Repo, head git.Oid) ([]git.CommitInfo, git.LogQuery, error) {
@@ -1976,8 +2042,8 @@ func withoutLanded(ctx context.Context, there git.Repo, q git.LogQuery, own []gi
 	return slices.DeleteFunc(own, func(c git.CommitInfo) bool { return landed[c.Oid] }), nil
 }
 
-func hasOwnCommits(ctx context.Context, there git.Repo, tip git.Oid, left []git.Oid, here git.Repo, head git.Oid) (bool, error) {
-	own, err := moveOwnCommits(ctx, there, tip, left, here, head)
+func hasOwnCommits(ctx context.Context, there git.Repo, tip git.Oid, left []git.Oid, here git.Repo, head git.Oid, mac git.Repo) (bool, error) {
+	own, err := moveOwnCommits(ctx, there, tip, left, here, head, mac)
 	return len(own) > 0, err
 }
 
@@ -2090,13 +2156,13 @@ func (a *App) undoReplace(ev core.UndoReplaceRequested) {
 }
 
 func (a *App) readMoveThere(src, main, branch string, left []git.Oid) []core.MoveCommit {
-	out, _, _ := a.readMoveThereCapped(src, main, branch, left)
+	out, _, _ := a.readMoveThereCapped(src, main, branch, left, "")
 	return out
 }
 
 const moveThereReadFor = 30 * time.Second
 
-func (a *App) readMoveThereCapped(src, main, branch string, left []git.Oid) (out []core.MoveCommit, capped bool, unread string) {
+func (a *App) readMoveThereCapped(src, main, branch string, left []git.Oid, mac string) (out []core.MoveCommit, capped bool, unread string) {
 	ctx, cancel := context.WithTimeout(context.Background(), moveThereReadFor)
 	defer cancel()
 	why := func(what string, err error) string {
@@ -2121,7 +2187,7 @@ func (a *App) readMoveThereCapped(src, main, branch string, left []git.Oid) (out
 	if err != nil {
 		return nil, false, why("the moving worktree's last commit", err)
 	}
-	there, err := moveOwnCommits(ctx, dst, got[ref], left, own, h.Oid)
+	there, err := moveOwnCommits(ctx, dst, got[ref], left, own, h.Oid, a.macRepoAt(mac))
 	if err != nil {
 		return nil, false, why("its commits there", err)
 	}

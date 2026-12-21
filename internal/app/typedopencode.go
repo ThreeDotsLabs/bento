@@ -5,16 +5,15 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/agentinit"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/files"
 )
-
-func typedOpencodeInSandbox(newTab string, t core.SandboxType) string {
-	return "typed in a sandbox's shell, opencode runs as typed, without bento's status and tools: " + newTab + " › Agent with… › OpenCode runs it as bento's agent in this " + t.Name()
-}
 
 const typedOpencodeGrace = 10 * time.Second
 
@@ -22,6 +21,7 @@ type typedOpencodeRun struct {
 	live *atomic.Bool
 	at   time.Time
 	seen bool
+	kept bool
 }
 
 func (a *App) typedOpencodeWait() time.Duration {
@@ -32,23 +32,14 @@ func (a *App) typedOpencodeWait() time.Duration {
 }
 
 func (a *App) typedOpencode(ctx context.Context, pane core.ID, l agent.Launch, oc agent.TypedOpencode, done func(agent.TypedLaunch, error)) {
-	if oc.Session != "" {
-		l.SessionID, l.Resume = oc.Session, true
+	l, screen := a.typedOpencodeLaunch(pane, l, oc)
+	if _, _, p, ok := a.State.Pane(pane); ok && p.HelperTerm != "" && a.serverInHelper(l.Kind(), l.Command) {
+		a.typedOpencodeKept(ctx, pane, l, oc.Prompt, screen, done)
+		return
 	}
-	l.ContinueNewest = oc.Continue && oc.Session == ""
-	l.DecidePermission = a.hooks.DecidePermission
-	if oc.Auto {
-		l.DecidePermission = agent.OpencodeAuto(l.DecidePermission)
-	}
-	l.Instructions = a.opencodeInstructions(pane)
-	l.Key.Env = slices.Clone(l.Key.Env)
 	start, hooks, wake := a.StartController, a.hooks, a.OnOutput
 	live := new(atomic.Bool)
 	wait := a.typedOpencodeWait()
-	screen := slices.Clone(oc.Screen)
-	if oc.Folder != "" {
-		screen = append(screen, l.Dir)
-	}
 	a.background(func() {
 		startCtx, cancel := context.WithTimeout(ctx, wait)
 		defer cancel()
@@ -76,6 +67,24 @@ func (a *App) typedOpencode(ctx context.Context, pane core.ID, l agent.Launch, o
 		}
 		a.post(func() { a.typedOpencodeUp(ctx, pane, backend, live, oc.Prompt, t, thread, err, done) })
 	})
+}
+
+func (a *App) typedOpencodeLaunch(pane core.ID, l agent.Launch, oc agent.TypedOpencode) (agent.Launch, []string) {
+	if oc.Session != "" {
+		l.SessionID, l.Resume = oc.Session, true
+	}
+	l.ContinueNewest = oc.Continue && oc.Session == ""
+	l.DecidePermission = a.hooks.DecidePermission
+	if oc.Auto {
+		l.DecidePermission = agent.OpencodeAuto(l.DecidePermission)
+	}
+	l.Instructions = a.opencodeInstructions(pane)
+	l.Key.Env = slices.Clone(l.Key.Env)
+	screen := slices.Clone(oc.Screen)
+	if oc.Folder != "" {
+		screen = append(screen, l.Dir)
+	}
+	return l, screen
 }
 
 func (a *App) typedOpencodeUp(ctx context.Context, pane core.ID, backend agent.ControlledSession, live *atomic.Bool, prompt string, t agent.TypedLaunch, thread string, err error, done func(agent.TypedLaunch, error)) {
@@ -116,6 +125,74 @@ func (a *App) typedOpencodeUp(ctx context.Context, pane core.ID, backend agent.C
 	done(t, nil)
 }
 
+func (a *App) typedOpencodeKept(ctx context.Context, pane core.ID, l agent.Launch, prompt string, screen []string, done func(agent.TypedLaunch, error)) {
+	self, dir, fsys := a.SelfBinary, a.keptServerDir(pane), a.Files
+	a.background(func() {
+		launch, password, err := agent.KeptServerLaunch(l, self, dir, screen...)
+		if err == nil {
+			err = writeKeptPassword(fsys, dir, password)
+		}
+		a.post(func() {
+			a.typedOpencodeHeld(ctx, pane, l, prompt, typedHeld{launch: launch, password: password, self: self, kept: true}, err, done)
+		})
+	})
+}
+
+func (a *App) typedOpencodeHeld(ctx context.Context, pane core.ID, l agent.Launch, prompt string, h typedHeld, err error, done func(agent.TypedLaunch, error)) {
+	if err != nil {
+		a.hooks.Grant(pane, false)
+		done(agent.TypedLaunch{}, controlledStartWords("OpenCode", err))
+		return
+	}
+	s := a.sessions.get(pane)
+	_, busy := a.State.AgentForPane(pane)
+	if s == nil || s.exited || busy || ctx.Err() != nil {
+		dir, fsys := a.keptServerDir(pane), a.Files
+		a.background(func() { _ = fsys.RemoveAll(dir) })
+		if !busy {
+			a.hooks.Grant(pane, false)
+		}
+		done(asTyped, nil)
+		return
+	}
+	live := new(atomic.Bool)
+	live.Store(true)
+	s.typedOpencode = &typedOpencodeRun{live: live, at: a.now(), kept: true}
+	s.titled = false
+	now := a.now()
+	a.apply(now, core.AttachAgent{PaneID: pane, Name: l.Kind().Name()})
+	if ag, ok := a.State.AgentForPane(pane); ok && prompt != "" {
+		_ = a.Dispatch(now, core.QueuePrompt{AgentID: ag.ID, Text: prompt, At: now})
+	}
+	if h.kept {
+		a.helperRun.setServer(pane, h.password)
+	}
+	var t agent.TypedLaunch
+	if h.answer != nil {
+		t = *h.answer
+	} else {
+		t = h.launch.Typed(nil)
+		t.Argv = []string{h.self, "opencode-controlled"}
+	}
+	done(t, nil)
+	a.attachKeptServer(pane, l, h.password, true)
+}
+
+func writeKeptPassword(fsys files.FS, dir, password string) error {
+	if err := fsys.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return fsys.WriteFile(filepath.Join(dir, agent.KeptPasswordFile), []byte(password), 0o600)
+}
+
+func readKeptPassword(fsys files.FS, dir string) string {
+	b, err := fsys.ReadFile(filepath.Join(dir, agent.KeptPasswordFile))
+	if err != nil || len(b) > 256 {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
 func (a *App) followTypedOpencode(now time.Time, id core.ID, s *session, argv []string) {
 	run := s.typedOpencode
 	if run == nil {
@@ -144,6 +221,9 @@ func opencodeInFront(argv []string) bool {
 		return b == "opencode" || b == "opencode.cjs"
 	}
 	if isOpencode(argv[0]) {
+		return true
+	}
+	if len(argv) > 1 && (argv[1] == "opencode-controlled" || argv[1] == agentinit.TypedCommand) {
 		return true
 	}
 	switch filepath.Base(argv[0]) {

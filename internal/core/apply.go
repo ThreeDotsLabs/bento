@@ -89,7 +89,7 @@ func ApplyAt(s *State, cmd Command, now time.Time) ([]Event, error) {
 	a.prunePings()
 	a.settleShellGrants()
 	a.settleHistory()
-	a.settleRolling()
+	a.settleRolling(cmd)
 	a.settleReminders()
 	a.noteUsageTab()
 	if s.boardInputs() != settled {
@@ -558,7 +558,7 @@ func (a *applier) apply(cmd Command) error {
 		if p.StartErrorWaits {
 			p.StartError, p.StartErrorWaits = "", false
 		}
-		a.emit(PaneRestartRequested{PaneID: c.PaneID, Retry: c.Retry})
+		a.emit(PaneRestartRequested{PaneID: c.PaneID, Retry: c.Retry, Cause: c.Cause})
 		return nil
 	case AttachAgent:
 		return a.attachAgent(c)
@@ -634,6 +634,15 @@ func (a *applier) apply(cmd Command) error {
 		}
 		p.StartError, p.StartErrorFile, p.StartErrorConversation, p.StartErrorTools = c.Error, c.File, c.Conversation, c.Tools
 		p.StartErrorWaits = c.Waits && c.Error != ""
+		p.StartErrorRow = ""
+		if c.Error != "" {
+			p.StartErrorRow = c.Row
+		}
+		if p.StartErrorWaits {
+			if at, ok := a.s.idxPane(c.PaneID); ok {
+				a.s.Spaces[at.sp].FileAside = ""
+			}
+		}
 		p.StartErrorAttach = c.Attach && c.Error != ""
 		p.StartErrorStopped = c.StoppedForMove && c.Error != ""
 		p.StartErrorOutput = ""
@@ -659,7 +668,7 @@ func (a *applier) apply(cmd Command) error {
 		p.NoEffort = c.NoEffort
 		if p.AgentID != "" {
 			if ag := a.s.agent(p.AgentID); ag != nil {
-				ag.Ready, ag.StartedAt = false, c.At
+				ag.Ready, ag.StartedAt, ag.HookCheck = false, c.At, HookCheck{}
 			}
 		}
 		a.emit(PaneChanged{c.PaneID})
@@ -1341,6 +1350,9 @@ func (a *applier) apply(cmd Command) error {
 	if err := a.applyChanges(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
+	if err := a.applyFileState(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
 	if err := a.applyRun(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
@@ -1521,10 +1533,16 @@ func (a *applier) apply(cmd Command) error {
 	if err := a.applyUsageTab(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
+	if err := a.applyWhatsNewTab(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
 	if err := a.applyGitHubTab(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
 	if err := a.applyCommitTab(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
+	if err := a.applyBranchHistory(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
 	if err := a.applyOverview(cmd); !errors.Is(err, ErrUnknownCommand) {
@@ -1922,13 +1940,19 @@ func (a *applier) newWorktree(c NewWorktree) error {
 	if err := a.checkOnRemEnv(c); err != nil {
 		return err
 	}
-	if c.Parent != "" {
-		if psp, _ := a.s.worktree(c.Parent); psp == nil || psp.ID != sp.ID {
+	for _, from := range []ID{c.Parent, c.StartFrom} {
+		if from == "" {
+			continue
+		}
+		if psp, _ := a.s.worktree(from); psp == nil || psp.ID != sp.ID {
 			return ValidationError{"the worktree it is made from is not in this space"}
 		}
 	}
 	if c.FromDefault && (strings.TrimSpace(c.Base) != "" || c.PullRequest > 0 || c.Existing) {
 		return ValidationError{"a worktree from the default branch has no other base"}
+	}
+	if c.StartFrom != "" && (c.FromDefault || strings.TrimSpace(c.Base) != "" || c.PullRequest > 0 || c.Existing) {
+		return ValidationError{"a worktree from another worktree's commit has no other base"}
 	}
 	remote := ""
 	if c.PullRequest < 0 {
@@ -1960,7 +1984,7 @@ func (a *applier) newWorktree(c NewWorktree) error {
 	}
 	a.emit(WorktreeRequested{MoveOf: moveOf, SpaceID: sp.ID, MainID: sp.Worktrees[0].ID, Branch: branch, Base: base, PullRequest: c.PullRequest, Remote: remote, Repo: strings.TrimSpace(c.Repo),
 		Head: strings.TrimSpace(c.Head), HeadRepo: strings.TrimSpace(c.HeadRepo), Existing: c.Existing, Tab: c.Tab, Prompt: strings.TrimSpace(c.Prompt), Images: ImagesIn(c.Prompt, c.Images),
-		Effort: c.Effort, Agent: strings.TrimSpace(c.Agent), Model: c.Model, Parent: c.Parent, FromDefault: c.FromDefault, Background: c.Background, NoTab: c.NoTab, Moves: c.Moves, RemEnv: c.RemEnv, Sandbox: c.Sandbox, Account: c.Account, Sheet: c.Sheet})
+		Effort: c.Effort, Agent: strings.TrimSpace(c.Agent), Model: c.Model, Parent: c.Parent, FromDefault: c.FromDefault, StartFrom: c.StartFrom, Background: c.Background, NoTab: c.NoTab, Moves: c.Moves, RemEnv: c.RemEnv, Sandbox: c.Sandbox, Account: c.Account, Sheet: c.Sheet})
 	return nil
 }
 
@@ -1984,7 +2008,7 @@ func (a *applier) checkOnRemEnv(c NewWorktree) error {
 		from = "a pull request"
 	case c.Existing:
 		from = "a branch that exists"
-	case c.Parent != "" && !c.FromDefault:
+	case c.Parent != "" && !c.FromDefault, c.StartFrom != "":
 		from = "another worktree"
 	}
 	if why := h.StartWhy(from); from != "" && why != "" {
@@ -2106,6 +2130,9 @@ func (a *applier) importWorktrees(c ImportWorktrees) error {
 		}
 		wt := a.addWorktree(sp, f.Branch, f.Path)
 		wt.RemEnv = f.RemEnv
+		if _, asked := a.s.FirstTabs[firstTabKey(sp.ID, f.Branch)]; asked && f.Branch != "" {
+			wt.OwnBranch = f.Branch
+		}
 		if f.RemEnv != "" {
 			if dev := a.remEnvDevice(f.RemEnv); dev != "" {
 				wt.RemEnvFolder = RemEnvAgentFolder(dev, wt.ID)
@@ -2402,6 +2429,8 @@ func (a *applier) newPane(h TabHome, tabID ID, kind PaneKind, command, sessionID
 		pane.Name = "performance"
 	case PaneUsage:
 		pane.Name = "usage"
+	case PaneWhatsNew:
+		pane.Name = "whats-new"
 	case PaneFeedback:
 		pane.Name = "feedback"
 	case PanePushed:

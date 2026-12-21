@@ -14,6 +14,7 @@ type aheadOwnCheck struct {
 	dst, branch, own, place string
 	left                    []git.Oid
 	tries                   []core.StoppedTry
+	mac                     string
 	unrecorded              bool
 }
 
@@ -35,6 +36,7 @@ func (a *App) aheadOwnCheckOf(run *continueRun, own, target core.Worktree) *ahea
 	return &aheadOwnCheck{dst: expandHome(a.Files, target.Path), branch: target.Branch, own: own.Branch, place: a.State.PlaceName(target.RemEnv),
 		left:       ownTips(own, target.RemEnv, target.Branch, a.State.StoppedTriesHeld(sp.ID, target.RemEnv, run.caller, pc.From)),
 		tries:      a.State.StoppedTries(sp.ID, target.RemEnv, run.caller, pc.From),
+		mac:        expandHome(a.Files, sp.Path),
 		unrecorded: run.unrecorded}
 }
 
@@ -88,7 +90,7 @@ func (a *App) aheadOwnFound(ctx context.Context, c *aheadOwnCheck, head string) 
 	if there == "" || there == head {
 		return nil, nil
 	}
-	own, err := hasOwnCommits(ctx, dst, git.Oid(there), c.left, dst, git.Oid(head))
+	own, err := hasOwnCommits(ctx, dst, git.Oid(there), c.left, dst, git.Oid(head), a.macRepoAt(c.mac))
 	if err != nil || !own {
 		return nil, err
 	}

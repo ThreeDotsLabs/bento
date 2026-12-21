@@ -76,6 +76,9 @@ func (a *App) reattachHelperAgent(now time.Time, paneID core.ID) {
 		}
 		a.Analytics.CountBy(analytics.Bento, func(u *reportpb.Usage) { u.KeepRunning.AgentsFoundAgain++ })
 		a.logHelper(helperEvent{Event: helperFoundAgain, Pane: paneID, Term: had})
+		if a.helperRun.serverOf(paneID) != "" {
+			a.post(func() { a.attachKeptServerAgain(paneID) })
+		}
 		relay := a.helperRun.relayAddr()
 		a.background(func() { a.proveKept(relay, paneID) })
 		return had, nil
@@ -209,8 +212,16 @@ func (a *App) restoreKeptAgent(paneID core.ID) (mcpStart, bool) {
 		return a.restoreKeptTab(sp, wt, p)
 	case p.Kind == core.PaneShell && p.AgentID != "":
 		return a.restoreKeptTyped(sp, wt, p)
+	case p.Kind == core.PaneShell:
+		a.restoreKeptShell(sp, p)
 	}
 	return mcpStart{}, false
+}
+
+func (a *App) restoreKeptShell(sp core.Space, p core.Pane) {
+	if sb := a.typedSandbox(sp, p); listedAddresses(sb) {
+		a.setShellTunnel(p.ID, tunnelRuleOf(sb))
+	}
 }
 
 func (a *App) restoreKeptTab(sp core.Space, wt core.Worktree, p core.Pane) (mcpStart, bool) {
@@ -226,11 +237,11 @@ func (a *App) restoreKeptTab(sp core.Space, wt core.Worktree, p core.Pane) (mcpS
 	}
 	a.registerStart(p.ID, sp, startRegs{kind: kind, sb: sb, others: others, kept: true})
 	if !sb.On() {
-		return a.restoreOwnMCP(p.ID, sp, wt, kind, dir), true
+		return a.restoreOwnMCP(p.ID, sp, wt, kind, dir, codexRouteOf(kind, codexWhere{controlled: a.controlled(kind, kind.Name()), helper: true})), true
 	}
-	st := a.mcpStartFor(p.ID, sp, wt, kind, dir, true, sb.Home == core.HomeShared)
+	st := a.mcpStartFor(p.ID, sp, wt, kind, dir, true, sb.Home == core.HomeShared, codexRouteOf(kind, codexWhere{sandboxed: true}))
 	st.base, st.running = a.keptMCPBase(), true
-	st.macLocalhost = sb.Type == core.SandboxMac
+	st.macLocalhost = sandbox.SharesMacLocalhost(sb)
 	if sb.Type.Containers() {
 		st.managed = false
 	}
@@ -239,7 +250,8 @@ func (a *App) restoreKeptTab(sp core.Space, wt core.Worktree, p core.Pane) (mcpS
 
 func (a *App) restoreKeptTyped(sp core.Space, wt core.Worktree, p core.Pane) (mcpStart, bool) {
 	kind := a.keptKind(p.ID)
-	if kind == core.AgentOpencode {
+	if agent.KeepsServer(kind, kind.Name()) {
+		a.restoreKeptTypedServer(p.ID)
 		return mcpStart{}, false
 	}
 	sb := a.typedSandbox(sp, p)
@@ -251,11 +263,26 @@ func (a *App) restoreKeptTyped(sp core.Space, wt core.Worktree, p core.Pane) (mc
 	if dir == "" {
 		dir = dirOrHome(a.Files, wt.Path)
 	}
-	return a.restoreOwnMCP(p.ID, sp, wt, kind, dir), true
+	return a.restoreOwnMCP(p.ID, sp, wt, kind, dir, codexRouteOf(kind, codexWhere{typed: true, helper: true})), true
 }
 
-func (a *App) restoreOwnMCP(pane core.ID, sp core.Space, wt core.Worktree, kind core.AgentKind, dir string) mcpStart {
-	st := a.mcpStartFor(pane, sp, wt, kind, dir, false, true)
+func (a *App) restoreKeptTypedServer(pane core.ID) {
+	dir, fsys := a.keptServerDir(pane), a.Files
+	a.background(func() {
+		password := readKeptPassword(fsys, dir)
+		a.post(func() {
+			if password == "" {
+				a.apply(a.now(), core.DetachAgent{PaneID: pane})
+				return
+			}
+			a.helperRun.setServer(pane, password)
+			a.attachKeptServerAgain(pane)
+		})
+	})
+}
+
+func (a *App) restoreOwnMCP(pane core.ID, sp core.Space, wt core.Worktree, kind core.AgentKind, dir string, route codexRoute) mcpStart {
+	st := a.mcpStartFor(pane, sp, wt, kind, dir, false, true, route)
 	st.base, st.running = a.keptMCPBase(), true
 	a.registerOwnMCP(&st, a.managedMCPOn())
 	return st

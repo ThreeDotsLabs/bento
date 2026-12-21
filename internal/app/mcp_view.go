@@ -14,6 +14,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/said"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
 
 type mcpViews struct {
@@ -197,10 +198,10 @@ func (a *App) planMCPSpace(space core.ID, kind core.AgentKind) {
 			wt = w
 		}
 	}
-	sandboxed := sp.Sandbox.On() && (kind == core.AgentClaude || kind == core.AgentCodex)
+	sandboxed := sp.Sandbox.On() && core.AgentRunsIn(kind.Name(), sp.Sandbox.Type)
 	own := !sandboxed || sp.Sandbox.Type != core.SandboxMac && sp.Sandbox.Home == core.HomeShared
-	st := a.mcpStartFor("", sp, wt, kind, expandPath(a.Files, wt.Path), sandboxed, own)
-	st.macLocalhost = sp.Sandbox.Type == core.SandboxMac
+	st := a.mcpStartFor("", sp, wt, kind, expandPath(a.Files, wt.Path), sandboxed, own, codexRouteOf(kind, codexWhere{sandboxed: sandboxed, controlled: a.controlled(kind, kind.Name()), helper: a.keepsCodex(kind, kind.Name())}))
+	st.macLocalhost = sandbox.SharesMacLocalhost(sp.Sandbox)
 	if st.managed {
 		st.sandboxed = false
 	}

@@ -31,10 +31,18 @@ type SignIns interface {
 	RetrySignIn()
 	OpenSignInLink()
 	SignInCode(code string)
+	OwnSignIns(id core.ID) []core.ProviderConnection
 	SignInProblem(id core.ID) string
 }
 
 func (u *UI) SetSignIns(s SignIns) { u.signIns = s }
+
+func (u *UI) OwnSignIns(id core.ID) []core.ProviderConnection {
+	if u.signIns == nil {
+		return nil
+	}
+	return u.signIns.OwnSignIns(id)
+}
 
 func (u *UI) SignInProblem(id core.ID) string {
 	if u.signIns == nil {
@@ -80,18 +88,26 @@ func SignInHead(program string) (title, lead string, points [][2]string) {
 }
 
 func signInBrand(program string) string {
-	if program == "Codex" {
+	switch program {
+	case "Codex":
 		return "ChatGPT"
+	case opencodeProgram:
+		return opencodeProgram
 	}
 	return "Claude"
 }
 
 func signInCommand(program string) string {
-	if program == "Codex" {
+	switch program {
+	case "Codex":
 		return "codex"
+	case opencodeProgram:
+		return "opencode"
 	}
 	return "claude"
 }
+
+const opencodeProgram = "OpenCode"
 
 type signInMark int
 
@@ -116,6 +132,7 @@ type SignInBody struct {
 	Mark                     signInMark
 	Command, ClaudeLine      string
 	Screen, Live, Grey, Fold bool
+	Term                     bool
 	Buttons                  []signInButton
 }
 
@@ -131,8 +148,11 @@ func (u *UI) SignInBodyOf(v core.SignInView) SignInBody {
 	}
 	acc, prog, cmd := v.Account.Name, v.Program, signInCommand(v.Program)
 	page := "claude.ai"
-	if prog == "Codex" {
+	switch prog {
+	case "Codex":
 		page = "auth.openai.com"
+	case opencodeProgram:
+		page = "the provider's page"
 	}
 	cancel := signInButton{ID: "btn:sign-in-cancel", Label: "Cancel", Do: do(SignIns.CancelSignInSheet)}
 	retry := signInButton{ID: "btn:sign-in-retry", Label: "Try Again", Chord: keymap.Spell("⌘↩"), Primary: true, Do: do(SignIns.RetrySignIn)}
@@ -143,6 +163,11 @@ func (u *UI) SignInBodyOf(v core.SignInView) SignInBody {
 			u.pendingCopy = text
 			u.WakeAt(u.now)
 		}}
+	}
+	if v.Terminal {
+		if b, ok := ownSignInBody(v, cancel, startPrimary, do); ok {
+			return b
+		}
 	}
 	var b SignInBody
 	switch v.State {
@@ -243,10 +268,13 @@ func signInWorksLine(v core.SignInView) string {
 }
 
 func installCommand(program string) string {
-	if program == "Codex" {
-		return "npm install -g @openai/codex"
+	for _, k := range core.BuiltInAgents {
+		if f, _ := core.FactsOf(k); f.Display == program {
+			return f.InstallLine
+		}
 	}
-	return "curl -fsSL https://claude.ai/install.sh | bash"
+	f, _ := core.FactsOf(core.DefaultAgent)
+	return f.InstallLine
 }
 
 const signInSheetWidth unit.Dp = asksheet.MaxWidth
@@ -285,7 +313,9 @@ func (u *UI) layoutSignInSheet(gtx layout.Context) {
 		event.Op(gtx.Ops, &st.tag)
 		u.NoTabStop(&st.tag)
 		if focus {
-			if body.Live {
+			if body.Term && body.Live {
+				u.Term.Refocus = core.SignInTermID
+			} else if body.Live {
 				gtx.Execute(key.FocusCmd{Tag: &st.code})
 			} else {
 				gtx.Execute(key.FocusCmd{Tag: &st.tag})
@@ -297,6 +327,9 @@ func (u *UI) layoutSignInSheet(gtx layout.Context) {
 			kit.Vspace(10),
 			layout.Rigid(u.signInStateBox(v, body)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if body.Term {
+					return layout.Inset{Top: 10}.Layout(gtx, u.signInTermView(body))
+				}
 				if !body.Screen && !body.Fold {
 					return layout.Dimensions{}
 				}
@@ -369,6 +402,9 @@ func (u *UI) signInEscape() bool {
 
 func (u *UI) signInHeadView(v core.SignInView) layout.Widget {
 	title, lead, points := SignInHead(v.Program)
+	if v.Terminal {
+		title, lead, points = ownSignInHead(v)
+	}
 	return func(gtx layout.Context) layout.Dimensions {
 		children := []layout.FlexChild{
 			layout.Rigid(u.Area("sign-in:title", u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, title).Layout)),
@@ -407,6 +443,9 @@ func (u *UI) signInPara(id, s string, ink kit.Colour, size unit.Sp) layout.Widge
 
 func (u *UI) signInStateBox(v core.SignInView, b SignInBody) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
+		if b.Title == "" {
+			return layout.Dimensions{}
+		}
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
 				kit.GroupFace(gtx, gtx.Constraints.Min)

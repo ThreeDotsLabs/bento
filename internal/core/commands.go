@@ -82,6 +82,7 @@ type NewWorktree struct {
 	Existing       bool
 	FromDefault    bool
 	Parent         ID
+	StartFrom      ID
 	Effort         string
 	Agent          string
 	Model          string
@@ -249,7 +250,17 @@ type RestartPane struct {
 	PaneID  ID
 	Stopped bool
 	Retry   bool
+	Cause   RestartCause
 }
+
+type RestartCause string
+
+const (
+	RestartAsked        RestartCause = ""
+	RestartAfterAnswer  RestartCause = "answer"
+	RestartAfterSetting RestartCause = "setting"
+	RestartAfterAccount RestartCause = "account"
+)
 
 type RenamePane struct {
 	ID   ID
@@ -504,6 +515,7 @@ type SetPaneStart struct {
 	Error          string
 	At             time.Time
 	File           string
+	Row            string
 	ManagedMCP     bool
 	NoEffort       string
 	Conversation   bool

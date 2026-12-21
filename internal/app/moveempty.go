@@ -94,14 +94,11 @@ func (a *App) moveEmptyWorktree(now time.Time, ev core.MoveEmptyWorktreeRequeste
 				return
 			}
 			key := createKey(sp.ID, branch)
-			if a.conc.worktrees == nil {
-				a.conc.worktrees = map[string]pendingWorktree{}
-			}
 			if _, busy := a.conc.worktrees[key]; busy {
 				fail(fmt.Errorf("another change creates %s already", branch))
 				return
 			}
-			a.conc.worktrees[key] = pendingWorktree{
+			a.pendTask(key, pendingWorktree{
 				done: func(err error) {
 					if err != nil {
 						fail(err)
@@ -112,13 +109,14 @@ func (a *App) moveEmptyWorktree(now time.Time, ev core.MoveEmptyWorktreeRequeste
 					a.moveRecordSaid(a.emptyRun(ev.WorktreeID), "mark the folder made", a.Dispatch(a.now(), core.MarkMadeFor{WorktreeID: made, Mark: &mark}))
 					a.markEmptyMadeHead(ev, made, func() { a.moveEmptyMade(ev, made, prior, true) })
 				},
-			}
+			})
 			if there, open, _, _ := a.State.MoveThere(sp.ID, ev.RemEnv, branch); open {
 				delete(a.conc.worktrees, key)
 				a.moveEmptyMade(ev, there.ID, prior, there.MadeFor != nil && there.MadeFor.Move == moveID)
 				return
 			}
-			nw := core.NewWorktree{SpaceID: sp.ID, Branch: branch, NoTab: true, Background: true, Moves: true, Base: "", FromDefault: true, RemEnv: ev.RemEnv}
+			nw := core.NewWorktree{SpaceID: sp.ID, Branch: branch, NoTab: true, Background: true, Moves: true, RemEnv: ev.RemEnv}
+			nw.StartFrom, nw.FromDefault = startFromIn(a.State, ev.WorktreeID, ev.RemEnv)
 			if err := a.Dispatch(a.now(), nw); err != nil {
 				delete(a.conc.worktrees, key)
 				fail(err)

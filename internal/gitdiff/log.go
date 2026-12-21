@@ -13,6 +13,7 @@ type Commit struct {
 	Author     string
 	When       time.Time
 	Paths      []string
+	Merge      bool
 }
 
 func Log(ctx context.Context, r git.Repo, base, head string) ([]Commit, error) {
@@ -34,7 +35,7 @@ func logOf(ctx context.Context, r git.Repo, base, head string, files bool) ([]Co
 	}
 	commits := make([]Commit, 0, len(log))
 	for _, c := range log {
-		cm := Commit{OID: string(c.Oid), Short: c.Short, Author: c.Author.Name, When: c.Committer.When, Subject: c.Subject}
+		cm := Commit{OID: string(c.Oid), Short: c.Short, Author: c.Author.Name, When: c.Committer.When, Subject: c.Subject, Merge: len(c.Parents) > 1}
 		for _, f := range c.Files {
 			cm.Paths = append(cm.Paths, f.Path)
 			if f.OldPath != "" {

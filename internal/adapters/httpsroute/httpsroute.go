@@ -15,6 +15,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/said"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/netgate"
 )
 
 func AnthropicHost(host string) bool {
@@ -73,37 +75,29 @@ func billingPath(p string) bool {
 const (
 	NetOpen    = "open"
 	NetHost    = "host"
-	NetNoLocal = "nolocal"
-	NetListed  = "listed"
+	NetNoLocal = string(netgate.NoLocal)
+	NetListed  = string(netgate.Listed)
 )
 
 type TunnelRule struct {
-	Mode   string
-	Except []string
-	Ports  []int
+	Mode    string
+	Except  []string
+	Ports   []int
+	LAN     bool
+	SignIns []string
+	Reach   func(ctx context.Context, host string, port int) (net.Conn, error) `json:"-"`
+}
+
+func (r TunnelRule) signsInAt(host string) bool {
+	for _, h := range r.SignIns {
+		if strings.EqualFold(h, host) {
+			return true
+		}
+	}
+	return false
 }
 
 var Anywhere = TunnelRule{Mode: NetOpen}
-
-var LocalRanges = cidrs("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10", "198.18.0.0/15", "0.250.250.0/24",
-	"fc00::/7", "fe80::/10")
-
-var neverRanges = cidrs("0.0.0.0/8", "224.0.0.0/4", "240.0.0.0/4",
-	"::/96", "ff00::/8", "2002::/16", "2001::/32", "100::/64")
-
-var nat64Ranges = cidrs("64:ff9b::/96", "64:ff9b:1::/48")
-
-func cidrs(rs ...string) []*net.IPNet {
-	var out []*net.IPNet
-	for _, r := range rs {
-		_, n, err := net.ParseCIDR(r)
-		if err != nil {
-			panic(err)
-		}
-		out = append(out, n)
-	}
-	return out
-}
 
 var OwnAddresses = func() []net.IP {
 	addrs, err := net.InterfaceAddrs()
@@ -119,24 +113,59 @@ var OwnAddresses = func() []net.IP {
 	return out
 }
 
+func (r TunnelRule) OnlyListed() bool {
+	p, _, ok := r.parts()
+	return ok && p.Internet == netgate.OnlyListed
+}
+
+func OwnCredentials(h http.Header, standIn string) bool {
+	for _, name := range []string{"Authorization", "X-Api-Key"} {
+		for _, v := range h.Values(name) {
+			if v != "" && !strings.Contains(v, standIn) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func Bearer(h http.Header) string {
+	v := h.Get("Authorization")
+	if len(v) > 7 && strings.EqualFold(v[:7], "bearer ") {
+		return strings.TrimSpace(v[7:])
+	}
+	return ""
+}
+
+func (r TunnelRule) parts() (p netgate.Parts, anywhere, ok bool) {
+	if r.Mode == NetOpen || r.Mode == NetHost {
+		return netgate.Parts{}, true, true
+	}
+	p, ok = netgate.Mode(r.Mode).Parts()
+	if r.LAN && p.Internet != netgate.OnlyListed {
+		p.Local = true
+	}
+	return p, ok && p.Internet == netgate.EveryPort && p.MacPorts && p.Local, ok
+}
+
 func (r TunnelRule) Allows(ip net.IP, port int) bool {
-	if ip == nil {
+	a, ok := netip.AddrFromSlice(ip)
+	if !ok {
 		return false
 	}
-	switch r.Mode {
-	case NetOpen, NetHost:
+	a = a.Unmap()
+	p, anywhere, known := r.parts()
+	switch {
+	case anywhere:
 		return true
-	case NetListed:
-		if port == 443 {
-			return true
-		}
-		return ip.IsLoopback() && containsInt(r.Ports, port)
-	case NetNoLocal:
-		ip = unwrapNAT64(ip)
-		if !ip.IsLoopback() && inRanges(neverRanges, ip) {
-			return false
-		}
-		if !ip.IsLoopback() && !ip.IsUnspecified() && !inRanges(LocalRanges, ip) && !own(ip) {
+	case !known:
+		return false
+	}
+	if port <= 0 || port > 65535 {
+		return false
+	}
+	if a.IsLoopback() || a.IsUnspecified() || own(ip) {
+		if p.MacPorts || containsInt(r.Ports, port) {
 			return true
 		}
 		for _, e := range r.Except {
@@ -146,23 +175,49 @@ func (r TunnelRule) Allows(ip net.IP, port int) bool {
 		}
 		return false
 	}
-	return false
-}
-
-func inRanges(ranges []*net.IPNet, ip net.IP) bool {
-	for _, n := range ranges {
-		if n.Contains(ip) {
-			return true
+	if r.LAN && p.Internet != netgate.OnlyListed {
+		v4 := a
+		if netgate.NAT64.Contains(a) {
+			b := a.As16()
+			v4 = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
+		}
+		for _, n := range netgate.NeverRanges {
+			if n.Contains(a) || n.Contains(v4) || own(v4.AsSlice()) {
+				return false
+			}
+		}
+		return p.Internet == netgate.EveryPort || port == 443
+	}
+	g := netgate.Gate{Mode: p.Mode()}
+	for _, e := range r.Except {
+		if ts, ok := netgate.ParseTarget(e, netip.Addr{}, lookupAddrs); ok {
+			g.Allow = append(g.Allow, ts...)
 		}
 	}
-	return false
+	allowed, _ := g.Check(a, uint16(port), true)
+	return allowed && !ownSpelled(a)
 }
 
-func unwrapNAT64(ip net.IP) net.IP {
-	if ip16 := ip.To16(); ip16 != nil && ip.To4() == nil && inRanges(nat64Ranges, ip16) {
-		return net.IPv4(ip16[12], ip16[13], ip16[14], ip16[15])
+func ownSpelled(a netip.Addr) bool {
+	if !netgate.NAT64.Contains(a) {
+		return false
 	}
-	return ip
+	b := a.As16()
+	return own(net.IPv4(b[12], b[13], b[14], b[15]))
+}
+
+func lookupAddrs(name string) ([]netip.Addr, error) {
+	ips, err := net.LookupIP(name)
+	if err != nil {
+		return nil, err
+	}
+	var out []netip.Addr
+	for _, ip := range ips {
+		if a, ok := netip.AddrFromSlice(ip); ok {
+			out = append(out, a.Unmap())
+		}
+	}
+	return out, nil
 }
 
 func own(ip net.IP) bool {
@@ -216,12 +271,25 @@ func exceptionMatches(e string, ip net.IP, port int) bool {
 var ErrBeyondSandbox = errors.New("beyond what the tab's sandbox reaches")
 
 func (r TunnelRule) Dial(ctx context.Context, host string, port int) (net.Conn, error) {
+	allows := r.Allows
+	if p, _, ok := r.parts(); ok && p.Internet == netgate.OnlyListed {
+		switch why := r.ListedRefuses(host, port); {
+		case why == "", port == 443 && r.signsInAt(host):
+			allows = func(ip net.IP, port int) bool { return r.Allows(ip, port) || listedAddrAllows(p, ip, port) }
+		case p.Local && netgate.LocalLets(host):
+		default:
+			return nil, ListedRefusal{Why: why}
+		}
+	}
+	if r.Reach != nil {
+		return r.Reach(ctx, host, port)
+	}
 	d := net.Dialer{Timeout: 15 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
 		h, _, err := net.SplitHostPort(address)
 		if err != nil {
 			return err
 		}
-		if !r.Allows(net.ParseIP(h), port) {
+		if !allows(net.ParseIP(h), port) {
 			return ErrBeyondSandbox
 		}
 		return nil
@@ -229,10 +297,43 @@ func (r TunnelRule) Dial(ctx context.Context, host string, port int) (net.Conn, 
 	return d.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 }
 
+type ListedRefusal struct{ Why string }
+
+func (e ListedRefusal) Error() string        { return ErrBeyondSandbox.Error() + ": " + e.Why }
+func (e ListedRefusal) Is(target error) bool { return target == ErrBeyondSandbox }
+
+const (
+	WhyNotListed     = netgate.WhyNotListed
+	WhyAddressListed = netgate.WhyAddressListed
+	WhyWildcard      = netgate.WhyWildcard
+	WhyModelHost     = netgate.WhyModelHost
+)
+
+func (r TunnelRule) ListedRefuses(host string, port int) string {
+	return netgate.ListedRefuses(r.Except, host, port)
+}
+
+func listedAddrAllows(p netgate.Parts, ip net.IP, port int) bool {
+	a, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return false
+	}
+	a = a.Unmap()
+	if a.IsLoopback() || a.IsUnspecified() || own(ip) || ownSpelled(a) {
+		return p.MacPorts
+	}
+	allowed, why := netgate.Gate{Mode: p.Mode()}.Check(a, uint16(port), true)
+	return allowed || why == netgate.WhyOnly
+}
+
 func NotOpened(who, host string, port int, err error) string {
 	to := host
 	if port != 443 {
 		to = net.JoinHostPort(host, strconv.Itoa(port))
+	}
+	var listed ListedRefusal
+	if errors.As(err, &listed) {
+		return who + " didn't connect to " + to + ": " + listed.Why
 	}
 	if errors.Is(err, ErrBeyondSandbox) {
 		return who + " didn't connect to " + to + ": it is " + ErrBeyondSandbox.Error()

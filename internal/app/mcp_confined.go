@@ -29,9 +29,7 @@ func (a *App) mcpClientFor(t mcp.Target) *http.Client {
 }
 
 func (a *App) tunnelRuleOfPane(pane core.ID) (tunnelRule, bool) {
-	a.keys.mu.Lock()
-	defer a.keys.mu.Unlock()
-	b, ok := a.keys.panes[pane]
+	b, _, ok := a.tunnelBinding(pane)
 	return b.net, ok
 }
 

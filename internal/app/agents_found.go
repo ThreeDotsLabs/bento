@@ -72,6 +72,10 @@ func (a *App) RefreshInstalledAgents() {
 }
 
 func (a *App) findProgram(word string) string {
+	return a.findProgramOn(word, a.userShellEnv())
+}
+
+func (a *App) findProgramOn(word string, shellEnv []string) string {
 	if home, err := a.Files.UserHomeDir(); err == nil {
 		dirs := []string{filepath.Join(home, ".local", "bin")}
 		if word == string(core.AgentOpencode) {
@@ -84,7 +88,7 @@ func (a *App) findProgram(word string) string {
 		}
 	}
 	path := a.Files.Getenv("PATH")
-	for _, kv := range a.userShellEnv() {
+	for _, kv := range shellEnv {
 		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
 			path = v
 		}

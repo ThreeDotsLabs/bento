@@ -63,6 +63,10 @@ func ToolStop(space, name, spec string, side core.ChangeSide, p tools.Problem, f
 	case tools.UnknownTool:
 		const rule = " It isn't one of bento's own picks, and a tool from mise's registry is installed only once its files are frozen by their hashes."
 		switch {
+		case tools.ReservedName(name) != "":
+			st.Title = name + " can't be a space's tool"
+			st.Say = has + " " + tools.ReservedName(name) + "."
+			st.Fixes = []core.StopFix{remove, open}
 		case find.Err != "":
 			st.Title = name + " isn't frozen yet"
 			st.Say = has + rule + " bento couldn't look in mise's registry: " + find.Err + "."

@@ -52,6 +52,10 @@ func (s *State) UpdateEffectOf(place ID, from, to semver.Version, table []Change
 	return e
 }
 
+func (e UpdateEffect) KeepsEverything() bool {
+	return !e.AtOnce && len(e.Panes) == 0
+}
+
 func (e UpdateEffect) Agents() int {
 	n := 0
 	for _, p := range e.Panes {

@@ -39,6 +39,7 @@ type Caller struct {
 	Places              bool
 	Kept                bool
 	Env                 core.AgentEnv
+	ChangeWords         string
 }
 
 func (c Caller) Agent() bool { return c.ID != core.CallerConcierge }

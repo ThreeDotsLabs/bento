@@ -187,53 +187,57 @@ func (a *App) serveSandboxServers(pane core.ID, w http.ResponseWriter, req *http
 	servers := mcp.ParseServers(raw, mcp.FromSandbox)
 	base := "http://" + req.Host + strings.TrimSuffix(req.URL.Path, agent.MCPSandboxPath)
 	out := agent.SandboxProxied{Servers: map[string]any{}}
-	r := a.mcpRT()
 	_ = a.onLoop(req.Context(), func() {
-		old, ok := r.pane(pane)
-		if !ok {
-			return
-		}
-		if _, bound := a.tunnelRuleOfPane(pane); !bound {
-			return
-		}
-		var fresh []mcp.Server
-		for _, s := range servers {
-			if _, taken := old.targets[s.Name]; !taken && s.Remote() {
-				fresh = append(fresh, s)
-			}
-		}
-		uses := mcp.Plan(fresh, mcp.Facts{Sandboxed: true, OwnConfig: true, Settings: old.settings})
-		p := *old
-		p.targets, p.urls = maps.Clone(old.targets), maps.Clone(old.urls)
-		if p.targets == nil {
-			p.targets = map[string]mcp.Target{}
-		}
-		if p.urls == nil {
-			p.urls = map[string]string{}
-		}
-		proxied := map[string]string{}
-		var shown []core.MCPServerUse
-		for _, u := range uses {
-			shown = append(shown, useShown(u))
-			if u.Route != mcp.ThroughBento {
-				continue
-			}
-			p.targets[u.Name] = mcp.Target{Caller: string(pane), Worktree: string(p.worktree), Space: string(p.space), Server: u.Server, Hold: u.Hold == mcp.HeldByProxy}
-			p.urls[mcp.ClaudeName(u.Name)] = u.URL
-			proxied[u.Name] = base + agent.MCPProxyPath + u.Name
-		}
-		r.mu.Lock()
-		if r.panes[pane] == old {
-			r.panes[pane] = &p
-		}
-		r.mu.Unlock()
-		out.Servers = agent.MCPKindOf(core.AgentClaude).Config(proxied)
-		if _, _, cur, exists := a.State.Pane(pane); exists && len(shown) > 0 {
-			a.apply(a.now(), core.SetPaneMCP{PaneID: pane, Uses: append(slices.Clone(cur.MCP), shown...)})
-		}
+		out.Servers = agent.MCPKindOf(core.AgentClaude).Config(a.proxyDeclared(pane, servers, base))
 	})
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+func (a *App) proxyDeclared(pane core.ID, servers []mcp.Server, base string) map[string]string {
+	proxied := map[string]string{}
+	r := a.mcpRT()
+	old, ok := r.pane(pane)
+	if !ok {
+		return proxied
+	}
+	if _, bound := a.tunnelRuleOfPane(pane); !bound {
+		return proxied
+	}
+	var fresh []mcp.Server
+	for _, s := range servers {
+		if _, taken := old.targets[s.Name]; !taken && s.Remote() {
+			fresh = append(fresh, s)
+		}
+	}
+	uses := mcp.Plan(fresh, mcp.Facts{Sandboxed: true, OwnConfig: true, Settings: old.settings})
+	p := *old
+	p.targets, p.urls = maps.Clone(old.targets), maps.Clone(old.urls)
+	if p.targets == nil {
+		p.targets = map[string]mcp.Target{}
+	}
+	if p.urls == nil {
+		p.urls = map[string]string{}
+	}
+	var shown []core.MCPServerUse
+	for _, u := range uses {
+		shown = append(shown, useShown(u))
+		if u.Route != mcp.ThroughBento {
+			continue
+		}
+		p.targets[u.Name] = mcp.Target{Caller: string(pane), Worktree: string(p.worktree), Space: string(p.space), Server: u.Server, Hold: u.Hold == mcp.HeldByProxy}
+		p.urls[mcp.ClaudeName(u.Name)] = u.URL
+		proxied[u.Name] = base + agent.MCPProxyPath + u.Name
+	}
+	r.mu.Lock()
+	if r.panes[pane] == old {
+		r.panes[pane] = &p
+	}
+	r.mu.Unlock()
+	if _, _, cur, exists := a.State.Pane(pane); exists && len(shown) > 0 {
+		a.apply(a.now(), core.SetPaneMCP{PaneID: pane, Uses: append(slices.Clone(cur.MCP), shown...)})
+	}
+	return proxied
 }
 
 func (a *App) serverForbade(t mcp.Target, why mcp.Refusal) {

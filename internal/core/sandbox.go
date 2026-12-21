@@ -46,6 +46,10 @@ func SandboxTypeByKey(key string) (SandboxType, bool) {
 
 func (t SandboxType) Containers() bool { return t == SandboxDocker || t == SandboxVM }
 
+func (t SandboxType) BringsAgent() bool {
+	return t == SandboxDocker || t == SandboxVM
+}
+
 func (t SandboxType) Key() string {
 	if t == SandboxNone {
 		return "none"
@@ -118,6 +122,135 @@ const (
 	NetHost    NetworkMode = "host"
 	NetListed  NetworkMode = "listed"
 )
+
+type NetInternet string
+
+const (
+	InternetEveryPort NetInternet = "every-port"
+	InternetHTTPS     NetInternet = "https"
+	InternetListed    NetInternet = "listed-addresses"
+)
+
+var NetInternets = []NetInternet{InternetListed, InternetHTTPS, InternetEveryPort}
+
+type NetParts struct {
+	Internet NetInternet
+	MacPorts bool
+	Local    bool
+	Host     bool
+}
+
+var netPresets = map[NetworkMode]NetParts{
+	NetOpen:    {Internet: InternetEveryPort, MacPorts: true, Local: true},
+	NetNoLocal: {Internet: InternetEveryPort},
+	NetListed:  {Internet: InternetHTTPS},
+	NetHost:    {Internet: InternetEveryPort, MacPorts: true, Local: true, Host: true},
+}
+
+const (
+	netPartMac   = "mac-ports"
+	netPartLocal = "local-network"
+)
+
+func (m NetworkMode) Parts() (NetParts, bool) {
+	if p, ok := netPresets[m]; ok {
+		return p, true
+	}
+	words := strings.Split(string(m), "+")
+	p := NetParts{Internet: NetInternet(words[0])}
+	if !slices.Contains(NetInternets, p.Internet) {
+		return NetParts{}, false
+	}
+	for _, w := range words[1:] {
+		switch w {
+		case netPartMac:
+			p.MacPorts = true
+		case netPartLocal:
+			p.Local = true
+		default:
+			return NetParts{}, false
+		}
+	}
+	if p.Mode() != m {
+		return NetParts{}, false
+	}
+	return p, true
+}
+
+func (p NetParts) Mode() NetworkMode {
+	if p.Host {
+		return NetHost
+	}
+	if p.Internet == "" {
+		p.Internet = InternetEveryPort
+	}
+	for m, pre := range netPresets {
+		if pre == p {
+			return m
+		}
+	}
+	s := string(p.Internet)
+	if p.MacPorts {
+		s += "+" + netPartMac
+	}
+	if p.Local {
+		s += "+" + netPartLocal
+	}
+	return NetworkMode(s)
+}
+
+func (p NetParts) Normal() NetParts {
+	if p.Host {
+		return netPresets[NetHost]
+	}
+	if p.Internet == "" {
+		p.Internet = InternetEveryPort
+	}
+	return p
+}
+
+func (p NetParts) Open() bool {
+	return p.Host || p.Internet == InternetEveryPort && p.MacPorts && p.Local
+}
+
+func (p NetParts) Preset() bool {
+	_, ok := netPresets[p.Mode()]
+	return ok
+}
+
+func LevelRank(l NetInternet) int { return slices.Index(NetInternets, l) }
+
+func (p NetParts) Looser(q NetParts) bool {
+	p, q = p.Normal(), q.Normal()
+	switch {
+	case p.Host && !q.Host:
+		return true
+	case q.Host:
+		return false
+	}
+	return LevelRank(p.Internet) > LevelRank(q.Internet) || p.MacPorts && !q.MacPorts || p.Local && !q.Local
+}
+
+func (sb Sandbox) NetParts() (NetParts, bool) {
+	return sb.Net().Parts()
+}
+
+func (t SandboxType) PresetNetwork() NetworkMode {
+	switch t {
+	case SandboxMac:
+		return NetOpen
+	case SandboxDocker, SandboxVM:
+		return NetNoLocal
+	}
+	return NetUnset
+}
+
+func (sb Sandbox) Net() NetworkMode {
+	if sb.Network != NetUnset || !sb.On() {
+		return sb.Network
+	}
+	return sb.Type.PresetNetwork()
+}
 
 type NetException struct {
 	Address string `json:"address"`
@@ -476,6 +609,10 @@ const (
 
 func (sb Sandbox) On() bool { return sb.Type != SandboxNone }
 
+func (sb Sandbox) AgentsWriteGitConfig() bool {
+	return sb.Type.Containers() && sb.Git == GitCommit
+}
+
 type ConversationPlace uint8
 
 const (
@@ -485,12 +622,11 @@ const (
 )
 
 func (sb Sandbox) Conversations(kind AgentKind) ConversationPlace {
+	f, _ := FactsOf(kind)
 	switch {
 	case !sb.On():
 		return ConversationsShared
-	case kind == AgentCodex:
-		return ConversationsCarried
-	case kind == AgentOpencode:
+	case f.ConversationsOwnFolder:
 		return ConversationsCarried
 	case sb.Type == SandboxMac && sb.Home == HomeNone:
 		return ConversationsCarried
@@ -501,13 +637,8 @@ func (sb Sandbox) Conversations(kind AgentKind) ConversationPlace {
 }
 
 func (sb Sandbox) ConversationsKeptIn(kind AgentKind) string {
-	switch kind {
-	case AgentCodex:
-		return "Codex state"
-	case AgentOpencode:
-		return "OpenCode database"
-	}
-	return "sandbox home"
+	f, _ := FactsOf(kind)
+	return f.ConversationsKeptIn
 }
 
 func (sb Sandbox) ConversationsApartWhy() string {
@@ -776,6 +907,7 @@ type PaneSandbox struct {
 	Unattached              bool       `json:"-"`
 	Env                     AgentEnv   `json:"-"`
 	Stop                    *StartStop `json:"-"`
+	Row                     string     `json:"-"`
 	Pending                 []GrantItem
 	Steps                   []StartStep
 	Began                   time.Time
@@ -1132,6 +1264,9 @@ func (a *applier) applySandbox(cmd Command) error {
 		}
 		was := sp.Sandbox
 		sp.Sandbox = c.Sandbox
+		if !sp.Sandbox.AgentsWriteGitConfig() {
+			sp.StartHooks = nil
+		}
 		a.emit(SpaceSandboxChanged{SpaceID: sp.ID, FromFile: c.FromFile, Project: c.Project, Was: was})
 		return nil
 	case LoosenSpaceNetwork:
@@ -1149,7 +1284,7 @@ func (a *applier) applySandbox(cmd Command) error {
 			return nil
 		case c.Allow == "":
 			next.Network, undo.Was = NetOpen, was.Network
-			title = sp.Name + "'s network is now Open"
+			title = sp.Name + "'s network is now Internet and your Mac's ports"
 		default:
 			next.Except = append(slices.Clone(was.Except), NetException{Address: c.Allow, Note: note})
 			title = sp.Name + "'s network now lets " + c.Allow + " through"
@@ -1373,9 +1508,7 @@ func checkSandbox(sb Sandbox) error {
 	default:
 		return ValidationError{"unknown setting for skills from your home folder " + string(sb.Skills)}
 	}
-	switch sb.Network {
-	case NetUnset, NetOpen, NetNoLocal, NetHost, NetListed:
-	default:
+	if _, ok := sb.Network.Parts(); !ok && sb.Network != NetUnset {
 		return ValidationError{"unknown network " + string(sb.Network)}
 	}
 	seen := map[string]bool{}
@@ -1447,5 +1580,15 @@ func underHome(p, home string) string {
 }
 
 func (sb Sandbox) NoNetworkOnRemEnv() bool {
-	return sb.Network == NetNoLocal || sb.Network == NetListed
+	p, ok := sb.NetParts()
+	return ok && !p.Open()
+}
+
+func (sb Sandbox) NetNeedsParts() bool {
+	p, ok := sb.NetParts()
+	if !ok || p.Open() {
+		return false
+	}
+	m := p.Mode()
+	return m != NetNoLocal && m != NetListed
 }

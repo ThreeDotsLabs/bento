@@ -952,7 +952,7 @@ func (u *UI) OutboxBar(ag core.Agent, now time.Time) uiview.SlotView {
 	if u.AgentExited(ag) || u.startStopped(ag) {
 		return u.outboxExitedBar(ag)
 	}
-	if silent := ag.StartedAt.Add(codeview.SilentAfter); !ag.Ready && !ag.StartedAt.IsZero() && now.Before(silent) {
+	if silent := ag.StartedAt.Add(core.SilentAfter); !ag.Ready && !ag.StartedAt.IsZero() && now.Before(silent) {
 		u.WakeAt(silent)
 	}
 	working := theme.StatusColor(core.Working)
@@ -960,14 +960,29 @@ func (u *UI) OutboxBar(ag core.Agent, now time.Time) uiview.SlotView {
 	if ag.StartAsks != "" {
 		sendNow.Off, sendNow.Do = "It would type into "+core.AgentKindOfName(ag.Name).Display()+"'s question", nil
 	}
+	actions := []uiview.StripAction{{Id: "outbox-bar-show", Label: "Show", Do: u.OpenOutboxPopup}}
+	if ag.Silent(now) {
+		actions = append(actions, u.hookCheckAction(ag))
+	}
 	return uiview.SlotView{
 		Strip: "outbox:" + string(ag.ID), Accent: working, Icon: u.icons.History, IconInk: working,
-		TextID: "outbox-bar", Text: u.OutboxText(ag, now), Ink: theme.Text,
-		Actions: []uiview.StripAction{
-			{Id: "outbox-bar-show", Label: "Show", Do: u.OpenOutboxPopup},
-			sendNow,
-		},
+		TextID: "outbox-bar", Text: u.OutboxText(ag, now), Note: u.OutboxNote(ag, now), Ink: theme.Text,
+		Actions: append(actions, sendNow),
 	}
+}
+
+func (u *UI) hookCheckAction(ag core.Agent) uiview.StripAction {
+	check := uiview.StripAction{Id: "outbox-bar-check", Label: "Check", Do: func() { u.sink.Push(core.CheckHooks{AgentID: ag.ID}) }}
+	pl, _ := u.State().PlaceOfPane(ag.PaneID)
+	switch {
+	case core.AgentKindOfName(ag.Name) == core.AgentOpencode:
+		check.Off, check.Do = "OpenCode reports through bento's controller, with no hook to check", nil
+	case pl.HookCheckWhy() != "":
+		check.Off, check.Do = pl.HookCheckWhy(), nil
+	case ag.HookCheck.Running:
+		check.Off, check.Do = "A check is under way", nil
+	}
+	return check
 }
 
 func (u *UI) startStopped(ag core.Agent) bool {

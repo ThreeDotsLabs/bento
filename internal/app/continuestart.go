@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -135,12 +136,6 @@ func (a *App) executeContinue(sc toolScope, now time.Time, sp core.Space, it cor
 		done.onErr(err)
 		return
 	}
-	if remEnv != "" {
-		if why := a.State.ContinueToRemEnvRefused(sc.pane); why != "" {
-			done.onErr(errors.New(why))
-			return
-		}
-	}
 	if _, own, _, ok := a.State.Pane(sc.pane); ok && (remEnv != "" || own.RemEnv != "") {
 		if ask.existing {
 			done.onErr(errors.New("in a remote environment your conversation goes on in a new worktree only, not one there already"))
@@ -250,15 +245,12 @@ func (a *App) beginContinue(now time.Time, sp core.Space, ask continueAsk, done 
 		}
 	}
 	key := createKey(sp.ID, ask.branch)
-	if a.conc.worktrees == nil {
-		a.conc.worktrees = map[string]pendingWorktree{}
-	}
 	if _, busy := a.conc.worktrees[key]; busy {
 		a.continueOver(run)
 		a.continueStopped(run, fmt.Errorf("another change creates %s already", ask.branch))
 		return
 	}
-	a.conc.worktrees[key] = pendingWorktree{
+	a.pendTask(key, pendingWorktree{
 		done: func(err error) {
 			if run.ended {
 				return
@@ -304,12 +296,11 @@ func (a *App) beginContinue(now time.Time, sp core.Space, ask continueAsk, done 
 			a.markMadeFor(run, wt, "")
 			a.continueReadTarget(run)
 		},
-	}
+	})
 	nw := core.NewWorktree{SpaceID: sp.ID, Branch: ask.branch, Base: ask.base, Parent: ask.parent, NoTab: true, Background: true, For: ask.caller, Moves: ask.pc.Moves}
-	if ask.remEnv != "" {
-		nw.RemEnv, nw.Base, nw.FromDefault = ask.remEnv, "", true
-	} else if _, own, _, ok := a.State.MovePane(ask.caller); ok && own.RemEnv != "" {
-		nw.Base, nw.FromDefault = "", true
+	if _, own, _, ok := a.State.MovePane(ask.caller); ask.remEnv != "" || ok && own.RemEnv != "" {
+		nw.RemEnv, nw.Base, nw.Parent = ask.remEnv, "", ""
+		nw.StartFrom, nw.FromDefault = startFromIn(a.State, own.ID, ask.remEnv)
 	}
 	if err := a.Dispatch(now, nw); err != nil {
 		delete(a.conc.worktrees, key)
@@ -320,6 +311,18 @@ func (a *App) beginContinue(now time.Time, sp core.Space, ask continueAsk, done 
 		}
 		a.worktreeFailFacts(sp, ask.branch, err, done)
 	}
+}
+
+func startFromIn(st *core.State, from core.ID, to core.ID) (core.ID, bool) {
+	if from == "" {
+		return "", true
+	}
+	if to != "" {
+		if h, ok := st.RemEnv(to); !ok || h.StartWhy("another worktree") != "" {
+			return "", true
+		}
+	}
+	return from, false
 }
 
 func (a *App) callerForks(caller core.ID, then func()) (ok, known bool) {
@@ -857,7 +860,9 @@ type continueSide struct {
 	head                       string
 	dirty                      []string
 	carry                      *carryPlan
+	export                     *conversationExport
 	join                       *joinTake
+	dstSpace                   core.Space
 	onRemEnv                   bool
 	toRemEnv                   string
 	fromRemEnv                 *remEnvFrom
@@ -876,6 +881,7 @@ type continueSide struct {
 	prior                      string
 	ignored                    []string
 	left                       []git.Oid
+	mac                        string
 	tries                      []core.StoppedTry
 	replace                    bool
 	caller                     core.ID
@@ -1033,6 +1039,7 @@ func (a *App) continueSideOf(run *continueRun, spaceCfg spaceconfig.Agent, cfgEr
 	if err == nil && run.pc.Moves && run.pc.Along == "" {
 		side.moves, side.prior, side.ignored, side.replace = true, run.ask.prior, slices.Clone(run.pc.Ignored), run.pc.Replace
 		if sp, ok := a.State.SpaceOfWorktree(run.pc.From); ok {
+			side.mac = expandHome(a.Files, sp.Path)
 			if _, target, ok := a.worktreeOf(run.pc.WorktreeID); ok {
 				side.tries = a.State.StoppedTries(sp.ID, target.RemEnv, run.caller, run.pc.From)
 				if _, own, ok := a.worktreeOf(run.pc.From); ok {
@@ -1099,12 +1106,12 @@ func (a *App) continueSideBase(run *continueRun, spaceCfg spaceconfig.Agent, cfg
 	fromPlace, toPlace := a.State.WorktreePlace(own), a.State.WorktreePlace(target)
 	if run.pc.Fork && fromPlace.ReachedThroughItsServer() && target.ID == own.ID {
 		return continueSide{src: own.Path, dst: own.Path, from: own.DisplayName(), to: own.DisplayName(), branch: own.Branch,
-			pane: p, cfg: cfg, kind: kind, onRemEnv: true, toRemEnv: hostName(a.State, own.RemEnv), fork: true, asked: asked}, nil
+			pane: p, cfg: cfg, kind: kind, onRemEnv: true, toRemEnv: hostName(a.State, own.RemEnv), fork: true, asked: asked, dstSpace: tsp}, nil
 	}
 	if fromPlace.ReachedThroughItsServer() || toPlace.ReachedThroughItsServer() {
 		side := continueSide{from: own.DisplayName(), to: target.DisplayName(), branch: own.Branch,
 			pane: p, cfg: cfg, files: slices.Clone(run.pc.Files), existing: run.existing, adopted: run.adopted, unrecorded: run.unrecorded, known: run.known, head: run.head, dirty: slices.Clone(run.dirty),
-			kind: kind, toSandbox: to, asked: asked}
+			kind: kind, toSandbox: to, asked: asked, dstSpace: tsp}
 		var h core.RemEnv
 		var c remEnvCopy
 		if fromPlace.ReachedThroughItsServer() {
@@ -1114,6 +1121,9 @@ func (a *App) continueSideBase(run *continueRun, spaceCfg spaceconfig.Agent, cfg
 			}
 		}
 		a.placeLegs(&side, own, target, h, c)
+		if !fresh {
+			side.export = a.conversationExportFor(run.caller, run.pc.Session, own, target, tsp)
+		}
 		return side, nil
 	}
 	command := cfg.Command
@@ -1125,7 +1135,7 @@ func (a *App) continueSideBase(run *continueRun, spaceCfg spaceconfig.Agent, cfg
 	}
 	side := continueSide{src: expandHome(a.Files, own.Path), dst: expandHome(a.Files, target.Path), from: own.DisplayName(), to: target.DisplayName(), branch: own.Branch,
 		pane: p, cfg: cfg, files: slices.Clone(run.pc.Files), existing: run.existing, adopted: run.adopted, unrecorded: run.unrecorded, known: run.known, head: run.head, dirty: slices.Clone(run.dirty),
-		kind: kind, toSandbox: to, asked: "when you approved", fork: run.pc.Fork}
+		kind: kind, toSandbox: to, asked: "when you approved", fork: run.pc.Fork, dstSpace: tsp}
 	if run.pc.ByHand() {
 		side.asked = "when you started it"
 	}
@@ -1138,6 +1148,9 @@ func (a *App) continueSideBase(run *continueRun, spaceCfg spaceconfig.Agent, cfg
 			plan.pane, plan.worktree, plan.cfg = p, own.Path, cfg
 			side.carry = &plan
 		}
+	}
+	if !fresh {
+		side.export = a.conversationExportFor(run.caller, run.pc.Session, own, target, tsp)
 	}
 	return side, nil
 }
@@ -1168,6 +1181,7 @@ type continuePrep struct {
 	differ          []string
 	keys            []string
 	conversation    int64
+	exported        json.RawMessage
 	join            joinTook
 }
 
@@ -1225,7 +1239,20 @@ func (a *App) prepareContinue(s continueSide) (continuePrep, error) {
 	if s.pass != nil {
 		ahead = s.pass.did()
 	}
-	if s.fromRemEnv != nil && !s.fresh {
+	if s.export != nil && !s.fresh {
+		if s.fromRemEnv != nil {
+			steps.step(stepConversationFrom(s), "")
+		}
+		data, err := s.export.run(ctx)
+		if err != nil {
+			return out, moveStepFailed("bento couldn't bring the conversation to "+s.to, err)
+		}
+		out.exported = data
+		if s.fromRemEnv != nil {
+			s.check(stepConversationFrom(s), "exported")
+		}
+	}
+	if s.fromRemEnv != nil && !s.fresh && s.export == nil {
 		steps.step(stepConversationFrom(s), "")
 		took, err := a.conversationFromAgain(ctx, s.fromRemEnv.remEnv, s.fromRemEnv.copy, ahead)
 		if err != nil {
@@ -1330,7 +1357,7 @@ func (a *App) prepareContinue(s continueSide) (continuePrep, error) {
 		out.conversation = a.conversationSize(s.pane)
 	}
 	if s.moves && there != head && (s.prior != "" || s.onRemEnv) {
-		own, err := hasOwnCommits(ctx, dstRepo, git.Oid(there), s.left, dstRepo, git.Oid(head))
+		own, err := hasOwnCommits(ctx, dstRepo, git.Oid(there), s.left, dstRepo, git.Oid(head), a.macRepoAt(s.mac))
 		if err != nil || own {
 			held := ""
 			if s.unrecorded {
@@ -1352,7 +1379,7 @@ func (a *App) prepareContinue(s continueSide) (continuePrep, error) {
 			return out, errMoveCut
 		}
 		if out.replaced == "" {
-			if out.keptTip, err = keepLeftTip(ctx, dstRepo, s.to, there, head, a.now()); err != nil {
+			if out.keptTip, err = keepLeftTip(ctx, dstRepo, a.macRepoAt(s.mac), s.to, there, head, a.now()); err != nil {
 				return out, moveStepFailed("git couldn't keep the commits of "+s.to+" on "+s.thereName()+" as a ref before moving it: nothing was moved", err)
 			}
 		}
@@ -1536,6 +1563,17 @@ func (a *App) saveWritten(ctx context.Context, s continueSide, plan []gitdiff.Wr
 
 func (a *App) prepareFork(s continueSide) (continuePrep, error) {
 	var out continuePrep
+	if s.export != nil {
+		ctx := s.ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		data, err := s.export.run(ctx)
+		if err != nil {
+			return out, fmt.Errorf("its conversation couldn't be brought to where the fork reads it: %w", err)
+		}
+		out.exported = data
+	}
 	if s.onRemEnv && s.fork {
 		out.forkDir = s.dst
 		return out, nil
@@ -1587,7 +1625,9 @@ func (a *App) continuePrepared(run *continueRun, side continueSide, prep continu
 		return
 	}
 	if run.pc.Fork {
+		a.stageCarried(run.pc.Session, prep.exported)
 		a.openFork(now, run, prep.forkDir)
+		a.unstageCarried(run.pc.Session, run.pane)
 		if side.carry != nil {
 			a.forkTook(now, run)
 		}
@@ -1609,7 +1649,7 @@ func (a *App) continuePrepared(run *continueRun, side continueSide, prep continu
 			}
 		}
 	}
-	wake, goOn := core.MoveWakeOf(run.pc, a.State.PlaceName(target.RemEnv), a.State.PlaceName(a.placeOfPane(run.caller)))
+	wake := core.MoveWakeOf(run.pc)
 	if side.startStep != "" {
 		detail := ""
 		if prep.conversation > 0 {
@@ -1621,7 +1661,10 @@ func (a *App) continuePrepared(run *continueRun, side continueSide, prep continu
 	if a.moveCut(run, "started", false) {
 		return
 	}
-	if err := a.Dispatch(now, core.OpenContinue{PaneID: run.caller, Dir: prep.forkDir, Message: part, Note: note, GoOn: goOn, Wake: wake, Images: run.pc.Images, Title: run.title}); err != nil {
+	a.stageCarried(run.pc.Session, prep.exported)
+	err = a.Dispatch(now, core.OpenContinue{PaneID: run.caller, Dir: prep.forkDir, Message: part, Note: note, Wake: wake, Images: run.pc.Images, Title: run.title})
+	a.unstageCarried(run.pc.Session, a.continuePaneOf(run.caller))
+	if err != nil {
 		a.continueFailed(run, err)
 		return
 	}
@@ -2117,6 +2160,9 @@ func (a *App) takeCopyBack(run *continueRun) {
 }
 
 func (a *App) forkCarry(sp core.Space, id string, kind core.AgentKind, from, to core.Sandbox) (carryPlan, bool, error) {
+	if facts, _ := core.FactsOf(kind); facts.CarriedByExport {
+		return carryPlan{}, false, nil
+	}
 	src, err := a.conversationFolder(sp, from, kind)
 	if err != nil {
 		return carryPlan{}, false, err

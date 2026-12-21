@@ -229,3 +229,10 @@ func isAre(n int) string {
 	}
 	return "are"
 }
+
+func (u *SettingsView) homeLabels(f *SandboxForm) []string {
+	if setup := u.spaceSetup(f); setup != nil {
+		return setup.HomeLabels
+	}
+	return HomeConfigLabels(u.spaceRunsCodex(f))
+}

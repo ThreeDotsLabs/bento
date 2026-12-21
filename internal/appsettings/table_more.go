@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/lang"
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
@@ -172,8 +173,15 @@ func editorRows() []Row {
 		inlineBlame,
 		editorSwitch("editor.usages_popup", "Usages in a popup at the caret", "Opens usages in a popup instead of the Find window.", switchNeutral,
 			func(e core.EditorSettings) bool { return e.UsagesPopup }, func(e *core.EditorSettings, b bool) { e.UsagesPopup = b }),
+		editorSwitch("editor.hover_docs", "Show a name's documentation when the pointer rests on it", "Off, it still comes on F1 at the caret.", switchNeutral,
+			func(e core.EditorSettings) bool { return !e.NoHoverDocs }, func(e *core.EditorSettings, b bool) { e.NoHoverDocs = !b }),
 		editorSwitch("editor.find_panel", "Find in Files opens in the Find window", "⇧⌘F puts the keyboard in the Find window's query instead of opening the dialog.", switchNeutral,
 			func(e core.EditorSettings) bool { return e.FindPanel }, func(e *core.EditorSettings, b bool) { e.FindPanel = b }),
+	}
+	for _, l := range lang.ServerGroups() {
+		out = append(out, editorSwitch("editor.format_on_save."+l.ID, FormatRowLabel(l), FormatRowHelp(l), switchNeutral,
+			func(e core.EditorSettings) bool { return e.FormatsOnSave(l.ID) },
+			func(e *core.EditorSettings, b bool) { e.SetFormatOnSave(l.ID, b) }))
 	}
 	for _, l := range lang.ServerGroups() {
 		out = append(out, editorSwitch("editor.language_servers."+l.ID, ServerRowLabel(l),
@@ -193,6 +201,20 @@ func editorRows() []Row {
 		editorSwitch("editor.vim_hints_off", "Hide the key hints after g, z and operators", "", switchNeutral,
 			func(e core.EditorSettings) bool { return e.VimHintsOff }, func(e *core.EditorSettings, b bool) { e.VimHintsOff = b }),
 	)
+}
+
+func FormatRowLabel(l lang.Language) string { return "Format " + lang.GroupName(l) + " files on save" }
+
+func FormatRowHelp(l lang.Language) string {
+	f, _ := lang.FormatterOf(l.Server)
+	if f == "" {
+		return lang.TitleOf(l.Server) + " doesn't format " + lang.GroupName(l) + " files."
+	}
+	help := "With " + f + ", through " + lang.TitleOf(l.Server) + keymap.Spell(", when you press ⌘S, close or leave the file, and before Commit and Push.")
+	if note := lang.FormatterNoteOf(l.Server); note != "" {
+		help += " " + note
+	}
+	return help
 }
 
 func ServerRowLabel(l lang.Language) string {
@@ -562,7 +584,9 @@ func pushOf(st core.Settings) core.SetPushSettings {
 	return core.SetPushSettings{NoCheck: st.PushNoCheck, NoReuse: st.PushNoReuse, ShowOutput: st.PushShowOutput}
 }
 
-var networkWords = map[core.NetworkMode]string{core.NetUnset: "ask", core.NetNoLocal: "no-local", core.NetOpen: "open", core.NetHost: "host"}
+var networkWords = map[core.NetworkMode]string{core.NetUnset: "ask", core.NetListed: "listed", core.NetNoLocal: "no-local", core.NetOpen: "open", core.NetHost: "host"}
+
+const PresetNetworkLabel = "Each kind's preset"
 
 func sandboxingRows() []Row {
 	defaults := func(s *core.State) core.SetSandboxDefaults {
@@ -574,10 +598,10 @@ func sandboxingRows() []Row {
 		types = append(types, Choice{Value: t.Key(), Label: t.Name()})
 	}
 	var nets []Choice
-	for _, m := range []core.NetworkMode{core.NetUnset, core.NetOpen, core.NetNoLocal, core.NetHost} {
+	for _, m := range []core.NetworkMode{core.NetUnset, core.NetListed, core.NetNoLocal, core.NetOpen, core.NetHost} {
 		label := sandbox.NetworkName(m)
 		if m == core.NetUnset {
-			label = "Ask every time"
+			label = PresetNetworkLabel
 		}
 		nets = append(nets, Choice{Value: networkWords[m], Label: label})
 	}
@@ -592,7 +616,7 @@ func sandboxingRows() []Row {
 	newSpaces.AgentHelp = "Default sandbox for new spaces."
 	return []Row{
 		newSpaces,
-		choiceRow("sandboxing.usual_network", pageSandboxing, "My usual network choice", "Preselected network when adding a sandbox to a new space.", NewSpaces, ranked("ask", "no-local", "open", "host"),
+		choiceRow("sandboxing.usual_network", pageSandboxing, "My usual network choice", "Preselected network when adding a sandbox to a new space; "+PresetNetworkLabel+": the kind's own, Internet and your Mac's ports in the Mac sandbox, Internet in Docker and a Private VM.", NewSpaces, ranked("listed", "ask", "no-local", "open", "host"),
 			nets,
 			func(s *core.State) string {
 				return word(networkWords, s.Sandboxing.UsualNetwork, string(s.Sandboxing.UsualNetwork))

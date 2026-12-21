@@ -90,22 +90,22 @@ func (GoOnAfterMove) isCommand() {}
 
 const MoveNowAfter = 10 * time.Second
 
-const MoveWakeWords = "Your turn was stopped for the move: go on from where it stopped."
+const MoveWakeWords = "I moved you to another machine in the middle of your turn, because the user chose to move you, " +
+	"and ended your program to do it. Your branch and its files came along, uncommitted ones too; " +
+	"the processes you started, /tmp and your scratchpad stayed behind (my note at your session's start says where you are now). " +
+	CutTurnGoOn
 
-func MoveGoOnLine(to, from string) string {
-	return "bento: moved to " + to + " from " + from + ". Go on from where you stopped."
-}
+const CutTurnGoOn = "That is the interruption you see last: it may read as the user's, the tool call it cut as rejected or interrupted by them, " +
+	"perhaps with a word to wait for them, but the user refused nothing and isn't waiting to be asked. " +
+	"A command it cut stopped before it finished and its output is lost. " +
+	"Run that call again, then carry on with your task as you planned it, without asking the user whether to go on."
 
 func MoveDidntNote(to, from string) string {
 	return "The move to " + to + " didn't happen: you are still on " + from + ", in the same folder, and none of your files changed."
 }
 
 func MoveDidntWakeWords(to, from string) string {
-	return MoveDidntNote(to, from) + " Your turn was stopped for it: go on from where it stopped."
-}
-
-func MoveDidntLine(to string) string {
-	return "bento: the move to " + to + " didn't happen. Go on from where you stopped."
+	return MoveDidntNote(to, from) + " I ended your turn for the move all the same. " + CutTurnGoOn
 }
 
 func (s *State) moveAsks(ag *Agent) WaitKind {
@@ -135,18 +135,6 @@ func (p Pane) HasConversation() bool {
 }
 
 func (s *State) MoveAsks(paneID ID) WaitKind { return s.moveAsks(s.agentByPane(paneID)) }
-
-func MoveAskedWords(asked WaitKind, to, from string) string {
-	return MoveAskedWordsOf(asked, "", to, from)
-}
-
-func MoveAskedWordsOf(asked WaitKind, tool, to, from string) string {
-	again := MoveAskedAgain(asked, tool)
-	if again == "" {
-		return ""
-	}
-	return MovedPart(to, from) + " " + again
-}
 
 func MoveAskedAgain(asked WaitKind, tool string) string {
 	switch asked {
@@ -409,8 +397,6 @@ func (s *State) MoveWaitRefused(paneID, cardID, rowID ID, now time.Time) string 
 		return ""
 	}
 	switch {
-	case s.paneKind(paneID) == AgentOpencode:
-		return OpencodeHostEdgeWords
 	case s.ContinueCantFork(paneID) != "":
 		return s.ContinueCantFork(paneID) + "; update Claude Code"
 	case !PlainSessionID(p.SessionID):
@@ -703,21 +689,18 @@ func (a *applier) goOnAfterMove(c GoOnAfterMove) error {
 }
 
 func (a *applier) goOnAfterDidntMove(ag *Agent, c GoOnAfterMove) error {
-	line := MoveDidntLine(c.To)
-	if ag.Rewake != nil && ag.Rewake.Line == line || slices.ContainsFunc(ag.Outbox, func(o OutboxItem) bool { return o.Text == line }) {
+	line := WakeLine(MoveDidntWakeWords(c.To, c.From))
+	if ag.Rewake != nil && ag.Rewake.Text == line || slices.ContainsFunc(ag.Outbox, func(o OutboxItem) bool { return o.Text == line }) {
 		return nil
 	}
 	p := a.s.pane(ag.PaneID)
 	stopped := p != nil && p.StartErrorStopped && p.StopLeft == nil
-	if stopped && a.s.paneKind(ag.PaneID) == AgentClaude {
-		ag.Rewake = &Rewake{Text: MoveDidntWakeWords(c.To, c.From), Line: line}
-		a.emit(RewakeChanged{ag.ID})
-		return a.apply(RestartPane{PaneID: p.ID})
+	f, _ := FactsOf(a.s.paneKind(ag.PaneID))
+	byHook := stopped && f.WakesByHook
+	a.wakeAgent(ag, byHook, line)
+	if !byHook {
+		ag.OutboxHeld = false
 	}
-	a.noteAgent(ag, MoveDidntNote(c.To, c.From), "", a.now)
-	ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: line, ByOthers: true, Created: a.now})
-	ag.OutboxHeld = false
-	a.emit(OutboxChanged{ag.ID})
 	if stopped {
 		return a.apply(RestartPane{PaneID: p.ID})
 	}
@@ -745,7 +728,7 @@ type MoveFacts struct {
 	ThereErr                        string
 	ThereFolder, ThereFolderErr     string
 	ThereFolderSaid                 bool
-	ThereTaken                      string
+	ThereTaken, ThereTakenNote      string
 	ThereHeld                       string
 	BesideBranch                    string
 	BesideTried                     bool

@@ -1,11 +1,13 @@
 package app
 
 import (
+	"bufio"
 	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -172,9 +174,10 @@ func (a *App) firePastBento(id core.ID, w typedWatch) {
 		return
 	}
 	u := a.userShell()
-	canRestart := w.program == "claude" && !sp.Sandbox.On()
+	finder, found := pastBentoFinders[w.program]
+	canRestart := found && (!finder.needsPID || w.pid != 0) && !sp.Sandbox.On()
 	if canRestart {
-		if cfg, err := a.agentConfig(sp); err != nil || a.State.AgentTypeOf(cfg.Command) != core.AgentClaude {
+		if cfg, err := a.agentConfig(sp); err != nil || a.State.AgentTypeOf(cfg.Command).Name() != w.program {
 			canRestart = false
 		}
 	}
@@ -223,6 +226,26 @@ func (a *App) addPastBentoLine(id core.ID) {
 	})
 }
 
+type pastBentoFinder struct {
+	find     func(fsys files.FS, dirs pastBentoDirs, bar core.PastBento) (claudeSession, error)
+	needsPID bool
+}
+
+type pastBentoDirs struct{ claude, codex string }
+
+var pastBentoFinders = map[string]pastBentoFinder{
+	"claude": {find: findClaudeRunning},
+	"codex":  {find: findCodexRunning, needsPID: true},
+}
+
+func findClaudeRunning(fsys files.FS, dirs pastBentoDirs, bar core.PastBento) (claudeSession, error) {
+	notes := filepath.Join(dirs.claude, "sessions")
+	if bar.PID != 0 {
+		return claudeSessionOf(fsys, notes, bar.PID)
+	}
+	return findClaudeSession(fsys, notes, bar.Dir, bar.At)
+}
+
 type claudeSession struct {
 	PID       int    `json:"pid"`
 	SessionID string `json:"sessionId"`
@@ -241,32 +264,34 @@ func (a *App) restartPastBento(ev core.PastBentoRestartRequested) {
 		return
 	}
 	fsys, bar, root := a.Files, ev.Bar, wt.Path
-	config := a.childGetenv("CLAUDE_CONFIG_DIR")
-	if config == "" {
-		config = filepath.Join(a.userShell().Home, ".claude")
+	home := a.userShell().Home
+	dirs := pastBentoDirs{
+		claude: cmp.Or(a.childGetenv("CLAUDE_CONFIG_DIR"), filepath.Join(home, ".claude")),
+		codex:  cmp.Or(a.childGetenv("CODEX_HOME"), filepath.Join(home, ".codex")),
 	}
 	stop := a.StopProgram
 	if stop == nil {
 		stop = stopProgram
 	}
+	finder, found := pastBentoFinders[bar.Program]
 	a.background(func() {
-		done := core.PastBentoRestarted{PaneID: ev.PaneID}
-		notes := filepath.Join(config, "sessions")
-		s, err := findClaudeSession(fsys, notes, bar.Dir, bar.At)
-		if bar.PID != 0 {
-			s, err = claudeSessionOf(fsys, notes, bar.PID)
+		done := core.PastBentoRestarted{PaneID: ev.PaneID, Kind: core.AgentKindOfName(bar.Program)}
+		var s claudeSession
+		err := fmt.Errorf("bento finds no conversation of %s", bar.Program)
+		if found {
+			s, err = finder.find(fsys, dirs, bar)
 		}
 		switch {
 		case err != nil:
-			done.Err = "bento couldn't find this claude's conversation: " + err.Error()
+			done.Err = "bento couldn't find this " + bar.Program + "'s conversation: " + err.Error()
 		default:
 			rel, relErr := filepath.Rel(evalPath(fsys, root), evalPath(fsys, s.Cwd))
 			if relErr != nil || rel == ".." || strings.HasPrefix(rel, "../") {
-				done.Err = "this claude runs in " + tildePath(fsys, s.Cwd) + ", outside this worktree, where bento's agent tab starts; it keeps running as it is"
+				done.Err = "this " + bar.Program + " runs in " + tildePath(fsys, s.Cwd) + ", outside this worktree, where bento's agent tab starts; it keeps running as it is"
 				break
 			}
 			if err := stop(s.PID); err != nil {
-				done.Err = "bento couldn't stop this claude: " + err.Error()
+				done.Err = "bento couldn't stop this " + bar.Program + ": " + err.Error()
 				break
 			}
 			done.SessionID = s.SessionID
@@ -340,6 +365,83 @@ func claudeSessionOf(fsys files.FS, dir string, pid int) (claudeSession, error) 
 		return claudeSession{}, fmt.Errorf("%s doesn't name its session", tildePath(fsys, file))
 	}
 	return s, nil
+}
+
+type codexRollout struct {
+	Type    string `json:"type"`
+	Payload struct {
+		ID        string    `json:"id"`
+		Timestamp time.Time `json:"timestamp"`
+		Cwd       string    `json:"cwd"`
+	} `json:"payload"`
+}
+
+func findCodexRunning(fsys files.FS, dirs pastBentoDirs, bar core.PastBento) (claudeSession, error) {
+	if bar.PID == 0 {
+		return claudeSession{}, errors.New("bento didn't see its process")
+	}
+	resumes := codexResumed(bar.Line)
+	var files []string
+	if resumes != "" {
+		files, _ = fsys.Glob(filepath.Join(dirs.codex, "sessions", "*", "*", "*", "rollout-*-"+resumes+".jsonl"))
+	} else {
+		for _, day := range []time.Time{bar.At, bar.At.Add(sessionLate)} {
+			l := day.Local()
+			m, _ := fsys.Glob(filepath.Join(dirs.codex, "sessions", l.Format("2006"), l.Format("01"), l.Format("02"), "rollout-*.jsonl"))
+			files = append(files, m...)
+		}
+	}
+	want := ""
+	if bar.Dir != "" {
+		want = evalPath(fsys, bar.Dir)
+	}
+	var best claudeSession
+	var bestGap time.Duration
+	for _, f := range slices.Compact(slices.Sorted(slices.Values(files))) {
+		r, ok := readCodexRollout(fsys, f)
+		if !ok || (want != "" && evalPath(fsys, r.Payload.Cwd) != want) {
+			continue
+		}
+		gap := r.Payload.Timestamp.Sub(bar.At)
+		if resumes == "" && (gap < -sessionEarly || gap > sessionLate) {
+			continue
+		}
+		gap = max(gap, -gap)
+		if best.SessionID == "" || gap < bestGap {
+			best, bestGap = claudeSession{PID: bar.PID, SessionID: r.Payload.ID, Cwd: r.Payload.Cwd}, gap
+		}
+	}
+	if best.SessionID == "" {
+		return best, fmt.Errorf("no transcript in %s is of a codex started in %s at %s; codex writes one at the first message", tildePath(fsys, filepath.Join(dirs.codex, "sessions")), tildePath(fsys, bar.Dir), bar.At.Local().Format("15:04"))
+	}
+	return best, nil
+}
+
+var codexSessionWord = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+func codexResumed(line string) string {
+	words := strings.Fields(line)
+	for i, w := range words {
+		if w == "resume" && i+1 < len(words) && codexSessionWord.MatchString(words[i+1]) {
+			return words[i+1]
+		}
+	}
+	return ""
+}
+
+func readCodexRollout(fsys files.FS, path string) (codexRollout, bool) {
+	f, err := fsys.Open(path)
+	if err != nil {
+		return codexRollout{}, false
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	var r codexRollout
+	if !sc.Scan() || json.Unmarshal(sc.Bytes(), &r) != nil || r.Type != "session_meta" || r.Payload.ID == "" {
+		return codexRollout{}, false
+	}
+	return r, true
 }
 
 func stopProgram(pid int) error {

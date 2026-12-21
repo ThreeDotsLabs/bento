@@ -169,3 +169,5 @@ func (Adapter) Capabilities() server.Capabilities {
 func (Adapter) WatchGlobs() []string {
 	return []string{"**/*.{cs,csx,csproj,sln,slnx,props,targets}", "**/global.json"}
 }
+
+func (Adapter) Formatter() string { return "Roslyn's formatter" }

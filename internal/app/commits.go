@@ -16,6 +16,7 @@ type commitsCache struct {
 	shown   map[string]*shownEntry
 	named   map[string]namedEntry
 	reading map[string]bool
+	log     logCaches
 }
 
 type logEntry struct {

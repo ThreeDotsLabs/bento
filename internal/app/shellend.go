@@ -261,6 +261,25 @@ func (a *App) installShellIntegration() {
 			return
 		}
 		a.shellInteg.Store(true)
+		a.post(a.writeTypedWrappers)
+	})
+}
+
+func (a *App) writeTypedWrappers() {
+	dir := a.ShellIntegrationDir
+	if dir == "" || !a.shellInteg.Load() {
+		return
+	}
+	wrappers := map[string]string{}
+	for _, t := range a.State.Settings.AgentTypes {
+		if t.Provider.BuiltIn() && t.Command != "" {
+			wrappers[t.Command] = t.Provider.Name()
+		}
+	}
+	a.background(func() {
+		if err := shellinteg.Wrappers(a.Files, dir, wrappers); err != nil {
+			log.Printf("shell integration: launch scripts: %v", err)
+		}
 	})
 }
 
@@ -500,7 +519,11 @@ func (a *App) readShellOutput(caller concierge.Caller, raw json.RawMessage) (any
 			b.WriteString(l)
 			b.WriteByte('\n')
 		}
-		return b.String(), nil
+		text, hidden := hideTerminal(b.String(), a.terminalHides(a.scopeOf(caller.ID)), nil)
+		if words := hiddenWords(hidden); len(words) > 0 {
+			text += "\nbento hid: " + strings.Join(words, ", ") + "\n"
+		}
+		return text, nil
 	}
 	return nil, errors.New("bento no longer holds that output")
 }

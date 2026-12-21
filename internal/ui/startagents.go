@@ -3,9 +3,11 @@ package ui
 import (
 	"image"
 	"io"
+	"strconv"
 	"strings"
 
 	"gioui.org/io/clipboard"
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -39,6 +41,7 @@ type startCard struct {
 	looking, missing bool
 	version, account string
 	signedOut        bool
+	connected        []string
 	picked           bool
 	lone             bool
 	install          string
@@ -50,7 +53,7 @@ func (u *UI) startCards() []startCard {
 	var out []startCard
 	for _, c := range s.AgentCandidates() {
 		f, known := s.FoundAgentOf(c.Word)
-		if (!c.BuiltIn || !s.AgentWordKind(c.Word).RunsConcierge()) && known && !f.Installed() {
+		if (!c.BuiltIn || !startSuggestsInstall(s.AgentWordKind(c.Word))) && known && !f.Installed() {
 			continue
 		}
 		card := startCard{word: c.Word, name: c.Name, looking: !known, missing: known && !f.Installed(),
@@ -58,7 +61,12 @@ func (u *UI) startCards() []startCard {
 			picked: pick.Known() && pick.Word == c.Word, lone: pick.Why == core.AgentPickLone && pick.Word == c.Word}
 		if !card.looking && !card.missing {
 			kind := s.AgentWordKind(c.Word)
-			if acc, ok := s.DefaultAccount(kind); ok {
+			if own, ok := core.OwnProviderSignIn(kind); ok {
+				card.signedOut = u.SignInProblem(own) != ""
+				for _, c := range u.OwnSignIns(own) {
+					card.connected = append(card.connected, c.Name)
+				}
+			} else if acc, ok := s.DefaultAccount(kind); ok {
 				card.account = acc.Name
 				card.signedOut = u.SignInProblem(acc.ID) != ""
 			}
@@ -66,6 +74,10 @@ func (u *UI) startCards() []startCard {
 		out = append(out, card)
 	}
 	return out
+}
+
+func startSuggestsInstall(k core.AgentKind) bool {
+	return k.RunsConcierge() && core.AgentInstallLine(k.Name()) != ""
 }
 
 func startCardLine(c startCard) string {
@@ -85,10 +97,22 @@ func startCardLine(c startCard) string {
 	if c.account != "" {
 		parts = append(parts, c.account)
 	}
+	if len(c.connected) > 0 {
+		parts = append(parts, connectedWords(c.connected))
+	}
 	if c.lone {
 		parts = append(parts, core.LoneWords)
 	}
 	return strings.Join(parts, " · ")
+}
+
+const startCardConnectedShown = 2
+
+func connectedWords(names []string) string {
+	if len(names) <= startCardConnectedShown {
+		return strings.Join(names, ", ")
+	}
+	return strings.Join(names[:startCardConnectedShown], ", ") + " +" + strconv.Itoa(len(names)-startCardConnectedShown)
 }
 
 func (u *UI) startAgentsInput(gtx layout.Context, cards []startCard) {
@@ -271,6 +295,7 @@ func (u *UI) startCardBody(gtx layout.Context, c startCard, draw bool) layout.Di
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			l := u.Label(theme.FontUI, theme.TextSizeNote, lineInk, startCardLine(c))
 			l.MaxLines = 2
+			defer pointer.PassOp{}.Push(gtx.Ops).Pop()
 			return u.Area("start:agent:"+c.word+":line", l.Layout)(gtx)
 		}),
 	}

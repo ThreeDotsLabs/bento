@@ -36,13 +36,14 @@ const (
 	Deleted
 	Marker
 	Done
+	Namespace
 )
 
 var kindNames = [...]string{
 	"Plain", "Keyword", "Type", "Builtin", "String", "Escape", "Comment",
 	"Preproc", "Number", "Constant", "Function", "Name", "Attribute", "Tag",
 	"Operator", "Punctuation", "Heading", "Emphasis", "Strong", "Inserted",
-	"Deleted", "Marker", "Done",
+	"Deleted", "Marker", "Done", "Namespace",
 }
 
 func (k Kind) String() string {
@@ -165,18 +166,31 @@ type Chroma struct {
 }
 
 func (c Chroma) Highlight(lines []string) [][]Span {
-	out := make([][]Span, len(lines))
 	if c.Lexer == nil {
-		return out
+		return make([][]Span, len(lines))
 	}
-	it, err := c.Lexer.Tokenise(&chroma.TokeniseOptions{State: "root"}, strings.Join(lines, "\n"))
+	name := c.Lexer.Config().Name
+	return lexLines(c.Lexer, lines, func(toks []lexed, text string) []lexed {
+		return applyRules(name, toks, text)
+	})
+}
+
+func lexLines(l chroma.Lexer, lines []string, rules func([]lexed, string) []lexed) [][]Span {
+	out := make([][]Span, len(lines))
+	text := strings.Join(lines, "\n")
+	it, err := l.Tokenise(&chroma.TokeniseOptions{State: "root"}, text)
 	if err != nil {
 		return out
 	}
-	line, col := 0, 0
+	var toks []lexed
 	for t := it(); t != chroma.EOF; t = it() {
-		kind := kindOf(t.Type)
-		v := t.Value
+		toks = append(toks, lexed{typ: t.Type, kind: kindOf(t.Type), val: t.Value})
+	}
+	toks = rules(toks, text)
+	line, col := 0, 0
+	for _, t := range toks {
+		kind := t.kind
+		v := t.val
 		for v != "" && line < len(lines) {
 			part := v
 			nl := strings.IndexByte(v, '\n')
@@ -217,8 +231,12 @@ func kindOf(t chroma.TokenType) Kind {
 		return Keyword
 	case chroma.LiteralStringEscape, chroma.LiteralStringInterpol:
 		return Escape
-	case chroma.CommentPreproc, chroma.CommentPreprocFile:
+	case chroma.CommentPreproc:
 		return Preproc
+	case chroma.CommentPreprocFile:
+		return String
+	case chroma.NameNamespace:
+		return Namespace
 	case chroma.NameFunction, chroma.NameFunctionMagic:
 		return Function
 	case chroma.NameBuiltin, chroma.NameBuiltinPseudo:

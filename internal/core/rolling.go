@@ -22,6 +22,10 @@ type RollingRestart struct {
 	EndTold    bool           `json:"endTold,omitempty"`
 	Restarting []ID           `json:"restarting,omitempty"`
 	AllAsked   bool           `json:"allAsked,omitempty"`
+	Retried    []ID           `json:"retried,omitempty"`
+	Shown      int            `json:"shown,omitempty"`
+	Since      []RollingDone  `json:"since,omitempty"`
+	Slow       []ID           `json:"slow,omitempty"`
 }
 
 type RollingDone struct {
@@ -42,14 +46,43 @@ const (
 	RollWaitsReach
 	RollCant
 	RollDidntStart
+	RollWaitsQueue
 )
+
+const RollAtOnce = 4
+
+const StartGivesUp = 30 * time.Second
+
+var MacCores int
+
+func (s *State) rollLimit(r *RollingRestart) int {
+	if len(r.Done) == 0 {
+		return RollAtOnce
+	}
+	cores := MacCores
+	if r.Place != "" {
+		cores = 0
+		if h := s.remEnv(r.Place); h != nil {
+			cores = h.Facts.Cores
+		}
+	}
+	return max(RollAtOnce, cores/2)
+}
+
+func (s *State) RollLimit(place ID) int {
+	for i := range s.Rolling {
+		if s.Rolling[i].Place == place {
+			return s.rollLimit(&s.Rolling[i])
+		}
+	}
+	return RollAtOnce
+}
 
 type RollWay uint8
 
 const (
 	RollWayNone RollWay = iota
 	RollWayReview
-	RollWayChoose
 	RollWayStartEngine
 	RollWayOutput
 	RollWayTab
@@ -72,6 +105,7 @@ type RollingPane struct {
 	Waits   RollWait
 	Program string
 	Work    string
+	Later   string
 	Words   string
 	Major   bool
 	Cant    RollCantWhy
@@ -103,7 +137,7 @@ func (s *State) RollHolds(p RollingPane) bool {
 	switch p.Waits {
 	case RollsNow:
 		return p.Major
-	case RollWaitsStart:
+	case RollWaitsStart, RollWaitsQueue:
 		return false
 	case RollWaitsProgram:
 		pane := s.pane(p.PaneID)
@@ -157,16 +191,22 @@ type ShellFront struct {
 	Unknown bool
 }
 
+type RetryRollingStarts struct{ Place ID }
+
 type RestartLaggingNow struct{ Place ID }
 
 type DismissRolling struct{ Place ID }
 
-func (RollLagging) isCommand()       {}
-func (ForceRolling) isCommand()      {}
-func (AskForceRolling) isCommand()   {}
-func (SetShellFront) isCommand()     {}
-func (RestartLaggingNow) isCommand() {}
-func (DismissRolling) isCommand()    {}
+type RollSlowStarts struct{}
+
+func (RollLagging) isCommand()        {}
+func (ForceRolling) isCommand()       {}
+func (AskForceRolling) isCommand()    {}
+func (SetShellFront) isCommand()      {}
+func (RestartLaggingNow) isCommand()  {}
+func (DismissRolling) isCommand()     {}
+func (RetryRollingStarts) isCommand() {}
+func (RollSlowStarts) isCommand()     {}
 
 type RollingChanged struct{ Place ID }
 
@@ -184,13 +224,8 @@ func TypedRestartLine(kind AgentKind, session string) string {
 	if !PlainSessionID(session) {
 		return kind.Name()
 	}
-	switch kind {
-	case AgentCodex:
-		return "codex resume " + session
-	case AgentOpencode:
-		return "opencode --session " + session
-	}
-	return TypedCarryLine(kind.Name(), session, true)
+	f, _ := FactsOf(kind)
+	return kind.Name() + " " + f.ResumeArgs + " " + session
 }
 
 func (s *State) PlaceVersionNow(place ID) semver.Version {
@@ -314,6 +349,9 @@ func (s *State) paneLagsBy(p *Pane, place ID, by laggingBy) (RollingPane, bool) 
 		}
 	}
 	rp.Waits, rp.Program, rp.Work = s.rollWait(p, ag, rp.Agent)
+	if rp.Waits == RollWaitsWork && ag != nil && rp.Work == scheduledWorkOf(ag.Schedule) {
+		rp.Later = ag.Schedule.Named()
+	}
 	if rp.Waits == RollCant {
 		rp.Cant, _ = s.rollCant(p, place)
 	}
@@ -381,10 +419,10 @@ func (s *State) startedInContainer(p *Pane, at PlaceVersion) bool {
 func (s *State) rollWait(p *Pane, ag *Agent, agent bool) (wait RollWait, program, work string) {
 	restarting := s.rollRestarting(p.ID)
 	switch {
+	case restarting && rollStartFailed(p) && !s.rollRetried(p.ID):
+		return RollDidntStart, "", ""
 	case s.paneUnreached(p):
 		return RollWaitsReach, "", ""
-	case restarting && rollStartFailed(p):
-		return RollDidntStart, "", ""
 	case restarting || p.StartUnderway() || p.ContinueNext != nil:
 		return RollWaitsStart, "", ""
 	case p.EngineWait != "" && !s.engineDown(p.EngineWait):
@@ -399,7 +437,88 @@ func (s *State) rollWait(p *Pane, ag *Agent, agent bool) (wait RollWait, program
 	if _, cant := s.rollCant(p, s.placeOfPane(p.ID)); cant {
 		return RollCant, "", ""
 	}
+	if s.rollBusy(s.placeOfPane(p.ID)) {
+		return RollWaitsQueue, "", ""
+	}
 	return RollsNow, "", ""
+}
+
+func (s *State) rollBusy(place ID) bool {
+	for i := range s.Rolling {
+		r := &s.Rolling[i]
+		if r.Place != place {
+			continue
+		}
+		n := 0
+		for _, id := range r.Restarting {
+			if s.rollCounts(r, id) {
+				n++
+			}
+		}
+		return n >= s.rollLimit(r)
+	}
+	return false
+}
+
+func (s *State) rollCounts(r *RollingRestart, id ID) bool {
+	p := s.pane(id)
+	return p != nil && !s.rollFailed(r, p) && !slices.Contains(r.Slow, id)
+}
+
+func rollSince(r *RollingRestart, id ID) time.Time {
+	for _, d := range r.Since {
+		if d.PaneID == id {
+			return d.At
+		}
+	}
+	return r.StartedAt
+}
+
+func (s *State) NextRollSlow() (time.Time, bool) {
+	var at time.Time
+	for i := range s.Rolling {
+		r := &s.Rolling[i]
+		for _, id := range r.Restarting {
+			if !s.rollCounts(r, id) {
+				continue
+			}
+			if due := rollSince(r, id).Add(StartGivesUp); at.IsZero() || due.Before(at) {
+				at = due
+			}
+		}
+	}
+	return at, !at.IsZero()
+}
+
+func (s *State) RollSlowDue(now time.Time) bool {
+	at, ok := s.NextRollSlow()
+	return ok && !now.Before(at)
+}
+
+func (s *State) rollFailed(r *RollingRestart, p *Pane) bool {
+	return rollStartFailed(p) && !slices.Contains(r.Retried, p.ID)
+}
+
+func (s *State) rollRetried(pane ID) bool {
+	return slices.ContainsFunc(s.Rolling, func(r RollingRestart) bool { return slices.Contains(r.Retried, pane) })
+}
+
+func (s *State) rollPlaceUnreached(place ID) bool {
+	if place == "" {
+		return s.HelperSilent != nil
+	}
+	if s.remEnv(place) == nil {
+		return true
+	}
+	f, ok := s.Reached(place)
+	return ok && f.Down()
+}
+
+func (s *State) RetryOff(place ID) string {
+	if s.rollPlaceUnreached(place) {
+		return s.placeName(place) + " doesn't answer."
+	}
+	return ""
 }
 
 func (s *State) rollIdle(p *Pane, ag *Agent, agent bool) (wait RollWait, program, work string) {
@@ -520,6 +639,11 @@ func (a *applier) applyRolling(cmd Command) error {
 			a.rollNow(r, true, "")
 		}
 		return nil
+	case RetryRollingStarts:
+		return a.retryRollingStarts(c.Place)
+	case RollSlowStarts:
+		a.rollSlow()
+		return nil
 	case DismissRolling:
 		n := len(a.s.Rolling)
 		a.s.Rolling = slices.DeleteFunc(a.s.Rolling, func(r RollingRestart) bool { return r.Place == c.Place && len(r.Waiting) == 0 })
@@ -538,6 +662,64 @@ func (a *applier) rolling(place ID) *RollingRestart {
 		}
 	}
 	return nil
+}
+
+func (a *applier) retryRollingStarts(place ID) error {
+	r := a.rolling(place)
+	if r == nil {
+		return ValidationError{"nothing waits to restart on " + a.s.placeName(place)}
+	}
+	if a.s.rollPlaceUnreached(place) {
+		return ValidationError{a.s.placeName(place) + " doesn't answer: its starts can't be tried again until it does"}
+	}
+	var failed []ID
+	for _, p := range a.s.rollingView(*r).Waiting {
+		if p.Waits == RollDidntStart {
+			failed = append(failed, p.PaneID)
+		}
+	}
+	if len(failed) == 0 {
+		return ValidationError{"no start failed on " + a.s.placeName(place) + ": nothing to try again"}
+	}
+	var retried []ID
+	for _, id := range failed {
+		if err := a.apply(RestartPane{PaneID: id}); err != nil {
+			continue
+		}
+		retried = append(retried, id)
+	}
+	if r = a.rolling(place); r == nil {
+		return nil
+	}
+	r.Retried = append(r.Retried, retried...)
+	for _, id := range retried {
+		a.rollStarting(r, id)
+	}
+	r.Told = slices.DeleteFunc(r.Told, func(k ID) bool {
+		return slices.ContainsFunc(retried, func(id ID) bool { return k == "didnt:"+id })
+	})
+	a.emit(RollingChanged{place})
+	return nil
+}
+
+func (a *applier) unretry(cmd Command) {
+	var pane ID
+	switch c := cmd.(type) {
+	case SetPaneStart:
+		if c.Error != "" {
+			pane = c.PaneID
+		}
+	case SetPaneSandbox:
+		if c.Sandbox.Phase == PhaseBlocked {
+			pane = c.PaneID
+		}
+	}
+	if pane == "" {
+		return
+	}
+	for i := range a.s.Rolling {
+		a.s.Rolling[i].Retried = slices.DeleteFunc(a.s.Rolling[i].Retried, func(id ID) bool { return id == pane })
+	}
 }
 
 func (a *applier) rollLagging(place ID, from semver.Version) {
@@ -618,11 +800,12 @@ func mcpOnly(changes []Change) bool {
 	return len(changes) > 0 && !slices.ContainsFunc(changes, func(c Change) bool { return !c.Version.IsZero() })
 }
 
-func (a *applier) settleRolling() {
+func (a *applier) settleRolling(cmd Command) {
 	defer a.syncRollingNotices()
 	if len(a.s.Rolling) == 0 {
 		return
 	}
+	a.unretry(cmd)
 	a.s.Rolling = slices.DeleteFunc(a.s.Rolling, func(r RollingRestart) bool {
 		gone := r.Place != "" && a.s.remEnv(r.Place) == nil
 		if gone {
@@ -641,33 +824,65 @@ func (a *applier) rollOn(r *RollingRestart) {
 	waiting := r.Waiting[:0:0]
 	for _, id := range r.Waiting {
 		p := a.s.pane(id)
-		if p == nil {
-			r.Restarting = slices.DeleteFunc(r.Restarting, func(x ID) bool { return x == id })
-			changed = true
-			continue
-		}
-		rp, ok := a.s.paneLags(p, r.Place, now)
 		switch {
-		case !ok:
-			a.rollDone(r, id)
+		case p == nil:
+			r.Restarting = slices.DeleteFunc(r.Restarting, func(x ID) bool { return x == id })
+			r.Retried = slices.DeleteFunc(r.Retried, func(x ID) bool { return x == id })
 			changed = true
-		case rp.Waits == RollsNow && (!rp.Major || r.AllAsked) && a.rollPane(p, rp, false):
-			r.Restarting = append(r.Restarting, id)
-			waiting = append(waiting, id)
+		case !a.s.lags(p, r.Place, now):
+			a.rollDone(r, id)
 			changed = true
 		default:
 			waiting = append(waiting, id)
 		}
 	}
 	r.Waiting = waiting
+	for _, id := range r.Waiting {
+		p := a.s.pane(id)
+		rp, _ := a.s.paneLags(p, r.Place, now)
+		if rp.Waits == RollsNow && (!rp.Major || r.AllAsked) && a.rollPane(p, rp, false) {
+			r.Restarting = append(r.Restarting, id)
+			a.rollStarting(r, id)
+			changed = true
+		}
+	}
 	if changed {
 		a.emit(RollingChanged{r.Place})
 	}
 }
 
+func (a *applier) rollStarting(r *RollingRestart, id ID) {
+	keep := func(x ID) bool { return x != id && slices.Contains(r.Restarting, x) }
+	r.Since = slices.DeleteFunc(r.Since, func(d RollingDone) bool { return !keep(d.PaneID) })
+	r.Slow = slices.DeleteFunc(r.Slow, func(x ID) bool { return !keep(x) })
+	r.Since = append(r.Since, RollingDone{PaneID: id, At: a.now})
+}
+
+func (a *applier) rollSlow() {
+	for i := range a.s.Rolling {
+		r := &a.s.Rolling[i]
+		slow := false
+		for _, id := range r.Restarting {
+			if a.s.rollCounts(r, id) && !a.now.Before(rollSince(r, id).Add(StartGivesUp)) {
+				r.Slow = append(r.Slow, id)
+				slow = true
+			}
+		}
+		if slow {
+			a.emit(RollingChanged{r.Place})
+		}
+	}
+}
+
+func (s *State) lags(p *Pane, place ID, now semver.Version) bool {
+	_, ok := s.paneLags(p, place, now)
+	return ok
+}
+
 func (a *applier) rollDone(r *RollingRestart, id ID) {
 	r.Done = append(r.Done, RollingDone{PaneID: id, At: a.now})
 	r.Restarting = slices.DeleteFunc(r.Restarting, func(x ID) bool { return x == id })
+	r.Retried = slices.DeleteFunc(r.Retried, func(x ID) bool { return x == id })
 }
 
 func (a *applier) rollNow(r *RollingRestart, all bool, only ID) {
@@ -677,6 +892,7 @@ func (a *applier) rollNow(r *RollingRestart, all bool, only ID) {
 		p := a.s.pane(id)
 		if p == nil {
 			r.Restarting = slices.DeleteFunc(r.Restarting, func(x ID) bool { return x == id })
+			r.Retried = slices.DeleteFunc(r.Retried, func(x ID) bool { return x == id })
 			continue
 		}
 		rp, ok := a.s.paneLags(p, r.Place, now)
@@ -689,6 +905,7 @@ func (a *applier) rollNow(r *RollingRestart, all bool, only ID) {
 			waiting = append(waiting, id)
 		case a.rollPane(p, rp, rp.Agent && (rp.Waits == RollWaitsTurn || rp.Waits == RollWaitsAnswer)):
 			r.Restarting = append(r.Restarting, id)
+			a.rollStarting(r, id)
 			waiting = append(waiting, id)
 		default:
 			waiting = append(waiting, id)

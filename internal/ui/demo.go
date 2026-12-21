@@ -514,13 +514,14 @@ func (u *UI) FirstWindowDrawn() FirstWindowDrawn { return u.demo.first }
 func (u *UI) LayoutFirstWindow(gtx layout.Context, plain paint.ImageOp, out time.Duration, reduce, alone bool) DemoAction {
 	act := DemoNone
 	o := u.SoundOutput()
-	if u.demo.see.Clicked(gtx) && !o.None {
+	leaving := out >= 0
+	if u.demo.see.Clicked(gtx) && !o.None && !leaving {
 		act = DemoGoOn
 	}
-	if u.demo.muted.Clicked(gtx) {
+	if u.demo.muted.Clicked(gtx) && !leaving {
 		act = DemoGoOnMuted
 	}
-	if u.demo.skip.Clicked(gtx) {
+	if u.demo.skip.Clicked(gtx) && !leaving {
 		act = DemoSkip
 	}
 	for {
@@ -529,7 +530,7 @@ func (u *UI) LayoutFirstWindow(gtx layout.Context, plain paint.ImageOp, out time
 			break
 		}
 		e, ok := ev.(key.Event)
-		if !ok || e.State != key.Press {
+		if !ok || e.State != key.Press || leaving && e.Name != key.NameEscape {
 			continue
 		}
 		act = DemoGoOn

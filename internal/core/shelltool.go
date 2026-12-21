@@ -26,8 +26,7 @@ func shellAgent(prog string, args []string) (AgentKind, []string) {
 	if (prog == "node" || prog == "bun") && len(args) > 0 {
 		prog, args = strings.TrimSuffix(path.Base(args[0]), ".cjs"), args[1:]
 	}
-	switch k := AgentKind(prog); k {
-	case AgentClaude, AgentCodex, AgentOpencode:
+	if k := AgentKind(prog); k.BuiltIn() {
 		return k, args
 	}
 	return "", nil
@@ -112,7 +111,8 @@ func (r ShellRun) Endless() bool {
 	}
 	prog, args := toolProgram(r.Argv)
 	if kind, given := shellAgent(prog, args); kind != "" {
-		return !slices.ContainsFunc(given, func(a string) bool { return slices.Contains(agentRuns[kind], a) })
+		f, _ := FactsOf(kind)
+		return !slices.ContainsFunc(given, func(a string) bool { return slices.Contains(f.OneShotArgs, a) })
 	}
 	switch {
 	case prog == "":
@@ -145,11 +145,6 @@ var (
 	endlessPrograms = []string{"watch", "nodemon", "ngrok", "k9s", "lazygit", "tig", "top", "htop", "btop", "less", "more", "man"}
 	sessionClients  = []string{"psql", "pgcli", "mysql", "redis-cli", "sqlite3", "mongosh", "ssh", "mosh"}
 	clientRuns      = []string{"-c", "--command", "-e", "--execute", "-f", "--file"}
-	agentRuns       = map[AgentKind][]string{
-		AgentClaude:   {"-p", "--print"},
-		AgentCodex:    {"exec", "e", "review"},
-		AgentOpencode: {"run"},
-	}
-	repls      = []string{"python", "ipython", "node", "deno", "bun", "irb", "iex", "lua", "luajit", "php"}
-	serveWords = []string{"dev", "serve", "server", "start", "watch"}
+	repls           = []string{"python", "ipython", "node", "deno", "bun", "irb", "iex", "lua", "luajit", "php"}
+	serveWords      = []string{"dev", "serve", "server", "start", "watch"}
 )

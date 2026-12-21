@@ -23,6 +23,7 @@ const (
 	Typed              = "typed"
 	Rewake             = "rewake"
 	Password           = "password"
+	Check              = "check"
 )
 
 var Claude = []string{SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PermissionRequest, Notification, Stop, StopFailure, SessionEnd, SubagentStart, SubagentStop}

@@ -137,12 +137,33 @@ func (s *SSH) commandVia(ctx context.Context, remEnv string, t remenv.Target, sh
 }
 
 func (s *SSH) commandLogged(ctx context.Context, remEnv string, t remenv.Target, shared bool, remote ...string) (*exec.Cmd, func(), func() string, error) {
-	if err := t.Validate(); err != nil {
+	st, err := s.prepared(ctx, remEnv, t, shared, remote...)
+	if err != nil {
 		return nil, nil, nil, err
+	}
+	c := exec.CommandContext(ctx, st.prog, st.args...)
+	c.Env = st.env
+	c.Stdin = nil
+	return c, st.done, st.said, nil
+}
+
+type sshStart struct {
+	prog      string
+	args, env []string
+	done      func()
+	said      func() string
+}
+
+func (s *SSH) prepared(ctx context.Context, remEnv string, t remenv.Target, shared bool, remote ...string) (sshStart, error) {
+	if err := t.Validate(); err != nil {
+		return sshStart{}, err
 	}
 	prog := s.Program
 	if prog == "" {
 		prog = "ssh"
+	}
+	if p, err := exec.LookPath(prog); err == nil {
+		prog = p
 	}
 	dir := ""
 	if shared {
@@ -165,7 +186,6 @@ func (s *SSH) commandLogged(ctx context.Context, remEnv string, t remenv.Target,
 	if quiet {
 		args = append([]string{"-o", "BatchMode=yes"}, args...)
 	}
-	c := exec.CommandContext(ctx, prog, args...)
 	env := s.Env
 	if env == nil {
 		env = s.Files.Environ()
@@ -174,7 +194,7 @@ func (s *SSH) commandLogged(ctx context.Context, remEnv string, t remenv.Target,
 	if s.Asker != nil && s.AskpassProgram != "" && !quiet {
 		ask, err := s.askpass()
 		if err != nil {
-			return nil, nil, nil, err
+			return sshStart{}, err
 		}
 		token, drop := ask.open(remEnv, s.Asker)
 		done = drop
@@ -186,9 +206,7 @@ func (s *SSH) commandLogged(ctx context.Context, remEnv string, t remenv.Target,
 			AskpassTokenEnv+"="+token,
 		)
 	}
-	c.Env = env
-	c.Stdin = nil
-	return c, done, said, nil
+	return sshStart{prog: prog, args: args, env: env, done: done, said: said}, nil
 }
 
 func (s *SSH) BatchArgv(t remenv.Target, remote ...string) (string, []string, []string, error) {

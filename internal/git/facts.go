@@ -509,3 +509,11 @@ func (r *repo) Paths(ctx context.Context) (Paths, error) {
 	}
 	return p, nil
 }
+
+func (r *repo) Shallow(ctx context.Context) (bool, error) {
+	out, err := r.read(ctx, "rev-parse", "--is-shallow-repository")
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(out) == "true", nil
+}

@@ -122,7 +122,7 @@ func (u *UI) ShowSettingRow(ch core.SettingChange) {
 			}
 		}
 	}
-	u.openSpaceSettingsAt(sp, tab, ch.Key)
+	u.OpenSpaceSettingsAt(sp, tab, ch.Key)
 }
 
 func (u *UI) UnderSettingHead(card core.ApprovalCard, it core.ApprovalItem, large bool) bool {

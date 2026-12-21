@@ -46,7 +46,10 @@ func (SignInEnded) isCommand() {}
 type SignInOpened struct {
 	AccountID ID
 	From      SignInFrom
+	SignOut   bool
 }
+
+const SignInTermID ID = "sign-in-sheet"
 
 type SignInClosed struct{ AccountID ID }
 
@@ -69,6 +72,9 @@ type SignInView struct {
 	Ending     SignInEnding
 	EndedAt    time.Time
 	FlashAt    time.Time
+	SignOut    bool
+	Connected  []string
+	Terminal   bool
 }
 
 type SignInPhase int
@@ -104,6 +110,8 @@ func (a *applier) applySignIn(cmd Command) error {
 	switch c := cmd.(type) {
 	case SignInAgain:
 		return a.signInAgain(c)
+	case SignOutOwnSignIn:
+		return a.signOutOwnSignIn(c)
 	case SignInToAdd:
 		return a.signInToAdd(c)
 	case CloseSignIn:
@@ -135,7 +143,7 @@ func (a *applier) signInAgain(c SignInAgain) error {
 	if acc.SignsInItself() {
 		return ValidationError{claudePlanSignsIn(acc.Name)}
 	}
-	if !acc.BrowserSignIn() {
+	if _, own := OwnProviderSignInOf(acc.ID); !acc.BrowserSignIn() && !own {
 		return ValidationError{acc.Name + " has no browser sign-in: its key comes " + string(acc.Way)}
 	}
 	for i := range a.s.Notices {
@@ -175,12 +183,30 @@ func (a *applier) signInToAdd(c SignInToAdd) error {
 }
 
 func (a *applier) openSignIn(id ID, from SignInFrom) {
-	if old := a.s.SignIn; old != "" && old != id {
+	a.openSignInSheet(SignInOpened{AccountID: id, From: from})
+}
+
+func (a *applier) openSignInSheet(ev SignInOpened) {
+	if old := a.s.SignIn; old != "" && old != ev.AccountID {
 		a.s.SignIn = ""
 		a.emit(SignInClosed{AccountID: old})
 	}
-	a.s.SignIn = id
-	a.emit(SignInOpened{AccountID: id, From: from})
+	a.s.SignIn = ev.AccountID
+	a.emit(ev)
+}
+
+type SignOutOwnSignIn struct {
+	AccountID ID
+}
+
+func (SignOutOwnSignIn) isCommand() {}
+
+func (a *applier) signOutOwnSignIn(c SignOutOwnSignIn) error {
+	if _, own := OwnProviderSignInOf(c.AccountID); !own {
+		return ValidationError{"only an agent's own sign-in on this Mac signs out here"}
+	}
+	a.openSignInSheet(SignInOpened{AccountID: c.AccountID, From: SignInFromAccounts, SignOut: true})
+	return nil
 }
 
 func (SignInOpened) isEvent() {}

@@ -47,8 +47,14 @@ func (v *EditorPane) handleInput(u *CodeView, gtx layout.Context, st *EditorStat
 		if !ok {
 			break
 		}
+		if st.docs.holds(ev) {
+			continue
+		}
 		if sendsHintAway(ev) {
 			st.hint, st.probe.on = nil, false
+			if _, isKey := ev.(key.Event); !isKey {
+				st.closeDocs()
+			}
 		}
 		switch e := ev.(type) {
 		case key.FocusEvent:
@@ -114,6 +120,17 @@ func (v *EditorPane) handleInput(u *CodeView, gtx layout.Context, st *EditorStat
 func (v *EditorPane) handleKey(u *CodeView, gtx layout.Context, st *EditorState, wt core.Worktree, e key.Event) {
 	st.lastInput = gtx.Now
 	u.SetHandsAt(gtx.Now)
+	if e.Name == key.NameEscape && e.Modifiers == 0 && v.waitKey(u, st) {
+		return
+	}
+	if v.docsKey(u, gtx, st, e) {
+		return
+	}
+	if st.docs != nil {
+		if a, ok := u.MatchInText(e, EditorScopes(st)...); !ok || a != keymap.EditorShowDocs {
+			st.closeDocs()
+		}
+	}
 	if st.Rendered {
 		v.handleRenderedKey(u, gtx, st, wt, e)
 		return
@@ -268,6 +285,7 @@ func (v *EditorPane) handleKey(u *CodeView, gtx layout.Context, st *EditorState,
 func (v *EditorPane) RunAction(u *CodeView, gtx layout.Context, st *EditorState, wt core.Worktree, a keymap.Action) bool {
 	now := gtx.Now
 	if st.locked() && pastBlocks(a) {
+		v.sayBlocked(u, st, a)
 		return true
 	}
 	docSide := st.docFocused && st.Doc != nil && u.mdView(st) == core.MDSplit
@@ -337,6 +355,12 @@ func (v *EditorPane) RunAction(u *CodeView, gtx layout.Context, st *EditorState,
 		v.shrinkSelection(st)
 	case keymap.EditorCommentLines:
 		u.commentOnEditorLines(st, wt)
+	case keymap.EditorShowDocs:
+		v.showDocs(u, st)
+	case keymap.EditorReformat:
+		v.reformat(u, st, false)
+	case keymap.EditorReformatFile:
+		v.reformat(u, st, true)
 	case keymap.EditorRollbackLines:
 		if !st.Rendered {
 			v.rollbackHere(u, st, now)
@@ -1493,9 +1517,10 @@ func (v *EditorPane) handlePointer(u *CodeView, gtx layout.Context, st *EditorSt
 		v.clampScroll(st)
 	case pointer.Press:
 		if e.Buttons != pointer.ButtonPrimary {
-			st.menuLine = -1
+			st.menuLine, st.menuOnWord = -1, false
 			if pt := e.Position.Round(); st.Buf != nil {
 				st.menuLine = v.lineAt(st, pt.Y+st.ScrollY)
+				st.menuWord, st.menuOnWord = v.wordStartAt(st, pt)
 			}
 			return
 		}

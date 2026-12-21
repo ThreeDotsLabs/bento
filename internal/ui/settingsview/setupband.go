@@ -27,7 +27,7 @@ func (u *SettingsView) setUpBand(gtx layout.Context, c *widget.Clickable, id str
 	why := u.SetUpWhy()
 	if c.Clicked(gtx) && why == "" {
 		typed := words()
-		u.CloseDialog()
+		u.handDraftToConcierge()
 		u.SetUpNewSpaceWithConcierge(typed)
 	}
 	return u.Area(id, func(gtx layout.Context) layout.Dimensions {

@@ -179,6 +179,7 @@ func (a *App) takenThere(main string, settings worktree.Settings, branch, agent 
 
 type placeRows struct {
 	taken, held, branchAt, listErr string
+	takenNote                      string
 	besideBranch                   string
 }
 
@@ -198,7 +199,7 @@ func (a *App) takenAt(repo, at, branch, place, agent string, form placeForm) pla
 	case placeTaken:
 		r.taken = takenBesideWords(at, place, agent, look)
 	case placeUnseen:
-		r.taken = unseenWords(at, place, agent, look.beside)
+		r.taken, r.takenNote = unseenWords(at, place, look.beside)
 	}
 	r.besideBranch = look.besideBranch
 	return r
@@ -260,9 +261,8 @@ func gitWontWriteOver(err error, wt string) bool {
 	return err != nil && strings.Contains(err.Error(), "/"+filepath.Base(wt)+"' already exists")
 }
 
-func unseenWords(path, place, agent, beside string) string {
-	p := core.PlacePath(path)
-	return place + " · " + p + ": bento's server there can't look at a folder it hasn't made. If something is at " + p + ", " + agent + "'s worktree is made beside it, at " + core.PlacePath(beside) + "."
+func unseenWords(path, place, beside string) (row, note string) {
+	return core.PlacePath(path) + " on " + place, "or " + core.PlacePath(beside) + ", if something is already there"
 }
 
 func madeBesideWords(asked, made, place string) string {

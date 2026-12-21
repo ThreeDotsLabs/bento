@@ -120,27 +120,21 @@ func reachWords(r core.Reach, mounted bool, path string) string {
 
 func (a *App) listSpaces(ctx context.Context, caller concierge.Caller) (any, error) {
 	var spaces []intakeSpace
-	var refused error
 	if err := a.onLoop(ctx, func() {
-		if refused = a.notAnAgentTab(caller); refused == nil {
-			sc := a.scopeOf(caller.ID)
-			spaces = a.intakeSpaces(a.knownSpaces(sc))
-			for i := range spaces {
-				if sc.allows(spaces[i].id) {
-					continue
-				}
-				r := sc.reach[spaces[i].id]
-				spaces[i].youCan = reachWords(r, sc.mounted[spaces[i].id], spaces[i].path)
-				if !r.See {
-					spaces[i].worktrees, spaces[i].fetchFailed = 0, ""
-				}
+		sc := a.scopeOf(caller.ID)
+		spaces = a.intakeSpaces(a.knownSpaces(sc))
+		for i := range spaces {
+			if sc.allows(spaces[i].id) {
+				continue
+			}
+			r := sc.reach[spaces[i].id]
+			spaces[i].youCan = reachWords(r, sc.mounted[spaces[i].id], spaces[i].path)
+			if !r.See {
+				spaces[i].worktrees, spaces[i].fetchFailed = 0, ""
 			}
 		}
 	}); err != nil {
 		return nil, err
-	}
-	if refused != nil {
-		return nil, refused
 	}
 	out := []spaceOut{}
 	for _, s := range spaces {
@@ -222,12 +216,9 @@ func (a *App) linkArg(link, repo string, number int) (forge.Link, error) {
 
 var errOwnSpaceOnly = errors.New("refused: your sandbox keeps you to your own space, so you can't clone or add one; the user can")
 
-var errNotYourIssue = errors.New("get_issue reads issues of your own space's repository only")
+var errNotYourIssue = errors.New("get_issue reads issues of the repositories of the spaces you see: yours, and those Your other spaces lets you see")
 
 func (a *App) containedIn(caller concierge.Caller) (core.Space, bool, error) {
-	if err := a.notAnAgentTab(caller); err != nil {
-		return core.Space{}, false, err
-	}
 	sc := a.scopeOf(caller.ID)
 	if sc.space == "" {
 		return core.Space{}, false, nil
@@ -259,12 +250,18 @@ func (a *App) getIssue(ctx context.Context, caller concierge.Caller, raw json.Ra
 	if l.Number == 0 {
 		return nil, errors.New("which issue? pass its link or number")
 	}
-	own, contained, err := a.containedOffLoop(ctx, caller)
+	_, contained, err := a.containedOffLoop(ctx, caller)
 	if err != nil {
 		return nil, err
 	}
-	if contained && !a.hasRemoteOf(own, l.Repo) {
-		return nil, errNotYourIssue
+	if contained {
+		var seen []core.Space
+		if err := a.onLoop(ctx, func() { seen = a.seenSpaces(a.scopeOf(caller.ID)) }); err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(seen, func(sp core.Space) bool { return a.hasRemoteOf(sp, l.Repo) }) {
+			return nil, errNotYourIssue
+		}
 	}
 	f := a.forgeFor(l.Repo)
 	if !f.Supported() {
@@ -448,14 +445,14 @@ func (a *App) findRepository(ctx context.Context, caller concierge.Caller, raw j
 	var seen intakeSeen
 	var refused error
 	if err := a.onLoop(ctx, func() {
-		own, contained, err := a.containedIn(caller)
+		_, contained, err := a.containedIn(caller)
 		if err != nil {
 			refused = err
 			return
 		}
 		seen = a.intakeSnapshot()
 		if contained {
-			seen.spaces, seen.ownOnly = a.intakeSpaces([]core.Space{own}), true
+			seen.spaces, seen.ownOnly = a.intakeSpaces(a.knownSpaces(a.scopeOf(caller.ID))), true
 		}
 	}); err != nil {
 		return nil, err

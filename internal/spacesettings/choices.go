@@ -9,6 +9,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/phosphor"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/spaceicon"
 )
@@ -19,9 +20,9 @@ type Choice struct {
 
 var choices = map[string][]Choice{
 	"sandbox.runs-in":           {{"vm", "Private VM"}, {"docker", "Docker"}, {"mac", "Mac sandbox"}, {"none", "No sandbox"}},
-	"sandbox.network":           {{"listed", "HTTPS and listed ports"}, {"no-local", "Internet"}, {"open", "Internet and your Mac's ports"}, {"host", "Host"}},
+	"sandbox.network":           {{ListedAddresses, "HTTPS to listed addresses"}, {"listed", "HTTPS and listed ports"}, {"no-local", "Internet"}, {"open", "Internet and your Mac's ports"}, {"host", "Host"}},
 	"sandbox.docker":            {{"none", "None"}, {"socket", "Your Docker's socket"}},
-	"sandbox.git":               {{"hidden", "Hidden"}, {"read-only", "Read-only"}, {"commit", "Commit"}},
+	"sandbox.git":               {{"hidden", "Hidden"}, {"read-only", "Read-only"}, {"commit", "Read and write"}},
 	"sandbox.worktrees":         {{"hidden", "Hidden"}, {"read", "Read-only"}, {"write", "Read and write"}},
 	"sandbox.home":              {{"none", "Nothing"}, {"shared", "Copy of ~/.claude"}, {"live", "~/.claude, live"}},
 	"sandbox.skills":            {{"off", "Off"}, {"read", "Read-only"}, {"write", "Read and write"}},
@@ -45,6 +46,8 @@ var choices = map[string][]Choice{
 	"mac.scripts.*.*":           scriptChoices,
 }
 
+const ListedAddresses = "{internet: listed-addresses}"
+
 var scriptChoices = []Choice{{ScriptNever, "Doesn't run"}, {ScriptAsks, "Asks first"}, {ScriptAllowed, "Allowed"}}
 
 var ruleChoices = []Choice{{"off", "Off"}, {"asks", "Asks"}, {"runs", "Runs"}}
@@ -62,6 +65,9 @@ func (r Row) Values() []string {
 func (r Row) ValueLabel(text string) string {
 	if l, ok := macValueLabel(r.Key, text); ok {
 		return l
+	}
+	if m, ok := spacefile.NetworkOf(text); ok && r.Key == "sandbox.network" {
+		return sandbox.NetworkName(m)
 	}
 	w := word(r, text)
 	for _, c := range r.Choices() {
@@ -116,6 +122,13 @@ func (r Row) Takes(text string) string {
 	if r.Key == "icon" {
 		return iconTakes(text)
 	}
+	if r.Key == "sandbox.network" {
+		if _, ok := spacefile.NetworkOf(text); ok || strings.TrimSpace(text) == "" {
+			return ""
+		}
+		words := slices.DeleteFunc(r.Values(), func(v string) bool { return strings.HasPrefix(v, "{") })
+		return strings.TrimSpace(text) + " isn't one of its values: " + strings.Join(words, ", ") + ", or {internet: every-port|https|listed-addresses, mac-ports: true, local-network: true}"
+	}
 	if vals := r.Values(); vals != nil && strings.TrimSpace(text) != "" && !slices.Contains(vals, word(r, text)) {
 		return strings.TrimSpace(text) + " isn't one of its values: " + strings.Join(vals, ", ")
 	}
@@ -125,7 +138,7 @@ func (r Row) Takes(text string) string {
 func (r Row) Page() string {
 	k := r.Key
 	switch {
-	case k == "mac.github-reads":
+	case k == "mac.github-reads", k == GitHubWritesKey, k == ChangesKey:
 		return core.PermissionsPageName
 	case k == core.NewWorktreesOnKey, k == "icon", k == "colour":
 		return "Overview"

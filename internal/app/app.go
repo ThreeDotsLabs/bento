@@ -38,6 +38,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keytally"
 	"github.com/ThreeDotsLabs/bento/internal/localcmd"
+	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
@@ -67,6 +68,7 @@ type App struct {
 	remEnvFiles       *remEnvFiles
 	watchWakes        remEnvWakes
 	speeds            linkSpeeds
+	owned             ownRepos
 	moveFacts         map[moveFactsKey]*moveFactsRead
 	leftDrops         map[core.ID][]func()
 	madeBeside        map[string]string
@@ -100,6 +102,7 @@ type App struct {
 	secretStore       secretStore
 	actor             analytics.Actor
 	startsAsked       startsAsked
+	readyWaits        readyWaits
 	movesAsked        map[core.ID]analytics.Actor
 	loopSeq           uint64
 	State             *core.State
@@ -159,6 +162,7 @@ type App struct {
 	usageRec            usageRecording
 	outside             outsideReading
 	remote              remoteImages
+	whatsNew            whatsNewFeed
 	changes             changesCache
 	compose             composeCache
 	shellEnv            shellEnv
@@ -166,6 +170,8 @@ type App struct {
 	models              map[core.AgentKind]*modelDefault
 	opencodeModels      map[string]*opencodeModelList
 	opencodeCreds       opencodeCreds
+	mirror              conversationMirror
+	providerConns       providerConns
 	macCfg              macConfigRead
 	reverts             reverts
 	commitRuns          map[core.ID]*commitRun
@@ -244,6 +250,7 @@ type App struct {
 	toType          map[core.ID]heldCommand
 
 	sbx          sandboxRuntime
+	reach        hostReach
 	back         settingsBackRuntime
 	signIns      signInStarts
 	catalogue    catalogueRuntime
@@ -256,6 +263,7 @@ type App struct {
 
 	sessions          sessionTable
 	carriedIn         map[core.ID]json.RawMessage
+	carriedFork       map[string]json.RawMessage
 	blocksAt          time.Time
 	turnNotes         turnNotes
 	rewakes           rewakes
@@ -292,6 +300,7 @@ type App struct {
 	remEnvForkFiles   map[core.ID]string
 	carryCopying      map[core.ID]bool
 	stopGen           map[core.ID]int
+	launchReading     map[core.ID]bool
 	stoppedForMove    map[core.ID]*stoppedMove
 	stopCut           map[core.ID]string
 	startEnds         map[core.ID]<-chan struct{}
@@ -355,6 +364,7 @@ type session struct {
 	imagesUnsure                   *unsureImages
 	unconfirmed                    *unconfirmedPrompt
 	codexFailed                    core.ID
+	noteAfter                      time.Time
 	codexProblem                   bool
 	codexShellProblem              bool
 	badThread                      string
@@ -459,6 +469,12 @@ func NewFrom(st store.Store, state *core.State, hooks *agent.Receiver, w World) 
 	a.remEnvFiles = newRemEnvFiles(w.Files, func() remenv.Link { return a.RemEnvs.Link })
 	a.remEnvFiles.dir.set(state.Settings.RemEnvs)
 	a.remEnvFiles.askedGit = func(remEnv core.ID) { a.post(func() { a.sayGitHooksLeftOut(remEnv) }) }
+	a.remEnvFiles.token = func(host string) string {
+		if host != gitcmd.LentHost {
+			return ""
+		}
+		return a.currentToken()
+	}
 	a.World.Files = a.remEnvFiles
 	a.Worktrees = worktree.Tool{Git: a.gitRepo, Files: a.World.Files, Swept: a.logSweep, Held: a.removals.held.has}
 	if w.RecordKey != "" {
@@ -494,6 +510,7 @@ func (a *App) SetWindowFocused(now time.Time, focused bool) {
 	if focused {
 		a.toastsInFront(now)
 		a.lookAgainForConcierge(now)
+		a.lookAgainForPrograms(now)
 		a.checkWorktreeStamps(now)
 		a.refreshLoadedChanges()
 		a.readAllDirty(now)
@@ -614,6 +631,7 @@ func (a *App) noteThisMac() {
 		a.State.MacHome = home
 	}
 	a.State.LocalOS = cmp.Or(a.LocalOS, runtime.GOOS)
+	a.readyHookTransport()
 }
 
 func (a *App) Start(ctx context.Context, now time.Time) {
@@ -634,6 +652,7 @@ func (a *App) Start(ctx context.Context, now time.Time) {
 	for _, sp := range a.State.Spaces {
 		_, s := tracer.Start(wctx, "Listing worktrees", trace.WithAttributes(telemetry.Detail(sp.Name), attribute.String("path", sp.Path)))
 		a.importWorktrees(now, sp.ID, "")
+		a.recordKnownRepos(sp)
 		s.End()
 	}
 	span.End()
@@ -898,12 +917,13 @@ func (a *App) startTask(now time.Time, paneID core.ID) {
 }
 
 func (a *App) startCommand(now time.Time, paneID core.ID) {
-	_, wt, p, ok := a.State.Pane(paneID)
+	sp, wt, p, ok := a.State.Pane(paneID)
 	if !ok {
 		return
 	}
-	env := append(gitcmd.UserEnv(), core.NoTrackEnv(a.State.Settings.AskNotToTrack)...)
-	if s := a.startCommandIn(paneID, expandHome(a.Files, wt.Path), p.Command, env); s != nil {
+	dir := expandHome(a.Files, wt.Path)
+	env := append(gitcmd.UserEnvHooks(a.taskHooksOf(sp, dir)), core.NoTrackEnv(a.State.Settings.AskNotToTrack)...)
+	if s := a.startCommandIn(paneID, dir, p.Command, env); s != nil {
 		a.sessions.get(paneID).started = now
 	}
 }
@@ -912,6 +932,12 @@ func (a *App) Terminal(paneID core.ID) agents.Terminal {
 	if paneID == core.CallerConcierge {
 		return a.conciergeTerminal()
 	}
+	if paneID == core.SignInTermID {
+		if r := a.signIn; r != nil && r.session != nil {
+			return r.session
+		}
+		return nil
+	}
 	a.sawPane(paneID)
 	if s, ok := a.sessions.lookup(paneID); ok {
 		return s.terminal()
@@ -919,7 +945,7 @@ func (a *App) Terminal(paneID core.ID) agents.Terminal {
 	if st, ok := a.still(paneID); ok {
 		return st
 	}
-	_, wt, p, ok := a.State.Pane(paneID)
+	paneSp, wt, p, ok := a.State.Pane(paneID)
 	if !ok {
 		if wp, in := a.anyPane(paneID); in && a.State.InTerminalWindow(paneID) {
 			return a.terminalWindowShell(paneID, wp)
@@ -982,14 +1008,14 @@ func (a *App) Terminal(paneID core.ID) agents.Terminal {
 		if inHelper {
 			tok, had := a.hooks.TokensOf(paneID)
 			if !had || p.HelperTerm == "" {
-				tok = a.hooks.Issue(paneID, a.typedTools(core.Sandbox{}))
+				tok = a.hooks.Issue(paneID, a.typedTools(paneSp, core.Sandbox{}))
 			}
 			kept = a.keptRecord(paneID, tok)
 			url, rebase = tok.HookURL(a.hooks.Base()), a.hooks.Base()
 		} else {
 			url = a.hooks.Register(paneID)
 		}
-		l := agent.Launch{Files: a.Files, HookURL: url, UserSettings: a.UserSettings, NoTrack: noTrack}
+		l := agent.Launch{Files: a.Files, HookURL: url, Hooks: a.hookTransport(), UserSettings: a.UserSettings, NoTrack: noTrack}
 		env = append(env, "BENTO_HOOK_URL="+url, "BENTO_CLAUDE_SETTINGS="+l.Settings(), "BENTO_CODEX_ARGS="+l.CodexArgs())
 		env = append(env, a.typedEnv(a.ShellIntegrationDir, a.TypedHelper)...)
 	}
@@ -1328,11 +1354,10 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 		}
 	}
 	plan := agentPlan{sp: sp, wt: wt, p: p, cfg: cfg, kind: kind, rel: rel, dir: dir, fork: fork, resume: resume, controlled: controlled}
-	if resume && !controlled && (agent.IsClaudeCommand(cfg.Command) || agent.IsBareCodex(cfg.Command)) {
-		a.lookForTranscript(paneID, plan, exists)
-		return
+	if !resume || controlled || !(agent.IsClaudeCommand(cfg.Command) || agent.IsBareCodex(cfg.Command)) {
+		exists = nil
 	}
-	a.launchAgent(now, paneID, plan)
+	a.launchAfterRead(paneID, plan, exists)
 }
 
 type agentPlan struct {
@@ -1344,14 +1369,54 @@ type agentPlan struct {
 	rel, dir, fork string
 	resume         bool
 	controlled     bool
+	ahead          *launchAhead
 }
 
-func (a *App) lookForTranscript(paneID core.ID, plan agentPlan, exists func(core.AgentKind, string) bool) {
+type launchAhead struct {
+	claude     string
+	codex      string
+	statusLine string
+	theme      string
+	dir, root  string
+	repo       claudeFiles
+	own        []mcp.File
+	ownOK      bool
+}
+
+func (a *App) readLaunchAhead(plan agentPlan) *launchAhead {
+	r := &launchAhead{dir: plan.dir, root: dirOrHome(a.Files, plan.wt.Path)}
+	switch plan.kind {
+	case core.AgentClaude:
+		r.claude = agent.ResolveClaude(a.Files)
+	case core.AgentCodex:
+		r.codex = agent.ResolveCodex(a.Files)
+	}
+	settings := agent.Launch{Files: a.Files, UserSettings: a.UserSettings}
+	r.statusLine, r.theme = settings.ReadStatusLine(), settings.ReadTheme()
+	mcpRead := a.readMCPAhead(plan.kind, plan.dir, plan.wt.Path)
+	r.root, r.repo, r.own, r.ownOK = mcpRead.root, mcpRead.repo, mcpRead.own, mcpRead.ownOK
+	return r
+}
+
+func (a *App) readMCPAhead(kind core.AgentKind, dir, wtPath string) *launchAhead {
+	r := &launchAhead{dir: dir, root: dirOrHome(a.Files, wtPath)}
+	r.repo = readMCPJSON(a.Files, r.dir, r.root, a.UserSettings)
+	r.own, r.ownOK = agent.OwnProjectMCPFiles(kind, a.Files, r.dir)
+	return r
+}
+
+func (a *App) launchAfterRead(paneID core.ID, plan agentPlan, exists func(core.AgentKind, string) bool) {
 	gen := a.stopGen[paneID]
 	kind, id := plan.kind, plan.p.SessionID
+	if a.launchReading == nil {
+		a.launchReading = map[core.ID]bool{}
+	}
+	a.launchReading[paneID] = true
 	a.background(func() {
-		found := exists(kind, id)
+		found := exists == nil || exists(kind, id)
+		plan.ahead = a.readLaunchAhead(plan)
 		a.post(func() {
+			delete(a.launchReading, paneID)
 			if a.stopGen[paneID] != gen || a.sessions.get(paneID) != nil {
 				return
 			}
@@ -1379,8 +1444,12 @@ func (a *App) launchAgent(now time.Time, paneID core.ID, plan agentPlan) {
 	}
 	sp, wt, p, cfg, kind := plan.sp, plan.wt, plan.p, plan.cfg, plan.kind
 	rel, dir, fork, resume, controlled := plan.rel, plan.dir, plan.fork, plan.resume, plan.controlled
-	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: cfg.Command, SessionID: p.SessionID, Resume: resume, ForkFrom: fork, PaneID: paneID, Dir: dir, UserSettings: a.UserSettings, Shell: a.Shell}
+	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: cfg.Command, SessionID: p.SessionID, Resume: resume, ForkFrom: fork, PaneID: paneID, Dir: dir, UserSettings: a.UserSettings, Shell: a.Shell, Hooks: a.hookTransport()}
 	l.MustResume = a.mustResume(paneID, resume)
+	if plan.ahead != nil {
+		l.ClaudeProgram, l.CodexProgram = plan.ahead.claude, plan.ahead.codex
+		l.StatusLine, l.Theme = &plan.ahead.statusLine, &plan.ahead.theme
+	}
 	if kind == core.AgentCodex {
 		l.SettingsTimes = a.codexSettingsTimes()
 	}
@@ -1404,7 +1473,7 @@ func (a *App) launchAgent(now time.Time, paneID core.ID, plan agentPlan) {
 		gen := a.stopGen[paneID]
 		again := func() {
 			if _, _, _, alive := a.State.Pane(paneID); alive && a.stopGen[paneID] == gen && a.sessions.get(paneID) == nil {
-				a.launchAgent(a.now(), paneID, plan)
+				a.launchAfterRead(paneID, plan, nil)
 			}
 		}
 		if !a.awaitSignIn(now, paneID, acc, kind, again, nil) {
@@ -1431,11 +1500,13 @@ func (a *App) launchAgent(now time.Time, paneID core.ID, plan agentPlan) {
 		l.PermissionMode = pending.mode
 	}
 	helperBase := ""
-	keptCodex := controlled && a.keepsCodex(kind, cfg.Command)
 	takes, why := a.helperTakesWhy(sandbox.KindAgent, kind, cfg.Command, controlled, core.Sandbox{})
 	if takes && !a.startsInBento(paneID) {
 		helperBase = a.helperBase()
 	}
+	keptCodex := controlled && a.keepsCodex(kind, cfg.Command) && helperBase != ""
+	keptServer := controlled && !keptCodex && a.serverInHelper(kind, cfg.Command) && helperBase != ""
+	route := codexRouteOf(kind, codexWhere{controlled: controlled, helper: keptCodex})
 	if helperBase == "" {
 		a.noteInBento(paneID, a.inBentoWhy(paneID, takes, why))
 	} else {
@@ -1443,7 +1514,7 @@ func (a *App) launchAgent(now time.Time, paneID core.ID, plan agentPlan) {
 	}
 	var tok agent.Tokens
 	if a.hooks != nil {
-		tools := a.State.Settings.Concierge.Agents != core.AgentsNone && a.ConciergeDir != ""
+		tools := a.agentsGetTools(sp.Sandbox)
 		tok = a.hooks.Issue(paneID, tools)
 		base := cmp.Or(helperBase, a.hooks.Base())
 		l.HookURL = tok.HookURL(base)
@@ -1456,13 +1527,16 @@ func (a *App) launchAgent(now time.Time, paneID core.ID, plan agentPlan) {
 		}
 	}
 	l.ManagedMCP = a.managedMCPOn()
-	a.startMCP(&l, paneID, sp, wt, kind, dir)
+	a.startMCP(&l, paneID, sp, wt, kind, dir, route, plan.ahead)
 	if a.hooks != nil && agent.ControllerPublishesHooks(kind) {
 		l.DecidePermission = a.hooks.DecidePermission
 		l.Instructions = a.opencodeInstructions(paneID)
 	}
-	if keptCodex && helperBase != "" {
+	if keptCodex {
 		l = a.keptCodexLaunch(l)
+	} else if keptServer {
+		a.startKeptServer(now, paneID, l, keptServerStart{tok: tok, rel: rel, resume: resume, noEffort: noEffort, sessionID: p.SessionID, fromConcierge: fromConcierge, pending: pending})
+		return
 	} else if a.startControlledPane(now, paneID, l, rel, resume, func() {
 		if fromConcierge {
 			a.handOver(a.now(), paneID, pending)
@@ -1474,8 +1548,9 @@ func (a *App) launchAgent(now time.Time, paneID core.ID, plan agentPlan) {
 		l.ArgsDir = a.keptArgsDir(paneID)
 	}
 	resolved := l.Resolve(agent.Provenance{Command: core.CommandFromAgents})
-	a.setPaneCommand(paneID, agent.Explain(resolved.Invocation))
+	a.setPaneCommand(paneID, agent.Explain(resolved.Invocation), resolved.Invocation.Wrapped)
 	if helperBase != "" {
+		a.helperRun.setServer(paneID, "")
 		a.startHelperAgent(now, paneID, l, tok, rel, resume, noEffort, p.SessionID, fromConcierge, pending)
 		return
 	}
@@ -1555,7 +1630,7 @@ func (a *App) pendingHeld(sp core.Space, paneID core.ID) {
 	}
 	held := pw.held
 	pw.held, pw.done = nil, func(error) {}
-	a.conc.worktrees[key] = pw
+	a.pendTask(key, pw)
 	held(paneID, "choose its command")
 }
 
@@ -1846,7 +1921,11 @@ func (a *App) closeWith(q *Quitting) {
 				a.saveScreen(id, s.run.Terminal().KeptScreen())
 			}
 			at = q.tab(quitTabScreen, at)
-			_ = s.close()
+			if _, _, p, ok := a.State.Pane(id); ok && (p.HelperTerm != "" || p.RemEnvTerm != "") {
+				_ = s.detach()
+			} else {
+				_ = s.close()
+			}
 			a.releaseCodexNow(s)
 			a.sessions.take(id)
 			q.tab(quitTabClose, at)
@@ -2052,6 +2131,7 @@ func (a *App) Tick(now time.Time) error {
 	a.tickSleep(now)
 	a.tickBoot(now)
 	a.tickStarts(now)
+	a.tickReady(now)
 	a.tickStartHolds(now)
 	a.tickResumes(now)
 	a.tickKept(now)
@@ -2087,6 +2167,9 @@ func (a *App) Tick(now time.Time) error {
 		a.apply(now, core.AskStaleMoves{})
 	}
 	a.tickStaleMoveNotices(now)
+	if a.State.RollSlowDue(now) {
+		a.apply(now, core.RollSlowStarts{})
+	}
 	a.tickImagesUnsure(now)
 	a.tickUnconfirmed(now)
 	a.takeShellKeys(now)
@@ -2108,6 +2191,7 @@ func (a *App) Tick(now time.Time) error {
 	a.tickCodexUsage(now)
 	a.tickOpencodeUsage(now)
 	a.tickOpencodeSignIns(now)
+	a.tickConversationMirror(now)
 	a.tickCodexBackends(now)
 	a.tickSignIns(now)
 	a.tickPlanSignIns(now)
@@ -2127,6 +2211,7 @@ func (a *App) Tick(now time.Time) error {
 		a.abandonStart(id, "exited before it could work")
 		s.endedStart, _ = a.startOf(id)
 		startBy, restart, starting := a.startEnding(id)
+		a.endedBeforeReady(id)
 		a.endStart(now, id)
 		c, inContainer := a.sbx.containers[id]
 		engine := a.engineOfEnd(id, c, inContainer, code)
@@ -2387,6 +2472,7 @@ func (a *App) commandsFor(ev agent.Event) []core.Command {
 	}
 	if ev.Hook == agent.HookStop || ev.Hook == agent.HookSessionEnd {
 		cmds = append(cmds, core.AgentSetRunning{AgentID: ag.ID, Running: ev.Running})
+		a.mirrorSoon(ev.PaneID)
 	}
 	if reply, ok := agent.Reply(ev); ok {
 		set := core.AgentSetReply{AgentID: ag.ID, Reply: reply, Text: ev.Reply}
@@ -2402,6 +2488,9 @@ func (a *App) commandsFor(ev agent.Event) []core.Command {
 	}
 	if sc, ok := agent.ScheduleAfter(ev, ag.Schedule); ok {
 		cmds = append(cmds, core.AgentSetSchedule{AgentID: ag.ID, Schedule: sc})
+	}
+	if ev.Hook == agent.HookPostToolUse && agent.ReadsSchedule(ev.ToolName) || ev.Hook == agent.HookSessionStart {
+		a.readControllerSchedule(ev.PaneID)
 	}
 	if ev.Hook == agent.HookSessionStart && ev.Source == "resume" && core.AgentKindOfName(ag.Name) == core.AgentClaude {
 		a.readResumedSchedule(ev.PaneID, ev.SessionID)
@@ -2543,6 +2632,12 @@ func (a *App) NextWake() (t time.Time, ok bool) {
 		t, ok = at, true
 	}
 	if at, due := a.State.NextStaleMove(); due && (!ok || at.Before(t)) {
+		t, ok = at, true
+	}
+	if at, due := a.State.NextRollSlow(); due && (!ok || at.Before(t)) {
+		t, ok = at, true
+	}
+	if at, due := a.nextSilent(); due && (!ok || at.Before(t)) {
 		t, ok = at, true
 	}
 	if at, due := a.nextMoveEscWake(); due && (!ok || at.Before(t)) {
@@ -2727,6 +2822,7 @@ func (a *App) effects(now time.Time, events []core.Event) {
 		a.handleQuitBento(e)
 		a.handleHelperKeys(e)
 		a.trackStartAsks(e)
+		a.handleHookCheck(e)
 		a.countAgentEvent(e)
 		switch ev := e.(type) {
 		case core.AgentStatusChanged:
@@ -2937,6 +3033,9 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.cancelSpaceClone(ev.Path)
 		case core.SpaceCreated:
 			a.spaceCreated(now, ev)
+			if sp, ok := a.State.Space(ev.ID); ok {
+				a.recordKnownRepos(sp)
+			}
 			a.decideGit(now, ev.ID)
 		case core.SpaceSandboxChanged:
 			a.saveSpaceSandbox(now, ev)
@@ -2950,7 +3049,7 @@ func (a *App) effects(now time.Time, events []core.Event) {
 		case core.WorktreesRefreshRequested:
 			a.refreshWorktrees(ev.SpaceID)
 		case core.SignInOpened:
-			a.openSignIn(now, ev.AccountID, ev.From)
+			a.openSignIn(now, ev.AccountID, ev.From, ev.SignOut)
 		case core.SignInClosed:
 			if r := a.signIn; r != nil && r.id == ev.AccountID {
 				a.dropSignIn(now, r)
@@ -3056,6 +3155,7 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.settingsChangedForges()
 		case core.AccountsChanged:
 			a.rebindAccounts()
+			a.writeTypedWrappers()
 			a.keysChanged()
 			if a.agents.known || a.agents.looking {
 				a.RefreshInstalledAgents()

@@ -789,13 +789,13 @@ func problemWords(sp core.Space, pr spacefile.Problem, good bool, rec *core.Repo
 	case pr.Typo:
 		return sp.Name + "'s " + pr.Head(), pr.Detail() + " · " + problemThen(sp, pr, good)
 	default:
-		text = sp.Name + "'s " + name + " doesn't read: " + pr.Detail()
+		text = sp.Name + "'s " + name + " has an error: " + pr.Detail()
 		if pr.Conflict {
 			text = sp.Name + "'s " + name + " has a merge conflict: " + pr.Detail()
 		}
 	}
 	if !good {
-		until := "Until it reads"
+		until := "Until it's fixed"
 		if pr.Invalid {
 			until = "Until it's fixed"
 		}

@@ -37,6 +37,7 @@ func runGit(ctx context.Context, home string, r remenv.GitRequest, in io.Reader,
 	for _, a := range r.Args {
 		args = append(args, local(a))
 	}
+	args = gitcmd.WithUserCredentials(osFiles, dir, args)
 	cmd := gitcmd.CommandContext(osFiles, ctx, dir, args...)
 	if r.Asked {
 		cmd = gitcmd.UserCommandContext(osFiles, ctx, dir, args...)

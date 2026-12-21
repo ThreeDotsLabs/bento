@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -46,6 +47,8 @@ type SandboxConfig struct {
 	OpencodeVersion string
 	Opencode        opencodebin.Store
 	NoFirewall      bool
+	MacAddresses    func() []netip.Addr
+	ProbeWait       time.Duration
 	HelperDir       string
 	CacheDir        string
 	ClaudeHome      string
@@ -137,6 +140,9 @@ type sandboxRuntime struct {
 	mu       sync.Mutex
 	clients  map[string]sandbox.Engine
 	who      map[string]sandbox.Whoami
+	whoKept  []imageUserKept
+	whoRead  bool
+	whoWrite sync.Mutex
 	prepared map[string]bool
 	tools    toolsRuntime
 	cat      toolsCatalog
@@ -480,7 +486,7 @@ func (a *App) restartWaiting(now time.Time, id core.ID) {
 	if _, _, p, ok := a.State.Pane(id); !ok || p.Sandbox.Phase != core.PhaseNeedsGrant {
 		return
 	}
-	a.apply(now, core.RestartPane{PaneID: id})
+	a.apply(now, core.RestartPane{PaneID: id, Cause: core.RestartAfterAnswer})
 }
 
 func (a *App) linkedCheckouts(main string) []string {

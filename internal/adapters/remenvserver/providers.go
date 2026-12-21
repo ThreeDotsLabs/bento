@@ -15,22 +15,27 @@ import (
 const (
 	ProviderAnthropic = remenv.ProviderAnthropic
 	ProviderResponses = remenv.ProviderResponses
+	ProviderCodex     = remenv.ProviderCodex
 )
 
 var ProviderPaths = map[string][]string{
 	ProviderAnthropic: {"POST /v1/messages", "POST /v1/messages/count_tokens", "GET /v1/models", "GET /v1/models/{id}"},
 	ProviderResponses: {"POST /v1/responses", "POST /v1/responses/compact", "GET /v1/models"},
+	ProviderCodex:     {"POST /v1/responses", "POST /v1/responses/compact", "GET /v1/models"},
 }
 
 type modelRoute struct {
 	acc       *remenvv1.AgentAccount
 	providers []*remenvv1.ProviderAccount
+	shell     bool
 	owner     *modelOwner
 }
 
 func routeOfStart(r *remenvv1.StartAgentRequest) modelRoute {
-	return modelRoute{acc: r.GetAccount(), providers: r.GetProviders(), owner: &modelOwner{}}
+	return modelRoute{acc: r.GetAccount(), providers: r.GetProviders(), shell: r.GetShell(), owner: &modelOwner{}}
 }
+
+func shellCodexAddr(modelAddr string) string { return modelAddr + "/" + ProviderCodex }
 
 func checkProviders(ps []*remenvv1.ProviderAccount) error {
 	seen := map[string]bool{}
@@ -44,7 +49,7 @@ func checkProviders(ps []*remenvv1.ProviderAccount) error {
 		seen[p.GetProvider()] = true
 		acc := p.GetAccount()
 		if acc == nil {
-			if p.GetProvider() == ProviderResponses {
+			if p.GetProvider() != ProviderAnthropic {
 				return errors.New("the Responses provider runs on an account the Mac handed over")
 			}
 			continue
@@ -54,6 +59,9 @@ func checkProviders(ps []*remenvv1.ProviderAccount) error {
 		}
 		if p.GetProvider() == ProviderAnthropic && acc.GetKind() == remenv.KeyChatGPT {
 			return errors.New("a ChatGPT sign-in is no Anthropic account")
+		}
+		if p.GetProvider() == ProviderCodex && !codexAccount(acc) {
+			return errors.New("a shell's Codex runs on an account of Codex's")
 		}
 		if signInAccount(acc) {
 			return errors.New("a Claude plan is Claude Code's own, never a provider's of OpenCode")
@@ -68,8 +76,8 @@ func (s *Server) providersHandler(device string, ps []*remenvv1.ProviderAccount,
 		switch p.GetProvider() {
 		case ProviderAnthropic:
 			by[ProviderAnthropic] = s.countedAnswers(device, owner, p.GetAccount().GetId(), intercept.Claude{}, anthropicAnswer, s.anthropicHandler(device, p.GetAccount()))
-		case ProviderResponses:
-			by[ProviderResponses] = s.countedAnswers(device, owner, p.GetAccount().GetId(), intercept.Responses{}, responsesAnswer, s.responsesHandler(device, p.GetAccount()))
+		case ProviderResponses, ProviderCodex:
+			by[p.GetProvider()] = s.countedAnswers(device, owner, p.GetAccount().GetId(), intercept.Responses{}, responsesAnswer, s.responsesHandler(device, p.GetAccount()))
 		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -115,6 +123,7 @@ func providerPath(provider, method, p string) bool {
 type handRoute struct {
 	handAccount
 	Providers []handProvider `json:"providers,omitempty"`
+	Shell     bool           `json:"shell,omitempty"`
 	Term      string         `json:"term,omitempty"`
 }
 
@@ -141,7 +150,7 @@ func handOfRoute(r modelRoute) (json.RawMessage, error) {
 	if r.acc == nil && len(r.providers) == 0 && r.owner.get() == "" {
 		return nil, nil
 	}
-	h := handRoute{Term: r.owner.get()}
+	h := handRoute{Term: r.owner.get(), Shell: r.shell}
 	if a := handOf(r.acc); a != nil {
 		h.handAccount = *a
 	}
@@ -159,7 +168,7 @@ func routeOf(raw json.RawMessage) (modelRoute, error) {
 	if err := json.Unmarshal(raw, &h); err != nil {
 		return modelRoute{}, fmt.Errorf("its account: %w", err)
 	}
-	r := modelRoute{acc: h.handAccount.account(), owner: &modelOwner{term: h.Term}}
+	r := modelRoute{acc: h.handAccount.account(), shell: h.Shell, owner: &modelOwner{term: h.Term}}
 	for _, p := range h.Providers {
 		r.providers = append(r.providers, &remenvv1.ProviderAccount{Provider: p.Provider, Account: p.Account.account()})
 	}

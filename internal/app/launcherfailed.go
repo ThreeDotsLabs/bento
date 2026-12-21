@@ -20,6 +20,7 @@ type launcherState struct {
 	warned       map[core.ID][]string
 	unanswered   []core.ID
 	unansweredAt time.Time
+	bootRows     map[core.ID]string
 }
 
 type launcherChain struct {
@@ -100,13 +101,26 @@ func (a *App) launcherFailed(now time.Time, id core.ID, s *session, n launchnote
 		return
 	}
 	words := a.launcherWords(id, cause, n)
-	a.apply(now, core.SetPaneStart{PaneID: id, Error: words, Output: launcherOutput(s.screen(), n), Cause: cause, Tries: ch.tries, Began: began, At: now})
+	row := a.launchers.bootRows[id]
+	delete(a.launchers.bootRows, id)
+	a.apply(now, core.SetPaneStart{PaneID: id, Error: words, Output: launcherOutput(s.screen(), n), Cause: cause, Tries: ch.tries, Began: began, At: now, Row: row})
 	if starting {
 		a.startFailed(startBy, restart, errors.New(words))
 	}
 	if cause == core.LauncherNoAnswer || cause == core.LauncherHelper {
 		a.noteUnanswered(now, id)
 	}
+}
+
+func (a *App) bootRefused(id core.ID, row string) {
+	if row == "" {
+		delete(a.launchers.bootRows, id)
+		return
+	}
+	if a.launchers.bootRows == nil {
+		a.launchers.bootRows = map[core.ID]string{}
+	}
+	a.launchers.bootRows[id] = row
 }
 
 func (a *App) secondTry(now time.Time, id core.ID, waited time.Duration) {

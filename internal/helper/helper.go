@@ -133,6 +133,7 @@ type KeptKeys struct {
 	CACert, CAKey []byte
 	SignIns       []SignIn
 	MCP           []KeptMCP
+	Carried       []CarriedSignIn
 }
 
 type KeptMCP struct {
@@ -165,6 +166,7 @@ const (
 	KeyAPI       = "api_key"
 	KeyResponses = "responses"
 	KeyPassive   = "passive"
+	KeyTunnel    = "tunnel"
 )
 
 type KeptKey struct {
@@ -177,6 +179,12 @@ type KeptKey struct {
 	UsageAccount                               string
 	ExpiresAt                                  time.Time
 	Source                                     []byte
+	Carries                                    []string
+}
+
+type CarriedSignIn struct {
+	ID, Access string
+	ExpiresAt  time.Time
 }
 
 const (

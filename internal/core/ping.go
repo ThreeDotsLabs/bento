@@ -17,6 +17,7 @@ const (
 	PingPR
 	PingMute
 	PingShell
+	PingChange
 )
 
 func (k PingKind) String() string {
@@ -39,6 +40,8 @@ func (k PingKind) String() string {
 		return "mute"
 	case PingShell:
 		return "shell"
+	case PingChange:
+		return "change"
 	}
 	return "unknown"
 }

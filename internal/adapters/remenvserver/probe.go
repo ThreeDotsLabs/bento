@@ -288,7 +288,13 @@ func (s *Server) removeProbe(ctx context.Context, which, image, parent, d string
 }
 
 func (s *Server) probeImageReady(ctx context.Context, which, image string) error {
-	if s.dockerCmd(ctx, which, "image", "inspect", image).Run() == nil {
+	has := func() bool { return s.dockerCmd(ctx, which, "image", "inspect", image).Run() == nil }
+	if has() {
+		return nil
+	}
+	s.probeImages.Lock()
+	defer s.probeImages.Unlock()
+	if has() {
 		return nil
 	}
 	prog, err := os.ReadFile(s.Program)
@@ -309,6 +315,9 @@ func (s *Server) probeImageReady(ctx context.Context, which, image string) error
 	c := s.dockerCmd(ctx, which, "import", "-c", "LABEL bento.remote-environment=1", "-c", "LABEL "+s.installLabel(), "-", image)
 	c.Stdin = &buf
 	if out, err := c.CombinedOutput(); err != nil {
+		if has() {
+			return nil
+		}
 		if w, ok := dockerDeniedWords(which, string(out)); ok {
 			return errors.New(w)
 		}
@@ -380,15 +389,19 @@ func ProbeOp(args []string) error {
 	}
 	switch args[0] {
 	case "isolation":
-		if len(args) != 6 && len(args) != 7 {
-			return errors.New("probe-op isolation: worktree common home state net|nonet|gated [remote environment's addresses]")
+		if len(args) < 6 || len(args) > 8 {
+			return errors.New("probe-op isolation: worktree common home state net|nonet|gated [remote environment's addresses [listed port]]")
 		}
 		var own []string
-		if len(args) == 7 && args[6] != "" {
+		if len(args) >= 7 && args[6] != "" {
 			own = strings.Split(args[6], ",")
 		}
+		listed := ""
+		if len(args) == 8 {
+			listed = args[7]
+		}
 		enc := json.NewEncoder(os.Stdout)
-		isolationChecks(args[1], args[2], args[3], args[4], args[5] != "net", args[5] == "gated", own, func(c isolationCheck) {
+		isolationChecks(args[1], args[2], args[3], args[4], args[5] != "net", args[5] == "gated", own, listed, func(c isolationCheck) {
 			_ = enc.Encode(c)
 		})
 		return nil

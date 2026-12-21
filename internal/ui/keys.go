@@ -116,6 +116,9 @@ func (u *UI) handleKeys(gtx layout.Context) {
 			esc.Focus = field
 		}
 	}
+	if u.signInTermLive() {
+		esc.Focus = &u.rootTag
+	}
 	if u.Kit.PinnedTip != nil && u.Modal() == "" {
 		esc.Focus = nil
 	}
@@ -543,7 +546,7 @@ func (u *UI) terminalFocused() bool {
 		return false
 	}
 	switch tab.Kind() {
-	case core.PaneDiff, core.PanePR, core.PaneEditor, core.PanePerf, core.PaneUsage, core.PaneFeedback, core.PaneSandboxes, core.PanePushed, core.PaneShip, core.PaneGitHub, core.PaneRemEnv, core.PaneCommit:
+	case core.PaneDiff, core.PanePR, core.PaneEditor, core.PanePerf, core.PaneUsage, core.PaneWhatsNew, core.PaneFeedback, core.PaneSandboxes, core.PanePushed, core.PaneShip, core.PaneGitHub, core.PaneRemEnv, core.PaneCommit:
 		return false
 	}
 	return true
@@ -614,6 +617,8 @@ func (u *UI) Escape() {
 	case u.remEnvSheetEscape():
 	case u.drag.cancel(u):
 	case u.fileDrag.cancel(u.now):
+	case u.whatsNew.big != "" && u.Modal() == "":
+		u.whatsNew.big = ""
 	case u.main.tabs.drag.cancel():
 	case u.terminal.tabs.drag.cancel():
 	case u.Spaces.CancelDrag():
@@ -1160,6 +1165,8 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 		u.openLinkAsk()
 	case keymap.OpenUsage:
 		u.sink.Push(core.OpenUsageTab{})
+	case keymap.WhatsNew:
+		u.sink.Push(core.OpenWhatsNew{})
 	case keymap.StartBudgetWhile:
 		u.OpenWhileSheet()
 	case keymap.EndBudgetWhile:
@@ -1183,8 +1190,11 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 			uiview.CopyText(gtx, wt.Path)
 		}
 	case keymap.NewTab:
-		if hasWorktree {
+		switch {
+		case hasWorktree:
 			u.openNewTabChooser()
+		case len(u.state.Spaces) == 0:
+			u.OpenOverviewNewTab()
 		}
 	case keymap.NewAgentTab:
 		if hasWorktree {
@@ -1304,6 +1314,9 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 		if u.HoldBack(gtx.Now) {
 			break
 		}
+		if u.backInBranchWindow() {
+			break
+		}
 		u.NavGo(core.NavigateBack{})
 	case keymap.NavigateForward:
 		u.NavGo(core.NavigateForward{})
@@ -1372,6 +1385,8 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 				u.toolWindowKey(gtx, id)
 			}
 		}
+	case keymap.BranchChanges, keymap.BranchHistory:
+		u.showBranchSide(gtx, a == keymap.BranchHistory)
 	case keymap.CreatePullRequest:
 		if hasWorktree {
 			u.OpenCreatePR(wt)
@@ -1635,7 +1650,7 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 		keymap.EditorMoveStmtUp, keymap.EditorMoveStmtDown,
 		keymap.EditorComment, keymap.EditorExtendSel, keymap.EditorShrinkSel, keymap.EditorSelectNext,
 		keymap.EditorUnselectLast, keymap.EditorSelectAllOcc, keymap.EditorZoomIn, keymap.EditorZoomOut,
-		keymap.EditorZoomReset, keymap.EditorSoftWrap, keymap.EditorCommentLines,
+		keymap.EditorZoomReset, keymap.EditorSoftWrap, keymap.EditorCommentLines, keymap.EditorReformat, keymap.EditorReformatFile, keymap.EditorShowDocs,
 		keymap.EditorDeclaration, keymap.EditorImplementation, keymap.EditorUsages, keymap.EditorUsagesInFile,
 		keymap.EditorGotoSymbol, keymap.EditorToggleVim, keymap.EditorVimKeys, keymap.ServerLog, keymap.CodeProblems, keymap.EditorAnnotate,
 		keymap.MarkdownBold, keymap.MarkdownItalic, keymap.MarkdownStrike, keymap.MarkdownCode, keymap.MarkdownLink,

@@ -3,6 +3,7 @@ package asksheet
 import (
 	"image"
 	"image/color"
+	"slices"
 	"strconv"
 
 	"gioui.org/font"
@@ -52,6 +53,7 @@ type Ask struct {
 	Deaf             bool
 	Warn             string
 	Waits            string
+	Aside            Aside
 	Under            []Under
 	FootApart        bool
 }
@@ -61,6 +63,11 @@ type Foot struct {
 	At     image.Point
 	H      int
 	Ground image.Rectangle
+}
+
+type Aside struct {
+	Text, Link     string
+	Opens, LightAt string
 }
 
 type Under struct {
@@ -173,16 +180,16 @@ type Press struct {
 }
 
 type Sheet struct {
-	no, other, yes, arrow, dots, fold, link, grow, later widget.Clickable
-	moreMenu, dotsMenu, laterMenu                        menus.Menu
-	then                                                 []widget.Clickable
-	picked                                               Press
-	list                                                 widget.List
-	firstRow                                             int
-	Shrink                                               int
-	col                                                  Column
-	lift                                                 int
-	Foot                                                 Foot
+	no, other, yes, arrow, dots, fold, link, grow, later, aside widget.Clickable
+	moreMenu, dotsMenu, laterMenu                               menus.Menu
+	then                                                        []widget.Clickable
+	picked                                                      Press
+	list                                                        widget.List
+	firstRow                                                    int
+	Shrink                                                      int
+	col                                                         Column
+	lift                                                        int
+	Foot                                                        Foot
 }
 
 func (s *Sheet) MoreLit() string { return s.moreMenu.LitID() }
@@ -321,6 +328,14 @@ func (s *Sheet) Layout(m *menus.Menus, gtx layout.Context, a *Ask) (layout.Dimen
 	if len(a.Then) > 0 {
 		thenC, thenD = rec(func(gtx layout.Context) layout.Dimensions { return s.thens(m, gtx, a) })
 	}
+	var asideC op.CallOp
+	var asideD layout.Dimensions
+	if a.Aside.Link != "" {
+		s.openAside(m, gtx, a)
+		asideC, asideD = rec(func(gtx layout.Context) layout.Dimensions { return s.asideLine(m, gtx, a) })
+		asideD.Size.Y += gtx.Dp(asideGap)
+		thenD.Size.Y += asideD.Size.Y
+	}
 	gap := gtx.Dp(16)
 	side := gtx.Dp(16)
 	switch {
@@ -367,6 +382,12 @@ func (s *Sheet) Layout(m *menus.Menus, gtx layout.Context, a *Ask) (layout.Dimen
 		st.Pop()
 		y += d.Size.Y
 		s.Shrink = max(d.Size.Y-s.firstRow, 0)
+	}
+	if a.Aside.Link != "" {
+		thenD.Size.Y -= asideD.Size.Y
+		y += gtx.Dp(asideGap)
+		asideD.Size.Y -= gtx.Dp(asideGap)
+		place(asideC, asideD)
 	}
 	s.Foot = Foot{}
 	apart := foot && a.FootApart && padOpen > 0
@@ -423,6 +444,30 @@ func (s *Sheet) footBand(gtx layout.Context, footC op.CallOp, footD layout.Dimen
 	return Foot{Call: rec.Stop(), At: image.Pt(padX, padTop), H: h - edge, Ground: ground}
 }
 
+const asideGap unit.Dp = 10
+
+func (s *Sheet) openAside(m *menus.Menus, gtx layout.Context, a *Ask) {
+	if !s.aside.Clicked(gtx) {
+		return
+	}
+	menu := &s.moreMenu
+	if a.Aside.Opens == "dots" {
+		menu = &s.dotsMenu
+	}
+	menu.LightAt = a.Aside.LightAt
+	menu.OpenByKey(gtx, m, &s.aside)
+}
+
+func (s *Sheet) asideLine(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dimensions {
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return m.Area(a.ID+":aside-text", para(m, theme.FontUI, theme.TextSizeNote, theme.TextDim, a.Aside.Text+" · "))(gtx)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return m.LinkSized(gtx, &s.aside, a.ID+":aside", a.Aside.Link, theme.TextSizeNote)
+		}))
+}
+
 func (s *Sheet) under(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dimensions {
 	var rows []layout.FlexChild
 	for i, u := range a.Under {
@@ -431,7 +476,9 @@ func (s *Sheet) under(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dimensi
 			return layout.Inset{Top: 8}.Layout(gtx, m.Area(id, func(gtx layout.Context) layout.Dimensions {
 				lines := []layout.FlexChild{
 					layout.Rigid(para(m, theme.FontUIBold, theme.TextSizeNote, theme.Text, u.Label)),
-					layout.Rigid(para(m, theme.FontUI, theme.TextSizeNote, theme.TextDim, u.Line)),
+				}
+				if u.Line != "" {
+					lines = append(lines, layout.Rigid(para(m, theme.FontUI, theme.TextSizeNote, theme.TextDim, u.Line)))
 				}
 				if u.Off != "" {
 					lines = append(lines, layout.Rigid(m.Area(id+":why", para(m, theme.FontUI, theme.TextSizeNote, theme.TextDim, u.Off))))
@@ -1031,6 +1078,10 @@ func (s *Sheet) footRow(m *menus.Menus, gtx layout.Context, a *Ask, sayWhy bool)
 			defer op.Offset(image.Pt(-gtx.Dp(8), 0)).Push(gtx.Ops).Pop()
 			h := kit.ControlRegular.Height()
 			s.dotsMenu.Corner = kit.ControlCornerDp(h)
+			s.dotsMenu.Width = 0
+			if slices.ContainsFunc(a.Dots, func(it Item) bool { return len(it.Line) > 90 }) {
+				s.dotsMenu.Width = 320
+			}
 			return s.dotsMenu.LayoutLazy(m, gtx, func(gtx layout.Context) layout.Dimensions {
 				s.dotsMenu.Area.Activation = pointer.ButtonPrimary
 				id := a.ID + ":dots"

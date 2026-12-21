@@ -35,6 +35,10 @@ func permFamily(k uiview.PermElemKind) int {
 		return 3
 	case elemGrant:
 		return 4
+	case elemChangesRow, elemChangesMore:
+		return 5
+	case elemAlwaysHead, elemAlways:
+		return 6
 	}
 	return 0
 }
@@ -70,8 +74,8 @@ func permTop(elems []uiview.PermElem, wells []int, i int) unit.Dp {
 	case wells[i] != 0 && wells[i] == wells[i-1]:
 		return 0
 	case wells[i] != 0:
-		if prev.Kind == elemHeading || prev.Kind == elemTitle {
-			return 8
+		if prev.Kind == elemHeading || prev.Kind == elemTitle || prev.Kind == elemLead {
+			return 10
 		}
 		return 12
 	case e.Kind == elemHeading:

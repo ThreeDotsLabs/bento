@@ -140,32 +140,43 @@ func (a *App) machineCopies(ctx context.Context, h core.RemEnv, have []remEnvCop
 	return out, fell, nil
 }
 
-func (a *App) opencodeExportsOn(h core.RemEnv) []agent.ConversationExporter {
-	var out []agent.ConversationExporter
+type lastExport struct {
+	exp    agent.ConversationExporter
+	mirror string
+}
+
+func (a *App) opencodeExportsOn(h core.RemEnv) []lastExport {
+	var out []lastExport
 	for paneID, s := range a.sessions.each() {
 		_, wt, _, ok := a.State.Pane(paneID)
 		if !ok || wt.RemEnv != h.ID || s == nil {
 			continue
 		}
 		if exp, ok := s.codex.(agent.ConversationExporter); ok {
-			out = append(out, exp)
+			dir, _ := a.mirrorDir(paneID)
+			out = append(out, lastExport{exp: exp, mirror: dir})
 		}
 	}
 	return out
 }
 
-func (a *App) exportOpencodeLast(ctx context.Context, h core.RemEnv, exps []agent.ConversationExporter) {
+func (a *App) exportOpencodeLast(ctx context.Context, h core.RemEnv, exps []lastExport) {
 	if a.RemEnvConversationsDir == "" {
 		return
 	}
 	dir := filepath.Join(a.RemEnvConversationsDir, string(h.ID))
-	for _, exp := range exps {
+	for _, e := range exps {
 		ectx, cancel := context.WithTimeout(ctx, time.Minute)
-		data, err := exp.ExportConversation(ectx)
-		cancel()
+		data, err := e.exp.ExportConversation(ectx)
 		if err == nil {
 			err = a.keepRemEnvExport(dir, data)
 		}
+		if err == nil && a.MirrorConversation != nil && e.mirror != "" {
+			if _, merr := a.MirrorConversation(ectx, a.opencodeMacLaunch(), data, e.mirror); merr != nil {
+				slog.Info("mirroring a remote environment's last conversation on this Mac", "host", h.ID, "err", merr)
+			}
+		}
+		cancel()
 		if err != nil {
 			slog.Warn("exporting OpenCode's conversation before its server goes", "host", h.ID, "err", err)
 		}

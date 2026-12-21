@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/lang/langkit"
 	"github.com/ThreeDotsLabs/bento/internal/adapters/lang/runtimes"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/lang"
@@ -103,18 +103,7 @@ func (a *App) runtimeSource() runtimes.Source {
 			free, _, ok := diskOf(dir)
 			return free, ok
 		},
-		Size: func(ctx context.Context, url string) int64 {
-			req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
-			if err != nil {
-				return 0
-			}
-			resp, err := http.DefaultClient.Do(req)
-			if err != nil {
-				return 0
-			}
-			_ = resp.Body.Close()
-			return max(0, resp.ContentLength)
-		},
+		Size: langkit.HTTPSize,
 	}
 }
 

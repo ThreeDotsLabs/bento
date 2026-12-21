@@ -13,7 +13,7 @@ func (a *App) helperTakes(kind string, agentKind core.AgentKind, command string,
 
 func (a *App) helperTakesWhy(kind string, agentKind core.AgentKind, command string, controlled bool, sb core.Sandbox) (bool, string) {
 	if sb.On() {
-		if kind == sandbox.KindAgent && agentKind == core.AgentOpencode {
+		if kind == sandbox.KindAgent && agentKind == core.AgentOpencode && sb.Type == core.SandboxMac && !a.serverInHelper(agentKind, command) {
 			return false, "OpenCode in a sandbox runs inside Bento"
 		}
 		if sb.Type == core.SandboxDocker || sb.Type == core.SandboxVM {
@@ -27,7 +27,7 @@ func (a *App) helperTakesWhy(kind string, agentKind core.AgentKind, command stri
 	if kind == sandbox.KindShell {
 		return true, ""
 	}
-	if controlled && !a.codexInHelper(agentKind, command) {
+	if controlled && !a.codexInHelper(agentKind, command) && !a.serverInHelper(agentKind, command) {
 		return false, agentKind.Display() + " run by Bento's own controller runs inside Bento"
 	}
 	return true, ""

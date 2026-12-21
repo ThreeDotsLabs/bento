@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net"
 	"strings"
 	"time"
@@ -41,4 +42,17 @@ func (a *App) ExceptionStatus(addr string) string {
 		})
 	}
 	return st.text
+}
+
+func listedHosts(ctx context.Context, names []string) []string {
+	var out []string
+	for _, n := range names {
+		lctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		addrs, err := net.DefaultResolver.LookupNetIP(lctx, "ip4", n)
+		cancel()
+		if err == nil && len(addrs) > 0 {
+			out = append(out, n+":"+addrs[0].Unmap().String())
+		}
+	}
+	return out
 }

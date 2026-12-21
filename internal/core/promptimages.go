@@ -115,17 +115,9 @@ func NumberedInOrder(text string, images []PromptImage) (string, []PromptImage) 
 	return b.String(), out
 }
 
-var pictureTypes = map[AgentKind][]string{
-	AgentClaude:   {".png", ".jpg", ".jpeg", ".gif", ".webp"},
-	AgentCodex:    {".png", ".jpg", ".jpeg", ".gif", ".webp"},
-	AgentOpencode: {".png", ".jpg", ".jpeg", ".gif", ".webp"},
-}
-
 func (k AgentKind) PictureTypes() []string {
-	if t, ok := pictureTypes[k]; ok {
-		return t
-	}
-	return pictureTypes[AgentClaude]
+	f, _ := FactsOf(k)
+	return f.PictureTypes
 }
 
 func (k AgentKind) TakesPicture(path string) bool {

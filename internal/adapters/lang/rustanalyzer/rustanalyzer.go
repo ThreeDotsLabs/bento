@@ -267,3 +267,7 @@ func (Adapter) Capabilities() server.Capabilities {
 func (Adapter) WatchGlobs() []string { return []string{"**/*.rs", "**/Cargo.toml", "**/Cargo.lock"} }
 
 func (Adapter) Downloads() []langkit.Pins { return []langkit.Pins{Pins} }
+
+func (Adapter) Formatter() string { return "rustfmt" }
+
+func (Adapter) FormatterNote() string { return "Needs rustfmt: rustup component add rustfmt." }

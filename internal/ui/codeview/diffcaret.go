@@ -36,10 +36,11 @@ type readCaret struct {
 var diffCaretActions = map[keymap.Action]lang.Kind{
 	keymap.EditorDeclaration:  lang.Definition,
 	keymap.EditorUsagesInFile: lang.References,
+	keymap.EditorShowDocs:     lang.Definition,
 }
 
 func DiffCaretActions() []keymap.Action {
-	return []keymap.Action{keymap.EditorDeclaration, keymap.EditorUsagesInFile}
+	return []keymap.Action{keymap.EditorDeclaration, keymap.EditorUsagesInFile, keymap.EditorShowDocs}
 }
 
 func (v *DiffPane) placeCaret(sel string, side core.ThreadSide, l *gitdiff.Line, col int) {
@@ -85,6 +86,9 @@ func (v *DiffPane) CaretAction(u *CodeView, a keymap.Action) {
 	}
 	l := gitdiff.Line{Kind: c.kind, OldNo: c.old, NewNo: c.new, Text: c.text}
 	v.navAt(u, v.Wt, c.path, &l, c.col, kind, a == keymap.EditorUsagesInFile)
+	if a == keymap.EditorShowDocs && v.nav.want != nil {
+		v.nav.want.docs = true
+	}
 }
 
 func (v *DiffPane) lookupMenuItems(u *CodeView, wt core.ID, sel string, side core.ThreadSide, l gitdiff.Line) []menus.MenuItem {
@@ -113,7 +117,8 @@ func (v *DiffPane) lookupMenuItems(u *CodeView, wt core.ID, sel string, side cor
 
 func (v *DiffPane) caretInput(u *CodeView, gtx layout.Context, sel string) {
 	tag := &v.caretKeys
-	filters := v.caretF.with(tag, v.ReadingTyping(), key.FocusFilter{Target: tag}, key.Filter{Focus: tag, Name: key.NameEscape})
+	filters := v.caretF.with(tag, v.ReadingTyping(), key.FocusFilter{Target: tag}, key.Filter{Focus: tag, Name: key.NameEscape},
+		key.Filter{Focus: tag, Name: key.NameF1}, key.Filter{Focus: tag, Name: "Q", Required: key.ModCtrl})
 	for {
 		ev, ok := gtx.Event(filters...)
 		if !ok {
@@ -123,9 +128,19 @@ func (v *DiffPane) caretInput(u *CodeView, gtx layout.Context, sel string) {
 			u.SeenKey(e)
 			if e.Name == key.NameEscape {
 				if e.State == key.Press && e.Modifiers == 0 {
+					if _, st := v.docsHost(); st != nil && st.docs != nil {
+						st.closeDocs()
+						continue
+					}
 					u.Escape()
 				}
 				continue
+			}
+			if e.State == key.Press {
+				if a, ok := u.MatchInText(e, keymap.Editor); ok && a == keymap.EditorShowDocs {
+					v.CaretAction(u, a)
+					continue
+				}
 			}
 			v.ReadKey(e)
 			continue

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
 )
 
@@ -191,12 +192,14 @@ func (in TldrIn) git(can, asks, cant func(text, why, key string)) {
 	case sb.Git == core.GitHidden:
 		cant("Use git", "git is hidden; agents see files only", "sandbox.git")
 		asks("Commit", "each commit waits on a card for you", "sandbox.git")
-	case sb.Git == core.GitCommit && sb.Type.Containers() && sb.Worktrees == core.WorktreesWrite:
-		can("Commit with git, in the main checkout and in worktrees", "in the main checkout from every worktree too; config and hooks stay read-only; pushing still asks", "sandbox.git")
-	case sb.Git == core.GitCommit && sb.Type.Containers():
-		can("Commit with git, in the main checkout and in worktrees", "config and hooks stay read-only; pushing still asks", "sandbox.git")
+	case sb.AgentsWriteGitConfig() && sb.Worktrees == core.WorktreesWrite:
+		can("Commit with git, in the main checkout and in worktrees", "in the main checkout from every worktree too; pushing still goes through bento", "sandbox.git")
+		can("Change the repository's git config", "where a push goes, which hooks run when you use git there; the hooks folder and info stay read-only", "sandbox.git")
+	case sb.AgentsWriteGitConfig():
+		can("Commit with git, in the main checkout and in worktrees", "pushing still goes through bento", "sandbox.git")
+		can("Change the repository's git config", "where a push goes, which hooks run when you use git there; the hooks folder and info stay read-only", "sandbox.git")
 	case sb.Git == core.GitCommit:
-		can("Commit with git, in the main checkout and in worktrees", "config and hooks stay read-only; pushing still asks", "sandbox.git")
+		can("Commit with git, in the main checkout and in worktrees", "config and hooks stay read-only; pushing still goes through bento", "sandbox.git")
 	default:
 		can("Read history and diffs", "git is read-only", "sandbox.git")
 		asks("Commit", "each commit waits on a card for you", "sandbox.git")
@@ -206,34 +209,47 @@ func (in TldrIn) git(can, asks, cant func(text, why, key string)) {
 func (in TldrIn) network(can, cant func(text, why, key string)) {
 	sb := in.Sandbox
 	var through []string
-	for _, e := range sb.Except {
-		through = append(through, e.Address)
-	}
-	for _, p := range sb.Ports {
-		through = append(through, fmt.Sprintf("port %d", p.Port))
-	}
-	switch sb.Network {
-	case core.NetHost:
-		can("Reach everything your Mac's network reaches", "host network: your Mac's ports included", "sandbox.network")
-	case core.NetOpen:
-		can("Reach the internet and your Mac's ports", "localhost:5432 and the like", "sandbox.network")
-	case core.NetListed:
-		can("Reach HTTPS anywhere and bento", "Claude's API, packages, GitHub", "sandbox.network")
-		cant("Reach other ports", "ssh, plain HTTP, databases", "sandbox.network")
-	case core.NetNoLocal:
-		can("Reach the internet", "not your Mac's ports", "sandbox.network")
-		cant("Reach your Mac's ports", "localhost:5432 and the like", "sandbox.network")
-	case core.NetUnset:
-		if sb.Type == core.SandboxMac {
-			can("Reach the internet and your Mac's ports", "none chosen: the Mac sandbox runs as Open", "sandbox.network")
-			break
+	if sb.Type == core.SandboxMac {
+		for _, p := range sb.Ports {
+			through = append(through, fmt.Sprintf("port %d", p.Port))
 		}
-		cant("Start", "no network is chosen yet", "sandbox.network")
-	default:
-		cant("Start", "no network is chosen yet", "sandbox.network")
+	} else {
+		for _, e := range sb.Except {
+			through = append(through, e.Address)
+		}
 	}
-	if len(through) > 0 && (sb.Network == core.NetNoLocal || sb.Network == core.NetListed) {
-		can("Reach "+strings.Join(through, ", "), "let through anyway", "sandbox.except")
+	run := sandbox.NetworkRun(sb.Type, sb.Net())
+	runs := run.Runs
+	if run.LocalFixed != "" {
+		runs = run.Asked.Mode()
+	}
+	mac := sb.Type == core.SandboxMac
+	switch {
+	case !isPreset(runs):
+		partsTLDR(run, can, cant)
+	case runs == core.NetHost:
+		can("Reach everything your Mac's network reaches", "host network: your Mac's ports included", "sandbox.network")
+	case runs == core.NetOpen:
+		can("Reach the internet and your Mac's ports", "localhost:5432 and the like", "sandbox.network")
+	case runs == core.NetListed && mac:
+		can("Reach HTTPS anywhere and bento", "Claude's API, packages, GitHub; your local network's too", "sandbox.network")
+		cant("Reach other ports", "ssh, plain HTTP, databases, your Mac's own", "sandbox.network")
+	case runs == core.NetListed:
+		can("Reach HTTPS on the internet and bento", "Claude's API, packages, GitHub", "sandbox.network")
+		cant("Reach other ports, your Mac or the local network", "ssh, plain HTTP, databases, localhost:5432", "sandbox.network")
+	case runs == core.NetNoLocal && mac:
+		can("Reach the internet and your local network", "macOS can't block the local network", "sandbox.network")
+		cant("Reach your Mac's ports", "localhost:5432 and the like", "sandbox.network")
+	case runs == core.NetNoLocal:
+		can("Reach the internet", "not your Mac or local network", "sandbox.network")
+		cant("Reach your Mac and local network", "localhost:5432, LAN and VPN hosts", "sandbox.network")
+	}
+	if len(through) > 0 && sandbox.KeepsOut(sb) {
+		key := "sandbox.except"
+		if mac {
+			key = "sandbox.ports"
+		}
+		can("Reach "+strings.Join(through, ", "), "let through anyway", key)
 	}
 }
 
@@ -380,4 +396,34 @@ func cmpOr(s, or string) string {
 		return or
 	}
 	return s
+}
+
+func partsTLDR(run sandbox.NetRun, can, cant func(what, eg, key string)) {
+	p := run.Parts
+	switch p.Internet {
+	case core.InternetListed:
+		can("Reach the addresses listed, the agent's model and bento", "nothing else on the internet; no name server", "sandbox.network")
+	case core.InternetHTTPS:
+		can("Reach HTTPS on the internet and bento", "Claude's API, packages, GitHub", "sandbox.network")
+		cant("Reach other ports on the internet", "ssh, plain HTTP, databases", "sandbox.network")
+	default:
+		can("Reach the internet", "every port", "sandbox.network")
+	}
+	switch {
+	case p.MacPorts && p.Local:
+		can("Reach your Mac's ports and the local network", "localhost:5432, LAN and VPN hosts", "sandbox.network")
+	case p.MacPorts:
+		can("Reach your Mac's ports", "localhost:5432 and the like", "sandbox.network")
+		cant("Reach the local network", "LAN and VPN hosts", "sandbox.network")
+	case p.Local:
+		can("Reach the local network", "LAN and VPN hosts", "sandbox.network")
+		cant("Reach your Mac's ports", "localhost:5432 and the like", "sandbox.network")
+	default:
+		cant("Reach your Mac and local network", "localhost:5432, LAN and VPN hosts", "sandbox.network")
+	}
+}
+
+func isPreset(m core.NetworkMode) bool {
+	p, ok := m.Parts()
+	return ok && p.Preset()
 }

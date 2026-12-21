@@ -149,17 +149,14 @@ func (a *App) commandIn(sp core.Space, kind core.AgentKind, staged core.CommandI
 	if sandboxed && !core.AgentRunsIn(kind.Name(), sp.Sandbox.Type) {
 		return in, errors.New(a.State.NotInSandbox(a.State.AgentTypeName(kind), kind.Name(), sp.Sandbox.Type))
 	}
-	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: in.command, SessionID: newSession, PaneID: "<tab>", Dir: dir, UserSettings: a.UserSettings, NoTrack: a.State.Settings.AskNotToTrack}
+	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: in.command, SessionID: newSession, PaneID: "<tab>", Dir: dir, UserSettings: a.UserSettings, NoTrack: a.State.Settings.AskNotToTrack, Hooks: a.hookTransport()}
 	l.Effort, l.EffortFrom = paneEffort(core.Pane{}, cfg)
 	base := ""
 	if a.hooks != nil {
 		base = a.hooks.Base()
 		l.HookURL = base + "/hook/" + newToken
 	}
-	tools := a.State.Settings.Concierge.Agents != core.AgentsNone && a.ConciergeDir != "" && base != ""
-	if sandboxed {
-		tools = tools && sp.Sandbox.Tools != core.ToolsOff
-	}
+	tools := a.agentsGetTools(sp.Sandbox) && base != ""
 	if tools {
 		in.toolsURL = base + "/mcp/" + newToken
 		l.ToolsURL = in.toolsURL
@@ -183,15 +180,16 @@ func (a *App) commandIn(sp core.Space, kind core.AgentKind, staged core.CommandI
 		}
 		l.Channel = ""
 		l.ManagedMCP = a.managedMCPOn()
-		in.mcp = a.mcpStartFor("", sp, wt, core.AgentClaude, dir, true, false)
+		in.mcp = a.mcpStartFor("", sp, wt, kind, dir, true, sp.Sandbox.Home == core.HomeShared, codexRouteOf(kind, codexWhere{sandboxed: true}))
 		in.mcp.base, in.mcpOn = l.HookURL, l.HookURL != ""
 	case sandboxed:
-		in.mcp = a.mcpStartFor("", sp, wt, core.AgentClaude, dir, true, sp.Sandbox.Home == core.HomeShared)
+		in.mcp = a.mcpStartFor("", sp, wt, kind, dir, true, sp.Sandbox.Home == core.HomeShared, codexRouteOf(kind, codexWhere{sandboxed: true}))
 		in.mcp.managed, in.mcp.base, in.mcpOn = false, l.HookURL, l.HookURL != ""
 		in.secrets = agentSecrets(sp.Sandbox)
 	default:
 		l.ManagedMCP = a.managedMCPOn()
-		st := a.mcpStartFor("", sp, wt, kind, dir, false, true)
+		controlled := a.controlled(kind, l.Command)
+		st := a.mcpStartFor("", sp, wt, kind, dir, false, true, codexRouteOf(kind, codexWhere{controlled: controlled, helper: controlled && a.keepsCodex(kind, l.Command)}))
 		in.github = st.github && (!l.ManagedMCP || kind != core.AgentClaude) && l.HookURL != ""
 		st.base = l.HookURL
 		in.own = st
@@ -229,6 +227,11 @@ func (a *App) previewCommand(in commandIn) []core.CommandLine {
 			return agent.ExplainControlledConfiguration(l, agent.Provenance{Command: in.sbFrom, Sandbox: "the Mac sandbox", Asked: out.asked})
 		}
 		return agent.Explain(l.Invocation(agent.Provenance{Command: in.sbFrom, Sandbox: "the Mac sandbox", Asked: out.asked}))
+	}
+	if program, args, ok := agent.BoxServe(in.kind); ok {
+		inv := agent.Invocation{Kind: in.kind, Program: program, Args: args, Secrets: in.secrets, Env: core.NoTrackEnv(l.NoTrack),
+			From: agent.Provenance{Command: in.sbFrom, Words: in.sbCommand, Sandbox: "its sandbox", Asked: out.asked, Effort: l.EffortFrom, Model: l.Model}}
+		return agent.Explain(inv)
 	}
 	argv, err := sandboxArgv(in.sbCommand)
 	if err != nil {

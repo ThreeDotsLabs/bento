@@ -13,6 +13,7 @@ const (
 	Agents_PrepareImage_FullMethodName  = "/bento.remenv.v1.Agents/PrepareImage"
 	Agents_Start_FullMethodName         = "/bento.remenv.v1.Agents/Start"
 	Agents_HasClaude_FullMethodName     = "/bento.remenv.v1.Agents/HasClaude"
+	Agents_HasOpencode_FullMethodName   = "/bento.remenv.v1.Agents/HasOpencode"
 	Agents_ConfigFolder_FullMethodName  = "/bento.remenv.v1.Agents/ConfigFolder"
 	Agents_ConfigFolders_FullMethodName = "/bento.remenv.v1.Agents/ConfigFolders"
 	Agents_Ports_FullMethodName         = "/bento.remenv.v1.Agents/Ports"
@@ -28,6 +29,7 @@ type AgentsClient interface {
 	PrepareImage(ctx context.Context, in *PrepareImageRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Progress], error)
 	Start(ctx context.Context, in *StartAgentRequest, opts ...grpc.CallOption) (*StartAgentReply, error)
 	HasClaude(ctx context.Context, in *HasClaudeRequest, opts ...grpc.CallOption) (*HasClaudeReply, error)
+	HasOpencode(ctx context.Context, in *HasOpencodeRequest, opts ...grpc.CallOption) (*ProgramThere, error)
 	ConfigFolder(ctx context.Context, in *ConfigFolderRequest, opts ...grpc.CallOption) (*ConfigFolderReply, error)
 	ConfigFolders(ctx context.Context, in *ConfigFoldersRequest, opts ...grpc.CallOption) (*ConfigFoldersReply, error)
 	Ports(ctx context.Context, in *PortsRequest, opts ...grpc.CallOption) (*PortsReply, error)
@@ -79,6 +81,16 @@ func (c *agentsClient) HasClaude(ctx context.Context, in *HasClaudeRequest, opts
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(HasClaudeReply)
 	err := c.cc.Invoke(ctx, Agents_HasClaude_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentsClient) HasOpencode(ctx context.Context, in *HasOpencodeRequest, opts ...grpc.CallOption) (*ProgramThere, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ProgramThere)
+	err := c.cc.Invoke(ctx, Agents_HasOpencode_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -197,6 +209,7 @@ type AgentsServer interface {
 	PrepareImage(*PrepareImageRequest, grpc.ServerStreamingServer[Progress]) error
 	Start(context.Context, *StartAgentRequest) (*StartAgentReply, error)
 	HasClaude(context.Context, *HasClaudeRequest) (*HasClaudeReply, error)
+	HasOpencode(context.Context, *HasOpencodeRequest) (*ProgramThere, error)
 	ConfigFolder(context.Context, *ConfigFolderRequest) (*ConfigFolderReply, error)
 	ConfigFolders(context.Context, *ConfigFoldersRequest) (*ConfigFoldersReply, error)
 	Ports(context.Context, *PortsRequest) (*PortsReply, error)
@@ -219,6 +232,9 @@ func (UnimplementedAgentsServer) Start(context.Context, *StartAgentRequest) (*St
 }
 func (UnimplementedAgentsServer) HasClaude(context.Context, *HasClaudeRequest) (*HasClaudeReply, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method HasClaude not implemented")
+}
+func (UnimplementedAgentsServer) HasOpencode(context.Context, *HasOpencodeRequest) (*ProgramThere, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method HasOpencode not implemented")
 }
 func (UnimplementedAgentsServer) ConfigFolder(context.Context, *ConfigFolderRequest) (*ConfigFolderReply, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ConfigFolder not implemented")
@@ -303,6 +319,24 @@ func _Agents_HasClaude_Handler(srv interface{}, ctx context.Context, dec func(in
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AgentsServer).HasClaude(ctx, req.(*HasClaudeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Agents_HasOpencode_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(HasOpencodeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentsServer).HasOpencode(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Agents_HasOpencode_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentsServer).HasOpencode(ctx, req.(*HasOpencodeRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -452,6 +486,10 @@ var Agents_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "HasClaude",
 			Handler:    _Agents_HasClaude_Handler,
+		},
+		{
+			MethodName: "HasOpencode",
+			Handler:    _Agents_HasOpencode_Handler,
 		},
 		{
 			MethodName: "ConfigFolder",

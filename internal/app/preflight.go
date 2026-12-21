@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
@@ -49,9 +50,6 @@ func (a *App) createWorktrees(ctx context.Context, caller concierge.Caller, t co
 	var repos []askItem
 	var answers []string
 	if lerr := a.onLoop(ctx, func() {
-		if err = a.notAnAgentTab(caller); err != nil {
-			return
-		}
 		var hidden, byHand []askItem
 		items, hidden, byHand, repos, answers = a.sortAsks(caller.ID, items)
 		a.stageByHand(a.now(), caller.ID, byHand)
@@ -80,9 +78,6 @@ func (a *App) createWorktrees(ctx context.Context, caller concierge.Caller, t co
 	var token, viewer string
 	var stage continueStage
 	if err := a.onLoop(ctx, func() {
-		if err = a.notAnAgentTab(caller); err != nil {
-			return
-		}
 		token = a.currentToken()
 		a.pulls.mu.Lock()
 		viewer = a.pulls.auth.Login
@@ -464,7 +459,12 @@ var startsWithProgramSaid = regexp.MustCompile(`^[a-z]+ said: `)
 
 func pushRefusal(err error, remote string, ssh bool, site string) string {
 	var rejected *git.RejectedError
+	host := gitcmd.NoPasswordHost(git.OutputOf(err))
 	switch {
+	case errors.Is(err, git.ErrAuth) && host == gitcmd.LentHost:
+		return noPasswordWords(host) + ". Sign in to GitHub in bento (Settings › GitHub): a push then goes with that sign-in. " + gitSaid("", err)
+	case errors.Is(err, git.ErrAuth) && host != "":
+		return noPasswordWords(host) + ". " + pushNoPasswordNext(git.OutputOf(err), false) + " " + gitSaid("", err)
 	case errors.Is(err, git.ErrAuth) && ssh && site == "GitHub":
 		return "SSH refused the key. Settings › GitHub says how to fix it. " + gitSaid("", err)
 	case errors.Is(err, git.ErrAuth) && ssh:

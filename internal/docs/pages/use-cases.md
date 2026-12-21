@@ -39,6 +39,6 @@ Running several at once, and letting them start each other.
 
 Sandboxes, tools and settings the whole team shares.
 
-* **Run agents in DockerDocumentation planned**No local network, secrets from the Keychain, one address allowed when the agent asks for it.
+* **Run agents in DockerDocumentation planned**Internet without your Mac and local network, secrets from the Keychain, one address allowed when the agent asks for it.
 * **Allow an MCP server for a sandboxed repoDocumentation planned**The repo adds a server. Review it, keep its sign-in on the Mac, decide which tools run without asking.
 * **Share team settings in the repositoryDocumentation planned**Commit .bento/space.yml. A teammate's change that loosens the sandbox waits for your approval.

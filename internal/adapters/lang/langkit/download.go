@@ -57,6 +57,19 @@ func HTTPFetch(ctx context.Context, url string) (io.ReadCloser, error) {
 	return resp.Body, nil
 }
 
+func HTTPSize(ctx context.Context, url string) int64 {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
+	if err != nil {
+		return 0
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0
+	}
+	_ = resp.Body.Close()
+	return max(0, resp.ContentLength)
+}
+
 func MB(n int64) int64 { return max(1, (n+1<<19)>>20) }
 
 func DownloadNote(a Asset, from string) string {

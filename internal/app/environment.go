@@ -18,6 +18,17 @@ func environmentWords(c concierge.Caller, hostOS, hostArch string) string {
 	if !c.Agent() {
 		return ""
 	}
+	return joinNonEmpty("\n\n", placeEnvironmentWords(c, hostOS, hostArch), changeRulesWords(c))
+}
+
+func changeRulesWords(c concierge.Caller) string {
+	if c.Access == core.AgentsNone || c.ToolsOff {
+		return ""
+	}
+	return c.ChangeWords
+}
+
+func placeEnvironmentWords(c concierge.Caller, hostOS, hostArch string) string {
 	if c.RemEnv != "" {
 		return remEnvEnvironmentWords(c, hostOS, hostArch)
 	}
@@ -198,13 +209,13 @@ func gitWords(c concierge.Caller) string {
 	case own == core.EnvWrite && main == core.EnvWrite:
 		s := "Git is yours here, as in the user's terminal: commit, rebase, merge and land your branch on main with git; that is how you commit unless the user asks for a card."
 		if cards {
-			s += " On your card when they ask: commit, update_worktree. Always on your card: push, open_pr and the code host's writes."
+			s += " On your card when they ask: commit, update_worktree. On your card unless the space allows them (bento tells you): push, open_pr and the code host's writes."
 		}
 		return s
 	case own == core.EnvWrite:
 		s := "Git commits here, as in the user's terminal: commit and rebase with git; that is how you commit unless the user asks for a card. The main checkout's git is read-only here, so landing your branch on main "
 		if cards {
-			return s + "goes on your card: update_worktree with merge_into_base. Always on your card: push, open_pr and the code host's writes."
+			return s + "goes on your card: update_worktree with merge_into_base. On your card unless the space allows them (bento tells you): push, open_pr and the code host's writes."
 		}
 		return s + "is the user's."
 	case own != "":
@@ -247,7 +258,7 @@ func canWords(c concierge.Caller) string {
 		return "bento's tools are off for you (Settings › Concierge, the user's). What needs " + machineName("") +
 			" or another agent you ask the user for, naming what they do in bento: a menu item, a setting."
 	case core.AgentsRead:
-		return "commit, push and open_pr go on your card and run on the Mac once the user approves; " +
+		return "commit, push and open_pr go on your card and run on the Mac once the user approves, push and open_pr at once where the space allows them (bento tells you); " +
 			"anything else (a setting, another agent, a command on the Mac) you ask the user for, naming where in bento."
 	}
 	var parts []string
@@ -264,7 +275,7 @@ func canWords(c concierge.Caller) string {
 		parts = append(parts, "move_changes, run_on_mac (its named commands only), and a setting: propose_settings")
 	}
 	parts = append(parts, "anything the user does by hand in bento: find its tool (search your tools for bento's)")
-	return strings.Join(parts, "; ") + ". Each waits on your card for the user's approval."
+	return strings.Join(parts, "; ") + ". Each waits on your card for the user's approval, unless the space allows it (bento tells you)."
 }
 
 func shipLine(c concierge.Caller) string {
@@ -274,9 +285,9 @@ func shipLine(c concierge.Caller) string {
 	own, _ := gitAccess(c)
 	switch {
 	case own == core.EnvWrite && c.Sandbox == core.SandboxNone:
-		return "When your work leaves uncommitted changes, end your reply by offering to commit them: git commits here, so you commit with git once the user asks; push and open_pr go on your card with bento's tools."
+		return "When your work leaves uncommitted changes, end your reply by offering to commit them: git commits here, so you commit with git once the user asks; push and open_pr go on your card with bento's tools unless the space allows them."
 	case own == core.EnvWrite:
-		return "When your work leaves uncommitted changes, end your reply by offering to commit them: your sandbox lets git commit here (row sandbox.git), so you commit with git once the user asks; push and open_pr go on your card with bento's tools."
+		return "When your work leaves uncommitted changes, end your reply by offering to commit them: your sandbox lets git commit here (row sandbox.git), so you commit with git once the user asks; push and open_pr go on your card with bento's tools unless the space allows them."
 	case own != "":
 		return "When your work leaves uncommitted changes, end your reply by offering to propose them on your card with bento's tools: commit, push, open_pr; your sandbox can't commit with git here (row sandbox.git)."
 	}

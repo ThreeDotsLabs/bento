@@ -41,6 +41,7 @@ type WindowView struct {
 	*kit.Kit
 	Host
 	AskOpen           map[core.ID]*widget.Clickable
+	NoSpace           map[string]*widget.Clickable
 	TermWords         []string
 	TermWatch         TermWatch
 	Sizes             uiview.TermSizes
@@ -281,6 +282,7 @@ type Host interface {
 	OpenSpaceMCP(sp core.Space, server ...string)
 	OpenSpaceSettings(sp core.Space)
 	OpenSpaceSettingsOn(sp core.Space, tab uiview.SpaceTab)
+	OpenSpaceSettingsRow(sp core.Space, key string)
 	OpenTab(at NewTabPlace, cmd core.NewTab)
 	OutboxBar(ag core.Agent, now time.Time) uiview.SlotView
 	OverviewPanelRight() bool

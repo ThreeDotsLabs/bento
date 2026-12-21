@@ -3,6 +3,7 @@ package shipview
 import (
 	"fmt"
 	"image"
+	"strings"
 	"time"
 
 	"gioui.org/io/key"
@@ -33,6 +34,51 @@ type historyView struct {
 	Anchor        string
 	Comparing     bool
 	CompareBranch bool
+	Lit           string
+	litSel        string
+	beforePress   core.CommitScope
+	commits       []gitdiff.Commit
+	litSrc        uiview.FileSource
+	litWT         core.ID
+}
+
+func ScopeFileOf(wt core.Worktree, src uiview.FileSource) string { return src.Selected(wt) }
+
+func (u *ShipView) NavigateCommits(v *PullsView, e key.Event) bool {
+	h := &v.Hist
+	wt, ok := u.DockWorktree()
+	if !ok || h.Lit == "" || wt.ID != h.litWT || e.Modifiers != 0 {
+		return false
+	}
+	if ScopeFileOf(wt, h.litSrc) != h.litSel {
+		h.Lit = ""
+		return false
+	}
+	at := OidIndex(h.commits, h.Lit)
+	if at < 0 {
+		h.Lit = ""
+		return false
+	}
+	step := 0
+	switch e.Name {
+	case key.NameUpArrow:
+		step = -1
+	case key.NameDownArrow:
+		step = 1
+	case key.NameReturn, key.NameEnter:
+		u.OpenReviewCommit(wt, h.litSrc, h.commits[at])
+		return true
+	case key.NameEscape:
+		h.Lit = ""
+		return true
+	default:
+		return false
+	}
+	next := min(max(at+step, 0), len(h.commits)-1)
+	h.Lit = h.commits[next].OID
+	u.Sink().Push(core.SetCommitScope{WorktreeID: wt.ID, Branch: h.litSrc.Branch, Scope: rangeScope(h.commits, next, next)})
+	h.Anchor = h.Lit
+	return true
 }
 
 func (h *historyView) row(oid string) *widget.Clickable {
@@ -201,9 +247,29 @@ func (v *PullsView) layoutCommits(u *ShipView, gtx layout.Context, wt core.Workt
 		}
 	}
 	for i, c := range commits {
+		for {
+			ev, ok := gtx.Event(key.Filter{Focus: h.row(c.OID), Name: key.NameReturn})
+			if !ok {
+				break
+			}
+			if e, ok := ev.(key.Event); ok && e.State == key.Press {
+				u.OpenReviewCommit(wt, src, c)
+			}
+		}
 		cl, clicked := h.row(c.OID).Update(gtx)
 		if !clicked || c.OID == swapped {
 			continue
+		}
+		if !h.Comparing && u.PressCount(gtx, "commits-row:"+c.OID) >= 2 {
+			if h.beforePress != scope {
+				set(h.beforePress)
+			}
+			u.OpenReviewCommit(wt, src, c)
+			continue
+		}
+		h.beforePress = scope
+		if cl.Modifiers == 0 && !h.Comparing {
+			h.Lit, h.litSel = c.OID, ScopeFileOf(wt, src)
 		}
 		anchor := OidIndex(commits, h.Anchor)
 		switch {
@@ -224,6 +290,7 @@ func (v *PullsView) layoutCommits(u *ShipView, gtx layout.Context, wt core.Workt
 			h.Anchor = c.OID
 		}
 	}
+	h.commits, h.litSrc, h.litWT = commits, src, wt.ID
 	folded := !shown && !h.Comparing
 	newest, oldest := scopeBounds(commits, scope)
 	rows := []layout.FlexChild{
@@ -299,36 +366,26 @@ func (v *PullsView) layoutCommits(u *ShipView, gtx layout.Context, wt core.Workt
 					})
 				})
 			case it.day != "":
-				return layout.Inset{Left: theme.Pad * 2, Top: 4, Bottom: 2}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, it.day).Layout)
+				return u.CommitDay(gtx, it.day)
 			}
 			c := commits[it.commit]
 			on := newest >= 0 && it.commit >= newest && it.commit <= oldest
 			anchored := h.Comparing && h.Anchor == c.OID
 			row := func(gtx layout.Context) layout.Dimensions {
 				return u.ClickRow(gtx, h.row(c.OID), "commit:"+c.Short, on, 24, func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: theme.Pad * 2, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						short := u.Label(theme.FontMono, theme.TextSizeSmall, theme.Accent, c.Short).Layout
-						if on {
-							short = kit.LabelledBox("commit-in-scope:"+c.Short, short)
-						}
-						if anchored {
-							short = kit.LabelledBox("commit-anchor:"+c.Short, short)
-						}
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(short),
-							kit.Hspace(theme.PadSmall),
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								l := u.Label(theme.FontUI, theme.TextSize, theme.Text, c.Subject)
-								l.MaxLines = 1
-								return l.Layout(gtx)
-							}),
-							kit.Hspace(theme.PadSmall),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return v.compareFromHere(u, gtx, c)
-							}),
-							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, c.Author+" · "+c.When.Format("15:04")).Layout),
-						)
-					})
+					short := u.Label(theme.FontMono, theme.TextSizeSmall, theme.Accent, c.Short).Layout
+					if on {
+						short = kit.LabelledBox("commit-in-scope:"+c.Short, short)
+					}
+					if anchored {
+						short = kit.LabelledBox("commit-anchor:"+c.Short, short)
+					}
+					if h.Lit == c.OID && u.FocusArea() == v.Area() {
+						short = kit.LabelledBox("commit-keyed:"+c.Short, short)
+					}
+					return u.CommitRowLine(gtx, c, short, nil, func(gtx layout.Context) layout.Dimensions {
+						return v.compareFromHere(u, gtx, c)
+					}, true)
 				})
 			}
 			return h.menu(c.OID).LayoutLazy(u.MenusOf(), gtx, row, func() []menus.MenuItem { return u.CommitMenuItems(gtx, wt, src, commits, it.commit) })
@@ -488,4 +545,54 @@ func colourOf(on bool, yes, no kit.Colour) kit.Colour {
 		return yes
 	}
 	return no
+}
+
+func (u *ShipView) CommitDay(gtx layout.Context, day string) layout.Dimensions {
+	return layout.Inset{Left: theme.Pad * 2, Top: 4, Bottom: 2}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, day).Layout)
+}
+
+func (u *ShipView) CommitRowLine(gtx layout.Context, c gitdiff.Commit, short, lead, mid layout.Widget, who bool) layout.Dimensions {
+	return layout.Inset{Left: theme.Pad * 2, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		children := make([]layout.FlexChild, 0, 8)
+		if lead != nil {
+			children = append(children, layout.Rigid(lead), kit.Hspace(4))
+		}
+		children = append(children,
+			layout.Rigid(short),
+			kit.Hspace(theme.PadSmall),
+		)
+		if c.Merge {
+			children = append(children, layout.Rigid(kit.LabelledBox("commit-merge:"+c.Short, func(gtx layout.Context) layout.Dimensions {
+				return kit.SmallIconColour(gtx, u.Icons().Merge, theme.IconInline, theme.TextDim)
+			})), kit.Hspace(4))
+		}
+		children = append(children,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				l := u.Label(theme.FontUI, theme.TextSize, theme.Text, c.Subject)
+				l.MaxLines = 1
+				return l.Layout(gtx)
+			}),
+			kit.Hspace(theme.PadSmall),
+		)
+		if mid != nil {
+			children = append(children, layout.Rigid(mid))
+		}
+		if who {
+			children = append(children, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, CommitWho(c)).Layout))
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+	})
+}
+
+func CommitWho(c gitdiff.Commit) string {
+	name, _, _ := strings.Cut(strings.TrimSpace(c.Author), " ")
+	return name + " · " + c.When.Format("15:04")
+}
+
+func (u *ShipView) OpenReviewCommit(wt core.Worktree, src uiview.FileSource, c gitdiff.Commit) {
+	from := core.SidePR
+	if src.Branch {
+		from = core.SideChanges
+	}
+	u.Sink().Push(core.OpenWindowCommit{WorktreeID: wt.ID, OID: c.OID, From: from})
 }

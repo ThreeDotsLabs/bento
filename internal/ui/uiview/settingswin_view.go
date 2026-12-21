@@ -53,7 +53,7 @@ func TabOfKey(key string) SpaceTab {
 		return SpaceTabImage
 	case strings.HasPrefix(key, "sandbox."), key == core.ForwardRulesKey:
 		return SpaceTabSandbox
-	case strings.HasPrefix(key, "mcp."), key == "mac.server-reviews", key == "mac.github-reads":
+	case strings.HasPrefix(key, "mcp."), key == "mac.server-reviews", key == "mac.github-reads", key == spacesettings.GitHubWritesKey, key == spacesettings.ChangesKey:
 		return SpaceTabMCP
 	case strings.HasPrefix(key, "review."):
 		return SpaceTabReview

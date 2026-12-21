@@ -116,3 +116,5 @@ func (Adapter) Capabilities() server.Capabilities { return server.Capabilities{}
 func (Adapter) WatchGlobs() []string { return []string{"**/*.sql"} }
 
 func (Adapter) Downloads() []langkit.Pins { return []langkit.Pins{Pins} }
+
+func (Adapter) Formatter() string { return "sqls's formatter" }

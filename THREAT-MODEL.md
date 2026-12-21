@@ -26,7 +26,7 @@ settings.
 | `~/.ssh`, Keychain, `~/.aws`, `~/.config/gh` | Can read them | Blocked ⁴ | Not mounted | Not mounted | Stay on your Mac |
 | git hooks, git config, `.bento/` | Writable | Read-only | Read-only | Read-only ² | Read-only |
 | Your model key | Can read it | Placeholder key | Placeholder key | Placeholder key | Placeholder key ⁵ |
-| Network, by default | Everything | Everything ⁶ | No local network ⁷ | No local network ⁷ | Checked by Bento ⁸ |
+| Network, by default | Everything | Everything ⁶ | Internet ⁷ | Internet ⁷ | Checked by Bento ⁸ |
 | GitHub and GitLab | Your own `git` and `gh` | Through Bento, on a card | Through Bento, on a card | Through Bento, on a card | Through Bento, on a card |
 | Shared with other spaces | Everything | Your Mac and its ports | One Docker engine | Its own Docker engine | Your remote host account |
 
@@ -40,10 +40,12 @@ settings.
    settings to the remote host.
 4. Blocked along with Claude's credentials file and Bento's own folder.
 5. The real key stays in memory in Bento's server on the remote host.
-6. Includes services on your Mac and your local network. The stricter option
-   still allows HTTPS to any address.
+6. Includes services on your Mac and your local network. Internet blocks your
+   Mac's ports but Bento's and the ones you list; macOS can't block the local
+   network. HTTPS and listed ports still allows HTTPS to any address.
 7. A firewall inside the container blocks your Mac's localhost and private
-   network ranges, except for addresses you explicitly allow.
+   network ranges, except for addresses you explicitly allow. HTTPS and listed
+   ports also blocks every other port but HTTPS.
 8. When a network rule is set, the container has no direct network access.
    Bento's server on the host checks each address and connects on its behalf.
 
@@ -65,7 +67,7 @@ prompt injection, a bad dependency, or a malicious repository.
 
 | Entry point | What is at risk | What protects against it |
 |---|---|---|
-| Files the agent writes that Bento or its tools read (git, the editor, language servers, services) | Running a program on your Mac outside the sandbox, or reading and changing files outside the worktree | Sandboxes keep git hooks, git config, and `.bento/` read-only; the rest depends on which sandbox you use |
+| Files the agent writes that Bento or its tools read (git, the editor, language servers, services) | Running a program on your Mac outside the sandbox, or reading and changing files outside the worktree | Sandboxes keep git hooks and `.bento/` read-only, and git config too, except at Git: Read and write in Docker or the Private VM, where agents can change it; the rest depends on which sandbox you use |
 | Secrets, model keys, logins, and tools Bento passes into the sandbox | Exposing the keys and secrets themselves | Agents only get a placeholder model key and no GitHub or GitLab logins |
 | Network access from the sandbox, and connections Bento makes for it | Reaching services on your Mac or local network, or sending data out | Controlled by the space's network setting |
 | Ports forwarded from the sandbox to your Mac | Local programs connecting to localhost, or taking over a port another tool expects | Ports are only forwarded if the space lists them or you allow them, bound to localhost by default |

@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 )
 
@@ -19,11 +20,12 @@ const (
 )
 
 type shellEnv struct {
-	reading sync.Mutex
-	mu      sync.Mutex
-	env     []string
-	failed  time.Time
-	started bool
+	reading        sync.Mutex
+	mu             sync.Mutex
+	env            []string
+	failed         time.Time
+	started        bool
+	readAt, looked time.Time
 }
 
 func (s *shellEnv) known() ([]string, bool) {
@@ -42,6 +44,14 @@ func (a *App) userShellEnv() []string {
 	if env != nil || !failed.IsZero() && a.now().Sub(failed) < shellEnvRetry {
 		return env
 	}
+	return a.readUserShellEnv()
+}
+
+func (a *App) readUserShellEnv() []string {
+	s := &a.shellEnv
+	s.mu.Lock()
+	s.readAt = a.now()
+	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), shellEnvTimeout)
 	defer cancel()
 	env, err := readShellEnv(a.Files, ctx, a.programs(), a.loginShell())
@@ -53,6 +63,57 @@ func (a *App) userShellEnv() []string {
 	}
 	s.env, s.failed = env, time.Time{}
 	return env
+}
+
+func (a *App) rereadShellEnv(then func()) {
+	asked := a.now()
+	a.background(func() {
+		s := &a.shellEnv
+		s.reading.Lock()
+		s.mu.Lock()
+		env, fresh := s.env, !s.readAt.Before(asked) && s.env != nil
+		s.mu.Unlock()
+		if !fresh {
+			env = a.readUserShellEnv()
+		}
+		s.reading.Unlock()
+		a.post(func() {
+			if env != nil && a.AdoptEnv != nil {
+				a.AdoptEnv(env)
+			}
+			then()
+		})
+	})
+}
+
+const shellLookEvery = time.Minute
+
+func (a *App) lookAgainForPrograms(now time.Time) {
+	if !a.programMissingShown() {
+		return
+	}
+	s := &a.shellEnv
+	s.mu.Lock()
+	due := s.looked.IsZero() || now.Sub(s.looked) >= shellLookEvery
+	if due {
+		s.looked = now
+	}
+	s.mu.Unlock()
+	if due {
+		a.rereadShellEnv(a.RefreshInstalledAgents)
+	}
+}
+
+func (a *App) programMissingShown() bool {
+	if r := a.signIn; r != nil && r.view.State == core.SignInNoProgram {
+		return true
+	}
+	for _, acc := range a.State.Settings.Accounts {
+		if acc.BrowserSignIn() && a.State.ProgramMissing(acc.Agent) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) warmShellEnv(then func()) {

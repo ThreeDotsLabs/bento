@@ -26,11 +26,11 @@ func accountRows() []Row {
 
 func opencodeSignInBoxedRow() Row {
 	r := switchRow("opencode.sign_in_in_sandboxes", pageAccounts, "Use in sandboxes and on remote environments",
-		"Copy this Mac's OpenCode /login sign-ins (Copilot, Go, Zen) into sandboxes and remote environments. Anthropic and OpenAI still use bento's accounts.",
+		"Copy the API keys OpenCode has on this Mac into sandboxes and remote environments. Off or on, your OpenCode account (Go, Zen) works in sandboxes on this Mac: bento puts its token on their requests. GitHub Copilot and ChatGPT sign-ins are never copied. Anthropic and OpenAI use bento's accounts.",
 		NewTabs, onLooser,
 		func(st core.Settings) bool { return st.OpencodeSignInBoxed },
 		func(_ *core.State, on bool) core.Command { return core.SetOpencodeSignInBoxed{On: on} })
-	r.AgentHelp = "Copies stay in each sandbox or remote host's OpenCode data until turned off and removed there."
+	r.AgentHelp = "Copies stay in each sandbox's or remote environment's OpenCode data until turned off and removed there. OpenCode runs in a sandbox on this Mac with this off; turn it on only for an API key OpenCode itself holds."
 	r.AlwaysAsks = true
 	return r
 }

@@ -12,6 +12,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -59,6 +60,7 @@ var (
 		{core.KindSendPrompt, "send_prompts, send_pull_request", "type into another agent: a prompt, or a pull request's failed checks, conflicts with its base and new review threads and comments"},
 		{core.KindReviewRule, "set_review_rules", "review rules and patterns, personal file only"},
 		{core.KindRename, "rename", "tabs, spaces and worktrees"},
+		{core.KindFormatFile, "format_file", "a worktree's file, with its language server's formatter"},
 		{core.KindCloseTab, "close_tabs", "tabs, by agent or tab"},
 	}
 	alwaysKinds = []struct{ name, what, why string }{
@@ -76,7 +78,7 @@ var (
 	notAvailable        = []struct{ what, why string }{
 		{"Task tabs with a shell line", "that is running commands"},
 		{"Settings › Concierge", "the Concierge would widen its own reach"},
-		{"Rules for every agent in every space", "yours, in Settings › Permissions; a space's own go through propose_permission"},
+		{"Rules for every agent in every space beyond a server's reads", "yours, in Settings › Permissions; a space's own go through propose_permission"},
 		{"Secrets' values", "you paste them on the card; the Concierge names the key only"},
 		{"Accounts, code-host and MCP sign-ins", "credentials: yours, by hand"},
 	}
@@ -86,9 +88,11 @@ type Choice struct{ Name, Means string }
 
 var AgentsCanMeans = []Choice{
 	{"Nothing", "Agents in every space get none of bento's tools: no cards, nothing read. They commit and push with git where their sandbox lets them."},
-	{"Read", "They read spaces, worktrees, pull requests and settings, and propose their own commits, pushes and pull requests on a card. No other change."},
+	{"Read", "They read spaces, worktrees, pull requests and settings, and propose their own work on a card: commits, pushes, their pull request, its comments and its CI. No other change."},
 	{"Read and ask", "They also propose any change you can make by hand (a setting, a rename, a worktree…) on a card above their terminal. Nothing changes until you approve it."},
 }
+
+const ConciergeLead = "Only you can change this page; agents and the Concierge can read it."
 
 const AgentsCanFoot = "For every agent in every space, from its next start, until you choose another here."
 
@@ -294,7 +298,7 @@ func (u *SettingsView) conciergeRows(b *PageRows) {
 	risky := s.risky()
 
 	b.Group("guard", "", nil)
-	b.OnPage(0, u.Area("settings:concierge-lead", u.NoteColour("Only you can change this page; neither agents nor the Concierge can access it.", theme.TextDim)))
+	b.OnPage(0, u.Area("settings:concierge-lead", u.NoteColour(ConciergeLead, theme.TextDim)))
 
 	b.Group("agents", core.AgentsGroupLabel, nil)
 	agentIDs := []string{"settings:concierge-agents:none", "settings:concierge-agents:read", "settings:concierge-agents:ask"}
@@ -318,14 +322,16 @@ func (u *SettingsView) conciergeRows(b *PageRows) {
 	placeholder := kind.Name()
 	if !known {
 		account.Control, account.Grey, placeholder = nil, "Select an agent first.", ""
+	} else if kind == core.AgentOpencode {
+		account.Control, account.Grey = nil, OpencodeConciergeAccount
 	}
 	b.Row(account,
 		"The selected account pays for the Concierge through bento's proxy. Default follows this agent type when a conversation starts; running conversations keep their account until you switch it.")
 	b.Row(LookRow{ID: "settings:concierge-command", Label: "Command", Control: field("settings:concierge-command", &s.command, placeholder, 260), Line: "Runs on this Mac, not the space's agent command."}, "")
 	toolsNote := "Additional Claude Code tool names, comma-separated."
 	argsHint := "--model opus"
-	if kind == core.AgentCodex {
-		toolsNote = "Extra native tools are unavailable for Codex's restricted Concierge. Clear this field to use its supported tool set."
+	if !kind.ConciergeTakesTools() {
+		toolsNote = "Extra native tools are unavailable for " + kind.Display() + "'s restricted Concierge. Clear this field to use its supported tool set."
 		argsHint = "--model your-model"
 	}
 	other := LookRow{ID: "settings:concierge-tools", Label: "Other tools", Control: field("settings:concierge-tools", &s.tools, "none", 300), Line: toolsNote}
@@ -335,8 +341,11 @@ func (u *SettingsView) conciergeRows(b *PageRows) {
 	}
 	b.Row(other, toolsNote)
 	args := LookRow{ID: "settings:concierge-args", Label: "Extra arguments", Control: field("settings:concierge-args", &s.args, argsHint, 300)}
-	if kind == core.AgentCodex {
+	switch kind {
+	case core.AgentCodex:
 		args.Line = "Model, reasoning, personality and service-tier options; nothing here widens its restricted session."
+	case core.AgentOpencode:
+		args.Line = "--model provider/model alone; nothing here widens its restricted session."
 	}
 	b.Row(args, "Codex accepts model, reasoning, personality and service-tier options here. Permissions, hooks, plugins, MCP and profile imports cannot widen this restricted session.")
 	b.Row(LookRow{ID: "btn:concierge-instructions", Label: "Your instructions", Control: func(gtx layout.Context) layout.Dimensions {
@@ -365,6 +374,8 @@ type ConciergeAgentChoice struct {
 	Command         string
 }
 
+const OpencodeConciergeAccount = "Each provider's default in Settings › Accounts; the others on your OpenCode's own sign-in on this Mac."
+
 func ConciergeAgentChoices(s *core.State) []ConciergeAgentChoice {
 	same := "Same as New Spaces"
 	if pick := s.NewSpaceAgentNow(); pick.Known() {
@@ -374,10 +385,11 @@ func ConciergeAgentChoices(s *core.State) []ConciergeAgentChoice {
 		{ID: "same", Label: same},
 		{ID: string(core.AgentClaude), Label: core.AgentClaude.Display(), Provider: core.AgentClaude},
 		{ID: string(core.AgentCodex), Label: core.AgentCodex.Display(), Provider: core.AgentCodex},
+		{ID: string(core.AgentOpencode), Label: core.AgentOpencode.Display(), Provider: core.AgentOpencode},
 	}
 	for _, t := range s.Settings.AgentTypes {
 		k := s.AgentTypeOf(t.Command)
-		if t.Command == "" || !k.RunsConcierge() {
+		if t.Command == "" || !k.RunsConcierge() || k == core.AgentOpencode && !agent.IsBareOpencode(t.Command) {
 			continue
 		}
 		out = append(out, ConciergeAgentChoice{ID: "type:" + t.Command, Label: kit.CmpOr(t.Name, t.Command), Hint: "your agent type · runs " + k.Display(), Provider: k, Command: t.Command})
@@ -423,10 +435,10 @@ func (u *SettingsView) conciergeAgentPicker(s *conciergeSettings) layout.Widget 
 				line := ""
 				if len(s.staged().Tools) > 0 {
 					switch {
-					case i == 0 && u.State().AgentWordKind(u.State().NewSpaceAgentNow().Word) == core.AgentCodex:
-						line = "Codex can't take the extra tools set below: it runs without them."
-					case i > 0 && c.Provider == core.AgentCodex:
-						line = "Codex can't take the extra tools set below: clear Other tools first."
+					case i == 0 && !u.State().AgentWordKind(u.State().NewSpaceAgentNow().Word).ConciergeTakesTools():
+						line = u.State().AgentWordKind(u.State().NewSpaceAgentNow().Word).Display() + " can't take the extra tools set below: it runs without them."
+					case i > 0 && !c.Provider.ConciergeTakesTools():
+						line = c.Provider.Display() + " can't take the extra tools set below: clear Other tools first."
 					}
 				}
 				items = append(items, menus.MenuItem{Id: "concierge-agent:" + c.ID, Label: c.Label, Hint: c.Hint, Radio: true, Ticked: i == on, Line: line,
@@ -531,7 +543,7 @@ func (u *SettingsView) radioMark(gtx layout.Context, on bool) layout.Dimensions 
 	return u.RadioFace(gtx, on, false)
 }
 
-var conciergeLegend = [3][2]string{{"Allow", "without a card, with Undo after"}, {"Ask", "on a card"}, {"Off", "never"}}
+var conciergeLegend = [3][2]string{{"Allow", "without asking, with Undo after"}, {"Ask", "on a card"}, {"Off", "never"}}
 
 func (u *SettingsView) conciergeLevelRows(b *PageRows, s *conciergeSettings, kind core.AgentKind) {
 	level := func(r LookRow, entry, label, hint string) {
@@ -568,7 +580,7 @@ func (u *SettingsView) conciergeLevelRows(b *PageRows, s *conciergeSettings, kin
 		return u.LevelTrack(gtx, s.commands[:], nil, commandsIDs[:], LevelWords[:2], commandsOn, kit.ArrowMoves, "", nil)
 	}}, "settings:concierge-commands:ask", "Commands on your Mac", CommandsMeans)
 	filesNote := "Allow: never asks. Ask: Claude Code asks in the chat the first time. Off: it splits work without looking at code."
-	if kind == core.AgentCodex {
+	if kind.ConciergeReadsThroughBento() {
 		filesNote = "Allow: reads without asking. Ask: bento asks before opening files; allow once or until you quit. Off: it splits work without looking at code."
 	}
 	level(LookRow{ID: "settings:concierge-files", Label: "Project files", Control: func(gtx layout.Context) layout.Dimensions {
@@ -580,7 +592,7 @@ func (u *SettingsView) conciergeLevelRows(b *PageRows, s *conciergeSettings, kin
 		wider := ""
 		if s.allow[k.kind] {
 			on = 1
-			wider = "The Concierge acts without a card (" + k.what + ") until you change this setting; each action has Undo."
+			wider = "The Concierge acts without asking (" + k.what + ") until you change this setting; each action has Undo."
 		}
 		ids := [2]string{"settings:concierge-allow:" + string(k.kind) + ":ask", "settings:concierge-allow:" + string(k.kind) + ":allow"}
 		level(LookRow{ID: "settings:concierge-tool:" + k.name, Label: k.name, Mono: true, Caution: wider != "", Line: wider, Control: func(gtx layout.Context) layout.Dimensions {
@@ -676,6 +688,6 @@ func (u *SettingsView) conciergeBlocked(gtx layout.Context, s *conciergeSettings
 
 const AskFirstMeans = "Allow: changes that loosen nothing and stay yours (text size, a tighter network) apply immediately, with Undo. Ask: they wait on a card. Loosening changes, team changes, new spaces, and where agents run always ask."
 
-const CommandsLine = "Ask: a shell line the Concierge writes waits on its card and runs on your Mac, as you, outside every sandbox, only when you press Run; until you choose Off"
+const CommandsLine = "Ask: a shell line an agent or the Concierge writes waits on its card and runs on your Mac, as you, outside every sandbox, only when you press Run; until you choose Off"
 
-const CommandsMeans = "Ask: the Concierge proposes shell commands on a card. Pressing Run executes the command once on your Mac as you (unsandboxed), until you switch to Off. Off: it only shows the command for you to run."
+const CommandsMeans = "Ask: agents and the Concierge propose shell commands on their card. Pressing Run executes the command once on your Mac as you (unsandboxed), until you switch to Off. Off: they only show the command for you to run."

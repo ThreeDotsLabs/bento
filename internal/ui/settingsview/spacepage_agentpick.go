@@ -94,7 +94,7 @@ func programOf(word string) string {
 	return filepath.Base(strings.Trim(word, `"'`))
 }
 
-func SpaceAgentItems(s *core.State, command string, pick func(word string), add func()) []menus.MenuItem {
+func SpaceAgentItems(s *core.State, command string, sb core.SandboxType, pick func(word string), add func()) []menus.MenuItem {
 	on := ""
 	if agentNamedIn(s, command) {
 		on = agentWordOf(s, command)
@@ -104,6 +104,9 @@ func SpaceAgentItems(s *core.State, command string, pick func(word string), add 
 		hint := ""
 		if fd, known := s.FoundAgentOf(c.Word); known && !fd.Installed() {
 			hint = core.NotOnThisMac
+			if sb.BringsAgent() {
+				hint = BringsAgentHint
+			}
 		} else if !c.BuiltIn {
 			hint = "your agent type"
 			if k := s.AgentWordKind(c.Word); k.BuiltIn() {
@@ -165,7 +168,7 @@ func (u *SettingsView) spaceAgentControl(d SettingsDialog, face string, unread b
 				return u.widePopUpFace(gtx, theme.BorderLight, face)
 			})(gtx)
 		}, func() []menus.MenuItem {
-			return SpaceAgentItems(s, f.Values().Command, func(word string) { u.pickSpaceAgent(d, word) }, func() {
+			return SpaceAgentItems(s, f.Values().Command, d.Sandbox().Sb.Type, func(word string) { u.pickSpaceAgent(d, word) }, func() {
 				u.StackDialog(func() {
 					u.OpenSettingsAt(uiview.PageAccounts)
 					u.openAgentTypes()
@@ -200,7 +203,7 @@ func (u *SettingsView) spaceAgentLine(d SettingsDialog, sp core.Space, command s
 				},
 			)
 		}
-		if fd, known := s.FoundAgentOf(word); known && !fd.Installed() {
+		if fd, known := s.FoundAgentOf(word); known && !fd.Installed() && !d.Sandbox().Sb.Type.BringsAgent() {
 			rows := []layout.FlexChild{layout.Rigid(u.Area("setting-line:agent.agent", u.NoteColour(name+" isn't on this Mac: "+sp.Name+"'s agent tabs won't start.", theme.Danger)))}
 			if install != "" {
 				rows = append(rows, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {

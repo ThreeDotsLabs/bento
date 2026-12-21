@@ -66,6 +66,12 @@ func bentoMenuKeys() {
 	keysChosen()
 }
 
+//export bentoMenuWhatsNew
+func bentoMenuWhatsNew() {
+	defer crash.Recover("choosing What's New in the menu")
+	whatsNewChosen()
+}
+
 //export bentoMenuFeedback
 func bentoMenuFeedback() {
 	defer crash.Recover("choosing Share Feedback in the menu")

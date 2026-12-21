@@ -18,8 +18,8 @@ func (u *SettingsView) permsAllElems(f *SpaceMCPForm, sp *core.Space, staged *co
 	p := &f.Perms
 	v := &p.View
 	add := func(e uiview.PermElem) { v.Elems = append(v.Elems, e) }
-	add(uiview.PermElem{Kind: elemTitle, Id: "perms-all-servers", Text: "All servers in " + sp.Name, Top: 12})
-	add(uiview.PermElem{Kind: elemHeading, Id: "perms-title:defaults", Text: "Every server's tools", Top: 14})
+	u.permsChangesAllElems(f, sp)
+	add(uiview.PermElem{Kind: elemHeading, Id: "perms-title:defaults", Text: "A server without its own rule", Top: 14})
 	for g := range core.MCPGroups {
 		pp := staged.Permission(core.PermissionCall{SpaceID: sp.ID, Mark: groupMark(g)})
 		st := uiview.PermState{On: segOf(pp.Rule), P: pp, Notes: permLevelNotes(pp, core.LevelSpaceGroup)}
@@ -122,7 +122,7 @@ func GrantWords(g core.Standing, who bool) (says, line string) {
 	w := g.Words
 	switch r := g.Ref; {
 	case r.Kind != "":
-		says = strings.TrimSuffix(w.What, " without a card") + " without a card"
+		says = strings.TrimSuffix(strings.TrimSuffix(w.What, " without a card"), " without asking") + " without asking"
 	default:
 		says = w.What
 	}

@@ -1,12 +1,16 @@
 package settingsview
 
 import (
+	"strconv"
+	"strings"
+
 	"gioui.org/layout"
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 func (u *SettingsView) opencodeGroup(gtx layout.Context) []layout.FlexChild {
@@ -14,16 +18,24 @@ func (u *SettingsView) opencodeGroup(gtx layout.Context) []layout.FlexChild {
 	if p.ocRows == nil {
 		p.ocRows = map[core.ID]*widget.Clickable{}
 	}
+	own := core.OpencodeOwnSignIn
 	if p.ocOwn.Clicked(gtx) {
-		p.sel, p.adding, p.types, p.testAllShown, p.sheet = core.OpencodeOwnSignIn, false, false, false, ""
+		p.sel, p.adding, p.types, p.testAllShown, p.sheet = own, false, false, false, ""
 	}
-	ownSel := p.sel == core.OpencodeOwnSignIn && !p.adding && !p.testAllShown
+	ownSel := p.sel == own && !p.adding && !p.testAllShown
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return accountListCell(gtx, layout.Inset{Top: 9, Bottom: 5, Left: 12, Right: 12}, u.Area("account-group:"+core.AgentOpencode.Name(), u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, core.AgentOpencode.Display()).Layout))
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.opencodeRow(gtx, &p.ocOwn, core.OpencodeOwnSignIn, core.OpencodeOwnSignInName, "", "", ownSel, u.detailNote("For providers without a bento account; bento doesn't count spending here."))
+			note := u.detailNote("For providers without a bento account; bento doesn't count spending here.")
+			if names := ownSignInNames(u.OwnSignIns(own)); names != "" {
+				note = u.Area("opencode-own:connected", u.detailNote(names))
+			}
+			if u.SignInProblem(own) != "" {
+				note = u.Area("opencode-own:not-signed-in", u.detailNoteInk(OpencodeNotSignedIn, uiview.SbAmber()))
+			}
+			return u.opencodeRow(gtx, &p.ocOwn, own, core.OpencodeOwnSignInName, "", "", ownSel, note)
 		}),
 	}
 	for _, prov := range core.Providers {
@@ -122,6 +134,21 @@ func (u *SettingsView) opencodeDefaults(a core.Account) []layout.FlexChild {
 func (u *SettingsView) opencodeOwnDetail(gtx layout.Context) layout.Dimensions {
 	p := &u.Settings.acc
 	gtx.Constraints.Min.X = 0
+	own := p.sel
+	if p.ocSignIn.Clicked(gtx) {
+		u.Sink().Push(core.SignInAgain{AccountID: own, From: core.SignInFromAccounts})
+	}
+	if p.ocSignOut.Clicked(gtx) {
+		u.Sink().Push(core.SignOutOwnSignIn{AccountID: own})
+	}
+	signedOut := u.SignInProblem(own) != ""
+	conns := u.OwnSignIns(own)
+	kept := 0
+	for _, c := range conns {
+		if !c.Env && c.How != core.ConnectedThroughBento {
+			kept++
+		}
+	}
 	children := []layout.FlexChild{
 		layout.Rigid(u.Area("account-head", func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -130,8 +157,39 @@ func (u *SettingsView) opencodeOwnDetail(gtx layout.Context) layout.Dimensions {
 				layout.Rigid(u.detailNote("Providers signed into OpenCode on this Mac (/connect). bento doesn't count their spending.")),
 			)
 		})),
-		u.detailLabel("Who pays in OpenCode tabs"),
+		kit.Vspace(8),
 	}
+	for i, c := range conns {
+		how := c.How
+		if c.Env {
+			how = "from " + how
+		}
+		children = append(children, layout.Rigid(u.Area("opencode-own:connection-"+strconv.Itoa(i+1), func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, c.Name).Layout),
+				kit.Hspace(8),
+				layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, how).Layout),
+			)
+		})), kit.Vspace(4))
+	}
+	children = append(children,
+		kit.Vspace(4),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			kids := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.SmallButton(gtx, &p.ocSignIn, "btn:opencode-own-sign-in", "Sign In…", signedOut)
+			}), kit.Hspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if kept == 0 {
+					return u.DisabledButton(gtx, "btn:opencode-own-sign-out", "Sign Out…", "OpenCode keeps no sign-in on this Mac to sign out of")
+				}
+				return u.SmallButton(gtx, &p.ocSignOut, "btn:opencode-own-sign-out", "Sign Out…", false)
+			})}
+			if signedOut {
+				kids = append(kids, kit.Hspace(8), layout.Rigid(u.Area("opencode-own:state", u.detailNoteInk(OpencodeNotSignedIn, uiview.SbAmber()))))
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, kids...)
+		}),
+		u.detailLabel("Who pays in OpenCode tabs"),
+	)
 	for _, prov := range core.Providers {
 		prov := prov
 		line := prov.Display() + "'s models: " + core.OpencodeOwnSignInName
@@ -190,6 +248,20 @@ func (u *SettingsView) opencodeOwnDetail(gtx layout.Context) layout.Dimensions {
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
+func ownSignInNames(conns []core.ProviderConnection) string {
+	const shown = 2
+	var names []string
+	for _, c := range conns {
+		names = append(names, c.Name)
+	}
+	if len(names) <= shown {
+		return strings.Join(names, ", ")
+	}
+	return strings.Join(names[:shown], ", ") + " +" + strconv.Itoa(len(names)-shown)
+}
+
+const OpencodeNotSignedIn = "not signed in"
+
 func providerIndex(p core.Provider) int {
 	for i, q := range core.Providers {
 		if q == p {
@@ -201,7 +273,7 @@ func providerIndex(p core.Provider) int {
 
 func opencodeBoxedWords(on bool) string {
 	if !on {
-		return "Off: in a sandbox and on a remote environment OpenCode runs Anthropic's and OpenAI's models on bento's accounts with stand-in keys, as Claude Code and Codex do, and has no other sign-in but a /login made there."
+		return "Off: in a sandbox and on a remote environment OpenCode runs Anthropic's and OpenAI's models on bento's accounts with stand-in keys, as Claude Code and Codex do. Your OpenCode account reaches sandboxes on this Mac through bento. Any other sign-in there is a /login made there."
 	}
-	return "Copies your Mac's OpenCode sign-ins (Go, Zen, Copilot…) into every sandboxed or remote OpenCode tab across all spaces, until you log out there. Anthropic and OpenAI still use bento's accounts."
+	return "Copies the API keys OpenCode has on your Mac into every sandboxed or remote OpenCode tab across all spaces. Your OpenCode account reaches sandboxes on this Mac through bento, and its token never leaves this Mac. GitHub Copilot and ChatGPT sign-ins stay on this Mac: a copy that renews its token signs you out everywhere. Anthropic and OpenAI still use bento's accounts."
 }

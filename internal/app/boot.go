@@ -25,8 +25,6 @@ const AgentStartsAtOnce = 4
 
 const AgentStartSettles = 3 * time.Second
 
-const AgentStartGivesUp = 30 * time.Second
-
 func startsAtOnce(pressure string) int {
 	switch pressure {
 	case "critical":
@@ -544,7 +542,7 @@ func startSettles(p core.Pane, ag core.Agent, drew bool, took time.Duration) boo
 	case drew && took >= AgentStartSettles:
 		return true
 	}
-	return took >= AgentStartGivesUp
+	return took >= core.StartGivesUp
 }
 
 func (a *App) memoryPressure(now time.Time) string {
@@ -565,7 +563,7 @@ func (a *App) nextBootWake() (time.Time, bool) {
 	for _, at := range a.boot.starting {
 		end := at.Add(AgentStartSettles)
 		if !end.After(a.now()) {
-			end = at.Add(AgentStartGivesUp)
+			end = at.Add(core.StartGivesUp)
 		}
 		if t.IsZero() || end.Before(t) {
 			t = end

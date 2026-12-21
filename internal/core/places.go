@@ -25,6 +25,7 @@ var placeKinds = map[PaneKind]placeKind{
 	PanePushed:    pushedPlace{},
 	PanePerf:      perfPlace{},
 	PaneUsage:     usagePlace{},
+	PaneWhatsNew:  whatsNewPlace{},
 	PaneFeedback:  feedbackPlace{},
 	PaneSandboxes: sandboxesPlace{},
 	PaneRemEnv:    remEnvPlace{},
@@ -67,6 +68,7 @@ func describePlace(h TabHome, t Tab) (NavPlace, bool) {
 		SessionID:  p.SessionID,
 		PaneID:     p.ID,
 		AgentPick:  p.AgentPick,
+		AgentRan:   p.AgentRan,
 		Effort:     p.Effort,
 		Model:      p.Model,
 		Saved:      p.Saved,
@@ -248,6 +250,10 @@ type diffPlace struct{ byContentPlace }
 func (diffPlace) describe(wt *Worktree, _ *Pane, e *NavPlace) bool {
 	e.Renamed = false
 	switch {
+	case wt.PR.Branch.History.InDiff && wt.PR.Branch.History.DiffPath != "":
+		h := wt.PR.Branch.History
+		e.Commit, e.Path = h.DiffOID, h.DiffPath
+		e.Title = WindowCommitDiffTitle(e.Commit, e.Path)
 	case wt.PR.Branch.InDiff && wt.PR.Branch.Selected != "":
 		e.Branch, e.Path = true, wt.PR.Branch.Selected
 		e.Title = BranchDiffTabPrefix + path.Base(e.Path)
@@ -264,11 +270,13 @@ func (diffPlace) describe(wt *Worktree, _ *Pane, e *NavPlace) bool {
 }
 
 func (diffPlace) same(e, o RecentTab) bool {
-	return o.Kind == PaneDiff && e.WorktreeID == o.WorktreeID && e.PR == o.PR && e.Branch == o.Branch && e.Path == o.Path
+	return o.Kind == PaneDiff && e.WorktreeID == o.WorktreeID && e.PR == o.PR && e.Branch == o.Branch && e.Commit == o.Commit && e.Path == o.Path
 }
 
 func (diffPlace) open(a *applier, _ *Space, wt *Worktree, p NavPlace) error {
 	switch {
+	case p.Commit != "":
+		return a.apply(SelectWindowCommitFile{WorktreeID: wt.ID, OID: p.Commit, Path: p.Path, Open: true})
 	case p.Branch:
 		if !wt.PR.Branch.Open {
 			if err := a.apply(OpenBranchReview{WorktreeID: wt.ID}); err != nil {

@@ -393,6 +393,8 @@ func (s *State) rowClause(it ApprovalItem) clause {
 				cl.single = "worktree " + wt.DisplayName()
 			}
 		}
+	case KindFormatFile:
+		cl = n("format", "a file", "%d files")
 	case KindCloseTab:
 		cl = n("close", "a tab", "%d tabs")
 	case KindRemoveWorktree:
@@ -568,6 +570,8 @@ func (k ApprovalKind) Word() string {
 		return "Space file"
 	case KindRename:
 		return "Rename"
+	case KindFormatFile:
+		return "Format file"
 	case KindCloseTab:
 		return "Close tab"
 	case KindReply, KindShipReply:

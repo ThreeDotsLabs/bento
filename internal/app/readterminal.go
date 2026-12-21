@@ -85,9 +85,6 @@ func (a *App) readTerminal(ctx context.Context, caller concierge.Caller, raw jso
 	var asked chan core.MCPAskAnswered
 	var askID core.ID
 	if err := a.onLoop(ctx, func() {
-		if refused = a.notAnAgentTab(caller); refused != nil {
-			return
-		}
 		if caller.Agent() && caller.Terminals == core.TerminalsNone {
 			refused = errTerminalsNone
 			return
@@ -150,7 +147,7 @@ func (a *App) readTerminal(ctx context.Context, caller concierge.Caller, raw jso
 		if target, refused = a.terminalTarget(sc, args); refused != nil {
 			return
 		}
-		hides = a.terminalHides()
+		hides = a.terminalHides(sc)
 		out = terminalOut{Space: target.space.Name, Worktree: target.worktree.DisplayName(), Note: "Read-only: you can't type there. To ask its agent something, send_prompts."}
 		if target.window {
 			out.Worktree = core.TerminalName
@@ -200,7 +197,7 @@ func (a *App) readTerminal(ctx context.Context, caller concierge.Caller, raw jso
 
 func (a *App) terminalTarget(sc toolScope, args terminalArgs) (terminalTarget, error) {
 	var t terminalTarget
-	known := func(id core.ID) bool { return sc.space == "" || sc.knows(id) }
+	known := func(id core.ID) bool { return sc.space == "" || sc.sees(id) }
 	switch {
 	case strings.TrimSpace(args.Agent) != "":
 		var agents []core.Agent
@@ -334,7 +331,7 @@ type terminalHide struct {
 
 const hideMin = 6
 
-func (a *App) terminalHides() []terminalHide {
+func (a *App) terminalHides(sc toolScope) []terminalHide {
 	var out []terminalHide
 	add := func(value, what string) {
 		if len(strings.TrimSpace(value)) >= hideMin {
@@ -342,8 +339,12 @@ func (a *App) terminalHides() []terminalHide {
 		}
 	}
 	for _, sp := range a.State.Spaces {
+		name := "another space"
+		if sc.knows(sp.ID) {
+			name = sp.Name
+		}
 		for _, v := range a.resolver().Known(sp.ID) {
-			add(v.Reveal(), "a secret of "+sp.Name)
+			add(v.Reveal(), "a secret of "+name)
 		}
 	}
 	a.keys.mu.Lock()

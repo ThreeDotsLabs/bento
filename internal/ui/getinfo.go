@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"slices"
@@ -722,7 +723,7 @@ func (u *UI) infoRunsInRows(pane core.Pane, r uiview.PaneRun) []infoRow {
 	network := sandbox.PartValue(sb, sandbox.OptNetwork)
 	if l, ok := looser[sandbox.OptNetwork]; ok {
 		_, why, _ := strings.Cut(l, ": ")
-		network = sandbox.NetworkName(sb.Network) + ": " + why
+		network = sandbox.NetworkName(sb.Net()) + ": " + why
 	}
 	docker := sandbox.PartValue(sb, sandbox.OptDocker)
 	if l, ok := looser[sandbox.OptDocker]; ok {
@@ -733,13 +734,14 @@ func (u *UI) infoRunsInRows(pane core.Pane, r uiview.PaneRun) []infoRow {
 	if sb.Type.Containers() {
 		image := sandbox.PartValue(sb, sandbox.OptImage)
 		if ps.ClaudeVersion != "" {
-			image += " · Claude Code " + ps.ClaudeVersion
+			image += " · " + infoAgentKind(pane).Display() + " " + ps.ClaudeVersion
 		}
 		rows = append(rows, row(sandbox.OptImage, image))
 	}
 	rows = append(rows, row(sandbox.OptGit, sandbox.PartValue(sb, sandbox.OptGit)), row(sandbox.OptWorktrees, sandbox.PartValue(sb, sandbox.OptWorktrees)))
 	if sb.Type.Containers() {
-		rows = append(rows, row(sandbox.OptHome, homeWords(sb.Home)), row(sandbox.OptSkills, skillsInfoWords(sb.Skills)))
+		kind := infoAgentKind(pane)
+		rows = append(rows, row(sandbox.OptHome, kind.BoxHomeWords(sb.Home)), row(sandbox.OptSkills, skillsInfoWords(kind, sb.Skills)))
 	}
 	rows = append(rows, row(sandbox.OptSecrets, secretsWords(sb, ps.Missing)))
 	for _, o := range []sandbox.Option{sandbox.OptCaches, sandbox.OptSetup, sandbox.OptSudo, sandbox.OptTools, sandbox.OptGPU, sandbox.OptExtras} {
@@ -756,24 +758,19 @@ func (u *UI) infoRunsInRows(pane core.Pane, r uiview.PaneRun) []infoRow {
 	return append(rows, u.infoGitHubRow(pane))
 }
 
-func homeWords(h core.HomeMode) string {
-	switch h {
-	case core.HomeShared:
-		return "a copy of ~/.claude, made once"
-	case core.HomeNone:
-		return "nothing of ~/.claude"
-	}
-	return "~/.claude's CLAUDE.md and plugins, read-only"
+func infoAgentKind(pane core.Pane) core.AgentKind {
+	return cmp.Or(pane.AgentRan, core.AgentKindOfName(pane.Name))
 }
 
-func skillsInfoWords(m core.SkillsMode) string {
+func skillsInfoWords(kind core.AgentKind, m core.SkillsMode) string {
+	f, _ := core.FactsOf(kind)
 	switch m {
 	case core.SkillsOff:
 		return "off"
 	case core.SkillsWrite:
-		return "~/.claude/skills (Codex: ~/.agents/skills), read and write"
+		return f.BoxSkills + ", read and write"
 	}
-	return "~/.claude/skills (Codex: ~/.agents/skills), read-only"
+	return f.BoxSkills + ", read-only"
 }
 
 func secretsWords(sb core.Sandbox, missing []string) string {
@@ -937,7 +934,7 @@ func infoMCPSummary(pane core.Pane, v infoMCPView) []infoSeg {
 		return !slices.ContainsFunc(v.rows, func(r infoMCPRow) bool { return r.use.Why != why })
 	}
 	if all(mcp.WhyNoSandbox) {
-		return []infoSeg{{text: kit.Plural(len(v.rows), "server", "servers") + " as Claude Code has them"}, {text: "no sandbox"}}
+		return []infoSeg{{text: kit.Plural(len(v.rows), "server", "servers") + " as " + infoAgentKind(pane).Display() + " has them"}, {text: "no sandbox"}}
 	}
 	var n [settingsview.McpGroups]int
 	for _, r := range v.rows {

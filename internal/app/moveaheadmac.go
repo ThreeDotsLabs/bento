@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
 
@@ -22,7 +23,7 @@ func (a *App) macImageStart(caller core.ID, target core.Worktree) *sandboxStart 
 }
 
 func (a *App) macImageAhead(ctx context.Context, s *sandboxStart) (bool, error) {
-	eng, _, err := a.sandboxEngine(ctx, s)
+	eng, info, err := a.sandboxEngine(ctx, s)
 	if err != nil {
 		return false, nil
 	}
@@ -38,8 +39,30 @@ func (a *App) macImageAhead(ctx context.Context, s *sandboxStart) (bool, error) 
 	if err := a.ensureImage(ctx, eng, ref, build, fp, quiet); err != nil {
 		return false, err
 	}
+	var helper helperPlace
+	var helperErr error
+	filled := make(chan struct{})
+	crash.Go("move-ahead-helper", func() {
+		defer close(filled)
+		helper, helperErr = a.ensureHelper(ctx, eng, info.Arch, ref, s.settings.InstallID)
+	})
+	img := ref
 	if tag, layer := packagesLayer(s.sb, ref); layer != nil {
 		if err := a.ensureImage(ctx, eng, tag, layer, "", quiet); err != nil {
+			<-filled
+			return false, err
+		}
+		img = tag
+	}
+	<-filled
+	if helperErr != nil {
+		return false, helperErr
+	}
+	if _, err := a.imageUser(ctx, eng, img, s.sb.Image.User, helper, s.settings.InstallID); err != nil {
+		return false, err
+	}
+	if len(s.sb.Toolchains) > 0 {
+		if _, _, _, err := a.engineTools(ctx, s, eng, img, info.Arch, quiet); err != nil {
 			return false, err
 		}
 	}

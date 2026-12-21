@@ -76,17 +76,21 @@ func (a *AppZip) Check(ctx context.Context) (latest, sum string, newer bool, err
 	return latest, strings.ToLower(string(m[1])), newerVersion(latest, a.Version), nil
 }
 
-func (a *AppZip) check(ctx context.Context) {
+func (a *AppZip) check(ctx context.Context) error {
 	c, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	latest, sum, newer, err := a.Check(c)
-	if err != nil || ctx.Err() != nil {
-		return
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	a.mu.Lock()
 	a.latest, a.sum = latest, sum
 	a.mu.Unlock()
-	a.set(func(s *Status) { s.Available = newer || a.Force })
+	a.set(func(s *Status) { s.Available, s.Latest = newer || a.Force, strings.TrimPrefix(latest, "v") })
+	return nil
 }
 
 func (a *AppZip) update(ctx context.Context) error {
@@ -96,7 +100,7 @@ func (a *AppZip) update(ctx context.Context) error {
 	version, want := a.latest, a.sum
 	a.mu.Unlock()
 	if version == "" {
-		return errors.New("no newer release is known to download")
+		return failedBecause(WhyNothingNewer, errors.New("no newer release is known to download"))
 	}
 	if a.stopped() {
 		return errCancelled
@@ -117,7 +121,7 @@ func (a *AppZip) update(ctx context.Context) error {
 		if a.stopped() {
 			return errCancelled
 		}
-		return &Failed{Sentence: "bento couldn't download the new version.", Program: "the download", Err: err}
+		return failedBecause(WhyDownload, &Failed{Sentence: "bento couldn't download the new version.", Program: "the download", Err: err})
 	}
 	if a.stopped() {
 		return errCancelled
@@ -128,7 +132,7 @@ func (a *AppZip) update(ctx context.Context) error {
 	}
 	tmp, err := os.MkdirTemp(parent, appZipTempPrefix+"*")
 	if err != nil {
-		return fmt.Errorf("bento couldn't write the new version into %s: %w", parent, err)
+		return failedBecause(WhyReplace, fmt.Errorf("bento couldn't write the new version into %s: %w", parent, err))
 	}
 	keep := false
 	defer func() {
@@ -138,7 +142,7 @@ func (a *AppZip) update(ctx context.Context) error {
 	}()
 	zipPath := filepath.Join(tmp, name)
 	if err := os.WriteFile(zipPath, zip, 0o644); err != nil {
-		return fmt.Errorf("bento couldn't write the new version: %w", err)
+		return failedBecause(WhyReplace, fmt.Errorf("bento couldn't write the new version: %w", err))
 	}
 	unpacked := filepath.Join(tmp, "new")
 	if out, err := a.Program(dl, "ditto", "-x", "-k", zipPath, unpacked); err != nil {
@@ -160,7 +164,7 @@ func (a *AppZip) update(ctx context.Context) error {
 
 func (a *AppZip) checkApp(ctx context.Context, app string) error {
 	bad := func(what, program string, out []byte, err error) error {
-		return &Failed{Sentence: "The new bento " + what + ", so it was not installed.", Program: program, Output: kept(string(out)), Err: err}
+		return failedBecause(WhyChecksum, &Failed{Sentence: "The new bento " + what + ", so it was not installed.", Program: program, Output: kept(string(out)), Err: err})
 	}
 	if out, err := a.Program(ctx, "codesign", "--verify", "--deep", "--strict", app); err != nil {
 		return bad("has a broken signature", "codesign", out, err)
@@ -189,7 +193,7 @@ func (a *AppZip) swap(app, aside string) (err error, stuck bool) {
 	if err := os.Rename(a.Bundle, aside); err != nil {
 		left = true
 		leave("couldn't replace the app")
-		return fmt.Errorf("bento couldn't replace %s: %w", a.Bundle, err), false
+		return failedBecause(WhyReplace, fmt.Errorf("bento couldn't replace %s: %w", a.Bundle, err)), false
 	}
 	if err := os.Rename(app, a.Bundle); err != nil {
 		if back := os.Rename(aside, a.Bundle); back != nil {
@@ -198,7 +202,7 @@ func (a *AppZip) swap(app, aside string) (err error, stuck bool) {
 		}
 		left = true
 		leave("couldn't replace the app")
-		return fmt.Errorf("bento couldn't replace %s: %w", a.Bundle, err), stuck
+		return failedBecause(WhyReplace, fmt.Errorf("bento couldn't replace %s: %w", a.Bundle, err)), stuck
 	}
 	left = true
 	leave("")

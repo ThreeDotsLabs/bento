@@ -157,8 +157,8 @@ func BlockedWords(who string, sp core.Space, ps core.PaneSandbox) (title, line, 
 	if more := len(ps.Blocked) - 1; more > 0 {
 		parts = append(parts, fmt.Sprintf("and %d more", more))
 	}
-	if mode := sp.Sandbox.Network; mode != core.NetNoLocal {
-		parts = append(parts, "the space is "+sandbox.NetworkName(mode)+" from this tab's next start")
+	if !sandbox.KeepsOut(sp.Sandbox) {
+		parts = append(parts, "the space is "+sandbox.NetworkName(sp.Sandbox.Net())+" from this tab's next start")
 		return title, strings.Join(parts, " · "), "", false
 	}
 	for _, b := range ps.Blocked {

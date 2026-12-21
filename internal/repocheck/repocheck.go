@@ -507,11 +507,8 @@ func (c *checker) tool(tool, says string) {
 }
 
 func (c *checker) macPortsBlocked() bool {
-	switch c.sb.Network {
-	case core.NetNoLocal, core.NetListed:
-		return true
-	}
-	return false
+	p, ok := sandbox.NetworkPartsRun(c.sb)
+	return ok && !p.MacPorts
 }
 
 func (c *checker) letThrough(port int) bool {
@@ -604,7 +601,7 @@ func (c *checker) env() {
 		lead := e.Key + " → " + e.Addr()
 		inside := "host.docker.internal:" + strconv.Itoa(e.Port)
 		switch {
-		case c.sb.Type == core.SandboxMac && c.sb.Network == core.NetListed && !c.letThrough(e.Port):
+		case c.sb.Type == core.SandboxMac && c.macPortsBlocked() && !c.letThrough(e.Port):
 			c.add(id, e.File, lead+": blocked: the Mac sandbox lets through only the ports you list",
 				"Allow lets agents reach port "+strconv.Itoa(e.Port)+" on your Mac, nothing else there.", false, allowFix([]int{e.Port}))
 		case !c.sb.Type.Containers() || c.sb.Network == core.NetHost:

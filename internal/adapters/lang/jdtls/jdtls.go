@@ -366,3 +366,5 @@ func (Adapter) WatchGlobs() []string {
 }
 
 func (Adapter) Downloads() []langkit.Pins { return []langkit.Pins{Pins, JREs} }
+
+func (Adapter) Formatter() string { return "Eclipse's formatter" }

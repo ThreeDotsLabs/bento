@@ -58,6 +58,8 @@ func (k PRActionKind) PostsMarkdown() (markdown, known bool) {
 		return false, true
 	case PRResolve, PRStartReview, PRAutoMergeOff, PRUpdateBranch, PRReady, PRToDraft, PRRebaseStack, PRStackWith, PRUnstack, PRRequestReview, PRReopen:
 		return false, true
+	case PRRetarget:
+		return false, true
 	}
 	return false, false
 }

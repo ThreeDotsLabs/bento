@@ -42,7 +42,9 @@ func (a *App) tickStartQuestions(now time.Time) {
 			continue
 		}
 		s.startAskNext, s.startAskOut, s.startAskRead = now.Add(startAskEvery), out, true
-		if what := agent.StartQuestion(t.Text(false)); what != ag.StartAsks {
+		text, above := t.ReadText()
+		screen, _, _ := splitScreen(text, above, 0)
+		if what := agent.StartQuestion(screen); what != ag.StartAsks {
 			if !s.startAskedMCP && agent.StartQuestionOfMCP(what) {
 				s.startAskedMCP = true
 				a.noteMCPBefore(id)

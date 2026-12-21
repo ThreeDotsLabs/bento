@@ -31,12 +31,14 @@ func (r *repo) Fetch(ctx context.Context, remote string, specs ...Refspec) Op[Ev
 		}
 		args = append(args, spec)
 	}
-	cmd, err := gitcmd.SpawnFetch(r.fsys, r.top, args...)
-	if err != nil {
-		o.Finish(struct{}{}, err)
-		return o
+	fetch := func() (*running, error) {
+		cmd, err := gitcmd.SpawnFetch(r.fsys, r.top, args...)
+		if err != nil {
+			return nil, err
+		}
+		return startSpawned(ctx, cmd, progressOrOutput(o.Emit))
 	}
-	run, err := startSpawned(ctx, cmd, progressOrOutput(o.Emit))
+	run, err := fetch()
 	if err != nil {
 		o.Finish(struct{}{}, err)
 		return o
@@ -44,6 +46,12 @@ func (r *repo) Fetch(ctx context.Context, remote string, specs ...Refspec) Op[Ev
 	crash.Go("git: fetch", func() {
 		err := run.wait(ctx)
 		out := run.lines.output()
+		if err != nil && ctx.Err() == nil && gitcmd.SawFailure(r.fsys, out) {
+			if again, serr := fetch(); serr == nil {
+				err = again.wait(ctx)
+				out = again.lines.output()
+			}
+		}
 		switch {
 		case err == nil:
 			o.Finish(struct{}{}, nil)
@@ -109,7 +117,9 @@ func parseProgress(line string) (Progress, bool) {
 }
 
 func pushArgs(p PushRequest, extra ...string) []string {
-	args := append([]string{"push"}, extra...)
+	args := gitcmd.HooksArgs(p.HooksPath)
+	args = append(args, "push")
+	args = append(args, extra...)
 	if p.NoVerify {
 		args = append(args, "--no-verify")
 	}
@@ -129,10 +139,13 @@ func (r *repo) Push(ctx context.Context, p PushRequest) Op[Event, PushResult] {
 		o.Finish(PushResult{}, err)
 		return o
 	}
-	cmd := gitcmd.Push(r.fsys, r.top, pushArgs(p, "--progress")...)
-	cmd.Env = append(cmd.Env, "GIT_LFS_FORCE_PROGRESS=1")
 	steps := &pushSteps{emit: o.Emit}
-	run, err := start(ctx, cmd, progressOrOutput(o.Emit), steps.event)
+	push := func() (*running, error) {
+		cmd := gitcmd.Push(r.fsys, r.top, pushArgs(p, "--progress")...)
+		cmd.Env = append(cmd.Env, "GIT_LFS_FORCE_PROGRESS=1")
+		return start(ctx, cmd, progressOrOutput(o.Emit), steps.event)
+	}
+	run, err := push()
 	if err != nil {
 		o.Finish(PushResult{}, err)
 		return o
@@ -141,6 +154,12 @@ func (r *repo) Push(ctx context.Context, p PushRequest) Op[Event, PushResult] {
 	crash.Go("git: push", func() {
 		err := run.wait(ctx)
 		out := run.lines.output()
+		if err != nil && ctx.Err() == nil && gitcmd.SawFailure(r.fsys, out) {
+			if again, serr := push(); serr == nil {
+				err = again.wait(ctx)
+				out = again.lines.output()
+			}
+		}
 		res := PushResult{Sent: sentBytes(out)}
 		res.Steps = steps.end(time.Now())
 		switch {
@@ -165,20 +184,75 @@ func pushError(err error, out string, steps *pushSteps) error {
 	return failure(err, out)
 }
 
+func (r *repo) RemoteURLs(ctx context.Context, remote string) (push, fetch string, err error) {
+	if err := optionLike(remote); err != nil {
+		return "", "", err
+	}
+	if push, err = r.read(ctx, "remote", "get-url", "--push", "--", remote); err != nil {
+		return "", "", err
+	}
+	if fetch, err = r.read(ctx, "remote", "get-url", "--", remote); err != nil {
+		return "", "", err
+	}
+	return strings.TrimSpace(push), strings.TrimSpace(fetch), nil
+}
+
+func (r *repo) RemoteHead(ctx context.Context, remote, branch string) (Oid, error) {
+	if err := optionLike(remote); err != nil {
+		return "", err
+	}
+	if err := optionLike(branch); err != nil {
+		return "", err
+	}
+	ref := "refs/heads/" + branch
+	cmd, err := gitcmd.SpawnFetch(r.fsys, r.top, "ls-remote", "--heads", "--end-of-options", remote, ref)
+	if err != nil {
+		return "", err
+	}
+	run, err := startSpawned(ctx, cmd, nil)
+	if err != nil {
+		return "", err
+	}
+	err = run.wait(ctx)
+	out := run.lines.output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", failure(err, out)
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if oid, name, ok := strings.Cut(strings.TrimSpace(l), "\t"); ok && name == ref {
+			return Oid(oid), nil
+		}
+	}
+	return "", nil
+}
+
 func (r *repo) CanPush(ctx context.Context, p PushRequest) error {
 	if err := optionLike(p.Remote); err != nil {
 		return err
 	}
-	cmd, err := gitcmd.SpawnFetch(r.fsys, r.top, pushArgs(PushRequest{Remote: p.Remote, Commit: p.Commit, Branch: p.Branch, Lease: p.Lease, LeaseAny: p.LeaseAny}, "--dry-run", "--porcelain", "--no-verify")...)
-	if err != nil {
-		return err
+	args := pushArgs(PushRequest{Remote: p.Remote, Commit: p.Commit, Branch: p.Branch, Lease: p.Lease, LeaseAny: p.LeaseAny}, "--dry-run", "--porcelain", "--no-verify")
+	dry := func() (*running, error) {
+		cmd, err := gitcmd.SpawnFetch(r.fsys, r.top, args...)
+		if err != nil {
+			return nil, err
+		}
+		return startSpawned(ctx, cmd, nil)
 	}
-	run, err := startSpawned(ctx, cmd, nil)
+	run, err := dry()
 	if err != nil {
 		return err
 	}
 	err = run.wait(ctx)
 	out := run.lines.output()
+	if err != nil && ctx.Err() == nil && gitcmd.SawFailure(r.fsys, out) {
+		if again, serr := dry(); serr == nil {
+			err = again.wait(ctx)
+			out = again.lines.output()
+		}
+	}
 	switch {
 	case err == nil:
 		return nil

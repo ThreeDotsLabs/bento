@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"image"
 	"io"
@@ -43,8 +44,11 @@ type World struct {
 	StartCodex                func(context.Context, agent.Launch, func(agent.Event)) (*agent.CodexBackend, error)
 	StartController           func(context.Context, agent.Launch, func(agent.Event)) (agent.ControlledSession, error)
 	StartBoxOpencode          func(ctx context.Context, l agent.Launch, r agent.OpencodeRemote, onEvent func(agent.Event)) (agent.ControlledSession, error)
+	AttachKeptServer          func(ctx context.Context, l agent.Launch, d agent.KeptServerDial, onEvent func(agent.Event)) (agent.ControlledSession, error)
 	ListOpencodeModels        func(context.Context, agent.Launch, time.Duration) ([]agent.OpencodeModel, error)
 	ExportOpencodeCredentials func(context.Context, agent.Launch) ([]agent.OpencodeCredential, error)
+	MirrorConversation        func(context.Context, agent.Launch, json.RawMessage, string) (bool, error)
+	ReadOwnSignIns            func(context.Context, agent.Launch) ([]core.ProviderConnection, error)
 	NewEmulator               NewEmulator
 	MemoryPressure            func() string
 	KeepAwake                 int
@@ -54,6 +58,7 @@ type World struct {
 	TypedHelper               string
 	Shell                     string
 	AdoptEnv                  func(env []string)
+	ReadConversationLength    func(ctx context.Context, l agent.Launch, session string) (int, bool, error)
 	TypedOpencodeWait         time.Duration
 	PictureWait               time.Duration
 	ContinueGrace             time.Duration
@@ -105,6 +110,7 @@ type World struct {
 	ShowInFinder         func(paths ...string)
 	Trash                Trasher
 	FetchImage           func(url, token string) ([]byte, error)
+	FetchFeed            func(etag string) (body []byte, newETag string, notModified bool, err error)
 	DrawDiagram          func(ctx context.Context, src string, scale float32, dark bool) (image.Image, error)
 	NewWatcher           func(roots []string) (fswatch.Source, error)
 	DirExists            func(dir string) bool

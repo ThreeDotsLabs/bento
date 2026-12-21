@@ -44,6 +44,14 @@ func (a *App) actorCtx() context.Context {
 
 func (a *App) countOf(now time.Time, cmd core.Command) func() {
 	switch c := cmd.(type) {
+	case core.AgentReady:
+		if ag, ok := a.State.Agent(c.AgentID); ok && !ag.Ready {
+			return func() { a.reportedIn(now, ag) }
+		}
+	case core.AgentStartAsks:
+		if ag, ok := a.State.Agent(c.AgentID); ok && !ag.Ready && c.What != ag.StartAsks {
+			return func() { a.countStartAsk(c.What) }
+		}
 	case core.MuteNotifications:
 		if c != (core.MuteNotifications{}) {
 			return a.counting(func(u *reportpb.Usage) { u.Notifications.Muted++ })
@@ -177,7 +185,7 @@ func (a *App) countOf(now time.Time, cmd core.Command) func() {
 			}
 		}
 	case core.ConciergePrompted:
-		return func() { a.Analytics.CountBy(analytics.You, func(u *reportpb.Usage) { u.Concierge.MessagesSent++ }) }
+		return func() { a.Analytics.CountBy(analytics.You, conciergePromptCount(c.Typed)) }
 	case core.RemoveWhenMerged:
 		if _, wt, ok := a.worktreeOf(c.ID); ok && wt.RemoveOnMerge == nil {
 			return a.counting(func(u *reportpb.Usage) { u.Worktrees.Removed.SetToWhenMerged++ })
@@ -304,6 +312,20 @@ func (a *App) analyticsPrograms() *reportpb.Environment {
 	return env
 }
 
+func (a *App) AnalyticsProgramsFound() (env *reportpb.Environment, known bool) {
+	shellEnv, known := a.shellEnv.known()
+	env = &reportpb.Environment{Tools: &reportpb.Tools{}}
+	for _, p := range agentsOnPath {
+		if a.findProgramOn(string(p.kind), shellEnv) != "" {
+			env.Agents = append(env.Agents, &reportpb.AgentProgram{Agent: p.agent})
+		}
+	}
+	env.Tools.GithubCliInstalled = a.findProgramOn("gh", shellEnv) != ""
+	env.Tools.GitlabCliInstalled = a.findProgramOn("glab", shellEnv) != ""
+	env.Tools.Shell = shellOf(a.Files.Getenv("SHELL"))
+	return env, known
+}
+
 func JoinAnalyticsSetup(loop, programs *reportpb.Environment) *reportpb.Environment {
 	env := &reportpb.Environment{Setup: loop.GetSetup(), Tools: &reportpb.Tools{}}
 	if env.Setup == nil {
@@ -332,7 +354,41 @@ func setupOf(s *core.State) *reportpb.Setup {
 		AgentsOpen: uint32(len(s.Agents)),
 	}
 	setup.AgentAccounts, setup.AgentsUseComputersSignIn = agentAccounts(s.Settings)
+	setup.SpaceNetworks = spaceNetworks(s.Spaces)
 	return setup
+}
+
+func spaceNetworks(spaces []core.Space) []*reportpb.SpaceNetwork {
+	kinds := map[core.SandboxType]reportpb.SpaceSandboxKind{core.SandboxNone: reportpb.SpaceSandboxKind_SPACE_SANDBOX_KIND_NONE,
+		core.SandboxMac: reportpb.SpaceSandboxKind_SPACE_SANDBOX_KIND_MAC, core.SandboxDocker: reportpb.SpaceSandboxKind_SPACE_SANDBOX_KIND_DOCKER,
+		core.SandboxVM: reportpb.SpaceSandboxKind_SPACE_SANDBOX_KIND_VM}
+	levels := map[core.NetInternet]reportpb.NetworkInternet{core.InternetEveryPort: reportpb.NetworkInternet_NETWORK_INTERNET_EVERY_PORT,
+		core.InternetHTTPS: reportpb.NetworkInternet_NETWORK_INTERNET_HTTPS, core.InternetListed: reportpb.NetworkInternet_NETWORK_INTERNET_LISTED_ADDRESSES}
+	type key struct {
+		kind   reportpb.SpaceSandboxKind
+		preset bool
+		parts  core.NetParts
+	}
+	counts := map[key]uint64{}
+	for _, sp := range spaces {
+		k := key{kind: kinds[sp.Sandbox.Type], preset: sp.Sandbox.Network == core.NetUnset}
+		if sp.Sandbox.Type != core.SandboxNone {
+			if p, ok := sp.Sandbox.NetParts(); ok {
+				k.parts = p.Normal()
+			}
+		}
+		counts[k]++
+	}
+	var out []*reportpb.SpaceNetwork
+	for k, n := range counts {
+		out = append(out, &reportpb.SpaceNetwork{Kind: k.kind, Preset: k.preset, Internet: levels[k.parts.Internet],
+			MacPorts: k.parts.MacPorts, LocalNetwork: k.parts.Local, Host: k.parts.Host, Spaces: analytics.RoundedDown(n)})
+	}
+	slices.SortFunc(out, func(a, b *reportpb.SpaceNetwork) int {
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(boolRank(b.Preset), boolRank(a.Preset)), cmp.Compare(a.Internet, b.Internet),
+			cmp.Compare(boolRank(a.MacPorts), boolRank(b.MacPorts)), cmp.Compare(boolRank(a.LocalNetwork), boolRank(b.LocalNetwork)), cmp.Compare(boolRank(a.Host), boolRank(b.Host)))
+	})
+	return out
 }
 
 func (a *App) agentPrograms() []*reportpb.AgentProgram {
@@ -620,4 +676,20 @@ func conciergeChosenFrom(c *reportpb.ConciergeAccountChosenFrom, from core.Choic
 	default:
 		c.Other++
 	}
+}
+
+func conciergePromptCount(typed core.TypedMessage) func(*reportpb.Usage) {
+	switch typed {
+	case core.TypedSetUp:
+		return func(u *reportpb.Usage) { u.Concierge.MessagesTyped.SetUp++ }
+	case core.TypedSpaceSetUp:
+		return func(u *reportpb.Usage) { u.Concierge.MessagesTyped.SpaceSetUp++ }
+	case core.TypedStartWork:
+		return func(u *reportpb.Usage) { u.Concierge.MessagesTyped.StartWork++ }
+	case core.TypedCardAnswer:
+		return func(u *reportpb.Usage) { u.Concierge.MessagesTyped.CardAnswer++ }
+	case core.TypedNewSpaceSetUp:
+		return func(u *reportpb.Usage) { u.Concierge.MessagesTyped.NewSpaceSetUp++ }
+	}
+	return func(u *reportpb.Usage) { u.Concierge.MessagesSent++ }
 }

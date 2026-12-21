@@ -1,0 +1,956 @@
+{
+  "releases": [
+    {
+      "version": "0.2.2",
+      "date": "2026-12-21",
+      "tldr": "See what an update brings before you take it, let a sandbox reach only the addresses you list, and more",
+      "highlights": [
+        {
+          "kind": "New",
+          "headline": "See what an update brings before you update",
+          "detail": "What's New beside Update lists the versions you don't have yet, with pictures.",
+          "shot": {
+            "test": "WhatsNew",
+            "name": "wn1-offered"
+          },
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "kind": "New",
+          "headline": "Let a sandbox reach only the addresses you list",
+          "detail": "Pick HTTPS to listed addresses: the agent reaches its model, bento and what the space lists.",
+          "shot": {
+            "test": "VerifyListedAddresses",
+            "name": "V1-docker-listed-addresses"
+          },
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "kind": "New",
+          "headline": "See a name's documentation by resting the pointer on it",
+          "detail": "It comes from the language server, with links to the declaration and usages.",
+          "shot": {
+            "test": "EditorDocs",
+            "name": "1121-docs-interface"
+          },
+          "authors": [
+            "roblaszczak"
+          ]
+        }
+      ],
+      "new": [
+        {
+          "headline": "Use OpenCode everywhere you use Claude Code, the Concierge included",
+          "detail": "Sign in once from bento; it runs in every sandbox and remote environment, and after you quit bento.",
+          "authors": [
+            "roblaszczak"
+          ],
+          "issues": [
+            12
+          ]
+        },
+        {
+          "headline": "Choose each part of a sandbox's network, and verify what it lets through",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Format a file with ⌥⌘L, or on save",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Read any commit of main or the branch in the Branch window",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Decide what agents may change, also right from their request",
+          "authors": [
+            "roblaszczak"
+          ]
+        }
+      ],
+      "changed": [
+        {
+          "headline": "See what each budget in Settings › Usage is set on, and change it there",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "See when a space's space.yml waits for your review, on its tabs",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Agents can propose changes in other spaces they see, and commands for your Mac",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "A remote Docker or VM space without a network set runs at Internet",
+          "detail": "It no longer reaches the machine's ports and local network; tick them in Settings › Sandbox if you need them.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "A network made of your own parts needs bento 0.2.2 everywhere",
+          "authors": [
+            "roblaszczak"
+          ]
+        }
+      ],
+      "fixed": [
+        {
+          "headline": "Thai and other scripts show as letters, not empty boxes",
+          "authors": [
+            "roblaszczak"
+          ],
+          "issues": [
+            5
+          ]
+        },
+        {
+          "headline": "The Restart bar no longer comes back right after you restart an agent",
+          "authors": [
+            "roblaszczak"
+          ],
+          "issues": [
+            3
+          ]
+        },
+        {
+          "headline": "Agents start on Linux with Podman as the Docker engine",
+          "authors": [
+            "roblaszczak"
+          ],
+          "issues": [
+            4
+          ]
+        },
+        {
+          "headline": "See why an agent didn't start when bento's daemon refused it",
+          "authors": [
+            "roblaszczak"
+          ],
+          "issues": [
+            6
+          ]
+        },
+        {
+          "headline": "Codex agents start again with \"Keep agents running\" on",
+          "authors": [
+            "roblaszczak"
+          ],
+          "issues": [
+            7
+          ]
+        },
+        {
+          "headline": "Run Claude Code, Codex or OpenCode in Docker without installing it on your Mac",
+          "authors": [
+            "roblaszczak"
+          ],
+          "issues": [
+            9
+          ]
+        },
+        {
+          "headline": "The local network in Docker and the VM no longer opens your Mac",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "bento's GitHub sign-in goes only to pushes and fetches to github.com",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Push and fetch with the passwords your git already has",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "No more freezes of seconds when agents start, or right after bento starts",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Smaller fixes and improvements",
+          "authors": [
+            "roblaszczak",
+            "m110"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.2.1",
+      "date": "2026-12-17",
+      "tldr": "Open bento on minimal Linux desktops, such as i3 on Debian or Ubuntu",
+      "fixed": [
+        {
+          "headline": "bento opens on minimal Linux desktops, such as i3 on Debian or Ubuntu",
+          "detail": "The .deb and .rpm packages now install the OpenGL ES library bento draws its window with. The AppImage and the archive name the missing library and the command that installs it.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "No more freezes in the first second after bento starts",
+          "detail": "Up to 0.8 seconds, when many agents connected to their MCP servers at once.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "A downloaded archive can't write outside the folder it unpacks into",
+          "detail": "For language servers and for tools an agent suggests for the sandbox.",
+          "authors": [
+            "roblaszczak"
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.2.0",
+      "date": "2026-12-17",
+      "tldr": "Install bento on Linux as a package, work with self-hosted GitLab, and see the language server's errors in the editor",
+      "highlights": [
+        {
+          "kind": "New",
+          "headline": "A repository you clone can't run anything on your Mac until you allow it",
+          "detail": "What .bento/space.yml sets (commands, secrets, sandbox openings, other gateways) waits for one Allow, shown as a diff of exactly what it asks for, with what runs code and what sends requests elsewhere listed first. It holds in every sandbox, on a remote environment and for every agent program. New Space offers Restricted or Trusted, and a Trusted repository applies its file without asking. After the update each space asks once, and what it used before keeps working until you answer.",
+          "shot": {
+            "test": "SpaceFileDiff",
+            "name": "1100-space-file-diff-ask"
+          },
+          "authors": [
+            "m110",
+            "roblaszczak"
+          ]
+        },
+        {
+          "kind": "New",
+          "headline": "See the language server's errors right in the editor",
+          "detail": "Underlined in the code, marked beside the line, counted in the status bar and listed in Find. Agents read the same list.",
+          "shot": {
+            "test": "LanguageProblems",
+            "name": "1106-code-problems"
+          },
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "kind": "New",
+          "headline": "Get the Java or .NET SDK a project needs with one press",
+          "detail": "The editor offers it, for example Get Java 17. It comes from Adoptium or Microsoft, checked against their hash, and stays in bento's own folder.",
+          "shot": {
+            "test": "LanguageProblems",
+            "name": "1095-fix-java"
+          },
+          "authors": [
+            "roblaszczak"
+          ]
+        }
+      ],
+      "new": [
+        {
+          "headline": "Get bento's updates with your system's updates",
+          "detail": "Install it as a .deb or .rpm, which adds bento's apt or dnf repository, as an AppImage, or with a PKGBUILD for Arch, on amd64 and arm64. For a package, the Update button opens a terminal tab with the update command typed, for you to run.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Update bento with one button, also when you installed it without Homebrew",
+          "detail": "From the install script, as an AppImage, or as an archive or a Bento.app you unpacked by hand. On Linux the update checks the release's signature first.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Work with your self-hosted GitLab or GitHub Enterprise",
+          "detail": "bento recognises the server on first use. One it can't identify offers Use as GitLab, Try Again and Not Supported, and Settings › GitLab lists each server with its kind. Pull requests, issues and sign-in use the host's own words.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Set up a fresh worktree's dependencies from the editor",
+          "detail": "When node_modules, .venv, vendor or compile_commands.json is missing, a strip over the file runs the project's own set-up command in a shell tab.",
+          "shot": {
+            "test": "LanguageProblems",
+            "name": "1103-setup"
+          },
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Jump into the source of a library or of the JDK with Cmd+B",
+          "detail": "Search Everywhere opens it too, read-only, also when it is packed in an archive.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Know why the editor finds nothing when a language server can't work",
+          "detail": "A sentence over the file says what is wrong, with Show Log. It used to say nothing.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "See your branch against its base in the Branch window, Cmd+3",
+          "detail": "From local git, with its commits folded in one row and its files in a tree. The Commit window moves to Opt+Cmd+K, and a second press hides it.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Review a commit an agent opens for you, and comment on it",
+          "detail": "It opens in a Commit tab of its own with its files and diff, and your comments there go to the agent.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Run agents on your own server for a repository with no origin remote",
+          "detail": "A space without an origin remote, or a plain folder of this Mac, can start worktrees and agents on a remote environment: bento sends the branches itself.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Let each agent sign in to its MCP servers itself, also in a sandbox",
+          "detail": "A switch in Settings › MCP Sign-ins picks between through bento and each agent on its own, which asks once and names the costs. The sign-in page reaches your browser and comes back to the sandbox, and a Client Secret typed into the ask keeps the address you added in Google Cloud.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Get answers about bento that match the version you run",
+          "detail": "Agents and the Concierge, bento's own assistant, search and read bento's docs from its tools, with no network.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Let an agent propose adding a repository you don't have in bento yet",
+          "detail": "It asks to add it as a space, for you to approve.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Hide the tool windows you never use from the sidebar",
+          "detail": "Keep in Sidebar is in each tool window's menu and under Settings › General. A hidden window still opens by its key, from Search or from a link.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Write feedback with room for your text and pictures",
+          "detail": "Share Feedback is a tab of its own, and says at the top that the report will be public.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Reach Recent Tabs and Feedback from the title bar",
+          "detail": "Feedback shows a speech bubble and its name, or the bubble alone in a narrow window.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Find the worktree or agent on screen in the sidebar with one click",
+          "detail": "A crosshair in the Spaces and Agents headers selects it and scrolls to it, as Opt+F1 does.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "See what runs in a shell tab at a glance",
+          "detail": "The tab shows the running tool's mark, such as Node, Docker, Go or git, and a dot once a command has run for 10 seconds.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Show only the files you changed in the Worktree window",
+          "detail": "Hide Unchanged Files is in its funnel menu.",
+          "authors": [
+            "m110"
+          ]
+        }
+      ],
+      "changed": [
+        {
+          "headline": "A repository can't start its MCP servers until you allow them",
+          "detail": "This holds with a sandbox and without, even when the repository's own Claude Code settings turn them all on. A server whose definition changed asks again. OpenCode still loads a project's servers by itself.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "A budget hold no longer freezes an agent all night in silence",
+          "detail": "The held request ends after 10 minutes with bento's own sentence, each hold rings once wherever you are, and a balloon warns when you send to an agent near its budget. Also for agents kept running in the background and on remote environments.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "A start that fails gives back your words and everything you picked",
+          "detail": "The New Worktree sheet keeps them, also after you quit. The sheet says before Start what will stop it.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "A restart after an update never stops an agent it can't start again",
+          "detail": "While nothing holds it up it is one line in the status bar, and the balloon lists only the agents that hold it up, with why.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Change an agent's proposed start before it runs",
+          "detail": "It opens as the New Worktree sheet, filled with the agent's choices, model and effort included. It waits for a pause, never opens over another sheet, comes back after a restart, and Esc keeps your choices on its card.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Fork a conversation at once, even in the middle of a turn",
+          "detail": "Fork Conversation starts right away, and the agent goes on with its turn.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Move an agent without stopping its turn",
+          "detail": "Move Now lets the agent go on until the place it moves to is ready. It used to stop the turn and wait for the whole repository to be copied.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "bento opens faster",
+          "detail": "The window opens while the agents load, the shown tab's shell starts before the first frame, and the agents' last screens and Claude Code's check take less work.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "New agents on a remote environment start faster",
+          "detail": "Your ~/.claude goes over several files at once, and what Claude Code downloads or deletes by itself stays behind.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Search Everywhere acts on what you were working on",
+          "detail": "The row you were on comes first, each result names its target and key, and a row that can't run stays below, greyed, with why. Typing \"fork\" lists the actions of the agent in view once.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Budget warnings say what each answer covers and for how long",
+          "detail": "Hold This Agent or Always Hold at 20% an Hour, and Only Tell Me at 50% in 12 Hours. Raise goes up five points, with Set Its Budget… beside it.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Allowing your skills folder brings in only the links you choose",
+          "detail": "Skills: Write no longer brings every link in the folder that leads somewhere else. Settings names those links when you allow it, and the ones you choose come along, read-only.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Pick the account each agent type starts on in one place",
+          "detail": "Settings › Accounts opens on a New agents group: the account each agent type starts on, each OpenCode provider's, and the agent for new spaces. A search for \"default account\" finds it.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "A start stuck past its usual time offers Try Again",
+          "detail": "It gives up the stuck build and starts anew. Restarting an agent whose start is under way does the same.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Kotlin's language server keeps working after its build expires",
+          "detail": "It installs in its newest version, because JetBrains' builds stop working about a month after they are made. One that expired says so and offers Update.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "See how long a language server's download will take",
+          "detail": "It shows the speed and the time left, and a server starts again by itself when the project's toolchain changes.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Spaces rows show their marks without numbers, each with its own card",
+          "detail": "\"±\" and \"↓\" show their card after a pause or a click. A click on a mark never opens its worktree, the pull request's icon opens the pull request, pull request numbers and your own commits show by default, and a worktree's files chevron shows only under the pointer.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "The Pull Requests window is now the GitHub window, or GitLab's",
+          "detail": "Its lists sit behind one switch, and one pull request opens in their place.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Settings saves and closes even with a wrong value in it",
+          "detail": "The wrong value holds back only itself.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "See what a sandbox lacks, and add it all with one press",
+          "detail": "New Space and Settings › the space › Sandbox name the missing tools first, with Add All and an Undo on each row.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Set up a remote environment in a narrow pane",
+          "detail": "The five steps sit in one group, what is already there shows as chips, the sudo lines fold, and one footer holds Start Setup or Continue Setup.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Hide asleep agents, and those idle for over a day",
+          "detail": "Hide Asleep and Hide Idle for Over a Day join Hide Idle in the Agents list's funnel menu. What needs you never hides.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "The Agents list keeps each row's branch in view beside a long title",
+          "detail": "A long branch is cut in the middle, and shows whole under the pointer.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Needs you is a pill in the status bar that stays, muted, at zero",
+          "detail": "It reads \"Needs you N\", and the usage strip is one button.",
+          "authors": [
+            "m110",
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Fold a space or worktree row with a double-click",
+          "detail": "Every pair of presses toggles it, as its chevron does. A folder in the file tree needs its presses within 250 ms.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Rename a space or worktree with Shift+Cmd+R",
+          "detail": "The key works in Spaces, where Shift+F6 no longer renames them.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "The move sheet says whether each file git ignores goes or stays",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Settings › the space › Tools and permissions is now MCP and permissions",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Settings, tooltips, sheets, banners and notices read plainer and shorter",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Key hints under popups and dialogs name only the keys you can't guess",
+          "detail": "A confirm sheet's buttons carry Esc and Return, and Settings' shortcut recording names only Backspace to remove and the prefix key.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "The pointing hand shows only over links",
+          "detail": "Marks, values that open a menu, radio circles and check boxes show a hover instead.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Every check box looks the same, and a feedback row's name ticks it",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "A restart names a lost MCP server plainly",
+          "detail": "As \"no jetbrains MCP server\", not as something the agent gets.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "The box of changed lines matches the cards and plain buttons",
+          "authors": [
+            "m110"
+          ]
+        }
+      ],
+      "fixed": [
+        {
+          "headline": "An agent can't use a link in its worktree to reach files outside it",
+          "detail": "bento no longer follows such a link to read or change a file: in New, Paste, Delete, Rollback and their Undo, diffs, Find in Files, uploads to GitHub or GitLab, messages to other agents, moves to a remote environment and building a space's image.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Docker and VM sandboxes refuse a folder an agent swapped for a link",
+          "detail": "They check the folders they mount before every start, and the agent's tab names what was left out.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "An agent in the Mac's sandbox can't widen its next start through links",
+          "detail": "Swapping a folder it writes for a link, or renaming a folder above it away, no longer works, and a move no longer copies files through a link the agent planted.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Sandboxed agents in shell tabs and their MCP servers follow the network rule",
+          "detail": "No local network and Listed no longer reach the Mac's localhost and LAN, in any spelling such as IPv6 and NAT64, and an agent restored after a restart keeps the rule its sandbox started with.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Git on your Mac won't run commands an agent planted in a worktree",
+          "detail": "A submodule's filter or upload-pack no longer runs from a worktree an agent wrote, also when starting from a folder set aside or committing. A push remote, branch or ref that starts with \"-\" is refused.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "A repository's MCP server isn't contacted before you allow it",
+          "detail": "No variable of your computer is filled into its address or headers, and changing which variable an allowed header names asks again.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "A repository's space.yml can't make bento's tool installer run a command",
+          "detail": "Nor can it install another package under a tool's name.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Your GitHub sign-in goes only to GitHub's own download hosts",
+          "detail": "An address that only looks like GitHub's, such as other.example?.githubusercontent.com, or a redirect to another host no longer gets it.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "GITLAB_TOKEN and GH_TOKEN go only to their own hosts",
+          "detail": "GITLAB_TOKEN to gitlab.com or the host GITLAB_HOST names, GH_TOKEN to github.com, never to a host a remote or a link names. A self-managed GitLab signs in with glab or bento's sign-in unless GITLAB_HOST is set.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "An MCP call that names a key twice is refused",
+          "detail": "This holds in any letter case, so bento and the server can't read it two different ways.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Typing and scrolling stay smooth while agents run big builds",
+          "detail": "Saving bento's state no longer drops frames either.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "No more freezes of up to two seconds on paste, on links and at launch",
+          "detail": "On Cmd+V, a Cmd+click on a link or file, a launch with agents on remote environments, a starting agent's restart ask, the Branch window of a repository with thousands of commits, and a pull or checkout that changes .bento/space.yml.",
+          "authors": [
+            "roblaszczak",
+            "m110"
+          ]
+        },
+        {
+          "headline": "A maximized window on a second display scrolls at full speed again",
+          "detail": "It dropped most of its frames, on macOS.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "A spent usage week no longer holds agents whose model doesn't draw on it",
+          "detail": "A spent Fable week no longer shows the red limit pill or holds an Opus agent, and an agent that moves to another model is judged again at once.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "An agent is no longer held all night on a usage week stuck at 97%",
+          "detail": "What waits for a reading counts no more than the week has left.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Budgets hold for a Claude plan used only on remote environments",
+          "detail": "When the usage endpoint refuses its token, the meter comes from the server's window.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Quitting no longer cuts off an answer an agent is still giving",
+          "detail": "For an agent kept running in the background, bento waits for the answer quietly, up to 5 minutes.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Resizing a window no longer copies the last answer into the scrollback",
+          "detail": "This happened when Claude Code repaints inline. Clear Buffer (Cmd+K) no longer moves a program's box and footer.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "An agent goes on with its turn after a restart or a move, without your typing",
+          "detail": "Restart Now, a move to another account and a cut Move Now wake it with bento's words, also on a remote environment.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Keys you type while bento wakes an agent no longer jump ahead of its words",
+          "detail": "They wait and follow, with Return when you pressed it.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Agents in Docker start again after your Mac restarts",
+          "detail": "bento looked for Docker before it was up and left them stopped.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "An agent no longer stays Working for 10 minutes after a subagent reports",
+          "detail": "A restart waiting for the turn no longer waits with it either.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "An Agents row's time counts from your answer to the agent's question",
+          "detail": "A subagent's hand-back no longer counts as your prompt.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Sounds no longer ask for the microphone",
+          "detail": "Don't Allow no longer takes the microphone from programs in your tabs. The system plays the sound now, up to 30 seconds.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Paste pictures into the Concierge's chat",
+          "detail": "Both Cmd+V and Ctrl+V work.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "A sent card no longer hides over the Overview and takes every click",
+          "detail": "The Overview is the board of your agents' cards.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Moving an idle agent off a remote environment no longer stops for no reason",
+          "detail": "This happened when Docker had already removed its container.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "bento no longer says another account signed in when nobody did",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "The built-in demo's zoom no longer stutters",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Updating main over a merge is quick and stops on no conflict it resolved",
+          "detail": "Updating main from origin/main where main holds a merge now merges instead of replaying it.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "A background shell tab remembers its folder across a Mac restart",
+          "detail": "A relative link in it resolves there, and its dot goes away when its command ended while bento was restarting.",
+          "authors": [
+            "m110",
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "The Pull Requests window no longer offers a pull request of the default branch",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "A merge request with no size shows its file count, not \"+0 −0 · 0 files\"",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "GitLab sign-in and merge requests work with an ssh alias as the remote",
+          "detail": "A remote like git@alias:group/project.git is read as the host the alias in ~/.ssh/config leads to.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "The C# language server starts with a .NET installed by Homebrew",
+          "detail": "Java files keep their colours when the language server answers first.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Comments and replies on a repository outside GitHub no longer go to GitHub",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Move an agent to a remote environment that has no clone of its space yet",
+          "detail": "It used to be greyed out.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "A freeze or a package added on New Space or the Sandbox page now runs",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Renaming an account keeps the first letter you type",
+          "detail": "Return renames it.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "A click on a tab no longer shifts its letters or the tabs after it",
+          "detail": "Its title is cut at the same letter in front and behind.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Each Pull Requests list keeps its own scroll",
+          "detail": "Settings' sidebar also scrolls apart from the Keymap rows.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "A link's underline and press area end where its words do",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "A usage row's words sit in the middle of the row",
+          "detail": "Info's keys no longer touch Shell in This Sandbox.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Restart to update? no longer lists agents that restart anyway",
+          "detail": "They restart for an MCP change, so it no longer reads as if updating restarts them.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Space picks the highlighted row in menus with a filter field",
+          "detail": "Such as the space menu on the New Worktree sheet, instead of typing a blank into the field.",
+          "authors": [
+            "roblaszczak"
+          ]
+        }
+      ]
+    }
+  ],
+  "before": "0.1.8"
+}

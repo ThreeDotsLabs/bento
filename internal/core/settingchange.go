@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 )
 
 const KindChangeSetting ApprovalKind = "change_setting"
@@ -25,6 +26,7 @@ const (
 	ChangeParamYours      = "yours_value"
 	ChangeParamLets       = "lets"
 	ChangeParamLetsShort  = "lets_short"
+	ChangeParamOwn        = "own"
 )
 
 const (
@@ -69,6 +71,7 @@ type SettingChange struct {
 	After, Yours         string
 	Lets, LetsShort      string
 	Reach                string
+	Own                  string
 }
 
 func (c SettingChange) InEffect() string {
@@ -106,6 +109,9 @@ func (c SettingChange) Params() map[string]string {
 	if c.Reach != "" {
 		p[ParamReach] = c.Reach
 	}
+	if c.Own != "" {
+		p[ChangeParamOwn] = c.Own
+	}
 	return p
 }
 
@@ -120,6 +126,7 @@ func SettingChangeOf(it ApprovalItem) (SettingChange, bool) {
 		Label: p(ChangeParamLabel), Direction: p(ChangeParamDirection), Effect: p(ChangeParamEffect), Why: p(ChangeParamWhy),
 		Secret: p(ChangeParamSecret) == "true", After: p(ChangeParamAfter), Yours: p(ChangeParamYours),
 		Lets: p(ChangeParamLets), LetsShort: p(ChangeParamLetsShort), Reach: p(ParamReach),
+		Own: p(ChangeParamOwn),
 	}, true
 }
 
@@ -157,4 +164,11 @@ func NewSpaceSettings(it ApprovalItem) []SettingChange {
 
 func ProposesSpace(it ApprovalItem) bool {
 	return it.Kind == KindUseSpace && it.Param(UseParamRuns) != ""
+}
+
+func (c SettingChange) OwnRepos() []string {
+	if c.Own == "" {
+		return nil
+	}
+	return strings.Split(c.Own, ",")
 }

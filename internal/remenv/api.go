@@ -120,6 +120,7 @@ type API interface {
 	Seed(ctx context.Context, bundle io.Reader, sum string, sent func(int64)) (string, error)
 	SeedInto(ctx context.Context, path string, bundle io.Reader, sum string, sent func(int64)) error
 	HasClaude(ctx context.Context, version, sum string) (bool, error)
+	HasOpencode(ctx context.Context, version, sum string) (bool, error)
 	PrepareImage(ctx context.Context, tag, dockerfile string, docker DockerAnswer, progress func(Progress)) error
 	InstallTools(ctx context.Context, req ToolsInstall, progress func(Progress)) error
 	PutToolFile(ctx context.Context, tool, version, sum string, file io.Reader, size int64) error
@@ -265,11 +266,13 @@ type AgentAccount struct {
 type ProviderAccount struct {
 	Provider string
 	Account  *AgentAccount
+	Models   []string
 }
 
 const (
 	ProviderAnthropic = "anthropic"
 	ProviderResponses = "responses"
+	ProviderCodex     = "codex"
 )
 
 type UsageReport struct {

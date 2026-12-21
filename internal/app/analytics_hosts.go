@@ -50,7 +50,7 @@ func hostWhy(err error) func(*reportpb.Usage) {
 	var fe *forge.Error
 	if !errors.As(err, &fe) {
 		if unreachableHost(err) {
-			return func(u *reportpb.Usage) { u.CodeHost.Errors.RemoteEnvironmentUnreachable++ }
+			return func(u *reportpb.Usage) { u.CodeHost.Errors.HostDidntAnswer++ }
 		}
 		return nil
 	}

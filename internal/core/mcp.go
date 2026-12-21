@@ -279,7 +279,7 @@ func (a *applier) applyMCP(cmd Command) error {
 		if p == nil {
 			return NotFoundError{"pane", c.PaneID}
 		}
-		p.Started = slices.Clone(c.Lines)
+		p.Started, p.Wrapped = slices.Clone(c.Lines), c.Wrapped
 		a.emit(PaneChanged{p.ID})
 		return nil
 	case SetMCPThrough:
@@ -330,6 +330,9 @@ func (a *applier) applyMCP(cmd Command) error {
 		return nil
 	}
 	if err := a.applyGitHubGrants(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
+	if err := a.applyChangeRules(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
 	if err := a.applyGrants(cmd); !errors.Is(err, ErrUnknownCommand) {

@@ -140,9 +140,9 @@ func problemThen(sp core.Space, pr spacefile.Problem, good bool) string {
 	case pr.Typo:
 		return "Bento doesn't guess what it means: new agents of " + sp.Name + " don't start until it's fixed."
 	case good:
-		return "until it reads, new agents of " + sp.Name + " start with the last settings that read; the rows show them."
+		return "until it's fixed, new agents of " + sp.Name + " use its last working version; the rows show it."
 	}
-	return "until it reads, new agents of " + sp.Name + " don't start."
+	return "until it's fixed, new agents of " + sp.Name + " don't start."
 }
 
 func (u *SettingsView) runsWhere(sp core.Space) string {

@@ -31,7 +31,9 @@ func (u *UI) navWindow(p core.NavPlace) {
 	switch {
 	case p.Kind == core.PanePR, p.Kind == core.PaneDiff && p.PR > 0:
 		show(uiview.TwPulls, uiview.TwCommit)
-	case p.Kind == core.PaneDiff && p.Branch:
+	case p.Kind == core.PaneDiff && p.Commit != "" && u.prCommitOf(p.WorktreeID) == p.Commit:
+		show(uiview.TwPulls, uiview.TwCommit)
+	case p.Kind == core.PaneDiff && (p.Branch || p.Commit != ""):
 		show(uiview.TwBranch, uiview.TwCommit)
 	case p.Kind == core.PaneDiff:
 		show(uiview.TwCommit, uiview.TwPulls)
@@ -167,8 +169,11 @@ func (u *UI) NavLine(p core.NavPlace) (string, string) {
 	switch p.Kind {
 	case core.PaneDiff:
 		kind := "diff"
-		if p.Branch {
+		switch {
+		case p.Branch:
 			kind = "branch diff"
+		case p.Commit != "":
+			kind = "commit diff"
 		}
 		return p.Title, kind + " · " + sp.Name + " / " + wt.DisplayName()
 	case core.PanePR:

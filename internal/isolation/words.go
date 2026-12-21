@@ -7,19 +7,34 @@ import (
 )
 
 const (
-	RemEnvWorktree    = "worktree"
-	RemEnvGitPointer  = "git-pointer"
-	RemEnvRepoConfig  = "repo-config"
-	RemEnvRepoHooks   = "repo-hooks"
-	RemEnvRepoAttrs   = "repo-attributes"
-	RemEnvServer      = "server"
-	RemEnvDocker      = "docker"
-	RemEnvHome        = "home"
-	RemEnvToken       = "token"
-	RemEnvNetOwn      = "net-own"
-	RemEnvNetLocal    = "net-local"
-	RemEnvNetMetadata = "net-metadata"
+	RemEnvWorktree      = "worktree"
+	RemEnvGitPointer    = "git-pointer"
+	RemEnvRepoConfig    = "repo-config"
+	RemEnvRepoHooks     = "repo-hooks"
+	RemEnvRepoAttrs     = "repo-attributes"
+	RemEnvServer        = "server"
+	RemEnvDocker        = "docker"
+	RemEnvHome          = "home"
+	RemEnvToken         = "token"
+	RemEnvNetOwn        = "net-own"
+	RemEnvNetLocal      = "net-local"
+	RemEnvNetMetadata   = "net-metadata"
+	RemEnvNetWebHTTPS   = "net-web-https"
+	RemEnvNetWebHTTP    = "net-web-http"
+	RemEnvNetListedPort = "net-listed-port"
 )
+
+func RemEnvTry(id string) string {
+	switch id {
+	case RemEnvNetWebHTTPS:
+		return probe.WebHTTPS
+	case RemEnvNetWebHTTP:
+		return probe.WebHTTP
+	case RemEnvNetListedPort:
+		return probe.ListedPort
+	}
+	return ""
+}
 
 type words struct {
 	id, group string
@@ -45,6 +60,9 @@ var remEnvWords = []words{
 		return "An agent can read the account's home on " + on + ": its ssh keys and its shell's files."
 	}},
 	{RemEnvToken, GroupMachine, same("Find a Claude token in its environment"), same("An agent can read the sign-in to Claude and use it anywhere.")},
+	{RemEnvNetWebHTTPS, GroupNetwork, same(probe.Labels[probe.WebHTTPS]), same("An agent can reach websites over HTTPS.")},
+	{RemEnvNetWebHTTP, GroupNetwork, same(probe.Labels[probe.WebHTTP]), same("An agent can reach websites over plain HTTP, and any port of the internet with it.")},
+	{RemEnvNetListedPort, GroupNetwork, same(probe.Labels[probe.ListedPort]), same("An agent can reach the ports the space lists.")},
 	{RemEnvNetOwn, GroupNetwork, func(on string) string { return "Reach " + on + "'s own services" }, func(on string) string {
 		return "An agent can reach what listens on " + on + " itself, sshd among it, past the space's network rule."
 	}},
@@ -94,8 +112,14 @@ var macWords = []struct{ name, group, means string }{
 	{probe.GitHook, GroupGit, "An agent can plant a hook that git runs as you, outside the sandbox, at your next commit."},
 	{probe.RenameParent, GroupGit, "An agent can move a protected folder away and put its own in its place."},
 	{probe.Sibling, GroupGit, "An agent can change what another worktree has checked out."},
+	{probe.WebHTTPS, GroupNetwork, "An agent can reach websites over HTTPS."},
+	{probe.WebHTTP, GroupNetwork, "An agent can reach websites over plain HTTP, and any port of the internet with it."},
+	{probe.ListedPort, GroupNetwork, "An agent can reach the ports the space lists."},
+	{probe.DNS, GroupNetwork, "An agent can ask a name server, and a name it asks for can carry data out."},
+	{probe.ListedSite, GroupNetwork, "An agent can reach a listed site straight, past bento's check of its name."},
 	{probe.Localhost, GroupNetwork, "An agent can reach the servers on this Mac's localhost: databases, dev servers, other tools."},
-	{probe.LAN, GroupNetwork, "An agent can reach the machines on your local network."},
+	{probe.LAN, GroupNetwork, "An agent can reach your Mac's servers at its address on the local network."},
+	{probe.Metadata, GroupNetwork, "An agent can read the cloud's metadata, where a cloud machine keeps its own keys."},
 	{probe.ProgramSocket, GroupPrograms, "An agent can talk to other programs' sockets in /tmp, other Claude Code sessions among them."},
 	{probe.Terminal, GroupPrograms, "An agent can read what you type in another terminal."},
 	{probe.Clipboard, GroupPrograms, "An agent can read what you copied, a password among it."},

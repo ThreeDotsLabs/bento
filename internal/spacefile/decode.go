@@ -91,7 +91,7 @@ func ProblemOf(err error) Problem {
 
 func (p Problem) Head() string {
 	if p.Path == "" {
-		return "This space's settings do not read"
+		return "This space's settings have an error"
 	}
 	if p.Conflict {
 		return filepath.Base(p.Path) + " has a merge conflict"
@@ -99,7 +99,7 @@ func (p Problem) Head() string {
 	if p.Typo {
 		return filepath.Base(p.Path) + " has a sandbox key Bento doesn't know"
 	}
-	return filepath.Base(p.Path) + " does not read"
+	return filepath.Base(p.Path) + " has an error"
 }
 
 func (p Problem) Detail() string {
@@ -910,17 +910,19 @@ func (d decoder) packages(n *yaml.Node) ([]string, error) {
 }
 
 var (
-	typeWords     = map[string]core.SandboxType{"none": core.SandboxNone, "mac": core.SandboxMac, "docker": core.SandboxDocker, "vm": core.SandboxVM}
-	typeReadWords = map[string]core.SandboxType{"none": core.SandboxNone, "mac": core.SandboxMac, "native": core.SandboxMac, "docker": core.SandboxDocker, "vm": core.SandboxVM}
-	netWords      = map[string]core.NetworkMode{"open": core.NetOpen, "no-local": core.NetNoLocal, "host": core.NetHost, "listed": core.NetListed}
-	gitWords      = map[string]core.GitLevel{"read-only": core.GitReadOnly, "hidden": core.GitHidden, "commit": core.GitCommit}
-	othersWords   = map[string]core.WorktreesMode{"hidden": core.WorktreesHidden, "read": core.WorktreesRead, "write": core.WorktreesWrite}
-	homeWords     = map[string]core.HomeMode{"live": core.HomeLive, "none": core.HomeNone, "shared": core.HomeShared}
-	skillsWords   = map[string]core.SkillsMode{"off": core.SkillsOff, "read": core.SkillsRead, "write": core.SkillsWrite}
-	dockerWords   = map[string]core.DockerAccess{"none": core.DockerNone, "socket": core.DockerSocket}
-	toolsWords    = map[string]core.ToolsScope{"space": core.ToolsSpace, "all": core.ToolsAll, "off": core.ToolsOff}
-	cacheWords    = map[string]core.CacheStrategy{"fresh": core.CacheFresh, "gomac": core.CacheGoMac, "mac-read": core.CacheMacRead, "copy": core.CacheCopy, "shared": core.CacheShared, "mac": core.CacheMac}
-	deliverWords  = map[string]core.SecretDelivery{"agent": core.DeliverAgent, "all": core.DeliverAll, "services": core.DeliverServices, "tools": core.DeliverTools}
+	typeWords        = map[string]core.SandboxType{"none": core.SandboxNone, "mac": core.SandboxMac, "docker": core.SandboxDocker, "vm": core.SandboxVM}
+	typeReadWords    = map[string]core.SandboxType{"none": core.SandboxNone, "mac": core.SandboxMac, "native": core.SandboxMac, "docker": core.SandboxDocker, "vm": core.SandboxVM}
+	netWords         = map[string]core.NetworkMode{"open": core.NetOpen, "no-local": core.NetNoLocal, "host": core.NetHost, "listed": core.NetListed}
+	internetWords    = map[string]core.NetInternet{"every-port": core.InternetEveryPort, "https": core.InternetHTTPS, "listed-addresses": core.InternetListed}
+	netInternetOrder = []string{"listed-addresses", "https", "every-port"}
+	gitWords         = map[string]core.GitLevel{"read-only": core.GitReadOnly, "hidden": core.GitHidden, "commit": core.GitCommit}
+	othersWords      = map[string]core.WorktreesMode{"hidden": core.WorktreesHidden, "read": core.WorktreesRead, "write": core.WorktreesWrite}
+	homeWords        = map[string]core.HomeMode{"live": core.HomeLive, "none": core.HomeNone, "shared": core.HomeShared}
+	skillsWords      = map[string]core.SkillsMode{"off": core.SkillsOff, "read": core.SkillsRead, "write": core.SkillsWrite}
+	dockerWords      = map[string]core.DockerAccess{"none": core.DockerNone, "socket": core.DockerSocket}
+	toolsWords       = map[string]core.ToolsScope{"space": core.ToolsSpace, "all": core.ToolsAll, "off": core.ToolsOff}
+	cacheWords       = map[string]core.CacheStrategy{"fresh": core.CacheFresh, "gomac": core.CacheGoMac, "mac-read": core.CacheMacRead, "copy": core.CacheCopy, "shared": core.CacheShared, "mac": core.CacheMac}
+	deliverWords     = map[string]core.SecretDelivery{"agent": core.DeliverAgent, "all": core.DeliverAll, "services": core.DeliverServices, "tools": core.DeliverTools}
 )
 
 var sandboxKeys = []string{"runs-in", "network", "except", "ports", "docker", "allow-sudo", "git", "worktrees", "home", "skills", "tools", "other-spaces", "image", "agent", "env", "caches", "built-inside", "folders", "secrets", "setup", "services", "limits", "vm", "extras"}
@@ -949,6 +951,35 @@ func (d decoder) otherSpaces(n *yaml.Node) (core.OtherSpaces, error) {
 	return o, err
 }
 
+func (d decoder) network(v *yaml.Node) (core.NetworkMode, error) {
+	if v.Kind != yaml.MappingNode {
+		return one(d, v, "network", netWords, "open", "no-local", "host", "listed")
+	}
+	var p core.NetParts
+	seen := false
+	err := d.pairs(v, "network", func(key string, k, v *yaml.Node) (err error) {
+		switch key {
+		case "internet":
+			p.Internet, err = one(d, v, "network.internet", internetWords, netInternetOrder...)
+			seen = true
+		case "mac-ports":
+			p.MacPorts, err = d.boolean(v, "network.mac-ports")
+		case "local-network":
+			p.Local, err = d.boolean(v, "network.local-network")
+		default:
+			return d.errf(k, "network has internet, mac-ports and local-network, not %q", key)
+		}
+		return err
+	})
+	if err != nil {
+		return core.NetUnset, err
+	}
+	if !seen {
+		return core.NetUnset, d.errf(v, "network names its internet: %s", strings.Join(netInternetOrder, ", "))
+	}
+	return p.Mode(), nil
+}
+
 func (d decoder) sandbox(n *yaml.Node) (core.Sandbox, error) {
 	var sb core.Sandbox
 	err := d.pairs(n, "sandbox", func(key string, k, v *yaml.Node) (err error) {
@@ -958,7 +989,7 @@ func (d decoder) sandbox(n *yaml.Node) (core.Sandbox, error) {
 		case "allow-sudo":
 			sb.AllowSudo, err = d.boolean(v, "allow-sudo")
 		case "network":
-			sb.Network, err = one(d, v, "network", netWords, "open", "no-local", "host", "listed")
+			sb.Network, err = d.network(v)
 		case "except":
 			sb.Except, err = d.except(v)
 		case "ports":

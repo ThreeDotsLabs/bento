@@ -71,7 +71,7 @@ func docsTool(lib *docs.Library, tool string, raw json.RawMessage) (any, error) 
 func readDocs(lib *docs.Library, a readDocsArgs) (docsRead, error) {
 	p, anchor, err := lib.Page(a.Page)
 	if err != nil {
-		return docsRead{}, err
+		return docsRead{}, notThere(err)
 	}
 	if a.Section != "" {
 		anchor = a.Section
@@ -88,7 +88,7 @@ func readDocs(lib *docs.Library, a readDocsArgs) (docsRead, error) {
 	}
 	i, err := p.Section(anchor)
 	if err != nil {
-		return docsRead{}, err
+		return docsRead{}, notThere(err)
 	}
 	s := p.Sections[i]
 	out.Section = s.Heading
@@ -107,7 +107,7 @@ func readDocs(lib *docs.Library, a readDocsArgs) (docsRead, error) {
 func listDocs(lib *docs.Library, folder string) (map[string]any, error) {
 	pages := lib.Under(folder)
 	if len(pages) == 0 {
-		return nil, fmt.Errorf("bento's docs have no pages under %q: the folders are start, use-cases, guides, how-it-works and reference", folder)
+		return nil, notThere(fmt.Errorf("bento's docs have no pages under %q: the folders are start, use-cases, guides, how-it-works and reference", folder))
 	}
 	out := make([]docsPage, 0, len(pages))
 	for _, p := range pages {

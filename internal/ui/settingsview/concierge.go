@@ -12,6 +12,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/text"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -117,7 +118,7 @@ func (u *SettingsView) ConciergeAsksWords() string {
 	const asks = "The Concierge will ask for confirmation before changing anything"
 	allowed := !u.State().Settings.Concierge.AskFirst()
 	for _, k := range askKinds {
-		allowed = allowed || u.State().Allowed(core.CallerConcierge, k.kind)
+		allowed = allowed || u.State().ChangeAnswer(core.CallerConcierge, core.StepFacts{Kind: k.kind}).RunsAtOnce()
 	}
 	if allowed {
 		return asks + ", except what you allowed in Settings › Concierge."
@@ -728,7 +729,7 @@ func (u *SettingsView) conciergeChat(gtx layout.Context, st concierge.Status) la
 		title, line := NotFoundWords(st)
 		return state(title, line, settingsBtn, kit.Hspace(8), retryBtn)
 	case concierge.TooOld:
-		return state(TooOldTitle(st), "The Concierge needs --tools to start with read-only tools, and will not start without them.", settingsBtn, kit.Hspace(8), retryBtn)
+		return state(TooOldTitle(st), TooOldLine(st), settingsBtn, kit.Hspace(8), retryBtn)
 	case concierge.Failed:
 		return state("The Concierge could not start", st.Detail, settingsBtn, kit.Hspace(8), retryBtn)
 	}
@@ -756,15 +757,19 @@ func ConciergeNoSignInWords(st concierge.Status) (title, why, through string) {
 		why = who + acc + ", and " + strings.TrimSuffix(st.Detail, ".") + "."
 	}
 	through = "Sign in through bento: your sign-in never goes into a sandbox, and you switch accounts in one click."
-	if providerBrand(st.Provider) == "Claude" {
+	switch providerBrand(st.Provider) {
+	case "Claude":
 		through = "claude signs in in your browser and keeps the sign-in in this Mac's Keychain."
+	case "OpenCode":
+		through = "Sign In… runs opencode auth login: pick a provider, then sign in or paste its key. Or use an Anthropic or OpenAI key from Settings › Accounts."
 	}
 	return "Sign in to " + providerBrand(st.Provider) + " to use the Concierge", why, through
 }
 
 func providerBrand(provider string) string {
-	if provider == "Codex" {
-		return "Codex"
+	switch provider {
+	case "Codex", "OpenCode":
+		return provider
 	}
 	return "Claude"
 }
@@ -861,6 +866,13 @@ func TooOldTitle(st concierge.Status) string {
 	return orText(st.Version, "This "+orText(st.Provider, "agent")) + " is too old"
 }
 
+func TooOldLine(st concierge.Status) string {
+	if st.Provider == core.AgentOpencode.Display() {
+		return "The Concierge runs OpenCode " + agent.OpencodeMinVersion + " or later, started as opencode itself (not a script), so bento holds what it may do."
+	}
+	return "The Concierge needs --tools to start with read-only tools, and will not start without them."
+}
+
 func NoAgentWords(s *core.State) (title, line string) {
 	var installed []string
 	for _, f := range s.AgentsFound {
@@ -870,7 +882,7 @@ func NoAgentWords(s *core.State) (title, line string) {
 	}
 	switch len(installed) {
 	case 0:
-		return "Install an agent", "bento runs Claude Code or Codex and found neither on this Mac. Install one, then pick it in Settings › Accounts."
+		return "Install an agent", "bento runs Claude Code, Codex or OpenCode and found none on this Mac. Install one, then pick it in Settings › Accounts."
 	case 1:
 		return "Pick the agent you use", "This Mac has " + installed[0] + ". The Concierge runs the one you pick."
 	}

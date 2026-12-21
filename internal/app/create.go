@@ -54,6 +54,7 @@ type createRun struct {
 	account               core.ID
 	agentName             string
 	parent                core.ID
+	startFrom             core.ID
 	background            bool
 	fronted               bool
 	sheet, reopened       bool
@@ -262,7 +263,7 @@ func (r *createRun) endAs(at time.Time, name string) {
 
 func (r *createRun) again() core.NewWorktree {
 	return core.NewWorktree{SpaceID: r.space, Branch: r.branch, Base: r.base, PullRequest: r.pr, Remote: r.remote, Repo: r.repo, Head: r.head, HeadRepo: r.headRepo, Tab: r.tab, Prompt: r.prompt, Images: r.images,
-		Effort: r.effort, Agent: r.pick, Model: r.model, Parent: r.parent, FromDefault: r.fromDefault, Background: r.background, NoTab: r.noTab, RemEnv: r.remEnv, Sandbox: r.sandbox, Account: r.account, Sheet: r.sheet}
+		Effort: r.effort, Agent: r.pick, Model: r.model, Parent: r.parent, FromDefault: r.fromDefault, StartFrom: r.startFrom, Background: r.background, NoTab: r.noTab, RemEnv: r.remEnv, Sandbox: r.sandbox, Account: r.account, Sheet: r.sheet}
 }
 
 func startFromLocal(branch string, lead gitdiff.LocalBase) string {
@@ -403,7 +404,7 @@ func (a *App) createWith(now time.Time, ev core.WorktreeRequested, runScript boo
 	run := &createRun{
 		space: sp.ID, spaceName: sp.Name, main: ev.MainID, dir: expandHome(a.Files, sp.Path), branch: ev.Branch, base: ev.Base,
 		settings: settings, started: now, pr: ev.PullRequest, remote: ev.Remote, repo: ev.Repo, head: ev.Head, headRepo: ev.HeadRepo, words: a.spaceWords(sp.ID), asIs: ev.Existing,
-		tab: ev.Tab, prompt: ev.Prompt, images: ev.Images, effort: ev.Effort, pick: ev.Agent, model: ev.Model, sandbox: ev.Sandbox, account: ev.Account, parent: ev.Parent, fromDefault: ev.FromDefault,
+		tab: ev.Tab, prompt: ev.Prompt, images: ev.Images, effort: ev.Effort, pick: ev.Agent, model: ev.Model, sandbox: ev.Sandbox, account: ev.Account, parent: ev.Parent, fromDefault: ev.FromDefault, startFrom: ev.StartFrom,
 		background: ev.Background, noTab: ev.NoTab, moves: ev.Moves, moveOf: ev.MoveOf, remEnv: ev.RemEnv, sheet: ev.Sheet, actor: cmp.Or(a.actor, analytics.Bento),
 		noTerminal: a.State.PlaceIn(ev.RemEnv).TaskTerminalWhy(),
 	}
@@ -490,6 +491,9 @@ func (a *App) createAdd(run *createRun) {
 	opts := worktree.CreateOptions{Branch: run.branch, Base: run.base, Settings: run.settings}
 	pr, remote, fromDefault, words := run.pr, run.remote, run.fromDefault, run.words
 	remEnvParent, fromRemEnv := a.parentOnRemEnv(run)
+	if run.startFrom != "" && !fromRemEnv && remEnvParent.Branch != "" {
+		opts.Base = remEnvParent.Branch
+	}
 	head, sameRepo := run.head, core.PRSource{Repo: run.repo, HeadRepo: run.headRepo}.SameRepo()
 	held, hold := run.held, createHold(run.branch, run.heldOn)
 	a.background(func() {

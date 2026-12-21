@@ -73,13 +73,8 @@ func (s *State) AgentWordName(word string) string {
 }
 
 func AgentInstallLine(word string) string {
-	switch word {
-	case string(AgentClaude):
-		return "npm install -g @anthropic-ai/claude-code"
-	case string(AgentCodex):
-		return "npm install -g @openai/codex"
-	case string(AgentOpencode):
-		return "npm install -g @opencode/cli"
+	if r := rowOf(AgentKind(word)); r != nil {
+		return r.InstallLine
 	}
 	return ""
 }
@@ -101,10 +96,14 @@ func (s *State) MissingAgents() []string {
 
 func (s *State) CodexDropsTools(word string) string {
 	st := s.Settings.Concierge
-	if !st.ConciergeFollows() || len(st.Tools) == 0 || s.AgentWordKind(word) != AgentCodex {
+	if !st.ConciergeFollows() || len(st.Tools) == 0 {
 		return ""
 	}
-	return "The Concierge follows it, and Codex can't take the extra tools set in Settings › Concierge (" + strings.Join(st.Tools, ", ") + "). It runs without them."
+	kind := s.AgentWordKind(word)
+	if f, _ := FactsOf(kind); !f.ConciergeDropsTools {
+		return ""
+	}
+	return "The Concierge follows it, and " + kind.Display() + " can't take the extra tools set in Settings › Concierge (" + strings.Join(st.Tools, ", ") + "). It runs without them."
 }
 
 func (s *State) FoundAgentOf(word string) (FoundAgent, bool) {
@@ -140,7 +139,20 @@ func (s *State) ConciergeRunsWith(st ConciergeSettings) (ConciergeSettings, bool
 	return st, true
 }
 
-func (k AgentKind) RunsConcierge() bool { return k == AgentClaude || k == AgentCodex }
+func (k AgentKind) RunsConcierge() bool {
+	f, _ := FactsOf(k)
+	return f.RunsConcierge
+}
+
+func (k AgentKind) ConciergeReadsThroughBento() bool {
+	f, _ := FactsOf(k)
+	return f.ConciergeReadsThroughBento
+}
+
+func (k AgentKind) ConciergeTakesTools() bool {
+	f, builtIn := FactsOf(k)
+	return builtIn && f.RunsConcierge && !f.ConciergeDropsTools
+}
 
 func (s *State) ConciergeKind() AgentKind {
 	st, ok := s.ConciergeRuns()

@@ -8,16 +8,6 @@ import (
 
 type AgentKind string
 
-const (
-	AgentClaude   AgentKind = "claude"
-	AgentCodex    AgentKind = "codex"
-	AgentOpencode AgentKind = "opencode"
-)
-
-var BuiltInAgents = []AgentKind{AgentClaude, AgentCodex, AgentOpencode}
-
-func (k AgentKind) BuiltIn() bool { return slices.Contains(BuiltInAgents, k) }
-
 func AgentKindOf(command string) AgentKind {
 	if k, ok := ownTypeKind(command); ok {
 		return k
@@ -51,26 +41,6 @@ func (k AgentKind) Name() string {
 		return string(AgentClaude)
 	}
 	return string(k)
-}
-
-func (k AgentKind) Display() string {
-	switch k {
-	case AgentCodex:
-		return "Codex"
-	case AgentOpencode:
-		return "OpenCode"
-	}
-	return "Claude Code"
-}
-
-func (k AgentKind) signInName() string {
-	switch k {
-	case AgentCodex:
-		return "ChatGPT"
-	case AgentOpencode:
-		return "OpenCode"
-	}
-	return "Claude"
 }
 
 func (s *State) newAgentName(sp *Space, command string) string {

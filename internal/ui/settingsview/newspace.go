@@ -77,8 +77,6 @@ func (u *SettingsView) newSpaceProblem(d SettingsDialog) (string, newSpaceRed) {
 		return typeAFolder, redFolder
 	case u.spaceNamed(name):
 		return fmt.Sprintf("A space named %s exists already", name), redFolder
-	case !d.Sandbox().Ready():
-		return "Choose the sandbox's network first", redSandbox
 	case d.Agent().edited() && !d.Agent().valid():
 		return "The agent's working directory is not valid", redAccount
 	}
@@ -300,7 +298,7 @@ func (u *SettingsView) newSpaceItems(gtx layout.Context, p *SpacePage) {
 		nameHint = u.usedRootName(d)
 	}
 	p.Row(uiview.SetRow{Id: "new-space-folder", Label: "Folder", NoTag: true,
-		Control: fieldAs(520, u.PathRowField("field:path", d.PathField(), "~/src/my-project, or a git link", uiview.PathOpts{Kind: filepick.Folder, Title: "The folder of the new space", Button: "Choose Folder"})),
+		Control: fieldAs(520, u.PathRowField("field:path", d.PathField(), "~/src/my-project, or a git link", uiview.PathOpts{Kind: filepick.Folder, Title: "The folder of the new space", Button: "Choose Folder", Counted: u.countNewSpaceChoose})),
 		LineW:   u.newSpaceStatus(d)})
 	if f := d.Agent(); f.cfgErr != nil {
 		p.Add(4, func(gtx layout.Context) layout.Dimensions {

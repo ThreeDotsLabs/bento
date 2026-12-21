@@ -536,7 +536,7 @@ var besideLeaves = []string{"move-tabs", "move-shells-run", "move-end-typed"}
 
 func (u *UI) moveBranchThere(spec *uiview.ConfirmSpec, factsOf, space, remEnv core.ID, branch, to string, f core.MoveFacts, readAgain func()) bool {
 	if f.ThereTaken != "" {
-		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-taken", Kind: "There", Name: f.ThereTaken, Prose: true})
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-taken", Kind: "There", Name: f.ThereTaken, What: f.ThereTakenNote, Prose: true})
 	}
 	look, what := u.thereFolder(space, remEnv, branch, to, f)
 	if look == folderNone {

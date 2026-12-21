@@ -197,7 +197,7 @@ func (a *App) landForAgent(ctx context.Context, caller concierge.Caller, seen gi
 	wt := seen.place.wt
 	ended := make(chan rowResult, 1)
 	if err := a.onLoop(ctx, func() {
-		a.runUpdateThen(a.now(), wt.ID, core.UpdateMergeIntoBase, caller.ID, func(end updateEnd) { ended <- updateResult(wt, end) })
+		a.landQuietly(a.now(), wt.ID, caller.ID, func(r rowResult) { ended <- r })
 	}); err != nil {
 		return nil, err
 	}
@@ -212,15 +212,37 @@ func (a *App) landForAgent(ctx context.Context, caller concierge.Caller, seen gi
 	}
 }
 
+func (a *App) landQuietly(now time.Time, wtID, by core.ID, done func(rowResult)) {
+	a.mergeIntoBase(now, wtID, true, true, by, cmp.Or(a.actor, analytics.Bento), func(end updateEnd) {
+		_, wt, _ := a.worktreeOf(wtID)
+		r := updateResult(wt, end)
+		if end.err == nil && end.res.Err == nil && end.res.Incoming > 0 {
+			a.tellLandedQuietly(by, wt, end.facts.done(end.res.Incoming))
+		}
+		done(r)
+	})
+}
+
+func (a *App) tellLandedQuietly(by core.ID, wt core.Worktree, what string) {
+	sp, _, _, ok := a.State.Pane(by)
+	if !ok {
+		return
+	}
+	ag, _ := a.State.AgentForPane(by)
+	who := cmp.Or(ag.Name, "the agent")
+	a.apply(a.now(), core.RecordHistory{Entries: []core.HistoryEntry{{
+		Stack: "change:" + by, Kind: core.PingChange, AgentID: ag.ID, Quiet: true,
+		Title: who + " · " + wt.DisplayName(), Where: sp.Name + " · " + wt.Branch,
+		What: strings.ToLower(what[:1]) + what[1:],
+	}}})
+}
+
 func (a *App) preparesCard(caller core.ID) bool {
-	card, ok := a.State.ProposalOf(caller)
-	return ok && (card.Open() || card.State == core.CardRevising)
+	_, ok := a.State.OpenProposalOf(caller)
+	return ok
 }
 
 func (a *App) gitToolSnapshot(caller concierge.Caller, t concierge.Tool, args gitToolArgs) (gitToolSeen, error) {
-	if err := a.notAnAgentTab(caller); err != nil {
-		return gitToolSeen{}, err
-	}
 	sc := a.scopeOf(caller.ID)
 	var seen gitToolSeen
 	if t.Kind == core.KindRunCI {
@@ -1202,6 +1224,9 @@ func updateOutcome(wt core.Worktree, end updateEnd) rowResult {
 		r := rowResult{Note: end.facts.done(res.Incoming)}
 		if res.Before != "" && res.After != "" && res.Before != res.After {
 			r.Note += " · Undo in its balloon"
+			if end.facts.quiet {
+				r.Note = end.facts.done(res.Incoming) + " · restore can undo it"
+			}
 		}
 		return r
 	case len(res.Conflicts) > 0:

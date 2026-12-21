@@ -30,6 +30,7 @@ type worktreeChanges struct {
 	then, thenNext []func()
 	readAt         time.Time
 	failed         bool
+	err            error
 	diffs          map[string]gitdiff.FileDiff
 	reading        map[string]bool
 	last           map[string]gitdiff.FileDiff
@@ -200,7 +201,7 @@ func (a *App) readChanges(wt core.ID) {
 			w := a.changes.get(wt)
 			w.loading = false
 			say := err != nil && !w.failed && !going
-			w.failed, w.readAt = err != nil, a.now()
+			w.failed, w.err, w.readAt = err != nil, err, a.now()
 			if err == nil {
 				candidates := w.missed
 				switch {

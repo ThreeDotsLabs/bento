@@ -27,6 +27,10 @@ func (a *App) lookAtConciergeSignIn(now time.Time, fresh bool) {
 	if a.conc.signInLooking {
 		return
 	}
+	if _, own := core.OwnProviderSignInOf(a.conc.signInAccount); own && a.conc.state == concierge.NoSignIn {
+		a.lookAtProviderSignInConcierge(now)
+		return
+	}
 	acc, err := a.conciergeAccount()
 	if err != nil {
 		return
@@ -81,6 +85,7 @@ func (a *App) conciergeNoSignIn(v *concierge.Status) {
 	if !ok {
 		return
 	}
+	acc = ownSignInNamed(acc)
 	v.SignInAccount, v.SignInAccountID = acc.Name, string(acc.ID)
 	def, ok := a.State.DefaultAccount(acc.Agent)
 	v.NewAgentsToo = ok && def.ID == acc.ID
@@ -92,6 +97,9 @@ func (a *App) signInCame(now time.Time) {
 }
 
 func (a *App) conciergeWaitsOn(id core.ID) bool {
+	if a.conc.state == concierge.NoSignIn && a.conc.signInAccount == id {
+		return true
+	}
 	acc, err := a.conciergeAccount()
 	return err == nil && acc.ID == id && a.ConciergeDir != ""
 }
@@ -103,6 +111,9 @@ type signInLook struct {
 }
 
 func (a *App) SignInProblem(id core.ID) string {
+	if _, own := core.OwnProviderSignInOf(id); own {
+		return a.providerSignInProblem(id)
+	}
 	acc, ok := a.State.Account(id)
 	if !ok || !acc.BrowserSignIn() {
 		return ""

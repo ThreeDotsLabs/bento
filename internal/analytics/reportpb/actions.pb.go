@@ -1072,6 +1072,8 @@ type ToolWindowsActions struct {
 	TerminalToolWindow   *ActionUse             `protobuf:"bytes,9,opt,name=terminal_tool_window,json=terminalToolWindow,proto3" json:"terminal_tool_window,omitempty"`
 	FindToolWindow       *ActionUse             `protobuf:"bytes,10,opt,name=find_tool_window,json=findToolWindow,proto3" json:"find_tool_window,omitempty"`
 	BranchToolWindow     *ActionUse             `protobuf:"bytes,14,opt,name=branch_tool_window,json=branchToolWindow,proto3" json:"branch_tool_window,omitempty"`
+	BranchChanges        *ActionUse             `protobuf:"bytes,15,opt,name=branch_changes,json=branchChanges,proto3" json:"branch_changes,omitempty"`
+	BranchHistory        *ActionUse             `protobuf:"bytes,16,opt,name=branch_history,json=branchHistory,proto3" json:"branch_history,omitempty"`
 	Terminal             *ActionUse             `protobuf:"bytes,5,opt,name=terminal,proto3" json:"terminal,omitempty"`
 	FocusActivePane      *ActionUse             `protobuf:"bytes,6,opt,name=focus_active_pane,json=focusActivePane,proto3" json:"focus_active_pane,omitempty"`
 	HideActiveToolWindow *ActionUse             `protobuf:"bytes,7,opt,name=hide_active_tool_window,json=hideActiveToolWindow,proto3" json:"hide_active_tool_window,omitempty"`
@@ -1157,6 +1159,20 @@ func (x *ToolWindowsActions) GetFindToolWindow() *ActionUse {
 func (x *ToolWindowsActions) GetBranchToolWindow() *ActionUse {
 	if x != nil {
 		return x.BranchToolWindow
+	}
+	return nil
+}
+
+func (x *ToolWindowsActions) GetBranchChanges() *ActionUse {
+	if x != nil {
+		return x.BranchChanges
+	}
+	return nil
+}
+
+func (x *ToolWindowsActions) GetBranchHistory() *ActionUse {
+	if x != nil {
+		return x.BranchHistory
 	}
 	return nil
 }
@@ -1294,6 +1310,7 @@ type NavigationActions struct {
 	KeyboardShortcutsWithTheSecondKey *ActionUse             `protobuf:"bytes,27,opt,name=keyboard_shortcuts_with_the_second_key,json=keyboardShortcutsWithTheSecondKey,proto3" json:"keyboard_shortcuts_with_the_second_key,omitempty"`
 	Ports                             *ActionUse             `protobuf:"bytes,20,opt,name=ports,proto3" json:"ports,omitempty"`
 	ShareFeedback                     *ActionUse             `protobuf:"bytes,28,opt,name=share_feedback,json=shareFeedback,proto3" json:"share_feedback,omitempty"`
+	WhatsNew                          *ActionUse             `protobuf:"bytes,31,opt,name=whats_new,json=whatsNew,proto3" json:"whats_new,omitempty"`
 	WriteFeedbackOnGithub             *ActionUse             `protobuf:"bytes,30,opt,name=write_feedback_on_github,json=writeFeedbackOnGithub,proto3" json:"write_feedback_on_github,omitempty"`
 	Settings                          *ActionUse             `protobuf:"bytes,14,opt,name=settings,proto3" json:"settings,omitempty"`
 	CycleAppearance                   *ActionUse             `protobuf:"bytes,15,opt,name=cycle_appearance,json=cycleAppearance,proto3" json:"cycle_appearance,omitempty"`
@@ -1490,6 +1507,13 @@ func (x *NavigationActions) GetPorts() *ActionUse {
 func (x *NavigationActions) GetShareFeedback() *ActionUse {
 	if x != nil {
 		return x.ShareFeedback
+	}
+	return nil
+}
+
+func (x *NavigationActions) GetWhatsNew() *ActionUse {
+	if x != nil {
+		return x.WhatsNew
 	}
 	return nil
 }
@@ -3066,6 +3090,9 @@ type EditorActions struct {
 	UsagesInFile                  *ActionUse             `protobuf:"bytes,26,opt,name=usages_in_file,json=usagesInFile,proto3" json:"usages_in_file,omitempty"`
 	GoToSymbol                    *ActionUse             `protobuf:"bytes,27,opt,name=go_to_symbol,json=goToSymbol,proto3" json:"go_to_symbol,omitempty"`
 	CommentOnLines                *ActionUse             `protobuf:"bytes,28,opt,name=comment_on_lines,json=commentOnLines,proto3" json:"comment_on_lines,omitempty"`
+	ShowDocumentation             *ActionUse             `protobuf:"bytes,45,opt,name=show_documentation,json=showDocumentation,proto3" json:"show_documentation,omitempty"`
+	ReformatCode                  *ActionUse             `protobuf:"bytes,43,opt,name=reformat_code,json=reformatCode,proto3" json:"reformat_code,omitempty"`
+	ReformatFile                  *ActionUse             `protobuf:"bytes,44,opt,name=reformat_file,json=reformatFile,proto3" json:"reformat_file,omitempty"`
 	RollbackLines                 *ActionUse             `protobuf:"bytes,29,opt,name=rollback_lines,json=rollbackLines,proto3" json:"rollback_lines,omitempty"`
 	NextChange                    *ActionUse             `protobuf:"bytes,30,opt,name=next_change,json=nextChange,proto3" json:"next_change,omitempty"`
 	AnnotateWithGitBlame          *ActionUse             `protobuf:"bytes,31,opt,name=annotate_with_git_blame,json=annotateWithGitBlame,proto3" json:"annotate_with_git_blame,omitempty"`
@@ -3305,6 +3332,27 @@ func (x *EditorActions) GetGoToSymbol() *ActionUse {
 func (x *EditorActions) GetCommentOnLines() *ActionUse {
 	if x != nil {
 		return x.CommentOnLines
+	}
+	return nil
+}
+
+func (x *EditorActions) GetShowDocumentation() *ActionUse {
+	if x != nil {
+		return x.ShowDocumentation
+	}
+	return nil
+}
+
+func (x *EditorActions) GetReformatCode() *ActionUse {
+	if x != nil {
+		return x.ReformatCode
+	}
+	return nil
+}
+
+func (x *EditorActions) GetReformatFile() *ActionUse {
+	if x != nil {
+		return x.ReformatFile
 	}
 	return nil
 }
@@ -3591,7 +3639,7 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\x1bmove_agent_to_another_place\x18\x12 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x17moveAgentToAnotherPlace\x12@\n" +
 	"\rfilter_agents\x18\x0e \x01(\v2\x1b.bento.reports.v1.ActionUseR\ffilterAgents\x12J\n" +
 	"\x13next_that_needs_you\x18\x0f \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10nextThatNeedsYou\x12R\n" +
-	"\x17previous_that_needs_you\x18\x10 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x14previousThatNeedsYou\"\x88\b\n" +
+	"\x17previous_that_needs_you\x18\x10 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x14previousThatNeedsYou\"\x90\t\n" +
 	"\x12ToolWindowsActions\x12I\n" +
 	"\x12spaces_tool_window\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10spacesToolWindow\x12I\n" +
 	"\x12agents_tool_window\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10agentsToolWindow\x12M\n" +
@@ -3600,7 +3648,9 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\x14terminal_tool_window\x18\t \x01(\v2\x1b.bento.reports.v1.ActionUseR\x12terminalToolWindow\x12E\n" +
 	"\x10find_tool_window\x18\n" +
 	" \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0efindToolWindow\x12I\n" +
-	"\x12branch_tool_window\x18\x0e \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10branchToolWindow\x127\n" +
+	"\x12branch_tool_window\x18\x0e \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10branchToolWindow\x12B\n" +
+	"\x0ebranch_changes\x18\x0f \x01(\v2\x1b.bento.reports.v1.ActionUseR\rbranchChanges\x12B\n" +
+	"\x0ebranch_history\x18\x10 \x01(\v2\x1b.bento.reports.v1.ActionUseR\rbranchHistory\x127\n" +
 	"\bterminal\x18\x05 \x01(\v2\x1b.bento.reports.v1.ActionUseR\bterminal\x12G\n" +
 	"\x11focus_active_pane\x18\x06 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0ffocusActivePane\x12R\n" +
 	"\x17hide_active_tool_window\x18\a \x01(\v2\x1b.bento.reports.v1.ActionUseR\x14hideActiveToolWindow\x12N\n" +
@@ -3612,7 +3662,7 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\n" +
 	"open_usage\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\topenUsage\x12H\n" +
 	"\x12budget_for_a_while\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0fbudgetForAWhile\x12V\n" +
-	"\x1aend_the_budget_for_a_while\x18\x03 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x15endTheBudgetForAWhile\"\xdc\x10\n" +
+	"\x1aend_the_budget_for_a_while\x18\x03 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x15endTheBudgetForAWhile\"\x96\x11\n" +
 	"\x11NavigationActions\x12/\n" +
 	"\x04back\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x04back\x125\n" +
 	"\aforward\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\aforward\x127\n" +
@@ -3640,7 +3690,8 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\x12keyboard_shortcuts\x18\x12 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x11keyboardShortcuts\x12n\n" +
 	"&keyboard_shortcuts_with_the_second_key\x18\x1b \x01(\v2\x1b.bento.reports.v1.ActionUseR!keyboardShortcutsWithTheSecondKey\x121\n" +
 	"\x05ports\x18\x14 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x05ports\x12B\n" +
-	"\x0eshare_feedback\x18\x1c \x01(\v2\x1b.bento.reports.v1.ActionUseR\rshareFeedback\x12T\n" +
+	"\x0eshare_feedback\x18\x1c \x01(\v2\x1b.bento.reports.v1.ActionUseR\rshareFeedback\x128\n" +
+	"\twhats_new\x18\x1f \x01(\v2\x1b.bento.reports.v1.ActionUseR\bwhatsNew\x12T\n" +
 	"\x18write_feedback_on_github\x18\x1e \x01(\v2\x1b.bento.reports.v1.ActionUseR\x15writeFeedbackOnGithub\x127\n" +
 	"\bsettings\x18\x0e \x01(\v2\x1b.bento.reports.v1.ActionUseR\bsettings\x12F\n" +
 	"\x10cycle_appearance\x18\x0f \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0fcycleAppearance\x12O\n" +
@@ -3819,7 +3870,7 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\x15concierge_tool_window\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x13conciergeToolWindow\x12G\n" +
 	"\x11ask_the_concierge\x18\x05 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0faskTheConcierge\x12Z\n" +
 	"\x1breview_proposal_in_settings\x18\x03 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x18reviewProposalInSettings\x12`\n" +
-	"\x1fset_up_bento_with_the_concierge\x18\x04 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x1asetUpBentoWithTheConciergeJ\x04\b\x02\x10\x03R\rask_concierge\"\xca\x17\n" +
+	"\x1fset_up_bento_with_the_concierge\x18\x04 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x1asetUpBentoWithTheConciergeJ\x04\b\x02\x10\x03R\rask_concierge\"\x9a\x19\n" +
 	"\rEditorActions\x129\n" +
 	"\n" +
 	"go_to_file\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\bgoToFile\x12?\n" +
@@ -3855,7 +3906,10 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\x0eusages_in_file\x18\x1a \x01(\v2\x1b.bento.reports.v1.ActionUseR\fusagesInFile\x12=\n" +
 	"\fgo_to_symbol\x18\x1b \x01(\v2\x1b.bento.reports.v1.ActionUseR\n" +
 	"goToSymbol\x12E\n" +
-	"\x10comment_on_lines\x18\x1c \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0ecommentOnLines\x12B\n" +
+	"\x10comment_on_lines\x18\x1c \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0ecommentOnLines\x12J\n" +
+	"\x12show_documentation\x18- \x01(\v2\x1b.bento.reports.v1.ActionUseR\x11showDocumentation\x12@\n" +
+	"\rreformat_code\x18+ \x01(\v2\x1b.bento.reports.v1.ActionUseR\freformatCode\x12@\n" +
+	"\rreformat_file\x18, \x01(\v2\x1b.bento.reports.v1.ActionUseR\freformatFile\x12B\n" +
 	"\x0erollback_lines\x18\x1d \x01(\v2\x1b.bento.reports.v1.ActionUseR\rrollbackLines\x12<\n" +
 	"\vnext_change\x18\x1e \x01(\v2\x1b.bento.reports.v1.ActionUseR\n" +
 	"nextChange\x12R\n" +
@@ -4240,10 +4294,16 @@ var file_bento_reports_v1_actions_proto_depIdxs = []int32{
 	1,
 	1,
 	1,
-	325,
-	325,
-	325,
-	325,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	331,
+	331,
+	331,
+	331,
 	0,
 }
 

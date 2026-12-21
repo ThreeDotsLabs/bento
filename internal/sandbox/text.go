@@ -30,15 +30,24 @@ func (p Plan) Text() string {
 	net := string(p.Network)
 	switch p.Network {
 	case "open":
-		net = "open (the engine's bridge; the Mac as host.docker.internal)"
+		net = "Internet and your Mac's ports (the engine's bridge; the Mac as host.docker.internal)"
 	case "nolocal":
-		net = "no local network (a firewall installed from outside the container)"
+		net = "Internet (a firewall installed from outside the container: the Mac and the local network refused)"
+	case "listed":
+		net = "HTTPS and listed ports (a firewall installed from outside the container: DNS, HTTPS out and what is allowed; the rest refused)"
 	case "host":
-		net = "host (the engine's own network)"
+		net = "Host (the engine's own network)"
 	}
 	line("Network    %s", net)
 	if p.Firewall != nil {
 		line("  allowed: bento's port %d %s", p.Firewall.BentoPort, strings.Join(p.Firewall.Exceptions, " "))
+		if len(p.Firewall.MacAddrs) > 0 {
+			var as []string
+			for _, a := range p.Firewall.MacAddrs {
+				as = append(as, a.String())
+			}
+			line("  your Mac, also at: %s", strings.Join(as, " "))
+		}
 	}
 	line("Limits     memory %d MB, %d processes", p.Memory>>20, p.PidsLimit)
 	line("Mounts")

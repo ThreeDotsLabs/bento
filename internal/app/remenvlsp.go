@@ -76,6 +76,7 @@ func (a *App) remEnvLangStatus(st lang.Status, w core.Worktree, path string, l l
 		st.State, st.NotInImage = "none", true
 	default:
 		st.State, st.Detail, st.Folders = s.state, s.detail, len(s.folders)
+		st.Can = canOf(s)
 		st.Output, st.ServerOlder = s.output, s.older
 		st.Since, st.Typical, st.Forecast = a.langWaitLocked(s)
 		a.langStatusProblemLocked(&st, s)
@@ -154,6 +155,9 @@ func (a *App) remEnvLangOpen(s *langSession, sp core.Space) (string, func(contex
 		defer release()
 		if !slices.Contains(hello.Capabilities, remenvapi.StreamProgram) {
 			return nil, errRemEnvLangOld
+		}
+		if err := remEnvNetHeld(spec.Network, hello.Revision, h); err != nil {
+			return nil, err
 		}
 		progress := func(p remenv.Progress) { detail(remenv.Line(p.Text, remenv.MaxDetail)) }
 		if err := api.PrepareImage(ctx, image.Tag(), image.Dockerfile(), spec.Docker, progress); err != nil {
@@ -236,6 +240,7 @@ func (a *App) locationsOf(s *langSession, locs []lsp.Location) []lang.Location {
 
 func (a *App) locationsOfFrom(s *langSession, locs []lsp.Location) ([]lang.Location, []int) {
 	if s == nil || s.remEnv == "" {
+		a.noteClassFiles(s, locs)
 		return a.locationsFrom(locs)
 	}
 	a.lang.mu.Lock()
@@ -278,7 +283,7 @@ func outsideOnRemEnv(s *langSession, kind lang.Kind, locs []lsp.Location, out []
 	if s == nil || s.remEnv == "" || kind == lang.References || len(locs) == 0 || len(out) > 0 {
 		return out
 	}
-	return []lang.Location{{OutsideOn: string(s.remEnv)}}
+	return []lang.Location{{OutsideOn: string(s.remEnv), OutsideIn: libraryOf(locs[0].URI)}}
 }
 
 const remEnvLangAgain = 30 * time.Second

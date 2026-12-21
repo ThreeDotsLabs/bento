@@ -483,7 +483,7 @@ func (x filesService) Fenced(_ context.Context, r *remenvv1.FencedRequest) (*rem
 		}
 		c.Data = data
 	}
-	res, err := remenvfenced.Do(files.OS{}, root, c, maxWhole)
+	res, err := remenvfenced.Do(osFiles, root, c, maxWhole)
 	if err != nil {
 		if errors.Is(err, files.ErrTooLarge) {
 			return nil, status.Errorf(codes.ResourceExhausted, "%s: bento reads a file of at most %d whole", filepath.Join(dir, c.Name), maxWhole)

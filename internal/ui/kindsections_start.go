@@ -276,11 +276,12 @@ func (u *UI) worktreeOnCard(gtx layout.Context, card core.ApprovalCard, it core.
 }
 
 func remEnvRuleWords(sb core.Sandbox) string {
-	switch sb.Network {
-	case core.NetUnset:
+	p, ok := sb.NetParts()
+	switch {
+	case !ok:
 		return ""
-	case core.NetOpen, core.NetHost:
+	case p.Open():
 		return " · Docker's own network"
 	}
-	return " · " + sandbox.NetworkName(sb.Network)
+	return " · " + sandbox.NetworkName(sb.Net())
 }

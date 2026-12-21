@@ -96,9 +96,6 @@ func (a *App) comment(ctx context.Context, caller concierge.Caller, t concierge.
 	var files gitPlace
 	var err error
 	if lerr := a.onLoop(ctx, func() {
-		if err = a.notAnAgentTab(caller); err != nil {
-			return
-		}
 		token = a.currentToken()
 		if seen, err = a.commentSeen(a.scopeOf(caller.ID), args.Items); err != nil {
 			return

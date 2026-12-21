@@ -20,7 +20,7 @@ func isJoiner(r rune) bool { return r == '.' || r == '_' || r == '-' || r == '/'
 var (
 	mdLink    = regexp.MustCompile(`\]\([^)]*\)`)
 	anchorTag = regexp.MustCompile(` \{#[^}]+\}`)
-	quotes    = strings.NewReplacer("’", "'", "‘", "'", "“", `"`, "”", `"`, "​", "")
+	quotes    = strings.NewReplacer("\u2019", "'", "\u2018", "'", "\u201c", `"`, "\u201d", `"`, "\u200b", "")
 )
 
 func clean(s string) string {

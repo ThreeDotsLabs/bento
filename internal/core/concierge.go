@@ -17,6 +17,7 @@ const (
 	KindSetSetting     ApprovalKind = "set_setting"
 	KindReviewRule     ApprovalKind = "review_rule"
 	KindRename         ApprovalKind = "rename"
+	KindFormatFile     ApprovalKind = "format_file"
 	KindCloseTab       ApprovalKind = "close_tab"
 	KindReply          ApprovalKind = "reply"
 	KindComment        ApprovalKind = "comment"
@@ -34,17 +35,9 @@ const (
 	KindTool           ApprovalKind = "tool"
 )
 
-func (k ApprovalKind) AlwaysAsks() bool {
-	return k == KindRemoveWorktree || k == KindKillAgent || k == KindMergePR || k == KindSpaceFile || k == KindCommit || k == KindPull || k == KindPush || k == KindOpenPR || k == KindUseSpace ||
-		k == KindRestartAgent || k == KindMoveAccount || k == KindMoveAgent || k == KindPermission || k == KindChangeSetting || k == KindTool || k == KindTakeBack ||
-		k == KindSetBudget || k == KindRollback || k == KindRewriteCommits || k == KindCloseSpace ||
-		k == KindRunOnMac || k == KindFolderRead || k == KindAddRemEnv || k == KindRemoveRemEnv || k == KindUpdateRemEnv || k == KindSetRemEnvFolder || k == KindRemoveRemEnvServer ||
-		k == KindShareFeedback
-}
+func (k ApprovalKind) AlwaysAsks() bool { return StepPolicy(k).conciergeAsks }
 
-func (k ApprovalKind) LeavesMac() bool {
-	return k == KindReply || k == KindComment || k == KindReview || k == KindPush || k == KindOpenPR || k == KindMergeOn || k == KindShipReply || k == KindMCPCall || k == KindRequestReview || k == KindUpdatePR || k == KindRunCI || k == KindUpdateIssue || k == KindOpenIssue || k == KindStarBento
-}
+func (k ApprovalKind) LeavesMac() bool { return StepPolicy(k).leaves }
 
 func (k ApprovalKind) Skippable() bool { return !k.AlwaysAsks() && !k.LeavesMac() }
 
@@ -84,6 +77,8 @@ func (k ApprovalKind) Label() string {
 		return "space settings file"
 	case KindRename:
 		return "rename"
+	case KindFormatFile:
+		return "format file"
 	case KindCloseTab:
 		return "close tabs"
 	case KindReply:
@@ -234,6 +229,7 @@ type ApprovalItem struct {
 	PRNow      string            `json:"prNow,omitempty"`
 	Step       *ShipStep         `json:"step,omitempty"`
 	Facts      []RowFact         `json:"facts,omitempty"`
+	Track      *ChangeGrant      `json:"track,omitempty"`
 	Danger     bool              `json:"danger,omitempty"`
 	TickWhy    string            `json:"tickWhy,omitempty"`
 	Alone      bool              `json:"alone,omitempty"`
@@ -503,6 +499,16 @@ const (
 	TerminalsSeen     AgentTerminals = "seen"
 )
 
+func (t AgentTerminals) Label() string {
+	switch t {
+	case TerminalsNone:
+		return "Nothing"
+	case TerminalsSeen:
+		return "Every space they see"
+	}
+	return "Their own space"
+}
+
 const agentsAskBefore AgentAccess = "ask"
 
 const AgentsAccessKey = "concierge.agents"
@@ -601,13 +607,6 @@ const (
 
 var RiskyTools = []string{"Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch"}
 
-func (s *State) Allowed(caller ID, kind ApprovalKind) bool {
-	if caller != CallerConcierge || !kind.Skippable() {
-		return false
-	}
-	return s.Settings.Concierge.Allow[kind] || s.SessionAllow[kind]
-}
-
 type SetConciergeSettings struct {
 	Settings ConciergeSettings
 	From     ChoiceFrom
@@ -626,7 +625,17 @@ type ConciergeAccountChanged struct{}
 
 func (ConciergeAccountChanged) isEvent() {}
 
-type ConciergePrompted struct{}
+type ConciergePrompted struct{ Typed TypedMessage }
+
+type TypedMessage string
+
+const (
+	TypedSetUp         TypedMessage = "set-up"
+	TypedSpaceSetUp    TypedMessage = "space-set-up"
+	TypedStartWork     TypedMessage = "start-work"
+	TypedNewSpaceSetUp TypedMessage = "new-space-set-up"
+	TypedCardAnswer    TypedMessage = "card-answer"
+)
 
 type CloseConciergeHints struct{}
 
@@ -646,6 +655,7 @@ type ConciergeType struct {
 	Text   string
 	Submit bool
 	SetUp  bool
+	Typed  TypedMessage
 }
 
 const SetUpMessage = "Set up Bento with me."
@@ -688,6 +698,7 @@ type ConciergeTypeRequested struct {
 	Text   string
 	Submit bool
 	SetUp  bool
+	Typed  TypedMessage
 }
 
 func (a *applier) applyConcierge(cmd Command) error {
@@ -739,6 +750,9 @@ func (a *applier) applyConcierge(cmd Command) error {
 		if !known && st.Account != "" {
 			return ValidationError{"choose the Agent for New Spaces in Settings › Accounts before the Concierge's account"}
 		}
+		if st.Account != "" && kind == AgentOpencode {
+			return ValidationError{"OpenCode's Concierge runs on each provider's default account in Settings › Accounts"}
+		}
 		if st.Account != "" {
 			acc, ok := a.s.Account(st.Account)
 			if !ok || acc.Agent.Name() != kind.Name() || acc.Project() {
@@ -768,8 +782,8 @@ func (a *applier) applyConcierge(cmd Command) error {
 			}
 		}
 		st.Tools = tools
-		if kind == AgentCodex && len(st.Tools) > 0 && !st.ConciergeFollows() {
-			return ValidationError{"Codex's restricted Concierge does not support extra native tools; clear Other tools to use its restricted tool set"}
+		if f, _ := FactsOf(kind); known && f.ConciergeDropsTools && len(st.Tools) > 0 && !st.ConciergeFollows() {
+			return ValidationError{kind.Display() + "'s restricted Concierge does not support extra native tools; clear Other tools to use its restricted tool set"}
 		}
 		allow := map[ApprovalKind]bool{}
 		for k, v := range st.Allow {
@@ -842,7 +856,7 @@ func (a *applier) applyConcierge(cmd Command) error {
 		if strings.TrimSpace(c.Text) == "" {
 			return ValidationError{"nothing to type"}
 		}
-		a.emit(ConciergeTypeRequested{Text: c.Text, Submit: c.Submit, SetUp: c.SetUp})
+		a.emit(ConciergeTypeRequested{Text: c.Text, Submit: c.Submit, SetUp: c.SetUp, Typed: c.Typed})
 		return nil
 	case MarkConciergeSetUp:
 		if a.s.Concierge.SessionID == "" || a.s.Concierge.SetUpSession == a.s.Concierge.SessionID {

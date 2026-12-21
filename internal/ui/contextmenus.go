@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"path/filepath"
+	"slices"
 
 	"gioui.org/layout"
 
@@ -18,6 +19,15 @@ import (
 )
 
 func (u *UI) SpaceMenu(sp core.Space, idx int) []menus.MenuItem {
+	items := u.spaceMenu(sp)
+	if u.State().FileStateOf(sp).Kind != core.FileFine {
+		at := slices.IndexFunc(items, func(m menus.MenuItem) bool { return m.Id == "space-settings" }) + 1
+		items = slices.Insert(items, at, menus.MenuItem{Id: "review-space-file", Label: "Review space.yml…", Action: func() { u.ReviewSpaceFile(sp) }})
+	}
+	return items
+}
+
+func (u *UI) spaceMenu(sp core.Space) []menus.MenuItem {
 	refresh := core.RefreshWorktrees{SpaceID: sp.ID}
 	return []menus.MenuItem{
 		shipview.NeedsGit(sp, menus.MenuItem{Id: "new-worktree", Label: "New Worktree…", Hint: u.Hint(keymap.NewWorktree), Of: keymap.NewWorktree, Action: func() { u.openNewWorktree(sp.ID) }}),

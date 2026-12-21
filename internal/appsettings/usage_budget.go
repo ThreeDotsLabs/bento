@@ -278,11 +278,6 @@ func budgetRows() []Row {
 				for _, ag := range s.Agents {
 					add(core.BudgetOwner{Kind: core.BudgetOfAgent, ID: ag.ID})
 				}
-				for _, b := range s.Budgets {
-					if b.Owner.Kind != core.BudgetOfEverything {
-						add(b.Owner)
-					}
-				}
 				return out
 			}},
 	}

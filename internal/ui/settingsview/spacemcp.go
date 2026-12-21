@@ -11,6 +11,7 @@ import (
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/search"
@@ -19,14 +20,17 @@ import (
 )
 
 type SpaceMCPForm struct {
-	Loaded  core.ID
-	staged  core.MCPSettings
-	edits   []core.MCPToolRule
-	edited  int
-	reviews map[string]*PermsReview
-	checked map[string]bool
-	rows    map[string]*spaceMCPRow
-	Perms   uiview.PermsPage
+	Loaded     core.ID
+	staged     core.MCPSettings
+	edits      []core.MCPToolRule
+	edited     int
+	reviews    map[string]*PermsReview
+	checked    map[string]bool
+	rows       map[string]*spaceMCPRow
+	Perms      uiview.PermsPage
+	changes    core.ChangeRules
+	tracks     map[string]*githubCell
+	changesAll bool
 }
 
 type spaceMCPRow struct {
@@ -41,13 +45,14 @@ func (f *SpaceMCPForm) Load(st *core.State, sp core.Space) {
 	if f.Loaded == sp.ID {
 		return
 	}
-	*f = SpaceMCPForm{Loaded: sp.ID, staged: cloneMCP(sp.MCP), rows: map[string]*spaceMCPRow{}, checked: map[string]bool{}}
+	*f = SpaceMCPForm{Loaded: sp.ID, staged: cloneMCP(sp.MCP), rows: map[string]*spaceMCPRow{}, checked: map[string]bool{}, changes: cloneChanges(sp.Changes)}
 	f.Perms.Reset()
 	f.Perms.Who.Value = string(f.staged.Through)
 }
 
 func (f *SpaceMCPForm) Reseed(sp core.Space) {
 	f.staged, f.edits, f.reviews = cloneMCP(sp.MCP), nil, nil
+	f.changes = cloneChanges(sp.Changes)
 	f.edited++
 	f.Perms.Who.Value = string(f.staged.Through)
 }
@@ -115,6 +120,9 @@ func (f *SpaceMCPForm) commands(st *core.State, sp core.Space, project bool) []c
 			return strings.Compare(a.Server+"\x00"+string(a.Group)+"\x00"+a.Tool, b.Server+"\x00"+string(b.Group)+"\x00"+b.Tool)
 		})
 		out = append(out, core.SaveSpaceRules{SpaceID: sp.ID, Rules: rules, Project: project, At: time.Now()})
+	}
+	if !sameChanges(f.changes, sp.Changes) {
+		out = append(out, core.SetSpaceChanges{SpaceID: sp.ID, Changes: cloneChanges(f.changes)})
 	}
 	return append(out, f.reviewCommands(sp)...)
 }
@@ -184,12 +192,12 @@ func (u *SettingsView) McpRowStatus(sp core.Space, x core.MCPServerUse) uiview.M
 		}
 		return uiview.McpStatus{Group: McpGroupNotHeld, Words: "Not in this sandbox", Detail: x.Why, Ink: theme.TextDim}
 	case mcp.Beside:
-		return uiview.McpStatus{Group: McpGroupNotHeld, Words: "Not held · stdio, runs beside the agent", Ink: theme.TextDim,
+		return uiview.McpStatus{Group: McpGroupNotHeld, Words: "Not held · stdio, runs beside the agent", Ink: theme.TextDim, Detail: inSandboxListed(sp),
 			How: "It runs " + x.Command + " beside the agent, as you; bento can't hold its calls, so " + who + " asks before each."}
 	case mcp.AsTheAgentHasIt:
 		switch x.Why {
 		case mcp.WhyAgentsChoice:
-			return uiview.McpStatus{Group: McpGroupOn, Words: "On · signs in itself", Ink: theme.Text,
+			return uiview.McpStatus{Group: McpGroupOn, Words: "On · signs in itself", Ink: theme.Text, Detail: inSandboxListed(sp),
 				How: "The agent connects and signs in with /mcp; " + who + " asks before each call, and bento's bar answers."}
 		case mcp.WhyNoSandbox:
 			return uiview.McpStatus{Group: McpGroupNotHeld, Words: "As Claude Code has it · no sandbox", Ink: theme.TextDim,
@@ -319,12 +327,19 @@ func (u *SettingsView) OpenSpacePermissions(sp core.Space, server string) {
 }
 
 func (u *SettingsView) ShowPaneOf(sp core.Space, key string) {
-	if key != "mac.github-reads" || u.ShownDialog().Kind() != uiview.DialogSpaceSettings || u.ShownDialog().SpaceTab() != uiview.SpaceTabMCP {
+	if u.ShownDialog().Kind() != uiview.DialogSpaceSettings || u.ShownDialog().SpaceTab() != uiview.SpaceTabMCP {
 		return
 	}
 	f := u.ShownDialog().MCP()
-	f.Load(u.State(), sp)
-	f.Perms.Choose(PermChosenGitHub)
+	switch key {
+	case "mac.github-reads", "mac.github-writes":
+		f.Load(u.State(), sp)
+		f.Perms.Choose(PermChosenGitHub)
+	case "mac.changes":
+		f.Load(u.State(), sp)
+		f.Perms.Land = uiview.PermLanding{Pending: true, Server: core.BentoServer}
+		f.Perms.Picked = true
+	}
 }
 
 func (u *SettingsView) spaceMCPSearch() []search.SearchItem {
@@ -551,4 +566,11 @@ func (u *SettingsView) spaceMCPKeyField(gtx layout.Context, x mcp.Use, r *spaceM
 			return u.GoogleKeyLine(gtx, r.key.Text(), ownAppSpaceKey, x.URL, &r.keySignIn)
 		}),
 	)
+}
+
+func inSandboxListed(sp core.Space) string {
+	if p, ok := sandbox.NetworkPartsRun(sp.Sandbox); ok && p.Internet == core.InternetListed && !p.Host {
+		return sandbox.InSandboxListedLine
+	}
+	return ""
 }

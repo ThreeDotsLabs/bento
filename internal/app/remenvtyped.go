@@ -26,9 +26,15 @@ func (a *App) typedPlaceOf(pane core.ID) typedPlace {
 }
 
 type remEnvTypedShell struct {
-	a       *App
-	h       core.RemEnv
-	account core.ID
+	a                             *App
+	h                             core.RemEnv
+	account                       core.ID
+	term                          string
+	toolsPort                     uint32
+	others                        bool
+	codexWhy, opencodeWhy         string
+	codexAccount, opencodeAccount core.ID
+	codexDir                      string
 }
 
 func remEnvTypedFiles(tools bool, port uint32, line statusline.Line) (settingsJSON, mcpJSON string) {
@@ -61,13 +67,10 @@ func remEnvTypedFlags(files []string, tools bool) (settings, mcp []string) {
 
 func (s *remEnvTypedShell) refuses(kind core.AgentKind) string {
 	newTab := s.a.State.KeyOf(core.KeyNewTab)
-	switch kind {
-	case core.AgentClaude:
+	if kind == core.AgentClaude || s.others {
 		return ""
-	case core.AgentOpencode:
-		return "typed in a shell on " + s.h.Name + ", opencode runs as typed, without bento's status and tools: " + newTab + " › Agent with… › OpenCode runs it as bento's agent there"
 	}
-	return "typed in a shell on " + s.h.Name + ", " + kind.Name() + " runs as typed, without bento's status and tools: its container is Claude Code's; " + newTab + " › Agent with… › " + kind.Display() + " runs it as bento's agent there"
+	return "typed in a shell on " + s.h.Name + ", " + kind.Name() + " runs as typed, without bento's status and tools: " + typedOthersOld(s.h) + ", or " + newTab + " › Agent with… › " + kind.Display() + " runs it as bento's agent there now"
 }
 
 func (s *remEnvTypedShell) start(pane core.ID, sp core.Space, kind core.AgentKind, l agent.Launch, req agent.TypedRequest, done func(agent.TypedLaunch, error)) {
@@ -75,6 +78,14 @@ func (s *remEnvTypedShell) start(pane core.ID, sp core.Space, kind core.AgentKin
 	h := s.h
 	if now, ok := a.State.RemEnv(h.ID); ok {
 		h = now
+	}
+	if _, _, serves := agent.BoxServe(kind); serves {
+		s.startTypedOpencode(pane, sp, h, kind, l, req, done)
+		return
+	}
+	if kind != core.AgentClaude {
+		s.startTypedCodex(pane, sp, h, kind, l, req, done)
+		return
 	}
 	settings, mcp := remEnvTypedFlags(req.Files, h.Tools && a.remEnvToolsOn(sp))
 	if len(settings) == 0 {

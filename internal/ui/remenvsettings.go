@@ -769,6 +769,9 @@ func (u *UI) remEnvPageRows(gtx layout.Context, b *settingsview.PageRows, h core
 				if s.away != "" {
 					return u.DisabledRowButton(gtx, "btn:remenv-rolling-now", "Restart Now…", s.away)
 				}
+				if off := u.RollingNowOff(h.ID); off != "" {
+					return u.DisabledRowButton(gtx, "btn:remenv-rolling-now", "Restart Now…", off)
+				}
 				return u.RowButton(gtx, &s.rollingNow, "btn:remenv-rolling-now", "Restart Now…")
 			})
 		}

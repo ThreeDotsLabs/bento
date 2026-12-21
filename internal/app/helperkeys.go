@@ -6,6 +6,7 @@ import (
 
 	"context"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -25,12 +26,16 @@ func (a *App) tickHelperKeys() {
 		return
 	}
 	wants := a.helperKeyWants()
+	a.readCarriedForHelper(wants)
+	_, carriedGen := a.keys.carriedSignIns.Tokens()
 	var b strings.Builder
 	b.WriteString(strconv.Itoa(h.keysGen))
 	b.WriteString("|")
 	b.WriteString(strconv.Itoa(a.renewedGen()))
 	b.WriteString("|")
 	b.WriteString(strconv.Itoa(a.terminalSignInGen()))
+	b.WriteString("|")
+	b.WriteString(strconv.Itoa(carriedGen))
 	for _, w := range wants {
 		b.WriteString(w.sig)
 	}
@@ -101,6 +106,7 @@ type keyWant struct {
 	b               keyBinding
 	budgeted        bool
 	mcp             *mcpWant
+	carries         []string
 }
 
 type mcpWant struct {
@@ -114,6 +120,7 @@ func (a *App) helperKeyWants() []keyWant {
 		return nil
 	}
 	for _, p := range a.State.KeptPanes() {
+		from := len(wants)
 		budgeted := a.budgetHolds(p.ID)
 		if budgeted && !a.helperCounts() {
 			wants = append(wants, keyWant{sig: "|held:" + p.HelperTerm})
@@ -136,8 +143,45 @@ func (a *App) helperKeyWants() []keyWant {
 				sig: "|" + p.HelperTerm + "|" + string(b.account.ID) + "|" + kind + "|" + b.account.Name + "|" + g.URL + "|" + g.Opus + "|" + g.Sonnet + "|" + g.Haiku + "|" + g.Model + "|" + fmt.Sprint(b.net, budgeted)})
 		}
 		wants = append(wants, a.helperMCPWants(p.ID, p.HelperTerm)...)
+		a.keys.mu.Lock()
+		r, shell := a.keys.tunnels[p.ID]
+		a.keys.mu.Unlock()
+		if shell {
+			wants = append(wants, keyWant{term: p.HelperTerm, kind: helper.KeyTunnel, b: keyBinding{net: r},
+				sig: "|tunnel|" + p.HelperTerm + "|" + fmt.Sprint(r)})
+		}
+		a.keys.mu.Lock()
+		carries := a.keys.carried[p.ID]
+		a.keys.mu.Unlock()
+		for i := from; i < len(wants) && len(carries) > 0; i++ {
+			wants[i].carries = carries
+			wants[i].sig += "|carries:" + strings.Join(carries, ",")
+		}
 	}
 	return wants
+}
+
+const helperCarriedEvery = 10 * time.Minute
+
+func (a *App) readCarriedForHelper(wants []keyWant) {
+	h := &a.helperRun
+	if h.carriedReading || !slices.ContainsFunc(wants, func(w keyWant) bool { return len(w.carries) > 0 }) {
+		return
+	}
+	now := a.clock()
+	if !a.keys.carriedSignIns.Due(now, helperCarriedEvery) {
+		return
+	}
+	h.carriedReading = true
+	read, l := a.ExportOpencodeCredentials, a.opencodeMacLaunch()
+	a.background(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := a.keys.carriedSignIns.Read(ctx, now, now.Add(opencodeTokensFor), read, l); err != nil {
+			slog.Info("reading this Mac's sign-ins for bento's daemon", "err", err)
+		}
+		a.post(func() { h.carriedReading = false })
+	})
 }
 
 func (a *App) helperMCPWants(pane core.ID, term string) []keyWant {
@@ -189,10 +233,19 @@ func (a *App) keptKeys(ctx context.Context, wants []keyWant) helper.KeptKeys {
 		if w.kind == "" || w.b.refused != nil {
 			continue
 		}
+		if len(w.carries) > 0 && kk.Carried == nil {
+			for _, t := range a.carriedTokens() {
+				kk.Carried = append(kk.Carried, helper.CarriedSignIn{ID: t.ID, Access: t.Access, ExpiresAt: t.Ends})
+			}
+		}
+		if w.kind == helper.KeyTunnel {
+			kk.Keys = append(kk.Keys, helper.KeptKey{Term: w.term, Kind: w.kind, Net: w.b.net, Carries: w.carries})
+			continue
+		}
 		acc, g := w.b.account, w.b.account.Gateway
 		k := helper.KeptKey{Term: w.term, Kind: w.kind, Base: a.proxyBase(acc),
 			Opus: g.Opus, Sonnet: g.Sonnet, Haiku: g.Haiku, Name: acc.Name, Net: w.b.net,
-			Budgeted: w.budgeted, UsageAccount: string(acc.ID)}
+			Budgeted: w.budgeted, UsageAccount: string(acc.ID), Carries: w.carries}
 		if w.kind == helper.KeyPassive {
 		} else if acc.Way == core.WayTerminal {
 			si, err := a.terminalSignInOf(ctx, acc)

@@ -222,6 +222,10 @@ func CodexMCPCallback(hookURL string) func(context.Context, CodexEffectiveMCP) (
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
+			why, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<10))
+			if reason := strings.TrimSpace(string(why)); reason != "" {
+				return setup, fmt.Errorf("bento refused this session's MCP startup: %s (%s)", reason, resp.Status)
+			}
 			return setup, fmt.Errorf("bento refused this session's MCP startup (%s)", resp.Status)
 		}
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&setup); err != nil {

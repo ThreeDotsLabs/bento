@@ -52,9 +52,6 @@ func (a *applier) continueByHand(c ContinueByHand) error {
 		return ValidationError{"closing claude here is for a copy that goes on another machine"}
 	}
 	if c.RemEnv != "" {
-		if why := a.s.ContinueToRemEnvRefused(c.PaneID); why != "" {
-			return ValidationError{why}
-		}
 		h := a.s.remEnv(c.RemEnv)
 		switch {
 		case h == nil:

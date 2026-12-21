@@ -1095,7 +1095,8 @@ func (v *DiffPane) mdCodeRow(u *CodeView, gtx layout.Context, id string, st *MdS
 	}
 	tgtx := gtx
 	tgtx.Constraints = layout.Constraints{Max: image.Pt(max(boxW-2*padX, 0), gtx.Constraints.Max.Y)}
-	spans := codeSpans(u.MdRef().text(id).codeTokens(r.Block.Lang, drawn), st.Mono, size)
+	block := u.MdRef().codeBlock(u.MdRef().text(id), r.Block.Lang, r.Block.Text)
+	spans := CodeProseSpans(drawn, lineOf(block, r.index), st.Mono, size, st.CodeComment)
 	lead := u.mdLead(gtx, st.Mono, size, st.Pre.Line)
 	if stems := u.StemTable(gtx, st.Mono, size); stems != nil {
 		lead.Cell, lead.Stems = u.strut(gtx, st.Mono, size).advance.Ceil(), stems

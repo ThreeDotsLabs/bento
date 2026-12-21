@@ -36,8 +36,10 @@ type SettingsView struct {
 	Host
 	Concierge    ConciergeView
 	ConciergeSrc ConciergeSource
+	langOrder    LangOrderSource
 	SbTabs       map[core.ID]*uiview.SandboxTab
 	repoMems     map[core.ID]*repoMem
+	fileBand     fileBandState
 	CreateListSt CreateListState
 	McpSrc       MCPSource
 	Mcpv         McpViews
@@ -57,6 +59,7 @@ type SettingsView struct {
 type Host interface {
 	RollingRowWords(place core.ID) (string, bool)
 	AskForceRolling(place, pane core.ID)
+	RollingNowOff(place core.ID) string
 	HelperWaitsWords() string
 	DaemonRow() core.DaemonRow
 	SecureInputHere() bool
@@ -293,6 +296,7 @@ type Host interface {
 	SignInPress(c *uiview.SignInControls, v uiview.SignInView, now time.Time)
 	SignInState(gtx layout.Context, id string, v uiview.SignInView) layout.Dimensions
 	SignInProblem(id core.ID) string
+	OwnSignIns(id core.ID) []core.ProviderConnection
 	SignInViewOf(url string, name string, now time.Time) uiview.SignInView
 	Sink() *uiview.Sink
 	RunCommand(cmd core.Command)

@@ -97,9 +97,10 @@ type langSession struct {
 }
 
 type navResult struct {
-	locs []lang.Location
-	done bool
-	err  string
+	locs    []lang.Location
+	done    bool
+	err     string
+	loading []string
 }
 
 type semEntry struct {
@@ -107,7 +108,10 @@ type semEntry struct {
 	spans    [][]highlight.Span
 	inflight bool
 	ok       bool
+	failed   time.Time
 }
+
+const semAgain = 2 * time.Second
 
 type arrowEntry struct {
 	version  uint64
@@ -126,17 +130,26 @@ type ladderEntry struct {
 }
 
 type langServers struct {
-	mu           sync.Mutex
-	binaries     map[string]*langBinary
-	remKept      map[string]bool
-	sessions     map[string]*langSession
-	setups       map[projectKey]*projectRun
-	results      map[int]*navResult
-	last         int
-	sem          map[string]*semEntry
-	arrows       map[string]*arrowEntry
-	ladders      map[string]*ladderEntry
-	symbols      map[int]*navResult
+	mu          sync.Mutex
+	binaries    map[string]*langBinary
+	remKept     map[string]bool
+	sessions    map[string]*langSession
+	setups      map[projectKey]*projectRun
+	results     map[int]*navResult
+	last        int
+	sem         map[string]*semEntry
+	arrows      map[string]*arrowEntry
+	ladders     map[string]*ladderEntry
+	symbols     map[int]*navResult
+	hovers      map[int]*hoverResult
+	formats     map[int]*formatResult
+	classes     map[string]*classFile
+	classesReal struct {
+		mu      sync.Mutex
+		of, dir string
+	}
+	cancels      map[int]context.CancelCauseFunc
+	took         map[string][]time.Duration
 	logsAt       time.Time
 	gets         map[server.Runtime]*langGet
 	runtimes     []lang.Download
@@ -156,6 +169,9 @@ func (a *App) LangStatus(wt core.ID, path string) lang.Status {
 	st := lang.Status{Language: l.Name, State: "none"}
 	if l.Server == nil {
 		return st
+	}
+	if cs, ok := a.classLangStatus(st, path); ok {
+		return cs
 	}
 	head := lang.Head(l)
 	st.Server, st.Title, st.Group = l.Server.Name(), lang.TitleOf(l.Server), lang.GroupName(l)
@@ -211,6 +227,7 @@ func (a *App) LangStatus(wt core.ID, path string) lang.Status {
 	}
 	st.State, st.Detail, st.Folders = s.state, s.detail, len(s.folders)
 	st.Output = s.output
+	st.Can = canOf(s)
 	a.langStatusProblemLocked(&st, s)
 	if st.Problem != "" || st.State == "failed" {
 		st.Fix = a.langFixLocked(s)
@@ -802,7 +819,11 @@ func langOutput(err error) string {
 
 func (a *App) OpenDocument(wt core.ID, path, text string) {
 	l := lang.ForPath(path)
-	if a.langOff(l) || a.inClassFiles(path) {
+	if a.langOff(l) {
+		return
+	}
+	if a.inClassFiles(path) {
+		a.openClassFile(path, text)
 		return
 	}
 	sp, w, ok := a.worktreeOf(wt)
@@ -904,6 +925,9 @@ func waitSent(sent <-chan struct{}) {
 }
 
 func (a *App) ChangeDocument(wt core.ID, path, text string) {
+	if a.inClassFiles(path) {
+		return
+	}
 	s, d, _, uri := a.docOf(wt, path)
 	if s == nil || d == nil {
 		return
@@ -917,6 +941,9 @@ func (a *App) ChangeDocument(wt core.ID, path, text string) {
 }
 
 func (a *App) SavedDocument(wt core.ID, path string) {
+	if a.inClassFiles(path) {
+		return
+	}
 	s, d, c, uri := a.docOf(wt, path)
 	if d == nil || c == nil {
 		return
@@ -927,6 +954,10 @@ func (a *App) SavedDocument(wt core.ID, path string) {
 }
 
 func (a *App) CloseDocument(wt core.ID, path string) {
+	if a.inClassFiles(path) {
+		a.closeClassFile(path)
+		return
+	}
 	s, d, c, uri := a.docOf(wt, path)
 	if s == nil || d == nil {
 		return
@@ -949,6 +980,9 @@ func (a *App) docOf(wt core.ID, path string) (*langSession, *langDoc, *lsp.Clien
 	l := lang.ForPath(path)
 	if l.Server == nil {
 		return nil, nil, nil, ""
+	}
+	if a.inClassFiles(path) {
+		return a.classDocOf(path)
 	}
 	sp, w, ok := a.worktreeOf(wt)
 	if !ok {
@@ -999,10 +1033,15 @@ func (a *App) Navigate(kind lang.Kind, wt core.ID, path string, line, col int) i
 		return id
 	}
 	pos, sent := d.position(line, col), d.sent
+	member := ""
+	if kind != lang.References {
+		member = d.wordAt(line, col)
+	}
+	asked := time.Now()
+	ctx, done := a.askContext(id, s, navWithin)
 	a.background(func() {
+		defer done()
 		waitSent(sent)
-		ctx, cancel := context.WithTimeout(context.Background(), navWithin)
-		defer cancel()
 		var locs []lsp.Location
 		var err error
 		switch kind {
@@ -1012,22 +1051,30 @@ func (a *App) Navigate(kind lang.Kind, wt core.ID, path string, line, col int) i
 			locs, err = c.TypeDefinition(ctx, uri, pos)
 		case lang.Implementation:
 			locs, err = c.Implementation(ctx, uri, pos)
+			if err == nil && len(locs) > 0 {
+				if defs, derr := c.Definition(ctx, uri, pos); derr == nil {
+					locs = withoutPlaces(locs, defs)
+				}
+			}
 		case lang.References:
 			locs, err = c.References(ctx, uri, pos, true)
 		}
 		if err == nil && s.remEnv == "" {
 			var cerr error
-			locs, cerr = classFiles(ctx, a.Files, a.classFilesDir(), c, locs)
+			locs, cerr = classFilesOf(ctx, a.Files, a.classFilesDir(), c, locs, member)
 			if cerr != nil && len(locs) == 0 {
 				err = cerr
 			}
 		}
 		out := outsideOnRemEnv(s, kind, locs, a.locationsOf(s, locs))
+		if err == nil {
+			a.noteTook(s, kind.String(), time.Since(asked))
+		}
 		a.post(func() {
 			a.lang.mu.Lock()
 			r.locs, r.done = out, true
 			if err != nil {
-				r.err = navFailed(err, lang.TitleOf(s.adapter))
+				r.err = askFailed(ctx, err, lang.TitleOf(s.adapter), navWithin)
 			}
 			a.lang.mu.Unlock()
 		})
@@ -1153,11 +1200,18 @@ func (a *App) Symbols(query string) int {
 	var clients []*lsp.Client
 	var of []*langSession
 	for _, s := range a.lang.sessions {
-		if s.space == a.State.ActiveSpaceID && s.client != nil && s.ready {
+		if s.space != a.State.ActiveSpaceID {
+			continue
+		}
+		if s.client != nil && s.ready {
 			clients = append(clients, s.client)
 			of = append(of, s)
 		}
+		if symbolsLoading(s) {
+			r.loading = append(r.loading, a.langWhoLocked(s))
+		}
 	}
+	slices.Sort(r.loading)
 	a.lang.mu.Unlock()
 	if len(clients) == 0 || strings.TrimSpace(query) == "" {
 		a.lang.mu.Lock()
@@ -1215,17 +1269,17 @@ func (a *App) Symbols(query string) int {
 
 const maxArchivedSymbols = 30
 
-func (a *App) SymbolResult(id int) ([]lang.Location, bool, string) {
+func (a *App) SymbolResult(id int) ([]lang.Location, bool, string, []string) {
 	a.lang.mu.Lock()
 	defer a.lang.mu.Unlock()
 	r, ok := a.lang.symbols[id]
 	if !ok {
-		return nil, true, ""
+		return nil, true, "", nil
 	}
 	if r.done {
 		delete(a.lang.symbols, id)
 	}
-	return r.locs, r.done, r.err
+	return r.locs, r.done, r.err, r.loading
 }
 
 func symbolKind(k int) string {
@@ -1299,7 +1353,7 @@ func (a *App) SemanticSpans(wt core.ID, path string, version uint64) ([][]highli
 		a.lang.sem = map[string]*semEntry{}
 	}
 	e, ok := a.lang.sem[key]
-	if ok && e.version == version {
+	if ok && e.version == version && (e.ok || e.inflight || a.now().Sub(e.failed) < semAgain) {
 		spans, done := e.spans, e.ok
 		a.lang.mu.Unlock()
 		return spans, done
@@ -1314,7 +1368,9 @@ func (a *App) SemanticSpans(wt core.ID, path string, version uint64) ([][]highli
 	c, d, uri, ready := a.clientFor(wt, path)
 	if !ready || !a.serverHasSemantic(wt, path) {
 		a.lang.mu.Lock()
-		e.inflight = false
+		if a.lang.sem[key] == e {
+			delete(a.lang.sem, key)
+		}
 		a.lang.mu.Unlock()
 		return nil, false
 	}
@@ -1326,11 +1382,14 @@ func (a *App) SemanticSpans(wt core.ID, path string, version uint64) ([][]highli
 		toks, err := c.SemanticTokensFull(ctx, uri)
 		var spans [][]highlight.Span
 		if err == nil {
-			spans = semanticSpans(lsp.DecodeTokens(toks.Data, c.Legend()), lines)
+			spans = semanticSpans(lsp.DecodeTokens(toks.Data, c.Legend()), lines, variablesAreLocal(path))
 		}
 		a.post(func() {
 			a.lang.mu.Lock()
 			e.inflight, e.spans, e.ok = false, spans, err == nil
+			if err != nil {
+				e.failed = a.now()
+			}
 			a.lang.mu.Unlock()
 		})
 	})
@@ -1342,7 +1401,7 @@ func (a *App) serverHasSemantic(wt core.ID, path string) bool {
 	return l.Server != nil && l.Server.Capabilities().SemanticTokens
 }
 
-func semanticSpans(tokens []lsp.Token, lines []string) [][]highlight.Span {
+func semanticSpans(tokens []lsp.Token, lines []string, localVars bool) [][]highlight.Span {
 	spans := make([][]highlight.Span, len(lines))
 	for _, t := range tokens {
 		if t.Line >= len(lines) {
@@ -1351,7 +1410,7 @@ func semanticSpans(tokens []lsp.Token, lines []string) [][]highlight.Span {
 		text := lines[t.Line]
 		start := lsp.FromUTF16(text, t.StartChar)
 		end := lsp.FromUTF16(text, t.StartChar+t.Length)
-		kind, ok := semanticKind(t)
+		kind, ok := semanticKind(t, localVars)
 		if !ok || end <= start {
 			continue
 		}
@@ -1363,15 +1422,26 @@ func semanticSpans(tokens []lsp.Token, lines []string) [][]highlight.Span {
 	return spans
 }
 
-func semanticKind(t lsp.Token) (highlight.Kind, bool) {
+func variablesAreLocal(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".java", ".kt", ".kts":
+		return true
+	}
+	return false
+}
+
+func semanticKind(t lsp.Token, localVars bool) (highlight.Kind, bool) {
+	if slices.Contains(t.Modifiers, "deduced") {
+		return highlight.Plain, false
+	}
 	switch t.Type {
-	case "type", "struct", "interface", "class", "enum", "typeParameter":
+	case "type", "struct", "interface", "class", "enum", "typeParameter", "record", "concept":
 		return highlight.Type, true
-	case "function", "method":
+	case "function", "method", "annotationMember":
 		return highlight.Function, true
-	case "keyword":
+	case "keyword", "modifier":
 		return highlight.Keyword, true
-	case "string":
+	case "string", "regexp":
 		return highlight.String, true
 	case "number":
 		return highlight.Number, true
@@ -1381,15 +1451,26 @@ func semanticKind(t lsp.Token) (highlight.Kind, bool) {
 		return highlight.Operator, true
 	case "macro":
 		return highlight.Preproc, true
-	case "variable", "parameter", "property", "enumMember":
-		for _, m := range t.Modifiers {
-			if m == "readonly" || m == "defaultLibrary" {
-				return highlight.Constant, true
-			}
+	case "decorator":
+		return highlight.Attribute, true
+	case "enumMember", "builtinConstant":
+		return highlight.Constant, true
+	case "variable":
+		readonly := slices.Contains(t.Modifiers, "readonly")
+		local := localVars || slices.Contains(t.Modifiers, "local") || slices.Contains(t.Modifiers, "functionScope")
+		if readonly && !local {
+			return highlight.Constant, true
 		}
 		return highlight.Name, true
-	case "namespace":
+	case "property":
+		if slices.Contains(t.Modifiers, "readonly") && slices.Contains(t.Modifiers, "static") {
+			return highlight.Constant, true
+		}
 		return highlight.Name, true
+	case "parameter", "selfParameter", "clsParameter", "recordComponent":
+		return highlight.Name, true
+	case "namespace":
+		return highlight.Namespace, true
 	}
 	return highlight.Plain, false
 }

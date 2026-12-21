@@ -51,6 +51,7 @@ const (
 	TabRemEnvConversation = "conversation"
 	TabCommit             = "commit"
 	TabShow               = "show"
+	TabWhatsNew           = "whats_new"
 )
 
 const (

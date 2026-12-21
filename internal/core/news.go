@@ -151,6 +151,7 @@ type HistoryEntry struct {
 	PaneID    ID        `json:"paneId,omitempty"`
 	Gone      string    `json:"gone,omitempty"`
 	Seen      bool      `json:"seen,omitempty"`
+	Quiet     bool      `json:"quiet,omitempty"`
 	Asks      bool      `json:"asks,omitempty"`
 }
 
@@ -725,7 +726,7 @@ func (s *State) PRMuted(k PRKey) bool { return slices.Contains(s.MutedPRs, k) }
 func (s *State) HistoryNew() (n int, waiting bool) {
 	var stacks []ID
 	for _, e := range s.History {
-		if !e.Unseen() {
+		if !e.Unseen() || e.Quiet {
 			continue
 		}
 		waiting = waiting || e.Waiting()

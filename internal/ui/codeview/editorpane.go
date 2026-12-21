@@ -171,23 +171,33 @@ type EditorState struct {
 		starts  [][]int
 		hang    []int
 	}
-	colDrag         bool
-	colAnchor       buffer.Pos
-	colMoved        bool
-	docOpen         bool
-	docVersion      uint64
-	nav             *navRequest
-	sem             [][]highlight.Span
-	semVer          uint64
-	semSpansGen     uint64
-	vim             vimState
-	vimChipBtn      kit.ActionClick
-	vimMenu         menus.Menu
-	vimUndoOnTurnOn int
-	vimWasOn        bool
+	colDrag              bool
+	colAnchor            buffer.Pos
+	colMoved             bool
+	docOpen              bool
+	docVersion           uint64
+	nav                  *navRequest
+	format               *formatRequest
+	saving               *formatSave
+	formatSaid           statusWord
+	docs                 *docsPopup
+	fail                 *askFail
+	waitRestart, waitLog widget.Clickable
+	sem                  [][]highlight.Span
+	semVer               uint64
+	semSpansGen          uint64
+	semServer            [][]highlight.Span
+	semStale             bool
+	vim                  vimState
+	vimChipBtn           kit.ActionClick
+	vimMenu              menus.Menu
+	vimUndoOnTurnOn      int
+	vimWasOn             bool
 
-	menu     menus.Menu
-	menuLine int
+	menu       menus.Menu
+	menuLine   int
+	menuWord   buffer.Pos
+	menuOnWord bool
 
 	blame       blameView
 	past        *EditorState
@@ -648,6 +658,10 @@ func (st *EditorState) Dirty() bool {
 }
 
 func (v *EditorPane) save(u *CodeView, st *EditorState) bool {
+	return v.saveAs(u, st, true)
+}
+
+func (v *EditorPane) saveAs(u *CodeView, st *EditorState, format bool) bool {
 	if u.EditorSrc() == nil || st.Buf == nil || st.SavePending {
 		return true
 	}
@@ -659,6 +673,15 @@ func (v *EditorPane) save(u *CodeView, st *EditorState) bool {
 	if !st.Dirty() && !st.missing {
 		return true
 	}
+	if format && v.formatAtSave(u, st) {
+		st.SavePending, st.SaveErr = true, ""
+		return true
+	}
+	v.write(u, st)
+	return true
+}
+
+func (v *EditorPane) write(u *CodeView, st *EditorState) {
 	st.SavePending, st.SaveErr = true, ""
 	st.savedVersion = st.Buf.Version()
 	v.reportThreadMoves(u, st)
@@ -673,7 +696,6 @@ func (v *EditorPane) save(u *CodeView, st *EditorState) bool {
 		}
 		u.LangSrc.SavedDocument(st.Wt, st.Path)
 	}
-	return true
 }
 
 func (v *EditorPane) followSave(u *CodeView, st *EditorState) {
@@ -683,7 +705,7 @@ func (v *EditorPane) followSave(u *CodeView, st *EditorState) {
 }
 
 func (v *EditorPane) landSave(u *CodeView, st *EditorState) (failed string) {
-	if !st.SavePending || u.EditorSrc() == nil {
+	if !st.SavePending || u.EditorSrc() == nil || st.saving != nil {
 		return ""
 	}
 	saving, msg, _ := u.EditorSrc().SaveState(st.Wt, st.Path)
@@ -715,7 +737,7 @@ func (v *EditorPane) autosave(u *CodeView, st *EditorState, gtx layout.Context, 
 		return
 	case core.AutosaveDelay:
 		if due := st.lastEdit.Add(autosaveDelay); !gtx.Now.Before(due) {
-			v.save(u, st)
+			v.saveAs(u, st, false)
 		} else {
 			u.WakeAt(due)
 		}
@@ -732,7 +754,7 @@ func (v *EditorPane) autosave(u *CodeView, st *EditorState, gtx layout.Context, 
 		case u.State().WindowAway, !shown:
 			v.save(u, st)
 		case !st.lastEdit.IsZero() && !gtx.Now.Before(st.lastEdit.Add(uiview.AutosaveIdle)):
-			v.save(u, st)
+			v.saveAs(u, st, false)
 		case !st.lastEdit.IsZero():
 			u.WakeAt(st.lastEdit.Add(uiview.AutosaveIdle))
 		}
@@ -758,6 +780,7 @@ func (v *EditorPane) Tick(u *CodeView, gtx layout.Context) {
 		activePane = tab.Active().ID
 	}
 	v.closing = slices.DeleteFunc(v.closing, func(st *EditorState) bool {
+		v.pollFormatSave(u, st)
 		v.followSave(u, st)
 		return !st.SavePending
 	})
@@ -770,6 +793,7 @@ func (v *EditorPane) Tick(u *CodeView, gtx layout.Context) {
 			if st.Path != "" && u.EditorSrc() != nil {
 				u.EditorSrc().UnwatchFile(st.Wt, st.Path)
 			}
+			st.dropNav()
 			v.closeDocument(u, st)
 			delete(v.States, id)
 			continue
@@ -777,6 +801,7 @@ func (v *EditorPane) Tick(u *CodeView, gtx layout.Context) {
 		if st.Buf == nil {
 			continue
 		}
+		v.pollFormatSave(u, st)
 		v.followSave(u, st)
 		v.sync(u, st, gtx)
 		shown := id == activePane
@@ -835,6 +860,7 @@ func (v *EditorPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, p
 	v.openDocument(u, st)
 	v.syncDocument(u, st, gtx)
 	v.pollNav(u, st, wt, gtx)
+	v.pollFormat(u, st, gtx)
 	v.prefetchLadder(u, st)
 	if on := u.VimOn(); on != st.vimWasOn {
 		st.vimWasOn = on
@@ -948,6 +974,9 @@ func (v *EditorPane) MenuItems(u *CodeView, st *EditorState, wt core.Worktree) [
 func (v *EditorPane) baseMenuItems(u *CodeView, st *EditorState, wt core.Worktree) []menus.MenuItem {
 	annotate := menus.MenuItem{Id: "editor-annotate", Label: "Annotate with Git Blame", Hint: u.Hint(keymap.EditorAnnotate), Of: keymap.EditorAnnotate,
 		Ticked: st.blame.on, Disabled: !v.canBlame(u, st), Action: func() { v.toggleBlame(u, st) }}
+	if annotate.Disabled {
+		annotate.Line = v.blameWhy(u, st)
+	}
 	annotate = u.NeedsGitAt(wt.ID, annotate)
 	wrap := menus.MenuItem{Id: "editor-soft-wrap", Label: "Soft-Wrap Lines", Hint: u.Hint(keymap.EditorSoftWrap), Of: keymap.EditorSoftWrap, Ticked: u.editorWraps(st), TickSlot: true, Action: func() { u.toggleEditorWrap(st) }}
 	if st.rev != "" {
@@ -966,14 +995,17 @@ func (v *EditorPane) baseMenuItems(u *CodeView, st *EditorState, wt core.Worktre
 		{Id: "editor-copy", Label: "Copy", Hint: u.Hint(keymap.EditCopy), Of: keymap.EditCopy, Action: func() { v.Copy(u, st) }},
 		{Id: "editor-paste", Label: "Paste", Hint: keymap.Spell("⌘V"), Action: func() { st.wantPaste = true }},
 		{Id: "editor-select-all", Label: "Select All", Hint: u.Hint(keymap.EditSelectAll), Of: keymap.EditSelectAll, Action: func() { st.SelectAll() }},
+		menus.Separator(),
 	}
+	items = append(items, v.reformatItems(u, st)...)
+	items = append(items, menus.Separator())
 	if touched := st.changesTouched(); v.anyRangeSelected(st) && len(touched) > 1 {
-		items = append(items, menus.Separator(),
+		items = append(items,
 			menus.MenuItem{Id: "editor-rollback-change", Label: fmt.Sprintf("Rollback %d Selected Changes", len(touched)), Hint: u.Hint(keymap.EditorRollbackLines), Of: keymap.EditorRollbackLines,
 				Action: func() { v.rollbackChanges(u, st, touched, time.Now()) }},
 			menus.Separator())
 	} else if i := st.menuChange(); i >= 0 {
-		items = append(items, menus.Separator(),
+		items = append(items,
 			menus.MenuItem{Id: "editor-show-change", Label: "Show Change", Action: func() { st.vcs.open, st.vcs.at = true, i }},
 			menus.MenuItem{Id: "editor-rollback-change", Label: "Rollback Change", Hint: u.Hint(keymap.EditorRollbackLines), Of: keymap.EditorRollbackLines,
 				Action: func() { v.rollbackChanges(u, st, []int{i}, time.Now()) }},

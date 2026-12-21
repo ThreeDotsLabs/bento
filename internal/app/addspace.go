@@ -56,10 +56,7 @@ func (a *App) readNewSpaceFacts(ctx context.Context, typed, dir string, seen new
 	if file, err := a.RepoSandbox(repo.Root); !missing && err == nil && file.HasSandbox {
 		f.Sandbox, f.ForProject = file.Sandbox, file.Shared
 	}
-	if f.Sandbox.On() && f.Sandbox.Network == core.NetUnset {
-		return core.NewSpaceFacts{}, analytics.WrapFailure(fmt.Errorf("New Space would ask for %s's network first: Settings' usual network isn't one it has. Add %s with New Space, or set the usual network in Settings › Sandboxing", f.Sandbox.Type.Name(), typed),
-			func(u *reportpb.Usage) { u.NewSpace.AddFailed.SandboxNetworkUnset++ })
-	}
+	f.Sandbox = sandbox.WithNetwork(f.Sandbox, a.State.Sandboxing.UsualNetwork)
 	f.Command = spaceconfig.DefaultAgent.Command
 	if cfg, err := filedConfig(a.Files, repo.Root); !missing && err == nil {
 		f.Command = cmp.Or(cfg.Agent.Command, f.Command)
@@ -136,7 +133,7 @@ func (a *App) addSpace(ctx context.Context, caller concierge.Caller, t concierge
 		return nil, refused
 	}
 	if words, ok := out.(string); ok && f.Waits > 0 {
-		out = words + "\nOnce added, its space.yml waits for the user: " + oswords.Say(f.WaitsWords()) + " They answer in Settings › " + name + " › Overview; you can propose it with apply_team_changes."
+		out = words + "\nOnce added, its space.yml needs the user's review: " + oswords.Say(f.WaitsWords()) + " They answer in Settings › " + name + " › Overview; you can propose it with apply_team_changes."
 	}
 	if words, ok := out.(string); ok && f.Inside != "" {
 		rel, _ := filepath.Rel(f.Inside, dir)

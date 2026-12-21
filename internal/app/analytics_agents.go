@@ -81,6 +81,7 @@ func (a *App) agentUp(now time.Time, p core.Pane) {
 	if restart {
 		a.Analytics.CountBy(actor, func(u *reportpb.Usage) { u.Agents.Restart.Ok++ })
 	}
+	a.waitReady(now, p, actor, p.Starting.Began)
 }
 
 func startedProgram(name string) func(*reportpb.Usage) {
@@ -239,13 +240,16 @@ func (a *App) trackStartAsks(e core.Event) {
 		for _, id := range ev.PaneIDs {
 			delete(a.startsAsked, id)
 			delete(a.movesAsked, id)
+			delete(a.readyWaits, id)
 		}
 	case core.PaneClosed:
 		delete(a.startsAsked, ev.PaneID)
 		delete(a.movesAsked, ev.PaneID)
+		delete(a.readyWaits, ev.PaneID)
 	case core.PaneRestartRequested:
 		if _, _, p, ok := a.State.Pane(ev.PaneID); ok && p.Kind == core.PaneAgent {
 			a.askRestart(ev.PaneID)
+			a.countRestartCause(ev.Cause)
 		}
 	}
 }

@@ -52,12 +52,13 @@ type handHook struct {
 }
 
 type relaySecrets struct {
-	Ahead   [][]byte         `json:"ahead,omitempty"`
-	Keys    []helper.KeptKey `json:"keys,omitempty"`
-	CACert  []byte           `json:"ca_cert,omitempty"`
-	CAKey   []byte           `json:"ca_key,omitempty"`
-	SignIns []helper.SignIn  `json:"sign_ins,omitempty"`
-	MCP     []helper.KeptMCP `json:"mcp,omitempty"`
+	Ahead   [][]byte               `json:"ahead,omitempty"`
+	Keys    []helper.KeptKey       `json:"keys,omitempty"`
+	CACert  []byte                 `json:"ca_cert,omitempty"`
+	CAKey   []byte                 `json:"ca_key,omitempty"`
+	SignIns []helper.SignIn        `json:"sign_ins,omitempty"`
+	MCP     []helper.KeptMCP       `json:"mcp,omitempty"`
+	Carried []helper.CarriedSignIn `json:"carried,omitempty"`
 }
 
 const hookPrefix = "POST /hook/"
@@ -225,7 +226,7 @@ func (r *relay) freeze(successor bool) (remenvserver.Frozen, error) {
 	st.Since = r.since
 	kk := r.heldKeys()
 	sec.Keys, sec.CACert, sec.CAKey = kk.Keys, kk.CACert, kk.CAKey
-	sec.SignIns, sec.MCP = kk.SignIns, kk.MCP
+	sec.SignIns, sec.MCP, sec.Carried = kk.SignIns, kk.MCP, kk.Carried
 	if r.desk != nil {
 		st.Desk = r.desk.hand()
 	}
@@ -315,7 +316,7 @@ func resumeRelay(state, secrets []byte, kept map[string][]byte) (*relay, error) 
 	}
 	_, byTerm := hookTokens(kept)
 	r := startRelay(ln)
-	r.holdKeys(helper.KeptKeys{Keys: sec.Keys, CACert: sec.CACert, CAKey: sec.CAKey, SignIns: sec.SignIns, MCP: sec.MCP})
+	r.holdKeys(helper.KeptKeys{Keys: sec.Keys, CACert: sec.CACert, CAKey: sec.CAKey, SignIns: sec.SignIns, MCP: sec.MCP, Carried: sec.Carried})
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.told.Drop(st.Dropped)

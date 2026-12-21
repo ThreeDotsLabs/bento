@@ -31,6 +31,10 @@ const levelSegsMax = 8
 const levelPadMin unit.Dp = 5
 
 func (u *SettingsView) LevelTrack(gtx layout.Context, segs []widget.Clickable, tips []kit.Tooltip, ids, words []string, on int, arrows kit.Arrows, state string, tip func(int) string) layout.Dimensions {
+	return u.levelTrackIn(gtx, segs, tips, ids, words, on, arrows, state, tip, -1, "")
+}
+
+func (u *SettingsView) levelTrackIn(gtx layout.Context, segs []widget.Clickable, tips []kit.Tooltip, ids, words []string, on int, arrows kit.Arrows, state string, tip func(int) string, greyed int, why string) layout.Dimensions {
 	look := levelTrackLook
 	segH := u.SegHeight(gtx, look)
 	gtx.Constraints.Min = image.Point{}
@@ -51,9 +55,12 @@ func (u *SettingsView) LevelTrack(gtx layout.Context, segs []widget.Clickable, t
 			g := gtx
 			g.Constraints.Max.X = math.MaxInt32 / 2
 			var d layout.Dimensions
-			if tip != nil && i < len(tips) {
+			switch {
+			case i == greyed:
+				d = u.levelSegmentGreyed(g, look, segH, &segs[i], ids[i], words[i], why, i == on, true)
+			case tip != nil && i < len(tips):
 				d = u.levelSegmentTipped(g, look, segH, &segs[i], &tips[i], ids[i], words[i], i == on, tip, i)
-			} else {
+			default:
 				d = u.levelSegment(g, look, segH, &segs[i], ids[i], words[i], i == on)
 			}
 			calls[i], at[i] = m.Stop(), x
@@ -76,7 +83,7 @@ func (u *SettingsView) LevelTrack(gtx layout.Context, segs []widget.Clickable, t
 		st := op.Offset(image.Pt(at[i], inset)).Push(gtx.Ops)
 		calls[i].Add(gtx.Ops)
 		st.Pop()
-		if arrows == kit.ArrowMoves && kit.Moved(gtx, &segs[i], i == on) {
+		if arrows == kit.ArrowMoves && i != greyed && kit.Moved(gtx, &segs[i], i == on) {
 			hint := keymap.Spell("Space to set ") + words[i]
 			if tip != nil {
 				hint += " · " + tip(i)
@@ -107,12 +114,12 @@ func (u *SettingsView) levelSegment(gtx layout.Context, look uiview.SegLook, hei
 	})
 }
 
-func (u *SettingsView) levelSegmentGreyed(gtx layout.Context, look uiview.SegLook, height int, c *widget.Clickable, id, word, why string, lit bool) layout.Dimensions {
+func (u *SettingsView) levelSegmentGreyed(gtx layout.Context, look uiview.SegLook, height int, c *widget.Clickable, id, word, why string, lit, faint bool) layout.Dimensions {
 	return u.RingedInside(gtx, c, gtx.Dp(look.SegR), func(gtx layout.Context) layout.Dimensions {
 		return u.TipWith(gtx, id, why, "", kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
 			return u.GreyedMember(gtx, c, func(gtx layout.Context) layout.Dimensions {
 				return kit.LabelBox(gtx, id, func(gtx layout.Context) layout.Dimensions {
-					return u.levelSegmentInside(gtx, look, height, c, id, word, lit)
+					return u.levelSegmentInk(gtx, look, height, c, id, word, lit, faint)
 				})
 			})
 		})
@@ -126,6 +133,10 @@ func (u *SettingsView) levelSegmentFace(gtx layout.Context, look uiview.SegLook,
 }
 
 func (u *SettingsView) levelSegmentInside(gtx layout.Context, look uiview.SegLook, height int, c *widget.Clickable, id, word string, lit bool) layout.Dimensions {
+	return u.levelSegmentInk(gtx, look, height, c, id, word, lit, false)
+}
+
+func (u *SettingsView) levelSegmentInk(gtx layout.Context, look uiview.SegLook, height int, c *widget.Clickable, id, word string, lit, faint bool) layout.Dimensions {
 	semantic.SelectedOp(lit).Add(gtx.Ops)
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
@@ -133,8 +144,11 @@ func (u *SettingsView) levelSegmentInside(gtx layout.Context, look uiview.SegLoo
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			ink, font := theme.TextDim, theme.FontUIMedium
-			if lit {
+			switch {
+			case lit:
 				ink, font = theme.Text, theme.FontUIBold
+			case faint:
+				ink = theme.TextFaint
 			}
 			return layout.Inset{Left: look.PadX, Right: look.PadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min = image.Pt(0, height)

@@ -312,7 +312,7 @@ func (u *SettingsView) accountDetail(gtx layout.Context) layout.Dimensions {
 			u.AccountsSrc().TestAccount(a, "")
 		}
 	}
-	if p.signInAgain.Clicked(gtx) && u.AccountsSrc() != nil && !u.HeldInProposal() {
+	if p.signInAgain.Clicked(gtx) && u.AccountsSrc() != nil && !u.HeldInProposal() && u.State().ProgramMissing(a.Agent) == "" {
 		if err := u.dispatchNow(core.SignInAgain{AccountID: a.ID, From: core.SignInFromAccounts}); err != nil {
 			p.err = err.Error()
 		}
@@ -571,8 +571,13 @@ func (u *SettingsView) signedInBox(a core.Account) layout.Widget {
 					row := []layout.Widget{func(gtx layout.Context) layout.Dimensions {
 						return u.SmallButton(gtx, &p.whatGets, "btn:account-gets", "What the Agent Gets…", false)
 					}}
+					off := ""
 					if a.BrowserSignIn() {
+						off = u.State().ProgramMissing(a.Agent)
 						row = append(row, func(gtx layout.Context) layout.Dimensions {
+							if off != "" {
+								return u.DisabledRowButton(gtx, "btn:account-sign-in-again", "Sign In Again", off)
+							}
 							return u.SmallButton(gtx, &p.signInAgain, "btn:account-sign-in-again", "Sign In Again", false)
 						})
 					}
@@ -581,9 +586,16 @@ func (u *SettingsView) signedInBox(a core.Account) layout.Widget {
 							return u.SmallButton(gtx, &p.replace, "btn:account-replace-token", "Paste a New Key", false)
 						})
 					}
-					return buttonsThenEnd(gtx, 8, row, func(gtx layout.Context) layout.Dimensions {
-						return u.SmallButton(gtx, &p.test, "btn:account-test", "Test", false)
-					})
+					buttons := func(gtx layout.Context) layout.Dimensions {
+						return buttonsThenEnd(gtx, 8, row, func(gtx layout.Context) layout.Dimensions {
+							return u.SmallButton(gtx, &p.test, "btn:account-test", "Test", false)
+						})
+					}
+					if off == "" {
+						return buttons(gtx)
+					}
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(buttons), kit.Vspace(6),
+						layout.Rigid(u.Area("account-sign-in-again:off", u.detailNote(off))))
 				})
 			}),
 		}

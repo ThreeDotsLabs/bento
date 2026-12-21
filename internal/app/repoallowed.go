@@ -89,7 +89,7 @@ func (a *App) accountRefused(acc core.Account) error {
 }
 
 func (a *App) refuseStart(now time.Time, pane core.ID, sp core.Space, err error) {
-	a.apply(now, core.SetPaneSandbox{PaneID: pane, Sandbox: core.PaneSandbox{Type: sp.Sandbox.Type, Phase: core.PhaseBlocked, Problem: err.Error()}})
-	a.apply(now, core.SetPaneStart{PaneID: pane, Error: err.Error(), File: spacefile.Project.Rel()})
+	a.apply(now, core.SetPaneSandbox{PaneID: pane, Sandbox: core.PaneSandbox{Type: sp.Sandbox.Type, Phase: core.PhaseBlocked, Problem: err.Error(), Row: core.RowOf(err)}})
+	a.apply(now, core.SetPaneStart{PaneID: pane, Error: err.Error(), File: spacefile.Project.Rel(), Row: core.RowOf(err)})
 	a.agentStartFailed(pane, err)
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/lang/docs"
 )
 
 type Env struct {
@@ -162,10 +163,13 @@ type Preparer interface {
 }
 
 type (
-	Pinner       interface{ Pinned() string }
-	Titler       interface{ Title() string }
-	InstallNoter interface{ InstallNote() string }
-	Hinter       interface {
+	Pinner         interface{ Pinned() string }
+	Titler         interface{ Title() string }
+	Formatter      interface{ Formatter() string }
+	FormatterNoter interface{ FormatterNote() string }
+	DocsReader     interface{ ReadDocs(md string) docs.Docs }
+	InstallNoter   interface{ InstallNote() string }
+	Hinter         interface {
 		NothingFoundHint(fsys files.FS, root, where string) string
 	}
 )

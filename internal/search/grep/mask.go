@@ -32,6 +32,14 @@ func parseMask(s string) (mask, error) {
 	return m, nil
 }
 
+func MaskAllows(s string) (func(path string) bool, error) {
+	m, err := parseMask(s)
+	if err != nil {
+		return nil, err
+	}
+	return m.allows, nil
+}
+
 func (m mask) allows(p string) bool {
 	for _, g := range m.exclude {
 		if globMatch(g, p) {

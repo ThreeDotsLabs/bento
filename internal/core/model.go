@@ -36,8 +36,9 @@ type State struct {
 	Spaces             []Space `json:"spaces"`
 	Agents             []Agent `json:"agents"`
 
-	DemoUnfinished bool `json:"demoUnfinished,omitempty"`
-	DemoPlaying    bool `json:"-"`
+	DemoUnfinished        bool `json:"demoUnfinished,omitempty"`
+	FirstWindowUnanswered bool `json:"firstWindowUnanswered,omitempty"`
+	DemoPlaying           bool `json:"-"`
 
 	ActiveSpaceID    ID             `json:"activeSpaceId"`
 	ActiveWorktreeID ID             `json:"activeWorktreeId"`
@@ -362,6 +363,7 @@ type Settings struct {
 	FilesHideUnchanged    bool                  `json:"filesHideUnchanged,omitempty"`
 	ChangedLinesShown     bool                  `json:"changedLinesShown,omitempty"`
 	CommitsShown          bool                  `json:"commitsShown,omitempty"`
+	OwnBudgetsShown       bool                  `json:"ownBudgetsShown,omitempty"`
 	Channels              bool                  `json:"channels,omitempty"`
 	Editor                EditorSettings        `json:"editor,omitzero"`
 	BatchIntroDone        bool                  `json:"batchIntroDone,omitempty"`
@@ -432,55 +434,62 @@ func (s *AgentSort) UnmarshalJSON(b []byte) error {
 }
 
 type Space struct {
-	ID                 ID                   `json:"id"`
-	Name               string               `json:"name"`
-	Path               string               `json:"path"`
-	RepoPath           string               `json:"repoPath,omitempty"`
-	ForgeKind          ForgeKind            `json:"forgeKind,omitempty"`
-	ForgeHost          string               `json:"forgeHost,omitempty"`
-	Collapsed          bool                 `json:"collapsed"`
-	Worktrees          []Worktree           `json:"worktrees"`
-	LegacyAgentCommand string               `json:"agentCommand,omitempty"`
-	AgentRuns          AgentKind            `json:"agentRuns,omitempty"`
-	Sandbox            Sandbox              `json:"sandbox,omitzero"`
-	Team               TeamSettings         `json:"team,omitzero"`
-	Own                map[string]string    `json:"own,omitempty"`
-	LocalFinding       *LocalFinding        `json:"localFinding,omitempty"`
-	SandboxFiled       bool                 `json:"sandboxFiled,omitempty"`
-	SandboxFrom        SandboxSource        `json:"sandboxFrom,omitempty"`
-	SandboxRepo        *Sandbox             `json:"sandboxRepo,omitempty"`
-	SandboxRepoHash    string               `json:"sandboxRepoHash,omitempty"`
-	SandboxKept        string               `json:"sandboxKept,omitempty"`
-	ReviewProject      bool                 `json:"reviewProject,omitempty"`
-	TaskDraft          string               `json:"taskDraft,omitempty"`
-	TaskDraftImages    []PromptImage        `json:"taskDraftImages,omitempty"`
-	TaskDraftAt        time.Time            `json:"taskDraftAt,omitzero"`
-	CancelledStart     *NewWorktree         `json:"cancelledStart,omitempty"`
-	StartBack          *StartBack           `json:"startBack,omitempty"`
-	TaskModels         map[AgentKind]string `json:"taskModels,omitempty"`
-	TaskPlace          ID                   `json:"taskPlace,omitempty"`
-	TaskPlaceKept      bool                 `json:"taskPlaceKept,omitempty"`
-	Account            string               `json:"account,omitempty"`
-	AccountMine        bool                 `json:"accountMine,omitempty"`
-	Accounts           []Account            `json:"accounts,omitempty"`
-	AccountsSeen       map[string]string    `json:"accountsSeen,omitempty"`
-	MCP                MCPSettings          `json:"mcp,omitzero"`
-	MCPMine            []string             `json:"mcpMine,omitempty"`
-	GitHub             []GitHubGrantRow     `json:"github,omitempty"`
-	AgentToolsOff      bool                 `json:"agentToolsOff,omitempty"`
-	NewWorktreesOn     ID                   `json:"newWorktreesOn,omitempty"`
-	AlwaysForward      []int                `json:"alwaysForward,omitempty"`
-	LastForwards       []LastForward        `json:"lastForwards,omitempty"`
-	IgnoredChoices     []IgnoredChoice      `json:"ignoredChoices,omitempty"`
-	UnseenCommand      string               `json:"unseenCommand,omitempty"`
-	UnseenWhy          string               `json:"unseenWhy,omitempty"`
-	Run                string               `json:"run,omitempty"`
-	RunMine            bool                 `json:"runMine,omitempty"`
-	Icon               string               `json:"icon,omitempty"`
-	IconMine           bool                 `json:"iconMine,omitempty"`
-	Colour             string               `json:"colour,omitempty"`
-	ColourMine         bool                 `json:"colourMine,omitempty"`
-	NoGit              bool                 `json:"noGit,omitempty"`
+	ID                 ID                    `json:"id"`
+	Name               string                `json:"name"`
+	Path               string                `json:"path"`
+	RepoPath           string                `json:"repoPath,omitempty"`
+	ForgeKind          ForgeKind             `json:"forgeKind,omitempty"`
+	ForgeHost          string                `json:"forgeHost,omitempty"`
+	Collapsed          bool                  `json:"collapsed"`
+	Worktrees          []Worktree            `json:"worktrees"`
+	LegacyAgentCommand string                `json:"agentCommand,omitempty"`
+	AgentRuns          AgentKind             `json:"agentRuns,omitempty"`
+	Sandbox            Sandbox               `json:"sandbox,omitzero"`
+	Team               TeamSettings          `json:"team,omitzero"`
+	Own                map[string]string     `json:"own,omitempty"`
+	LocalFinding       *LocalFinding         `json:"localFinding,omitempty"`
+	FileError          *SpaceFileError       `json:"-"`
+	FileAside          string                `json:"-"`
+	SandboxFiled       bool                  `json:"sandboxFiled,omitempty"`
+	SandboxFrom        SandboxSource         `json:"sandboxFrom,omitempty"`
+	SandboxRepo        *Sandbox              `json:"sandboxRepo,omitempty"`
+	SandboxRepoHash    string                `json:"sandboxRepoHash,omitempty"`
+	SandboxKept        string                `json:"sandboxKept,omitempty"`
+	ReviewProject      bool                  `json:"reviewProject,omitempty"`
+	TaskDraft          string                `json:"taskDraft,omitempty"`
+	TaskDraftImages    []PromptImage         `json:"taskDraftImages,omitempty"`
+	TaskDraftAt        time.Time             `json:"taskDraftAt,omitzero"`
+	CancelledStart     *NewWorktree          `json:"cancelledStart,omitempty"`
+	StartBack          *StartBack            `json:"startBack,omitempty"`
+	TaskModels         map[AgentKind]string  `json:"taskModels,omitempty"`
+	TaskPlace          ID                    `json:"taskPlace,omitempty"`
+	TaskPlaceKept      bool                  `json:"taskPlaceKept,omitempty"`
+	Account            string                `json:"account,omitempty"`
+	AccountMine        bool                  `json:"accountMine,omitempty"`
+	Accounts           []Account             `json:"accounts,omitempty"`
+	AccountsSeen       map[string]string     `json:"accountsSeen,omitempty"`
+	MCP                MCPSettings           `json:"mcp,omitzero"`
+	MCPMine            []string              `json:"mcpMine,omitempty"`
+	GitHub             []GitHubGrantRow      `json:"github,omitempty"`
+	Changes            ChangeRules           `json:"changes,omitzero"`
+	CardTally          CardTally             `json:"cardTally,omitzero"`
+	AgentToolsOff      bool                  `json:"agentToolsOff,omitempty"`
+	NewWorktreesOn     ID                    `json:"newWorktreesOn,omitempty"`
+	AlwaysForward      []int                 `json:"alwaysForward,omitempty"`
+	LastForwards       []LastForward         `json:"lastForwards,omitempty"`
+	IgnoredChoices     []IgnoredChoice       `json:"ignoredChoices,omitempty"`
+	UnseenCommand      string                `json:"unseenCommand,omitempty"`
+	UnseenWhy          string                `json:"unseenWhy,omitempty"`
+	Run                string                `json:"run,omitempty"`
+	RunMine            bool                  `json:"runMine,omitempty"`
+	Icon               string                `json:"icon,omitempty"`
+	IconMine           bool                  `json:"iconMine,omitempty"`
+	Colour             string                `json:"colour,omitempty"`
+	ColourMine         bool                  `json:"colourMine,omitempty"`
+	NoGit              bool                  `json:"noGit,omitempty"`
+	KnownRepos         []string              `json:"knownRepos,omitempty"`
+	KnownReposRead     bool                  `json:"knownReposRead,omitempty"`
+	StartHooks         map[string]StartHooks `json:"startHooks,omitempty"`
 }
 
 type Notice struct {
@@ -554,15 +563,18 @@ type NoticeRow struct {
 }
 
 type Worktree struct {
-	ID           ID       `json:"id"`
-	Name         string   `json:"name,omitempty"`
-	NamedByHand  bool     `json:"namedByHand,omitempty"`
-	Earlier      []string `json:"earlierNames,omitempty"`
-	Branch       string   `json:"branch"`
-	Path         string   `json:"path"`
-	RemEnv       ID       `json:"remoteEnvironment,omitempty"`
-	RemEnvFolder string   `json:"remoteEnvironmentFolder,omitempty"`
-	LeftRemEnv   string   `json:"leftRemoteEnvironment,omitempty"`
+	ID           ID          `json:"id"`
+	Name         string      `json:"name,omitempty"`
+	NamedByHand  bool        `json:"namedByHand,omitempty"`
+	Earlier      []string    `json:"earlierNames,omitempty"`
+	Branch       string      `json:"branch"`
+	OwnBranch    string      `json:"ownBranch,omitempty"`
+	Path         string      `json:"path"`
+	Pushed       *PushRecord `json:"pushedByBento,omitempty"`
+	OpenedPRs    []PRRecord  `json:"openedPRs,omitempty"`
+	RemEnv       ID          `json:"remoteEnvironment,omitempty"`
+	RemEnvFolder string      `json:"remoteEnvironmentFolder,omitempty"`
+	LeftRemEnv   string      `json:"leftRemoteEnvironment,omitempty"`
 	TabStrip
 	Changes       Changes       `json:"changes,omitzero"`
 	Review        Review        `json:"review,omitzero"`
@@ -719,6 +731,7 @@ type Pane struct {
 	StartErrorConversation bool              `json:"-"`
 	StartErrorTools        bool              `json:"-"`
 	StartErrorWaits        bool              `json:"-"`
+	StartErrorRow          string            `json:"-"`
 	StartErrorAttach       bool              `json:"-"`
 	StartErrorStopped      bool              `json:"-"`
 	StartErrorOutput       string            `json:"-"`
@@ -733,6 +746,7 @@ type Pane struct {
 	NoEffort               string            `json:"-"`
 	MCP                    []MCPServerUse    `json:"-"`
 	Started                []CommandLine     `json:"-"`
+	Wrapped                bool              `json:"-"`
 	InSandbox              bool              `json:"inSandbox,omitempty"`
 	Sandbox                PaneSandbox       `json:"-"`
 	Starting               AgentStart        `json:"-"`
@@ -818,6 +832,7 @@ type Agent struct {
 	ActivityAt      time.Time          `json:"-"`
 	Prompting       bool               `json:"-"`
 	StartAsks       string             `json:"-"`
+	HookCheck       HookCheck          `json:"-"`
 	HeardAt         time.Time          `json:"-"`
 	StillSince      time.Time          `json:"-"`
 	Running         []string           `json:"running,omitempty"`

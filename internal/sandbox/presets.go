@@ -45,7 +45,7 @@ func Loosenings(sb core.Sandbox, image string) []Loosening {
 	}
 	if sb.Network == core.NetHost && sb.Type == core.SandboxVM {
 		out = append(out, Loosening{Line: "Host network: the VM's own network, its ports on your Mac's localhost", Short: "Host network", Opt: OptNetwork, Grant: core.GrantHostNetwork, Value: "host"})
-	} else if sb.Network == core.NetHost {
+	} else if sb.Network == core.NetHost && sb.Type == core.SandboxDocker {
 		out = append(out, Loosening{Line: "Host network: your Mac's localhost and your network", Short: "Host network", Opt: OptNetwork, Grant: core.GrantHostNetwork, Value: "host"})
 	}
 	if sb.Git == core.GitCommit {

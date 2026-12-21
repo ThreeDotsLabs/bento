@@ -129,7 +129,7 @@ Open Bento from Applications or your desktop’s menu, or run `bento` in a termi
 
 The first window offers a short demo of Bento. You can skip it and watch it later from Help›​then Watch the Demo. After it, the **Welcome to Bento!** screen has two ways to set Bento up:
 
-* **Set Up Everything with the Concierge**. The Concierge is an agent that sets up Bento for you. It asks about your projects and how you work, then puts every change on one list that you approve.
+* **Set Up Everything with the Concierge**. The Concierge is an agent that sets up Bento for you. It asks where your project is and what its agents should reach, then puts the project on a list that you approve, so your first agent can start. Once that agent works, it offers notifications, keys and the look, once.
 * **Do it yourself**. Pick **New Space…** and choose a folder with a git repository, or paste a repository URL and Bento clones it.
 
 ## How Bento updates {#how-bento-updates}

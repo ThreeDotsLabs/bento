@@ -54,6 +54,12 @@ func footEscOrClose(word string) footEntry {
 var footSettingsEsc = footEntry{id: "esc", keys: []key.Name{key.NameEscape}, wordOf: (*UI).settingsEscWord, press: (*UI).Escape,
 	alsoAction: keymap.CloseTab, alsoLit: func(u *UI) bool { return u.settingsBackWord() == "" }}
 
+var signInFootEsc = func() footEntry {
+	e := footEsc("Cancel")
+	e.lit = func(u *UI) bool { return !u.signInTermLive() }
+	return e
+}()
+
 func footReturn(word string) footEntry {
 	return footEntry{id: "return", keys: []key.Name{key.NameReturn}, word: word}
 }
@@ -100,7 +106,7 @@ var footPlaces = map[string]footSpec{
 	}},
 	"start":        {modal: "sheet", entries: []footEntry{footTab, footSpace, footEsc("Cancel")}},
 	"usage-while":  {modal: "sheet", entries: []footEntry{footTab, footSpace, footEsc("Cancel")}},
-	"sign-in":      {modal: "sign-in", entries: []footEntry{footTab, footSpace, footEsc("Cancel")}},
+	"sign-in":      {modal: "sign-in", entries: []footEntry{footTab, footSpace, signInFootEsc}},
 	"plan-sign-in": {modal: "sign-in", entries: []footEntry{footTab, footSpace, footEsc("Close")}},
 	"remenv-ssh":   {modal: "remote environment", entries: []footEntry{footTab, footEsc("Cancel")}},
 	"remenv-ask":   {modal: "remote environment", own: "layoutRemEnvAsk"},

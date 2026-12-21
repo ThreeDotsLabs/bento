@@ -35,7 +35,7 @@ func (a *App) goOnAnswered(now time.Time) {
 	panes := a.State.StoppedForFileAnswered()
 	for _, id := range panes {
 		if _, _, p, _ := a.State.Pane(id); p.Kind != core.PaneAgent || !a.boot.deferred {
-			a.apply(now, core.RestartPane{PaneID: id})
+			a.apply(now, core.RestartPane{PaneID: id, Cause: core.RestartAfterAnswer})
 			continue
 		}
 		a.apply(now, core.SetPaneStart{PaneID: id, At: now})
@@ -121,7 +121,7 @@ func (a *App) upgradeNotice(now time.Time) {
 			Body: oswords.Say("bento now asks before a repository's settings reach your Mac. What " + sp.Name + " used stays in use until you answer."), SpaceID: sp.ID, SpacePath: sp.Path}})
 		return
 	}
-	a.apply(now, core.AddNotice{Notice: core.Notice{Kind: core.FilesWaitNoticeKind, Title: fmt.Sprintf("%d spaces' files wait for you", len(waiting)),
+	a.apply(now, core.AddNotice{Notice: core.Notice{Kind: core.FilesWaitNoticeKind, Title: fmt.Sprintf("%d spaces' files need your review", len(waiting)),
 		Body: oswords.Say("bento now asks before a repository's settings reach your Mac. Each space asks once, and what it used stays in use until you answer."), SpaceID: waiting[0].ID, SpacePath: waiting[0].Path}})
 }
 

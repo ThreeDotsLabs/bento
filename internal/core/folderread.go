@@ -21,29 +21,52 @@ type FolderRead struct {
 }
 
 func FolderReadRow(shown, path, why string) ApprovalItem {
-	return ApprovalItem{Kind: KindFolderRead, Ref: "folder-read:" + path, Title: FolderReadHead(shown), Detail: FolderReadSub,
-		Params: map[string]string{FolderReadParamShown: shown, FolderReadParamPath: path, FolderReadParamWhy: why}}
+	it := ApprovalItem{Kind: KindFolderRead, Ref: "folder-read:" + path, Title: FolderReadTitle, Detail: FolderReadSub,
+		Params:   map[string]string{FolderReadParamShown: shown, FolderReadParamPath: path, FolderReadParamWhy: why},
+		Editable: []string{FolderReadParamShown}}
+	if shown == "" {
+		it.Problem = FolderReadEmpty
+	}
+	return it
 }
 
 const (
-	FolderReadSub   = "A folder that is not one of bento's spaces yet"
-	FolderReadWhat  = "Read, list and search text files, .env files too"
-	FolderReadNot   = "Can't change or run anything. Can't read outside this folder."
-	FolderReadNo    = "Don't Allow"
-	folderReadAllow = "Allow Reading "
+	FolderReadTitle   = "The Concierge wants to read your project's folder"
+	FolderReadSub     = "Pick the folder; it isn't one of bento's spaces yet"
+	FolderReadWhat    = "Read, list and search text files, .env files too"
+	FolderReadNot     = "Can't change or run anything. Can't read outside this folder."
+	FolderReadNo      = "Don't Allow"
+	folderReadAllow   = "Allow the Concierge to Read "
+	FolderReadEmpty   = "Type or choose a folder first"
+	FolderReadLooking = "bento is looking for the folder"
+	FolderReadLink    = "A git link isn't a folder on this Mac yet"
 )
 
-func FolderReadHead(shown string) string { return "Concierge wants to read " + shown }
+func FolderReadRelative(typed string) string { return typed + " is relative: write it from ~ or /" }
+
+func FolderReadNotThere(shown, nearest string) string {
+	return FolderMissing(shown) + ": the nearest folder that does is " + nearest
+}
+
+const FolderReadWhereAsked = "the folder you type or choose on the card, and the folders inside it"
 
 func FolderReadWhere(shown string) string {
 	return shown + " and the folders inside it; a symlink that points outside is not followed"
 }
 
 func FolderReadUntil(shown, name string) string {
+	if name == "" || name == "." || name == "/" {
+		name = "the folder"
+	}
 	return name + " is added as a space, or you close this conversation"
 }
 
-func FolderReadAllow(shown string) string { return folderReadAllow + shown }
+func FolderReadAllow(shown string) string {
+	if shown == "" {
+		shown = "the Folder"
+	}
+	return folderReadAllow + shown
+}
 
 func FolderReadWho(program string) string { return "The Concierge: " + program + " on this Mac" }
 

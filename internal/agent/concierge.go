@@ -25,6 +25,7 @@ type ConciergeLaunch struct {
 	Dir          string
 	Shell        string
 	HookURL      string
+	Hooks        HookTransport
 	MCPConfig    string
 	UserSettings string
 	ManagedMCP   bool
@@ -38,7 +39,7 @@ type ConciergeLaunch struct {
 var FileTools = []string{"Read", "Grep", "Glob"}
 
 func (l ConciergeLaunch) Args() []string {
-	return l.args(Launch{Files: l.FS, HookURL: l.HookURL, UserSettings: l.UserSettings, Key: l.Key}.Settings())
+	return l.args(Launch{Files: l.FS, HookURL: l.HookURL, Hooks: l.Hooks, UserSettings: l.UserSettings, Key: l.Key}.Settings())
 }
 
 func (l ConciergeLaunch) args(settings string) []string {
@@ -86,14 +87,14 @@ func withAdditionalDirs(settings string, dirs []string) string {
 }
 
 func (l ConciergeLaunch) CommandLine() string {
-	if l.AgentKind == core.AgentCodex {
+	if l.controlled() {
 		return l.SessionLaunch().Resolve(Provenance{}).Options().Args[1]
 	}
 	bin := strings.TrimSpace(l.Command)
 	if bin == "" || bin == "claude" {
 		bin = shellQuote(ResolveClaude(l.FS))
 	}
-	line := Launch{Files: l.FS, HookURL: l.HookURL, Key: l.Key}.MacKey().Prelude() + bin
+	line := Launch{Files: l.FS, HookURL: l.HookURL, Hooks: l.Hooks, Key: l.Key}.MacKey().Prelude() + bin
 	for _, a := range l.Args() {
 		line += " " + shellQuote(a)
 	}
@@ -104,8 +105,11 @@ func (l ConciergeLaunch) CommandLine() string {
 }
 
 func (l ConciergeLaunch) DisplayLine() string {
-	if l.AgentKind == core.AgentCodex {
+	switch l.AgentKind {
+	case core.AgentCodex:
 		return "codex · restricted tools · bento MCP only · account through bento"
+	case core.AgentOpencode:
+		return "opencode · bento's tools only · no plugins or settings of yours · bento's accounts or your OpenCode sign-in"
 	}
 	bin := strings.TrimSpace(l.Command)
 	if bin == "" {
@@ -151,7 +155,7 @@ func (l ConciergeLaunch) DisplayLine() string {
 }
 
 func (l ConciergeLaunch) Options() term.Options {
-	if l.AgentKind == core.AgentCodex {
+	if l.controlled() {
 		return l.SessionLaunch().Options()
 	}
 	shell := l.Shell
@@ -166,13 +170,17 @@ func (l ConciergeLaunch) Options() term.Options {
 	}
 }
 
+func (l ConciergeLaunch) controlled() bool {
+	return l.AgentKind == core.AgentCodex || l.AgentKind == core.AgentOpencode
+}
+
 func (l ConciergeLaunch) SessionLaunch() Launch {
 	command := strings.TrimSpace(l.Command)
 	if command == "" {
 		command = l.AgentKind.Name()
 	}
 	return Launch{Files: l.FS, AgentKind: l.AgentKind, Command: command, SessionID: l.SessionID, Resume: l.Resume, Dir: l.Dir, Shell: l.Shell,
-		PaneID: core.CallerConcierge, HookURL: l.HookURL, Key: l.Key, ToolsURL: l.ToolsURL, MCPConfig: l.MCPConfig,
+		PaneID: core.CallerConcierge, HookURL: l.HookURL, Hooks: l.Hooks, Key: l.Key, ToolsURL: l.ToolsURL, MCPConfig: l.MCPConfig,
 		Restricted: true, ProjectFiles: l.Files, NoTrack: l.NoTrack}
 }
 
@@ -180,7 +188,9 @@ func CheckProvider(fsys files.FS, kind core.AgentKind, command string) CheckResu
 	switch kind {
 	case core.AgentCodex:
 	case core.AgentOpencode:
-		return CheckOpencode(fsys, command)
+		res := CheckOpencode(fsys, command)
+		res.Restrictable = res.Found && res.Err == "" && (strings.TrimSpace(command) == "" || IsBareOpencode(command))
+		return res
 	default:
 		return CheckClaude(fsys, command)
 	}
@@ -207,6 +217,7 @@ type CheckResult struct {
 	Restrictable bool
 	NoEffort     bool
 	NoFork       bool
+	Missing      bool
 	Err          string
 }
 

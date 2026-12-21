@@ -3,7 +3,10 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/probe"
@@ -80,6 +83,7 @@ type DiskVolume struct {
 type TermSize struct{ Cols, Rows int }
 
 type ImageConfig struct {
+	ID         string
 	User       string
 	WorkingDir string
 	Env        []string
@@ -107,6 +111,31 @@ type OneShot struct {
 	Network    string
 	CapAdd     []string
 	Platform   string
+}
+
+func (o OneShot) Described() string {
+	var b strings.Builder
+	line := func(what, v string) {
+		if v != "" {
+			fmt.Fprintf(&b, "%-9s%s\n", what+":", v)
+		}
+	}
+	line("image", o.Image)
+	line("user", o.User)
+	line("command", strings.Join(append(slices.Clone(o.Entrypoint), o.Cmd...), " "))
+	for _, m := range o.Mounts {
+		v := string(m.Kind) + " " + m.Source + " at " + m.Target
+		if m.ReadOnly {
+			v += ", read-only"
+		}
+		if m.Why != "" {
+			v += " (" + m.Why + ")"
+		}
+		line("mount", v)
+	}
+	line("network", o.Network)
+	line("platform", o.Platform)
+	return b.String()
 }
 
 type ContainerState struct {

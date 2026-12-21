@@ -182,6 +182,7 @@ type ServerCapabilities struct {
 	WorkspaceSymbolProvider Provider        `json:"workspaceSymbolProvider"`
 	SelectionRangeProvider  Provider        `json:"selectionRangeProvider"`
 	FormattingProvider      Provider        `json:"documentFormattingProvider"`
+	RangeFormattingProvider Provider        `json:"documentRangeFormattingProvider"`
 	TypeHierarchyProvider   Provider        `json:"typeHierarchyProvider"`
 	SemanticTokensProvider  *struct {
 		Legend SemanticTokensLegend `json:"legend"`

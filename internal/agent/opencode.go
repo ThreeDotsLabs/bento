@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -12,6 +13,9 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/term"
+	"github.com/junegunn/go-shellwords"
 )
 
 const OpencodeMinVersion = "2.4.0"
@@ -42,6 +46,64 @@ func IsBareOpencode(command string) bool {
 	command = strings.TrimSpace(command)
 	return command == "opencode" || filepath.Base(command) == "opencode" && !strings.ContainsAny(command, " \t")
 }
+
+type OpencodeStart struct {
+	Program string
+	Auto    bool
+	Server  []string
+}
+
+func ParseOpencodeCommand(command string) (OpencodeStart, bool) {
+	args, ok := commandWords(command)
+	if !ok || filepath.Base(args[0]) != "opencode" {
+		return OpencodeStart{}, false
+	}
+	return opencodeFlags(args)
+}
+
+func opencodeFlags(args []string) (OpencodeStart, bool) {
+	t, ok := ParseTypedOpencode(args[1:])
+	if !ok || t.Folder != "" || t.Continue || t.Session != "" || t.Prompt != "" {
+		return OpencodeStart{}, false
+	}
+	return OpencodeStart{Program: args[0], Auto: t.Auto, Server: t.Screen}, true
+}
+
+func commandWords(command string) ([]string, bool) {
+	p := shellwords.NewParser()
+	p.ParseEnv, p.ParseBacktick = false, false
+	args, err := p.Parse(command)
+	return args, err == nil && p.Position == -1 && len(args) > 0
+}
+
+func (o OpencodeStart) Env() []string {
+	var env []string
+	for i := 0; i < len(o.Server); i++ {
+		switch o.Server[i] {
+		case "--print-logs":
+			env = append(env, "OPENCODE_PRINT_LOGS=1")
+		case "--log-level":
+			if i+1 < len(o.Server) {
+				i++
+				env = append(env, "OPENCODE_LOG_LEVEL="+o.Server[i])
+			}
+		}
+	}
+	return env
+}
+
+func OpencodeAsTypedWhy(command string) string {
+	args, ok := commandWords(command)
+	if !ok || filepath.Base(args[0]) != "opencode" {
+		return ""
+	}
+	if _, ok := opencodeFlags(args); ok {
+		return ""
+	}
+	return opencodeAsTyped
+}
+
+const opencodeAsTyped = "it runs as typed, without bento's status and tools: bento runs opencode itself only with --auto, --log-level and --print-logs"
 
 func OpencodeVersion(line string) (version string, ok bool) {
 	for _, word := range strings.Fields(line) {
@@ -95,10 +157,11 @@ func compareSemver(a, b [3]int) int {
 
 func CheckOpencode(fsys files.FS, command string) CheckResult {
 	command = strings.TrimSpace(command)
-	if command != "" && !IsBareOpencode(command) {
+	o, ok := ParseOpencodeCommand(command)
+	if command != "" && !ok {
 		return CheckResult{Found: true, Version: command}
 	}
-	bin := command
+	bin := o.Program
 	if bin == "" || bin == "opencode" {
 		bin = ResolveOpencode(fsys)
 	}
@@ -106,7 +169,7 @@ func CheckOpencode(fsys files.FS, command string) CheckResult {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, bin, "--version").Output()
 	if err != nil {
-		return CheckResult{Err: "OpenCode could not report its version"}
+		return CheckResult{Err: "OpenCode could not report its version", Missing: term.IsMissingProgram(err)}
 	}
 	line := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
 	res := CheckResult{Found: true, Version: line}
@@ -123,6 +186,12 @@ func (l Launch) opencodeConfig() (string, error) {
 	if len(servers) == 0 && l.ToolsURL != "" {
 		servers = OpencodeMCPServers(`{"mcpServers":{"` + opencodeToolServer + `":{"type":"http","url":` + strconv.Quote(l.ToolsURL) + `}}}`)
 	}
+	if repo := opencodeRepoServers(l.RepoMCP, servers); len(repo) > 0 {
+		if servers == nil {
+			servers = map[string]any{}
+		}
+		maps.Copy(servers, repo)
+	}
 	if len(servers) > 0 {
 		config["mcp"] = map[string]any{"servers": servers}
 	}
@@ -134,6 +203,9 @@ func (l Launch) opencodeConfig() (string, error) {
 	}
 	if len(rules) > 0 {
 		config["permissions"] = rules
+	}
+	if l.Restricted {
+		l.opencodeRestricted(config, servers)
 	}
 	if providers := l.opencodeProviders(); len(providers) > 0 {
 		config["providers"] = providers
@@ -179,6 +251,24 @@ func (l Launch) opencodeProviders() map[string]any {
 	return out
 }
 
-func OpencodeHostConfig(mcpConfig, toolsURL string, ask, deny []string) (string, error) {
-	return Launch{MCPConfig: mcpConfig, ToolsURL: toolsURL, AskMCP: ask, DenyMCP: deny}.opencodeConfig()
+func OpencodeHostConfig(mcpConfig, toolsURL string, ask, deny []string, repo mcp.Answers) (string, error) {
+	return Launch{MCPConfig: mcpConfig, ToolsURL: toolsURL, AskMCP: ask, DenyMCP: deny, RepoMCP: repo}.opencodeConfig()
+}
+
+func (l Launch) withOpencodeCommand() Launch {
+	if o, ok := l.opencodeStart(); ok && o.Auto {
+		l.DecidePermission = OpencodeAuto(l.DecidePermission)
+	}
+	return l
+}
+
+func (l Launch) opencodeStart() (OpencodeStart, bool) {
+	if o, ok := ParseOpencodeCommand(l.Command); ok {
+		return o, true
+	}
+	args, ok := commandWords(l.Command)
+	if !ok || l.Kind() != core.AgentOpencode || core.AgentKindOf(l.Command) == core.AgentOpencode {
+		return OpencodeStart{}, false
+	}
+	return opencodeFlags(args)
 }

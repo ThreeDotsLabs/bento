@@ -47,6 +47,7 @@ func (a *App) runVerifyMac(ctx context.Context, s *sandboxStart, self string, to
 	if req.HooksDir == "" && !g.None() {
 		req.HooksDir = filepath.Join(g.Common, "hooks")
 	}
+	defer verifyNetwork(&req, s.sb)()
 	if ip := lanIP(); ip != "" {
 		if lan, err := net.Listen("tcp", net.JoinHostPort(ip, "0")); err == nil {
 			defer lan.Close()

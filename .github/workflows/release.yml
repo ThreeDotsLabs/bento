@@ -5,7 +5,9 @@ name: release
 # archives and packages (.deb, .rpm, .AppImage) with the signed indexes
 # of the apt and dnf repositories, a GitHub release with build provenance
 # for each file, the Homebrew cask in ThreeDotsLabs/homebrew-tap, and
-# bento-bin in the AUR.
+# bento-bin in the AUR. Then it closes the issues the release fixes: the
+# ones its notes' bullets end with, "(#5, @handle)"; a comment of the
+# issue's author opens it again (reopen.yml).
 #
 # People download none of it from GitHub directly: bento.threedots.tech
 # streams the release's files under /dl, /apt, /rpm and /install.sh, and
@@ -38,6 +40,9 @@ env:
   # vX.Y.Z: the tag, or the dry run's version.
   RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || format('v{0}', inputs.version) }}
   DRY_RUN: ${{ github.event_name != 'push' }}
+  # What the comment on a fixed issue links to; {version} is X.Y.Z. The
+  # release's own page until bento's site has a changelog page.
+  CHANGELOG_URL: https://github.com/ThreeDotsLabs/bento/releases/tag/v{version}
 
 permissions:
   contents: read
@@ -251,6 +256,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -294,6 +300,28 @@ jobs:
           # release it would refuse stops here, before anything goes out.
           BENTO_BASE="file://$PWD/dist" BENTO_BIN_DIR="$RUNNER_TEMP/bin" sh scripts/linux/install.sh
           test -x "$RUNNER_TEMP/bin/bento"
+      # The changelog and its pictures go up with the release, so bento's
+      # What's New and the docs read them from the newest release's assets
+      # (bento.threedots.tech/dl/latest/changelog.json) and each picture
+      # from its own release's. The release commits them under changelog/,
+      # named as the assets are: changelog-<shot>-dark.png and -light.png.
+      - name: Add the changelog and its pictures
+        run: |
+          version=${RELEASE_TAG#v}
+          # A feed without this version would tell every bento it has
+          # nothing new: stop here. A dry run's version has no notes.
+          if [ "$DRY_RUN" != true ]; then
+            newest=$(jq -r '.releases[0].version' changelog/changelog.json)
+            if [ "$newest" != "$version" ]; then
+              echo "::error::changelog/changelog.json starts at $newest, not $version" >&2
+              exit 1
+            fi
+          fi
+          cp changelog/changelog.json dist/
+          # A release with nothing to show has no pictures.
+          if [ -d "changelog/$version" ]; then
+            cp "changelog/$version"/changelog-*.png dist/
+          fi
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: env.DRY_RUN != 'true'
         with:
@@ -340,6 +368,48 @@ jobs:
             git "push" --quiet
           fi
           rm -f "$key"
+      # Last, once everything is out: an issue is closed only when the
+      # release that fixes it can be installed. The release is out by
+      # then, so an issue it can't close is a warning, never a failed run.
+      - name: Close the issues the release fixes
+        if: env.DRY_RUN != 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('fs');
+            const version = process.env.RELEASE_TAG.replace(/^v/, '');
+            const url = process.env.CHANGELOG_URL.replaceAll('{version}', version);
+            // A bullet ends with the issues it fixes, then its authors:
+            // "(#5, #7, @handle)". A number anywhere else closes nothing.
+            // A bullet may go on over lines that start with two spaces.
+            const notes = fs.readFileSync(`${process.env.RUNNER_TEMP}/notes.md`, 'utf8').replaceAll('\n  ', ' ');
+            const end = /\(((?:#[1-9][0-9]*, ?)+)@[A-Za-z0-9-]+(?:, ?@[A-Za-z0-9-]+)*\)\s*$/;
+            const issues = new Set();
+            for (const line of notes.split('\n')) {
+              const m = line.startsWith('- ') && line.match(end);
+              if (m) m[1].match(/[0-9]+/g).forEach((n) => issues.add(Number(n)));
+            }
+            if (issues.size === 0) {
+              core.info('the release fixes no issue');
+              return;
+            }
+            const { owner, repo } = context.repo;
+            for (const n of [...issues].sort((a, b) => a - b)) {
+              try {
+                const { data: issue } = await github.rest.issues.get({ owner, repo, issue_number: n });
+                if (issue.pull_request) {
+                  core.warning(`#${n} is a pull request: left as it is`);
+                } else if (issue.state !== 'open') {
+                  core.info(`#${n} is ${issue.state} already: left as it is`);
+                } else {
+                  await github.rest.issues.createComment({ owner, repo, issue_number: n, body: `Fixed in bento ${version}: ${url}\n\nIf it still happens for you after you update, comment here: your comment reopens this issue.` });
+                  await github.rest.issues.update({ owner, repo, issue_number: n, state: 'closed', state_reason: 'completed' });
+                  core.info(`closed #${n}`);
+                }
+              } catch (err) {
+                core.warning(`#${n}: ${err.message}; left as it is`);
+              }
+            }
 
   # The AUR is its own: a push it refuses, or its servers down, leaves the
   # release as it is. Run this job again (Re-run failed jobs). Without the

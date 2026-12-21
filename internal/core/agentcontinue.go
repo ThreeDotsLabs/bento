@@ -146,7 +146,7 @@ type OpenContinue struct {
 	PaneID               ID
 	Dir                  string
 	Message, Note, Title string
-	GoOn, Wake           string
+	Wake                 string
 	Images               []PromptImage
 }
 
@@ -202,13 +202,10 @@ func (s *State) ContinueRefused(paneID ID, now time.Time) string {
 }
 
 func (s *State) ContinueRefusedFor(paneID, cardID, rowID ID, now time.Time) string {
-	_, wt, p, ok := s.Pane(paneID)
+	_, _, p, ok := s.Pane(paneID)
 	_, found := s.AgentForPane(paneID)
 	if !ok || !found || p.Kind != PaneAgent {
 		return "only an agent's conversation goes on in another worktree"
-	}
-	if why := s.WorktreePlace(wt).ContinueRefusedWhy(s.paneKind(paneID)); why != "" {
-		return why
 	}
 	if why := s.conversationRefused(paneID, cardID, rowID, now); why != "" {
 		return why
@@ -261,15 +258,6 @@ func (s *State) continueWaitsWhy(paneID, cardID, rowID ID, now time.Time) string
 		return OneWaitsWords(strings.TrimSpace(row.Param("branch")))
 	case made:
 		return OneWaitsWords(making)
-	}
-	return ""
-}
-
-const OpencodeHostEdgeWords = "OpenCode's conversation doesn't go to or from a remote environment: it crosses a sandbox's edge only with a restart of its tab"
-
-func (s *State) ContinueToRemEnvRefused(paneID ID) string {
-	if s.paneKind(paneID) == AgentOpencode {
-		return OpencodeHostEdgeWords
 	}
 	return ""
 }
@@ -349,8 +337,6 @@ func (s *State) ContinueApart(paneID ID) string {
 	return ""
 }
 
-const OpencodeCrossWhy = "OpenCode's conversation crosses a sandbox's edge only with a restart of its tab"
-
 func (s *State) apartWhy(paneID ID) string {
 	from, to, kind, crosses := s.ContinueEdge(paneID)
 	if !crosses {
@@ -363,8 +349,6 @@ func (s *State) apartWhy(paneID ID) string {
 		return "this space's " + to.Type.Name() + " agents start without a saved home, so the conversation can't come along"
 	case from.Conversations(kind) == ConversationsApart:
 		return who + " runs in " + from.Type.Name() + " without a saved home, so the conversation can't come along"
-	case kind == AgentOpencode:
-		return OpencodeCrossWhy
 	}
 	return ""
 }
@@ -387,7 +371,7 @@ func NoForkWhy(version string) string {
 }
 
 func LaunchCantForkWhy(kind AgentKind, space, command string) string {
-	if kind == AgentCodex || kind == AgentOpencode {
+	if f, _ := FactsOf(kind); f.SessionControls {
 		return "this " + kind.Name() + " (" + command + ") runs without bento's session controls, which fork a conversation"
 	}
 	return space + "'s agent command (" + command + ") is a wrapper: bento can't tell it to fork a conversation"
@@ -1104,8 +1088,7 @@ func (a *applier) openContinueOn(c OpenContinue, p *Pane, ag *Agent) error {
 		nag.Outbox = append(nag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: target.ID, Text: msg, Images: ImagesIn(msg, c.Images), Created: a.now})
 		a.emit(OutboxChanged{nag.ID})
 	}
-	wake, goOn := carriedWake(ag.Rewake, target.DisplayName()+" on "+a.s.placeName(target.RemEnv), strings.TrimSpace(c.Wake), strings.TrimSpace(c.GoOn))
-	a.rewakeAgent(nag, kind, wake, goOn)
+	a.rewakeAgent(nag, kind, carriedWake(ag.Rewake, target.DisplayName()+" on "+a.s.placeName(target.RemEnv), strings.TrimSpace(c.Wake)))
 	next.Pane = np.ID
 	a.emit(PaneChanged{p.ID})
 	return nil

@@ -33,18 +33,20 @@ type Search struct {
 	folderWT                 core.ID
 	folder                   folderPick
 
-	runID    int
-	lastQ    grep.Query
-	lastWTs  string
-	due      time.Time
-	run      grep.Run
-	Stale    bool
-	order    []core.ID
-	usages   string
-	severity []lang.Severity
-	List     Results
-	history  widget.Clickable
-	histMenu menus.Menu
+	runID        int
+	lastQ        grep.Query
+	lastWTs      string
+	due          time.Time
+	run          grep.Run
+	Stale        bool
+	order        []core.ID
+	usages       string
+	severity     []lang.Severity
+	made         []grep.Match
+	madeSeverity []lang.Severity
+	List         Results
+	history      widget.Clickable
+	histMenu     menus.Menu
 }
 
 func (s *Search) init(id string, st *core.State) {
@@ -144,6 +146,11 @@ func (s *Search) toggles(gtx layout.Context) {
 	}
 }
 
+func unmasked(q grep.Query) grep.Query {
+	q.Mask = ""
+	return q
+}
+
 func (u *FindView) tick(gtx layout.Context, s *Search) (changed, started bool) {
 	if u.SearchSrc == nil {
 		return false, false
@@ -156,11 +163,14 @@ func (u *FindView) tick(gtx layout.Context, s *Search) (changed, started bool) {
 	q := s.query()
 	if !q.Equal(s.lastQ) || key != s.lastWTs {
 		changed = true
-		if s.usages != "" && q.Text == s.lastQ.Text {
+		if s.usages != "" && (s.problems() || unmasked(q).Equal(unmasked(s.lastQ)) && !s.all) {
+			if q.Mask != s.lastQ.Mask {
+				s.narrowMade(q.Mask)
+			}
 			s.lastQ, s.lastWTs = q, key
 			changed = false
 		} else {
-			s.usages = ""
+			s.usages, s.made, s.madeSeverity = "", nil, nil
 			s.lastQ, s.lastWTs = q, key
 			s.due = gtx.Now.Add(findDebounce)
 			s.run.Err, s.run.Running, s.run.Notes = "", false, nil

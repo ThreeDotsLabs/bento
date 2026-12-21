@@ -60,6 +60,11 @@ message Report {
   BentoProblems bento_problems = 10;
   // SettingsInUse is in the daily report.
   SettingsInUse settings_in_use = 11;
+  // FirstFrameDrawn says the launch's window had drawn its first frame
+  // when the report was made. A leftover (TRIGGER_UNEXPECTED_QUIT)
+  // without it is a launch that ended before its window showed anything:
+  // a hang or a kill at the start.
+  bool first_frame_drawn = 12;
 
   // ByYou is what you did.
   Usage by_you = 20;
@@ -131,7 +136,18 @@ message Environment {
   // ContainerEngines are the ones bento found running on this computer.
   repeated ContainerEngine container_engines = 4;
   Tools tools = 5;
+  // Setup is bento's, read on its loop: a leftover
+  // (TRIGGER_UNEXPECTED_QUIT) has none, its launch's loop not asked.
   Setup setup = 6;
+  // LaunchFactsRead says the facts bento reads in the background ten
+  // seconds into a launch were: the agents' versions, the container
+  // engines and the CPU's speed, and the programs on the login shell's
+  // PATH. A report made before (the quit of a short launch, its
+  // leftover) carries what bento could find without waiting: the agent
+  // programs, gh and glab found on the PATH it knew, without versions,
+  // and the shell. There, what is listed is on the computer, and what is
+  // missing says nothing.
+  bool launch_facts_read = 7;
 }
 
 // Machine is the computer, its sizes rounded down.
@@ -313,6 +329,41 @@ message Setup {
   // RemoteEnvironmentClasses are the remote environments by their class beside this Mac, by cores
   // and memory, each rounded down to a power of two.
   RemoteEnvironmentClasses remote_environment_classes = 7;
+  // SpaceNetworks are the spaces by the sandbox they run in and their
+  // network's parts, one entry per kind and network in use: never a
+  // space's name or what it lets through.
+  repeated SpaceNetwork space_networks = 8;
+}
+
+// SpaceNetwork is how many spaces run in one kind of sandbox with one
+// network, rounded down to a power of two.
+message SpaceNetwork {
+  SpaceSandboxKind kind = 1;
+  // Preset is a space that chose no network: its kind's preset runs.
+  bool preset = 2;
+  // Internet is the network's level: every port, HTTPS, or HTTPS to
+  // listed addresses.
+  NetworkInternet internet = 3;
+  bool mac_ports = 4;
+  bool local_network = 5;
+  // Host is the host's network: nothing else of the row applies.
+  bool host = 6;
+  uint32 spaces = 7;
+}
+
+enum SpaceSandboxKind {
+  SPACE_SANDBOX_KIND_UNSPECIFIED = 0;
+  SPACE_SANDBOX_KIND_NONE = 1;
+  SPACE_SANDBOX_KIND_MAC = 2;
+  SPACE_SANDBOX_KIND_DOCKER = 3;
+  SPACE_SANDBOX_KIND_VM = 4;
+}
+
+enum NetworkInternet {
+  NETWORK_INTERNET_UNSPECIFIED = 0;
+  NETWORK_INTERNET_EVERY_PORT = 1;
+  NETWORK_INTERNET_HTTPS = 2;
+  NETWORK_INTERNET_LISTED_ADDRESSES = 3;
 }
 
 // RemoteEnvironmentClasses are remote environments by how they compare with this Mac: both
@@ -456,6 +507,9 @@ message Timings {
   Spread agent_stopped_moving_to_remote_environment = 19;
   Spread agent_stopped_moving_to_mac = 20;
   Spread agent_stopped_moving_remote_environment_to_remote_environment = 21;
+  // AgentReady is from a tab opening to its agent's first hook, as
+  // agent_start is to its first drawn screen.
+  Spread agent_ready = 22;
 }
 
 // Spread is how many times something took how long.

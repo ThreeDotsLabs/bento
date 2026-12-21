@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 	"unsafe"
 
 	"gioui.org/io/event"
@@ -155,7 +156,7 @@ type DiffPane struct {
 	FontSize                unit.Sp
 	FontFamily, FontWeight  string
 	Lexer                   chroma.Lexer
-	tokens                  map[string][]chroma.Token
+	lineSpans               map[string][]highlight.Span
 	tokensPath              string
 	markdown                highlight.Markdown
 	isMD                    bool
@@ -217,6 +218,8 @@ func (v *DiffPane) showBeside(paneID core.ID) {
 func (u *CodeView) DiffTabSrc(wt core.Worktree) uiview.DiffSrc {
 	s := uiview.DiffSrc{Path: wt.Changes.Selected}
 	switch {
+	case wt.PR.Branch.History.InDiff && u.Commits() != nil:
+		s.Path, s.Commit = wt.PR.Branch.History.DiffPath, wt.PR.Branch.History.DiffOID
 	case u.BranchDiffActive(wt):
 		s.Path, s.Branch, s.Scope = wt.PR.Branch.Selected, true, wt.PR.Branch.Scope
 	case u.PrDiffActive(wt):
@@ -1132,7 +1135,7 @@ func (v *DiffPane) HighlightFor(sel string) {
 		return
 	}
 	v.tokensPath = sel
-	v.tokens = map[string][]chroma.Token{}
+	v.lineSpans = map[string][]highlight.Span{}
 	v.Lines.Forget()
 	v.Lexer = highlight.Lexer(sel)
 	v.markdown, v.isMD = highlight.ForPath(sel).(highlight.Markdown)
@@ -1864,6 +1867,8 @@ func (v *DiffPane) drawSide(u *CodeView, gtx layout.Context, wt core.Worktree, s
 	v.drawCarets(gtx, side, l, rect.Dy(), 0)
 	v.drawPreedit(u, gtx, side, l, rect.Dy(), 0, -1)
 	v.drawReadCaret(gtx, side, l, rect.Dy(), 0)
+	v.deferDocs(u, gtx, side, l, rect.Dy())
+	v.deferWait(u, gtx, side, l, rect.Dy())
 	st.Pop()
 }
 
@@ -1922,6 +1927,10 @@ func (v *DiffPane) drawWrapped(u *CodeView, gtx layout.Context, i int, side core
 		}
 		v.drawPreedit(u, gtx, side, l, h, start, to)
 		v.drawReadCaret(gtx, side, l, h, end)
+		v.deferDocs(u, gtx, side, l, h)
+		if k == 0 {
+			v.deferWait(u, gtx, side, l, h)
+		}
 		st.Pop()
 		clipSt.Pop()
 	}
@@ -2039,29 +2048,49 @@ type diffPiece struct {
 
 func (v *DiffPane) Pieces(text string) iter.Seq[diffPiece] {
 	return func(yield func(diffPiece) bool) {
-		if !v.Styled {
-			for _, t := range v.Tokenise(text) {
-				if t.Value != "" && !yield(diffPiece{Text: t.Value, Colour: SyntaxColour(t.Type)}) {
-					return
-				}
-			}
-			return
+		var spans []highlight.Span
+		if v.Styled {
+			spans = v.markdownSpans(text)
+		} else {
+			spans = v.LineSpans(text)
 		}
-		runes := []rune(text)
+		col, at := 0, 0
+		byteAt := func(c int) int {
+			for col < c && at < len(text) {
+				_, n := utf8.DecodeRuneInString(text[at:])
+				at += n
+				col++
+			}
+			return at
+		}
 		pos := 0
-		for _, sp := range v.markdownSpans(text) {
-			if sp.Start > pos && !yield(diffPiece{Text: string(runes[pos:sp.Start]), Colour: theme.SyntaxText}) {
+		for _, sp := range spans {
+			from := byteAt(sp.Start)
+			if from > pos && !yield(diffPiece{Text: text[pos:from], Colour: theme.SyntaxText}) {
 				return
 			}
-			if !yield(diffPiece{Text: string(runes[sp.Start:sp.End]), Colour: spanColour(sp.Kind, sp.Style), Style: sp.Style}) {
+			to := byteAt(sp.End)
+			if to > from && !yield(diffPiece{Text: text[from:to], Colour: spanColour(sp.Kind, sp.Style), Style: sp.Style}) {
 				return
 			}
-			pos = sp.End
+			pos = to
 		}
-		if pos < len(runes) {
-			yield(diffPiece{Text: string(runes[pos:]), Colour: theme.SyntaxText})
+		if pos < len(text) {
+			yield(diffPiece{Text: text[pos:], Colour: theme.SyntaxText})
 		}
 	}
+}
+
+func (v *DiffPane) LineSpans(text string) []highlight.Span {
+	spans, ok := v.lineSpans[text]
+	if !ok {
+		spans = highlight.Line(v.Lexer, text)
+		if v.lineSpans == nil {
+			v.lineSpans = map[string][]highlight.Span{}
+		}
+		v.lineSpans[text] = spans
+	}
+	return spans
 }
 
 func (v *DiffPane) markdownSpans(text string) []highlight.Span {
@@ -2077,46 +2106,6 @@ func (v *DiffPane) markdownSpans(text string) []highlight.Span {
 }
 
 func (v *DiffPane) ColX(col int) int { return col * v.CellW }
-
-func (v *DiffPane) Tokenise(text string) []chroma.Token {
-	if toks, ok := v.tokens[text]; ok {
-		return toks
-	}
-	var toks []chroma.Token
-	if v.Lexer != nil {
-		if it, err := v.Lexer.Tokenise(nil, text); err == nil {
-			for t := it(); t != chroma.EOF; t = it() {
-				toks = append(toks, t)
-			}
-		}
-	}
-	if len(toks) == 0 {
-		toks = []chroma.Token{{Type: chroma.Text, Value: text}}
-	}
-	if v.tokens == nil {
-		v.tokens = map[string][]chroma.Token{}
-	}
-	v.tokens[text] = toks
-	return toks
-}
-
-func SyntaxColour(t chroma.TokenType) color.NRGBA {
-	switch {
-	case t.InCategory(chroma.Comment):
-		return theme.SyntaxComment
-	case t.InCategory(chroma.Keyword):
-		return theme.SyntaxKeyword
-	case t.InCategory(chroma.LiteralString):
-		return theme.SyntaxString
-	case t.InCategory(chroma.LiteralNumber):
-		return theme.SyntaxNumber
-	case t == chroma.NameFunction:
-		return theme.SyntaxFunction
-	case t == chroma.NameClass || t == chroma.NameBuiltin || t == chroma.KeywordType:
-		return theme.SyntaxType
-	}
-	return theme.SyntaxText
-}
 
 func (u *CodeView) StrokeRoundRect(gtx layout.Context, size image.Point, c color.NRGBA, radius int) {
 	u.Strokes.Rrect(gtx, image.Rectangle{Max: size}, radius, 1, c)

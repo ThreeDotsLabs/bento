@@ -438,6 +438,7 @@ type mcpStart struct {
 	kind                          core.AgentKind
 	dir, root                     string
 	wtPath                        string
+	ahead                         *launchAhead
 	config                        string
 	sandboxed, ownConfig, managed bool
 	macLocalhost                  bool
@@ -446,7 +447,7 @@ type mcpStart struct {
 	github                        bool
 	base                          string
 	running                       bool
-	noHandshake                   bool
+	route                         codexRoute
 	main                          string
 	secrets                       []core.Secret
 	gate                          *secretGate
@@ -462,7 +463,7 @@ type mcpStarted struct {
 	repo    mcp.Answers
 }
 
-func (a *App) mcpStartFor(pane core.ID, sp core.Space, wt core.Worktree, kind core.AgentKind, dir string, sandboxed, ownConfig bool) mcpStart {
+func (a *App) mcpStartFor(pane core.ID, sp core.Space, wt core.Worktree, kind core.AgentKind, dir string, sandboxed, ownConfig bool, route codexRoute) mcpStart {
 	config := a.ClaudeConfig
 	switch kind {
 	case core.AgentCodex:
@@ -474,7 +475,7 @@ func (a *App) mcpStartFor(pane core.ID, sp core.Space, wt core.Worktree, kind co
 		config = agent.OpencodeConfigFile(a.Files)
 	}
 	return mcpStart{
-		pane: pane, space: sp.ID, worktree: wt.ID, kind: kind, dir: dir, wtPath: expandHome(a.Files, wt.Path),
+		pane: pane, space: sp.ID, worktree: wt.ID, kind: kind, dir: dir, wtPath: expandHome(a.Files, wt.Path), route: route,
 		config: config, sandboxed: sandboxed, ownConfig: ownConfig, managed: kind == core.AgentClaude && a.managedMCPOn(),
 		settings: sp.MCP.OnMac(a.State.Settings.MCP), consents: slices.Clone(a.State.MCP.Consents),
 		github: a.currentToken() != "" && a.State.Settings.Concierge.Agents != core.AgentsNone,
@@ -483,11 +484,36 @@ func (a *App) mcpStartFor(pane core.ID, sp core.Space, wt core.Worktree, kind co
 	}
 }
 
+func (a *App) projectMCPFiles(st mcpStart) []mcp.File {
+	if own, ok := a.ownProjectMCPFiles(st); ok {
+		return own
+	}
+	return readMCPJSON(a.Files, st.dir, "", "").mcp
+}
+
+func (a *App) ownProjectMCPFiles(st mcpStart) ([]mcp.File, bool) {
+	if st.ahead != nil && st.ahead.dir == st.dir {
+		return st.ahead.own, st.ahead.ownOK
+	}
+	return agent.OwnProjectMCPFiles(st.kind, a.Files, st.dir)
+}
+
 func (st mcpStart) rootOn(fsys files.FS) string {
 	if st.root != "" {
 		return st.root
 	}
+	if st.ahead != nil {
+		return st.ahead.root
+	}
 	return dirOrHome(fsys, st.wtPath)
+}
+
+func (a *App) claudeFiles(st mcpStart) claudeFiles {
+	root := st.rootOn(a.Files)
+	if st.ahead != nil && st.ahead.dir == st.dir && st.ahead.root == root {
+		return st.ahead.repo
+	}
+	return readMCPJSON(a.Files, st.dir, root, a.UserSettings)
 }
 
 func (a *App) planUses(st mcpStart) []mcp.Use {
@@ -495,7 +521,7 @@ func (a *App) planUses(st mcpStart) []mcp.Use {
 	config := a.startConfig(st)
 	servers := slices.Clone(st.effective)
 	if st.effective == nil {
-		servers = kind.Servers(readMCPJSON(a.Files, st.dir, "", "").mcp, config, st.dir)
+		servers = kind.Servers(a.projectMCPFiles(st), config, st.dir)
 	}
 	if st.github {
 		servers = append(servers, a.githubServer())
@@ -544,7 +570,7 @@ func (a *App) planMCP(st mcpStart) mcpStarted {
 	if st.initialPlanDone != nil {
 		defer close(st.initialPlanDone)
 	}
-	if st.initialPlanDone == nil && !st.running && !st.noHandshake && st.kind == core.AgentCodex && st.pane != "" && st.base != "" {
+	if st.initialPlanDone == nil && !st.running && st.route == codexAsks && st.pane != "" && st.base != "" {
 		a.mcpx.mu.Lock()
 		if a.mcpx.setups == nil {
 			a.mcpx.setups = map[core.ID]mcpStart{}
@@ -579,9 +605,9 @@ func (a *App) planMCP(st mcpStart) mcpStarted {
 func (a *App) mcpPlanned(st mcpStart, uses []mcp.Use) (mcpStarted, *paneMCP) {
 	kind := agent.MCPKindOf(st.kind)
 	out := mcpStarted{uses: uses, swapped: mcp.Swapped(uses)}
+	out.repo = mcp.RepoAnswers(uses, st.decided)
 	if st.kind == core.AgentClaude {
-		out.repo = mcp.RepoAnswers(uses, st.decided)
-		a.repoPlugins(&out.repo, readMCPJSON(a.Files, st.dir, st.rootOn(a.Files), a.UserSettings))
+		a.repoPlugins(&out.repo, a.claudeFiles(st))
 	}
 	p := &paneMCP{space: st.space, worktree: st.worktree, main: st.main, secrets: st.secrets, gate: st.gate, settings: st.settings, targets: map[string]mcp.Target{}, urls: map[string]string{}, asked: map[string]string{}, yours: map[string]bool{}}
 	if kind.Asks() && st.base != "" {
@@ -646,8 +672,9 @@ func useShown(u mcp.Use) core.MCPServerUse {
 		URL: u.URL, Command: u.CommandLine(), Sends: u.Sends(), File: u.File}
 }
 
-func (a *App) startMCP(l *agent.Launch, pane core.ID, sp core.Space, wt core.Worktree, kind core.AgentKind, dir string) {
-	st := a.mcpStartFor(pane, sp, wt, kind, dir, false, true)
+func (a *App) startMCP(l *agent.Launch, pane core.ID, sp core.Space, wt core.Worktree, kind core.AgentKind, dir string, route codexRoute, ahead *launchAhead) {
+	st := a.mcpStartFor(pane, sp, wt, kind, dir, false, true, route)
+	st.ahead = ahead
 	if kind == core.AgentCodex {
 		source := a.Accounts.CodexHome
 		for _, kv := range l.Key.Env {
@@ -671,22 +698,22 @@ func (a *App) startMCP(l *agent.Launch, pane core.ID, sp core.Space, wt core.Wor
 		l.MCPConfig = withServers(l.MCPConfig, agent.MCPKindOf(kind).Config(map[string]string{gh.Name: l.HookURL + agent.MCPProxyPath + gh.Name}))
 	}
 	a.secretServersWithoutSandbox(l, &st)
-	if kind == core.AgentClaude {
-		l.RepoMCP = a.repoAnswersWithoutSandbox(*l, st)
-	}
+	l.RepoMCP = a.repoAnswersWithoutSandbox(*l, st)
 	if kind == core.AgentCodex && a.hooks != nil {
 		a.hooks.SetMCPAliases(pane, agent.CodexMCPAliases(l.MCPConfig, l.ToolsURL))
 		l.ConfigureCodexMCP = a.configureCodexMCP(st, l.ToolsURL)
-		if (a.StartController != nil || a.StartCodex != nil) && agent.CanControlSession(*l) {
+		switch route {
+		case codexInBento:
 			return
+		case codexAsks:
+			st.initialPlanDone = make(chan struct{})
+			a.mcpx.mu.Lock()
+			if a.mcpx.setups == nil {
+				a.mcpx.setups = map[core.ID]mcpStart{}
+			}
+			a.mcpx.setups[pane] = st
+			a.mcpx.mu.Unlock()
 		}
-		st.initialPlanDone = make(chan struct{})
-		a.mcpx.mu.Lock()
-		if a.mcpx.setups == nil {
-			a.mcpx.setups = map[core.ID]mcpStart{}
-		}
-		a.mcpx.setups[pane] = st
-		a.mcpx.mu.Unlock()
 	}
 	a.background(func() { a.planMCP(st) })
 }
@@ -721,8 +748,12 @@ func (a *App) repoAnswersWithoutSandbox(l agent.Launch, st mcpStart) mcp.Answers
 }
 
 func (a *App) spaceRepoAnswers(st mcpStart) mcp.Answers {
-	read := readMCPJSON(a.Files, st.dir, st.rootOn(a.Files), a.UserSettings)
-	servers := agent.MCPKindOf(core.AgentClaude).Servers(read.mcp, nil, st.dir)
+	read := a.claudeFiles(st)
+	project := read.mcp
+	if own, ok := a.ownProjectMCPFiles(st); ok {
+		project = own
+	}
+	servers := agent.MCPKindOf(st.kind).Servers(project, nil, st.dir)
 	consented := func(s mcp.Server) bool { _, use := st.decided(s); return use }
 	out := mcp.RepoAnswers(mcp.Plan(servers, mcp.Facts{OwnConfig: true, Settings: st.settings, Consented: consented}), st.decided)
 	a.repoPlugins(&out, read)
@@ -735,8 +766,8 @@ func (a *App) secretServers(l agent.Launch, st mcpStart) (map[string]string, map
 	}
 	kind := agent.MCPKindOf(st.kind)
 	var servers []mcp.Server
-	if st.kind == core.AgentClaude && len(st.secrets) > 0 {
-		servers = kind.Servers(readMCPJSON(a.Files, st.dir, "", "").mcp, nil, st.dir)
+	if len(st.secrets) > 0 {
+		servers = kind.Servers(a.projectMCPFiles(st), nil, st.dir)
 	}
 	for _, s := range a.ownAppServers(st.kind, st.config, st.dir) {
 		if !slices.ContainsFunc(servers, func(o mcp.Server) bool { return o.Name == s.Name }) {
@@ -1815,6 +1846,7 @@ func (a *App) handleMCP(now time.Time, e core.Event) {
 		a.replanMCPSpaces()
 	case core.MCPChanged:
 		a.syncMCPRules()
+		a.syncChangeWords()
 	case core.MCPServerDecided:
 		delete(a.mcpv.spaces, ev.SpaceID)
 		a.RefreshMCPSpacePlan(ev.SpaceID)
@@ -1919,9 +1951,9 @@ func (g githubStore) Set(url string, c mcp.Credential) error {
 	return g.Store.Set(url, c)
 }
 
-func (a *App) setPaneCommand(pane core.ID, lines []core.CommandLine) {
+func (a *App) setPaneCommand(pane core.ID, lines []core.CommandLine, wrapped bool) {
 	if _, _, _, ok := a.State.Pane(pane); ok {
-		a.apply(a.now(), core.SetPaneCommand{PaneID: pane, Lines: lines})
+		a.apply(a.now(), core.SetPaneCommand{PaneID: pane, Lines: lines, Wrapped: wrapped})
 	}
 }
 

@@ -1596,7 +1596,48 @@ func outboxItemTitle(s *core.State, item core.OutboxItem) string {
 	return fmt.Sprintf("Batch · %d comments", len(item.ThreadIDs))
 }
 
-const SilentAfter = 30 * time.Second
+func (u *CodeView) silentText(ag core.Agent, kind core.AgentKind) string {
+	who := kind.Display()
+	wrapped := false
+	if _, _, p, ok := u.State().Pane(ag.PaneID); ok {
+		wrapped = p.Wrapped
+	}
+	check := ag.HookCheck
+	switch {
+	case kind == core.AgentOpencode:
+		return who + " has not reported in over 30 s"
+	case check.Running:
+		return "Checking whether " + who + "'s hooks reach bento…"
+	case check.Done && check.Err != "":
+		return who + "'s hooks don't reach bento"
+	}
+	why := "none of its hooks reached bento"
+	switch {
+	case wrapped && kind == core.AgentCodex:
+		why = "a wrapper must pass BENTO_CODEX_ARGS to codex"
+	case wrapped:
+		why = "a wrapper must pass BENTO_CLAUDE_SETTINGS to claude --settings"
+	case check.Done && kind == core.AgentCodex:
+		why = "it may not trust them yet (/hooks in Codex)"
+	case check.Done:
+		why = "its settings may turn hooks off (disableAllHooks)"
+	}
+	if !check.Done {
+		return who + " has not reported in over 30 s: " + why
+	}
+	ran := "sent"
+	if kind == core.AgentCodex {
+		ran = "ran"
+	}
+	return who + "'s hooks reach bento, yet it " + ran + " none: " + why
+}
+
+func (u *CodeView) OutboxNote(ag core.Agent, now time.Time) string {
+	if !ag.Silent(now) || !ag.HookCheck.Done {
+		return ""
+	}
+	return ag.HookCheck.Err
+}
 
 func (u *CodeView) OutboxText(ag core.Agent, now time.Time) string {
 	n := len(ag.Outbox)
@@ -1610,13 +1651,8 @@ func (u *CodeView) OutboxText(ag core.Agent, now time.Time) string {
 	switch {
 	case ag.StartAsks != "":
 		text = fmt.Sprintf("%s for your answer: %s asks %s · it goes in after", kit.Plural(n, one+" waits", many+" wait"), kind.Display(), ag.StartAsks)
-	case !ag.Ready && !ag.StartedAt.IsZero() && now.Sub(ag.StartedAt) >= SilentAfter:
-		passOn := "BENTO_CLAUDE_SETTINGS to claude --settings"
-		if kind == core.AgentCodex {
-			passOn = "BENTO_CODEX_ARGS to codex"
-		}
-		text = fmt.Sprintf("%s has not reported in over 30 s: a wrapper must pass %s · Send Now types %s anyway",
-			kind.Display(), passOn, kit.Plural(n, "message", "messages"))
+	case ag.Silent(now):
+		text = u.silentText(ag, kind)
 	case !ready:
 		them := "them"
 		if n == 1 {

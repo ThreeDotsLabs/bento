@@ -476,6 +476,16 @@ func (s *State) AccountFor(paneID ID, kind AgentKind) (Account, AccountSource, b
 	return s.SpaceAccountFor(paneID, kind)
 }
 
+func (s *State) StartsOn(paneID ID, kind AgentKind, resume bool) (Account, bool) {
+	acc, src, ok := s.AccountFor(paneID, kind)
+	if p := s.spacePane(paneID); p != nil && resume && p.AccountRan != "" && src == AccountFromDefault {
+		if ran, known := s.Account(p.AccountRan); known && ran.Agent.Name() == kind.Name() {
+			acc, ok = ran, true
+		}
+	}
+	return acc, ok
+}
+
 func (s *State) SpaceAccountFor(paneID ID, kind AgentKind) (Account, AccountSource, bool) {
 	if sp, _, _, p := s.PanePlace(paneID); sp != nil && p != nil {
 		if a, src, ok := s.SpaceAccount(sp.ID, kind); ok {
@@ -927,8 +937,8 @@ func (a *applier) applyAccounts(cmd Command) error {
 	case SetAgentTypes:
 		seen := map[string]bool{}
 		for _, t := range c.Types {
-			if t.Provider != "" && t.Provider != AgentClaude && t.Provider != AgentCodex {
-				return ValidationError{"a wrapper must use Claude Code or Codex as its provider"}
+			if t.Provider != "" && !t.Provider.BuiltIn() {
+				return ValidationError{"a wrapper must use Claude Code, Codex or OpenCode as its provider"}
 			}
 			cmd := strings.TrimSpace(t.Command)
 			if cmd == "" || strings.ContainsAny(cmd, " \t/") {

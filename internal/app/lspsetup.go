@@ -124,8 +124,8 @@ func (a *App) setupNote(w core.Worktree, p *server.Setup) string {
 	if dir := a.setupFolder(w, p); dir != "" {
 		note += " in " + dir
 	}
-	if w.RemEnv != "" {
-		note += ", in its sandbox on " + hostName(a.State, w.RemEnv)
+	if pl := a.State.WorktreePlace(w); pl.LangServersInSandbox() {
+		note += ", in its sandbox on " + pl.Name
 	}
 	return note
 }
@@ -281,8 +281,8 @@ func (a *App) runSetupRow(sc toolScope, row *core.ApprovalItem, args runArgs, l 
 		}
 	}
 	a.lang.mu.Unlock()
-	if wt.RemEnv != "" {
-		where += " · a new shell tab in its sandbox on " + hostName(a.State, wt.RemEnv)
+	if pl := a.State.WorktreePlace(wt); pl.LangServersInSandbox() {
+		where += " · a new shell tab in its sandbox on " + pl.Name
 	} else {
 		where += oswords.Say(" · a new shell tab on this Mac, outside every sandbox")
 	}

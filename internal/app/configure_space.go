@@ -117,6 +117,8 @@ func languagesOut(files repocheck.Files, sb core.Sandbox, findings []repocheck.F
 
 type folderOut struct {
 	Path         string            `json:"path"`
+	Exists       bool              `json:"exists"`
+	Nearest      string            `json:"nearest_folder,omitempty"`
 	Link         string            `json:"link,omitempty"`
 	CloneTo      string            `json:"clone_to,omitempty"`
 	AlreadySpace string            `json:"already_a_space,omitempty"`
@@ -157,8 +159,11 @@ func (a *App) checkFolder(ctx context.Context, raw json.RawMessage) (any, error)
 	if linkErr != nil {
 		return nil, linkErr
 	}
-	out := folderOut{Path: typed, TeamSettings: map[string]string{}, Check: []findingOut{}, Languages: []languageOut{}}
-	dir := filepath.Clean(expandPath(a.Files, typed))
+	dir, typed, err := a.macFolder(typed)
+	if err != nil {
+		return nil, err
+	}
+	out := folderOut{Path: typed, Exists: true, TeamSettings: map[string]string{}, Check: []findingOut{}, Languages: []languageOut{}}
 	if isLink(typed) {
 		out.Link, out.CloneTo, out.Path = typed, dest, dest
 		dir = filepath.Clean(expandPath(a.Files, dest))
@@ -173,7 +178,9 @@ func (a *App) checkFolder(ctx context.Context, raw json.RawMessage) (any, error)
 	r, err := a.Worktrees.Inspect(dir)
 	switch {
 	case errors.Is(err, worktree.ErrMissing):
-		return nil, errors.New(core.FolderMissing(typed))
+		out.Exists, out.Nearest = false, tildePath(a.Files, a.nearestFolder(dir))
+		out.Note = core.FolderMissing(typed) + " yet: propose_space creates it, empty, with the folders above it, on Approve. The nearest folder above it that exists is " + out.Nearest
+		return out, nil
 	case errors.Is(err, worktree.ErrNotFolder):
 		return nil, errors.New(core.FolderIsFile(typed))
 	case err != nil:
@@ -214,9 +221,7 @@ func (a *App) checkFolder(ctx context.Context, raw json.RawMessage) (any, error)
 		sb = sandbox.Balanced(core.SandboxDocker)
 		sb.Type = core.SandboxDocker
 	}
-	if sb.Network == core.NetUnset {
-		sb.Network = core.NetNoLocal
-	}
+	sb = sandbox.WithNetwork(sb, a.State.Sandboxing.UsualNetwork)
 	out.CheckedFor = runsWord(sb.Type)
 	files := a.RepoFiles(r.Root)
 	findings := repocheck.Check(files, sb)
@@ -225,6 +230,31 @@ func (a *App) checkFolder(ctx context.Context, raw json.RawMessage) (any, error)
 	}
 	out.Languages = languagesOut(files, sb, findings)
 	return out, nil
+}
+
+func (a *App) macFolder(typed string) (dir, shown string, err error) {
+	if isLink(typed) {
+		return typed, typed, nil
+	}
+	dir = filepath.Clean(expandPath(a.Files, typed))
+	if !filepath.IsAbs(dir) {
+		return "", "", badArguments(fmt.Errorf("%s is relative: write the folder from ~ or / (~/%s, say), or give a git link to clone", typed, typed))
+	}
+	if strings.HasPrefix(typed, "$") {
+		return dir, tildePath(a.Files, dir), nil
+	}
+	return dir, typed, nil
+}
+
+func (a *App) nearestFolder(dir string) string {
+	for p := filepath.Dir(dir); ; p = filepath.Dir(p) {
+		if fi, err := a.Files.Stat(p); err == nil && fi.IsDir() {
+			return p
+		}
+		if p == filepath.Dir(p) {
+			return p
+		}
+	}
 }
 
 type spaceArgs struct {
@@ -272,7 +302,10 @@ func (a *App) proposeSpace(ctx context.Context, caller concierge.Caller, t conci
 	if refused != nil {
 		return nil, refused
 	}
-	dir := filepath.Clean(expandPath(a.Files, typed))
+	dir, typed, err := a.macFolder(typed)
+	if err != nil {
+		return nil, err
+	}
 	if link {
 		dir = filepath.Clean(expandPath(a.Files, dest))
 		if a.onDisk(dir) {
@@ -346,13 +379,11 @@ func (a *App) stageNewSpace(now time.Time, caller concierge.Caller, t concierge.
 			return nil, fmt.Errorf("settings item %d: %w", i+1, err)
 		}
 		if ch.Key == "sandbox.network" && f.Sandbox.On() {
-			f.Sandbox.Network = core.NetworkMode(strings.Trim(ch.Value, `"`))
+			f.Sandbox.Network, _ = spacefile.NetworkOf(ch.Value)
 		}
 		settings = append(settings, ch)
 	}
-	if f.Sandbox.On() && f.Sandbox.Network == core.NetUnset {
-		return nil, fmt.Errorf("New Space would ask for %s's network first: Settings has no usual network for it; give sandbox.network in settings (get_settings names its values)", f.Sandbox.Type.Name())
-	}
+	f.Sandbox = sandbox.WithNetwork(f.Sandbox, a.State.Sandboxing.UsualNetwork)
 	account := strings.TrimSpace(args.Account)
 	if account != "" {
 		acc, ok := a.accountByName("", account)
@@ -400,7 +431,7 @@ func (a *App) stageNewSpace(now time.Time, caller concierge.Caller, t concierge.
 	case link:
 		waits = " Its space.yml is " + core.CloneWaitsWords + "."
 	case f.Waits > 0:
-		waits = " Once added, its space.yml waits for the user: " + f.WaitsWords() + " They answer in Settings › " + name + " › Overview."
+		waits = " Once added, its space.yml needs the user's review: " + f.WaitsWords() + " They answer in Settings › " + name + " › Overview."
 	}
 	return oswords.Say(fmt.Sprintf("%s staged: %s (%s); nothing is cloned, written or added until the user approves.%s Stage the other spaces of this request (one propose_space each), then call request_approval with every row, in the order they run",
 		a.stagedRef(caller.ID, row.Ref), what, strings.Join(parts, ", "), waits)), nil
@@ -455,7 +486,7 @@ func (a *App) describeProposedSpace(now time.Time, card core.ApprovalCard, it co
 	}
 	for _, ch := range settings {
 		if ch.Key == "sandbox.network" && f.Sandbox.On() {
-			f.Sandbox.Network = core.NetworkMode(strings.Trim(ch.Value, `"`))
+			f.Sandbox.Network, _ = spacefile.NetworkOf(ch.Value)
 		}
 		r, found := spacesettings.Find(ch.Key)
 		switch {
@@ -465,9 +496,7 @@ func (a *App) describeProposedSpace(now time.Time, card core.ApprovalCard, it co
 			problem = cmp.Or(problem, ch.Label+": "+r.Takes(ch.Value))
 		}
 	}
-	if problem == "" && f.Sandbox.On() && f.Sandbox.Network == core.NetUnset {
-		problem = f.Sandbox.Type.Name() + " needs a network first: set Network on the space's page"
-	}
+	f.Sandbox = sandbox.WithNetwork(f.Sandbox, a.State.Sandboxing.UsualNetwork)
 	if b, err := json.Marshal(f); err == nil && it.Param(core.UseParamNewSpace) != "" && string(b) != it.Param(core.UseParamNewSpace) {
 		params[core.UseParamNewSpace] = string(b)
 	}

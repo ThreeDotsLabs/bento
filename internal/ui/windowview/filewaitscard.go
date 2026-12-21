@@ -36,7 +36,7 @@ func (v *TermPane) fileWaitsCard(u *WindowView, gtx layout.Context, st *TermTag,
 				return l.Layout(gtx)
 			}),
 			func(gtx layout.Context) layout.Dimensions {
-				return u.Button(gtx, &st.fix, "btn:start-fix:"+id, "Show…", false)
+				return u.Button(gtx, &st.fix, "btn:start-fix:"+id, "Review…", false)
 			},
 		)
 	}

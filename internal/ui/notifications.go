@@ -750,14 +750,21 @@ func (u *UI) notifCard(gtx layout.Context, card []core.HistoryEntry, b *notifBut
 		u.WakeAt(lit)
 	}
 	var whats []core.HistoryEntry
+	more := 0
 	for _, c := range card {
 		dup := false
 		for _, w := range whats {
 			dup = dup || w.What == c.What
 		}
-		if !dup && len(whats) < notifLines {
+		switch {
+		case !dup && len(whats) < notifLines:
 			whats = append(whats, c)
+		case e.Kind == core.PingChange:
+			more++
 		}
+	}
+	if e.Kind == core.PingChange {
+		place, beside = core.HistoryPlace{}, ""
 	}
 	m := op.Record(gtx.Ops)
 	dims := layout.Inset{Top: 8, Bottom: 8, Left: 12, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -813,6 +820,11 @@ func (u *UI) notifCard(gtx layout.Context, card []core.HistoryEntry, b *notifBut
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, what,
 						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, notifAge(gtx.Now, w.At)).Layout))
 				})
+			}))
+		}
+		if more > 0 {
+			lines = append(lines, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: 22, Top: 1}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "+"+strconv.Itoa(more)+" more").Layout)
 			}))
 		}
 		if e.Detail != "" {
@@ -1121,6 +1133,9 @@ func (u *UI) notifIcon(gtx layout.Context, e core.HistoryEntry, dim bool) layout
 			c = theme.TextFaint
 		}
 		return kit.SmallIconColour(gtx, u.icons.Usage(), 14, c)
+	}
+	if e.Kind == core.PingChange {
+		return kit.SmallIconColour(gtx, u.icons.Tick, 14, theme.TextDim)
 	}
 	status := core.Done
 	if e.Kind == core.PingInput || e.Kind == core.PingApproval {

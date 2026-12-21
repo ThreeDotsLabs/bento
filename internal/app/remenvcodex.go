@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -108,6 +106,15 @@ func (a *App) remEnvRanKindRead(paneID core.ID) (core.AgentKind, bool) {
 	return kind, ok
 }
 
+func (a *App) remEnvCodexAccount(paneID core.ID, h core.RemEnv) (*remenv.AgentAccount, string, core.Account) {
+	acct, why := a.remEnvAgentAccount(paneID, h, core.AgentCodex)
+	if why == "" && acct == nil {
+		why = "Codex on " + h.Name + " needs an account of Codex's: pick one in the tab's Account menu"
+	}
+	runOn, _, _ := a.State.AccountFor(paneID, core.AgentCodex)
+	return acct, why, runOn
+}
+
 func ranGuessOf(kind core.AgentKind) core.AgentKind {
 	if kind == core.AgentCodex {
 		return core.AgentCodex
@@ -156,16 +163,12 @@ func (a *App) startRemEnvCodex(now time.Time, paneID core.ID, wt core.Worktree, 
 		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Codex on " + h.Name + " starts in its default mode, not Plan",
 			Body: "Its task asked for Plan mode, which bento can't set automatically for Codex on a remote environment yet. Switch to Plan in the terminal if needed."}})
 	}
-	acct, why := a.remEnvAgentAccount(paneID, h, core.AgentCodex)
-	if why == "" && acct == nil {
-		why = "Codex on " + h.Name + " needs an account of Codex's: pick one in the tab's Account menu"
-	}
+	acct, why, runOn := a.remEnvCodexAccount(paneID, h)
 	if why != "" {
 		a.apply(now, core.SetPaneStart{PaneID: paneID, Error: why})
 		ended("", accountCantBeUsed(errors.New(why)))
 		return
 	}
-	runOn, _, _ := a.State.AccountFor(paneID, core.AgentCodex)
 	a.apply(now, core.SetPaneAccountRan{PaneID: paneID, ID: runOn.ID})
 	freshen := a.startKeyBindings(h, runOn)
 	fork, forkFile, forkRel := "", "", ""
@@ -356,6 +359,9 @@ func (a *App) startRemEnvCodex(now time.Time, paneID core.ID, wt core.Worktree, 
 				}
 			}
 		}
+		if err := remEnvNetHeldNow(ctx, raw, spec.Network, h); err != nil {
+			return "", err
+		}
 		if err := api.MakeDir(ctx, path.Join(cfg, "codex")); err != nil && !errors.Is(err, fs.ErrExist) {
 			return "", err
 		}
@@ -385,18 +391,16 @@ func (a *App) startRemEnvCodex(now time.Time, paneID core.ID, wt core.Worktree, 
 		if err != nil {
 			return "", err
 		}
-		program, err := a.Files.ReadFile(filepath.Join(dir, "codex"))
+		program := filepath.Join(dir, "codex")
+		sum, err := a.fileSHA256(program)
 		if err != nil {
 			return "", err
 		}
-		sum := sha256.Sum256(program)
-		spec.CodexVersion, spec.CodexSHA256 = version, hex.EncodeToString(sum[:])
-		helper, err := a.Files.ReadFile(filepath.Join(dir, remenv.CodexHelperName))
-		if err != nil {
+		spec.CodexVersion, spec.CodexSHA256 = version, sum
+		helper := filepath.Join(dir, remenv.CodexHelperName)
+		if spec.CodexHelperSHA256, err = a.fileSHA256(helper); err != nil {
 			return "", err
 		}
-		hsum := sha256.Sum256(helper)
-		spec.CodexHelperSHA256 = hex.EncodeToString(hsum[:])
 		spec.Cols, spec.Rows = cols, rows
 		run.enter(stepVolumes, "")
 		resumeID := ""
@@ -454,10 +458,18 @@ func (a *App) startRemEnvCodex(now time.Time, paneID core.ID, wt core.Worktree, 
 		id, err := api.StartAgent(ctx, spec)
 		started(err)
 		if errors.Is(err, remenv.ErrNoClaude) {
-			fmt.Fprintf(screen, "Sending Codex %s to %s (%s), checked there…\r\n", version, h.Name, remenv.MB(int64(len(program)+len(helper))))
+			codex, rerr := a.Files.ReadFile(program)
+			if rerr != nil {
+				return "", rerr
+			}
+			codeMode, rerr := a.Files.ReadFile(helper)
+			if rerr != nil {
+				return "", rerr
+			}
+			fmt.Fprintf(screen, "Sending Codex %s to %s (%s), checked there…\r\n", version, h.Name, remenv.MB(int64(len(codex)+len(codeMode))))
 			l := run.sending("Codex", version)
 			serr := run.sendRetrying(ctx, l, func() error {
-				return link.PutCodex(ctx, h.Name, h.Target, version, program, spec.CodexSHA256, helper, spec.CodexHelperSHA256, sent(l))
+				return link.PutCodex(ctx, h.Name, h.Target, version, codex, spec.CodexSHA256, codeMode, spec.CodexHelperSHA256, sent(l))
 			})
 			l.close()
 			if serr != nil {

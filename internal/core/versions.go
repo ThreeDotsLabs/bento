@@ -34,6 +34,9 @@ type Change struct {
 
 var RemEnvChanges = []Change{
 	{Version: semver.Revision(51), For: ForAgents, Words: "claude-artifacts and connectors"},
+	{Version: semver.Version{Major: 1, Minor: 1}, For: ForAgents, Words: "each part of the sandbox's network"},
+	{Version: semver.Version{Major: 1, Minor: 2}, For: ForAgents, Words: "OpenCode with the space's environment, setup and gateway models"},
+	{Version: semver.Version{Major: 1, Minor: 3}, For: ForShells, Words: "codex and opencode typed in a shell as bento's agents"},
 }
 
 var MacChanges = []Change{

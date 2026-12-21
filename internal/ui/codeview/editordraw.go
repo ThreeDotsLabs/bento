@@ -412,7 +412,8 @@ func (v *EditorPane) draw(u *CodeView, gtx layout.Context, st *EditorState, wt c
 	v.drawFindMarks(gtx, st, size)
 	v.layoutVimHints(u, gtx, st, size)
 	v.drawHint(u, gtx, st, size)
-	v.drawProblemWords(u, gtx, st, size)
+	v.drawPointerPopup(u, gtx, st, wt, size)
+	v.drawWait(u, gtx, st, size)
 }
 
 func (v *EditorPane) DrawBlockCursor(u *CodeView, gtx layout.Context, st *EditorState, f fontFont, p buffer.Pos, spans []highlight.Span, textX, x, y, minX, maxX int) {
@@ -603,6 +604,8 @@ func shiftSpans(spans []highlight.Span, from, to int) []highlight.Span {
 
 func SyntaxKindColour(k highlight.Kind) color.NRGBA {
 	switch k {
+	case highlight.Namespace:
+		return theme.SyntaxNamespace
 	case highlight.Keyword, highlight.Preproc:
 		return theme.SyntaxKeyword
 	case highlight.String, highlight.Escape:
@@ -627,6 +630,13 @@ func SyntaxKindColour(k highlight.Kind) color.NRGBA {
 		return theme.TextDim
 	}
 	return theme.SyntaxText
+}
+
+func PopupKindColour(k highlight.Kind) color.NRGBA {
+	if k == highlight.Comment {
+		return theme.TextDim
+	}
+	return SyntaxKindColour(k)
 }
 
 func (v *EditorPane) editorBars(gtx layout.Context, st *EditorState, size image.Point) (vt, ht image.Rectangle, vs, ve, hs, he float32) {

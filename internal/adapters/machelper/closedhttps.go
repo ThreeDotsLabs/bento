@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -86,7 +87,8 @@ func (r *relay) serveConnect(c net.Conn, br *bufio.Reader, k helper.KeptKey) {
 		refuse(http.StatusBadRequest, "bento: CONNECT needs a host and a port")
 		return
 	}
-	if httpsroute.OpenAISignInHost(host) {
+	shell := k.Kind == helper.KeyTunnel
+	if !shell && httpsroute.OpenAISignInHost(host) {
 		refuse(http.StatusForbidden, "bento: "+k.Name+" signs in through bento, not inside an agent: sign in on bento's balloon, or Settings › Accounts")
 		return
 	}
@@ -94,13 +96,30 @@ func (r *relay) serveConnect(c net.Conn, br *bufio.Reader, k helper.KeptKey) {
 	r.mu.Lock()
 	ca := r.ca
 	r.mu.Unlock()
-	opens := httpsroute.AnthropicHost(host)
+	if port == 443 && ca != nil && slices.ContainsFunc(k.Carries, func(h string) bool { return strings.EqualFold(h, host) }) {
+		if _, err := io.WriteString(c, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+			end()
+			return
+		}
+		var to *url.URL
+		if k.Kind == helper.KeyTunnel && k.Base != "" {
+			to, _ = url.Parse(k.Base)
+		}
+		httpsroute.Open(ca, host, &onClose{Conn: in, f: done}, agent.ThroughBentoHandler(host, to, http.DefaultTransport, r.carriedAccess, modelroute.Refuse))
+		return
+	}
+	signIn := !shell && k.Kind == helper.KeyPassive && k.Net.OnlyListed() && agent.RenewsSignInAt(host)
+	opens := !shell && httpsroute.AnthropicHost(host) || signIn
 	if opens && port == 443 && ca != nil {
 		if _, err := io.WriteString(c, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 			end()
 			return
 		}
-		httpsroute.Open(ca, host, &onClose{Conn: in, f: done}, r.openedHandler(host, k))
+		h := r.openedHandler(host, k)
+		if signIn {
+			h = httpsroute.SignInOnly(r.passiveHandler(host, k))
+		}
+		httpsroute.Open(ca, host, &onClose{Conn: in, f: done}, h)
 		return
 	}
 	up, err := dialTunnel(k.Net, ctx, host, port)
@@ -123,7 +142,51 @@ func (r *relay) serveConnect(c net.Conn, br *bufio.Reader, k helper.KeptKey) {
 
 var dialTunnel = httpsroute.TunnelRule.Dial
 
+func (r *relay) carriedAccess(ctx context.Context, id string, _ bool) (string, error) {
+	r.mu.Lock()
+	c, ok := r.carried[id]
+	r.mu.Unlock()
+	if !ok {
+		return "", errors.New("bento's daemon holds no token of this sign-in of this Mac's: open bento")
+	}
+	now := time.Now()
+	if c.ExpiresAt.IsZero() || now.Add(carriedRenewAhead).Before(c.ExpiresAt) {
+		return c.Access, nil
+	}
+	access, err := r.macSignIns.Access(ctx, id, false, now, now.Add(time.Minute), agent.ReadThisMacsSignIns, agent.Launch{})
+	if err != nil {
+		if now.Before(c.ExpiresAt) {
+			return c.Access, nil
+		}
+		return "", fmt.Errorf("this Mac's sign-in ran out while bento was closed, and bento's daemon couldn't read it again on this Mac (%v): open bento", err)
+	}
+	return access, nil
+}
+
+const carriedRenewAhead = 5 * time.Minute
+
 func (r *relay) openedHandler(host string, k helper.KeptKey) http.Handler {
+	h := r.openedHandlerOf(host, k)
+	if !k.Net.OnlyListed() {
+		return h
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if why := r.ownAccountRefuses(k, req); why != "" {
+			modelroute.Refuse(w, http.StatusForbidden, "permission_error", why)
+			return
+		}
+		h.ServeHTTP(w, req)
+	})
+}
+
+func (r *relay) ownAccountRefuses(k helper.KeptKey, req *http.Request) string {
+	if k.Kind == helper.KeyPassive || httpsroute.OwnCredentials(req.Header, modelroute.StandIn) {
+		return ""
+	}
+	return "bento: " + httpsroute.WhyNotOwnKey
+}
+
+func (r *relay) openedHandlerOf(host string, k helper.KeptKey) http.Handler {
 	if k.Kind == helper.KeyPassive {
 		return r.passiveHandler(host, k)
 	}
@@ -202,6 +265,11 @@ func (r *relay) passiveHandler(host string, k helper.KeptKey) http.Handler {
 			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.Host = "https", host, pr.In.Host
 			if strings.EqualFold(host, anthropicAPI) {
 				if to, err := url.Parse(k.Base); err == nil && to.Host != "" {
+					pr.Out.URL.Scheme, pr.Out.URL.Host = to.Scheme, to.Host
+				}
+			}
+			if u, ok := r.openedURL[host]; ok {
+				if to, err := url.Parse(u); err == nil {
 					pr.Out.URL.Scheme, pr.Out.URL.Host = to.Scheme, to.Host
 				}
 			}

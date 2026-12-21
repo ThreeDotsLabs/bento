@@ -119,14 +119,14 @@ func (a *App) handStillInScope(sc toolScope, it core.ApprovalItem) error {
 		}
 		if it.Param(core.TabParamWhat) == core.TabRemEnvConversation {
 			sp, _, ok := a.worktreeOf(core.ID(it.Param(remEnvConvParamWorktree)))
-			if _, there := a.State.RemEnv(core.ID(it.Param(core.TabParamRemEnv))); !there || !ok || !sc.allows(sp.ID) {
+			if _, there := a.State.RemEnv(core.ID(it.Param(core.TabParamRemEnv))); !there || !ok || !sc.sees(sp.ID) {
 				return errors.New("the remote environment or the conversation's worktree is gone")
 			}
 			return nil
 		}
 		if it.Param(core.TabParamWhat) == core.TabRemEnvAgent {
 			sp, ok := a.State.Space(core.ID(it.Param(remEnvAgentParamSpace)))
-			if _, there := a.State.RemEnv(core.ID(it.Param(core.TabParamRemEnv))); !there || !ok || !sc.allows(sp.ID) {
+			if _, there := a.State.RemEnv(core.ID(it.Param(core.TabParamRemEnv))); !there || !ok || !sc.sees(sp.ID) {
 				return errors.New("the remote environment or the space is gone")
 			}
 			return nil
@@ -135,17 +135,21 @@ func (a *App) handStillInScope(sc toolScope, it core.ApprovalItem) error {
 			return a.windowRefused(sc)
 		}
 		sp, _, ok := a.worktreeOf(core.ID(it.Param(core.TabParamWorktree)))
-		if !ok || !sc.allows(sp.ID) {
+		if !ok || !sc.sees(sp.ID) {
 			return errors.New("the worktree is gone")
 		}
+		return a.outsideNewAgent(sc, it)
 	case core.KindInterrupt:
 		ag, ok := a.State.Agent(core.ID(it.Param(core.InterruptParamAgent)))
-		if !ok || !sc.allows(ag.SpaceID) {
+		if !ok || !sc.sees(ag.SpaceID) {
 			return errors.New("the agent is gone")
+		}
+		if a.outsideItsSpace(sc, ag.SpaceID) {
+			return a.noWriteUp(sc, a.rankOf(ag.PaneID), a.tabTitle(ag.TabID))
 		}
 	case core.KindCloseSpace:
 		sp, ok := a.State.Space(core.ID(it.Param(core.CloseSpaceParam)))
-		if !ok || !sc.allows(sp.ID) {
+		if !ok || !sc.sees(sp.ID) {
 			return errors.New("the space is gone")
 		}
 	case core.KindRemoveRemEnv, core.KindUpdateRemEnv, core.KindSetRemEnvFolder, core.KindRemoveRemEnvServer:
@@ -155,7 +159,7 @@ func (a *App) handStillInScope(sc toolScope, it core.ApprovalItem) error {
 	case core.KindRunOnMac:
 		if id := it.Param(core.RunParamWorktree); id != "" {
 			sp, _, ok := a.worktreeOf(core.ID(id))
-			if !ok || !sc.allows(sp.ID) {
+			if !ok || !sc.sees(sp.ID) {
 				return errors.New("the worktree is gone")
 			}
 		}
@@ -164,7 +168,7 @@ func (a *App) handStillInScope(sc toolScope, it core.ApprovalItem) error {
 		}
 	case core.KindMark:
 		for _, m := range core.MarkPRs(it) {
-			if !sc.allows(m.PR.SpaceID) {
+			if !sc.sees(m.PR.SpaceID) {
 				return errors.New("the space is gone")
 			}
 		}
@@ -355,8 +359,11 @@ func (a *App) openTabRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 	if what == core.TabShow {
 		return a.showRow(sc, row, p)
 	}
+	if what == core.TabWhatsNew {
+		return a.whatsNewRow(row, p)
+	}
 	if what != core.TabShell && what != core.TabAgent {
-		return row, fmt.Errorf("what is %s, %s, %s, %s, %s, %s or %s, not %q", core.TabShell, core.TabAgent, core.TabRecent, core.TabRemEnvAgent, core.TabRemEnvConversation, core.TabCommit, core.TabShow, what)
+		return row, fmt.Errorf("what is %s, %s, %s, %s, %s, %s, %s or %s, not %q", core.TabShell, core.TabAgent, core.TabRecent, core.TabRemEnvAgent, core.TabRemEnvConversation, core.TabCommit, core.TabShow, core.TabWhatsNew, what)
 	}
 	if p[core.TabParamFork] != "" {
 		if what != core.TabAgent {
@@ -444,7 +451,7 @@ func (a *App) openTabRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 	if key := p[core.TabParamSandbox]; onRemEnv && key != "" && key != core.SandboxDocker.Key() {
 		return row, errors.New(core.RemEnvSandboxWhy(h) + ": leave sandbox out")
 	}
-	if word != "" && !onRemEnv && sp.Sandbox.On() && word != string(core.AgentClaude) && word != string(core.AgentCodex) {
+	if word != "" && !onRemEnv && sp.Sandbox.On() && !core.AgentRunsIn(word, sp.Sandbox.Type) {
 		p[core.TabParamSandbox] = core.SandboxNone.Key()
 	}
 	if key := p[core.TabParamSandbox]; key != "" {
@@ -573,6 +580,10 @@ func (a *App) executeOpenTab(sc toolScope, now time.Time, it core.ApprovalItem, 
 	}
 	if p[core.TabParamWhat] == core.TabShow {
 		a.executeShow(now, it, done)
+		return
+	}
+	if p[core.TabParamWhat] == core.TabWhatsNew {
+		a.executeWhatsNewTab(now, done)
 		return
 	}
 	if isTerminalHome(p[core.TabParamWorktree]) {

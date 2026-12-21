@@ -25,11 +25,16 @@ const (
 	newSpaceAgentLooking = "Looking for agents on this Mac…"
 )
 
-func (u *SettingsView) newSpaceAgentStart(f *AgentForm, teamFile bool) newSpaceAgentState {
+const BringsAgentHint = "bento downloads it"
+
+func (u *SettingsView) newSpaceAgentStart(f *AgentForm, teamFile bool, sb core.SandboxType) newSpaceAgentState {
 	s := u.State()
 	pick := s.NewSpaceAgentNow()
 	mine := s.AgentWordName(pick.Word)
 	installed := func(command string) (bool, bool) {
+		if sb.BringsAgent() {
+			return true, true
+		}
 		word := agentWordOf(s, command)
 		fd, known := s.FoundAgentOf(word)
 		return fd.Installed(), known
@@ -76,6 +81,9 @@ func (u *SettingsView) newSpaceAgentStart(f *AgentForm, teamFile bool) newSpaceA
 			}
 		}
 		line := "No agent on this Mac yet: install Claude Code or Codex. Your pick is also the " + core.NewSpaceAgentLabel + "."
+		if sb.BringsAgent() && len(here) == 0 {
+			line = "No agent on this Mac: " + sb.Name() + " runs the one you pick, downloaded by bento. Your pick is also the " + core.NewSpaceAgentLabel + "."
+		}
 		if len(here) > 0 {
 			line = "This Mac has " + joinAnd(here) + ". Your pick is also the " + core.NewSpaceAgentLabel + "."
 		}
@@ -92,7 +100,7 @@ func (u *SettingsView) newSpaceAgentStart(f *AgentForm, teamFile bool) newSpaceA
 		}
 		return newSpaceAgentState{command: pick.Word, face: mine + " — " + core.NotOnThisMac, line: line + ".", why: newSpaceAgentMissing}
 	}
-	if missing := s.MissingAgents(); len(missing) > 0 {
+	if missing := s.MissingAgents(); len(missing) > 0 && !sb.BringsAgent() {
 		line += " " + strings.Join(missing, ", ") + ": " + core.NotOnThisMac + "."
 	}
 	return newSpaceAgentState{command: pick.Word, face: mine, line: line}
@@ -124,17 +132,17 @@ func agentFace(s *core.State, command string) string {
 }
 
 func (u *SettingsView) followNewSpaceAgent(d SettingsDialog) newSpaceAgentState {
-	dr, f := d.Draft(), d.Agent()
-	st := u.newSpaceAgentStart(f, dr.teamFile)
+	dr, f, sb := d.Draft(), d.Agent(), d.Sandbox().Sb.Type
+	st := u.newSpaceAgentStart(f, dr.teamFile, sb)
 	if dr.agentPicked {
 		cmd := strings.TrimSpace(f.Cmd.Text())
 		st.command, st.face, st.why = cmd, agentFace(u.State(), cmd), ""
-		if fd, known := u.State().FoundAgentOf(agentWordOf(u.State(), cmd)); known && !fd.Installed() {
+		if fd, known := u.State().FoundAgentOf(agentWordOf(u.State(), cmd)); known && !fd.Installed() && !sb.BringsAgent() {
 			st.face, st.why = st.face+" — "+core.NotOnThisMac, newSpaceAgentMissing
 		}
 		return st
 	}
-	key := f.root + "\x00" + st.command + "\x00" + st.why
+	key := f.root + "\x00" + st.command + "\x00" + st.why + "\x00" + string(sb)
 	if dr.agentStart != key {
 		dr.agentStart = key
 		u.setDraftAgent(f, st.command)
@@ -154,7 +162,7 @@ func (u *SettingsView) setDraftAgent(f *AgentForm, command string) {
 }
 
 func (u *SettingsView) draftAgentRow(d SettingsDialog, st newSpaceAgentState) (control, line layout.Widget) {
-	dr, f, s := d.Draft(), d.Agent(), u.State()
+	dr, f, s, sb := d.Draft(), d.Agent(), u.State(), d.Sandbox().Sb.Type
 	control = func(gtx layout.Context) layout.Dimensions {
 		dr.agentMenu.Corner = lookFieldRadius
 		dr.agentMenu.Area.Activation = pointer.ButtonPrimary
@@ -181,6 +189,8 @@ func (u *SettingsView) draftAgentRow(d SettingsDialog, st newSpaceAgentState) (c
 				fd, known := s.FoundAgentOf(c.Word)
 				hint, off := "", false
 				switch {
+				case known && !fd.Installed() && sb.BringsAgent():
+					hint = BringsAgentHint
 				case known && !fd.Installed():
 					hint, off = core.NotOnThisMac, true
 				case strings.TrimSpace(fd.Version) != "":
@@ -215,7 +225,7 @@ func (u *SettingsView) firstSpaceAgent(d SettingsDialog) core.Command {
 		return nil
 	}
 	word := agentWordOf(s, d.Agent().Values().Command)
-	if fd, _ := s.FoundAgentOf(word); !fd.Installed() {
+	if fd, _ := s.FoundAgentOf(word); !fd.Installed() && !d.Sandbox().Sb.Type.BringsAgent() {
 		return nil
 	}
 	return core.SetNewSpaceAgent{Word: word}

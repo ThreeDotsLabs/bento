@@ -3,6 +3,7 @@ package git
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -34,6 +35,9 @@ func (r *repo) Log(ctx context.Context, q LogQuery) ([]CommitInfo, error) {
 	}
 	if q.Limit > 0 {
 		args = append(args, "-n", strconv.Itoa(q.Limit))
+	}
+	if q.Skip > 0 {
+		args = append(args, "--skip="+strconv.Itoa(q.Skip))
 	}
 	if q.Reverse {
 		args = append(args, "--reverse")
@@ -190,4 +194,31 @@ func parseChanged(out string) map[string]PathHistory {
 		hist[p] = h.PathHistory
 	}
 	return hist
+}
+
+func (r *repo) Count(ctx context.Context, q LogQuery) (int, error) {
+	for _, o := range q.Include {
+		if err := optionLike(string(o)); err != nil {
+			return 0, err
+		}
+	}
+	args := []string{"rev-list", "--count"}
+	if len(q.Include) == 0 {
+		args = append(args, "HEAD")
+	}
+	for _, o := range q.Include {
+		args = append(args, string(o))
+	}
+	for _, o := range q.Exclude {
+		args = append(args, "^"+string(o))
+	}
+	out, err := r.read(ctx, append(args, "--")...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(out))
+	if err != nil {
+		return 0, fmt.Errorf("git rev-list --count said %q", strings.TrimSpace(out))
+	}
+	return n, nil
 }

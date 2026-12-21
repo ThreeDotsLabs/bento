@@ -79,6 +79,9 @@ func (v *EditorPane) canBlame(u *CodeView, st *EditorState) bool {
 
 func (v *EditorPane) toggleBlame(u *CodeView, st *EditorState) {
 	if !st.blame.on && !v.canBlame(u, st) {
+		if why := v.blameWhy(u, st); why != "" {
+			u.saidAtCaret(st, st.Caret(), why, "")
+		}
 		return
 	}
 	st.blame.on = !st.blame.on

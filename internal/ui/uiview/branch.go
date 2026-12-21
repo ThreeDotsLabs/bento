@@ -17,10 +17,13 @@ type FileSource struct {
 	Number int
 	Carry  bool
 	Commit string
+	Window bool
 }
 
 func (s FileSource) Id() string {
 	switch {
+	case s.Commit != "" && s.Window:
+		return "window-commit:" + s.Commit
 	case s.Commit != "":
 		return "commit:" + s.Commit
 	case s.Branch:
@@ -53,6 +56,11 @@ func (s FileSource) Context() core.ThreadContext {
 
 func (s FileSource) Selected(wt core.Worktree) string {
 	switch {
+	case s.Commit != "" && s.Window:
+		if h := wt.PR.Branch.History; h.DiffOID == s.Commit {
+			return h.DiffPath
+		}
+		return ""
 	case s.Commit != "":
 		return wt.CommitTabFile(s.Commit)
 	case s.Branch:
@@ -63,6 +71,8 @@ func (s FileSource) Selected(wt core.Worktree) string {
 
 func (s FileSource) SelectCmd(wt core.ID, p string, open bool) core.Command {
 	switch {
+	case s.Commit != "" && s.Window:
+		return core.SelectWindowCommitFile{WorktreeID: wt, OID: s.Commit, Path: p, Open: open}
 	case s.Commit != "":
 		return core.SelectCommitFile{WorktreeID: wt, OID: s.Commit, Path: p}
 	case s.Branch:
@@ -72,6 +82,9 @@ func (s FileSource) SelectCmd(wt core.ID, p string, open bool) core.Command {
 }
 
 func (s FileSource) BrowseCmd(wt core.ID, p string) core.Command {
+	if s.Commit != "" && s.Window {
+		return core.SelectWindowCommitFile{WorktreeID: wt, OID: s.Commit, Path: p, Open: true, Browse: true}
+	}
 	if s.Commit != "" {
 		return s.SelectCmd(wt, p, true)
 	}

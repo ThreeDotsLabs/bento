@@ -156,6 +156,9 @@ func (u *ShipView) RunCommand(cmd core.Command) {
 		return
 	case core.NotNow:
 		return
+	case core.GitHubLogin:
+		u.StartLogin()
+		return
 	case core.OpenBudgetSheet:
 		u.OpenBudgetSheet(core.BudgetOwner{Kind: core.BudgetOfAgent, ID: c.AgentID})
 		return

@@ -60,3 +60,26 @@ func (a *App) resumedSchedule(now time.Time, pane core.ID, session string, was, 
 	}
 	a.apply(now, core.AgentSetSchedule{AgentID: ag.ID, Schedule: sc})
 }
+
+func (a *App) readControllerSchedule(pane core.ID) {
+	s := a.sessions.get(pane)
+	ag, ok := a.State.AgentForPane(pane)
+	if s == nil || !ok {
+		return
+	}
+	r, ok := s.codex.(agent.ScheduleReader)
+	if !ok {
+		return
+	}
+	session, was := a.paneSession(pane), ag.Schedule
+	a.background(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), ScheduleReadWait)
+		defer cancel()
+		sc, err := r.Schedule(ctx)
+		if err != nil {
+			slog.Warn("reading an agent's work for later from its program", "pane", pane, "err", err)
+			return
+		}
+		a.post(func() { a.resumedSchedule(a.now(), pane, session, was, sc) })
+	})
+}

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ThreeDotsLabs/bento/internal/lang/docs"
 	"github.com/ThreeDotsLabs/bento/internal/lang/server"
 )
 
@@ -150,6 +151,32 @@ func SamplePath(l Language) string {
 func PinnedOf(a ServerAdapter) string {
 	if p, ok := a.(server.Pinner); ok {
 		return p.Pinned()
+	}
+	return ""
+}
+
+func FormatterOf(a ServerAdapter) (string, bool) {
+	if f, ok := a.(server.Formatter); ok {
+		return f.Formatter(), true
+	}
+	return "", false
+}
+
+func ReadDocs(a ServerAdapter, text string, plain bool) docs.Docs {
+	switch r, ok := a.(server.DocsReader); {
+	case plain:
+		return docs.Docs{Read: true, Text: text}
+	case ok:
+		d := r.ReadDocs(text)
+		d.Read = true
+		return d
+	}
+	return docs.Fallback(text)
+}
+
+func FormatterNoteOf(a ServerAdapter) string {
+	if f, ok := a.(server.FormatterNoter); ok {
+		return f.FormatterNote()
 	}
 	return ""
 }

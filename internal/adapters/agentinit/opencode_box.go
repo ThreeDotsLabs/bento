@@ -26,13 +26,20 @@ var held struct {
 }
 
 type BoxOpencode struct {
-	Program  string
-	Env      []string
-	Dir      string
-	Settings string
-	Wait     time.Duration
-	Run      func(path string, argv, env []string) error
+	Program    string
+	Env        []string
+	Dir        string
+	Settings   string
+	Keyless    string
+	Carried    string
+	ScreenArgs []string
+	Wait       time.Duration
+	Run        func(path string, argv, env []string) error
 }
+
+const TypedCommand = "opencode-typed"
+
+const KeylessEnv = "BENTO_OPENCODE_SETTINGS"
 
 func (b BoxOpencode) Start() error {
 	dir := b.Dir
@@ -73,7 +80,8 @@ func (b BoxOpencode) Start() error {
 	if run == nil {
 		run = RunChild
 	}
-	return run(b.Program, []string{"opencode", "--server", srv.Base.String(), "--session", id},
+	argv := append(append([]string{"opencode"}, b.ScreenArgs...), "--server", srv.Base.String(), "--session", id)
+	return run(b.Program, argv,
 		append(env, `OPENCODE_CLI_CONFIG_CONTENT={"tabs":{"mode":"off"}}`))
 }
 
@@ -85,6 +93,20 @@ func (b BoxOpencode) ownFolders(dir string) ([]string, error) {
 			return nil, fmt.Errorf("OpenCode's %s folder: %w", f.name, err)
 		}
 		env = append(env, f.env+"="+p)
+	}
+	own := filepath.Join(dir, "config", "opencode.json")
+	switch st, err := os.Stat(filepath.Dir(b.Carried)); {
+	case b.Carried != "" && err == nil && st.IsDir():
+		if err := os.Remove(own); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("OpenCode's settings: %w", err)
+		}
+		if err := os.Symlink(b.Carried, own); err != nil {
+			return nil, fmt.Errorf("OpenCode's settings: %w", err)
+		}
+	case b.Keyless != "":
+		if err := os.WriteFile(own, []byte(b.Keyless), 0o600); err != nil {
+			return nil, fmt.Errorf("OpenCode's settings: %w", err)
+		}
 	}
 	if b.Settings == "" {
 		return env, nil

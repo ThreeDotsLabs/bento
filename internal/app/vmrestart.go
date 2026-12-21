@@ -37,6 +37,7 @@ type vmAnswer int
 const (
 	vmAsk vmAnswer = iota
 	vmAsIs
+	vmRestarted
 )
 
 type vmRestartNeeded struct{ core.VMRestart }
@@ -90,7 +91,10 @@ func foldersWords(fs []string) string {
 }
 
 func (a *App) restartVMFor(spaceID, paneID core.ID) {
-	a.stopVMThen(spaceID, "Restarting the VM for its new folders…", func() { a.restartSpaceSandboxes(spaceID, paneID) })
+	a.stopVMThen(spaceID, "Restarting the VM for its new folders…", func() {
+		a.answerVM(paneID, vmRestarted)
+		a.restartSpaceSandboxes(spaceID, paneID)
+	})
 }
 
 func (a *App) startVMAsIs(paneID core.ID) {

@@ -96,6 +96,25 @@ func GitOf(ctx context.Context, fsys files.FS, dir string, r git.Repo) (sandbox.
 	return g, nil
 }
 
+func AgentReads(fsys files.FS, g sandbox.GitFacts, names []string) sandbox.GitFacts {
+	if !g.Linked {
+		return g
+	}
+	for _, o := range g.Others {
+		if !o.Main {
+			continue
+		}
+		for _, n := range names {
+			f := filepath.Join(o.Path, n)
+			g.AgentReads = append(g.AgentReads, f)
+			if st, err := fsys.Lstat(f); err == nil && st.Mode().IsRegular() {
+				g.AgentReadsThere = append(g.AgentReadsThere, f)
+			}
+		}
+	}
+	return g
+}
+
 func hooksPath(fsys files.FS, dir string) string {
 	if v, err := localConfig(fsys, dir, "core.hooksPath"); err == nil && v != "" {
 		return v

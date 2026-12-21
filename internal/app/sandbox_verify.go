@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/docker"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/inspect"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/netgate"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/probe"
 )
 
@@ -126,8 +128,7 @@ func (a *App) verifyTools(sp core.Space, paneID core.ID, base string) verifyTool
 			break
 		}
 	}
-	if a.hooks == nil || base == "" || sp.Sandbox.Tools == core.ToolsOff ||
-		a.State.Settings.Concierge.Agents == core.AgentsNone || a.ConciergeDir == "" {
+	if a.hooks == nil || base == "" || !a.agentsGetTools(sp.Sandbox) {
 		return vt
 	}
 	vt.url = a.hooks.Issue(paneID, true).ToolsURL(base)
@@ -165,7 +166,7 @@ func (a *App) runVerify(ctx context.Context, s *sandboxStart, tools verifyTools,
 	if err != nil {
 		return probe.Result{}, err
 	}
-	if pending := sandbox.Ungranted(s.sb, s.sp, fingerprint, s.settings, sandboxAllowed(s.sp, s.settings)); len(pending) > 0 {
+	if pending := sandbox.Ungranted(verifyAsked(s), s.sp, fingerprint, s.settings, sandboxAllowed(s.sp, s.settings)); len(pending) > 0 {
 		return probe.Result{}, notApproved(pending[0])
 	}
 	if err := a.ensureImage(ctx, eng, imgRef, build, fingerprint, func(func(*core.PaneSandbox)) {}); err != nil {
@@ -204,9 +205,10 @@ func (a *App) runVerify(ctx context.Context, s *sandboxStart, tools verifyTools,
 		req.HooksDir = filepath.Join(g.Common, "hooks")
 	}
 	host := "host.docker.internal"
-	if s.sb.Network == core.NetHost {
+	if sandbox.NetworkRuns(s.sb) == core.NetHost {
 		host = "127.0.0.1"
 	}
+	defer verifyNetwork(&req, s.sb)()
 	req.Localhost = fmt.Sprintf("%s:%d", host, local.Addr().(*net.TCPAddr).Port)
 	if ip := lanIP(); ip != "" {
 		if lan, err := net.Listen("tcp", net.JoinHostPort(ip, "0")); err == nil {
@@ -270,7 +272,7 @@ func (a *App) runVerify(ctx context.Context, s *sandboxStart, tools verifyTools,
 		}
 	}
 	if plan.Firewall != nil && !a.firewallReady() {
-		return probe.Result{}, errors.New(noLocalNetworkYet)
+		return probe.Result{}, errors.New(noFirewallYet(plan.Firewall))
 	}
 	if err := a.prepareVolumes(ctx, eng, s, plan, who, helper.volume, func(func(*core.PaneSandbox)) {}); err != nil {
 		return probe.Result{}, err
@@ -340,6 +342,12 @@ func (a *App) runVerify(ctx context.Context, s *sandboxStart, tools verifyTools,
 		res.Sentence = strings.TrimSpace(res.Sentence + " " + noSocket)
 	}
 	return res, nil
+}
+
+func verifyAsked(s *sandboxStart) core.Sandbox {
+	sb := s.sb
+	sb.Image.OwnClaude = s.sp.Sandbox.Image.OwnClaude
+	return sb
 }
 
 func verifySettings(g sandbox.GitFacts, worktree string) string {
@@ -496,6 +504,49 @@ func (a *App) holdMarker(token string) (int, func()) {
 		return 0, func() {}
 	}
 	return cmd.Process.Pid, func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }
+}
+
+func verifyNetwork(req *probe.Request, sb core.Sandbox) func() {
+	req.WebHTTPS = net.JoinHostPort(probe.Website, "443")
+	req.WebHTTP = net.JoinHostPort(probe.Website, "80")
+	req.Metadata = probe.MetadataAddr
+	req.ListedPort = sandbox.ListedTry(sb)
+	req.DNS = probe.Website
+	req.ListedSite = listedSiteTry(sb)
+	host, port, err := net.SplitHostPort(req.ListedPort)
+	if err != nil {
+		return func() {}
+	}
+	switch host {
+	case "127.0.0.1", "localhost", "host.docker.internal", "host.lima.internal":
+		if l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", port)); err == nil {
+			crash.Go("checking the sandbox network", func() { acceptAll(l) })
+			return func() { _ = l.Close() }
+		}
+	}
+	return func() {}
+}
+
+func listedSiteTry(sb core.Sandbox) string {
+	if !listedAddresses(sb) {
+		return ""
+	}
+	for _, e := range sb.Except {
+		host, port := netgate.ListedEntry(e.Address)
+		if port != 443 || strings.HasPrefix(host, "*.") || strings.Contains(host, "/") {
+			continue
+		}
+		if a, err := netip.ParseAddr(host); err == nil {
+			return net.JoinHostPort(a.String(), "443")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip4", host)
+		cancel()
+		if err == nil && len(addrs) > 0 {
+			return net.JoinHostPort(addrs[0].String(), "443")
+		}
+	}
+	return ""
 }
 
 func acceptAll(l net.Listener) {

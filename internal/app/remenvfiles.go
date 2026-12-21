@@ -33,8 +33,11 @@ type remEnvFiles struct {
 	clients  *remEnvClients
 	askedGit func(remEnv core.ID)
 
+	token func(host string) string
+
 	mu            sync.Mutex
 	noRun, noMany map[core.ID]bool
+	noPassword    map[string]bool
 }
 
 var (
@@ -42,7 +45,30 @@ var (
 	_ gitcmd.Elsewhere     = (*remEnvFiles)(nil)
 	_ gitcmd.RunsElsewhere = (*remEnvFiles)(nil)
 	_ files.ManyReader     = (*remEnvFiles)(nil)
+	_ gitcmd.TokenLender   = (*remEnvFiles)(nil)
 )
+
+func (r *remEnvFiles) LentToken(host string) string {
+	if r.token == nil {
+		return ""
+	}
+	return r.token(host)
+}
+
+func (r *remEnvFiles) NoPasswordFor(host string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.noPassword[host]
+}
+
+func (r *remEnvFiles) NoteNoPassword(host string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.noPassword == nil {
+		r.noPassword = map[string]bool{}
+	}
+	r.noPassword[host] = true
+}
 
 func newRemEnvFiles(fsys files.FS, link func() remenv.Link) *remEnvFiles {
 	dir := &remEnvDir{}

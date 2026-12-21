@@ -346,7 +346,7 @@ func (a *applier) applyChanges(cmd Command) error {
 			return ValidationError{"no file selected"}
 		}
 		wt.Changes.Selected = p
-		wt.PR.InDiff, wt.PR.Branch.InDiff = false, false
+		wt.PR.InDiff, wt.PR.Branch.InDiff, wt.PR.Branch.History.InDiff = false, false, false
 		a.emit(ChangesChanged{wt.ID})
 		tab := diffTabOf(wt)
 		if tab == nil {

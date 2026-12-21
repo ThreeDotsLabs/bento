@@ -8,11 +8,24 @@ import (
 
 func (a *applier) proposalCard(caller ID) *ApprovalCard {
 	for i := len(a.s.Approvals) - 1; i >= 0; i-- {
-		if cd := &a.s.Approvals[i]; cd.Caller == caller && !cd.Apart() && (cd.Open() || cd.State == CardRevising) {
+		if cd := &a.s.Approvals[i]; cd.Caller == caller && cd.takesStages() {
 			return cd
 		}
 	}
 	return nil
+}
+
+func (s *State) OpenProposalOf(caller ID) (ApprovalCard, bool) {
+	for i := len(s.Approvals) - 1; i >= 0; i-- {
+		if c := &s.Approvals[i]; c.Caller == caller && c.takesStages() {
+			return *c, true
+		}
+	}
+	return ApprovalCard{}, false
+}
+
+func (c *ApprovalCard) takesStages() bool {
+	return !c.Apart() && (c.Open() || c.State == CardRevising)
 }
 
 func wholeStage(c StageApproval) bool {

@@ -70,6 +70,19 @@ message EditorSettings {
   EditorAutosaveSetting editor_autosave = 2; // Autosave
   MarkdownOpensInSetting markdown_opens_in = 3; // Opens in
   optional bool markdown_remote_images = 4; // Fetch and show images from the web
+  optional bool editor_hover_docs = 18; // Show a name's documentation when the pointer rests on it
+  optional bool editor_format_on_save_go = 19; // Format Go files on save
+  optional bool editor_format_on_save_typescript = 20; // Format TypeScript and JavaScript files on save
+  optional bool editor_format_on_save_rust = 21; // Format Rust files on save
+  optional bool editor_format_on_save_python = 22; // Format Python files on save
+  optional bool editor_format_on_save_c = 23; // Format C and C++ files on save
+  optional bool editor_format_on_save_java = 24; // Format Java files on save
+  optional bool editor_format_on_save_kotlin = 25; // Format Kotlin files on save
+  optional bool editor_format_on_save_csharp = 26; // Format C# files on save
+  optional bool editor_format_on_save_php = 27; // Format PHP files on save
+  optional bool editor_format_on_save_swift = 28; // Format Swift files on save
+  optional bool editor_format_on_save_shellscript = 29; // Format Shell files on save
+  optional bool editor_format_on_save_sql = 30; // Format SQL files on save
   optional bool editor_language_servers_go = 5; // Go navigation through gopls v0.23.0
   optional bool editor_language_servers_typescript = 6; // TypeScript and JavaScript navigation through vtsls 0.3.0
   optional bool editor_language_servers_rust = 7; // Rust navigation through rust-analyzer 2026-09-21
@@ -350,12 +363,13 @@ enum SandboxingNewSpacesRunInSetting {
   SANDBOXING_NEW_SPACES_RUN_IN_SETTING_PRIVATE_VM = 4; // Private VM
 }
 
-// My usual network choice: Preselected network when adding a sandbox to a new space.
+// My usual network choice: Preselected network when adding a sandbox to a new space; Each kind's preset: the kind's own, Internet and your Mac's ports in the Mac sandbox, Internet in Docker and a Private VM.
 enum SandboxingUsualNetworkSetting {
   SANDBOXING_USUAL_NETWORK_SETTING_UNSPECIFIED = 0;
-  SANDBOXING_USUAL_NETWORK_SETTING_ASK = 1; // Ask every time
-  SANDBOXING_USUAL_NETWORK_SETTING_OPEN = 2; // Open
-  SANDBOXING_USUAL_NETWORK_SETTING_NO_LOCAL = 3; // No local network
+  SANDBOXING_USUAL_NETWORK_SETTING_ASK = 1; // Each kind's preset
+  SANDBOXING_USUAL_NETWORK_SETTING_LISTED = 5; // HTTPS and listed ports
+  SANDBOXING_USUAL_NETWORK_SETTING_NO_LOCAL = 3; // Internet
+  SANDBOXING_USUAL_NETWORK_SETTING_OPEN = 2; // Internet and your Mac's ports
   SANDBOXING_USUAL_NETWORK_SETTING_HOST = 4; // Host
 }
 

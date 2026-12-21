@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net"
 	"net/url"
+	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -160,7 +162,7 @@ func plan(s Server, f Facts) Use {
 		return u
 	}
 	if s.Source == FromProject && (f.Consented == nil || !f.Consented(s)) {
-		u.Route, u.Why = Off, WhyWaiting
+		u.Route, u.Why = Off, waitingWhy(s)
 		return u
 	}
 	mine := s.Yours()
@@ -183,7 +185,7 @@ func plan(s Server, f Facts) Use {
 		return u
 	case !f.Sandboxed && !f.Managed && f.namesSecret(s):
 		if f.Consented == nil || !f.Consented(s) {
-			u.Route, u.Why = Off, WhyWaiting
+			u.Route, u.Why = Off, waitingWhy(s)
 			return u
 		}
 		u.Route, u.Why = ThroughBento, WhySecret
@@ -203,12 +205,12 @@ func plan(s Server, f Facts) Use {
 		return u
 	case s.Remote() && f.Settings.ThroughFor(s.Name) == core.ThroughAgent && f.Settings.MacSays(s.Name) && f.namesSecret(s):
 		if f.Consented == nil || !f.Consented(s) {
-			u.Route, u.Why = Off, WhyWaiting
+			u.Route, u.Why = Off, waitingWhy(s)
 			return u
 		}
 	case s.Remote() && f.Settings.ThroughFor(s.Name) == core.ThroughAgent && f.Settings.MacSays(s.Name) && !f.MacLocalhost && onMacLocalhost(s.URL):
 		if s.Source == FromProject && (f.Consented == nil || !f.Consented(s)) {
-			u.Route, u.Why = Off, WhyWaiting
+			u.Route, u.Why = Off, waitingWhy(s)
 			return u
 		}
 		u.Route, u.Why = ThroughBento, WhyMacLocalhost
@@ -232,7 +234,7 @@ func plan(s Server, f Facts) Use {
 		ask()
 		return u
 	case s.Source == FromProject && (f.Consented == nil || !f.Consented(s)):
-		u.Route, u.Why = Off, WhyWaiting
+		u.Route, u.Why = Off, waitingWhy(s)
 		return u
 	}
 	u.Route = ThroughBento
@@ -470,4 +472,11 @@ func ClaudeAnswered(settingsLocal []byte, servers []Server) (use, never []Server
 		}
 	}
 	return use, never
+}
+
+func waitingWhy(s Server) string {
+	if base := path.Base(filepath.ToSlash(s.File)); s.File != "" && base != FileRow {
+		return "new in " + base + ": waiting for you"
+	}
+	return WhyWaiting
 }

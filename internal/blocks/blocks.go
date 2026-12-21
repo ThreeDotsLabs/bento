@@ -218,7 +218,7 @@ func Judge(h Hit, sb core.Sandbox) (core.NoteBlock, bool) {
 		case sb.Type.Containers() && sb.Network != core.NetHost && !h.Denied:
 			n.Local = true
 			return n, true
-		case sb.Type == core.SandboxMac && sb.Network == core.NetListed && h.Denied:
+		case sb.Type == core.SandboxMac && closesMacPorts(sb) && h.Denied:
 			return n, true
 		}
 		return n, false
@@ -226,6 +226,11 @@ func Judge(h Hit, sb core.Sandbox) (core.NoteBlock, bool) {
 		return n, sb.Type.Containers()
 	}
 	return n, false
+}
+
+func closesMacPorts(sb core.Sandbox) bool {
+	p, ok := sb.NetParts()
+	return ok && !p.Normal().MacPorts
 }
 
 func local(host string) bool {
