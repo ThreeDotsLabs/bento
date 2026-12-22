@@ -1705,6 +1705,13 @@ func dirOrHome(fsys files.FS, p string) string {
 	return p
 }
 
+func sandboxSettingsRoot(fsys files.FS, wtPath string) string {
+	if p := expandPath(fsys, wtPath); filepath.IsAbs(p) {
+		return filepath.Clean(p)
+	}
+	return "."
+}
+
 func (a *App) closeOrphans() {
 	for id := range a.codexStarts {
 		if id == core.CallerConcierge {
@@ -2141,6 +2148,7 @@ func (a *App) Tick(now time.Time) error {
 	a.tickRemEnvChores()
 	a.tickSleep(now)
 	a.tickBoot(now)
+	a.tickAttaches()
 	a.tickStarts(now)
 	a.tickReady(now)
 	a.tickStartHolds(now)
@@ -2638,6 +2646,9 @@ func (a *App) NextWake() (t time.Time, ok bool) {
 		if !n.Until.IsZero() && !n.Held && (!ok || n.Until.Before(t)) {
 			t, ok = n.Until, true
 		}
+	}
+	if len(a.boot.attachReady) > 0 {
+		t, ok = a.now(), true
 	}
 	if at, due := a.State.NextReminderAfter(a.now()); due && (!ok || at.Before(t)) {
 		t, ok = at, true

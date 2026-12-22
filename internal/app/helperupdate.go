@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/helper"
 )
 
@@ -108,11 +110,16 @@ func (a *App) helperKeeps(ctx context.Context) (n int, known bool) {
 }
 
 func (a *App) helperKept(ctx context.Context) (kept map[string]agent.Kept, known bool) {
+	kept, err := a.helperKeptWhy(ctx)
+	return kept, err == nil
+}
+
+func (a *App) helperKeptWhy(ctx context.Context) (map[string]agent.Kept, error) {
 	addr := ""
 	if a.hooks != nil {
 		addr = a.hooks.Addr()
 	}
-	kept = map[string]agent.Kept{}
+	kept := map[string]agent.Kept{}
 	_, err := a.Helper.AttachRelay(ctx, addr, func(o helper.Opened) error {
 		for term, b := range o.Kept {
 			var w agent.Kept
@@ -122,24 +129,51 @@ func (a *App) helperKept(ctx context.Context) (kept map[string]agent.Kept, known
 		}
 		return errCountedOnly
 	})
-	return kept, errors.Is(err, errCountedOnly)
+	if errors.Is(err, errCountedOnly) {
+		return kept, nil
+	}
+	if err == nil {
+		err = errors.New("Bento's daemon took the attach without saying what it keeps")
+	}
+	return kept, err
 }
 
 func (a *App) findKept() {
 	if a.Helper == nil {
 		return
 	}
+	type answer struct {
+		kept map[string]agent.Kept
+		err  error
+	}
+	got := make(chan answer, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), findKeptWait)
-	defer cancel()
-	kept, known := a.helperKept(ctx)
-	if !known {
+	crash.Go("asking Bento's daemon what it keeps", func() {
+		defer cancel()
+		kept, err := a.helperKeptWhy(ctx)
+		got <- answer{kept, err}
+	})
+	var ans answer
+	limit := time.NewTimer(findKeptWait)
+	defer limit.Stop()
+	select {
+	case ans = <-got:
+	case <-limit.C:
+		ans.err = fmt.Errorf("%w: it said nothing of what it keeps in %s", helper.ErrNoAnswer, findKeptWait)
+	}
+	if errors.Is(ans.err, helper.ErrNoAnswer) {
+		why := "Bento's start asked what it keeps: " + ans.err.Error()
+		a.background(func() { a.helperDoesntAnswer(why) })
+		return
+	}
+	if ans.err != nil {
 		return
 	}
 	held := map[string]bool{}
 	for _, p := range a.State.KeptPanes() {
 		held[p.HelperTerm] = true
 	}
-	for term, w := range kept {
+	for term, w := range ans.kept {
 		_, _, p, ok := a.State.Pane(w.Pane)
 		if !ok || held[term] || p.HelperTerm != "" {
 			continue

@@ -534,6 +534,7 @@ type SetPaneStart struct {
 	At             time.Time
 	File           string
 	Row            string
+	NetFault       *NetFault
 	ManagedMCP     bool
 	NoEffort       string
 	Conversation   bool

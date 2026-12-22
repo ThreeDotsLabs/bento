@@ -736,6 +736,7 @@ type Pane struct {
 	StartErrorTools        bool              `json:"-"`
 	StartErrorWaits        bool              `json:"-"`
 	StartErrorRow          string            `json:"-"`
+	StartNetFault          *NetFault         `json:"-"`
 	StartErrorAttach       bool              `json:"-"`
 	StartErrorStopped      bool              `json:"-"`
 	StartErrorOutput       string            `json:"-"`
@@ -759,6 +760,7 @@ type Pane struct {
 	LastStart              AgentStart        `json:"-"`
 	StartHold              HoldFacts         `json:"-"`
 	SandboxPick            *SandboxType      `json:"sandboxPick,omitempty"`
+	OpenNetwork            bool              `json:"openNetwork,omitempty"`
 	Forwards               []PortForward     `json:"forwards,omitempty"`
 	LeftInSandbox          *LeftConversation `json:"leftInSandbox,omitempty"`
 	AgentPick              string            `json:"agentPick,omitempty"`

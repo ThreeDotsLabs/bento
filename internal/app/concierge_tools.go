@@ -508,7 +508,7 @@ func (a *App) readTool(caller concierge.Caller, tool string, raw json.RawMessage
 	case "get_cpu_use":
 		return a.getCPUUse(caller)
 	case "get_sandboxes":
-		return a.getSandboxes(caller)
+		return a.getSandboxes(caller, raw)
 	case "get_daemon":
 		return a.getDaemon(), nil
 	case "arrange":

@@ -3956,18 +3956,20 @@ func (x *SandboxesStoppedCause) GetNotToldApart() uint32 {
 }
 
 type SandboxesStoppedThen struct {
-	state                 protoimpl.MessageState `protogen:"open.v1"`
-	FixedFromItsScreen    uint32                 `protobuf:"varint,1,opt,name=fixed_from_its_screen,json=fixedFromItsScreen,proto3" json:"fixed_from_its_screen,omitempty"`
-	FixFailed             uint32                 `protobuf:"varint,2,opt,name=fix_failed,json=fixFailed,proto3" json:"fix_failed,omitempty"`
-	FixUndone             uint32                 `protobuf:"varint,3,opt,name=fix_undone,json=fixUndone,proto3" json:"fix_undone,omitempty"`
-	TriedAgain            uint32                 `protobuf:"varint,4,opt,name=tried_again,json=triedAgain,proto3" json:"tried_again,omitempty"`
-	SettingsOpened        uint32                 `protobuf:"varint,5,opt,name=settings_opened,json=settingsOpened,proto3" json:"settings_opened,omitempty"`
-	ConciergeAsked        uint32                 `protobuf:"varint,6,opt,name=concierge_asked,json=conciergeAsked,proto3" json:"concierge_asked,omitempty"`
-	StartedWithoutSandbox uint32                 `protobuf:"varint,7,opt,name=started_without_sandbox,json=startedWithoutSandbox,proto3" json:"started_without_sandbox,omitempty"`
-	SettingFixedElsewhere uint32                 `protobuf:"varint,8,opt,name=setting_fixed_elsewhere,json=settingFixedElsewhere,proto3" json:"setting_fixed_elsewhere,omitempty"`
-	TabClosed             uint32                 `protobuf:"varint,9,opt,name=tab_closed,json=tabClosed,proto3" json:"tab_closed,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	state                       protoimpl.MessageState `protogen:"open.v1"`
+	FixedFromItsScreen          uint32                 `protobuf:"varint,1,opt,name=fixed_from_its_screen,json=fixedFromItsScreen,proto3" json:"fixed_from_its_screen,omitempty"`
+	FixFailed                   uint32                 `protobuf:"varint,2,opt,name=fix_failed,json=fixFailed,proto3" json:"fix_failed,omitempty"`
+	FixUndone                   uint32                 `protobuf:"varint,3,opt,name=fix_undone,json=fixUndone,proto3" json:"fix_undone,omitempty"`
+	TriedAgain                  uint32                 `protobuf:"varint,4,opt,name=tried_again,json=triedAgain,proto3" json:"tried_again,omitempty"`
+	SettingsOpened              uint32                 `protobuf:"varint,5,opt,name=settings_opened,json=settingsOpened,proto3" json:"settings_opened,omitempty"`
+	ConciergeAsked              uint32                 `protobuf:"varint,6,opt,name=concierge_asked,json=conciergeAsked,proto3" json:"concierge_asked,omitempty"`
+	StartedWithoutSandbox       uint32                 `protobuf:"varint,7,opt,name=started_without_sandbox,json=startedWithoutSandbox,proto3" json:"started_without_sandbox,omitempty"`
+	SettingFixedElsewhere       uint32                 `protobuf:"varint,8,opt,name=setting_fixed_elsewhere,json=settingFixedElsewhere,proto3" json:"setting_fixed_elsewhere,omitempty"`
+	TabClosed                   uint32                 `protobuf:"varint,9,opt,name=tab_closed,json=tabClosed,proto3" json:"tab_closed,omitempty"`
+	StartedWithoutNetworkLimits uint32                 `protobuf:"varint,10,opt,name=started_without_network_limits,json=startedWithoutNetworkLimits,proto3" json:"started_without_network_limits,omitempty"`
+	NetworkLimitsTurnedOff      uint32                 `protobuf:"varint,11,opt,name=network_limits_turned_off,json=networkLimitsTurnedOff,proto3" json:"network_limits_turned_off,omitempty"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *SandboxesStoppedThen) Reset() {
@@ -4062,6 +4064,20 @@ func (x *SandboxesStoppedThen) GetTabClosed() uint32 {
 	return 0
 }
 
+func (x *SandboxesStoppedThen) GetStartedWithoutNetworkLimits() uint32 {
+	if x != nil {
+		return x.StartedWithoutNetworkLimits
+	}
+	return 0
+}
+
+func (x *SandboxesStoppedThen) GetNetworkLimitsTurnedOff() uint32 {
+	if x != nil {
+		return x.NetworkLimitsTurnedOff
+	}
+	return 0
+}
+
 type SandboxesStartFailed struct {
 	state                    protoimpl.MessageState `protogen:"open.v1"`
 	EngineNotRunning         uint32                 `protobuf:"varint,1,opt,name=engine_not_running,json=engineNotRunning,proto3" json:"engine_not_running,omitempty"`
@@ -4075,6 +4091,9 @@ type SandboxesStartFailed struct {
 	ContainerCreateFailed    uint32                 `protobuf:"varint,9,opt,name=container_create_failed,json=containerCreateFailed,proto3" json:"container_create_failed,omitempty"`
 	BentoHelperDied          uint32                 `protobuf:"varint,10,opt,name=bento_helper_died,json=bentoHelperDied,proto3" json:"bento_helper_died,omitempty"`
 	Other                    uint32                 `protobuf:"varint,11,opt,name=other,proto3" json:"other,omitempty"`
+	NetworkFilterMissing     uint32                 `protobuf:"varint,12,opt,name=network_filter_missing,json=networkFilterMissing,proto3" json:"network_filter_missing,omitempty"`
+	NetworkFilterSilent      uint32                 `protobuf:"varint,13,opt,name=network_filter_silent,json=networkFilterSilent,proto3" json:"network_filter_silent,omitempty"`
+	NetworkLimitsRefused     uint32                 `protobuf:"varint,14,opt,name=network_limits_refused,json=networkLimitsRefused,proto3" json:"network_limits_refused,omitempty"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -4181,6 +4200,27 @@ func (x *SandboxesStartFailed) GetBentoHelperDied() uint32 {
 func (x *SandboxesStartFailed) GetOther() uint32 {
 	if x != nil {
 		return x.Other
+	}
+	return 0
+}
+
+func (x *SandboxesStartFailed) GetNetworkFilterMissing() uint32 {
+	if x != nil {
+		return x.NetworkFilterMissing
+	}
+	return 0
+}
+
+func (x *SandboxesStartFailed) GetNetworkFilterSilent() uint32 {
+	if x != nil {
+		return x.NetworkFilterSilent
+	}
+	return 0
+}
+
+func (x *SandboxesStartFailed) GetNetworkLimitsRefused() uint32 {
+	if x != nil {
+		return x.NetworkLimitsRefused
 	}
 	return 0
 }
@@ -12373,7 +12413,7 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"\rspace_setting\x18\x01 \x01(\rR\fspaceSetting\x12\x19\n" +
 	"\bthis_mac\x18\x02 \x01(\rR\athisMac\x12\x18\n" +
 	"\anetwork\x18\x03 \x01(\rR\anetwork\x12$\n" +
-	"\x0enot_told_apart\x18\x04 \x01(\rR\fnotToldApart\"\x89\x03\n" +
+	"\x0enot_told_apart\x18\x04 \x01(\rR\fnotToldApart\"\x89\x04\n" +
 	"\x14SandboxesStoppedThen\x121\n" +
 	"\x15fixed_from_its_screen\x18\x01 \x01(\rR\x12fixedFromItsScreen\x12\x1d\n" +
 	"\n" +
@@ -12387,7 +12427,10 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"\x17started_without_sandbox\x18\a \x01(\rR\x15startedWithoutSandbox\x126\n" +
 	"\x17setting_fixed_elsewhere\x18\b \x01(\rR\x15settingFixedElsewhere\x12\x1d\n" +
 	"\n" +
-	"tab_closed\x18\t \x01(\rR\ttabClosed\"\xf4\x03\n" +
+	"tab_closed\x18\t \x01(\rR\ttabClosed\x12C\n" +
+	"\x1estarted_without_network_limits\x18\n" +
+	" \x01(\rR\x1bstartedWithoutNetworkLimits\x129\n" +
+	"\x19network_limits_turned_off\x18\v \x01(\rR\x16networkLimitsTurnedOff\"\x94\x05\n" +
 	"\x14SandboxesStartFailed\x12,\n" +
 	"\x12engine_not_running\x18\x01 \x01(\rR\x10engineNotRunning\x12$\n" +
 	"\x0eengine_too_old\x18\x02 \x01(\rR\fengineTooOld\x12#\n" +
@@ -12401,7 +12444,10 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"\x17container_create_failed\x18\t \x01(\rR\x15containerCreateFailed\x12*\n" +
 	"\x11bento_helper_died\x18\n" +
 	" \x01(\rR\x0fbentoHelperDied\x12\x14\n" +
-	"\x05other\x18\v \x01(\rR\x05other\"[\n" +
+	"\x05other\x18\v \x01(\rR\x05other\x124\n" +
+	"\x16network_filter_missing\x18\f \x01(\rR\x14networkFilterMissing\x122\n" +
+	"\x15network_filter_silent\x18\r \x01(\rR\x13networkFilterSilent\x124\n" +
+	"\x16network_limits_refused\x18\x0e \x01(\rR\x14networkLimitsRefused\"[\n" +
 	"\x10SandboxesStarted\x12\x1f\n" +
 	"\vmac_sandbox\x18\x01 \x01(\rR\n" +
 	"macSandbox\x12\x16\n" +

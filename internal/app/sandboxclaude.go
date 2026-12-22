@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,8 +24,16 @@ import (
 type SandboxClaude interface {
 	Type() core.SandboxType
 	ReadSignIn(ctx context.Context, sessions string) (core.SignInReading, error)
-	Terminal(ctx context.Context, sessions string, args []string, cols, rows int) (opts term.Options, stop func(), err error)
+	Terminal(ctx context.Context, sessions string, args []string, cols, rows int) (signInTerminal, error)
 }
+
+type signInTerminal struct {
+	opts       term.Options
+	stop       func()
+	readBeside func(ctx context.Context) (core.SignInReading, error)
+}
+
+const readBesideFor = 20 * time.Second
 
 const signInSessionsIn = sandbox.ClaudeSessionsDir
 
@@ -97,12 +106,12 @@ func jsonPart(out string) string {
 	return string(obj)
 }
 
-func (c containerClaude) Terminal(ctx context.Context, sessions string, args []string, cols, rows int) (term.Options, func(), error) {
+func (c containerClaude) Terminal(ctx context.Context, sessions string, args []string, cols, rows int) (signInTerminal, error) {
 	p := signInContainer(c.image, c.user, c.claudeDir, sessions, c.owner, args)
 	name := fmt.Sprintf("bento-sign-in-%d", time.Now().UnixNano()%1000000)
 	id, err := c.eng.Create(ctx, name, p, sandbox.TermSize{Cols: cols, Rows: rows})
 	if err != nil {
-		return term.Options{}, nil, fmt.Errorf("the sign-in's container wasn't created: %w", err)
+		return signInTerminal{}, fmt.Errorf("the sign-in's container wasn't created: %w", err)
 	}
 	stop := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -111,7 +120,24 @@ func (c containerClaude) Terminal(ctx context.Context, sessions string, args []s
 	}
 	opts := c.attach(c.eng.Endpoint(), id)
 	opts.Cols, opts.Rows = cols, rows
-	return opts, stop, nil
+	beside := func(ctx context.Context) (core.SignInReading, error) {
+		if got, ok := c.readIn(ctx, id, p.Entrypoint); ok {
+			return got, nil
+		}
+		return c.ReadSignIn(ctx, sessions)
+	}
+	return signInTerminal{opts: opts, stop: stop, readBeside: beside}, nil
+}
+
+func (c containerClaude) readIn(ctx context.Context, id string, program []string) (core.SignInReading, bool) {
+	ctx, cancel := context.WithTimeout(ctx, readBesideFor)
+	defer cancel()
+	code, out, err := c.eng.Exec(ctx, id, c.user, append(slices.Clone(program), "auth", "status", "--json"))
+	if err != nil {
+		return core.SignInReading{}, false
+	}
+	got, err := statusAnswer(code, out)
+	return got, err == nil && got.SignedIn
 }
 
 type seatbeltClaude struct {
@@ -173,12 +199,13 @@ func (s seatbeltClaude) ReadSignIn(ctx context.Context, sessions string) (core.S
 	return statusAnswer(code, string(out))
 }
 
-func (s seatbeltClaude) Terminal(_ context.Context, sessions string, args []string, cols, rows int) (term.Options, func(), error) {
+func (s seatbeltClaude) Terminal(_ context.Context, sessions string, args []string, cols, rows int) (signInTerminal, error) {
 	profile, err := s.profile(sessions)
 	if err != nil {
-		return term.Options{}, nil, err
+		return signInTerminal{}, err
 	}
-	return term.Options{Command: SandboxExec, Args: signInSeatbelt(profile, s.program(), args), Env: macSignInEnv(sessions), OnlyEnv: true, Dir: sessions, Cols: cols, Rows: rows}, func() {}, nil
+	opts := term.Options{Command: SandboxExec, Args: signInSeatbelt(profile, s.program(), args), Env: macSignInEnv(sessions), OnlyEnv: true, Dir: sessions, Cols: cols, Rows: rows}
+	return signInTerminal{opts: opts, stop: func() {}}, nil
 }
 
 func macSignInEnv(sessions string) []string {
@@ -201,9 +228,10 @@ func (f readerInSandbox) ReadSignIn(ctx context.Context, sessions string) (core.
 	return f.reader.ReadSignIn(ctx, sessions, sessions)
 }
 
-func (f readerInSandbox) Terminal(_ context.Context, sessions string, args []string, cols, rows int) (term.Options, func(), error) {
+func (f readerInSandbox) Terminal(_ context.Context, sessions string, args []string, cols, rows int) (signInTerminal, error) {
 	if f.program == "" {
-		return term.Options{}, nil, errors.New("this world runs no claude in a sandbox")
+		return signInTerminal{}, errors.New("this world runs no claude in a sandbox")
 	}
-	return term.Options{Command: f.program, Args: args, Env: signInEnv(sessions, sessions), Dir: sessions, Cols: cols, Rows: rows}, func() {}, nil
+	opts := term.Options{Command: f.program, Args: args, Env: signInEnv(sessions, sessions), Dir: sessions, Cols: cols, Rows: rows}
+	return signInTerminal{opts: opts, stop: func() {}}, nil
 }

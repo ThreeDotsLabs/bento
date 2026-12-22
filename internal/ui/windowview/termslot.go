@@ -118,6 +118,9 @@ func (u *WindowView) SlotViewOf(gtx layout.Context, pane core.Pane, ag core.Agen
 		card, _ := u.BarCard(pane.ID)
 		return u.ApprovalBar(card)
 	case uiview.SlotNetwork:
+		if notFoundFirst(pane) {
+			return u.notFoundBar(gtx, pane, ag, &s.Run)
+		}
 		if len(pane.Sandbox.Blocked) == 0 {
 			return u.AddressBlockBar(gtx, pane, ag, ag.ID != "", &s.Run)
 		}
@@ -169,6 +172,28 @@ func (u *WindowView) SlotViewOf(gtx layout.Context, pane core.Pane, ag core.Agen
 	return u.SandboxBar(gtx, pane, &s.Run)
 }
 
+func notFoundFirst(pane core.Pane) bool {
+	_, block := pane.BlockOf(core.BlockAddress)
+	return !block && len(pane.Sandbox.Blocked) == 0 && len(pane.Sandbox.NotFound) > 0
+}
+
+func (u *WindowView) notFoundBar(gtx layout.Context, pane core.Pane, ag core.Agent, r *uiview.PaneRun) uiview.SlotView {
+	sp := r.Sp
+	v := uiview.SlotView{Strip: "network:" + string(pane.ID), Accent: uiview.SbAmber(), TextID: "sandbox-not-found:" + string(pane.ID),
+		Text: uiview.NotFoundWords(pane.Sandbox.NotFound, ag.ID != ""), Ink: theme.Text}
+	if ag.ID != "" {
+		label := "Restart Agent"
+		if ag.InTurn() {
+			label = RestartLaterLabel(1)
+		}
+		v.Actions = append(v.Actions, uiview.StripAction{Id: "btn:not-found-restart", Label: label, Do: func() {
+			u.Sink().Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Later: true, From: core.RestartFromChange})
+		}})
+	}
+	v.Actions = append(v.Actions, uiview.StripAction{Id: "btn:not-found-settings", Label: "Space Settings…", Do: func() { u.OpenSpaceSettingsRow(sp, "sandbox.network") }})
+	return u.WithNetworkShut(gtx, v, pane)
+}
+
 func (u *WindowView) paneOnRemEnv(pane core.Pane) bool {
 	_, wt, _, ok := u.State().Pane(pane.ID)
 	return ok && wt.RemEnv != ""
@@ -193,6 +218,9 @@ func (u *WindowView) SlotTitle(pane core.Pane, ag core.Agent, s *uiview.PaneSlot
 	case uiview.SlotNetwork:
 		if b, ok := pane.BlockOf(core.BlockAddress); ok && len(pane.Sandbox.Blocked) == 0 {
 			return "Blocked: " + b.Detail
+		}
+		if notFoundFirst(pane) {
+			return "Not found: " + strings.Join(pane.Sandbox.NotFound, ", ")
 		}
 		return "Blocked network requests"
 	case uiview.SlotMemory:

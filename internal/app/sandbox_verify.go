@@ -255,7 +255,8 @@ func (a *App) runVerify(ctx context.Context, s *sandboxStart, tools verifyTools,
 		if rules == nil || id == "" {
 			return nil
 		}
-		return a.installFirewall(context.Background(), eng, id, imgRef, *rules, facts, "")
+		_, err := a.installFirewall(context.Background(), eng, id, imgRef, *rules, facts, "")
+		return err
 	}
 	bootTok := a.hooks.SetBoot(payload, before)
 	defer a.dropBoot(bootTok)

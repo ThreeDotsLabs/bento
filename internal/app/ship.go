@@ -719,9 +719,9 @@ func (a *App) shipCommitReads(s shipSeen, args shipArgs, r *shipRead) error {
 		}
 		if hunks[p] == nil {
 			whole = append(whole, p)
-			if f.OldPath != "" {
-				whole = append(whole, f.OldPath)
-			}
+		}
+		if f.OldPath != "" && !slices.Contains(whole, f.OldPath) {
+			whole = append(whole, f.OldPath)
 		}
 	}
 	if len(r.draft) == 0 && len(r.commits) == 0 {

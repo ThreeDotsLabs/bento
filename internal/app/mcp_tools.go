@@ -107,11 +107,8 @@ func (a *App) mcpToolsOut(o *mcpServerOut, caller core.ID, sp core.Space, u core
 }
 
 func (a *App) mcpOffState(caller core.ID, sp core.Space, wt core.Worktree, u core.MCPServerUse) string {
-	for _, c := range a.State.MCP.Consents {
-		if c.SpaceID != sp.ID || c.Name != u.Name || c.WorktreeID != "" && c.WorktreeID != wt.ID {
-			continue
-		}
-		if c.Use {
+	if decided, use := a.State.MCPConsented(sp.ID, wt.ID, u.Name, u.Hash); decided {
+		if use {
 			return mcpAfterRestart
 		}
 		return mcpNever

@@ -272,6 +272,11 @@ func (a *App) shipCommit(now time.Time, wt core.Worktree, it core.ApprovalItem, 
 	}
 	sel := stepSelection(it)
 	message := strings.TrimSpace(it.CommitMessage())
+	if lost := lostFiles(it, sel); len(lost) > 0 {
+		done.onErr(stepError{err: fmt.Errorf("%s couldn't be taken into the commit, so nothing was committed", listedFew(lost)), noRetry: true,
+			retryWhy: "the step has nothing to commit them with", stageAgain: "the commit"})
+		return
+	}
 	if len(sel) == 0 {
 		if len(rewords) == 0 {
 			done(rowResult{Note: "nothing to commit"})
@@ -330,6 +335,19 @@ func (a *App) shipCommit(now time.Time, wt core.Worktree, it core.ApprovalItem, 
 
 func stepSelection(it core.ApprovalItem) gitdiff.Selection {
 	return pinnedSelection(it.CommitDraft())
+}
+
+func lostFiles(it core.ApprovalItem, sel gitdiff.Selection) []string {
+	if it.Step == nil {
+		return nil
+	}
+	var lost []string
+	for _, p := range it.Step.Files {
+		if _, ok := sel[p]; !ok && !slices.Contains(it.Step.Unticked, p) {
+			lost = append(lost, p)
+		}
+	}
+	return lost
 }
 
 func shipRewords(it core.ApprovalItem) map[string]string {

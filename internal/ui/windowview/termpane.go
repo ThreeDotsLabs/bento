@@ -731,6 +731,9 @@ func (v *TermPane) startErrorBar(u *WindowView, gtx layout.Context, st *TermTag,
 	if pane.StopLeft != nil || pane.StartErrorStopped || pane.StartErrorWaits {
 		said = pane.StartError
 	}
+	if f := pane.StartNetFault; f != nil {
+		said = strings.TrimSpace(pane.StartError + " " + f.HowToFix())
+	}
 	why := u.Said(theme.TextSize, theme.TextDim, said, "start-error-said:"+string(pane.ID), startErrorLines)
 	row := func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -791,7 +794,7 @@ func (v *TermPane) startErrorBar(u *WindowView, gtx layout.Context, st *TermTag,
 }
 
 func startFixesRow(pane core.Pane) bool {
-	return pane.StartErrorRow != "" && !pane.StartErrorWaits && !pane.StartErrorConversation
+	return pane.StartNetFault == nil && pane.StartErrorRow != "" && !pane.StartErrorWaits && !pane.StartErrorConversation
 }
 
 func startFixLabel(pane core.Pane) string {

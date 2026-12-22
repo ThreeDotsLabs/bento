@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -168,10 +169,21 @@ type sandboxedOut struct {
 	Wider    []string `json:"wider_than_balanced,omitempty"`
 }
 
-func (a *App) getSandboxes(caller concierge.Caller) (any, error) {
+func (a *App) getSandboxes(caller concierge.Caller, raw json.RawMessage) (any, error) {
+	var args struct {
+		CheckNetwork bool `json:"check_network"`
+	}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return nil, err
+		}
+	}
+	if args.CheckNetwork {
+		a.CheckNetFilter(true)
+	}
 	sc := a.scopeOf(caller.ID)
 	now := a.clock()
-	out := map[string]any{"this_mac": a.thisMacOut()}
+	out := map[string]any{"this_mac": a.thisMacOut(), "docker_network_limits": a.netFilterOut(now)}
 
 	disk := a.SandboxDisk()
 	img := map[string]any{"from": oswords.Say("bento's own Dockerfile, built on this Mac")}
@@ -347,6 +359,27 @@ func (a *App) thisMacOut() any {
 		vm = "ready, through Lima: one VM per space with its own Docker, only the space's folders inside"
 	}
 	out["private_vm"] = vm
+	return out
+}
+
+func (a *App) netFilterOut(now time.Time) any {
+	r := a.NetFilter()
+	if r.Checking {
+		return "checking now; call again in a few seconds"
+	}
+	if r.At.IsZero() {
+		return "not known yet: call with check_network true to look (Docker has to run, with bento's image built)"
+	}
+	out := map[string]any{"work": r.Fault == nil, "checked": core.FormatDuration(now.Sub(r.At)) + " ago"}
+	if f := r.Fault; f != nil {
+		out["why"] = oswords.Say(f.CantLine())
+		out["means"] = oswords.Say("agents in Docker start only where Network is Every port with Your Mac's ports and The local network, or The host's network")
+		if fix := f.HowToFix(); fix != "" {
+			out["fix"] = oswords.Say(fix)
+		} else {
+			out["said"] = f.Said
+		}
+	}
 	return out
 }
 

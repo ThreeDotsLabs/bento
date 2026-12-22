@@ -3,6 +3,7 @@ package uiview
 import (
 	"cmp"
 	"fmt"
+	"net"
 	"slices"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ type SandboxTab struct {
 	Anyway                     widget.Clickable
 	AnywayKeep                 widget.Clickable
 	Retry                      widget.Clickable
+	OpenOnce, OpenSpace        widget.Clickable
 	VMRestart, VMAsIs          widget.Clickable
 	EndHelper                  widget.Clickable
 	Engine                     widget.Clickable
@@ -64,6 +66,9 @@ func SandboxBars(pane core.Pane, r *PaneRun) (runs, network int8) {
 		if _, allow, open := BlockedOffer(r.Sp, ps); allow != "" || open {
 			network = SlotBlocks
 		}
+	}
+	if network == 0 && len(ps.NotFound) > 0 && !ps.Unsandboxed && r.Sb.On() {
+		network = SlotNote
 	}
 	return runs, network
 }
@@ -130,8 +135,26 @@ func barFacts(sb core.Sandbox, amber []string) string {
 	return strings.Join(words[:shown], " · ") + fmt.Sprintf(" and %d more", len(words)-shown)
 }
 
+func NotFoundWords(names []string, agent bool) string {
+	hosts := make([]string, len(names))
+	for i, n := range names {
+		hosts[i] = n
+		if h, _, err := net.SplitHostPort(n); err == nil {
+			hosts[i] = h
+		}
+	}
+	who, what := "agents here", "the agent"
+	if !agent {
+		who, what = "this tab", "the tab"
+	}
+	if len(hosts) == 1 {
+		return hosts[0] + " wasn't found, so " + who + " can't reach it. If it needs a VPN, connect it and restart " + what + "."
+	}
+	return strings.Join(hosts, ", ") + " weren't found, so " + who + " can't reach them. If they need a VPN, connect it and restart " + what + "."
+}
+
 func BlockedTotal(pane core.Pane) int {
-	n := 0
+	n := len(pane.Sandbox.NotFound)
 	for _, b := range pane.Sandbox.Blocked {
 		n += b.Count
 	}

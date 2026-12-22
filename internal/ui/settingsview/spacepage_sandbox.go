@@ -1450,6 +1450,13 @@ func (u *SettingsView) networkParts(gtx layout.Context, f *SandboxForm, run sand
 	}
 	set := func(p core.NetParts) { u.chooseNetwork(f, p.Mode()) }
 	hostOn := run.Parts.Host
+	report := u.netFilter(f)
+	fault := report.Fault
+	if grey {
+		fault = nil
+	}
+	works := fault == nil || !sandbox.NeedsNetFilter(f.Sb)
+	var whys []string
 	var labels, ids []string
 	on := -1
 	for i, l := range netLevels {
@@ -1458,17 +1465,29 @@ func (u *SettingsView) networkParts(gtx layout.Context, f *SandboxForm, run sand
 		if l == run.Parts.Internet {
 			on = i
 		}
+		why := ""
+		if fault != nil && l != core.InternetEveryPort {
+			why = netLevelsOff
+		}
+		whys = append(whys, why)
 	}
 	children := []layout.FlexChild{
 		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Internet").Layout), kit.Vspace(4),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.sbTrackOrPopUp(gtx, "sandbox-network", labels, ids, on, grey || hostOn, func(i int) {
+			return u.sbTrackOrPopUp(gtx, "sandbox-network", labels, ids, whys, on, grey || hostOn, func(i int) {
 				next := asked
 				next.Internet = netLevels[i]
 				set(next)
 			})
 		}), kit.Vspace(4),
-		layout.Rigid(u.Area("setting-line:sandbox.network", u.NoteColour(help, theme.TextDim))), kit.Vspace(8),
+	}
+	if works {
+		children = append(children, layout.Rigid(u.Area("setting-line:sandbox.network", u.NoteColour(help, theme.TextDim))), kit.Vspace(8))
+	}
+	if fault != nil {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.netFaultInRow(gtx, f, report, works, run.Parts)
+		}), kit.Vspace(8))
 	}
 	box := func(id, words string, ticked, greyed bool, flip func(bool)) {
 		id = "sandbox-network-box:" + id
@@ -1495,16 +1514,35 @@ func (u *SettingsView) networkParts(gtx layout.Context, f *SandboxForm, run sand
 			return layout.Inset{Left: unit.Dp(left)}.Layout(gtx, u.Area(id, u.NoteColour(words, ink)))
 		}), kit.Vspace(4))
 	}
+	together := func(v bool) {
+		next := asked
+		next.MacPorts, next.Local = v, v
+		if v {
+			next.Internet = core.InternetEveryPort
+		}
+		set(next)
+	}
 	box("mac-ports", sandbox.MacPortsBox, run.Parts.MacPorts, hostOn, func(v bool) {
+		if fault != nil {
+			together(v)
+			return
+		}
 		next := asked
 		next.MacPorts = v
 		set(next)
 	})
 	box("local-network", sandbox.LocalBox, run.Parts.Local, hostOn || run.LocalFixed != "", func(v bool) {
+		if fault != nil {
+			together(v)
+			return
+		}
 		next := asked
 		next.Local = v
 		set(next)
 	})
+	if fault != nil && !hostOn {
+		note("sandbox-network-together", "These two go together until the filter works.", false)
+	}
 	if run.LocalFixed != "" {
 		note("sandbox-network-local-why", run.LocalFixed, true)
 	}

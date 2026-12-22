@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"time"
 
@@ -20,15 +21,47 @@ import (
 )
 
 func applyFirewall(p fwPlan) error {
-	if err := install(p, true); err != nil {
-		if err2 := install(p, false); err2 != nil {
-			return err2
+	var err error
+	for _, r := range rungs {
+		if err = install(p, r); err == nil {
+			return nil
 		}
 	}
-	return nil
+	return err
 }
 
-func install(p fwPlan, record bool) error {
+type rung struct {
+	record bool
+	drop   bool
+	noCt   bool
+}
+
+var rungs = []rung{{record: true}, {}, {drop: true}, {drop: true, noCt: true}}
+
+func (r rung) of(rules [][]expr.Any) [][]expr.Any {
+	var out [][]expr.Any
+	for _, rule := range rules {
+		if r.noCt && slices.ContainsFunc(rule, isCt) {
+			continue
+		}
+		rule = slices.Clone(rule)
+		for i, e := range rule {
+			if _, ok := e.(*expr.Reject); ok && r.drop {
+				rule[i] = verdict(expr.VerdictDrop)
+			}
+		}
+		out = append(out, rule)
+	}
+	return out
+}
+
+func isCt(e expr.Any) bool {
+	_, ok := e.(*expr.Ct)
+	return ok
+}
+
+func install(p fwPlan, r rung) error {
+	record := r.record
 	c, err := nftables.New()
 	if err != nil {
 		return err
@@ -54,7 +87,7 @@ func install(p fwPlan, record bool) error {
 		Name: "output", Table: t, Type: nftables.ChainTypeFilter,
 		Hooknum: nftables.ChainHookOutput, Priority: nftables.ChainPriorityFilter, Policy: &policy,
 	})
-	rules := ruleExprs(p, record)
+	rules := r.of(ruleExprs(p, record))
 	for _, exprs := range rules {
 		c.AddRule(&nftables.Rule{Table: t, Chain: ch, Exprs: exprs})
 	}

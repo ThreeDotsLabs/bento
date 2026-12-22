@@ -522,7 +522,7 @@ func reviewChange(sp Space, consents []MCPConsent, c MCPConsent) SettingsChange 
 	ch := SettingsChange{Kind: ChangeOfPermission, SpaceID: sp.ID, SpaceName: sp.Name, Key: ServerReviewKey(c.Name),
 		Label: "Server " + c.Name, Side: SideMac}
 	if i := slices.IndexFunc(consents, func(x MCPConsent) bool {
-		return x.SpaceID == c.SpaceID && x.Name == c.Name && (x.WorktreeID == c.WorktreeID || x.WorktreeID == "")
+		return x.SpaceID == c.SpaceID && x.MCPDefinition == c.MCPDefinition && (x.WorktreeID == c.WorktreeID || x.WorktreeID == "")
 	}); i >= 0 {
 		ch.Before, ch.BeforeLabel = reviewValue(consents[i])
 	}

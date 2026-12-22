@@ -178,6 +178,7 @@ func (a *App) commandIn(sp core.Space, kind core.AgentKind, staged core.CommandI
 		if in.sbCommand != "" {
 			l.Command = in.sbCommand
 		}
+		l.OwnSettingsIn = sandboxSettingsRoot(a.Files, wt.Path)
 		l.Channel = ""
 		l.ManagedMCP = a.managedMCPOn()
 		in.mcp = a.mcpStartFor("", sp, wt, kind, dir, true, sp.Sandbox.Home == core.HomeShared, codexRouteOf(kind, codexWhere{sandboxed: true}))

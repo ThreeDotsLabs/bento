@@ -45,6 +45,14 @@ func PinFiles(fsys files.FS, ctx context.Context, r git.Staging, dir string, pat
 			}
 			links, targets = append(links, p), append(targets, target)
 		case st.IsDir():
+			head, ok, err := r.GitlinkHead(ctx, filepath.ToSlash(p))
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				return nil, fmt.Errorf("%s is a folder, not a submodule: name the files in it, or add it with git submodule add", p)
+			}
+			pins = append(pins, Pin{Path: p, Blob: string(head), Mode: ModeGitlink})
 		default:
 			pin, err := pinFile(ctx, r, root, p)
 			if err != nil {

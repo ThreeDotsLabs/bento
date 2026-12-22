@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -248,23 +249,27 @@ func privateCodexConfig(data []byte, swapped map[string]bool) ([]byte, error) {
 }
 
 func ScrubCodexHomeMCP(fsys files.FS, home string, swapped map[string]bool) error {
-	files, err := fsys.Glob(filepath.Join(home, "*.config.toml"))
+	root, err := files.OpenFenced(fsys, home)
 	if err != nil {
 		return err
 	}
-	files = append(files, filepath.Join(home, "config.toml"))
-	for _, path := range files {
-		info, err := fsys.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
+	defer root.Close()
+	names, err := fs.Glob(root.FS(), "*.config.toml")
+	if err != nil {
+		return err
+	}
+	for _, name := range append(names, "config.toml") {
+		info, err := root.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
+		if info.Mode()&fs.ModeSymlink != 0 {
 			return errors.New("Codex's private configuration unexpectedly links to another file")
 		}
-		data, err := fsys.ReadFile(path)
+		data, err := files.ReadIn(root, name, maxPrivateConfig)
 		if err != nil {
 			return err
 		}
@@ -272,7 +277,7 @@ func ScrubCodexHomeMCP(fsys files.FS, home string, swapped map[string]bool) erro
 		if err != nil {
 			return err
 		}
-		if err := fsys.WriteFile(path, data, 0o600); err != nil {
+		if err := files.Replace(root, name, data, 0o600); err != nil {
 			return err
 		}
 	}

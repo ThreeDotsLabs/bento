@@ -21,6 +21,7 @@ type launcherState struct {
 	unanswered   []core.ID
 	unansweredAt time.Time
 	bootRows     map[core.ID]string
+	bootFaults   map[core.ID]*core.NetFault
 }
 
 type launcherChain struct {
@@ -101,26 +102,28 @@ func (a *App) launcherFailed(now time.Time, id core.ID, s *session, n launchnote
 		return
 	}
 	words := a.launcherWords(id, cause, n)
-	row := a.launchers.bootRows[id]
+	row, fault := a.launchers.bootRows[id], a.launchers.bootFaults[id]
 	delete(a.launchers.bootRows, id)
-	a.apply(now, core.SetPaneStart{PaneID: id, Error: words, Output: launcherOutput(s.screen(), n), Cause: cause, Tries: ch.tries, Began: began, At: now, Row: row})
+	delete(a.launchers.bootFaults, id)
+	a.apply(now, core.SetPaneStart{PaneID: id, Error: words, Output: launcherOutput(s.screen(), n), Cause: cause, Tries: ch.tries, Began: began, At: now, Row: row, NetFault: fault})
 	if starting {
-		a.startFailed(startBy, restart, errors.New(words))
+		a.startFailed(startBy, restart, countNetFault(errors.New(words), fault))
 	}
 	if cause == core.LauncherNoAnswer || cause == core.LauncherHelper {
 		a.noteUnanswered(now, id)
 	}
 }
 
-func (a *App) bootRefused(id core.ID, row string) {
+func (a *App) bootRefused(id core.ID, row string, fault *core.NetFault) {
 	if row == "" {
 		delete(a.launchers.bootRows, id)
+		delete(a.launchers.bootFaults, id)
 		return
 	}
 	if a.launchers.bootRows == nil {
-		a.launchers.bootRows = map[core.ID]string{}
+		a.launchers.bootRows, a.launchers.bootFaults = map[core.ID]string{}, map[core.ID]*core.NetFault{}
 	}
-	a.launchers.bootRows[id] = row
+	a.launchers.bootRows[id], a.launchers.bootFaults[id] = row, fault
 }
 
 func (a *App) secondTry(now time.Time, id core.ID, waited time.Duration) {

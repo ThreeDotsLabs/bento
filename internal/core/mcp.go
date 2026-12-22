@@ -183,14 +183,14 @@ func (a *applier) applyMCP(cmd Command) error {
 				return nil
 			}
 		}
-		a.s.MCP.Requests = append(a.s.MCP.Requests, MCPRequest{ID: a.newRuntimeID("mcpreq"), Caller: c.Caller, SpaceID: c.SpaceID, WorktreeID: c.WorktreeID, Name: c.Name, Hash: c.Hash, Why: c.Why, At: c.At})
+		a.s.MCP.Requests = append(a.s.MCP.Requests, MCPRequest{ID: a.newRuntimeID("mcpreq"), Caller: c.Caller, SpaceID: c.SpaceID, WorktreeID: c.WorktreeID, MCPDefinition: MCPDefinition{Name: c.Name, Hash: c.Hash}, Why: c.Why, At: c.At})
 		a.emit(MCPChanged{})
 		return nil
 	case DecideMCPServer:
 		if a.s.space(c.SpaceID) == nil {
 			return NotFoundError{"space", c.SpaceID}
 		}
-		consent := MCPConsent{SpaceID: c.SpaceID, Name: c.Name, Hash: c.Hash, Use: c.Scope != MCPNever, At: c.At}
+		consent := MCPConsent{SpaceID: c.SpaceID, MCPDefinition: MCPDefinition{Name: c.Name, Hash: c.Hash}, Use: c.Scope != MCPNever, At: c.At}
 		switch c.Scope {
 		case MCPForTask:
 			if c.WorktreeID == "" {
@@ -207,13 +207,29 @@ func (a *applier) applyMCP(cmd Command) error {
 		if sp := a.s.space(c.SpaceID); sp != nil {
 			a.made(reviewChange(*sp, a.s.MCP.Consents, consent))
 		}
+		defs := []MCPDefinition{consent.MCPDefinition}
+		if c.Scope == MCPNever {
+			for _, x := range a.s.MCP.Consents {
+				if x.SpaceID == consent.SpaceID && x.Name == consent.Name && !slices.Contains(defs, x.MCPDefinition) {
+					defs = append(defs, x.MCPDefinition)
+				}
+			}
+		}
 		a.s.MCP.Consents = slices.DeleteFunc(a.s.MCP.Consents, func(x MCPConsent) bool {
-			return x.SpaceID == consent.SpaceID && x.Name == consent.Name && (x.WorktreeID == consent.WorktreeID || consent.WorktreeID == "")
+			return x.SpaceID == consent.SpaceID && slices.Contains(defs, x.MCPDefinition) &&
+				(x.WorktreeID == consent.WorktreeID || consent.WorktreeID == "")
 		})
-		a.s.MCP.Consents = append(a.s.MCP.Consents, consent)
-		a.s.MCP.Later = slices.DeleteFunc(a.s.MCP.Later, func(l MCPLater) bool { return l.SpaceID == c.SpaceID && l.Name == c.Name })
+		for _, d := range defs {
+			each := consent
+			each.MCPDefinition = d
+			a.s.MCP.Consents = append(a.s.MCP.Consents, each)
+		}
+		a.s.MCP.Later = slices.DeleteFunc(a.s.MCP.Later, func(l MCPLater) bool {
+			return l.SpaceID == c.SpaceID && slices.Contains(defs, l.MCPDefinition)
+		})
 		a.s.MCP.Requests = slices.DeleteFunc(a.s.MCP.Requests, func(r MCPRequest) bool {
-			answered := r.SpaceID == c.SpaceID && r.Name == c.Name && (c.Scope != MCPForTask || r.WorktreeID == c.WorktreeID)
+			asked := slices.Contains(defs, r.MCPDefinition) || r.Hash == "" && r.Name == c.Name
+			answered := r.SpaceID == c.SpaceID && asked && (c.Scope != MCPForTask || r.WorktreeID == c.WorktreeID)
 			if answered && consent.Use {
 				a.s.MCP.Allowed = append(a.s.MCP.Allowed, MCPAllowed{Caller: r.Caller, Name: r.Name, At: c.At})
 			}
@@ -230,8 +246,8 @@ func (a *applier) applyMCP(cmd Command) error {
 			return NotFoundError{"space", c.SpaceID}
 		}
 		for _, x := range c.Servers {
-			a.s.MCP.Later = slices.DeleteFunc(a.s.MCP.Later, func(l MCPLater) bool { return l.SpaceID == c.SpaceID && l.Name == x.Name })
-			a.s.MCP.Later = append(a.s.MCP.Later, MCPLater{SpaceID: c.SpaceID, Name: x.Name, Hash: x.Hash, At: c.At})
+			a.s.MCP.Later = slices.DeleteFunc(a.s.MCP.Later, func(l MCPLater) bool { return l.SpaceID == c.SpaceID && l.MCPDefinition == x })
+			a.s.MCP.Later = append(a.s.MCP.Later, MCPLater{SpaceID: c.SpaceID, MCPDefinition: x, At: c.At})
 		}
 		a.emit(MCPChanged{})
 		return nil
@@ -406,23 +422,22 @@ type MCPState struct {
 }
 
 type MCPConsent struct {
-	SpaceID    ID        `json:"spaceId"`
-	WorktreeID ID        `json:"worktreeId,omitempty"`
-	Name       string    `json:"name"`
-	Hash       string    `json:"hash"`
-	Use        bool      `json:"use"`
-	At         time.Time `json:"at"`
+	SpaceID    ID `json:"spaceId"`
+	WorktreeID ID `json:"worktreeId,omitempty"`
+	MCPDefinition
+	Use bool      `json:"use"`
+	At  time.Time `json:"at"`
 }
 
 type MCPLater struct {
-	SpaceID ID        `json:"spaceId"`
-	Name    string    `json:"name"`
-	Hash    string    `json:"hash"`
-	At      time.Time `json:"at"`
+	SpaceID ID `json:"spaceId"`
+	MCPDefinition
+	At time.Time `json:"at"`
 }
 
 func (s *State) MCPPutAside(space ID, name, hash string) bool {
-	return slices.ContainsFunc(s.MCP.Later, func(l MCPLater) bool { return l.SpaceID == space && l.Name == name && l.Hash == hash })
+	def := MCPDefinition{Name: name, Hash: hash}
+	return slices.ContainsFunc(s.MCP.Later, func(l MCPLater) bool { return l.SpaceID == space && l.MCPDefinition == def })
 }
 
 func (s *State) MCPConsented(space, worktree ID, name, hash string) (decided, use bool) {
@@ -430,9 +445,10 @@ func (s *State) MCPConsented(space, worktree ID, name, hash string) (decided, us
 }
 
 func ConsentOf(consents []MCPConsent, space, worktree ID, name, hash string) (decided, use bool) {
+	def := MCPDefinition{Name: name, Hash: hash}
 	for _, task := range []bool{true, false} {
 		for _, c := range consents {
-			if c.SpaceID != space || c.Name != name || c.Hash != hash || (c.WorktreeID != "") != task {
+			if c.SpaceID != space || c.MCPDefinition != def || (c.WorktreeID != "") != task {
 				continue
 			}
 			if task && c.WorktreeID != worktree {
@@ -449,10 +465,9 @@ type MCPRequest struct {
 	Caller     ID
 	SpaceID    ID
 	WorktreeID ID
-	Name       string
-	Hash       string
-	Why        string
-	At         time.Time
+	MCPDefinition
+	Why string
+	At  time.Time
 }
 
 type MCPAllowed struct {
@@ -502,12 +517,13 @@ type DecideMCPServer struct {
 
 type PutMCPServersAside struct {
 	SpaceID ID
-	Servers []MCPServerRef
+	Servers []MCPDefinition
 	At      time.Time
 }
 
-type MCPServerRef struct {
-	Name, Hash string
+type MCPDefinition struct {
+	Name string `json:"name"`
+	Hash string `json:"hash"`
 }
 
 type AskMCPSignIn struct {

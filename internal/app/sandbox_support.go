@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/netip"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/netgate"
 )
 
 func contextTar(fsys files.FS, main, dir string) (io.Reader, string, error) {
@@ -129,13 +131,64 @@ func noLAN(fw sandbox.Firewall) string {
 	return "The rules of " + sandbox.NetworkName(fw.Mode) + " weren't put in place."
 }
 
-func (a *App) installFirewall(ctx context.Context, eng sandbox.Engine, id, img string, fw sandbox.Firewall, f sandbox.Facts, watch string) error {
-	return core.OnRow("sandbox.network", a.putFirewall(ctx, eng, id, img, fw, f, watch))
+func (a *App) installFirewall(ctx context.Context, eng sandbox.Engine, id, img string, fw sandbox.Firewall, f sandbox.Facts, watch string) ([]string, error) {
+	notFound, err := a.putFirewall(ctx, eng, id, img, fw, f, watch)
+	return notFound, core.OnRow("sandbox.network", err)
 }
 
-func (a *App) putFirewall(ctx context.Context, eng sandbox.Engine, id, img string, fw sandbox.Firewall, f sandbox.Facts, watch string) error {
+type rulesFailed struct {
+	why  core.NetFaultWhy
+	said string
+	err  error
+}
+
+func (e rulesFailed) Error() string { return e.err.Error() }
+func (e rulesFailed) Unwrap() error { return e.err }
+
+func rulesWhy(code int) core.NetFaultWhy {
+	switch code {
+	case sandbox.ExitNoFilter:
+		return core.NetNoFilter
+	case sandbox.ExitFilterSilent:
+		return core.NetFilterSilent
+	}
+	return core.NetRulesRefused
+}
+
+func namesNotFound(out string) []string {
+	var names []string
+	for _, line := range strings.Split(out, "\n") {
+		if name, ok := strings.CutPrefix(strings.TrimSpace(line), strings.TrimSpace(sandbox.FirewallNotFound)); ok {
+			names = append(names, strings.TrimSpace(name))
+		}
+	}
+	return names
+}
+
+func unreadAddress(addrs []string) string {
+	anywhere := netip.MustParseAddr("192.0.2.1")
+	for _, a := range addrs {
+		if _, ok := netgate.ParseTarget(a, anywhere, func(string) ([]netip.Addr, error) { return []netip.Addr{anywhere}, nil }); !ok {
+			return a
+		}
+	}
+	return ""
+}
+
+func (a *App) putFirewall(ctx context.Context, eng sandbox.Engine, id, img string, fw sandbox.Firewall, f sandbox.Facts, watch string) ([]string, error) {
+	if bad := unreadAddress(fw.Exceptions); bad != "" {
+		return nil, fmt.Errorf("Let through has %q, which isn't an address bento can read.", bad)
+	}
 	args := fw.Args()
 	noLAN := noLAN(fw)
+	engineFailed := func(err error) error {
+		said := sandboxSaidErr("docker", err)
+		return rulesFailed{core.NetRulesRefused, strings.TrimSpace(sentenceThen("", said)), failedThen(noLAN, said)}
+	}
+	ended := func(code int, out string) error {
+		said := helperExit(code, out)
+		return rulesFailed{rulesWhy(code), said, errors.New(noLAN + " " + said)}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	run := sandbox.OneShot{
@@ -147,39 +200,47 @@ func (a *App) putFirewall(ctx context.Context, eng sandbox.Engine, id, img strin
 	if watch == "" {
 		code, out, err := eng.RunOnce(ctx, run)
 		if err != nil {
-			return failedThen(noLAN, sandboxSaidErr("docker", err))
+			return nil, engineFailed(err)
 		}
 		if code != 0 {
-			return errors.New(noLAN + " " + helperExit(code, out))
+			return nil, ended(code, out)
 		}
-		return nil
+		return namesNotFound(out), nil
 	}
 	run.Cmd = append(run.Cmd, "--watch", watch)
 	sidecar, err := eng.RunDetached(ctx, run)
 	if err != nil {
-		return failedThen(noLAN, sandboxSaidErr("docker", err))
+		return nil, engineFailed(err)
 	}
 	for {
-		out, _ := eng.Logs(ctx, sidecar)
-		if strings.Contains(out, firewallInstalled) {
-			return nil
+		out, logErr := eng.Logs(ctx, sidecar)
+		if strings.Contains(out, sandbox.FirewallInstalled) {
+			return namesNotFound(out), nil
 		}
 		st, err := eng.Inspect(ctx, sidecar)
 		if err != nil || !st.Running {
 			out, _ = eng.Logs(ctx, sidecar)
 			_ = eng.Remove(context.WithoutCancel(ctx), sidecar)
-			if err != nil {
-				return failedThen(noLAN, sandboxSaidErr("docker", err))
+			if err != nil && ctx.Err() == nil {
+				return nil, engineFailed(err)
 			}
-			return errors.New(noLAN + " " + helperExit(st.ExitCode, out))
+			if err == nil {
+				return nil, ended(st.ExitCode, out)
+			}
 		}
 		select {
 		case <-ctx.Done():
 			_ = eng.Remove(context.WithoutCancel(ctx), sidecar)
-			return errors.New("The rules of " + sandbox.NetworkName(fw.Mode) + " weren't put in place within a minute.")
+			late := "The rules of " + sandbox.NetworkName(fw.Mode) + " weren't put in place within a minute."
+			said := "bento-agent said nothing for a minute."
+			switch why := helperSaid(out); {
+			case logErr != nil && !errors.Is(logErr, context.DeadlineExceeded):
+				said = strings.TrimSpace(sentenceThen("", sandboxSaidErr("docker", logErr)))
+			case why != "":
+				said = why
+			}
+			return nil, rulesFailed{core.NetRulesRefused, said, errors.New(late + " " + said)}
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
 }
-
-const firewallInstalled = "bento-firewall: installed:"

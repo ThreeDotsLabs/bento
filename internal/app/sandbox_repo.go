@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -50,6 +51,17 @@ func (a *App) loadSpaceFileFrom(now time.Time, spaceID core.ID, ahead *spaceAhea
 	if !ok || sp.Path == "" {
 		return nil
 	}
+	readTeam := func() teamFiles { return readTeamFiles(a.Files, expandPath(a.Files, sp.Path)) }
+	var team teamFiles
+	if ahead != nil {
+		team = ahead.team
+	} else {
+		team = readTeam()
+	}
+	if team.gone && a.spaceFolderOnThisMac(sp) {
+		return spaceFolderGone{path: sp.Path}
+	}
+	team.gone = false
 	a.localFor(sp)
 	if ahead != nil && ahead.local != nil {
 		a.settleLocal(now, sp.ID, expandPath(a.Files, sp.Path), *ahead.local, false)
@@ -59,6 +71,8 @@ func (a *App) loadSpaceFileFrom(now time.Time, spaceID core.ID, ahead *spaceAhea
 	if !sp.SandboxFiled {
 		a.fileSpace(now, sp)
 		ahead = nil
+		team = readTeam()
+		team.gone = false
 		if sp, ok = a.State.Space(spaceID); !ok || !sp.SandboxFiled {
 			return nil
 		}
@@ -72,12 +86,6 @@ func (a *App) loadSpaceFileFrom(now time.Time, spaceID core.ID, ahead *spaceAhea
 	if repo != sp.RepoPath {
 		a.apply(now, core.SetSpaceRepo{SpaceID: sp.ID, Repo: repo})
 		sp, _ = a.State.Space(spaceID)
-	}
-	var team teamFiles
-	if ahead != nil {
-		team = ahead.team
-	} else {
-		team = readTeamFiles(a.Files, expandPath(a.Files, sp.Path))
 	}
 	a.settleTrust(now, sp, team.text)
 	told := a.settleTeam(now, sp, team)
@@ -229,6 +237,15 @@ func (a *App) excludeLocal(sp core.Space) {
 	})
 }
 
+func (a *App) spaceFolderOnThisMac(sp core.Space) bool {
+	for i := range sp.Worktrees {
+		if wt := &sp.Worktrees[i]; wt.Path == sp.Path {
+			return a.State.WorktreePlace(*wt).FoldersOnThisMac()
+		}
+	}
+	return len(sp.Worktrees) == 0 || a.State.WorktreePlace(sp.Worktrees[0]).FoldersOnThisMac()
+}
+
 func (a *App) fileGate(now time.Time, pane core.ID, sp core.Space) bool {
 	err := a.loadSpaceFileFrom(now, sp.ID, a.readAheadFor(pane, sp))
 	if err == nil {
@@ -237,6 +254,15 @@ func (a *App) fileGate(now time.Time, pane core.ID, sp core.Space) bool {
 			return false
 		}
 		return a.startAllowedGate(now, pane, sp.ID)
+	}
+	var gone spaceFolderGone
+	if errors.As(err, &gone) {
+		if sp.Sandbox.On() {
+			a.apply(now, core.SetPaneSandbox{PaneID: pane, Sandbox: core.PaneSandbox{Type: sp.Sandbox.Type, Phase: core.PhaseBlocked, Problem: gone.Error()}})
+		}
+		a.apply(now, core.SetPaneStart{PaneID: pane, Error: gone.Error()})
+		a.agentStartFailed(pane, err)
+		return false
 	}
 	p := spacefile.ProblemOf(err)
 	if sp, ok := a.State.Space(sp.ID); ok && a.startsStale(sp, p) {
@@ -334,6 +360,9 @@ func (a *App) fileSpaces(now time.Time) {
 	var read []string
 	for _, sp := range a.State.Spaces {
 		if err := a.loadSpaceFileFrom(now, sp.ID, ahead[sp.ID]); err != nil {
+			if errors.As(err, new(spaceFolderGone)) {
+				continue
+			}
 			if p := spacefile.ProblemOf(err); a.startsStale(sp, p) {
 				a.sayStale(now, sp, p)
 				continue

@@ -37,21 +37,22 @@ func startsAtOnce(pressure string) int {
 }
 
 type bootQueue struct {
-	drawn      bool
-	queue      []core.ID
-	starting   map[core.ID]time.Time
-	read       map[core.ID]*spaceAhead
-	stills     map[core.ID]*term.Session
-	listing    int
-	onDisk     map[core.ID]bool
-	envPending bool
-	attach     []core.ID
-	done       time.Time
-	queued     int
-	deferred   bool
-	shell      shownShell
-	pressure   string
-	pressureAt time.Time
+	drawn       bool
+	queue       []core.ID
+	starting    map[core.ID]time.Time
+	read        map[core.ID]*spaceAhead
+	stills      map[core.ID]*term.Session
+	listing     int
+	onDisk      map[core.ID]bool
+	envPending  bool
+	attach      []core.ID
+	attachReady []readyAttach
+	done        time.Time
+	queued      int
+	deferred    bool
+	shell       shownShell
+	pressure    string
+	pressureAt  time.Time
 }
 
 type NewEmulator func(cols, rows int) (term.Emulator, error)
@@ -488,12 +489,34 @@ func (a *App) attachAfterRead(id core.ID) {
 	a.background(func() {
 		read := a.readConfigOf(sp.Path)
 		a.post(func() {
-			if _, _, _, ok := a.State.Pane(id); !ok || a.stopGen[id] != gen {
-				return
-			}
-			a.withConfigAhead(sp.Path, read, func() { a.startAgent(a.now(), id, true) })
+			a.boot.attachReady = append(a.boot.attachReady, readyAttach{id: id, gen: gen, root: sp.Path, read: read})
 		})
 	})
+}
+
+type readyAttach struct {
+	id   core.ID
+	gen  int
+	root string
+	read *readConfig
+}
+
+const attachesATick = 4
+
+func (a *App) tickAttaches() {
+	n := 0
+	for n < attachesATick && len(a.boot.attachReady) > 0 {
+		r := a.boot.attachReady[0]
+		a.boot.attachReady = a.boot.attachReady[1:]
+		if _, _, _, ok := a.State.Pane(r.id); !ok || a.stopGen[r.id] != r.gen {
+			continue
+		}
+		a.withConfigAhead(r.root, r.read, func() { a.startAgent(a.now(), r.id, true) })
+		n++
+	}
+	if len(a.boot.attachReady) == 0 {
+		a.boot.attachReady = nil
+	}
 }
 
 func (a *App) startShown(now time.Time) {

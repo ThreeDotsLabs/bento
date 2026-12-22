@@ -401,7 +401,7 @@ func (l Link) AttachTerminal(ctx context.Context, name string, t remenv.Target, 
 	if err != nil {
 		return nil, err
 	}
-	return AttachTerminalOn(c, id, nil)
+	return AttachTerminalOn(ctx, c, id, nil)
 }
 
 func (l Link) AttachTerminalFront(ctx context.Context, name string, t remenv.Target, rev uint64, id string, front func(remenv.Front)) (remenv.TermStream, error) {
@@ -409,7 +409,7 @@ func (l Link) AttachTerminalFront(ctx context.Context, name string, t remenv.Tar
 	if err != nil {
 		return nil, err
 	}
-	return AttachTerminalOn(c, id, front)
+	return AttachTerminalOn(ctx, c, id, front)
 }
 
 var _ remenv.FromAttacher = Link{}
@@ -419,36 +419,43 @@ func (l Link) AttachTerminalFrom(ctx context.Context, name string, t remenv.Targ
 	if err != nil {
 		return nil, err
 	}
-	return CountedAttachOn(c, id, from, front)
+	return CountedAttachOn(ctx, c, id, from, front)
 }
 
-func AttachTerminalOn(c net.Conn, id string, foreground func(remenv.Front)) (remenv.TermStream, error) {
-	return attachOn(c, &remenvv1.AttachTerminal{TerminalId: id, MovedOn: true, Foreground: foreground != nil}, foreground)
+func AttachTerminalOn(ctx context.Context, c net.Conn, id string, foreground func(remenv.Front)) (remenv.TermStream, error) {
+	return attachOn(ctx, c, &remenvv1.AttachTerminal{TerminalId: id, MovedOn: true, Foreground: foreground != nil}, foreground)
 }
 
-func CountedAttachOn(c net.Conn, id string, from *uint64, foreground func(remenv.Front)) (remenv.TermStream, error) {
-	return attachOn(c, &remenvv1.AttachTerminal{TerminalId: id, MovedOn: true, Foreground: foreground != nil, From: from, Positions: true}, foreground)
+func CountedAttachOn(ctx context.Context, c net.Conn, id string, from *uint64, foreground func(remenv.Front)) (remenv.TermStream, error) {
+	return attachOn(ctx, c, &remenvv1.AttachTerminal{TerminalId: id, MovedOn: true, Foreground: foreground != nil, From: from, Positions: true}, foreground)
 }
 
-func attachOn(c net.Conn, at *remenvv1.AttachTerminal, foreground func(remenv.Front)) (remenv.TermStream, error) {
-	if _, err := c.Write([]byte(remenvapi.StreamMagic)); err != nil {
+func attachOn(ctx context.Context, c net.Conn, at *remenvv1.AttachTerminal, foreground func(remenv.Front)) (remenv.TermStream, error) {
+	opened := remenvapi.Opening(ctx, c)
+	fail := func(err error) (remenv.TermStream, error) {
 		_ = c.Close()
+		if cerr := opened(); cerr != nil {
+			return nil, cerr
+		}
 		return nil, err
+	}
+	if _, err := c.Write([]byte(remenvapi.StreamMagic)); err != nil {
+		return fail(err)
 	}
 	open := &remenvv1.ClientFrame{Kind: &remenvv1.ClientFrame_Open{Open: &remenvv1.OpenStream{Target: &remenvv1.OpenStream_Terminal{Terminal: at}}}}
 	if err := remenvapi.WriteFrame(c, open); err != nil {
-		_ = c.Close()
-		return nil, err
+		return fail(err)
 	}
 	s := &termStream{c: c, r: bufio.NewReader(c), foreground: foreground}
 	var f remenvv1.ServerFrame
 	if err := remenvapi.ReadFrame(s.r, &f); err != nil {
-		_ = c.Close()
-		return nil, err
+		return fail(err)
 	}
 	if e := f.GetError(); e != nil {
-		_ = c.Close()
-		return nil, errors.New(e.GetMessage())
+		return fail(errors.New(e.GetMessage()))
+	}
+	if err := opened(); err != nil {
+		return fail(err)
 	}
 	s.replay = f.GetOpened().GetReplay()
 	if f.GetOpened().Start != nil {
@@ -1261,12 +1268,11 @@ func (l Link) AttachPort(ctx context.Context, name string, t remenv.Target, rev 
 }
 
 func attachPortOn(ctx context.Context, c net.Conn, id string, port uint32) (io.ReadWriteCloser, error) {
-	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	opened := remenvapi.Opening(ctx, c)
 	fail := func(err error) (io.ReadWriteCloser, error) {
-		stop()
 		_ = c.Close()
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
+		if cerr := opened(); cerr != nil {
+			return nil, cerr
 		}
 		return nil, err
 	}
@@ -1288,8 +1294,8 @@ func attachPortOn(ctx context.Context, c net.Conn, id string, port uint32) (io.R
 		}
 		return fail(errors.New(e.GetMessage()))
 	}
-	if !stop() {
-		return nil, ctx.Err()
+	if err := opened(); err != nil {
+		return fail(err)
 	}
 	return &portStream{c: c, r: r}, nil
 }

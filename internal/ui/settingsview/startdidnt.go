@@ -44,6 +44,11 @@ func (u *SettingsView) DidntStartCard(gtx layout.Context, pane core.Pane, c uivi
 			)
 		}),
 	}
+	fault := pane.StartNetFault
+	if fault != nil {
+		children = append(children, u.netFaultOnCard(pane, *fault, c.Retry)...)
+		words.Why, words.Said, steps = "", "", nil
+	}
 	if words.Why != "" {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: 28, Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -62,13 +67,15 @@ func (u *SettingsView) DidntStartCard(gtx layout.Context, pane core.Pane, c uivi
 			})
 		}))
 	}
-	if after := didntStartAfter(pane); after != "" {
+	if after := didntStartAfter(pane); after != "" && fault == nil {
 		children = append(children, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: 28}.Layout(gtx, kit.LabelledBox("start-error-after:"+id,
 				u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, after).Layout))
 		}))
 	}
-	children = append(children, kit.Vspace(10))
+	if len(steps) > 0 {
+		children = append(children, kit.Vspace(10))
+	}
 	for _, step := range steps {
 		children = append(children, layout.Rigid(u.startStepRow(step, agentName, nil, "", startHold{})))
 	}
@@ -78,7 +85,8 @@ func (u *SettingsView) DidntStartCard(gtx layout.Context, pane core.Pane, c uivi
 		u.Sink().Push(core.AskEndHelper{Open: true})
 	}
 	_, wt, _, _ := u.State().Pane(pane.ID)
-	withoutSandbox := core.LauncherInContainer(pane.StartCause) && pane.Sandbox.Type.Containers() && !u.State().WorktreePlace(wt).SandboxIsAContainer()
+	withoutSandbox := core.LauncherInContainer(pane.StartCause) && pane.Sandbox.Type.Containers() && !u.State().WorktreePlace(wt).SandboxIsAContainer() &&
+		fault == nil
 	if withoutSandbox && st.Anyway.Clicked(gtx) {
 		u.Sink().Push(core.StartUnsandboxedOnce{PaneID: pane.ID})
 	}
@@ -88,12 +96,12 @@ func (u *SettingsView) DidntStartCard(gtx layout.Context, pane core.Pane, c uivi
 			return u.Button(gtx, &st.EndHelper, "btn:start-end-helper:"+id, "End Daemon…", true)
 		})
 	}
-	buttons = append(buttons,
-		func(gtx layout.Context) layout.Dimensions {
+	if fault == nil {
+		buttons = append(buttons, func(gtx layout.Context) layout.Dimensions {
 			return u.Button(gtx, c.Retry, "btn:retry:"+id, "Try Again", !helperFirst && !c.FixFirst)
-		},
-		func(gtx layout.Context) layout.Dimensions { return u.MoveOutButton(gtx, pane.ID) },
-	)
+		})
+	}
+	buttons = append(buttons, func(gtx layout.Context) layout.Dimensions { return u.MoveOutButton(gtx, pane.ID) })
 	if u.StartOutShown(pane.ID) {
 		if st.EditRetry.Clicked(gtx) {
 			u.CancelStartSheet(pane.ID)
@@ -126,7 +134,11 @@ func (u *SettingsView) DidntStartCard(gtx layout.Context, pane core.Pane, c uivi
 		},
 	)
 	children = append(children, kit.Vspace(14), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return uiview.FlowRowMiddle(gtx, 8, 8, buttons...)
+		row := func(gtx layout.Context) layout.Dimensions { return uiview.FlowRowMiddle(gtx, 8, 8, buttons...) }
+		if fault != nil {
+			return layout.Inset{Left: 28}.Layout(gtx, row)
+		}
+		return row(gtx)
 	}))
 	if st.LogOpen && log != "" {
 		lines := strings.Split(log, "\n")

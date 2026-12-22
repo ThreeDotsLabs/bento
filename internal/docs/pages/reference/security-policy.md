@@ -29,7 +29,7 @@ Fixes go into the latest release. If you build from source, that means the `main
 
 ## What is not a vulnerability {#what-is-not-a-vulnerability}
 
-[THREAT-MODEL.md](/docs/how-it-works/threat-model/) explains what Bento protects against and what it doesn’t. The following are expected behavior, not vulnerabilities we can fix:
+[THREAT-MODEL.md](THREAT-MODEL.md) explains what Bento protects against and what it doesn’t. The following are expected behavior, not vulnerabilities we can fix:
 
 * anything an agent without a sandbox does, since it runs as your user;
 * anything a repository you marked as Trusted does through its `space.yml`;

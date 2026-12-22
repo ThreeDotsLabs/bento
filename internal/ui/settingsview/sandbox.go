@@ -50,6 +50,8 @@ type SandboxSource interface {
 	OpenEngine(name string)
 	ExceptionStatus(addr string) string
 	SandboxGPU(t core.SandboxType) sandbox.GPUReport
+	NetFilter() sandbox.NetFilterReport
+	CheckNetFilter(asked bool)
 	VerifySandbox(spaceID core.ID)
 	SandboxVerify(spaceID core.ID) probe.State
 	SandboxVerifyRun(spaceID core.ID) isolation.Run
@@ -190,6 +192,7 @@ type SandboxForm struct {
 	netVerify, comparePage widget.Clickable
 	compareVerify          uiview.IsolationButton
 	compareIso             uiview.IsolationRunState
+	netAsked               time.Time
 
 	command func() string
 	staged  func() bool

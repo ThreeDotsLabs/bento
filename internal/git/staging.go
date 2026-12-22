@@ -499,6 +499,41 @@ func (r *repo) tempIndex(prefix string) (string, func()) {
 	return p, func() { _ = r.fsys.Remove(p) }
 }
 
+func (r *repo) GitlinkHead(ctx context.Context, path string) (Oid, bool, error) {
+	known, err := r.input(ctx, nil, nil, "ls-files", "-s", "-z", "--", ":(literal)"+path)
+	if err != nil {
+		return "", false, err
+	}
+	if _, ok := gitlinkIn(known, path); !ok {
+		return "", false, nil
+	}
+	idx, drop := r.tempIndex("bento-gitlink-")
+	defer drop()
+	env := []string{"GIT_INDEX_FILE=" + idx}
+	if _, err := r.input(ctx, nil, env, "read-tree", "--empty"); err != nil {
+		return "", false, err
+	}
+	if _, err := r.input(ctx, nil, env, "update-index", "--add", "--", path); err != nil {
+		return "", false, err
+	}
+	out, err := r.input(ctx, nil, env, "ls-files", "-s", "-z")
+	if err != nil {
+		return "", false, err
+	}
+	head, ok := gitlinkIn(out, path)
+	return head, ok, nil
+}
+
+func gitlinkIn(out, path string) (Oid, bool) {
+	for _, e := range strings.Split(out, "\x00") {
+		info, p, ok := strings.Cut(e, "\t")
+		if f := strings.Fields(info); ok && p == path && len(f) == 3 && f[0] == "160000" {
+			return Oid(f[1]), true
+		}
+	}
+	return "", false
+}
+
 func (r *repo) KeepFolder(ctx context.Context, message string) (Oid, Oid, error) {
 	head, err := r.read(ctx, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {

@@ -350,6 +350,7 @@ type Staging interface {
 	Write(ctx context.Context, data ...[]byte) ([]Oid, error)
 	WriteFiles(ctx context.Context, paths ...string) ([]Oid, error)
 	WriteFrom(ctx context.Context, path string, content io.Reader) (Oid, error)
+	GitlinkHead(ctx context.Context, path string) (head Oid, ok bool, err error)
 	Commit(ctx context.Context, c CommitRequest) Op[Event, Oid]
 	Reword(ctx context.Context, messages map[Oid]string) (Oid, error)
 	Reset(ctx context.Context, to Oid, mode ResetMode) error

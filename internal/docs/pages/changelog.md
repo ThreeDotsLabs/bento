@@ -6,9 +6,215 @@ Page: https://bento.threedots.tech/docs/changelog/
 
 | Version          | Released         | What you get                                                                                                          |
 | ---------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------- |
+| [0.2.4](#v0-2-4) | 22 December 2026 | Set Bento up from the projects you already have, install agents from New Space, and more                              |
+| [0.2.3](#v0-2-3) | 21 December 2026 | See what an update brings before you take it, let a sandbox reach only the addresses you list, and more               |
 | [0.2.1](#v0-2-1) | 17 December 2026 | Open bento on minimal Linux desktops, such as i3 on Debian or Ubuntu                                                  |
 | [0.2.0](#v0-2-0) | 17 December 2026 | Install bento on Linux as a package, work with self-hosted GitLab, and see the language server's errors in the editor |
 | 0.1.0 – 0.1.8    |                  | Released before the changelog                                                                                         |
+
+## 0.2.4 {#v0-2-4}
+
+22 December 2026
+
+### Highlights
+
+[![Set Bento up from the projects and tools you already have](/_astro/changelog-1001d-start-story-3-dark.CtRRf_90_Z2hwL1J.webp)](/_astro/changelog-1001d-start-story-3-dark.CtRRf_90.png)
+
+**Set Bento up from the projects and tools you already have**
+
+The Concierge asks where your projects are, reads what your IDE or agent runner left in them, then asks one question at a time or proposes the whole setup for you to correct.
+
+*@roblaszczak*
+
+[![Install Claude Code, Codex or OpenCode from New Space](/_astro/changelog-1040-new-space-install-offered-dark.DT5cyvHD_ScmzR.webp)](/_astro/changelog-1040-new-space-install-offered-dark.DT5cyvHD.png)
+
+**Install Claude Code, Codex or OpenCode from New Space**
+
+Bento runs the agent's install line and picks the agent up when it ends; Use Docker gets it in the container instead.
+
+*@roblaszczak*
+
+[![Install Bento on a Mac by dragging it to Applications](/_astro/changelog-uh-image-dark.D-9Y3C8A_1ILbzH.webp)](/_astro/changelog-uh-image-dark.D-9Y3C8A.png)
+
+**Install Bento on a Mac by dragging it to Applications**
+
+Download for macOS is a disk image; Homebrew installs as before. Bento says when it runs from a place it can't update itself from.
+
+*@roblaszczak*
+
+### New
+
+* **Run a space's command from its right-click menu, under a name of your own**
+
+  *@roblaszczak*
+
+* **Run OpenCode Go and Zen models on a remote environment's own sign-in**
+
+  *@roblaszczak*
+
+### Changed
+
+* **Adding many folders at once no longer starts an agent in each**
+
+  *@roblaszczak*
+
+### Fixed
+
+* **Agents kept running by Bento no longer say "Lacks Account" for good**
+
+  *@m110*
+
+* **Tick a step by clicking its name, not only its little box**
+
+  *@m110*
+
+* **Press Ctrl+Enter to send now in Claude Code on Linux**
+
+  A bar's main button moves to Ctrl+Alt+Enter.
+
+  *@m110*
+
+* **Agents and shells keep their whole scrollback when Bento restarts**
+
+  *@roblaszczak*
+
+* **On Linux, Bento checks its server's signature before sending it to a remote**
+
+  *@roblaszczak*
+
+* **No more freezes while Bento starts its agents or opens New Worktree**
+
+  *@roblaszczak*
+
+* **Smaller fixes and improvements**
+
+  *@roblaszczak, @m110*
+
+## 0.2.3 {#v0-2-3}
+
+21 December 2026
+
+### Highlights
+
+[![See what an update brings before you update](/_astro/changelog-wn1-offered-dark.C7M5kJSi_ZvCfHe.webp)](/_astro/changelog-wn1-offered-dark.C7M5kJSi.png)
+
+**See what an update brings before you update**
+
+What's New beside Update lists the versions you don't have yet, with pictures.
+
+*@roblaszczak*
+
+[![Let a sandbox reach only the addresses you list](/_astro/changelog-V1-docker-listed-addresses-dark.DVJhO5i3_Z1hmW1S.webp)](/_astro/changelog-V1-docker-listed-addresses-dark.DVJhO5i3.png)
+
+**Let a sandbox reach only the addresses you list**
+
+Pick HTTPS to listed addresses: the agent reaches its model, bento and what the space lists.
+
+*@roblaszczak*
+
+[![See a name's documentation by resting the pointer on it](/_astro/changelog-1121-docs-interface-dark.CNCYXqnx_ZVDFa.webp)](/_astro/changelog-1121-docs-interface-dark.CNCYXqnx.png)
+
+**See a name's documentation by resting the pointer on it**
+
+It comes from the language server, with links to the declaration and usages.
+
+*@roblaszczak*
+
+### New
+
+* **Use OpenCode everywhere you use Claude Code, the Concierge included**
+
+  Sign in once from bento; it runs in every sandbox and remote environment, and after you quit bento.
+
+  *@roblaszczak*
+
+* **Choose each part of a sandbox's network, and verify what it lets through**
+
+  *@roblaszczak*
+
+* **Format a file with ⌥⌘L, or on save**
+
+  *@roblaszczak*
+
+* **Read any commit of main or the branch in the Branch window**
+
+  *@m110*
+
+* **Decide what agents may change, also right from their request**
+
+  *@roblaszczak*
+
+### Changed
+
+* **See what each budget in Settings › Usage is set on, and change it there**
+
+  *@roblaszczak*
+
+* **See when a space's space.yml waits for your review, on its tabs**
+
+  *@m110*
+
+* **Agents can propose changes in other spaces they see, and commands for your Mac**
+
+  *@roblaszczak*
+
+* **A remote Docker or VM space without a network set runs at Internet**
+
+  It no longer reaches the machine's ports and local network; tick them in Settings › Sandbox if you need them.
+
+  *@roblaszczak*
+
+* **A network made of your own parts needs bento 0.2.3 everywhere**
+
+  *@roblaszczak*
+
+### Fixed
+
+* **Thai and other scripts show as letters, not empty boxes**
+
+  *@roblaszczak*
+
+* **The Restart bar no longer comes back right after you restart an agent**
+
+  *@roblaszczak*
+
+* **Agents start on Linux with Podman as the Docker engine**
+
+  *@roblaszczak*
+
+* **See why an agent didn't start when bento's daemon refused it**
+
+  *@roblaszczak*
+
+* **Codex agents start again with "Keep agents running" on**
+
+  *@roblaszczak*
+
+* **Run Claude Code, Codex or OpenCode in Docker without installing it on your Mac**
+
+  *@roblaszczak*
+
+* **The local network in Docker and the VM no longer opens your Mac**
+
+  *@roblaszczak*
+
+* **bento's GitHub sign-in goes only to pushes and fetches to github.com**
+
+  *@roblaszczak*
+
+* **Push and fetch with the passwords your git already has**
+
+  *@roblaszczak*
+
+* **No more freezes of seconds when agents start, or right after bento starts**
+
+  *@roblaszczak*
+
+1 more fixed ↓
+
+* **Smaller fixes and improvements**
+
+  *@roblaszczak, @m110*
 
 ## 0.2.1 {#v0-2-1}
 

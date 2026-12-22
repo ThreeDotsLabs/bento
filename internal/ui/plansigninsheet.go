@@ -31,18 +31,18 @@ type PlanSignIns interface {
 func (u *UI) SetPlanSignIns(s PlanSignIns) { u.planSignIns = s }
 
 type planSignInSheetState struct {
-	tag          bool
-	clicks       map[string]*widget.Clickable
-	link         widget.Clickable
-	code         widget.Editor
-	name         widget.Editor
-	useNew       widget.Bool
-	shown        core.ID
-	live         bool
-	end          core.PlanSignInEnd
-	since        time.Time
-	land, landed bool
-	from         event.Tag
+	tag            bool
+	clicks         map[string]*widget.Clickable
+	link           widget.Clickable
+	code           widget.Editor
+	name           widget.Editor
+	useNew         widget.Bool
+	shown          core.ID
+	live, checking bool
+	end            core.PlanSignInEnd
+	since          time.Time
+	land, landed   bool
+	from           event.Tag
 }
 
 func (u *UI) PlanSignInShown() (core.PlanSignIn, bool) {
@@ -64,6 +64,7 @@ type PlanSignInBody struct {
 	Reason             string
 	Text               string
 	Screen, Live, Grey bool
+	Checking           bool
 	Mark               signInMark
 	State, Line        string
 	Red                string
@@ -171,6 +172,10 @@ func (u *UI) PlanSignInBodyOf(p core.PlanSignIn) PlanSignInBody {
 	case core.PlanSignInRuns:
 		b.Screen, b.Live = true, true
 		b.Buttons = []signInButton{again, cancel}
+		if p.Checking {
+			b.Live, b.Checking = false, true
+			b.Buttons = []signInButton{cancel}
+		}
 	case core.PlanSignedIn:
 		b.Reason, b.Text = "", ""
 		b.Mark, b.State, b.Line = markOK, signedInWords(p.Reading), PlanSignInEndLine(u.state, p)
@@ -251,7 +256,7 @@ func (u *UI) layoutPlanSignInSheet(gtx layout.Context) {
 	over := op.Record(gtx.Ops)
 	defer func() { kit.Defer(gtx, over.Stop()) }()
 	body := u.PlanSignInBodyOf(p)
-	focus := st.shown != p.ID || st.live != body.Live
+	focus := st.shown != p.ID || st.live != body.Live || st.checking != body.Checking
 	if st.shown == "" {
 		st.from = u.FocusedTag(gtx)
 	}
@@ -266,7 +271,7 @@ func (u *UI) layoutPlanSignInSheet(gtx layout.Context) {
 	if p.New && p.End == core.PlanSignedIn && st.name.Text() == "" {
 		st.name.SetText(u.freeAccountName(p.Reading.Email))
 	}
-	st.shown, st.live, st.end = p.ID, body.Live, p.End
+	st.shown, st.live, st.checking, st.end = p.ID, body.Live, body.Checking, p.End
 	u.planSignInSheetKeys(gtx, p, body)
 	win := gtx.Constraints.Max
 	paint.FillShape(gtx.Ops, theme.Overlay, clip.Rect{Max: win}.Op())
@@ -409,7 +414,7 @@ func (u *UI) planSignInScreen(p core.PlanSignIn, b PlanSignInBody) layout.Widget
 			screen = "Starting claude…"
 		}
 		ink := theme.Text
-		if b.Grey || !live {
+		if b.Grey || !live && !b.Checking {
 			ink = theme.TextDim
 		}
 		return layout.Background{}.Layout(gtx,
@@ -441,6 +446,9 @@ func (u *UI) planSignInScreen(p core.PlanSignIn, b PlanSignInBody) layout.Widget
 					}
 					if live {
 						rows = append(rows, layout.Rigid(u.fieldEditor("plan-sign-in:type", &st.code, "type or paste here, then "+keymap.KeyWord(key.NameReturn), theme.TextSizeSmall)))
+					}
+					if b.Checking {
+						rows = append(rows, layout.Rigid(u.signInPara("plan-sign-in:checking", "Checking which account signed in…", theme.TextDim, theme.TextSizeSmall)))
 					}
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 				})

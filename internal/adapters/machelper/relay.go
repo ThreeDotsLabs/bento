@@ -921,8 +921,12 @@ func (l Link) AttachRelay(ctx context.Context, appAddr string, adopt func(helper
 	if err != nil {
 		return helper.Relay{}, err
 	}
+	opened := remenvapi.Opening(ctx, c)
 	fail := func(err error) (helper.Relay, error) {
 		_ = c.Close()
+		if cerr := opened(); cerr != nil {
+			return helper.Relay{}, l.noAnswer(cerr)
+		}
 		return helper.Relay{}, err
 	}
 	if _, err := c.Write([]byte(remenvapi.StreamMagic)); err != nil {
@@ -959,6 +963,9 @@ func (l Link) AttachRelay(ctx context.Context, appAddr string, adopt func(helper
 		}
 	}
 	if err := remenvapi.WriteFrame(c, &remenvv1.ClientFrame{Kind: &remenvv1.ClientFrame_RelayKept{RelayKept: &remenvv1.RelayKept{}}}); err != nil {
+		return fail(err)
+	}
+	if err := opened(); err != nil {
 		return fail(err)
 	}
 	gone := make(chan struct{})

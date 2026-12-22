@@ -163,9 +163,9 @@ func (u *SettingsView) McpNewAnswer(pane core.Pane, press asksheet.Press) {
 	}
 	switch press.Kind {
 	case asksheet.PressNo:
-		aside := make([]core.MCPServerRef, len(waiting))
+		aside := make([]core.MCPDefinition, len(waiting))
 		for i, w := range waiting {
-			aside[i] = core.MCPServerRef{Name: w.Name, Hash: w.Hash}
+			aside[i] = core.MCPDefinition{Name: w.Name, Hash: w.Hash}
 		}
 		u.Sink().Push(core.PutMCPServersAside{SpaceID: sp.ID, Servers: aside, At: time.Now()})
 	case asksheet.PressYes:

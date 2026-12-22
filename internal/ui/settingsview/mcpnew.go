@@ -81,9 +81,9 @@ func (u *SettingsView) McpNewBar(pane core.Pane, ag core.Agent) uiview.SlotView 
 		}
 	}
 	sp, _, _, _ := u.State().Pane(pane.ID)
-	aside := make([]core.MCPServerRef, len(waiting))
+	aside := make([]core.MCPDefinition, len(waiting))
 	for i, w := range waiting {
-		aside[i] = core.MCPServerRef{Name: w.Name, Hash: w.Hash}
+		aside[i] = core.MCPDefinition{Name: w.Name, Hash: w.Hash}
 	}
 	v.Actions = []uiview.StripAction{
 		{Id: "btn:mcp-new-not-now:" + x.Name, Label: "Not Now", Tip: "Nothing in " + sp.Name + " asks again about these definitions until an agent asks for one; agents don't get them meanwhile. They wait in " + sp.Name + " › MCP and permissions in Settings.", Do: func() {

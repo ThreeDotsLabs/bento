@@ -80,30 +80,37 @@ func (u *SettingsView) switchOf(gtx layout.Context, id string, on bool, set func
 }
 
 func (u *SettingsView) LookTrack(gtx layout.Context, id string, ids, words []string, on int, arrows kit.Arrows, pick func(i int)) layout.Dimensions {
+	return u.lookTrackGreyed(gtx, id, ids, words, nil, on, arrows, pick)
+}
+
+func (u *SettingsView) lookTrackGreyed(gtx layout.Context, id string, ids, words, whys []string, on int, arrows kit.Arrows, pick func(i int)) layout.Dimensions {
 	w := &u.Settings.Win.Sp
 	segs := w.segs(id, len(words))
 	for i := range segs {
-		if segs[i].Clicked(gtx) && i != on && gtx.Enabled() {
+		if segs[i].Clicked(gtx) && i != on && gtx.Enabled() && (i >= len(whys) || whys[i] == "") {
 			pick(i)
 			on = i
 		}
 	}
 	labels := w.segLabels(id, ids)
-	return u.LevelTrack(gtx, segs, nil, labels, words, on, arrows, "", nil)
+	return u.levelTrackIn(gtx, segs, nil, labels, words, on, arrows, "", nil, whys)
 }
 
-func (u *SettingsView) LookTrackOrPopUp(gtx layout.Context, id string, ids, words []string, on int, arrows kit.Arrows, pick func(i int)) layout.Dimensions {
+func (u *SettingsView) LookTrackOrPopUp(gtx layout.Context, id string, ids, words, whys []string, on int, arrows kit.Arrows, pick func(i int)) layout.Dimensions {
 	m := op.Record(gtx.Ops)
 	g := gtx.Disabled()
 	g.Constraints.Min = image.Point{}
-	d := u.LookTrack(g, id, ids, words, on, arrows, func(int) {})
+	d := u.lookTrackGreyed(g, id, ids, words, whys, on, arrows, func(int) {})
 	m.Stop()
 	if d.Size.X <= gtx.Constraints.Max.X {
-		return u.LookTrack(gtx, id, ids, words, on, arrows, pick)
+		return u.lookTrackGreyed(gtx, id, ids, words, whys, on, arrows, pick)
 	}
 	items := make([]popItem, len(ids))
 	for i := range ids {
 		items[i] = popItem{id: ids[i], words: words[i]}
+		if i < len(whys) {
+			items[i].why = whys[i]
+		}
 	}
 	return u.choicePopUp(id, items, on, pick)(gtx)
 }
@@ -384,6 +391,7 @@ func (u *SettingsView) boolSwitch(id string, b *widget.Bool) layout.Widget {
 type popItem struct {
 	id, words string
 	caution   bool
+	why       string
 }
 
 func (u *SettingsView) choicePopUp(id string, items []popItem, on int, pick func(i int)) layout.Widget {
@@ -395,7 +403,7 @@ func (u *SettingsView) choicePopUp(id string, items []popItem, on int, pick func
 		return u.PopUp(gtx, id, value, state, func() []menus.MenuItem {
 			out := make([]menus.MenuItem, len(items))
 			for i, it := range items {
-				out[i] = menus.MenuItem{Id: id + ":" + it.id, Label: it.words, Radio: true, Ticked: i == on, Caution: it.caution, Action: func() { pick(i) }}
+				out[i] = menus.MenuItem{Id: id + ":" + it.id, Label: it.words, Radio: true, Ticked: i == on, Caution: it.caution, Disabled: it.why != "", Line: it.why, Action: func() { pick(i) }}
 			}
 			return out
 		})

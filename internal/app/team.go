@@ -21,6 +21,7 @@ import (
 
 type teamFiles struct {
 	unread bool
+	gone   bool
 	typo   bool
 	text   []byte
 	values map[string]string
@@ -28,10 +29,13 @@ type teamFiles struct {
 
 func readTeamFiles(fsys files.FS, root string) teamFiles {
 	rel := spacefile.Project.Rel()
+	gone := false
 	b, err := spacefile.ReadIn(fsys, root, filepath.Join(root, rel))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		b = nil
+		_, err := fsys.Stat(root)
+		gone = errors.Is(err, os.ErrNotExist)
 	case err != nil:
 		return teamFiles{unread: true}
 	}
@@ -43,8 +47,12 @@ func readTeamFiles(fsys files.FS, root string) teamFiles {
 		}
 		typo = slices.ContainsFunc(c.Unknown, func(u spacefile.Unknown) bool { return strings.HasPrefix(u.Key, "sandbox.") })
 	}
-	return teamFiles{text: b, values: spacesettings.PullValues(b), typo: typo}
+	return teamFiles{text: b, values: spacesettings.PullValues(b), typo: typo, gone: gone}
 }
+
+type spaceFolderGone struct{ path string }
+
+func (e spaceFolderGone) Error() string { return "the folder is gone: " + e.path }
 
 func (a *App) settleTeam(now time.Time, sp core.Space, read teamFiles) (told bool) {
 	if read.unread {

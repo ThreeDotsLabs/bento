@@ -31,10 +31,11 @@ const levelSegsMax = 8
 const levelPadMin unit.Dp = 5
 
 func (u *SettingsView) LevelTrack(gtx layout.Context, segs []widget.Clickable, tips []kit.Tooltip, ids, words []string, on int, arrows kit.Arrows, state string, tip func(int) string) layout.Dimensions {
-	return u.levelTrackIn(gtx, segs, tips, ids, words, on, arrows, state, tip, -1, "")
+	return u.levelTrackIn(gtx, segs, tips, ids, words, on, arrows, state, tip, nil)
 }
 
-func (u *SettingsView) levelTrackIn(gtx layout.Context, segs []widget.Clickable, tips []kit.Tooltip, ids, words []string, on int, arrows kit.Arrows, state string, tip func(int) string, greyed int, why string) layout.Dimensions {
+func (u *SettingsView) levelTrackIn(gtx layout.Context, segs []widget.Clickable, tips []kit.Tooltip, ids, words []string, on int, arrows kit.Arrows, state string, tip func(int) string, whys []string) layout.Dimensions {
+	greyed := func(i int) bool { return i < len(whys) && whys[i] != "" }
 	look := levelTrackLook
 	segH := u.SegHeight(gtx, look)
 	gtx.Constraints.Min = image.Point{}
@@ -56,8 +57,8 @@ func (u *SettingsView) levelTrackIn(gtx layout.Context, segs []widget.Clickable,
 			g.Constraints.Max.X = math.MaxInt32 / 2
 			var d layout.Dimensions
 			switch {
-			case i == greyed:
-				d = u.levelSegmentGreyed(g, look, segH, &segs[i], ids[i], words[i], why, i == on, true)
+			case greyed(i):
+				d = u.levelSegmentGreyed(g, look, segH, &segs[i], ids[i], words[i], whys[i], i == on, true)
 			case tip != nil && i < len(tips):
 				d = u.levelSegmentTipped(g, look, segH, &segs[i], &tips[i], ids[i], words[i], i == on, tip, i)
 			default:
@@ -83,7 +84,7 @@ func (u *SettingsView) levelTrackIn(gtx layout.Context, segs []widget.Clickable,
 		st := op.Offset(image.Pt(at[i], inset)).Push(gtx.Ops)
 		calls[i].Add(gtx.Ops)
 		st.Pop()
-		if arrows == kit.ArrowMoves && i != greyed && kit.Moved(gtx, &segs[i], i == on) {
+		if arrows == kit.ArrowMoves && !greyed(i) && kit.Moved(gtx, &segs[i], i == on) {
 			hint := keymap.Spell("Space to set ") + words[i]
 			if tip != nil {
 				hint += " · " + tip(i)

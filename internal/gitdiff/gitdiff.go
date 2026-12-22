@@ -46,6 +46,7 @@ type File struct {
 const (
 	ModeSymlink    = "120000"
 	ModeExecutable = "100755"
+	ModeGitlink    = "160000"
 )
 
 type Changes struct {

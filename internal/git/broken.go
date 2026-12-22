@@ -70,6 +70,7 @@ func (b broken) Move(context.Context, string, string) error                 { re
 func (b broken) Write(context.Context, ...[]byte) ([]Oid, error)            { return nil, b.err }
 func (b broken) WriteFiles(context.Context, ...string) ([]Oid, error)       { return nil, b.err }
 func (b broken) WriteFrom(context.Context, string, io.Reader) (Oid, error)  { return "", b.err }
+func (b broken) GitlinkHead(context.Context, string) (Oid, bool, error)     { return "", false, b.err }
 func (b broken) Commit(context.Context, CommitRequest) Op[Event, Oid]       { return failed[Oid](b.err) }
 func (b broken) Reword(context.Context, map[Oid]string) (Oid, error)        { return "", b.err }
 func (b broken) Reset(context.Context, Oid, ResetMode) error                { return b.err }

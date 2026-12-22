@@ -25,6 +25,7 @@ type planRun struct {
 	place            core.SignInPlace
 	config, sessions string
 	runner           SandboxClaude
+	readBeside       func(ctx context.Context) (core.SignInReading, error)
 	fresh            bool
 	reading          bool
 	opened           bool
@@ -99,17 +100,16 @@ func (a *App) startPlanRun(id core.ID) {
 		r.runner = runner
 		a.background(func() {
 			sessions, err := a.claudeSessionsOf(folder)
-			var opts term.Options
-			var stop func()
+			var login signInTerminal
 			if err == nil {
 				ctx, cancel := context.WithTimeout(context.Background(), signInReadFor)
-				opts, stop, err = runner.Terminal(ctx, sessions, args, planSignInCols, planSignInRows)
+				login, err = runner.Terminal(ctx, sessions, args, planSignInCols, planSignInRows)
 				cancel()
 			}
 			a.post(func() {
 				if a.signIns.runs[id] != r {
-					if stop != nil {
-						a.background(stop)
+					if login.stop != nil {
+						a.background(login.stop)
 					}
 					return
 				}
@@ -117,8 +117,8 @@ func (a *App) startPlanRun(id core.ID) {
 					ended(signInNotReady(err))
 					return
 				}
-				r.sessions = sessions
-				a.runPlanTerminal(r, opts, stop)
+				r.sessions, r.readBeside = sessions, login.readBeside
+				a.runPlanTerminal(r, login.opts, login.stop)
 			})
 		})
 	default:
@@ -209,8 +209,13 @@ func (a *App) tickPlanSignIns(now time.Time) {
 		}
 		text := r.sess.Text(false)
 		a.openPlanLink(r, p, text)
-		if _, exited := r.sess.ExitCode(); exited || loginSucceeded(text) {
-			a.readPlanRun(r)
+		_, exited := r.sess.ExitCode()
+		succeeded := !p.SignOut && loginSucceeded(text)
+		if succeeded {
+			a.apply(now, core.PlanSignInSucceeded{ID: id})
+		}
+		if exited || succeeded {
+			a.readPlanRun(r, succeeded)
 		}
 	}
 }
@@ -234,11 +239,12 @@ func loginSucceeded(text string) bool {
 	return false
 }
 
-func (a *App) readPlanRun(r *planRun) {
+func (a *App) readPlanRun(r *planRun, succeeded bool) {
 	r.reading = true
 	_, screen := loginEnding(r.sess.Text(false))
 	id, gen := r.id, r.gen
 	place, config, sessions, runner, h, acc := r.place, r.config, r.sessions, r.runner, r.remEnv, r.acc
+	beside := r.readBeside
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), signInReadFor)
 		defer cancel()
@@ -247,6 +253,8 @@ func (a *App) readPlanRun(r *planRun) {
 		switch {
 		case h != nil:
 			got, err = a.readRemEnvPlan(ctx, *h, acc)
+		case succeeded && beside != nil:
+			got, err = beside(ctx)
 		case place == core.SignInSandboxes && runner != nil:
 			got, err = runner.ReadSignIn(ctx, sessions)
 		case a.ClaudeSignIns != nil:

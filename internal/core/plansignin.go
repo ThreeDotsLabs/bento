@@ -30,20 +30,21 @@ const (
 const PlanSignInTimeout = 10 * time.Minute
 
 type PlanSignIn struct {
-	ID      ID
-	Account ID
-	New     bool
-	Place   SignInPlace
-	Asker   SignInAsker
-	Panes   []ID
-	SignOut bool
-	Began   time.Time
-	Runs    int
-	End     PlanSignInEnd
-	Reading SignInReading
-	Why     string
-	Was     string
-	Known   ID
+	ID       ID
+	Account  ID
+	New      bool
+	Place    SignInPlace
+	Asker    SignInAsker
+	Panes    []ID
+	SignOut  bool
+	Began    time.Time
+	Runs     int
+	End      PlanSignInEnd
+	Checking bool
+	Reading  SignInReading
+	Why      string
+	Was      string
+	Known    ID
 }
 
 func (p PlanSignIn) Running() bool { return p.End == PlanSignInRuns }
@@ -72,6 +73,8 @@ type CancelPlanSignIn struct{ ID ID }
 type StartPlanSignInAgain struct{ ID ID }
 
 type ClosePlanSignIn struct{ ID ID }
+
+type PlanSignInSucceeded struct{ ID ID }
 
 type PlanSignInEnded struct {
 	ID        ID
@@ -114,6 +117,7 @@ func (SignOutPlan) isCommand()          {}
 func (CancelPlanSignIn) isCommand()     {}
 func (StartPlanSignInAgain) isCommand() {}
 func (ClosePlanSignIn) isCommand()      {}
+func (PlanSignInSucceeded) isCommand()  {}
 func (PlanSignInEnded) isCommand()      {}
 func (AddSignedInPlan) isCommand()      {}
 func (ReadPlanSignIn) isCommand()       {}
@@ -168,6 +172,12 @@ func (a *applier) applyPlanSignIns(cmd Command) error {
 		}
 		a.s.PlanSignIns = slices.Delete(slices.Clone(a.s.PlanSignIns), i, i+1)
 		a.emit(PlanSignInChanged{ID: p.ID})
+		return nil
+	case PlanSignInSucceeded:
+		if p := a.s.planSignIn(c.ID); p != nil && p.Running() && !p.Checking {
+			p.Checking = true
+			a.emit(PlanSignInChanged{ID: p.ID})
+		}
 		return nil
 	case PlanSignInEnded:
 		return a.planSignInEnded(c)
@@ -305,6 +315,7 @@ func (a *applier) signOutPlan(c SignOutPlan) error {
 
 func (a *applier) runPlanSignIn(p *PlanSignIn) {
 	p.End, p.Began, p.Reading, p.Why, p.Was, p.Known = PlanSignInRuns, a.now, SignInReading{}, "", "", ""
+	p.Checking = false
 	p.Runs++
 	a.emit(PlanSignInStarted{ID: p.ID})
 	a.emit(PlanSignInChanged{ID: p.ID})
@@ -316,6 +327,7 @@ func (a *applier) planSignInEnded(c PlanSignInEnded) error {
 		return nil
 	}
 	defer a.emit(PlanSignInChanged{ID: p.ID})
+	p.Checking = false
 	switch {
 	case c.NoSandbox != "":
 		p.End, p.Why = PlanSignInNoSandbox, c.NoSandbox

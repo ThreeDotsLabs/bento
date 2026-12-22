@@ -105,6 +105,9 @@ func readOwnSettingsIn(fsys files.FS, root, dir, value string) (string, error) {
 	if strings.HasPrefix(value, "{") {
 		return ReadOwnSettings(fsys, dir, value)
 	}
+	if st, err := fsys.Stat(root); !filepath.IsAbs(root) || err != nil || !st.IsDir() {
+		return "", fmt.Errorf("bento can't read your --settings %s: in a sandbox it reads only a file inside the worktree, and the worktree's folder isn't there", value)
+	}
 	outside := fmt.Errorf("bento can't read your --settings %s: in a sandbox it reads only a file inside the worktree, %s", value, root)
 	if value == "~" || strings.HasPrefix(value, "~/") {
 		return "", outside

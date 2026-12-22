@@ -69,6 +69,16 @@ func sandboxAllowed(sp core.Space, st core.SandboxSettings) func(core.Sandbox) e
 	}
 }
 
+func (s *sandboxStart) ownNetwork(ask func(core.Sandbox) error) func(core.Sandbox) error {
+	if !s.openNetwork {
+		return ask
+	}
+	return func(sb core.Sandbox) error {
+		sb.Network = s.sp.Sandbox.Network
+		return ask(sb)
+	}
+}
+
 func (a *App) accountRefused(acc core.Account) error {
 	if !acc.Project() {
 		return nil

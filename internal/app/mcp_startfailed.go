@@ -24,6 +24,9 @@ func (a *App) paneStartFailed(pane core.ID) string {
 	if d, ok := a.State.DidntStart(pane); ok {
 		words = d.Sentence()
 	}
+	if f := p.StartNetFault; f != nil && f.HowToFix() != "" {
+		words += "\n\n" + f.HowToFix()
+	}
 	if tail := said.Tail(p.StartErrorOutput, startFailedLines); tail != "" {
 		words += "\n\nWhat it printed, its end:\n" + tail
 	}

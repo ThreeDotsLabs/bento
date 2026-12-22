@@ -218,7 +218,7 @@ func (a *App) typedStart(ctx context.Context, pane core.ID, req agent.TypedReque
 			done(t, nil)
 		}
 		if sb.On() && sb.Type == core.SandboxMac {
-			l.OwnSettingsIn = dirOrHome(a.Files, wt.Path)
+			l.OwnSettingsIn = sandboxSettingsRoot(a.Files, wt.Path)
 			macHome, _ := a.Files.UserHomeDir()
 			claudeHome, _ := a.macClaudeHome()
 			a.background(func() {

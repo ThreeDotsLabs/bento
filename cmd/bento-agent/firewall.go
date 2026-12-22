@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,7 +11,11 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync"
+	"syscall"
+	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/netgate"
 )
 
@@ -21,6 +26,7 @@ type fwPlan struct {
 	MacAddrs []netip.Addr
 	Rules    []netgate.Rule
 	Allowed  int
+	NotFound []string
 }
 
 func (p fwPlan) DropsTheRest() bool { return p.Parts.Internet != netgate.EveryPort }
@@ -47,14 +53,39 @@ func planFirewall(mode string, host netip.Addr, macAddrs []string, bentoPort int
 		macs = append(macs, a)
 	}
 	g := netgate.Gate{Mode: m, Mac: host, MacAddrs: macs, Allow: []netgate.Target{{Prefix: netip.PrefixFrom(host, host.BitLen()), Port: uint16(bentoPort)}}}
-	for _, e := range except {
-		ts, ok := netgate.ParseTarget(e, host, lookup)
-		if !ok {
-			return fwPlan{}, fmt.Errorf("exception %q: no address or port it names", e)
+	var notFound []string
+	for i, t := range readExceptions(except, host, lookup) {
+		switch {
+		case t.ok:
+			g.Allow = append(g.Allow, t.targets...)
+		case t.lookedUp:
+			notFound = append(notFound, except[i])
+		default:
+			return fwPlan{}, fmt.Errorf("exception %q: no address or port it names", except[i])
 		}
-		g.Allow = append(g.Allow, ts...)
 	}
-	return fwPlan{Mode: m, Parts: parts, Host: host, MacAddrs: macs, Rules: g.Rules(), Allowed: len(g.Allow)}, nil
+	return fwPlan{Mode: m, Parts: parts, Host: host, MacAddrs: macs, Rules: g.Rules(), Allowed: len(g.Allow), NotFound: notFound}, nil
+}
+
+type readException struct {
+	targets      []netgate.Target
+	ok, lookedUp bool
+}
+
+func readExceptions(except []string, host netip.Addr, lookup func(string) ([]netip.Addr, error)) []readException {
+	out := make([]readException, len(except))
+	var wg sync.WaitGroup
+	for i, e := range except {
+		wg.Go(func() {
+			r := &out[i]
+			r.targets, r.ok = netgate.ParseTarget(e, host, func(name string) ([]netip.Addr, error) {
+				r.lookedUp = true
+				return lookup(name)
+			})
+		})
+	}
+	wg.Wait()
+	return out
 }
 
 type fwPacket struct {
@@ -108,8 +139,12 @@ func hostsAddr(r io.Reader, name string) netip.Addr {
 	return netip.Addr{}
 }
 
+const lookupLimit = 10 * time.Second
+
 func lookupAddrs(name string) ([]netip.Addr, error) {
-	ips, err := net.LookupIP(name)
+	ctx, cancel := context.WithTimeout(context.Background(), lookupLimit)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", name)
 	if err != nil {
 		return nil, err
 	}
@@ -131,12 +166,24 @@ func firewallCmd(args []string) error {
 	fs := flag.NewFlagSet("firewall", flag.ContinueOnError)
 	mode := fs.String("mode", string(netgate.NoLocal), "the network, as the gate spells it: nolocal (Internet), listed (HTTPS and listed ports), or its parts")
 	port := fs.Int("bento-port", 0, "bento's port on the Mac")
+	check := fs.Bool("check", false, "install rules in this container's own network only to see that the kernel holds them")
 	watch := fs.String("watch", "", "bento's URL for what the rules reject; the helper keeps running")
 	var except, macAddrs multi
 	fs.Var(&except, "except", "an address the agent may reach")
 	fs.Var(&macAddrs, "mac-addr", "another address of the Mac, held as host.docker.internal is")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *check {
+		p, err := planFirewall(string(netgate.NoLocal), checkHost, nil, 1, nil, lookupAddrs)
+		if err == nil {
+			err = installWithin(filterLimit, func() error { return applyFirewall(p) })
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Println(FirewallInstalled + " checked")
+		return nil
 	}
 	f, err := os.Open("/etc/hosts")
 	if err != nil {
@@ -148,8 +195,11 @@ func firewallCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := applyFirewall(p); err != nil {
-		return fmt.Errorf("installing the rules: %w", err)
+	if err := installWithin(filterLimit, func() error { return applyFirewall(p) }); err != nil {
+		return err
+	}
+	for _, name := range p.NotFound {
+		fmt.Println(sandbox.FirewallNotFound + name)
 	}
 	fmt.Printf("%s %s: the Mac (%s and %d more addresses) and local ranges blocked; bento's port %d and %d exceptions allowed\n", FirewallInstalled, p.Mode, host, len(p.MacAddrs), *port, p.Allowed-1)
 	if *watch != "" {
@@ -158,4 +208,42 @@ func firewallCmd(args []string) error {
 	return nil
 }
 
-const FirewallInstalled = "bento-firewall: installed:"
+const FirewallInstalled = sandbox.FirewallInstalled
+
+var checkHost = netip.MustParseAddr("192.0.2.1")
+
+const filterLimit = 10 * time.Second
+
+type filterError struct {
+	code int
+	err  error
+}
+
+func (e filterError) Error() string { return "installing the rules: " + e.err.Error() }
+func (e filterError) Unwrap() error { return e.err }
+
+func installWithin(limit time.Duration, install func() error) error {
+	done := make(chan error, 1)
+	go func() { done <- install() }()
+	select {
+	case err := <-done:
+		switch {
+		case err == nil:
+			return nil
+		case noFilter(err):
+			return filterError{sandbox.ExitNoFilter, err}
+		}
+		return filterError{sandbox.ExitRulesRefused, err}
+	case <-time.After(limit):
+		return filterError{sandbox.ExitFilterSilent, fmt.Errorf("the kernel didn't answer in %s", limit)}
+	}
+}
+
+func noFilter(err error) bool {
+	for _, no := range []error{syscall.ENOENT, syscall.EOPNOTSUPP, syscall.EPROTONOSUPPORT, syscall.EAFNOSUPPORT} {
+		if errors.Is(err, no) {
+			return true
+		}
+	}
+	return false
+}

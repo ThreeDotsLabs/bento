@@ -139,7 +139,12 @@ func (u *SettingsView) changesTrack(gtx layout.Context, c *githubCell, id string
 			on = i
 		}
 	}
-	return u.levelTrackIn(gtx, c.segs[:], nil, c.ids[:], LevelWords[:], on, kit.ArrowMoves, id, nil, greyed, why)
+	var whys []string
+	if greyed >= 0 {
+		whys = make([]string, len(c.segs))
+		whys[greyed] = why
+	}
+	return u.levelTrackIn(gtx, c.segs[:], nil, c.ids[:], LevelWords[:], on, kit.ArrowMoves, id, nil, whys)
 }
 
 func (u *SettingsView) changesTrackW(gtx layout.Context) int {

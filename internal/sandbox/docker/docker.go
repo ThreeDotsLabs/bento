@@ -764,7 +764,16 @@ func (d *Client) Logs(ctx context.Context, id string) (string, error) {
 	}
 	defer logs.Close()
 	out, _ := io.ReadAll(io.LimitReader(logs, 4<<20))
-	return strings.ReplaceAll(string(out), "\r\n", "\n"), nil
+	return logText(out), nil
+}
+
+func logText(b []byte) string {
+	if len(b) >= 8 && b[0] <= 2 && b[1] == 0 && b[2] == 0 && b[3] == 0 {
+		var text bytes.Buffer
+		_, _ = stdcopy.StdCopy(&text, &text, bytes.NewReader(b))
+		b = text.Bytes()
+	}
+	return strings.ReplaceAll(string(b), "\r\n", "\n")
 }
 
 func (d *Client) Environment(ctx context.Context, id string) ([]string, error) {

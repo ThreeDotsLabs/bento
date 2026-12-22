@@ -206,6 +206,7 @@ type Host interface {
 	Now() time.Time
 	OpenAgentInfo(pane core.ID)
 	AskRestartUnsandboxed(pane core.ID)
+	OpenConfirm(spec uiview.ConfirmSpec)
 	AskUpdateRemEnv(id core.ID)
 	OpenCommandSetting(sp core.Space, setting string)
 	OpenCommitWindow(wt core.Worktree)

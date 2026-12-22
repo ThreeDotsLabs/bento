@@ -95,10 +95,12 @@ type sandboxRuntime struct {
 	plantedAt   time.Time
 	plantedBusy bool
 
-	detection detect.Detection
-	detected  bool
-	detecting bool
-	gpu       map[core.SandboxType]sandbox.GPUReport
+	detection   detect.Detection
+	detected    bool
+	detecting   bool
+	gpu         map[core.SandboxType]sandbox.GPUReport
+	netFilter   map[string]sandbox.NetFilterReport
+	netChecking map[string]bool
 
 	resolver     *secrets.Resolver
 	resolverOnce sync.Once

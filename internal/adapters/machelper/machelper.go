@@ -352,7 +352,15 @@ func (l Link) AttachTerminal(ctx context.Context, id string, foreground func(rem
 	if err != nil {
 		return nil, err
 	}
-	return sshremenv.AttachTerminalOn(c, id, foreground)
+	s, err := sshremenv.AttachTerminalOn(ctx, c, id, foreground)
+	if err != nil && ctx.Err() != nil {
+		return nil, l.noAnswer(err)
+	}
+	return s, err
+}
+
+func (l Link) noAnswer(err error) error {
+	return fmt.Errorf("%w on %s: %w", helper.ErrNoAnswer, SocketPath(l.Dir), err)
 }
 
 func (l Link) ensure(ctx context.Context) error {

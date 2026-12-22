@@ -15,5 +15,9 @@ func (l Link) AttachTerminalFrom(ctx context.Context, id string, from *uint64, f
 	if err != nil {
 		return nil, err
 	}
-	return sshremenv.CountedAttachOn(c, id, from, foreground)
+	s, err := sshremenv.CountedAttachOn(ctx, c, id, from, foreground)
+	if err != nil && ctx.Err() != nil {
+		return nil, l.noAnswer(err)
+	}
+	return s, err
 }

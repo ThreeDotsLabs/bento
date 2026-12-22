@@ -1,77 +1,65 @@
-# Clean up finished worktrees in every repo
+# Clean up finished worktrees
 
-> After a busy week, the Spaces list can fill up with dozens of worktrees whose pull requests merged days ago. One prompt finds them across every space and puts their removal on a single card.
+> Merged worktrees pile up in the Spaces list. Remove one with a key or every merged one with a sentence, and Bento asks before work is lost.
 
 Page: https://bento.threedots.tech/docs/use-cases/clean-up-worktrees/
 
-* Who does it
+Bento dims a worktree once its branch is merged. Remove one with a key or all of them with one sentence. Bento asks before work is lost.
 
-  The Concierge, or any agent tab set to Read and ask
+## Find finished worktrees {#find-finished-worktrees}
 
-* What you approve
+![The Spaces list with bump-deps-052026 (#598) and fix/gochannel-block-publish-deadlock (#601) dim, and a ± on the row try-otel-tracing. The card of bump-deps-052026 reads Merged via #598 and offers Remove Worktree.](/assets/docs/shots/use-cases/clean-up-worktrees/spaces-merged.webp)
 
-  One card with a row per worktree
+Bento dims the two merged worktrees in Spaces, and the card of one names the pull request that merged it.
 
-* Undo
+A worktree is finished when its row in Spaces has:
 
-  10 seconds per removal, then Restore
+* a dim name with the merged icon, the default of **Merged worktrees** in Settings › Worktrees
+* no **±** at its end, so nothing is uncommitted
+* an empty dot, so no agent runs there
 
-## The problem {#the-problem}
+## Remove one worktree {#remove-one-worktree}
 
-Each task you start gets its own worktree, and nothing removes it when the work is done. Bento dims a worktree whose branch is merged, but across three repositories it is still a long list to read row by row.
+![The question Remove try-otel-tracing on This Mac? lists the worktree's folder and its uncommitted files, with the line 12 uncommitted files · kept 7 days in bento's trash. The branch's tick is off, and the buttons are Cancel and Remove try-otel-tracing on This Mac.](/assets/docs/shots/use-cases/clean-up-worktrees/removal-question.webp)
 
-Nineteen worktrees in three spaces. The dimmed rows are merged, but some may still have uncommitted changes. An illustration: the published page shows a screenshot of the app.
+Before a removal that would take uncommitted files, Bento lists them and says how long it keeps them.
 
-## The prompt {#the-prompt}
+In Spaces (`Cmd+1`, Ctrl+1 on Linux), move to the worktree’s row and press `Delete` (Delete on Linux). When nothing would be lost, Bento removes the worktree at once and keeps its branch.
 
-Open the Concierge (`⌥⌘COption Command C`), or use any agent tab whose access is Read and ask, and paste this:
+**Undo** on the balloon brings the worktree back for 10 seconds. After that, Settings › Worktrees › Removed restores it for 7 days.
 
-Prompt · the Concierge, or an agent tab set to Read and askCopy
+| In the worktree                                        | What Bento does                                                               |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| Uncommitted files                                      | Asks first, lists them and says how long it keeps them.                       |
+| Commits not in the default branch                      | Asks first. They stay on the branch.                                          |
+| An ignored file only this worktree has, such as `.env` | Asks first.                                                                   |
+| An agent                                               | Closes its tab, even mid-turn. **Undo** brings it back with its conversation. |
+| The main checkout                                      | Never removes it.                                                             |
+
+## Remove every merged worktree {#remove-every-merged-worktree}
+
+![The dialog Remove 3 Merged Worktrees: two watermill worktrees ticked, each no tabs · merged, and one in wild-workouts unticked with a red name and 2 uncommitted files. The button reads Remove 2 Worktrees.](/assets/docs/shots/use-cases/clean-up-worktrees/remove-merged.webp)
+
+One dialog lists the merged worktrees of every space, and the one with uncommitted files starts unticked.
+
+1. Press `Shift Shift` then type delete merged worktrees.
+2. Press `Return` on the first row, **Remove 3 Merged Worktrees**. With only one, Return removes it.
+3. Untick the rows to keep, then press **Remove 2 Worktrees**.
+
+The sentence covers every space. It finds nothing when **Merged worktrees** is set to **Leave as they are**.
+
+## Ask the Concierge {#ask-the-concierge}
+
+![A card titled The Concierge wants to remove 3 worktrees, with a ticked row for each. Two rows say no agent runs there, and the row for fix/gochannel-block-publish-deadlock says its tab closes and claude stops. The buttons are Discard and Remove 3 Worktrees.](/assets/docs/shots/use-cases/clean-up-worktrees/concierge-removes.webp)
+
+The Concierge's card has a row for each worktree, and each row says what goes with it.
+
+The Concierge (`Opt+Cmd+C`, Ctrl+Alt+C on Linux) can also read each agent’s last message for work left open.
+
+Prompt · the ConciergeCopy
 
 ```
-Audit the worktrees in every space. Find the ones whose work is finished: the pull request is merged or closed, nothing is uncommitted, and no agent is working in them. Put the removal of those on one card. List the ones you're unsure about, with the reason.
+Audit the worktrees in every space: which are merged, have nothing uncommitted, and whose agent says it's done? Read each agent's last message. Give me a short list, then put the removals on one card; keep the branches.
 ```
 
-## What the agent does {#what-the-agent-does}
-
-Everything up to the last step is read-only and runs immediately. You can follow the calls in the agent’s terminal.
-
-1. `list_spaces`
-
-   Finds the three spaces open in Bento.
-
-2. `list_worktrees`
-
-   Lists each space's worktrees with their branch, how far they are behind main and whether the branch is merged.
-
-3. `list_pull_requests`
-
-   Matches each branch to its pull request and reads whether it is merged, closed or open.
-
-4. `get_changes`
-
-   Checks each candidate for uncommitted files. `try-otel-tracing` has 12 and stays.
-
-5. `list_agents`
-
-   Skips the worktrees where an agent is still working.
-
-6. `remove_worktrees`
-
-   Proposes the removals on an approval card. Removing a worktree always requires approval, regardless of the agent's access level.
-
-The card lists every worktree it would remove. Uncheck a row to keep it. An illustration, drawn from the card's description.
-
-## What keeps it safe {#what-keeps-it-safe}
-
-* A worktree with uncommitted files or unmerged commits is never removed silently. Bento asks again and lists what would be lost.
-* Each removal can be undone for 10 seconds. The checkout is kept in `bento-trash`, and after that, **Restore** recreates the worktree from its branch.
-* Branches stay unless you ask for them to be deleted too.
-
-## Without an agent {#without-an-agent}
-
-Press `⇧⇧Shift twice` then type delete merged worktrees. The action appears once you finish typing, and Bento asks before removing anything. It only checks merged branches, so it won’t find worktrees whose pull requests were closed without merging.
-
-## Keep it from piling up {#keep-it-from-piling-up}
-
-Ask the agent that does the work to remove its own worktree once its pull request merges. It proposes `remove_worktrees` to run after the merge, on the same card, so cleanup doesn’t need a second prompt.
+Every removal comes on one card. Untick the rows to keep, then press **Remove 3 Worktrees**.

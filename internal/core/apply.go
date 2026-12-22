@@ -634,9 +634,9 @@ func (a *applier) apply(cmd Command) error {
 		}
 		p.StartError, p.StartErrorFile, p.StartErrorConversation, p.StartErrorTools = c.Error, c.File, c.Conversation, c.Tools
 		p.StartErrorWaits = c.Waits && c.Error != ""
-		p.StartErrorRow = ""
+		p.StartErrorRow, p.StartNetFault = "", nil
 		if c.Error != "" {
-			p.StartErrorRow = c.Row
+			p.StartErrorRow, p.StartNetFault = c.Row, c.NetFault
 		}
 		if p.StartErrorWaits {
 			if at, ok := a.s.idxPane(c.PaneID); ok {

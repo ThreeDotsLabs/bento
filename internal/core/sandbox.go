@@ -920,6 +920,7 @@ type PaneSandbox struct {
 	Missing                 []string
 	Unsandboxed             bool
 	SkipsPermissions        bool
+	NotFound                []string
 	Blocked                 []BlockedAttempt
 	Key                     string
 }

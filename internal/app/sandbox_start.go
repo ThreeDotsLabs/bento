@@ -48,6 +48,7 @@ import (
 
 type sandboxStart struct {
 	kind                                 string
+	openNetwork                          bool
 	skillsLeft                           []string
 	heldLeft                             []string
 	noSocket                             string
@@ -286,6 +287,7 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 	s.cols, s.rows = a.startSize(paneID)
 	s.forkOf(p)
 	s.actor, s.restart = a.startAskedBy(paneID)
+	s.openNetwork = p.OpenNetwork
 	if kind == sandbox.KindAgent && sb.Contains() {
 		s.otherFiles = a.otherFilesOf(sp)
 	}
@@ -533,7 +535,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	if hasStep(s.steps, stepApprovals) {
 		enter(stepApprovals, "")
 	}
-	if pending := sandbox.Ungranted(s.sb, s.sp, fingerprint, s.settings, sandboxAllowed(s.sp, s.settings)); len(pending) > 0 {
+	if pending := sandbox.Ungranted(s.sb, s.sp, fingerprint, s.settings, s.ownNetwork(sandboxAllowed(s.sp, s.settings))); len(pending) > 0 {
 		if err := sandbox.NotAllowedIn(pending); err != nil {
 			fail(err)
 			return
@@ -705,8 +707,8 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		defer func() {
 			endBoot(err)
 			a.bootServed(s.paneID, err)
-			row := core.RowOf(err)
-			a.post(func() { a.bootRefused(s.paneID, row) })
+			row, fault := core.RowOf(err), netFaultIn(err)
+			a.post(func() { a.bootRefused(s.paneID, row, fault) })
 			if err == nil && s.kind == sandbox.KindAgent {
 				a.post(func() {
 					a.stepAfter(a.now(), s.paneID, core.StepContainerStarting, core.StepClaudeStarting, claudeDetail(s.resume, s.sessionID))
@@ -723,7 +725,8 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		if s.hookURL != "" {
 			watch = s.hookURL + "/" + agent.HookBlocked
 		}
-		return a.installFirewall(context.Background(), eng, id, ref, *rules, facts, watch)
+		notFound, err := a.installFirewall(context.Background(), eng, id, ref, *rules, facts, watch)
+		return a.netLimitsWent(s, info, notFound, err)
 	}
 	bootTok := ""
 	if a.hooks != nil {
@@ -1416,16 +1419,24 @@ func helperDidntSpeak(code int, out string) bool {
 }
 
 func helperExit(code int, out string) string {
-	if why := said.Why(out); why != "" {
-		if line, ok := strings.CutPrefix(why, "bento: "); ok {
-			return "bento-agent said: " + line
-		}
-		return "The container said: " + why
+	if why := helperSaid(out); why != "" {
+		return why
 	}
 	if helperDied(code, out) {
 		return fmt.Sprintf("bento-agent crashed (exit %d) before it printed anything.", code)
 	}
 	return fmt.Sprintf("bento-agent ended with exit %d and printed nothing.", code)
+}
+
+func helperSaid(out string) string {
+	why := said.Why(out)
+	if why == "" {
+		return ""
+	}
+	if line, ok := strings.CutPrefix(why, "bento: "); ok {
+		return "bento-agent said: " + line
+	}
+	return "The container said: " + why
 }
 
 func answerLine(out string) string {

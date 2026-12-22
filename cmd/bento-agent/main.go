@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -145,6 +146,10 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "bento: "+err.Error())
+		var filter filterError
+		if errors.As(err, &filter) {
+			os.Exit(filter.code)
+		}
 		os.Exit(1)
 	}
 }

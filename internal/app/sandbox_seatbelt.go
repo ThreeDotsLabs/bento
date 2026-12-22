@@ -62,6 +62,23 @@ type macSetup struct {
 	ports                       []int
 }
 
+func worktreeOwnPath(fsys files.FS, p string) string {
+	if strings.TrimSpace(p) == "" {
+		return ""
+	}
+	return expandHome(fsys, p)
+}
+
+func worktreeFolderThere(fsys files.FS, path string) error {
+	if !filepath.IsAbs(path) {
+		return errors.New("the worktree has no folder")
+	}
+	if st, err := fsys.Stat(path); err != nil || !st.IsDir() {
+		return fmt.Errorf("the worktree's folder is gone: %s", path)
+	}
+	return nil
+}
+
 func (a *App) startSeatbelt(now time.Time, paneID core.ID, kind string, resume bool) {
 	sp, wt, p, ok := a.State.Pane(paneID)
 	if !ok {
@@ -94,7 +111,7 @@ func (a *App) startSeatbelt(now time.Time, paneID core.ID, kind string, resume b
 	a.sbx.gen[paneID]++
 	s := &sandboxStart{
 		kind: kind, paneID: paneID, gen: a.sbx.gen[paneID], sp: startSpace(sp), wt: wt, sb: a.paneSandbox(sp, p),
-		worktree: dirOrHome(a.Files, wt.Path), startDir: dir, relDir: rel, sessionID: p.SessionID, resume: resume,
+		worktree: worktreeOwnPath(a.Files, wt.Path), startDir: dir, relDir: rel, sessionID: p.SessionID, resume: resume,
 		mustResume: resume && a.State.ConversationSaved(paneID),
 		settings:   a.startSettings(paneID), noTrack: a.State.Settings.AskNotToTrack,
 	}
@@ -125,7 +142,7 @@ func (a *App) startSeatbelt(now time.Time, paneID core.ID, kind string, resume b
 		a.holdTask(s)
 	}
 	l := agent.Launch{Files: a.Files, Command: "claude", SessionID: p.SessionID, Resume: resume, MustResume: s.mustResume, PaneID: paneID, Dir: dir, UserSettings: a.UserSettings, Shell: "/bin/sh", PermissionMode: s.mode, NoTrack: s.noTrack, Hooks: a.hookTransport()}
-	l.OwnSettingsIn = s.worktree
+	l.OwnSettingsIn = sandboxSettingsRoot(a.Files, wt.Path)
 	if s.forkFrom != "" {
 		l.ForkFrom, l.Resume = s.forkFrom, false
 	}
@@ -584,6 +601,9 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 	}
 	ctx, cancel := context.WithTimeout(parent, time.Minute)
 	defer cancel()
+	if err := worktreeFolderThere(a.Files, s.worktree); err != nil {
+		return term.Options{}, core.PaneSandbox{}, err
+	}
 	enter := func(name string) {
 		update(func(p *core.PaneSandbox) { enterStep(p, name, a.now()) })
 	}

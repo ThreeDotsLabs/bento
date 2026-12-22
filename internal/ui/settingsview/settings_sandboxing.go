@@ -131,7 +131,7 @@ func (u *SettingsView) sandboxingRows(b *PageRows) {
 				on = i
 			}
 		}
-		return u.LookTrackOrPopUp(gtx, "settings:sandbox-network", ids, words, on, kit.ArrowChooses, func(i int) { s.usual = usualChoices[i] })
+		return u.LookTrackOrPopUp(gtx, "settings:sandbox-network", ids, words, nil, on, kit.ArrowChooses, func(i int) { s.usual = usualChoices[i] })
 	}
 	b.Row(u.macRow("sandboxing.usual_network", LookRow{ID: "settings:sandbox-network", Label: "Usual network", Named: "My usual network choice", Control: usual,
 		Line: "Preselected when you pick a sandbox for a new space."}),

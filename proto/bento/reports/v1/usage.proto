@@ -538,6 +538,8 @@ message SandboxesStoppedThen {
   uint32 started_without_sandbox = 7;
   uint32 setting_fixed_elsewhere = 8; // Settings, a card, a pull: the tab went again by itself
   uint32 tab_closed = 9;
+  uint32 started_without_network_limits = 10; // this tab only
+  uint32 network_limits_turned_off = 11; // the space's setting, from its screen
 }
 
 message SandboxesStartFailed {
@@ -552,6 +554,11 @@ message SandboxesStartFailed {
   uint32 container_create_failed = 9;
   uint32 bento_helper_died = 10;
   uint32 other = 11;
+  // The network's limits didn't go in: Linux without the filter they
+  // need, one that didn't answer in time, or any other refusal.
+  uint32 network_filter_missing = 12;
+  uint32 network_filter_silent = 13;
+  uint32 network_limits_refused = 14;
 }
 
 message SandboxesStarted {

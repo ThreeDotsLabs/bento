@@ -1,6 +1,91 @@
 {
   "releases": [
     {
+      "version": "0.2.5",
+      "date": "2026-12-22",
+      "tldr": "Fixes for sandboxes, MCP approvals and commits, and agents start in Docker on more Linux systems",
+      "new": [
+        {
+          "headline": "See why Docker can't limit the network, and how to go on",
+          "detail": "The failed start names the fix for your computer, or starts the agent without the limits.",
+          "authors": [
+            "roblaszczak"
+          ]
+        }
+      ],
+      "fixed": [
+        {
+          "headline": "Allowing an MCP server in one worktree no longer undoes it in another",
+          "authors": [
+            "m110"
+          ],
+          "issues": [
+            11
+          ]
+        },
+        {
+          "headline": "An agent's commit step now commits a submodule it names",
+          "authors": [
+            "m110"
+          ],
+          "issues": [
+            13
+          ]
+        },
+        {
+          "headline": "Bento opens even when its daemon stops answering",
+          "detail": "It says the daemon doesn't answer, with End Daemon….",
+          "authors": [
+            "m110"
+          ],
+          "issues": [
+            14
+          ]
+        },
+        {
+          "headline": "The pointer over Bento is the same size as on the rest of your desktop",
+          "authors": [
+            "m110"
+          ],
+          "issues": [
+            22
+          ]
+        },
+        {
+          "headline": "Sandboxes hold when a worktree's or a space's folder is gone",
+          "detail": "Its agents start nothing, instead of running without their sandbox or writing your home.",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Agents start in Docker on more Linux systems",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "See at once that your Claude sign-in for sandboxes worked",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "No more freezes while Bento attaches to its agents after a start",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Smaller fixes and improvements",
+          "authors": [
+            "roblaszczak",
+            "m110"
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.2.4",
       "date": "2026-12-22",
       "tldr": "Set Bento up from the projects you already have, install agents from New Space, and more",

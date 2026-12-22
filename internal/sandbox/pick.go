@@ -3,10 +3,14 @@ package sandbox
 import "github.com/ThreeDotsLabs/bento/internal/core"
 
 func ForPane(sp core.Space, p core.Pane, usual core.NetworkMode) core.Sandbox {
-	if p.SandboxPick == nil {
-		return sp.Sandbox
+	sb := sp.Sandbox
+	if p.SandboxPick != nil {
+		sb = Pick(sp.Sandbox, *p.SandboxPick, usual)
 	}
-	return Pick(sp.Sandbox, *p.SandboxPick, usual)
+	if p.OpenNetwork && sb.Type.Containers() && sb.Net() != core.NetHost {
+		sb.Network = core.NetOpen
+	}
+	return sb
 }
 
 func PickedByPane(sp core.Space, p core.Pane) bool {

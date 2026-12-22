@@ -51,6 +51,8 @@ func (LauncherWarned) isCommand()   {}
 
 func (a *applier) applyLauncher(cmd Command) error {
 	switch c := cmd.(type) {
+	case OpenNetwork:
+		return a.openNetwork(c)
 	case StartsUnanswered:
 		return a.startsUnanswered(c.PaneIDs)
 	case TryStartsAgain:
