@@ -32,6 +32,7 @@ type secret struct {
 	gateway                     *url.URL
 	refresh, idToken, accountID string
 	lastRefresh                 time.Time
+	expires                     time.Time
 }
 
 type keys struct {
@@ -116,10 +117,15 @@ func (x accountsService) PutKey(_ context.Context, r *remenvv1.PutKeyRequest) (*
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	h := secret{kind: r.GetKind(), key: r.GetKey(), agent: cmpOr(r.GetAgent(), "claude")}
-	if h.agent != "claude" && h.agent != "codex" {
-		return nil, status.Error(codes.InvalidArgument, "a key is Claude Code's or Codex's")
+	if h.agent != "claude" && h.agent != "codex" && (h.agent != agentOpencode || h.kind != remenv.KeyOpencode) {
+		return nil, status.Error(codes.InvalidArgument, "a key is Claude Code's or Codex's, or OpenCode's own sign-in")
 	}
 	switch r.GetKind() {
+	case remenv.KeyOpencode:
+		if h.agent != agentOpencode || checkKey(r.GetRefreshToken()) != nil || r.GetAccountId() == "" || len(r.GetAccountId()) > 128 || r.GetExpires() == nil {
+			return nil, status.Error(codes.InvalidArgument, "an OpenCode sign-in is OpenCode's, with its refresh token, its id and when it ends")
+		}
+		h.refresh, h.accountID, h.expires = r.GetRefreshToken(), r.GetAccountId(), r.GetExpires().AsTime()
 	case remenv.KeyChatGPT:
 		if h.agent != "codex" || checkKey(r.GetRefreshToken()) != nil || r.GetAccountId() == "" || len(r.GetAccountId()) > 128 || len(r.GetIdToken()) > 16<<10 {
 			return nil, status.Error(codes.InvalidArgument, "a ChatGPT sign-in is Codex's, with its refresh token and its account's id")
@@ -139,7 +145,7 @@ func (x accountsService) PutKey(_ context.Context, r *remenvv1.PutKeyRequest) (*
 		}
 		h.gateway = u
 	default:
-		return nil, status.Error(codes.InvalidArgument, "a key is an API key's, a gateway's or a ChatGPT sign-in")
+		return nil, status.Error(codes.InvalidArgument, "a key is an API key's, a gateway's, a ChatGPT sign-in or an OpenCode sign-in")
 	}
 	if err := x.s.storeUnlessTakenBack(dev, func() error {
 		if err := x.s.keys.put(dev, r.GetAccount(), h); err != nil {
@@ -149,7 +155,7 @@ func (x accountsService) PutKey(_ context.Context, r *remenvv1.PutKeyRequest) (*
 	}); err != nil {
 		return nil, err
 	}
-	if h.kind == remenv.KeyChatGPT {
+	if h.kind == remenv.KeyChatGPT || h.kind == remenv.KeyOpencode {
 		x.s.startRenewing()
 	}
 	x.s.noteDevice(r.GetDevice())

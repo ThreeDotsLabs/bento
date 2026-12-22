@@ -388,7 +388,7 @@ func (u *ShipView) proposedSpaceOnCard(gtx layout.Context, card core.ApprovalCar
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, values...)
 					}),
 				}
-				if ch.Looser() {
+				if ch.WidensNewSpace() {
 					lines = append(lines, layout.Rigid(u.NoteColour(uiview.LoosensLine(ch), theme.Batch)))
 				}
 				if ch.Why != "" {
@@ -421,17 +421,17 @@ func (u *ShipView) proposedSpaceOnCard(gtx layout.Context, card core.ApprovalCar
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.TickBox(&r.Tick, id+":tick", !it.Off).Layout(gtx)
+						return u.TickBox(&r.Tick, id+":tick", !it.Off, kit.WordsElsewhere()).Layout(gtx)
 					}),
 					kit.Hspace(8),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					layout.Rigid(kit.TickPress(&r.Tick, func(gtx layout.Context) layout.Dimensions {
 						return kit.SmallIconColour(gtx, u.Icons().Folder, 15, theme.TextDim)
-					}),
+					})),
 					kit.Hspace(8),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						l := u.Label(theme.FontUIMedium, theme.TextSize, ink, title)
 						l.MaxLines = 2
-						return u.Area(id+":title", l.Layout)(gtx)
+						return kit.TickPress(&r.Tick, u.Area(id+":title", l.Layout))(gtx)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return u.CardTag(gtx, "new", theme.Accent)

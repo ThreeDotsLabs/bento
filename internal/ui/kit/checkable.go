@@ -127,15 +127,31 @@ type TickBoxStyle struct {
 	Click    *widget.Clickable
 	ID       string
 	On, Some bool
-	Words    layout.Widget
+	Words    TickWords
 	Gap      unit.Dp
 	Room     unit.Dp
 	Align    layout.Alignment
 	kit      *Kit
 }
 
-func (u *Kit) TickBox(c *widget.Clickable, id string, on bool) TickBoxStyle {
-	return TickBoxStyle{Click: c, ID: id, On: on, kit: u}
+type TickWords struct {
+	after     layout.Widget
+	elsewhere bool
+	why       string
+}
+
+func Words(w layout.Widget) TickWords { return TickWords{after: w} }
+
+func WordsElsewhere() TickWords { return TickWords{elsewhere: true} }
+
+func NoWords(why string) TickWords { return TickWords{why: why} }
+
+func TickPress(c *widget.Clickable, w layout.Widget) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions { return c.Layout(gtx, w) }
+}
+
+func (u *Kit) TickBox(c *widget.Clickable, id string, on bool, words TickWords) TickBoxStyle {
+	return TickBoxStyle{Click: c, ID: id, On: on, Words: words, kit: u}
 }
 
 func (t TickBoxStyle) Layout(gtx layout.Context) layout.Dimensions {
@@ -146,7 +162,7 @@ func (t TickBoxStyle) Layout(gtx layout.Context) layout.Dimensions {
 			semantic.LabelOp(t.ID).Add(gtx.Ops)
 		}
 		box := func(gtx layout.Context) layout.Dimensions { return t.box(gtx) }
-		if t.Words == nil {
+		if t.Words.after == nil {
 			return box(gtx)
 		}
 		gap := t.Gap
@@ -160,7 +176,7 @@ func (t TickBoxStyle) Layout(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: align}.Layout(gtx,
 			layout.Rigid(box),
 			layout.Rigid(layout.Spacer{Width: gap}.Layout),
-			layout.Rigid(t.Words),
+			layout.Rigid(t.Words.after),
 		)
 	})
 }

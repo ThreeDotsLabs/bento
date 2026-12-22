@@ -115,7 +115,7 @@ func (s *State) ProposalPins(c ApprovalCard) ProposalPins {
 				p.Loose = append(p.Loose, PinLine{Item: it.ID, Where: name, What: "runs with No sandbox: agents run as you", Why: it.Param(UseParamWhy)})
 			}
 			for _, ch := range NewSpaceSettings(it) {
-				if ch.Looser() {
+				if ch.WidensNewSpace() {
 					loose = true
 					p.Loose = append(p.Loose, PinLine{Item: it.ID, Where: name, What: ch.Label + " → " + cmpOr(ch.ValueLabel, cmpOr(ch.Value, "not set")), Why: ch.Why})
 				}

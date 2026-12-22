@@ -48,6 +48,7 @@ type dialogState struct {
 	draft     *settingsview.NewSpaceDraft
 	off       bool
 	base      kit.Combo
+	repoDir   string
 	rw        *runWorkflowForm
 	ni        *newIssueForm
 	pick      *pickerForm
@@ -266,6 +267,11 @@ func (u *UI) LayoutDialog(gtx layout.Context) {
 		}
 		targets = append(stops, targets[2:]...)
 	}
+	first := 0
+	if d.kind == uiview.DialogNewSpace {
+		targets = append([]event.Tag{u.SetUpNewSpaceStop()}, targets...)
+		first = 1
+	}
 	var filters []event.Filter
 	if d.kind != uiview.DialogSpaceSettings && !d.prWindowed() {
 		filters = append(filters, key.Filter{Name: key.NameTab, Optional: key.ModShift})
@@ -300,7 +306,7 @@ func (u *UI) LayoutDialog(gtx layout.Context) {
 		for gi, g := range groups {
 			for _, r := range g.Rows {
 				if gtx.Source.Focused(r) {
-					cur = 2 + gi
+					cur = first + 2 + gi
 				}
 			}
 		}
@@ -680,7 +686,7 @@ func (d *dialogState) focusTargets() []event.Tag {
 		case d.spaceTab == uiview.SpaceTabGitHub:
 			return nil
 		}
-		return append(head, &d.agent.Cmd, &d.agent.Dir.Ed, &d.agent.Run)
+		return append(head, &d.agent.Cmd, &d.agent.Dir.Ed, &d.agent.Run, &d.agent.RunName)
 	case uiview.DialogConfirm:
 		if d.confirm.Native {
 			if d.confirm.Other != "" {

@@ -274,21 +274,7 @@ func (u *UI) useRowByKind(gtx layout.Context, card core.ApprovalCard, it core.Ap
 	p := useLook(u, &r.View)
 	row.Value, row.Mono, row.Aside, row.Sub, row.Caution = p.value, p.mono, p.aside, p.sub, p.caution
 	if core.ProposesSpace(it) {
-		row.Kind = "Space"
-		if settings := core.NewSpaceSettings(it); len(settings) > 0 {
-			row.Below = func(gtx layout.Context) layout.Dimensions {
-				children := make([]layout.FlexChild, 0, len(settings))
-				for _, ch := range settings {
-					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						f := asksheet.Fact{Kind: ch.Label, Value: uiview.ListWords(kit.CmpOr(ch.ValueLabel, ch.Value)), Caution: ch.Looser()}
-						return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return asksheet.DrawFact(u.MenusOf(), gtx, &f, id+":setting:"+ch.Key, it.Off, cw.LookKindW)
-						})
-					}))
-				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-			}
-		}
+		u.spaceSettingsLook(it, r, row, cw, id)
 		return asksheet.DrawRow(u.MenusOf(), gtx, prefix, row, cw.LookTicks, cw.LookKindW)
 	}
 	u.useValueField(row, card, it, r, id, id+":value", nil)

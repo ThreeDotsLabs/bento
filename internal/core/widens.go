@@ -24,7 +24,7 @@ func (s *State) itemLoosens(it ApprovalItem) bool {
 		if it.Param(UseParamRuns) == "on_your_mac" {
 			return true
 		}
-		return slices.ContainsFunc(NewSpaceSettings(it), SettingChange.Looser)
+		return slices.ContainsFunc(NewSpaceSettings(it), SettingChange.WidensNewSpace)
 	case it.Param(ParamReach) != "":
 		return true
 	case it.Param(ParamLooserThan) != "":

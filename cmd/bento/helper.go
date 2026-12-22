@@ -121,7 +121,8 @@ func helperLink(root, statePath string) helper.Link {
 			exe = resolved
 		}
 	}
-	return machelper.Link{Dir: dir, Program: exe, Args: []string{machelper.Command, "--dir", dir, "--state", statePath}, Client: "bento " + version(), Build: "bento " + version()}
+	return machelper.Link{Dir: dir, Program: exe, Args: []string{machelper.Command, "--dir", dir, "--state", statePath}, Client: "bento " + version(), Build: "bento " + version(),
+		Installed: appVersion != "" && appBundle(exe) != "" && !updateHeld(exe).EachStart()}
 }
 
 func updateHelperCommand(dir, build string) int {

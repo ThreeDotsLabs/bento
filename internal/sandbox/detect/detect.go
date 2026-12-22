@@ -419,12 +419,14 @@ func probe(ctx context.Context, c candidate, timeout time.Duration) Engine {
 func productOf(platform string, components []struct {
 	Name string `json:"Name"`
 }) Product {
+	engine := false
 	for _, c := range components {
 		if strings.HasPrefix(c.Name, "Podman") {
 			return ProductPodman
 		}
+		engine = engine || c.Name == "Engine"
 	}
-	if strings.HasPrefix(platform, "Docker Engine") {
+	if strings.HasPrefix(platform, "Docker Engine") || platform == "" && engine {
 		return ProductDockerEngine
 	}
 	return ProductOther

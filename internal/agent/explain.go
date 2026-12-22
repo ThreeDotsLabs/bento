@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -103,7 +104,50 @@ func Explain(inv Invocation) []core.CommandLine {
 	for _, name := range inv.Transport {
 		add(core.CommandLine{Text: name + "=" + Masked, Why: "bento sets it for this start", Setting: core.CommandFromSandboxing, Env: true, Ephemeral: true})
 	}
+	keyWithoutBento(out, inv.Env)
 	return out
+}
+
+const BentoAddress = "<bento>"
+
+func keyWithoutBento(lines []core.CommandLine, env []string) {
+	var host string
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "BENTO_HOOK_URL="); ok {
+			if u, err := url.Parse(v); err == nil {
+				host = u.Host
+			}
+		}
+	}
+	if host == "" {
+		return
+	}
+	for i := range lines {
+		if k, ok := withoutAddress(core.CommandLineKey(lines[i]), host); ok {
+			lines[i].CompareText = k
+		}
+	}
+}
+
+func withoutAddress(s, host string) (string, bool) {
+	var b strings.Builder
+	found := false
+	for {
+		i := strings.Index(s, host)
+		if i < 0 {
+			break
+		}
+		end := i + len(host)
+		if end < len(s) && s[end] >= '0' && s[end] <= '9' {
+			b.WriteString(s[:end])
+			s = s[end:]
+			continue
+		}
+		b.WriteString(s[:i] + BentoAddress)
+		s, found = s[end:], true
+	}
+	b.WriteString(s)
+	return b.String(), found
 }
 
 func explainClaude(args []string, from Provenance) []core.CommandLine {

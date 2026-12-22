@@ -102,10 +102,18 @@ func (u *UI) disabledButtonWide(gtx layout.Context, id, label, why string) layou
 }
 
 func (u *UI) DisabledButton(gtx layout.Context, id, label, why string) layout.Dimensions {
+	return u.disabledButtonSized(gtx, id, label, why, kit.ButtonRegular)
+}
+
+func (u *UI) SmallDisabledButton(gtx layout.Context, id, label, why string) layout.Dimensions {
+	return u.disabledButtonSized(gtx, id, label, why, kit.ButtonSmall)
+}
+
+func (u *UI) disabledButtonSized(gtx layout.Context, id, label, why string, size kit.ButtonSize) layout.Dimensions {
 	return u.Tipped(gtx, "tooltip:"+id, why, func(gtx layout.Context) layout.Dimensions {
 		return u.GreyedStop(gtx, id, u.Area(id+":disabled", func(gtx layout.Context) layout.Dimensions {
 			return layout.Background{}.Layout(gtx, disabledFace(u), func(gtx layout.Context) layout.Dimensions {
-				return kit.ButtonInset(kit.ButtonRegular).Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSize, kit.GreyedInk(), label).Layout)
+				return kit.ButtonInset(size).Layout(gtx, u.Label(theme.FontUIMedium, kit.ButtonText(size), kit.GreyedInk(), label).Layout)
 			})
 		}))
 	})

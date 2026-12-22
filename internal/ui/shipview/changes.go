@@ -1065,7 +1065,7 @@ func (v *CommitView) layoutRow(u *ShipView, gtx layout.Context, wt core.Worktree
 					children = append(children,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							v.rowButton(u, st, &st.tick, "Include in Commit")
-							tick := u.TickBox(&st.tick, "change-tick:"+id, r.ticked && !r.partial)
+							tick := u.TickBox(&st.tick, "change-tick:"+id, r.ticked && !r.partial, kit.NoWords("a press on the row opens the file"))
 							tick.Some = r.partial
 							return tick.Layout(gtx)
 						}),

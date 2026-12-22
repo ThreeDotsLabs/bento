@@ -77,9 +77,25 @@ func (u *UI) openMoveChanges(wt core.Worktree, only []string) {
 	d.mc.agent.Value = true
 	u.dialog = d
 	if sp, _, ok := u.moveSource(&d.mc); ok && u.repos != nil && sp.Path != "" {
-		d.base.Options = u.repos.Branches(uiview.ExpandHomeUI(u.Home(), sp.Path))
+		dir := uiview.ExpandHomeUI(u.Home(), sp.Path)
+		facts, known, landed := u.askRepo(dir)
+		if known {
+			d.base.Options = facts.all
+		}
+		if !landed {
+			d.repoDir = dir
+		}
 	}
 	d.base.SetText(wt.Branch)
+}
+
+func (u *UI) takeMoveRepoLanded(d *dialogState) {
+	if d.repoDir == "" {
+		return
+	}
+	if facts, landed := u.repoLanded(d.repoDir); landed {
+		d.base.Options, d.repoDir = facts.all, ""
+	}
 }
 
 func (u *UI) moveSource(f *moveForm) (core.Space, core.Worktree, bool) {
@@ -294,6 +310,7 @@ func (u *UI) submitMove() bool {
 
 func (u *UI) moveBody(gtx layout.Context) layout.Dimensions {
 	d := u.dialog
+	u.takeMoveRepoLanded(d)
 	f := &d.mc
 	_, wt, ok := u.moveSource(f)
 	if !ok {
@@ -570,7 +587,7 @@ func (u *UI) moveRowLayout(gtx layout.Context, f *moveForm, r mcRow, lit bool) l
 					if some {
 						state = "some"
 					}
-					tick := u.TickBox(&st.tick, "move-tick:"+r.id+":"+state, all)
+					tick := u.TickBox(&st.tick, "move-tick:"+r.id+":"+state, all, kit.NoWords("a press on the row selects the file or folds the folder, and ticks it while choosing"))
 					tick.Some = some
 					return tick.Layout(gtx)
 				}),

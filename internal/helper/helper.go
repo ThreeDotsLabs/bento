@@ -40,10 +40,15 @@ type Link interface {
 	Replace(ctx context.Context) error
 }
 
+type FromAttacher interface {
+	AttachTerminalFrom(ctx context.Context, id string, from *uint64, foreground func(remenv.Front)) (remenv.TermStream, error)
+}
+
 type Updated struct {
 	From   string
 	Handed bool
 	To     string
+	Stays  string
 }
 
 type CantHandOver struct {

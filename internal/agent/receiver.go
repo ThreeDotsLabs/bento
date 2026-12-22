@@ -81,6 +81,7 @@ type Receiver struct {
 	onEvent        func()
 	now            func() time.Time
 	OnActivate     func()
+	OnRestart      func(claim string) bool
 	mcp            func(paneID core.ID, w http.ResponseWriter, req *http.Request)
 	key            func(ctx context.Context, paneID core.ID) (string, error)
 	anthropic      func(paneID core.ID, path string, w http.ResponseWriter, req *http.Request)
@@ -643,6 +644,17 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		return
 	}
+	if req.Method == http.MethodPost && req.URL.Path == "/restart" {
+		if r.OnRestart == nil {
+			http.NotFound(w, req)
+			return
+		}
+		claim, err := io.ReadAll(io.LimitReader(req.Body, 1<<10))
+		if err != nil || !r.OnRestart(string(claim)) {
+			http.Error(w, "not this bento's claim", http.StatusForbidden)
+		}
+		return
+	}
 	parts := strings.Split(strings.Trim(req.URL.Path, "/"), "/")
 	if len(parts) >= 3 && parts[0] == "hook" && "/"+parts[2] == ResponsesPath {
 		r.mu.Lock()
@@ -1136,6 +1148,8 @@ func parse(event string, body []byte) (Event, error) {
 		ToolResponse json.RawMessage `json:"tool_response"`
 		Error        json.RawMessage `json:"error"`
 		Model        json.RawMessage `json:"model"`
+		TurnID       string          `json:"turn_id"`
+		PromptID     string          `json:"prompt_id"`
 		ToolInput    struct {
 			FilePath     string `json:"file_path"`
 			Command      string `json:"command"`
@@ -1216,7 +1230,8 @@ func parse(event string, body []byte) (Event, error) {
 		ev.ToolCommand = ""
 	}
 	var model string
-	if json.Unmarshal(p.Model, &model) == nil && model != "" {
+	claudes := p.PromptID != "" && p.TurnID == ""
+	if json.Unmarshal(p.Model, &model) == nil && model != "" && !claudes {
 		ev.Model, ev.Agent = model, core.AgentCodex
 	}
 	return NormalizeCodexEvent(ev), nil

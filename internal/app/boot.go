@@ -17,6 +17,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agents"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/telemetry"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 )
@@ -192,8 +193,12 @@ func (a *App) makeStills(panes []core.ID) {
 		return
 	}
 	stills := make([]*term.Session, len(panes))
+	kept := make([]string, len(panes))
+	for i, paneID := range panes {
+		kept[i] = a.keptTermOf(paneID)
+	}
 	sideBySide("making agents' last screens", len(panes), func(i int) {
-		stills[i] = a.newStill(a.loadScreen(panes[i]))
+		stills[i] = a.newStill(a.loadScreen(panes[i], kept[i]))
 	})
 	for i, paneID := range panes {
 		a.keepStill(paneID, stills[i])
@@ -619,29 +624,150 @@ func (a *App) saveScreen(paneID core.ID, sc term.Screen) {
 	if err := a.Files.MkdirAll(a.HistoryDir, historyDirMode); err != nil {
 		return
 	}
-	head := fmt.Sprintf("%s %d %d\n", screenHeader, sc.Cols, sc.Rows)
-	a.screens.mu.Lock()
-	defer a.screens.mu.Unlock()
-	a.screens.saved(paneID)
-	_ = a.Files.WriteFile(a.screenFile(paneID), append([]byte(head), sc.VT...), historyFileMode)
+	head := screenHead(sc, a.keptTermOf(paneID))
+	dir, name, fsys := a.HistoryDir, filepath.Base(a.screenFile(paneID)), a.Files
+	a.screens.save(paneID, func() {
+		r, err := fsys.OpenRoot(dir)
+		if err != nil {
+			return
+		}
+		defer r.Close()
+		_ = files.Replace(r, name, append([]byte(head), sc.VT...), historyFileMode)
+	})
+}
+
+func screenHead(sc term.Screen, kept string) string {
+	head := fmt.Sprintf("%s %d %d", screenHeader, sc.Cols, sc.Rows)
+	if sc.Counted && kept != "" && !strings.ContainsAny(kept, " \n=") {
+		head += fmt.Sprintf(" term=%s at=%d", kept, sc.At)
+	}
+	if sc.HasCursor {
+		head += fmt.Sprintf(" cursor=%d,%d", sc.CursorRow, sc.CursorCol)
+	}
+	return head + "\n"
+}
+
+func parseScreenHead(head, kept string) (term.Screen, bool) {
+	fields := strings.Fields(head)
+	if len(fields) < 3 || fields[0] != screenHeader {
+		return term.Screen{}, false
+	}
+	cols, err1 := strconv.Atoi(fields[1])
+	rows, err2 := strconv.Atoi(fields[2])
+	if err1 != nil || err2 != nil || cols <= 0 || rows <= 0 {
+		return term.Screen{}, false
+	}
+	sc := term.Screen{Cols: cols, Rows: rows}
+	var of string
+	var at uint64
+	var hasAt bool
+	for _, f := range fields[3:] {
+		key, val, _ := strings.Cut(f, "=")
+		switch key {
+		case "term":
+			of = val
+		case "at":
+			n, err := strconv.ParseUint(val, 10, 64)
+			at, hasAt = n, err == nil
+		case "cursor":
+			r, c, _ := strings.Cut(val, ",")
+			row, err1 := strconv.Atoi(r)
+			col, err2 := strconv.Atoi(c)
+			if err1 == nil && err2 == nil && row >= 0 && col >= 0 {
+				sc.CursorRow, sc.CursorCol, sc.HasCursor = row, col, true
+			}
+		}
+	}
+	if hasAt && of != "" && of == kept {
+		sc.At, sc.Counted = at, true
+	}
+	return sc, true
+}
+
+func (a *App) keptTermOf(paneID core.ID) string {
+	_, _, p, ok := a.State.Pane(paneID)
+	if !ok {
+		return ""
+	}
+	if p.HelperTerm != "" {
+		return p.HelperTerm
+	}
+	return p.RemEnvTerm
+}
+
+func (a *App) resumeKept(road *termRoad) {
+	if road.pane == "" {
+		return
+	}
+	had := a.keptTermOf(road.pane)
+	if had == "" {
+		return
+	}
+	if road.placeholder == nil {
+		road.placeholder = a.takeKeptScreen(road.pane, had)
+	}
+	if sc := road.placeholder; sc != nil && sc.Counted {
+		at := sc.At
+		road.from, road.fromTerm = &at, had
+	}
+}
+
+func (a *App) takeKeptScreen(pane core.ID, had string) *term.Screen {
+	if st, ok := a.boot.stills[pane]; ok {
+		delete(a.boot.stills, pane)
+		sc := st.KeptScreen()
+		_ = st.Close()
+		return &sc
+	}
+	sc := a.loadScreen(pane, had)
+	if _, _, p, ok := a.State.Pane(pane); sc != nil && ok && p.Kind != core.PaneAgent {
+		a.forgetScreen(pane)
+	}
+	return sc
 }
 
 type keptScreens struct {
 	mu     sync.Mutex
-	writes map[core.ID]uint64
+	writes map[core.ID]*keptScreen
 }
 
-func (k *keptScreens) saved(pane core.ID) {
+type keptScreen struct {
+	n    uint64
+	file sync.Mutex
+}
+
+func (k *keptScreens) of(pane core.ID) *keptScreen {
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	if k.writes == nil {
-		k.writes = map[core.ID]uint64{}
+		k.writes = map[core.ID]*keptScreen{}
 	}
-	k.writes[pane]++
+	s := k.writes[pane]
+	if s == nil {
+		s = &keptScreen{}
+		k.writes[pane] = s
+	}
+	return s
+}
+
+func (k *keptScreens) save(pane core.ID, write func()) {
+	s := k.of(pane)
+	s.file.Lock()
+	defer s.file.Unlock()
+	k.mu.Lock()
+	s.n++
+	k.mu.Unlock()
+	write()
 }
 
 func (k *keptScreens) removeUnlessSaved(pane core.ID, seen uint64, remove func()) {
+	s := k.of(pane)
+	s.file.Lock()
+	defer s.file.Unlock()
 	k.mu.Lock()
-	defer k.mu.Unlock()
-	if k.writes[pane] == seen {
+	n := s.n
+	k.mu.Unlock()
+	if n == seen {
 		remove()
 	}
 }
@@ -649,7 +775,10 @@ func (k *keptScreens) removeUnlessSaved(pane core.ID, seen uint64, remove func()
 func (k *keptScreens) seen(pane core.ID) uint64 {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return k.writes[pane]
+	if s := k.writes[pane]; s != nil {
+		return s.n
+	}
+	return 0
 }
 
 func (a *App) forgetScreen(paneID core.ID) {
@@ -662,7 +791,7 @@ func (a *App) forgetScreen(paneID core.ID) {
 	})
 }
 
-func (a *App) loadScreen(paneID core.ID) *term.Screen {
+func (a *App) loadScreen(paneID core.ID, kept string) *term.Screen {
 	if a.HistoryDir == "" {
 		return nil
 	}
@@ -671,20 +800,19 @@ func (a *App) loadScreen(paneID core.ID) *term.Screen {
 		return nil
 	}
 	head, body, ok := strings.Cut(string(b), "\n")
-	fields := strings.Fields(head)
-	if !ok || len(fields) != 3 || fields[0] != screenHeader {
+	if !ok {
 		return nil
 	}
-	cols, err1 := strconv.Atoi(fields[1])
-	rows, err2 := strconv.Atoi(fields[2])
-	if err1 != nil || err2 != nil || cols <= 0 || rows <= 0 {
+	sc, ok := parseScreenHead(head, kept)
+	if !ok {
 		return nil
 	}
 	if bentosWordsAlone(body) {
 		a.forgetScreen(paneID)
 		return nil
 	}
-	return &term.Screen{Cols: cols, Rows: rows, VT: []byte(body)}
+	sc.VT = []byte(body)
+	return &sc
 }
 
 var bentosStartWords = []string{"Bento's daemon ", "Bento couldn't ", "bento's helper ", "bento couldn't ", "bento's server on "}

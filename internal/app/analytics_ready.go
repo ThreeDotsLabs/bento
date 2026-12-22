@@ -46,6 +46,33 @@ func (a *App) reportedIn(now time.Time, ag core.Agent) {
 	}
 	a.Analytics.CountBy(w.actor, func(u *reportpb.Usage) { u.Agents.Ready++ })
 	a.Analytics.Took(now.Sub(w.began), func(t *reportpb.Timings) *reportpb.Spread { return t.AgentReady })
+	if a.unprompted == nil {
+		a.unprompted = unprompted{}
+	}
+	a.unprompted[ag.PaneID] = now
+}
+
+type unprompted map[core.ID]time.Time
+
+func (a *App) promptedAgent(agentID core.ID) {
+	if ag, ok := a.State.Agent(agentID); ok {
+		delete(a.unprompted, ag.PaneID)
+	}
+}
+
+func (a *App) leftUnprompted(now time.Time, paneID core.ID) {
+	at, ok := a.unprompted[paneID]
+	if !ok {
+		return
+	}
+	delete(a.unprompted, paneID)
+	a.Analytics.Took(now.Sub(at), func(t *reportpb.Timings) *reportpb.Spread { return t.AgentLeftUnprompted })
+}
+
+func (a *App) CountUnpromptedAtQuit(now time.Time) {
+	for id := range a.unprompted {
+		a.leftUnprompted(now, id)
+	}
 }
 
 func (a *App) tickReady(now time.Time) {
@@ -103,10 +130,11 @@ func (a *App) countStartAsk(what string) {
 	}
 }
 
-func (a *App) countRestartCause(cause core.RestartCause) {
+func (a *App) countRestartCause(cause core.RestartCause, from core.RestartFrom) {
 	switch cause {
 	case core.RestartAsked:
 		a.count(func(u *reportpb.Usage) { u.Agents.RestartCause.Asked++ })
+		a.count(restartFromCount(from))
 	case core.RestartAfterAnswer:
 		a.count(func(u *reportpb.Usage) { u.Agents.RestartCause.AfterAnswer++ })
 	case core.RestartAfterSetting:
@@ -116,4 +144,18 @@ func (a *App) countRestartCause(cause core.RestartCause) {
 	default:
 		a.Analytics.Bug()
 	}
+}
+
+func restartFromCount(from core.RestartFrom) func(*reportpb.Usage) {
+	switch from {
+	case core.RestartFromEnded:
+		return func(u *reportpb.Usage) { u.Agents.RestartFrom.Ended++ }
+	case core.RestartFromAgentMenu:
+		return func(u *reportpb.Usage) { u.Agents.RestartFrom.AgentMenu++ }
+	case core.RestartFromChange:
+		return func(u *reportpb.Usage) { u.Agents.RestartFrom.AfterChange++ }
+	case core.RestartFromTool:
+		return func(u *reportpb.Usage) { u.Agents.RestartFrom.Tool++ }
+	}
+	return func(u *reportpb.Usage) { u.Agents.RestartFrom.Other++ }
 }

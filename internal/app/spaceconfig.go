@@ -575,6 +575,13 @@ func fileConfig(cfg *spaceconfig.Config, f spacefile.File) {
 	case f.Run != "":
 		cfg.RunFrom = spaceconfig.LayerShared
 	}
+	cfg.RunName, cfg.RunNameProject = f.RunName, f.Project.RunName
+	switch {
+	case f.RunNameMine():
+		cfg.RunNameFrom = spaceconfig.LayerLocal
+	case f.RunName != "":
+		cfg.RunNameFrom = spaceconfig.LayerShared
+	}
 }
 
 func (a *App) personalCommandUndo(ev core.SpaceConfigSaveRequested) core.Command {

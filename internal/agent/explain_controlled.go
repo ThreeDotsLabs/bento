@@ -31,7 +31,7 @@ func ExplainControlledConfiguration(l Launch, from Provenance) []core.CommandLin
 		if strings.HasPrefix(line.Text, "CODEX_HOME=") || strings.HasPrefix(line.Text, "BENTO_CODEX_REMOTE=") || line.Text == "--no-daemon" || line.Setting == core.CommandFromTask {
 			line.Ephemeral = true
 		}
-		canonical := line.Text
+		canonical := core.CommandLineKey(*line)
 		for alias, original := range aliases {
 			canonical = strings.ReplaceAll(canonical, alias, "<MCP:"+original+">")
 		}

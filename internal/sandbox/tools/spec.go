@@ -126,6 +126,22 @@ func major(v string) int {
 	return n
 }
 
+func LineParts(name string) int {
+	if name == "node" || name == "java" {
+		return 1
+	}
+	return 2
+}
+
+func LineOf(name, version string) string {
+	version, _, _ = strings.Cut(version, "+")
+	parts := strings.Split(version, ".")
+	if n := LineParts(name); len(parts) > n {
+		parts = parts[:n]
+	}
+	return strings.Join(parts, ".")
+}
+
 func inLine(v, spec string) bool {
 	return v == spec || strings.HasPrefix(v, spec+".") || strings.HasPrefix(v, spec+"+")
 }

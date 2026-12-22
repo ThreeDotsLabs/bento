@@ -120,7 +120,7 @@ func (u *UI) budgetUsedLine(owner core.BudgetOwner) (label, line string) {
 		label = "No reading of its week yet"
 		var parts []string
 		if p, lim, account, ok := s.AgentPart(owner.ID, u.now); ok {
-			label = fmt.Sprintf("Has used %s of %s", core.UsedPercent(p), core.WeekWords(lim))
+			label = fmt.Sprintf("Has used %s of %s", core.UsedPercent(p), s.WeekWordsOn(account, lim))
 			parts = append(parts, "On "+s.AccountName(account)+usage.AgentPartMark(s, owner.ID)+".")
 		}
 		if own, ok := s.BudgetFor(owner); ok && own.Period == core.BudgetInTotal {

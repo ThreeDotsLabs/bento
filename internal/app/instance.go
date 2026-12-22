@@ -286,3 +286,30 @@ func activate(addr string) pinged {
 	}
 	return pingAnswered
 }
+
+func AskRestart(fsys files.FS, statePath string) error {
+	claim, err := fsys.ReadFile(instanceFile(statePath))
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("no bento runs on %s", statePath)
+	}
+	if err != nil {
+		return fmt.Errorf("finding the running bento: %w", err)
+	}
+	h := parseHolder(claim)
+	if h.Addr == "" || h.PID > 0 && !holderAlive(h) {
+		return fmt.Errorf("no bento runs on %s", statePath)
+	}
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Post("http://"+h.Addr+"/restart", "text/plain", bytes.NewReader(claim))
+	if err != nil {
+		return fmt.Errorf("asking the running bento to restart: %w", err)
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return nil
+	case http.StatusNotFound:
+		return errors.New("the running bento is too old to be asked: restart it by hand this once")
+	}
+	return fmt.Errorf("the running bento refused to restart (%s)", resp.Status)
+}

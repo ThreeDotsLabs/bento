@@ -139,7 +139,13 @@ func (a *App) countOf(now time.Time, cmd core.Command) func() {
 			}
 		}
 	case core.AgentInterrupted:
-		return a.counting(func(u *reportpb.Usage) { u.Agents.Interrupted++ })
+		was, _ := a.State.Agent(c.AgentID)
+		return func() {
+			a.count(func(u *reportpb.Usage) { u.Agents.Interrupted++ })
+			if ag, ok := a.State.Agent(c.AgentID); ok && was.InTurn() && !ag.InTurn() {
+				a.count(func(u *reportpb.Usage) { u.Agents.TurnsInterrupted++ })
+			}
+		}
 	case core.OpenAgentInfo:
 		return a.counting(func(u *reportpb.Usage) { u.Agents.InfoOpened++ })
 	case core.RenameTab:
@@ -155,7 +161,10 @@ func (a *App) countOf(now time.Time, cmd core.Command) func() {
 			return a.counting(func(u *reportpb.Usage) { u.Agents.PutToSleep.Asked += uint32(len(c.PaneIDs)) })
 		}
 	case core.AgentPrompted:
-		return func() { a.Analytics.CountBy(analytics.You, func(u *reportpb.Usage) { u.Agents.PromptsSent++ }) }
+		return func() {
+			a.Analytics.CountBy(analytics.You, func(u *reportpb.Usage) { u.Agents.PromptsSent++ })
+			a.promptedAgent(c.AgentID)
+		}
 	case core.NoteBlock:
 		return func() { a.countBlock(c.Kind) }
 	case core.OpenShip, core.ShipWorktree:

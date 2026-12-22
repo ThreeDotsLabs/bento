@@ -114,6 +114,7 @@ type PaneRestartRequested struct {
 	Carry  *ConversationCarry
 	Retry  bool
 	Cause  RestartCause
+	From   RestartFrom
 }
 
 type AgentAttached struct {

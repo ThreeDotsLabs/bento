@@ -1,6 +1,127 @@
 {
   "releases": [
     {
+      "version": "0.2.4",
+      "date": "2026-12-22",
+      "tldr": "Set Bento up from the projects you already have, install agents from New Space, and more",
+      "highlights": [
+        {
+          "kind": "New",
+          "headline": "Set Bento up from the projects and tools you already have",
+          "detail": "The Concierge asks where your projects are, reads what your IDE or agent runner left in them, then asks one question at a time or proposes the whole setup for you to correct.",
+          "shot": {
+            "test": "StartScreen",
+            "name": "1001d-start-story-3"
+          },
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "kind": "New",
+          "headline": "Install Claude Code, Codex or OpenCode from New Space",
+          "detail": "Bento runs the agent's install line and picks the agent up when it ends; Use Docker gets it in the container instead.",
+          "shot": {
+            "test": "NewSpaceInstall",
+            "name": "1040-new-space-install-offered"
+          },
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "kind": "New",
+          "headline": "Install Bento on a Mac by dragging it to Applications",
+          "detail": "Download for macOS is a disk image; Homebrew installs as before. Bento says when it runs from a place it can't update itself from.",
+          "shot": {
+            "test": "UpdateHeld",
+            "name": "uh-image"
+          },
+          "authors": [
+            "roblaszczak"
+          ]
+        }
+      ],
+      "new": [
+        {
+          "headline": "Run a space's command from its right-click menu, under a name of your own",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Run OpenCode Go and Zen models on a remote environment's own sign-in",
+          "authors": [
+            "roblaszczak"
+          ]
+        }
+      ],
+      "changed": [
+        {
+          "headline": "Adding many folders at once no longer starts an agent in each",
+          "authors": [
+            "roblaszczak"
+          ]
+        }
+      ],
+      "fixed": [
+        {
+          "headline": "Agents kept running by Bento no longer say \"Lacks Account\" for good",
+          "authors": [
+            "m110"
+          ],
+          "issues": [
+            18,
+            19
+          ]
+        },
+        {
+          "headline": "Tick a step by clicking its name, not only its little box",
+          "authors": [
+            "m110"
+          ],
+          "issues": [
+            15
+          ]
+        },
+        {
+          "headline": "Press Ctrl+Enter to send now in Claude Code on Linux",
+          "detail": "A bar's main button moves to Ctrl+Alt+Enter.",
+          "authors": [
+            "m110"
+          ],
+          "issues": [
+            10
+          ]
+        },
+        {
+          "headline": "Agents and shells keep their whole scrollback when Bento restarts",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "On Linux, Bento checks its server's signature before sending it to a remote",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "No more freezes while Bento starts its agents or opens New Worktree",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Smaller fixes and improvements",
+          "authors": [
+            "roblaszczak",
+            "m110"
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.2.3",
       "date": "2026-12-21",
       "tldr": "See what an update brings before you take it, let a sandbox reach only the addresses you list, and more",

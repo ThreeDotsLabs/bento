@@ -43,6 +43,8 @@ type CardWidgets struct {
 	LookTicks                                   bool
 	LookKindW                                   int
 	Col                                         asksheet.Column
+	SpaceKindW                                  int
+	spaceCol                                    asksheet.Column
 	Result                                      asksheet.ResultLine
 	lookKinds                                   []asksheet.Row
 	dots, more                                  []asksheet.Item
@@ -242,8 +244,8 @@ func (u *ShipView) ApprovalCardIn(gtx layout.Context, card core.ApprovalCard, la
 	h := w.Home(kind)
 	card, newer := u.See(gtx, h, kind, card, kind == uiview.HomeColumn)
 	behind := newer.ID != ""
-	if it, ok := folderReadOf(card); ok && !behind {
-		return u.folderReadCard(gtx, card, it, h)
+	if card.ReadsFolders() && card.Open() && !behind {
+		return u.folderReadCard(gtx, card, h)
 	}
 	now := gtx.Now
 	threads, batch := u.CardBatch(card)
@@ -374,6 +376,17 @@ func (u *ShipView) ApprovalCardIn(gtx layout.Context, card core.ApprovalCard, la
 			w.lookKinds = append(w.lookKinds, asksheet.Row{Kind: core.ItemWord(it)})
 		}
 		w.LookKindW = w.Col.Width(u.MenusOf(), gtx, w.lookKinds)
+		w.lookKinds = w.lookKinds[:0]
+		for _, it := range card.Items {
+			if core.ProposesSpace(it) {
+				for _, l := range SpaceSettings(it) {
+					w.lookKinds = append(w.lookKinds, asksheet.Row{Kind: l.Label})
+				}
+			}
+		}
+		if len(w.lookKinds) > 0 {
+			w.SpaceKindW = w.spaceCol.Width(u.MenusOf(), gtx, w.lookKinds)
+		}
 		defer func() { w.Look = false }()
 	}
 	if kind == uiview.HomeColumn && card.Open() && card.Large {
@@ -917,6 +930,11 @@ func (u *ShipView) ApprovalRow(gtx layout.Context, card core.ApprovalCard, it co
 	case card.Revising():
 		titleColour, iconInk = theme.TextDim, theme.TextFaint
 	}
+	ticks := card.Open()
+	switch it.Result {
+	case core.ResultRunning, core.ResultDone, core.ResultFailed, core.ResultNotRun, core.ResultInterrupted:
+		ticks = false
+	}
 	status := func(gtx layout.Context) layout.Dimensions {
 		size := unit.Dp(16)
 		switch it.Result {
@@ -936,7 +954,7 @@ func (u *ShipView) ApprovalRow(gtx layout.Context, card core.ApprovalCard, it co
 		if !card.Open() {
 			return layout.Dimensions{Size: image.Pt(gtx.Dp(size), gtx.Dp(size))}
 		}
-		tick := u.TickBox(&r.Tick, id+":tick", !it.Off)
+		tick := u.TickBox(&r.Tick, id+":tick", !it.Off, kit.WordsElsewhere())
 		tick.Room = size
 		return tick.Layout(gtx)
 	}
@@ -951,11 +969,17 @@ func (u *ShipView) ApprovalRow(gtx layout.Context, card core.ApprovalCard, it co
 				kit.Hspace(8),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(u.Area(id+":title", func(gtx layout.Context) layout.Dimensions {
-							l := u.Label(theme.FontUIMedium, theme.TextSize, titleColour, title)
-							l.MaxLines = 1
-							return l.Layout(gtx)
-						})),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							words := u.Area(id+":title", func(gtx layout.Context) layout.Dimensions {
+								l := u.Label(theme.FontUIMedium, theme.TextSize, titleColour, title)
+								l.MaxLines = 1
+								return l.Layout(gtx)
+							})
+							if ticks {
+								words = kit.TickPress(&r.Tick, words)
+							}
+							return words(gtx)
+						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							if detail == "" {
 								return layout.Dimensions{}

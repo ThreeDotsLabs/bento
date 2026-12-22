@@ -133,7 +133,7 @@ var pcPairs = []string{
 	"install OrbStack or Docker Desktop", "install Docker (or Podman)",
 	" (brew install lima)", "",
 	"brew install lima", "install Lima",
-	" (problem: ssh's words, and where macOS most likely keeps bento off the local network, bento's on what the user does: Privacy & Security › Local Network)", " (problem: ssh's words)",
+	" (problem: ssh's words, and where macOS most likely keeps Bento off the local network, Bento's on what the user does: Privacy & Security › Local Network)", " (problem: ssh's words)",
 	"~/Library/Logs/bento", "~/.local/state/bento",
 
 	"This Mac", "This Computer",

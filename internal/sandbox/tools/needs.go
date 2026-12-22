@@ -244,20 +244,24 @@ func LowestAbove(version, rng string) string {
 	if !good {
 		return ""
 	}
-	best := -1
+	best, found := [3]int{}, false
 	for _, alt := range strings.Split(rng, "||") {
 		for _, f := range strings.Fields(alt) {
 			f = strings.TrimLeft(f, "^~>=v ")
 			b, ok := semverOf(f)
-			if ok && cmp3(b, v) > 0 && (best < 0 || b[0] < best) {
-				best = b[0]
+			if ok && cmp3(b, v) > 0 && (!found || cmp3(b, best) < 0) {
+				best, found = b, true
 			}
 		}
 	}
-	if best < 0 {
+	if !found {
 		return ""
 	}
-	return strconv.Itoa(best)
+	use := strconv.Itoa(best[0])
+	for i := 1; i < len(best) && best[i-1] == v[i-1]; i++ {
+		use += "." + strconv.Itoa(best[i])
+	}
+	return use
 }
 
 func comparator(v [3]int, f string) (in, read bool) {

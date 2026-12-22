@@ -176,18 +176,25 @@ var sockKinds = map[string]sockKind{
 			if !ok {
 				return nil, errors.New("its gate isn't known")
 			}
-			if p.opened == nil {
+			if p.opened == nil && p.opencode == nil {
 				return json.Marshal(p.gate)
-			}
-			route, err := handOfRoute(p.opened.route)
-			if err != nil {
-				return nil, err
 			}
 			gate, err := json.Marshal(p.gate)
 			if err != nil {
 				return nil, err
 			}
-			return json.Marshal(handNet{Gate: gate, Anthropic: &handOpened{Device: p.opened.device, Route: route}})
+			hn := handNet{Gate: gate}
+			if p.opened != nil {
+				route, err := handOfRoute(p.opened.route)
+				if err != nil {
+					return nil, err
+				}
+				hn.Anthropic = &handOpened{Device: p.opened.device, Route: route}
+			}
+			if p.opencode != nil {
+				hn.Opencode = &handOpencode{Device: p.opencode.device, Account: p.opencode.account}
+			}
+			return json.Marshal(hn)
 		},
 		serve: func(s *Server, ln net.Listener, hs handSock, a *handedAgent) (func(), any, error) {
 			var hn handNet
@@ -211,6 +218,13 @@ var sockKinds = map[string]sockKind{
 				}
 				p.ca, p.opened = ca, s.openedFor(hn.Anthropic.Device, route)
 			}
+			if hn.Opencode != nil {
+				ca, _, err := s.agentCA()
+				if err != nil {
+					return nil, nil, err
+				}
+				p.ca, p.opencode = ca, &opencodeOpened{s: s, device: hn.Opencode.Device, account: hn.Opencode.Account}
+			}
 			stop := p.serveOn(s, ln, hs.UID)
 			return func() { report.stop(); stop() }, p, nil
 		},
@@ -220,6 +234,12 @@ var sockKinds = map[string]sockKind{
 type handNet struct {
 	Gate      json.RawMessage `json:"gate"`
 	Anthropic *handOpened     `json:"anthropic,omitempty"`
+	Opencode  *handOpencode   `json:"opencode,omitempty"`
+}
+
+type handOpencode struct {
+	Device  string `json:"device"`
+	Account string `json:"account"`
 }
 
 type handOpened struct {
@@ -247,6 +267,7 @@ type handKey struct {
 	IDToken     string    `json:"idToken,omitempty"`
 	AccountID   string    `json:"accountId,omitempty"`
 	LastRefresh time.Time `json:"lastRefresh,omitzero"`
+	Expires     time.Time `json:"expires,omitzero"`
 }
 
 type handing struct {
@@ -279,7 +300,7 @@ func (h *handing) takeSecrets() error {
 	for dev, accs := range s.keys.by {
 		for acc, k := range accs {
 			hk := handKey{Device: dev, Account: acc, Kind: k.kind, Agent: k.agent, Key: k.key,
-				Refresh: k.refresh, IDToken: k.idToken, AccountID: k.accountID, LastRefresh: k.lastRefresh}
+				Refresh: k.refresh, IDToken: k.idToken, AccountID: k.accountID, LastRefresh: k.lastRefresh, Expires: k.expires}
 			if k.gateway != nil {
 				hk.Gateway = k.gateway.String()
 			}
@@ -715,7 +736,7 @@ func (s *Server) resume(st handState) (net.Listener, error) {
 
 	for _, k := range st.Secrets.Keys {
 		h := secret{kind: k.Kind, agent: cmpOr(k.Agent, "claude"), key: k.Key,
-			refresh: k.Refresh, idToken: k.IDToken, accountID: k.AccountID, lastRefresh: k.LastRefresh}
+			refresh: k.Refresh, idToken: k.IDToken, accountID: k.AccountID, lastRefresh: k.LastRefresh, expires: k.Expires}
 		if k.Gateway != "" {
 			u, err := remenv.CheckGatewayURL(k.Gateway)
 			if err != nil {
@@ -724,7 +745,7 @@ func (s *Server) resume(st handState) (net.Listener, error) {
 			h.gateway = u
 		}
 		_ = s.keys.put(k.Device, k.Account, h)
-		if h.kind == remenv.KeyChatGPT {
+		if h.kind == remenv.KeyChatGPT || h.kind == remenv.KeyOpencode {
 			s.startRenewing()
 		}
 	}

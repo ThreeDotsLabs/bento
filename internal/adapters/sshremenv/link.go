@@ -412,12 +412,30 @@ func (l Link) AttachTerminalFront(ctx context.Context, name string, t remenv.Tar
 	return AttachTerminalOn(c, id, front)
 }
 
+var _ remenv.FromAttacher = Link{}
+
+func (l Link) AttachTerminalFrom(ctx context.Context, name string, t remenv.Target, rev uint64, id string, from *uint64, front func(remenv.Front)) (remenv.TermStream, error) {
+	c, err := l.SSH.Dial(ctx, name, t, rev)
+	if err != nil {
+		return nil, err
+	}
+	return CountedAttachOn(c, id, from, front)
+}
+
 func AttachTerminalOn(c net.Conn, id string, foreground func(remenv.Front)) (remenv.TermStream, error) {
+	return attachOn(c, &remenvv1.AttachTerminal{TerminalId: id, MovedOn: true, Foreground: foreground != nil}, foreground)
+}
+
+func CountedAttachOn(c net.Conn, id string, from *uint64, foreground func(remenv.Front)) (remenv.TermStream, error) {
+	return attachOn(c, &remenvv1.AttachTerminal{TerminalId: id, MovedOn: true, Foreground: foreground != nil, From: from, Positions: true}, foreground)
+}
+
+func attachOn(c net.Conn, at *remenvv1.AttachTerminal, foreground func(remenv.Front)) (remenv.TermStream, error) {
 	if _, err := c.Write([]byte(remenvapi.StreamMagic)); err != nil {
 		_ = c.Close()
 		return nil, err
 	}
-	open := &remenvv1.ClientFrame{Kind: &remenvv1.ClientFrame_Open{Open: &remenvv1.OpenStream{Target: &remenvv1.OpenStream_Terminal{Terminal: &remenvv1.AttachTerminal{TerminalId: id, MovedOn: true, Foreground: foreground != nil}}}}}
+	open := &remenvv1.ClientFrame{Kind: &remenvv1.ClientFrame_Open{Open: &remenvv1.OpenStream{Target: &remenvv1.OpenStream_Terminal{Terminal: at}}}}
 	if err := remenvapi.WriteFrame(c, open); err != nil {
 		_ = c.Close()
 		return nil, err
@@ -433,6 +451,9 @@ func AttachTerminalOn(c net.Conn, id string, foreground func(remenv.Front)) (rem
 		return nil, errors.New(e.GetMessage())
 	}
 	s.replay = f.GetOpened().GetReplay()
+	if f.GetOpened().Start != nil {
+		s.start, s.counted = f.GetOpened().GetStart(), true
+	}
 	return s, nil
 }
 
@@ -442,7 +463,11 @@ type termStream struct {
 	mu         sync.Mutex
 	replay     bool
 	foreground func(remenv.Front)
+	start      uint64
+	counted    bool
 }
+
+func (s *termStream) Start() (uint64, bool) { return s.start, s.counted }
 
 func (s *termStream) Recv() ([]byte, bool, int, error) {
 	if s.replay {
@@ -458,7 +483,9 @@ func (s *termStream) Recv() ([]byte, bool, int, error) {
 		case *remenvv1.ServerFrame_Output:
 			return k.Output, false, 0, nil
 		case *remenvv1.ServerFrame_MovedOn:
-			return nil, false, 0, remenv.ErrTermMovedOn
+			return nil, false, 0, remenv.ErrTermMovedOnBy{Skipped: k.MovedOn.GetSkipped()}
+		case *remenvv1.ServerFrame_Modes:
+			return nil, false, 0, remenv.ErrTermModes{VT: k.Modes}
 		case *remenvv1.ServerFrame_ReplayEnded:
 			return nil, false, 0, remenv.ErrTermLive
 		case *remenvv1.ServerFrame_ReplaySize:
@@ -702,7 +729,7 @@ func (a *api) StartAgent(ctx context.Context, sp remenv.AgentSpec) (string, erro
 		Cols: uint32(max(sp.Cols, 1)), Rows: uint32(max(sp.Rows, 1)), Volume: sp.Volume, ClaudeJson: sp.ClaudeJSON,
 		Git: sp.Git, NoNetwork: sp.NoNetwork, MemoryMb: uint32(max(sp.MemoryMB, 0)), Cpus: sp.CPUs, RepoDir: sp.RepoDir,
 		Device: a.dev(), StartId: sp.StartID, Network: netRule(sp.Network), Account: agentAccount(sp.Account), ToolsPort: sp.ToolsPort, Providers: providers(sp.Providers),
-		Agent: sp.Agent, OpencodeVersion: sp.OpencodeVersion, OpencodeSha256: sp.OpencodeSHA256, OpencodeConfig: sp.OpencodeConfig, OpencodePassword: sp.OpencodePassword, OpencodeSignIn: sp.OpencodeSignIn, CodexSettings: sp.CodexSettings, SettingsJson: sp.SettingsJSON, McpConfigJson: sp.MCPConfigJSON,
+		Agent: sp.Agent, OpencodeVersion: sp.OpencodeVersion, OpencodeSha256: sp.OpencodeSHA256, OpencodeConfig: sp.OpencodeConfig, OpencodePassword: sp.OpencodePassword, OpencodeSignIn: sp.OpencodeSignIn, OpencodeAccount: sp.OpencodeAccount, CodexSettings: sp.CodexSettings, SettingsJson: sp.SettingsJSON, McpConfigJson: sp.MCPConfigJSON,
 		ToolsLock: sp.ToolsLock, Tools: sp.Tools, Env: sp.Env, Shell: sp.Shell, Setup: sp.Setup, OauthAccount: sp.OAuthAccount})
 	if status.Code(err) == codes.NotFound && sp.Agent == "opencode" {
 		return "", fmt.Errorf("%w: %s", remenv.ErrNoOpencode, status.Convert(err).Message())
@@ -793,6 +820,9 @@ func (a *api) PutKey(ctx context.Context, k remenv.RemEnvKey) error {
 	if !k.LastRefresh.IsZero() {
 		req.LastRefresh = timestamppb.New(k.LastRefresh)
 	}
+	if !k.Expires.IsZero() {
+		req.Expires = timestamppb.New(k.Expires)
+	}
 	_, err := remenvv1.NewAccountsClient(a.cc).PutKey(ctx, req)
 	if status.Code(err) == codes.Unimplemented {
 		return remenv.ErrNoKeys
@@ -872,6 +902,9 @@ func (a *api) WatchKeys(ctx context.Context, each func(remenv.KeyRenewed)) error
 		k := remenv.KeyRenewed{Account: r.GetAccount(), Access: r.GetAccessToken(), Refresh: r.GetRefreshToken(), IDToken: r.GetIdToken(), Gone: r.GetGone()}
 		if r.GetLastRefresh() != nil {
 			k.LastRefresh = r.GetLastRefresh().AsTime()
+		}
+		if r.GetExpires() != nil {
+			k.Expires = r.GetExpires().AsTime()
 		}
 		each(k)
 	}

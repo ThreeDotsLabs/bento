@@ -31,7 +31,7 @@ func tabMark(gtx layout.Context, tag event.Tag) {
 	event.Op(gtx.Ops, tag)
 }
 
-func (u *Kit) KeepTab(gtx layout.Context) {
+func (u *Kit) NextTabFrame() []string {
 	scopes := u.scopes
 	u.DrawnScopes, u.scopes = scopes, u.DrawnScopes[:0]
 	u.drawnRows, u.rows = u.rows, u.drawnRows[:0]
@@ -51,6 +51,11 @@ func (u *Kit) KeepTab(gtx layout.Context) {
 	for _, t := range u.DrawnNotChosen {
 		u.notChosenSet[t] = true
 	}
+	return scopes
+}
+
+func (u *Kit) KeepTab(gtx layout.Context) {
+	scopes := u.NextTabFrame()
 	if c := u.clickLater; c != nil {
 		u.clickLater = nil
 		c.Click()

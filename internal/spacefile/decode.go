@@ -41,6 +41,7 @@ type Config struct {
 	Accounts     []core.Account
 	MCP          core.MCPSettings
 	Run          string
+	RunName      string
 	Icon, Colour string
 	Review       Review
 	Unknown      []Unknown
@@ -113,6 +114,7 @@ func (p Problem) String() string { return p.Head() + ": " + p.Detail() }
 
 const Keys = `agent:      command, dir, effort: low | medium | high | xhigh | max   # in its sandbox too
 run:        command the Run button starts, on your Mac, in the active worktree
+run-name:   what menus call it, "Build and run"; the command itself when left out
 icon:       auto | letters | a Phosphor icon's name (phosphoricons.com): database, git-branch   # the space's tile
 colour:     auto | blue | indigo | purple | magenta | pink | orange | brown | teal | mint | forest
 account:    name of an account: one below, or one of this Mac's
@@ -120,8 +122,8 @@ accounts:   {name: {for: claude | codex | your agent's command, kind: plan | api
              key: script | {script | env | file | terminal: true, as: variable, variable: NAME, keep: minutes | until-quit},
              gateway: {url, opus, sonnet, haiku, model}, gets: {NAME: value}}}
 sandbox:
-  runs-in:  none | native | mac | docker | vm
-  network:  open | no-local | host | listed       # required once runs-in is set
+  runs-in:  none | mac | docker | vm
+  network:  open | no-local | host | listed | {internet: listed-addresses | https | every-port, mac-ports: true, local-network: true}   # required once runs-in is set; the parts: another network
   except:   [addresses no-local lets through]
   ports:    [3000, {port: 4321, name: web, keep: true}]
   docker:   none | socket
@@ -131,6 +133,7 @@ sandbox:
   home:     live | none | shared                  # what of ~/.claude (Codex: ~/.codex) the agent gets
   skills:   read | off | write                    # the skills in your home folder: ~/.claude/skills and where its links lead (Codex: ~/.agents/skills, ~/.codex/skills)
   tools:    space | all | off                     # bento's tools
+  other-spaces: {every | ~/a/space's/folder: [know, see, read]}   # what agents reach of your other spaces; space.local.yml only
   image:    dockerfile, context, tag, user, own-claude, args: {NAME: value | {run: command on the Mac, every: 6h}}
   agent:    the agent's command line inside, over agent.command (older)
   env:      {NAME: value | {from-mac: true}}
@@ -515,6 +518,10 @@ func (d decoder) config(doc *yaml.Node) (c Config, err error) {
 			return err
 		case "run":
 			c.Run, err = d.str(v, "run")
+			return err
+		case "run-name":
+			c.RunName, err = d.str(v, "run-name")
+			c.RunName = strings.TrimSpace(c.RunName)
 			return err
 		case "icon":
 			c.Icon, err = d.str(v, "icon")

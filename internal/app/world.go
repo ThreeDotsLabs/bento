@@ -69,6 +69,7 @@ type World struct {
 	StopProgram               func(pid int) error
 	PickedProgram             func(word string) string
 	FindProgram               func(word string) string
+	RunInstall                func(ctx context.Context, line string, env []string, out io.Writer) error
 	TaskShell                 func(ctx context.Context, c spawn.Cmd) (stdout []byte, err error)
 	AgentProgram              func(command string) string
 	CheckClaude               func(command string) agent.CheckResult

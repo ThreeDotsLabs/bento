@@ -149,6 +149,7 @@ func (a *App) remEnvTermRoad(pane core.ID, h core.RemEnv, g termGrid, waitFresh 
 	ht := a.remEnvsState()
 	var attached atomic.Pointer[string]
 	road := termRoad{
+		pane: pane,
 		password: func() (bool, bool) {
 			id := attached.Load()
 			if id == nil {
@@ -169,8 +170,11 @@ func (a *App) remEnvTermRoad(pane core.ID, h core.RemEnv, g termGrid, waitFresh 
 			return api, release, err
 		},
 		known: func() (remenv.API, func(), error) { return a.remEnvAPI(h) },
-		attach: func(ctx context.Context, id string) (remenv.TermStream, error) {
+		attach: func(ctx context.Context, id string, from *uint64) (remenv.TermStream, error) {
 			attached.Store(&id)
+			if fa, ok := hl.(remenv.FromAttacher); ok {
+				return fa.AttachTerminalFrom(ctx, name, target, rev, id, from, func(f remenv.Front) { a.setFront(ht, id, f) })
+			}
 			if fa, ok := hl.(remenv.FrontAttacher); ok {
 				return fa.AttachTerminalFront(ctx, name, target, rev, id, func(f remenv.Front) { a.setFront(ht, id, f) })
 			}
@@ -192,6 +196,7 @@ func (a *App) remEnvTermRoad(pane core.ID, h core.RemEnv, g termGrid, waitFresh 
 	if stops != nil {
 		road.neverRan = stops.neverRan
 	}
+	road.agent = a.agentPane(pane)
 	return road
 }
 
@@ -224,7 +229,7 @@ type termRoad struct {
 	notStarted  func(err error) string
 	fresh       func(ctx context.Context) (remenv.API, func(), error)
 	known       func() (remenv.API, func(), error)
-	attach      func(ctx context.Context, id string) (remenv.TermStream, error)
+	attach      func(ctx context.Context, id string, from *uint64) (remenv.TermStream, error)
 	counted     func(id string, n int64)
 	foreground  func() (pgrp, program int, ok bool)
 	password    func() (on, known bool)
@@ -234,6 +239,10 @@ type termRoad struct {
 	knownDown   func() bool
 	waitSize    bool
 	placeholder *term.Screen
+	agent       bool
+	from        *uint64
+	fromTerm    string
+	pane        core.ID
 	neverRan    func(gone <-chan struct{}, code int, screen string)
 	watch       func(drop func()) (forget func())
 	said        func(id, event string, err error, tries int)
@@ -258,6 +267,7 @@ func (a *App) keptTerminalOr(road termRoad, cols, rows int, create func(ctx cont
 	if err != nil {
 		return nil, err
 	}
+	a.resumeKept(&road)
 	if link == nil {
 		link = func(bool, bool, time.Time) {}
 	}
@@ -416,6 +426,12 @@ func (a *App) keptTerminalOr(road termRoad, cols, rows int, create func(ctx cont
 		kept(id)
 		lost.Store(false)
 		down, again, wait := waited, false, time.Second
+		var at uint64
+		counted := road.from != nil && road.fromTerm == id
+		if counted {
+			at = *road.from
+		}
+		counter, _ := tty.(term.Counter)
 		tries, lastWhy := 0, ""
 		note := func(event string, err error) {
 			if road.said == nil {
@@ -435,16 +451,43 @@ func (a *App) keptTerminalOr(road termRoad, cols, rows int, create func(ctx cont
 			road.said(id, event, err, tries)
 		}
 		for {
-			st, err := road.attach(ctx, id)
+			var from *uint64
+			if counted && counter != nil {
+				from = &at
+			}
+			st, err := road.attach(ctx, id, from)
 			if err != nil && down {
 				tries++
 				note("try failed", err)
 			}
 			if err == nil {
-				if again {
+				start, counting := uint64(0), false
+				if c, ok := st.(remenv.Counted); ok {
+					start, counting = c.Start()
+				}
+				resumed := counting && from != nil && start == *from
+				if resumed && !counter.Adopt(start) && !again {
+					_ = st.Close()
+					counted = false
+					continue
+				}
+				if again && !resumed {
 					_, _ = tty.Write([]byte("\x1b[H\x1b[2J\x1b[3J"))
 				}
-				setStream(st)
+				at, counted = start, counting && counter != nil
+				if !counted && counter != nil {
+					counter.Uncounted()
+				}
+				mu.Lock()
+				select {
+				case <-gone:
+					mu.Unlock()
+					_ = st.Close()
+					return nil
+				default:
+				}
+				stream = st
+				mu.Unlock()
 				lost.Store(false)
 				mu.Lock()
 				c, r := size[0], size[1]
@@ -493,7 +536,19 @@ func (a *App) keptTerminalOr(road termRoad, cols, rows int, create func(ctx cont
 						}
 						continue
 					}
+					var modes remenv.ErrTermModes
+					if errors.As(err, &modes) {
+						_, _ = tty.Write(modes.VT)
+						continue
+					}
 					if errors.Is(err, remenv.ErrTermMovedOn) {
+						var by remenv.ErrTermMovedOnBy
+						if counted && errors.As(err, &by) {
+							at += by.Skipped
+						} else if counted {
+							counted = false
+							counter.Uncounted()
+						}
 						_, _ = tty.Write([]byte("\x1b[H\x1b[2J"))
 						continue
 					}
@@ -511,6 +566,14 @@ func (a *App) keptTerminalOr(road termRoad, cols, rows int, create func(ctx cont
 					show := tty.Write
 					if hasReplayer && old {
 						show = replayer.Replay
+					}
+					if counted {
+						at += uint64(len(out))
+						end := at
+						show = func(b []byte) (int, error) { return counter.WriteAt(b, end) }
+						if hasReplayer && old {
+							show = func(b []byte) (int, error) { return counter.ReplayAt(b, end) }
+						}
 					}
 					if _, err := show(out); err != nil {
 						ended = err
@@ -622,7 +685,7 @@ func (a *App) keptTerminalOr(road termRoad, cols, rows int, create func(ctx cont
 			}
 		}
 	}
-	s, err := term.StartPipe(emu, term.Options{Cols: cols, Rows: rows, OnOutput: a.OnOutput, Foreground: road.foreground, PasswordPrompt: road.password, Preload: road.preload, Placeholder: road.placeholder, Resized: func(c, r int) {
+	s, err := term.StartPipe(emu, term.Options{Cols: cols, Rows: rows, OnOutput: a.OnOutput, Foreground: road.foreground, PasswordPrompt: road.password, Preload: road.preload, Placeholder: road.placeholder, Agent: road.agent, Resized: func(c, r int) {
 		mu.Lock()
 		size, paneSized = [2]int{c, r}, true
 		st := stream

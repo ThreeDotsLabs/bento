@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"gioui.org/font"
-	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -397,7 +396,7 @@ func (v *EditorPane) docsWhere(u *CodeView, gtx layout.Context, st *EditorState,
 				}
 				return d.originClick.Layout(gtx, u.Area("editor:docs-origin", func(gtx layout.Context) layout.Dimensions {
 					dims := l.Layout(gtx)
-					pointer.CursorPointer.Add(gtx.Ops)
+					kit.LinkCursor(gtx.Ops)
 					return dims
 				}))
 			}))
@@ -532,7 +531,6 @@ func (v *EditorPane) docsFoldRow(u *CodeView, gtx layout.Context, d *docsPopup, 
 		if d.focused && d.focusRow >= 0 && d.focusRow < len(p.folds) && p.folds[d.focusRow] == f {
 			u.Ring(gtx, c, image.Rectangle{Max: dims.Size}, kit.ButtonRadius(gtx))
 		}
-		pointer.CursorPointer.Add(gtx.Ops)
 		return dims
 	}))
 }

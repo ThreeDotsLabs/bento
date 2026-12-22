@@ -302,7 +302,7 @@ func keyText(key string) string {
 }
 
 var KeyPaths = []string{
-	"agent.command", "agent.dir", "agent.effort", "run", "account", "accounts.*",
+	"agent.command", "agent.dir", "agent.effort", "run", "run-name", "account", "accounts.*",
 	"icon", "colour",
 	"sandbox.runs-in", "sandbox.network", "sandbox.except", "sandbox.ports",
 	"sandbox.docker", "sandbox.allow-sudo", "sandbox.git", "sandbox.worktrees",

@@ -31,6 +31,7 @@ func (a *App) RefreshInstalledAgents() {
 		return
 	}
 	a.agents.looking = true
+	began := a.now()
 	candidates := a.State.AgentCandidates()
 	find := a.FindProgram
 	if find == nil {
@@ -59,6 +60,7 @@ func (a *App) RefreshInstalledAgents() {
 			maps.Copy(a.agents.versions, asked)
 			a.agents.list, a.agents.known, a.agents.looking = candidates, true, false
 			a.apply(a.now(), core.SetAgentsFound{Found: candidates})
+			a.settleAgentInstalls(began)
 			if a.conc.startAfterAgents {
 				a.conc.startAfterAgents = false
 				a.ensureConcierge(a.now())
@@ -75,13 +77,16 @@ func (a *App) findProgram(word string) string {
 	return a.findProgramOn(word, a.userShellEnv())
 }
 
+func programDirs(home, word string) []string {
+	if word == string(core.AgentOpencode) {
+		return agent.OpencodeInstallDirs(home)
+	}
+	return []string{filepath.Join(home, ".local", "bin")}
+}
+
 func (a *App) findProgramOn(word string, shellEnv []string) string {
 	if home, err := a.Files.UserHomeDir(); err == nil {
-		dirs := []string{filepath.Join(home, ".local", "bin")}
-		if word == string(core.AgentOpencode) {
-			dirs = agent.OpencodeInstallDirs(home)
-		}
-		for _, dir := range dirs {
+		for _, dir := range programDirs(home, word) {
 			if p := filepath.Join(dir, word); isProgram(a.Files, p) {
 				return p
 			}

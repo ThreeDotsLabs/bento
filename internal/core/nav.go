@@ -243,12 +243,7 @@ func (a *applier) noteOverviewNav() {
 	if a.navMoving {
 		return
 	}
-	card := a.s.InFront()
-	file := ""
-	if card != "" {
-		file = a.s.Overview.File
-	}
-	a.recordNav(NavPlace{Overview: &NavOverview{Card: card, File: file}}, navGo)
+	a.recordNav(a.overviewPlace(), navGo)
 }
 
 func (a *applier) visitCard() {
@@ -619,6 +614,26 @@ func (a *applier) reopenCard(old ID) (ID, error) {
 	return pane, nil
 }
 
+func (a *applier) placeOnScreen() (NavPlace, bool) {
+	if a.s.Overview.Open {
+		return a.overviewPlace(), true
+	}
+	_, wt := a.s.worktree(a.s.ActiveWorktreeID)
+	if wt == nil {
+		return NavPlace{}, false
+	}
+	return a.navPlace(wt.ActiveTabID)
+}
+
+func (a *applier) overviewPlace() NavPlace {
+	card := a.s.InFront()
+	file := ""
+	if card != "" {
+		file = a.s.Overview.File
+	}
+	return NavPlace{Overview: &NavOverview{Card: card, File: file}}
+}
+
 func (a *applier) resumeNav() {
 	a.forgetNav(func(p NavPlace) bool {
 		if o := p.Overview; o != nil {
@@ -631,12 +646,7 @@ func (a *applier) resumeNav() {
 		a.s.Nav.Cursor = 0
 		return
 	}
-	_, wt := a.s.worktree(a.s.ActiveWorktreeID)
-	if wt == nil {
-		a.s.Nav.Cursor = min(a.s.Nav.Cursor, len(a.s.Nav.Places)-1)
-		return
-	}
-	here, ok := a.navPlace(wt.ActiveTabID)
+	here, ok := a.placeOnScreen()
 	if !ok {
 		a.s.Nav.Cursor = min(a.s.Nav.Cursor, len(a.s.Nav.Places)-1)
 		return

@@ -815,7 +815,7 @@ func (u *UI) sheetRow(gtx layout.Context, sh *sendSheet, t core.Thread, number i
 	return layout.Inset{Left: 16, Right: 16, Top: 7, Bottom: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.TickBox(&r.tick, "sheet-tick:"+id, on).Layout(gtx)
+				return u.TickBox(&r.tick, "sheet-tick:"+id, on, kit.NoWords("the prompt beside it edits on a press")).Layout(gtx)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Dp(22)

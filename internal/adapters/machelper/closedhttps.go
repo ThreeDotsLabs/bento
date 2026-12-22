@@ -20,6 +20,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/httpsroute"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/helper"
 	"github.com/ThreeDotsLabs/bento/internal/modelroute"
 	"github.com/ThreeDotsLabs/bento/internal/said"
@@ -153,7 +154,7 @@ func (r *relay) carriedAccess(ctx context.Context, id string, _ bool) (string, e
 	if c.ExpiresAt.IsZero() || now.Add(carriedRenewAhead).Before(c.ExpiresAt) {
 		return c.Access, nil
 	}
-	access, err := r.macSignIns.Access(ctx, id, false, now, now.Add(time.Minute), agent.ReadThisMacsSignIns, agent.Launch{})
+	access, err := r.macSignIns.Access(ctx, id, false, now, now.Add(time.Minute), agent.ReadThisMacsSignIns, agent.Launch{Files: files.OS{}})
 	if err != nil {
 		if now.Before(c.ExpiresAt) {
 			return c.Access, nil

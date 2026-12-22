@@ -146,13 +146,15 @@ func (s *State) unheldBar(ag *Agent, now time.Time) (HoldBar, bool) {
 	if !close && more == 0 {
 		return HoldBar{}, false
 	}
+	_, lim, _, _ := s.budgetUsed(ag, b, now)
+	period := s.periodWordsOn(acc.ID, b.Period, lim.Key())
 	if !close {
-		return HoldBar{Kind: BarWent, Title: fmt.Sprintf("Goes on to %d%% %s", b.Percent+more, periodWords(b.Period))}, true
+		return HoldBar{Kind: BarWent, Title: fmt.Sprintf("Goes on to %d%% %s", b.Percent+more, period)}, true
 	}
 	bar := HoldBar{Kind: BarClose, Title: "Close to its budget",
-		Note: fmt.Sprintf("used %s of its %s %s", wholePercent(r.Used), wholePercent(r.MayUse), periodWords(r.Budget.Period))}
+		Note: fmt.Sprintf("used %s of its %s %s", wholePercent(r.Used), wholePercent(r.MayUse), period)}
 	if more > 0 {
-		bar.Title = fmt.Sprintf("Goes on to %d%% %s", b.Percent+more, periodWords(b.Period))
+		bar.Title = fmt.Sprintf("Goes on to %d%% %s", b.Percent+more, period)
 	}
 	if when := r.reachWords(now); when != "" {
 		bar.Note += " · at its pace it reaches it " + when
@@ -417,7 +419,7 @@ func (w holdWords) budgetAsk(out *HoldAsk, r HoldReason, rest []HoldReason) {
 	account := w.s.accountName(r.AccountID)
 	lim, _ := limitOf(w.s.AccountMeter(r.AccountID).Limits, r.Limit)
 	mayUse := b.Percent + w.s.allowed(w.ag.ID, b, w.now)
-	of, onAccount := weekWords(r.Limit), " on "+account
+	of, onAccount := w.s.weekWordsOn(r.AccountID, r.Limit), " on "+account
 	if b.Period == BudgetInTotal {
 		of, onAccount = "a week in total", ""
 	}
@@ -563,7 +565,7 @@ func (w holdWords) paceAsk(out *HoldAsk, r HoldReason, rest []HoldReason) {
 	rule := w.s.Settings.UsageRule(r.Rule)
 	lim, _ := limitOf(w.s.AccountMeter(r.AccountID).Limits, r.Limit)
 	used, _, since, _ := w.s.AgentUsedWithin(w.ag.ID, time.Duration(r.Hours)*time.Hour, w.now)
-	usedText := usedPercent(used) + " of " + weekWords(r.Limit)
+	usedText := usedPercent(used) + " of " + w.s.weekWordsOn(r.AccountID, r.Limit)
 	if !since.IsZero() {
 		usedText += " since " + w.clock(since)
 	}
@@ -588,7 +590,7 @@ func (w holdWords) paceAsk(out *HoldAsk, r HoldReason, rest []HoldReason) {
 
 	allow := HoldAnswer{Label: fmt.Sprintf("Allow %d%% More", more), Cmd: AllowPaceMore{AgentID: w.ag.ID, Rule: r.Rule},
 		Line: fmt.Sprintf("%s goes on until it has used %d%% of %s, then is held again. The rule stays: bento holds any agent that %s.",
-			w.name, mayUse, weekWords(r.Limit), rule.Words())}
+			w.name, mayUse, w.s.weekWordsOn(r.AccountID, r.Limit), rule.Words())}
 	dont := HoldAnswer{Label: onlyTellLabel(rule), Cmd: DontHoldAtPace{Rule: r.Rule, AgentID: w.ag.ID},
 		Line: "From now on bento only tells you when an agent " + rule.Words() + ", for every agent, until you change it in " + usageSettingsPage + "."}
 	switch {

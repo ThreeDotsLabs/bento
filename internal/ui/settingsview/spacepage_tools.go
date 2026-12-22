@@ -1094,7 +1094,7 @@ func (u *SettingsView) toolUpdateItems(p *SpacePage, name, title, spec, mode str
 	_, pick := tools.Find(name)
 	switch {
 	case parsed.Kind == tools.Exact:
-		why = "its version is " + spec + " exactly: write latest or " + major(spec) + " to let it move"
+		why = "its version is " + spec + " exactly: write latest or " + tools.LineOf(name, spec) + " to let it move"
 	case own:
 		why = "its files come from a source of your own: Update on its row takes a newer one"
 	}
@@ -1128,11 +1128,6 @@ func (u *SettingsView) toolUpdateItems(p *SpacePage, name, title, spec, mode str
 		}
 	}
 	return items
-}
-
-func major(version string) string {
-	m, _, _ := strings.Cut(version, ".")
-	return m
 }
 
 func (u *SettingsView) OpenSpaceToolSearch(spaceID core.ID, query string) {

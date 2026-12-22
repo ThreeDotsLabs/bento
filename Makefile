@@ -18,7 +18,7 @@ LDFLAGS ?= -s -w -X main.appVersion=$(VERSION) -X main.appCommit=$(COMMIT)
 HELPER_DIR := internal/sandbox/helperbin/bin
 SERVER_DIR := internal/remenvapi/serverbin/bin
 
-.PHONY: build helper server app release-linux packages-linux clean
+.PHONY: build helper server app release-linux packages-linux linux-image linux-image-name clean
 
 build: helper server
 	go build -trimpath -ldflags "$(LDFLAGS)" -o bento ./cmd/bento
@@ -41,18 +41,28 @@ app: build
 	NOTICES=THIRD_PARTY_NOTICES.txt VERSION=$(VERSION) REGISTER=no scripts/macos-app.sh bento Bento.app
 
 # ARCHES=arm64 (or amd64) in the environment builds only that one, here
-# and in packages-linux.
-release-linux: helper
+# and in packages-linux. SERVER_RELEASE_KEY (cmd/serversign public) makes
+# bento check its server's signature (scripts/linux/build-release.sh).
+# The Linux release's image, tagged with the hash of what it is built
+# from: built only when that tag is missing, so an unchanged image is
+# reused (the release's CI restores it from a cache build.yml saves).
+LINUX_IMAGE = bento-linux-release:$(shell cat scripts/linux/release.Dockerfile scripts/linux/nfpm/go.mod scripts/linux/nfpm/go.sum | git hash-object --stdin | cut -c1-12)
+release-linux: helper linux-image
 	@test "$(VERSION)" != dev || { echo "usage: make release-linux VERSION=x.y.z" >&2; exit 1; }
 	@mkdir -p dist
-	docker build -q -t bento-linux-release -f scripts/linux/release.Dockerfile scripts/linux
-	docker run --rm -e ARCHES -v "$(CURDIR)":/src:ro -v "$(CURDIR)/dist":/dist \
-		bento-linux-release /src/scripts/linux/build-release.sh $(VERSION) $(COMMIT)
+	docker run --rm -e ARCHES -e SERVER_RELEASE_KEY -v "$(CURDIR)":/src:ro -v "$(CURDIR)/dist":/dist \
+		$(LINUX_IMAGE) /src/scripts/linux/build-release.sh $(VERSION) $(COMMIT)
 
-packages-linux:
+packages-linux: linux-image
 	@test "$(VERSION)" != dev || { echo "usage: make packages-linux VERSION=x.y.z" >&2; exit 1; }
 	docker run --rm -e ARCHES -v "$(CURDIR)":/src:ro -v "$(CURDIR)/dist":/dist \
-		bento-linux-release /src/scripts/linux/packages.sh $(VERSION)
+		$(LINUX_IMAGE) /src/scripts/linux/packages.sh $(VERSION)
+
+linux-image:
+	@docker image inspect $(LINUX_IMAGE) >/dev/null 2>&1 || docker build -q -t $(LINUX_IMAGE) -f scripts/linux/release.Dockerfile scripts/linux >/dev/null
+
+linux-image-name:
+	@echo $(LINUX_IMAGE)
 
 clean:
 	rm -rf bento Bento.app THIRD_PARTY_NOTICES.txt dist $(HELPER_DIR)/bento-agent-* $(SERVER_DIR)/bento-server-* $(SERVER_DIR)/manifest*

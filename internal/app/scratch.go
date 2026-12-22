@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -33,10 +34,7 @@ func (a *App) newScratch(now time.Time, ev core.ScratchRequested) {
 			return
 		}
 		_ = f.Close()
-		a.editor.mu.Lock()
-		a.editor.scratches = append([]string{p}, a.editor.scratches...)
-		a.editor.scratchesAt = time.Time{}
-		a.editor.mu.Unlock()
+		a.editScratches(true, func(l []string) []string { return append([]string{p}, l...) })
 		a.apply(now, core.OpenFile{WorktreeID: ev.WorktreeID, Path: p, Scratch: true, Pin: true})
 		return
 	}
@@ -50,6 +48,7 @@ func (a *App) Scratches() []string {
 	cached := a.editor.scratches
 	fresh := a.now().Sub(a.editor.scratchesAt) < 5*time.Second
 	start := !fresh && !a.editor.scratchesBusy
+	gen := a.editor.scratchesGen
 	if start {
 		a.editor.scratchesBusy = true
 	}
@@ -60,12 +59,27 @@ func (a *App) Scratches() []string {
 			listed := listScratches(a.Files, dir)
 			a.post(func() {
 				a.editor.mu.Lock()
-				a.editor.scratches, a.editor.scratchesAt, a.editor.scratchesBusy = listed, a.now(), false
-				a.editor.mu.Unlock()
+				defer a.editor.mu.Unlock()
+				a.editor.scratchesBusy = false
+				if a.editor.scratchesGen != gen {
+					return
+				}
+				a.editor.scratches, a.editor.scratchesAt = listed, a.now()
 			})
 		})
 	}
 	return cached
+}
+
+func (a *App) editScratches(relist bool, edit func([]string) []string) {
+	a.editor.mu.Lock()
+	defer a.editor.mu.Unlock()
+	a.editor.scratches = edit(slices.Clone(a.editor.scratches))
+	a.editor.scratchesAt = a.now()
+	if relist {
+		a.editor.scratchesAt = time.Time{}
+	}
+	a.editor.scratchesGen++
 }
 
 func listScratches(fsys files.FS, dir string) []string {

@@ -3,6 +3,7 @@ package settingsview
 import (
 	"image"
 
+	"gioui.org/io/event"
 	"gioui.org/layout"
 	"gioui.org/text"
 	"gioui.org/widget"
@@ -11,6 +12,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
+
+const newSpaceBand = "new-space:set-up"
 
 const (
 	setUpBandWords = "Describe your setup to the Concierge and it proposes the space for you. You approve its changes first."
@@ -53,6 +56,13 @@ func (u *SettingsView) setUpBand(gtx layout.Context, c *widget.Clickable, id str
 			)
 		}, button)
 	})(gtx)
+}
+
+func (u *SettingsView) SetUpNewSpaceStop() event.Tag {
+	if u.SetUpWhy() != "" {
+		return u.GreyedTag("btn:" + newSpaceBand)
+	}
+	return &u.Settings.setUpNewSpace
 }
 
 func (u *SettingsView) setUpRow(gtx layout.Context, c *widget.Clickable, id, space string) layout.Dimensions {

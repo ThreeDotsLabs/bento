@@ -2,6 +2,7 @@ package core
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -1054,7 +1055,7 @@ func (a *applier) openContinueOn(c OpenContinue, p *Pane, ag *Agent) error {
 	case next.Fork:
 		return a.openFork(c, next)
 	}
-	_, target := a.s.worktree(next.WorktreeID)
+	toSpace, target := a.s.worktree(next.WorktreeID)
 	switch {
 	case target == nil:
 		return ValidationError{next.Name + " is gone: nothing started there"}
@@ -1079,6 +1080,9 @@ func (a *applier) openContinueOn(c OpenContinue, p *Pane, ag *Agent) error {
 		np.Fork = &ForkOf{Session: next.Session, Dir: c.Dir, From: a.s.agentTitle(ag)}
 	}
 	np.AgentRan, np.AgentPick, np.Effort = kind, p.AgentPick, cmp.Or(next.Effort, p.Effort)
+	if from, _, _, ok := a.s.Pane(p.ID); ok && toSpace != nil && from.ID == toSpace.ID {
+		np.AccountPick, np.ProviderPicks = p.AccountPick, maps.Clone(p.ProviderPicks)
+	}
 	if next.Moves {
 		np.MovingFrom = p.ID
 	}

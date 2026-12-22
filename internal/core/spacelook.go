@@ -5,8 +5,9 @@ import "strings"
 type LookKey string
 
 const (
-	LookIcon   LookKey = "icon"
-	LookColour LookKey = "colour"
+	LookIcon    LookKey = "icon"
+	LookColour  LookKey = "colour"
+	LookRunName LookKey = "run-name"
 )
 
 type SetSpaceLook struct {
@@ -44,8 +45,11 @@ func (a *applier) applySpaceLook(cmd Command) error {
 	case LookIcon:
 	case LookColour:
 		val, mine = &sp.Colour, &sp.ColourMine
+	case LookRunName:
+		value = strings.Join(strings.Fields(value), " ")
+		val, mine = &sp.RunName, &sp.RunNameMine
 	default:
-		return ValidationError{"a space's look is its icon or its colour, not " + string(c.Key)}
+		return ValidationError{"a space's look is its icon, its colour or its run command's name, not " + string(c.Key)}
 	}
 	if *val == value && *mine == c.Mine {
 		return nil

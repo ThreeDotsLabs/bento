@@ -153,6 +153,8 @@ func (s *State) SleepBlocker(paneID ID) string {
 		return "you typed into it and haven't sent it"
 	case len(ag.Outbox) > 0:
 		return "messages wait to be typed into it"
+	case ag.ResumeWaits():
+		return "it goes on with its interrupted turn"
 	}
 	return ""
 }

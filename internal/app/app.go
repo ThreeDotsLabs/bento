@@ -103,6 +103,7 @@ type App struct {
 	actor             analytics.Actor
 	startsAsked       startsAsked
 	readyWaits        readyWaits
+	unprompted        unprompted
 	movesAsked        map[core.ID]analytics.Actor
 	loopSeq           uint64
 	State             *core.State
@@ -228,6 +229,7 @@ type App struct {
 	ConciergeShown  bool
 	Unsaved         func(wt core.ID) []string
 	Updates         BentoUpdates
+	UpdateHeld      core.UpdateHeld
 	RestartBento    func()
 	RestartUpdated  func()
 	ReadyMacVersion func() (core.MacVersionSaid, error)
@@ -322,6 +324,7 @@ type App struct {
 	askingAgain       bool
 	heldOnce          map[core.ID]string
 	tasks             map[core.ID]func(now time.Time, code int)
+	agentInstallWaits map[string]agentInstallWait
 	signIn            *sheetRun
 	signInGen         uint64
 	signInRetrying    bool
@@ -367,6 +370,7 @@ type session struct {
 	codexFailed                    core.ID
 	noteAfter                      time.Time
 	codexProblem                   bool
+	modelFallbackSaid              bool
 	codexShellProblem              bool
 	badThread                      string
 	endedStart                     core.AgentStart
@@ -1456,6 +1460,8 @@ func (a *App) launchAgent(now time.Time, paneID core.ID, plan agentPlan) {
 	}
 	l.Effort, l.EffortFrom = paneEffort(p, cfg)
 	l.Model = p.Model
+	l.FallbackModels = a.opencodeFallbackModels(paneID)
+	l.SignInsFirst = a.opencodeSignInsFirst(paneID)
 	l.NoTrack = a.State.Settings.AskNotToTrack
 	asked := l.Effort
 	effort, known := a.claudeEffort(paneID, resume, cfg.Command, l.Effort)
@@ -1918,8 +1924,12 @@ func (a *App) closeWith(q *Quitting) {
 			a.recordShellDir(now, id, s)
 			a.saveHistory(id, s)
 			at = q.tab(quitTabHistory, at)
-			if s.agent && s.run != nil && !a.startSaidByBento(s) {
+			switch {
+			case s.agent && a.startSaidByBento(s):
+			case s.agent && s.run != nil:
 				a.saveScreen(id, s.run.Terminal().KeptScreen())
+			case s.term != nil && (s.agent || a.keptTermOf(id) != ""):
+				a.saveScreen(id, s.term.KeptScreen())
 			}
 			at = q.tab(quitTabScreen, at)
 			if _, _, p, ok := a.State.Pane(id); ok && (p.HelperTerm != "" || p.RemEnvTerm != "") {
@@ -2822,7 +2832,7 @@ func (a *App) effects(now time.Time, events []core.Event) {
 		a.handleReach(now, e)
 		a.handleQuitBento(e)
 		a.handleHelperKeys(e)
-		a.trackStartAsks(e)
+		a.trackStartAsks(now, e)
 		a.handleHookCheck(e)
 		a.countAgentEvent(e)
 		switch ev := e.(type) {
@@ -2963,6 +2973,10 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.deleteTreeFiles(ev)
 		case core.RestoreRequested:
 			a.restoreDeleted(ev)
+		case core.ScratchDeleteRequested:
+			a.deleteScratch(ev)
+		case core.ScratchRestoreRequested:
+			a.restoreScratch(ev)
 		case core.UndoPasteRequested:
 			a.undoPaste(ev)
 		case core.StopPasteRequested:
@@ -2970,9 +2984,7 @@ func (a *App) effects(now time.Time, events []core.Event) {
 		case core.CopyTreeFilesRequested:
 			a.copyTreeFiles(ev)
 		case core.ShowInFinderRequested:
-			if a.ShowInFinder != nil {
-				a.ShowInFinder(ev.Paths...)
-			}
+			a.showInFinder(ev)
 		case core.RevertRequested:
 			a.revert(ev)
 		case core.UndoRevertRequested:
@@ -3030,6 +3042,8 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.announceThreadsDone(now, ev)
 		case core.SpaceCreateAsked:
 			a.createSpace(now, ev.Create)
+		case core.AgentInstallAsked:
+			a.installAgent(ev)
 		case core.SpaceCloneCancelled:
 			a.cancelSpaceClone(ev.Path)
 		case core.SpaceCreated:
@@ -3050,7 +3064,7 @@ func (a *App) effects(now time.Time, events []core.Event) {
 		case core.WorktreesRefreshRequested:
 			a.refreshWorktrees(ev.SpaceID)
 		case core.SignInOpened:
-			a.openSignIn(now, ev.AccountID, ev.From, ev.SignOut)
+			a.openSignIn(now, ev.AccountID, ev.From, ev.SignOut, ev.RemEnv)
 		case core.SignInClosed:
 			if r := a.signIn; r != nil && r.id == ev.AccountID {
 				a.dropSignIn(now, r)

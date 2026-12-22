@@ -33,6 +33,9 @@ type updateView struct {
 	lastError      string
 	recovered      selfupdate.Note
 	upToDate       time.Time
+	held           core.UpdateHeld
+	home           string
+	heldSaid       bool
 	restart        func()
 	readyVersion   func() (core.MacVersionSaid, error)
 	ready          *readyAnswer
@@ -79,6 +82,25 @@ func (u *UI) readyMacVersion() (said core.MacVersionSaid, ok, in bool) {
 
 func (u *UI) SetUpdates(source UpdateSource) { u.updates.source = source }
 
+func (u *UI) SetUpdateHeld(held core.UpdateHeld, home string) {
+	u.updates.held, u.updates.home = held, home
+}
+
+func (u *UI) sayUpdateHeld(s selfupdate.Status) {
+	v := &u.updates
+	if v.heldSaid || !v.held.Held() {
+		return
+	}
+	if !v.held.EachStart() {
+		if !s.Available || s.Latest == u.state.Settings.UpdateHeldSaid {
+			return
+		}
+		u.sink.Push(core.UpdateHeldSaid{Version: s.Latest})
+	}
+	v.heldSaid = true
+	u.sink.Push(core.AddNotice{Notice: v.held.Notice(v.home)})
+}
+
 func (u *UI) SetUpdateRestart(restart func()) { u.updates.restart = restart }
 
 func (u *UI) updateButton(gtx layout.Context) layout.Dimensions {
@@ -87,6 +109,7 @@ func (u *UI) updateButton(gtx layout.Context) layout.Dimensions {
 		return layout.Dimensions{}
 	}
 	s := v.source.Snapshot()
+	u.sayUpdateHeld(s)
 	if !s.Ready {
 		v.ready, v.checking = nil, false
 	}
@@ -210,6 +233,8 @@ func (u *UI) pressUpdate(s selfupdate.Status) {
 	v := &u.updates
 	switch {
 	case v.source == nil || s.Busy:
+	case v.held.Held():
+		u.sink.Push(core.AddNotice{Notice: v.held.Notice(v.home)})
 	case s.Ready:
 		u.RestartToUpdate()
 	case s.Build:
@@ -270,11 +295,7 @@ func (u *UI) RestartToUpdate() {
 		u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "The update is ready", Body: "Answer the open dialog first, then Restart to Update.", Info: true}})
 		return
 	}
-	var rows []uiview.ConfirmRow
-	now := time.Now()
-	for _, ag := range u.state.CutByRestart() {
-		rows = append(rows, uiview.ConfirmRow{Id: string(ag.ID), Kind: u.brokenAgentName(ag), Name: u.brokenAgentPlace(ag), What: u.ActivityText(ag, now), Prose: true})
-	}
+	rows := u.cutRows()
 	cut := len(rows)
 	said, known, in := u.readyMacVersion()
 	if !in {
@@ -311,6 +332,35 @@ func (u *UI) RestartToUpdate() {
 		}
 	}
 	u.OpenConfirm(spec)
+}
+
+func (u *UI) cutRows() []uiview.ConfirmRow {
+	var rows []uiview.ConfirmRow
+	now := time.Now()
+	for _, ag := range u.state.CutByRestart() {
+		rows = append(rows, uiview.ConfirmRow{Id: string(ag.ID), Kind: u.brokenAgentName(ag), Name: u.brokenAgentPlace(ag), What: u.ActivityText(ag, now), Prose: true})
+	}
+	return rows
+}
+
+func (u *UI) AskRestart(restart func()) {
+	if u.dialog.kind != uiview.DialogNone {
+		u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "bento didn't restart", Body: "A dialog was open. Answer it, then run bento restart again.", Info: true}})
+		return
+	}
+	rows := u.cutRows()
+	if len(rows) == 0 {
+		restart()
+		return
+	}
+	u.OpenConfirm(uiview.ConfirmSpec{
+		Title:   "Restart bento?",
+		Message: u.restartAskCost(len(rows)),
+		Rows:    rows,
+		Action:  "Restart",
+		Safe:    true,
+		Do:      restart,
+	})
 }
 
 func restartsAfterWords(app string, cut int, cost string, e core.UpdateEffect) string {

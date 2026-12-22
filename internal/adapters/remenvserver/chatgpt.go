@@ -290,7 +290,7 @@ func (x accountsService) WatchKeys(r *remenvv1.TokenStateRequest, out remenvv1.A
 }
 
 func (s *Server) renewHeld(ctx context.Context) {
-	defer s.recovered("renewing ChatGPT's sign-ins", nil)
+	defer s.recovered("renewing ChatGPT's and OpenCode's sign-ins", nil)
 	t := time.NewTicker(chatgptRenewEvery)
 	defer t.Stop()
 	for {
@@ -299,18 +299,29 @@ func (s *Server) renewHeld(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		type due struct{ device, account string }
+		type due struct {
+			device, account string
+			opencode        bool
+		}
 		var all []due
+		now := time.Now()
 		s.keys.mu.Lock()
 		for dev, accs := range s.keys.by {
 			for acc, k := range accs {
-				if k.kind == remenv.KeyChatGPT && chatgptauth.Due(k.key, k.lastRefresh, time.Now()) != "" {
-					all = append(all, due{dev, acc})
+				switch {
+				case k.kind == remenv.KeyChatGPT && chatgptauth.Due(k.key, k.lastRefresh, now) != "":
+					all = append(all, due{dev, acc, false})
+				case k.kind == remenv.KeyOpencode && opencodeDue(k.expires, now, opencodeRenewAhead):
+					all = append(all, due{dev, acc, true})
 				}
 			}
 		}
 		s.keys.mu.Unlock()
 		for _, d := range all {
+			if d.opencode {
+				_, _ = s.opencodeRenewIf(ctx, d.device, d.account, false, opencodeRenewAhead)
+				continue
+			}
 			_, _, _ = s.chatgptAccess(ctx, d.device, d.account, false)
 		}
 	}

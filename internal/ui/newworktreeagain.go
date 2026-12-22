@@ -138,11 +138,7 @@ func (u *UI) reopenSheet(k keptSheet, draft bool) {
 	for i := range sp.Worktrees {
 		f.taken[sp.Worktrees[i].Branch] = true
 	}
-	if u.repos != nil && sp.Path != "" {
-		for _, b := range u.repos.LocalBranches(uiview.ExpandHomeUI(u.Home(), sp.Path)) {
-			f.taken[b], f.local[b] = true, true
-		}
-	}
+	u.askTaskRepo(f, sp)
 	f.again, f.draft = !draft, ""
 	if draft {
 		f.draft = sp.TaskDraft

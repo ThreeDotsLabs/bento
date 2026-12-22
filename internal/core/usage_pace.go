@@ -61,6 +61,8 @@ func (ag *Agent) paceWeight(now time.Time) (float64, bool) {
 type BudgetReach struct {
 	Budget         Budget
 	Used, MayUse   float64
+	Account        ID
+	Limit          UsageLimit
 	Pace           float64
 	In             time.Duration
 	HasPace, Close bool
@@ -85,7 +87,7 @@ func (s *State) ReachOf(agentID ID, now time.Time) (BudgetReach, bool) {
 	if _, blind := s.UsageCantMeasure(account, now); blind {
 		return BudgetReach{}, false
 	}
-	r := BudgetReach{Budget: b, Used: used, MayUse: float64(b.Percent + s.allowed(ag.ID, b, now))}
+	r := BudgetReach{Budget: b, Used: used, MayUse: float64(b.Percent + s.allowed(ag.ID, b, now)), Account: account, Limit: lim}
 	if rate, ok := s.UsageRate(account, lim.Key()); ok {
 		if w, ok := ag.paceWeight(now); ok && w > 0 {
 			r.Pace, r.HasPace = w/rate, true
@@ -134,7 +136,7 @@ func (a *applier) warnAfterSend(ag *Agent) {
 	acc, _ := a.s.PaneAccount(ag.PaneID)
 	name := a.s.agentTitle(ag)
 	n := Notice{Kind: UsageWarnNotice, AccountID: acc.ID, PaneIDs: []ID{ag.PaneID}, Until: a.now.Add(SendWarnFor),
-		Title: fmt.Sprintf("%s has used %s of its %s %s", name, wholePercent(r.Used), wholePercent(r.MayUse), periodWords(r.Budget.Period))}
+		Title: fmt.Sprintf("%s has used %s of its %s %s", name, wholePercent(r.Used), wholePercent(r.MayUse), a.s.periodWordsOn(r.Account, r.Budget.Period, r.Limit.Key()))}
 	if when := r.reachWords(a.now); when != "" {
 		n.Body = fmt.Sprintf("At its pace it reaches it %s, if it keeps working. Then its request waits %d minutes for you and its turn ends.", when, int(HoldWaitFor/time.Minute))
 	} else {

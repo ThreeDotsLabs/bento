@@ -85,7 +85,7 @@ func (t *standInTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		return t.base.RoundTrip(r)
 	}
 	if !carriedPath(r.URL.Path) {
-		return nil, CarriedRefusal{"bento puts this Mac's OpenCode sign-in only on OpenCode's console and models, not on " + r.URL.Path}
+		return nil, CarriedRefusal{"bento puts this Mac's OpenCode sign-in only on OpenCode's console, models and usage, not on " + r.URL.Path}
 	}
 	var body []byte
 	if r.Body != nil {
@@ -124,5 +124,7 @@ func (t *standInTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func carriedPath(path string) bool {
-	return strings.HasPrefix(path, "/console/") || strings.HasPrefix(path, "/inference/")
+	return strings.HasPrefix(path, "/console/") || strings.HasPrefix(path, "/inference/") || path == opencodeGoUsagePath
 }
+
+const opencodeGoUsagePath = "/zen/go/v1/usage"

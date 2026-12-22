@@ -19,7 +19,7 @@ var langTools = []Tool{
 	{
 		Name: "read_language_server_log", Title: "Read a language server's log", Tier: Free, ForAgents: true,
 		Description: "Use this when the editor's navigation, colours or errors don't work in a language (Go to Declaration finds nothing, \"jdtls couldn't import …\") and you need why: it reads what that language's server (gopls, jdtls, kotlin-lsp, rust-analyzer, csharp-ls, …) said in a worktree, as Show Language Server Log shows it: its messages, its stderr, its status, its questions, newest last. " +
-			"state says whether it runs, problem what it says is wrong in bento's words, file the whole log on the user's Mac; what looks like a secret is hidden. It reads only: it starts and restarts nothing. " +
+			"state says whether it runs, problem what it says is wrong in Bento's words, file the whole log on the user's Mac; what looks like a secret is hidden. It reads only: it starts and restarts nothing. " +
 			"Do not use for a shell tab's output (read_terminal) or for your own build's errors (run the build).",
 		Schema: object(map[string]any{
 			"path":     str("A file of the language, relative to the worktree (src/main/java/Owner.java): its language picks the server."),

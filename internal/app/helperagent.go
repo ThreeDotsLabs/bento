@@ -175,7 +175,7 @@ func (a *App) keptScreen(paneID core.ID) (cols, rows int, sc *term.Screen, drawn
 		_ = st.Close()
 		return cols, rows, &screen, w > 0
 	}
-	if sc := a.loadScreen(paneID); sc != nil {
+	if sc := a.loadScreen(paneID, a.keptTermOf(paneID)); sc != nil {
 		return sc.Cols, sc.Rows, sc, false
 	}
 	cols, rows = a.startSize(paneID)

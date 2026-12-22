@@ -437,6 +437,7 @@ type Host interface {
 	SpaceCPUTip(gtx layout.Context, ms *cpu.CpuMarkState, sp *core.Space, row image.Point)
 	SpaceConfigOf(sp core.Space, now time.Time) spaceconfig.Config
 	SpaceMenu(sp core.Space, idx int) []menus.MenuItem
+	ScratchMenu(p string) []menus.MenuItem
 	SpaceRollupMarks(gtx layout.Context, name string, r SpaceRollup) layout.Dimensions
 	SpaceRollupOf(sp core.Space) SpaceRollup
 	SpaceShare(gtx layout.Context, sp core.Space, share float64) layout.Dimensions

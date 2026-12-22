@@ -197,10 +197,10 @@ func (u *UI) RestartOfferSheet(gtx layout.Context) layout.Dimensions {
 	case press.Kind == asksheet.PressNo:
 		v.sheet = false
 	case press.Kind == asksheet.PressYes:
-		u.sink.Push(core.RestartAgents{PaneIDs: panes, Later: !restartInTurn(ticked)})
+		u.sink.Push(core.RestartAgents{PaneIDs: panes, Later: !restartInTurn(ticked), From: core.RestartFromChange})
 		v.sheet = false
 	case press.Kind == asksheet.PressOther:
-		u.sink.Push(core.RestartAgents{PaneIDs: panes, Later: true})
+		u.sink.Push(core.RestartAgents{PaneIDs: panes, Later: true, From: core.RestartFromChange})
 		v.sheet = false
 	}
 	return dims

@@ -317,15 +317,97 @@ func (s *State) CanMoveAccount(paneID ID) bool {
 	return false
 }
 
-func (s *State) OpencodeRunsBoxed(provider string, onMac bool, keyed []string) bool {
-	p := Provider(provider)
-	if p.Agent() != "" {
-		return len(s.ProviderAccounts(p)) > 0
+type OpencodeReach struct {
+	Runs      bool
+	SignIn    bool
+	Why       string
+	SignInCmd Command
+	HandOver  bool
+	Account   ID
+	Nothing   bool
+}
+
+func (s *State) PaneReachOnRemEnv(paneID ID, h RemEnv, model string, keyed []string) OpencodeReach {
+	provider, _, _ := strings.Cut(model, "/")
+	r := s.OpencodeReachAt(provider, h.ID, true, keyed)
+	if p := Provider(provider); p.Agent() != "" {
+		acc, _, ok := s.ProviderAccountFor(paneID, p)
+		switch {
+		case ok && RemEnvProviderWhy(h, acc, true) == "":
+			r = OpencodeReach{Runs: true}
+		case ok && (acc.Kind == AccountAPIKey || acc.Kind == AccountGateway):
+			r = OpencodeReach{HandOver: true, Account: acc.ID, Why: RemEnvProviderWhy(h, acc, true)}
+		case ok:
+			r = OpencodeReach{Why: RemEnvProviderWhy(h, acc, true)}
+		case s.Settings.OpencodeSignInBoxed && slices.Contains(keyed, provider):
+			r = OpencodeReach{Runs: true}
+		default:
+			r = OpencodeReach{Why: "no account of bento's is for " + p.Display() + " (Settings › Accounts)"}
+		}
 	}
-	if onMac && slices.Contains(OpencodeAccountProviders, provider) {
+	r.Nothing = !r.Runs && !s.opencodeRunsAnyOn(paneID, h, keyed)
+	return r
+}
+
+func (s *State) opencodeRunsAnyOn(paneID ID, h RemEnv, keyed []string) bool {
+	if h.OpencodeSignIn != "" {
 		return true
 	}
-	return s.Settings.OpencodeSignInBoxed && provider != "ollama" && slices.Contains(keyed, provider)
+	for _, p := range Providers {
+		acc, _, ok := s.ProviderAccountFor(paneID, p)
+		if ok && RemEnvProviderWhy(h, acc, true) == "" {
+			return true
+		}
+		if !ok && s.Settings.OpencodeSignInBoxed && slices.Contains(keyed, string(p)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *State) OpencodeReachAt(provider string, remEnv ID, sandboxed bool, keyed []string) OpencodeReach {
+	p := Provider(provider)
+	account := slices.Contains(OpencodeAccountProviders, provider)
+	if remEnv != "" {
+		h, ok := s.RemEnv(remEnv)
+		switch {
+		case !ok:
+			return OpencodeReach{Why: "its remote environment was removed from bento"}
+		case p.Agent() != "":
+			if len(s.ProviderAccounts(p)) > 0 || s.Settings.OpencodeSignInBoxed && slices.Contains(keyed, provider) {
+				return OpencodeReach{Runs: true}
+			}
+			return OpencodeReach{Why: "no account of bento's is for " + p.Display() + " (Settings › Accounts)"}
+		case account && h.OpencodeSignIn != "":
+			return OpencodeReach{Runs: true}
+		case account:
+			return OpencodeReach{SignIn: true, Why: "OpenCode isn't signed in on " + h.Name, SignInCmd: SignInRemEnvOpencode{ID: remEnv}}
+		}
+		return OpencodeReach{Why: "its sign-in is this Mac's OpenCode's and stays on this Mac"}
+	}
+	switch {
+	case !sandboxed:
+		return OpencodeReach{Runs: true}
+	case p.Agent() != "":
+		if len(s.ProviderAccounts(p)) > 0 {
+			return OpencodeReach{Runs: true}
+		}
+		return OpencodeReach{Why: "no account of bento's is for " + p.Display() + " (Settings › Accounts)"}
+	case account:
+		return OpencodeReach{Runs: true}
+	case provider == "ollama":
+		return OpencodeReach{Why: "Ollama runs on this Mac alone"}
+	case !slices.Contains(keyed, provider):
+		return OpencodeReach{Why: "its sign-in is this Mac's OpenCode's, in the browser: it isn't copied into a sandbox"}
+	case !s.Settings.OpencodeSignInBoxed:
+		return OpencodeReach{Why: "this Mac's OpenCode key of it goes into sandboxes only with Settings › Accounts › OpenCode's In sandboxes and on remote environments"}
+	}
+	return OpencodeReach{Runs: true}
+}
+
+func (s *State) OpencodeModelReach(model string, remEnv ID, sandboxed bool, keyed []string) OpencodeReach {
+	provider, _, _ := strings.Cut(model, "/")
+	return s.OpencodeReachAt(provider, remEnv, sandboxed, keyed)
 }
 
 func KeyedProviders(conns []ProviderConnection) []string {

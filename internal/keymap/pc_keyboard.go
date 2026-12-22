@@ -29,7 +29,7 @@ func (pcKeyboard) terminalOwns(c Chord) bool {
 	word := c.Name == key.NameLeftArrow || c.Name == key.NameRightArrow
 	switch c.Mods {
 	case key.ModCtrl:
-		return letter || word || c.Name == key.NameSpace || len(name) == 1 && strings.Contains(`[]\/`, name)
+		return letter || word || c.Name == key.NameSpace || c.Name == key.NameReturn || len(name) == 1 && strings.Contains(`[]\/`, name)
 	case key.ModAlt:
 		return letter || word || name == "." || c.Name == key.NameDeleteBackward
 	}

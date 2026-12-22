@@ -46,7 +46,7 @@ func TabOfKey(key string) SpaceTab {
 	switch {
 	case key == "mac.script-consent", strings.HasPrefix(key, spacesettings.ScriptKeyPrefix):
 		return SpaceTabScripts
-	case strings.HasPrefix(key, "agent."), key == "run", key == "account", strings.HasPrefix(key, "accounts."), key == "mac.agent-tools",
+	case strings.HasPrefix(key, "agent."), key == "run", key == "run-name", key == "account", strings.HasPrefix(key, "accounts."), key == "mac.agent-tools",
 		strings.HasPrefix(key, "sandbox.env."), key == "sandbox.agent":
 		return SpaceTabAgent
 	case strings.HasPrefix(key, "sandbox.image."), strings.HasPrefix(key, "tools."), strings.HasPrefix(key, "tool-updates."), key == "packages":

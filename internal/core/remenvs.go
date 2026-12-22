@@ -31,6 +31,7 @@ type RemEnv struct {
 	MCP                bool                 `json:"mcp,omitempty"`
 	UsageLost          uint64               `json:"usageLost,omitempty"`
 	Keys               []ID                 `json:"keys,omitempty"`
+	OpencodeSignIn     string               `json:"opencodeSignIn,omitempty"`
 	UpdateOffered      uint64               `json:"updateOffered,omitempty"`
 	UpdateWhenIdle     bool                 `json:"updateWhenIdle,omitempty"`
 	UpdateOfferedBuild string               `json:"updateOfferedBuild,omitempty"`
@@ -240,6 +241,8 @@ const RemEnvSpaceToolsSince = 29
 const RemEnvOpencodeSince = 22
 
 const RemEnvCodexSince = 25
+
+const RemEnvOpencodeSignInSince = 97
 
 const RemEnvPlanSignInSince = 67
 
@@ -481,6 +484,22 @@ type RemEnvChatGPTSignInAsked struct{ ID, Account ID }
 
 func (SignInRemEnvChatGPTAgain) isCommand() {}
 func (RemEnvChatGPTSignInAsked) isEvent()   {}
+
+type SignInRemEnvOpencode struct{ ID ID }
+
+type SignOutRemEnvOpencode struct{ ID ID }
+
+type RemEnvOpencodeSignOutAsked struct{ ID ID }
+
+type SetRemEnvOpencodeSignIn struct {
+	ID   ID
+	Name string
+}
+
+func (SignInRemEnvOpencode) isCommand()     {}
+func (SignOutRemEnvOpencode) isCommand()    {}
+func (RemEnvOpencodeSignOutAsked) isEvent() {}
+func (SetRemEnvOpencodeSignIn) isCommand()  {}
 
 func (UpdateRemEnv) isCommand()      {}
 func (OfferRemEnvUpdate) isCommand() {}
@@ -740,6 +759,25 @@ func (a *applier) applyRemEnvs(cmd Command) error {
 			return NotFoundError{"remote environment", c.ID}
 		}
 		a.emit(RemEnvChoreCancelled(c))
+		return nil
+	case SignInRemEnvOpencode:
+		if a.s.remEnv(c.ID) == nil {
+			return NotFoundError{"remote environment", c.ID}
+		}
+		a.openSignInSheet(SignInOpened{AccountID: OpencodeOwnSignIn, RemEnv: c.ID})
+		return nil
+	case SignOutRemEnvOpencode:
+		if a.s.remEnv(c.ID) == nil {
+			return NotFoundError{"remote environment", c.ID}
+		}
+		a.emit(RemEnvOpencodeSignOutAsked(c))
+		return nil
+	case SetRemEnvOpencodeSignIn:
+		h := a.s.remEnv(c.ID)
+		if h == nil {
+			return NotFoundError{"remote environment", c.ID}
+		}
+		h.OpencodeSignIn = c.Name
 		return nil
 	case SignInRemEnvChatGPTAgain:
 		if a.s.remEnv(c.ID) == nil {

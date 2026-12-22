@@ -436,6 +436,9 @@ func carry(o, raw ApprovalItem, keepSuggestion bool) ApprovalItem {
 	it.Proposed, it.Newer = nil, nil
 	it.Seen = o.Seen
 	it.Params = cloneParams(raw.Params)
+	if it.Kind == KindFolderRead {
+		return it
+	}
 	for key, before := range o.Proposed {
 		mine := o.Params[key]
 		theirs := it.Params[key]
@@ -612,7 +615,7 @@ func (a *applier) stageOnCard(card *ApprovalCard, c StageApproval) error {
 	}
 	asked := card.Waiting || card.State == CardRevising || card.Revising()
 	switch {
-	case wholeStage(c):
+	case wholeStage(c), card.ReadsFolders() && readsFolders(c.Items):
 		a.beginRevision(card, c.At)
 		a.stageNext(card, c.Items)
 		return a.closeRevision(card, landingOf{bump: asked, whole: true})
@@ -696,14 +699,14 @@ func (a *applier) wroteWhileApplying(c UserWroteToCaller) {
 
 func (s *State) UndoableRejectOf(caller ID, now time.Time) bool {
 	return slices.ContainsFunc(s.Approvals, func(c ApprovalCard) bool {
-		return c.Caller == caller && c.Delivered && c.RejectUndoable(now)
+		return c.Caller == caller && c.Told() && c.RejectUndoable(now)
 	})
 }
 
 func (a *applier) callerActed(caller ID) {
 	for i := range a.s.Approvals {
 		card := &a.s.Approvals[i]
-		if card.Caller == caller && card.State == CardRejected && card.Delivered && !card.ActedOn {
+		if card.Caller == caller && card.State == CardRejected && card.Told() && !card.ActedOn {
 			card.ActedOn = true
 			a.emit(ApprovalsChanged{card.ID})
 		}
@@ -723,7 +726,7 @@ func (a *applier) undoReject(c UndoReject) error {
 	case !card.RejectUndoable(c.At):
 		return ValidationError{"it's too late to undo the discard; ask the agent again instead"}
 	}
-	told := card.Delivered && card.Caller != CallerStart && !IsShipCaller(card.Caller) && !card.Ask
+	told := card.Told() && card.Caller != CallerStart && !IsShipCaller(card.Caller) && !card.Ask
 	if !told {
 		a.dropCardOutbox(card)
 	}

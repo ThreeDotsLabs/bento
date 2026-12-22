@@ -387,3 +387,24 @@ func (u *UI) continueOriginWords(caller core.ID, place string) string {
 	}
 	return " · its conversation and files were written on " + from + "; it runs on " + to + " now"
 }
+
+func (u *UI) spaceAgentLink(it core.ApprovalItem) (string, func()) {
+	if it.Result != core.ResultDone || !u.state.NoAgentFor(it) {
+		return "", nil
+	}
+	sp, ok := u.state.Space(core.ID(it.Out["space"]))
+	if !ok {
+		return "", nil
+	}
+	for _, ag := range u.state.Agents {
+		if s, _, p, found := u.state.Pane(ag.PaneID); found && s.ID == sp.ID && p.Kind == core.PaneAgent {
+			id := ag.ID
+			return "Show Tab", func() { u.GoToAgent(id) }
+		}
+	}
+	wt, ok := sp.MainCheckout()
+	if !ok {
+		return "", nil
+	}
+	return "Open Agent", func() { u.sink.Push(core.NewTab{WorktreeID: wt.ID, Kind: core.PaneAgent}) }
+}

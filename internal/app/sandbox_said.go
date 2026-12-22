@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/said"
@@ -79,15 +80,18 @@ func failedThen(sentence string, err error) error {
 	if err == nil {
 		return nil
 	}
-	return sentenceErr{text: sentenceThen(sentence, err), err: err}
+	return sentenceErr{text: sentenceThen(sentence, err), err: err, at: analytics.Here(1)}
 }
 
 type sentenceErr struct {
 	text string
 	err  error
+	at   analytics.Place
 }
 
 func (e sentenceErr) Error() string { return e.text }
+
+func (e sentenceErr) MadeAt() analytics.Place { return e.at }
 
 func (e sentenceErr) Unwrap() error { return e.err }
 

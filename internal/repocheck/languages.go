@@ -177,7 +177,7 @@ func (f *Files) dotnetOf(fsys fs.FS, read func(string) ([]byte, bool)) (Need, bo
 			} `json:"sdk"`
 		}
 		_ = json.Unmarshal(b, &doc)
-		return Need{Tool: "dotnet", File: "global.json", Version: lineOf("dotnet", doc.SDK.Version)}, true
+		return Need{Tool: "dotnet", File: "global.json", Version: tools.LineOf("dotnet", doc.SDK.Version)}, true
 	}
 	var projects []string
 	for _, pat := range []string{"*.csproj", "*.fsproj", "*/*.csproj", "*/*.fsproj", "*/*/*.csproj"} {
@@ -266,7 +266,7 @@ func (c *checker) needs() {
 			}
 			label := "Add Swift"
 			if n.Version != "" {
-				label += " " + lineOf("swift", n.Version)
+				label += " " + tools.LineOf("swift", n.Version)
 			}
 			orMac := "; or the Mac sandbox builds it with Xcode's Swift."
 			if !sandbox.OnThisOS(core.SandboxMac) {

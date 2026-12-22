@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os/exec"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -178,16 +180,13 @@ func StartOpencodeServer(ctx context.Context, l Launch, onEvent func(Event)) (*O
 }
 
 func startOpencodeProcess(ctx context.Context, l Launch, onEvent func(Event)) (*OpencodeServer, error) {
-	if _, ok := l.opencodeStart(); !ok {
-		return nil, errors.New("OpenCode's session controls need an opencode command with no flag but --auto, --log-level and --print-logs; a launch script owns its own server")
-	}
-	l = l.withOpencodeCommand()
-	config, err := l.opencodeConfig()
+	password := newToken()
+	l, opts, err := l.opencodeServerProcess(password)
 	if err != nil {
 		return nil, err
 	}
 	s := &OpencodeServer{
-		password:  newToken(),
+		password:  password,
 		launch:    l,
 		wait:      make(chan error, 1),
 		reaped:    make(chan struct{}),
@@ -197,7 +196,6 @@ func startOpencodeProcess(ctx context.Context, l Launch, onEvent func(Event)) (*
 		onEvent:   onEvent,
 		snapshot:  SessionSnapshot{ContextUsed: -1},
 	}
-	opts := l.opencodeServerOptions(s.password, config)
 	s.trace = SessionLaunchTrace{Process: cloneControlOptions(opts)}
 	s.cmd = exec.Command(opts.Command, opts.Args...)
 	s.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -302,6 +300,9 @@ func (l Launch) opencodeServerOptions(password, config string) term.Options {
 	if l.OpencodeHome != "" {
 		home = l.OpencodeHome.shellLine()
 	}
+	if l.OpencodeDraft != "" {
+		home = l.OpencodeDraft.shellLine()
+	}
 	line := "umask 077; " + l.MacKey().Prelude() + home + "exec " + shellQuote(bin) + " serve --stdio --port " + strconv.Itoa(l.ServerPort)
 	for _, f := range o.Server {
 		line += " " + shellQuote(f)
@@ -311,6 +312,26 @@ func (l Launch) opencodeServerOptions(password, config string) term.Options {
 		opts = l.ServerWrap(opts)
 	}
 	return opts
+}
+
+func (l Launch) OpencodeServerTrace(password string) (SessionLaunchTrace, error) {
+	_, opts, err := l.opencodeServerProcess(password)
+	if err != nil {
+		return SessionLaunchTrace{}, err
+	}
+	return SessionLaunchTrace{Process: cloneControlOptions(opts)}, nil
+}
+
+func (l Launch) opencodeServerProcess(password string) (Launch, term.Options, error) {
+	if _, ok := l.opencodeStart(); !ok {
+		return l, term.Options{}, errors.New("OpenCode's session controls need an opencode command with no flag but --auto, --log-level and --print-logs; a launch script owns its own server")
+	}
+	l = l.withOpencodeCommand()
+	config, err := l.opencodeConfig()
+	if err != nil {
+		return l, term.Options{}, err
+	}
+	return l, l.opencodeServerOptions(password, config), nil
 }
 
 func (s *OpencodeServer) address(ctx context.Context, stdout io.Reader) (string, error) {
@@ -367,25 +388,31 @@ func clip(s string, n int) string {
 
 func (s *OpencodeServer) openSession(ctx context.Context) error {
 	l := s.launch
+	if l.SignInsFirst != nil {
+		l.SignInsFirst(ctx, s)
+	}
 	if _, variant, _ := opencodeModelRef(l.Model); l.Effort != "" && variant == "" {
 		want := ""
 		if ref, _, ok := opencodeModelRef(l.Model); ok {
 			want = fmt.Sprint(ref["providerID"], "/", ref["id"])
 		}
 		s.awaitModels(ctx, want, opencodeModelsWait)
-	} else if !s.readModels(ctx) {
-		crash.Go("reading OpenCode's models", func() {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
-			crash.Go("ending OpenCode's models' read", func() {
-				select {
-				case <-s.done:
-					cancel()
-				case <-ctx.Done():
-				}
+	} else {
+		s.awaitAccountModel(ctx, l.Model)
+		if !s.readModels(ctx) {
+			crash.Go("reading OpenCode's models", func() {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				crash.Go("ending OpenCode's models' read", func() {
+					select {
+					case <-s.done:
+						cancel()
+					case <-ctx.Done():
+					}
+				})
+				s.awaitModels(ctx, "", time.Minute)
 			})
-			s.awaitModels(ctx, "", time.Minute)
-		})
+		}
 	}
 	model, hasModel := s.startModel(ctx)
 	var fallback *ModelFallback
@@ -458,6 +485,13 @@ func (s *OpencodeServer) openSession(ctx context.Context) error {
 	}
 	if fallback != nil && info.Model != nil && (l.Resume || l.ForkFrom != "") && s.listsModel(info.Model.ProviderID+"/"+info.Model.ID) {
 		hasModel = false
+	}
+	if ref := goesOnModel(model, hasModel, info); fallback == nil && ref != nil && !l.Restricted && (l.Resume || l.ForkFrom != "") {
+		if miss, lacks := s.lacksModel(ctx, ref); lacks {
+			if to, ok := s.placeModel(ctx, l.FallbackModels); ok {
+				model, hasModel, fallback = to, true, &miss
+			}
+		}
 	}
 	if hasModel && (l.Resume || l.ForkFrom != "") {
 		body := map[string]any{"model": model}
@@ -691,6 +725,8 @@ const opencodeModelsWait = 10 * time.Second
 
 var opencodeLacksWait = opencodeModelsWait
 
+var opencodeStandInsAgain = []time.Duration{2500 * time.Millisecond, 6 * time.Second}
+
 func (s *OpencodeServer) awaitModels(ctx context.Context, want string, wait time.Duration) {
 	deadline := time.Now().Add(wait)
 	for {
@@ -782,15 +818,18 @@ func modelVerdict(models map[string]opencodeModelInfo, want string, coming []str
 		return modelListed
 	}
 	provider, _, _ := strings.Cut(want, "/")
+	if !slices.Contains(coming, provider) {
+		return modelMissing
+	}
+	if slices.Contains(core.OpencodeAccountProviders, provider) {
+		return modelWaiting
+	}
 	for _, m := range models {
 		if m.ProviderID == provider {
 			return modelMissing
 		}
 	}
-	if slices.Contains(coming, provider) {
-		return modelWaiting
-	}
-	return modelMissing
+	return modelWaiting
 }
 
 func (s *OpencodeServer) signedIn(ctx context.Context) []string {
@@ -798,9 +837,46 @@ func (s *OpencodeServer) signedIn(ctx context.Context) []string {
 	if held, err := s.credentials(ctx); err == nil {
 		for _, c := range held {
 			out = append(out, c.IntegrationID)
+			if c.IntegrationID == opencodeZenProvider {
+				out = append(out, core.OpencodeAccountProviders...)
+			}
 		}
 	}
 	return out
+}
+
+func (s *OpencodeServer) awaitAccountModel(ctx context.Context, model string) {
+	ref, _, ok := opencodeModelRef(model)
+	if !ok || !slices.Contains(core.OpencodeAccountProviders, fmt.Sprint(ref["providerID"])) {
+		return
+	}
+	want := fmt.Sprint(ref["providerID"], "/", ref["id"])
+	coming := s.signedIn(ctx)
+	began := time.Now()
+	deadline, again := began.Add(opencodeLacksWait), opencodeStandInsAgain
+	for {
+		if s.readModels(ctx) {
+			s.mu.Lock()
+			v := modelVerdict(s.models, want, coming)
+			s.mu.Unlock()
+			if v != modelWaiting {
+				return
+			}
+		}
+		if time.Now().After(deadline) || s.closed() || ctx.Err() != nil {
+			return
+		}
+		if len(again) > 0 && time.Since(began) >= again[0] {
+			again = again[1:]
+			if n, err := s.giveStandInsAgain(ctx); n > 0 || err != nil {
+				slog.Info("giving OpenCode its account's sign-in again", "model", want, "gave", n, "err", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 func (s *OpencodeServer) listsModel(ref string) bool {
@@ -833,6 +909,36 @@ func (s *OpencodeServer) defaultModel(ctx context.Context) (ref map[string]any, 
 		return nil, false
 	}
 	return map[string]any{"providerID": def.Data.ProviderID, "id": def.Data.ID}, true
+}
+
+func (s *OpencodeServer) placeModel(ctx context.Context, names []string) (map[string]any, bool) {
+	s.readModels(ctx)
+	s.mu.Lock()
+	keys := make([]string, 0, len(s.models))
+	for k := range s.models {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, n := range names {
+		for _, k := range keys {
+			if m := s.models[k]; m.ID == n {
+				s.mu.Unlock()
+				return map[string]any{"providerID": m.ProviderID, "id": m.ID}, true
+			}
+		}
+	}
+	s.mu.Unlock()
+	return s.defaultModel(ctx)
+}
+
+func goesOnModel(named map[string]any, hasNamed bool, info opencodeSession) map[string]any {
+	switch {
+	case hasNamed:
+		return map[string]any{"providerID": named["providerID"], "id": named["id"]}
+	case info.Model != nil && info.Model.ID != "":
+		return map[string]any{"providerID": info.Model.ProviderID, "id": info.Model.ID}
+	}
+	return nil
 }
 
 func (s *OpencodeServer) startModel(ctx context.Context) (ref map[string]any, ok bool) {

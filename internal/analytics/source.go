@@ -1,6 +1,7 @@
 package analytics
 
 import (
+	"errors"
 	"hash/fnv"
 	"path"
 	"runtime"
@@ -53,4 +54,26 @@ func callerPlace(skip int) (place, bool) {
 		return place{}, false
 	}
 	return placeOf(fn.Name(), file, line)
+}
+
+type Place struct {
+	p  place
+	ok bool
+}
+
+func Here(up int) Place {
+	p, ok := callerPlace(up + 1)
+	return Place{p: p, ok: ok}
+}
+
+type madeAt interface{ MadeAt() Place }
+
+func placeMade(err error) (place, bool) {
+	var found Place
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if m, ok := e.(madeAt); ok && m.MadeAt().ok {
+			found = m.MadeAt()
+		}
+	}
+	return found.p, found.ok
 }

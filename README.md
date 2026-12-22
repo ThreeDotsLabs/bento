@@ -47,9 +47,8 @@ and runs on macOS and Linux.
 brew install --cask threedotslabs/tap/bento
 ```
 
-Or download [Bento-arm64.zip](https://bento.threedots.tech/dl/latest/Bento-arm64.zip),
-unpack it, and move `Bento.app` to Applications. Intel Macs aren't
-supported.
+Or download [Bento-arm64.dmg](https://bento.threedots.tech/dl/latest/Bento-arm64.dmg),
+open it, and drag Bento to Applications. Intel Macs aren't supported.
 
 **Linux** (amd64 and arm64, Wayland or X11, glibc 2.28 or later):
 

@@ -32,10 +32,16 @@ func (u *UI) sendDelete(wt core.ID, paths []string, do func(), cmds []core.Comma
 }
 
 func (u *UI) sendGuarded(verb string, wt core.ID, paths []string, do func(), cmds []core.Command) {
+	u.sendGuardedOf(verb, func(st *codeview.EditorState) bool {
+		return st.Wt == wt && slices.ContainsFunc(paths, func(p string) bool { return core.Under(st.Path, p) })
+	}, do, cmds)
+}
+
+func (u *UI) sendGuardedOf(verb string, of func(*codeview.EditorState) bool, do func(), cmds []core.Command) {
 	var bufs []codeview.UnsavedBuffer
 	for _, b := range u.Unsaved() {
 		st := b.St
-		if st.Wt != wt || !slices.ContainsFunc(paths, func(p string) bool { return core.Under(st.Path, p) }) {
+		if !of(st) {
 			continue
 		}
 		if u.Unanswered(st) {

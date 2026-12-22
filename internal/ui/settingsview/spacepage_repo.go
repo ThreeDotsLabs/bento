@@ -156,7 +156,7 @@ func (u *SettingsView) repoAnswered(gtx layout.Context, sp core.Space, n core.No
 		u.RunCommand(n.Actions[0].Cmd)
 		u.ForgetSpaceRead(sp.ID)
 	case press.Next == "restart":
-		u.Sink().Push(core.RestartAgents{PaneIDs: panes, Later: true})
+		u.Sink().Push(core.RestartAgents{PaneIDs: panes, Later: true, From: core.RestartFromChange})
 		u.Sink().Push(core.DismissNotice{ID: n.ID})
 	}
 	return dims

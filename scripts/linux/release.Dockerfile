@@ -7,7 +7,7 @@
 # 2026-12-16: a tag can be pointed elsewhere, a digest can't.
 FROM golang:1.26-bookworm@sha256:3b99e9aac875be108f84977411858dff8155b1ee26f154a4c025139f7b3353ff
 RUN dpkg --add-architecture amd64 && dpkg --add-architecture arm64 && apt-get update && apt-get install -y --no-install-recommends \
-      pkg-config git xz-utils curl ca-certificates file squashfs-tools \
+      pkg-config git xz-utils curl ca-certificates file squashfs-tools pigz \
       libwayland-dev:amd64 libx11-dev:amd64 libx11-xcb-dev:amd64 libxkbcommon-x11-dev:amd64 libxkbcommon-dev:amd64 \
       libgles2-mesa-dev:amd64 libegl1-mesa-dev:amd64 libxcursor-dev:amd64 libvulkan-dev:amd64 \
       libwayland-dev:arm64 libx11-dev:arm64 libx11-xcb-dev:arm64 libxkbcommon-x11-dev:arm64 libxkbcommon-dev:arm64 \
@@ -35,3 +35,9 @@ RUN mkdir -p /opt/appimage && cd /opt/appimage && \
     curl -fsSL $base/runtime-aarch64 -o runtime-arm64 && \
     echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime-amd64" | sha256sum -c - && \
     echo "00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444  runtime-arm64" | sha256sum -c -
+# nfpm, which packs the .deb and .rpm (packages.sh), at the version
+# nfpm/go.mod pins and go.sum verifies: built once with the image instead
+# of in every release.
+COPY nfpm/go.mod nfpm/go.sum /opt/nfpm/
+RUN cd /opt/nfpm && GOFLAGS=-buildvcs=false CGO_ENABLED=0 go build -trimpath -o /usr/local/bin/nfpm github.com/goreleaser/nfpm/v2/cmd/nfpm && \
+    go clean -cache -modcache

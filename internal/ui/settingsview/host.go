@@ -140,6 +140,7 @@ type Host interface {
 	CopyLinkWords(c *uiview.SignInControls, now time.Time) string
 	DangerButton(gtx layout.Context, c *widget.Clickable, id string, label string) layout.Dimensions
 	DisabledButton(gtx layout.Context, id string, label string, why string) layout.Dimensions
+	SmallDisabledButton(gtx layout.Context, id string, label string, why string) layout.Dimensions
 	MoveOutButton(gtx layout.Context, pane core.ID) layout.Dimensions
 	StartOutShown(pane core.ID) bool
 	CancelStartSheet(pane core.ID)
@@ -256,6 +257,7 @@ type Host interface {
 	ReduceMotion() bool
 	RefocusConcierge()
 	RefreshInstalledAgents()
+	NoteAgentInstallDrawn(word string)
 	ReposKnown() bool
 	Restart(panes []core.ID, how core.PendingRestart)
 	RestartLacksAction(pane core.Pane, ag core.Agent) (uiview.StripAction, bool)

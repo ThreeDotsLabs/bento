@@ -145,7 +145,7 @@ func (a *App) commitTabRow(sc toolScope, row core.ApprovalItem, p map[string]str
 		return row, err
 	}
 	if wt.Removing {
-		return row, fmt.Errorf("%s is being removed: nothing opens in it", wt.DisplayName())
+		return row, busyNow(fmt.Errorf("%s is being removed: nothing opens in it", wt.DisplayName()))
 	}
 	if a.noGitAt(wt.ID) {
 		return row, fmt.Errorf("%s has no git repository to find %s in", wt.DisplayName(), p[core.TabParamCommit])

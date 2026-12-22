@@ -20,29 +20,30 @@ import (
 )
 
 type NewSpaceDraft struct {
-	makeFolder                  bool
-	base                        core.Sandbox
-	team                        bool
-	teamBy                      string
-	picked                      bool
-	link, dest                  string
-	held                        []core.Command
-	like                        *startLike
-	customize, startLike        widget.Clickable
-	likeMenu                    menus.Menu
-	likeBtn                     widget.Clickable
-	likeChangeMenu              menus.Menu
-	likeFileAsk                 bool
-	likeFileWhy                 string
-	likeFile                    widget.Editor
-	likeFileUse, likeFileCancel widget.Clickable
-	create, cancel              widget.Clickable
-	teamFile                    bool
-	agentPicked                 bool
-	agentStart                  string
-	agentMenu                   menus.Menu
-	repo                        draftRepo
-	inside                      draftInside
+	makeFolder                                      bool
+	base                                            core.Sandbox
+	team                                            bool
+	teamBy                                          string
+	picked                                          bool
+	link, dest                                      string
+	held                                            []core.Command
+	like                                            *startLike
+	customize, startLike                            widget.Clickable
+	likeMenu                                        menus.Menu
+	likeBtn                                         widget.Clickable
+	likeChangeMenu                                  menus.Menu
+	likeFileAsk                                     bool
+	likeFileWhy                                     string
+	likeFile                                        widget.Editor
+	likeFileUse, likeFileCancel                     widget.Clickable
+	create, cancel                                  widget.Clickable
+	teamFile                                        bool
+	agentPicked                                     bool
+	agentStart                                      string
+	agentMenu                                       menus.Menu
+	installGo, installCopy, installCheck, useDocker widget.Clickable
+	repo                                            draftRepo
+	inside                                          draftInside
 }
 
 func (u *SettingsView) draftRoot(d SettingsDialog) string {
@@ -159,6 +160,9 @@ func (u *SettingsView) draftPending(d SettingsDialog, path string) []core.Comman
 	sp.Path = path
 	if f.RunChanged() {
 		out = append(out, f.runCommand())
+	}
+	if f.RunNameChanged() {
+		out = append(out, f.runNameCommand())
 	}
 	out = append(out, d.Review().commands(sp.ID)...)
 	out = append(out, d.Sandbox().commands(sp.ID)...)

@@ -13,38 +13,52 @@ key=${PACKAGES_PUBLIC_KEY:-$src/bento-packages.asc}
 	echo "packages.sh: no public key at $key: give another with PACKAGES_PUBLIC_KEY" >&2
 	exit 1
 }
-export GOFLAGS=-buildvcs=false CGO_ENABLED=0
-go -C "$src/nfpm" mod verify
-go -C "$src/nfpm" build -trimpath -o /tmp/nfpm github.com/goreleaser/nfpm/v2/cmd/nfpm
+# nfpm comes with release.Dockerfile's image.
+nfpm=/usr/local/bin/nfpm
+
+# deb <arch> <dir> and rpm <arch> <dir>: nfpm packs dir's files as
+# nfpm.yaml names them.
+pack() {
+	(cd "$3" && NFPM_ARCH=$2 NFPM_VERSION=$version "$nfpm" package -f nfpm.yaml -p "$1" -t "/dist/bento-linux-$2.$1")
+}
+
+# appimage <arch> <dir>: the runtime with the program's folder behind
+# it, as a squashfs. AppRun is bento itself: it carries no libraries,
+# the ones it links are on every desktop.
+appimage() {
+	app=$2-AppDir
+	mkdir -p "$app/usr/bin" "$app/usr/share/doc/bento"
+	install -m 0755 "$2/bento" "$app/usr/bin/bento"
+	ln -s usr/bin/bento "$app/AppRun"
+	sed 's|^Exec=.*|Exec=bento|' "$src/package/bento.desktop" >"$app/bento.desktop"
+	cp "$2/bento.png" "$app/bento.png"
+	ln -s bento.png "$app/.DirIcon"
+	cp "$2/THIRD_PARTY_NOTICES.txt" "$app/usr/share/doc/bento/"
+	mksquashfs "$app" "$2-app.squashfs" -root-owned -noappend -quiet -no-progress -comp zstd
+	cat "/opt/appimage/runtime-$1" "$2-app.squashfs" >"/dist/bento-linux-$1.AppImage"
+	chmod 0755 "/dist/bento-linux-$1.AppImage"
+}
 
 for arch in ${ARCHES:-amd64 arm64}; do
 	dir=/tmp/package-$arch
-	rm -rf "$dir" && mkdir -p "$dir"
+	rm -rf "$dir" "$dir-AppDir" "$dir-app.squashfs" && mkdir -p "$dir"
 	tar -C "$dir" -xzf "/dist/bento-linux-$arch.tar.gz"
 	cp "$src"/package/* "$dir/"
 	cp "$key" "$dir/bento-packages.asc"
 	cp /src/internal/appicon/icon.png "$dir/bento.png"
 	echo deb >"$dir/marker.deb"
 	echo rpm >"$dir/marker.rpm"
-	for kind in deb rpm; do
-		(cd "$dir" && NFPM_ARCH=$arch NFPM_VERSION=$version \
-			/tmp/nfpm package -f nfpm.yaml -p $kind -t "/dist/bento-linux-$arch.$kind")
-	done
-
-	# An AppImage is the runtime with the program's folder behind it, as a
-	# squashfs. AppRun is bento itself: it carries no libraries, the ones
-	# it links are on every desktop.
-	app=$dir/AppDir
-	mkdir -p "$app/usr/bin" "$app/usr/share/doc/bento"
-	install -m 0755 "$dir/bento" "$app/usr/bin/bento"
-	ln -s usr/bin/bento "$app/AppRun"
-	sed 's|^Exec=.*|Exec=bento|' "$src/package/bento.desktop" >"$app/bento.desktop"
-	cp "$dir/bento.png" "$app/bento.png"
-	ln -s bento.png "$app/.DirIcon"
-	cp "$dir/THIRD_PARTY_NOTICES.txt" "$app/usr/share/doc/bento/"
-	mksquashfs "$app" "$dir/app.squashfs" -root-owned -noappend -quiet -no-progress -comp zstd
-	cat "/opt/appimage/runtime-$arch" "$dir/app.squashfs" >"/dist/bento-linux-$arch.AppImage"
-	chmod 0755 "/dist/bento-linux-$arch.AppImage"
-	rm -rf "$dir"
+	# The three read the same files and write their own: side by side,
+	# they take as long as the .deb's compression.
+	pack deb "$arch" "$dir" &
+	deb=$!
+	pack rpm "$arch" "$dir" &
+	rpm=$!
+	appimage "$arch" "$dir" &
+	img=$!
+	wait $deb
+	wait $rpm
+	wait $img
+	rm -rf "$dir" "$dir-AppDir" "$dir-app.squashfs"
 done
 ls -l /dist

@@ -30,6 +30,8 @@ func (a *App) handleRemEnvs(now time.Time, e core.Event) {
 		a.askRemoveServerAnyway(ev.ID)
 	case core.RemEnvChatGPTSignInAsked:
 		a.HandOverRemEnvKey(ev.ID, ev.Account)
+	case core.RemEnvOpencodeSignOutAsked:
+		a.signOutRemEnvOpencode(a.now(), ev.ID)
 	case core.RemEnvStartAsked:
 		a.remEnvStartAsked(ev)
 	case core.RemEnvUpdateWaitStopped:
@@ -143,6 +145,7 @@ func (a *App) checkRemEnvSignIn(h core.RemEnv) {
 		if api, release, err := a.remEnvAPI(h); err == nil {
 			defer release()
 			a.checkKeys(ctx, api, h, accounts, false)
+			a.checkRemEnvOpencode(ctx, api, h)
 		}
 	})
 }

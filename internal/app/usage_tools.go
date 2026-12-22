@@ -270,7 +270,7 @@ func (a *App) usageAgentOut(ag core.Agent, now time.Time) usageAgentOut {
 		o.AsReported = "in a remote environment: " + s.RemEnvReportsWords(h) + "; this Mac can't check it"
 	}
 	if p, lim, account, ok := s.AgentPart(ag.ID, now); ok {
-		o.Part, o.Week, o.Account = round1(p), core.WeekWords(lim), s.AccountName(account)
+		o.Part, o.Week, o.Account = round1(p), s.WeekWordsOn(account, lim), s.AccountName(account)
 	}
 	if p, _, _, ok := s.AgentUsedWithin(ag.ID, time.Hour, now); ok {
 		o.LastHour = round1(p)
@@ -713,7 +713,7 @@ func (a *App) budgetLets(ch budgetChange, who, old, value string, now time.Time)
 	}
 	if ch.owner.Kind == core.BudgetOfAgent {
 		if p, lim, account, ok := s.AgentPart(ch.owner.ID, now); ok {
-			lets += fmt.Sprintf(", on %s (%s: %s used so far%s)", s.AccountName(account), core.WeekWords(lim), core.UsedPercent(p), s.AgentPartMark(ch.owner.ID))
+			lets += fmt.Sprintf(", on %s (%s: %s used so far%s)", s.AccountName(account), s.WeekWordsOn(account, lim), core.UsedPercent(p), s.AgentPartMark(ch.owner.ID))
 		}
 		return lets + ". No other agent changes."
 	}

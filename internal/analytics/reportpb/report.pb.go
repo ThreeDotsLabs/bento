@@ -2297,6 +2297,7 @@ type Timings struct {
 	AgentStoppedMovingToMac                                *Spread                `protobuf:"bytes,20,opt,name=agent_stopped_moving_to_mac,json=agentStoppedMovingToMac,proto3" json:"agent_stopped_moving_to_mac,omitempty"`
 	AgentStoppedMovingRemoteEnvironmentToRemoteEnvironment *Spread                `protobuf:"bytes,21,opt,name=agent_stopped_moving_remote_environment_to_remote_environment,json=agentStoppedMovingRemoteEnvironmentToRemoteEnvironment,proto3" json:"agent_stopped_moving_remote_environment_to_remote_environment,omitempty"`
 	AgentReady                                             *Spread                `protobuf:"bytes,22,opt,name=agent_ready,json=agentReady,proto3" json:"agent_ready,omitempty"`
+	AgentLeftUnprompted                                    *Spread                `protobuf:"bytes,23,opt,name=agent_left_unprompted,json=agentLeftUnprompted,proto3" json:"agent_left_unprompted,omitempty"`
 	unknownFields                                          protoimpl.UnknownFields
 	sizeCache                                              protoimpl.SizeCache
 }
@@ -2480,6 +2481,13 @@ func (x *Timings) GetAgentStoppedMovingRemoteEnvironmentToRemoteEnvironment() *S
 func (x *Timings) GetAgentReady() *Spread {
 	if x != nil {
 		return x.AgentReady
+	}
+	return nil
+}
+
+func (x *Timings) GetAgentLeftUnprompted() *Spread {
+	if x != nil {
+		return x.AgentLeftUnprompted
 	}
 	return nil
 }
@@ -2793,7 +2801,7 @@ const file_bento_reports_v1_report_proto_rawDesc = "" +
 	"\x05stack\x18\x02 \x03(\v2!.bento.reports.v1.BentoSourceLineR\x05stack\"N\n" +
 	"\x03Bug\x121\n" +
 	"\x02at\x18\x01 \x01(\v2!.bento.reports.v1.BentoSourceLineR\x02at\x12\x14\n" +
-	"\x05times\x18\x02 \x01(\rR\x05times\"\x93\x0e\n" +
+	"\x05times\x18\x02 \x01(\rR\x05times\"\xe1\x0e\n" +
 	"\aTimings\x125\n" +
 	"\tapp_start\x18\x01 \x01(\v2\x18.bento.reports.v1.SpreadR\bappStart\x125\n" +
 	"\tapp_ready\x18\x02 \x01(\v2\x18.bento.reports.v1.SpreadR\bappReady\x129\n" +
@@ -2820,7 +2828,8 @@ const file_bento_reports_v1_report_proto_rawDesc = "" +
 	"\x1bagent_stopped_moving_to_mac\x18\x14 \x01(\v2\x18.bento.reports.v1.SpreadR\x17agentStoppedMovingToMac\x12\x97\x01\n" +
 	"=agent_stopped_moving_remote_environment_to_remote_environment\x18\x15 \x01(\v2\x18.bento.reports.v1.SpreadR6agentStoppedMovingRemoteEnvironmentToRemoteEnvironment\x129\n" +
 	"\vagent_ready\x18\x16 \x01(\v2\x18.bento.reports.v1.SpreadR\n" +
-	"agentReady\"\xb3\x02\n" +
+	"agentReady\x12L\n" +
+	"\x15agent_left_unprompted\x18\x17 \x01(\v2\x18.bento.reports.v1.SpreadR\x13agentLeftUnprompted\"\xb3\x02\n" +
 	"\x06Spread\x12(\n" +
 	"\x10under_one_second\x18\x01 \x01(\rR\x0eunderOneSecond\x12/\n" +
 	"\x14one_to_three_seconds\x18\x02 \x01(\rR\x11oneToThreeSeconds\x12/\n" +
@@ -3090,16 +3099,17 @@ var file_bento_reports_v1_report_proto_depIdxs = []int32{
 	37,
 	37,
 	37,
+	37,
 	39,
 	39,
 	39,
 	44,
 	16,
 	17,
+	75,
 	74,
-	73,
-	73,
-	73,
+	74,
+	74,
 	0,
 }
 

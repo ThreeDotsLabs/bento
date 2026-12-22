@@ -115,7 +115,7 @@ func (u *ShipView) PlanRow(gtx layout.Context, card core.ApprovalCard, it core.A
 					if !card.Open() {
 						return layout.Dimensions{}
 					}
-					return u.TickBox(&r.Tick, id+":tick", !it.Off).Layout(gtx)
+					return u.TickBox(&r.Tick, id+":tick", !it.Off, kit.NoWords("a press on the line opens the row")).Layout(gtx)
 				})
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

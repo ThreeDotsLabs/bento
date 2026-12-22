@@ -264,6 +264,8 @@ type UI struct {
 	pendingCopy       string
 	lastCopy          string
 	repos             RepoTool
+	repoReads         func(read func())
+	repoCache         map[string]*cachedRepo
 	spaceConfig       settingsview.SpaceConfigSource
 	sandbox           settingsview.SandboxSource
 	remEnvSrc         RemEnvSource
@@ -306,6 +308,7 @@ type UI struct {
 	freshHint freshHint
 	dirtyHint dirtyHint
 
+	installs                   installsSeen
 	fields, fieldsPrev         map[event.Tag]fieldPlace
 	treeFilters                map[string]*uiview.TreeFilter
 	filterKeys, filterKeysPrev *uiview.TreeFilter
@@ -489,6 +492,7 @@ func (u *UI) Row(id core.ID) *windowview.RowState {
 
 func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	u.frameN++
+	u.dropStartPictures()
 	u.WindowView.Late.NextFrame()
 	u.takePickedAppearance()
 	u.syncAppearance()
@@ -524,6 +528,7 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	u.dirtyHint.drawn = false
 	u.fieldsPrev, u.fields = u.fields, u.fieldsPrev
 	clear(u.fields)
+	u.reportEndedInstalls()
 	u.filterKeysPrev, u.filterKeys = u.filterKeys, nil
 	if a := u.pendingAction; a != "" {
 		u.pendingAction = ""

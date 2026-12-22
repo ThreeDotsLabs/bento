@@ -106,7 +106,7 @@ func (a *App) wakeSentTo() {
 		}
 		st, ok := a.boot.stills[ag.PaneID]
 		typed := ok && st.HasTyped()
-		if len(ag.Outbox) == 0 && !typed {
+		if len(ag.Outbox) == 0 && !ag.ResumeWaits() && !typed {
 			continue
 		}
 		if a.State.WakeRefused(ag.PaneID) != "" {
@@ -210,7 +210,7 @@ func (a *App) stillOf(paneID core.ID) {
 		return
 	}
 	if a.startSaidByBento(s) {
-		kept := a.loadScreen(paneID)
+		kept := a.loadScreen(paneID, a.keptTermOf(paneID))
 		if kept == nil {
 			return
 		}

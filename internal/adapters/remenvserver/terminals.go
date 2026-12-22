@@ -512,6 +512,10 @@ func (t *terminal) readAtSized(pos uint64, dst []byte, sized bool) (n int, next,
 }
 
 func (t *terminal) attach() (wake chan struct{}, pos, old uint64, modes []byte, startSize [2]uint32) {
+	return t.attachFrom(nil)
+}
+
+func (t *terminal) attachFrom(from *uint64) (wake chan struct{}, pos, old uint64, modes []byte, startSize [2]uint32) {
 	c := t.subscribe()
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -520,7 +524,35 @@ func (t *terminal) attach() (wake chan struct{}, pos, old uint64, modes []byte, 
 	if t.unseen {
 		t.unseen, old = false, pos
 	}
-	return c, pos, old, t.gone.replay(), t.startSize
+	modes, startSize = t.gone.replay(), t.startSize
+	if from != nil && *from > pos && *from <= t.total {
+		pos = *from
+		old = max(old, pos)
+		modes, startSize = t.modesAt(pos), t.sizeAt(pos)
+	}
+	return c, pos, old, modes, startSize
+}
+
+func (t *terminal) modesAt(pos uint64) []byte {
+	m := *t.gone
+	for at := t.ringStart(); at < pos; {
+		from := int(at % ringSize)
+		n := min(int(pos-at), ringSize-from)
+		m.scan(t.ring[from : from+n])
+		at += uint64(n)
+	}
+	return m.replay()
+}
+
+func (t *terminal) sizeAt(pos uint64) [2]uint32 {
+	size := t.startSize
+	for _, e := range t.sizes {
+		if e.pos > pos {
+			break
+		}
+		size = [2]uint32{e.cols, e.rows}
+	}
+	return size
 }
 
 func (t *terminal) subscribe() chan struct{} {
@@ -685,11 +717,27 @@ func (s *Server) serveStream(c net.Conn, br *bufio.Reader) {
 		defer wmu.Unlock()
 		return remenvapi.WriteFrame(c, f)
 	}
-	wake, pos, old, modes, startSize := t.attach()
+	var from *uint64
+	if at.From != nil {
+		v := at.GetFrom()
+		from = &v
+	}
+	wake, pos, old, modes, startSize := t.attachFrom(from)
 	defer t.detach(wake)
+	modesFrame := func(m []byte) *remenvv1.ServerFrame {
+		if at.GetPositions() {
+			return &remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_Modes{Modes: m}}
+		}
+		return &remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_Output{Output: m}}
+	}
 	printedBefore := t.printed() > 0
 	replay := old > pos
-	if err := write(&remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_Opened{Opened: &remenvv1.Opened{TerminalId: t.id, Replay: replay}}}); err != nil {
+	opened := &remenvv1.Opened{TerminalId: t.id, Replay: replay}
+	if at.GetPositions() {
+		start := pos
+		opened.Start = &start
+	}
+	if err := write(&remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_Opened{Opened: opened}}); err != nil {
 		return
 	}
 	var lastReplaySize [2]uint32
@@ -700,7 +748,7 @@ func (s *Server) serveStream(c net.Conn, br *bufio.Reader) {
 		}
 	}
 	if len(modes) > 0 {
-		if err := write(&remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_Output{Output: modes}}); err != nil {
+		if err := write(modesFrame(modes)); err != nil {
 			return
 		}
 	}
@@ -782,7 +830,7 @@ func (s *Server) serveStream(c net.Conn, br *bufio.Reader) {
 				}
 			}
 			if len(modes) > 0 {
-				if err := write(&remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_Output{Output: modes}}); err != nil {
+				if err := write(modesFrame(modes)); err != nil {
 					return
 				}
 			}

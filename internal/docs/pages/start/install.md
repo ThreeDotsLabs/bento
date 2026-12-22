@@ -32,7 +32,7 @@ Homebrew installs `Bento.app` and the `bento` command:
 brew install --cask threedotslabs/tap/bento
 ```
 
-Without Homebrew, download [Bento-arm64.zip](https://bento.threedots.tech/dl/latest/Bento-arm64.zip), open it and move `Bento.app` to your Applications folder.
+Without Homebrew, download [Bento-arm64.dmg](https://bento.threedots.tech/dl/latest/Bento-arm64.dmg), open it and drag Bento to Applications. Then open it from there: Bento can’t update itself while it runs from the disk image.
 
 The app is signed and notarized by Apple, so it opens without a warning.
 
@@ -129,19 +129,19 @@ Open Bento from Applications or your desktop’s menu, or run `bento` in a termi
 
 The first window offers a short demo of Bento. You can skip it and watch it later from Help›​then Watch the Demo. After it, the **Welcome to Bento!** screen has two ways to set Bento up:
 
-* **Set Up with the Concierge**. The Concierge is an agent that sets up Bento for you. It asks where your project is and what its agents should reach, then puts the project on a list that you approve, so your first agent can start. Once that agent works, it offers notifications, keys and the look, once.
-* **Do it yourself**. Pick **New Space…** and choose a folder with a git repository, or paste a repository URL and Bento clones it.
+* **Do it manually**. Pick **New Space…** and choose a folder with a git repository, or paste a repository URL and Bento clones it.
+* **Set Up with the Concierge**. The Concierge is an agent that sets up Bento for you. It asks about your projects and how you work, then puts every change on one list that you approve.
 
 ## How Bento updates {#how-bento-updates}
 
 Bento checks for a new version every 30 minutes and shows an **Update** button when one is available. What the button does depends on how you installed Bento:
 
-| Installed with                             | Update                                                                                 |
-| ------------------------------------------ | -------------------------------------------------------------------------------------- |
-| Homebrew                                   | Runs `brew upgrade`, then offers **Restart to Update**                                 |
-| The Mac zip, the script or the archive     | Downloads the new version, checks its signature, then offers **Restart to Update**     |
-| AppImage                                   | Does the same and replaces the AppImage file you downloaded                            |
-| A Debian, Fedora, openSUSE or Arch package | Opens a terminal tab with the update command prefilled. Run it and enter your password |
+| Installed with                                | Update                                                                                 |
+| --------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Homebrew                                      | Runs `brew upgrade`, then offers **Restart to Update**                                 |
+| The Mac disk image, the script or the archive | Downloads the new version, checks its signature, then offers **Restart to Update**     |
+| AppImage                                      | Does the same and replaces the AppImage file you downloaded                            |
+| A Debian, Fedora, openSUSE or Arch package    | Opens a terminal tab with the update command prefilled. Run it and enter your password |
 
 If your system updates the package first, Bento notices and offers **Restart to Update**.
 
@@ -152,7 +152,7 @@ Quit Bento, then remove it the way you installed it:
 | Installed with            | Remove                                                            |
 | ------------------------- | ----------------------------------------------------------------- |
 | Homebrew                  | `brew uninstall --cask bento`                                     |
-| The Mac zip               | Move `Bento.app` from Applications to the Trash                   |
+| The Mac disk image        | Move `Bento.app` from Applications to the Trash                   |
 | The script or the archive | `rm ~/.local/bin/bento ~/.local/share/applications/bento.desktop` |
 | Debian, Ubuntu            | `sudo apt purge bento`                                            |
 | Fedora                    | `sudo dnf remove bento`                                           |

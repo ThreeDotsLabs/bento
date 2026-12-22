@@ -9,6 +9,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
@@ -273,8 +275,8 @@ func (a *App) requestApproval(ctx context.Context, caller concierge.Caller, raw 
 			}
 			switch {
 			case card.Open() || card.Running() || card.State == core.CardRevising && card.Delivered:
+				back := card.TakenBack
 				if !card.Running() {
-					back := card.TakenBack
 					if left := a.unlistedRows(caller.ID, args.Rows); len(left) > 0 {
 						refused = fmt.Errorf("rows staged but not listed: %s: list every row, in the order they run", strings.Join(left, ", "))
 						return
@@ -284,6 +286,12 @@ func (a *App) requestApproval(ctx context.Context, caller concierge.Caller, raw 
 					}
 					card, _ = a.State.Card(card.ID)
 					a.seeShipDisk(card)
+				}
+				if caller.ID == core.CallerConcierge {
+					answer = a.askedConcierge(now, card)
+					return
+				}
+				if !card.Running() {
 					switch {
 					case back:
 						a.apply(now, core.CallerTold{CardID: card.ID, TakenBack: true})
@@ -293,7 +301,7 @@ func (a *App) requestApproval(ctx context.Context, caller concierge.Caller, raw 
 						a.apply(now, core.CallerTold{CardID: card.ID, UserWrote: card.UserWrote})
 						answer = a.userWroteAnswer(card)
 						return
-					case card.PullUntold() && caller.Agent():
+					case card.PullUntold():
 						a.apply(now, core.ShipPullTold{CardID: card.ID, Resolving: true})
 						card, _ = a.State.Card(card.ID)
 						answer = a.pullAnswer(card)
@@ -302,7 +310,7 @@ func (a *App) requestApproval(ctx context.Context, caller concierge.Caller, raw 
 						a.apply(now, core.ShipPullTold{CardID: card.ID})
 					}
 					left = a.awayAfter() - now.Sub(card.WaitingSince)
-					if !holds && caller.Agent() && left <= 0 {
+					if !holds && left <= 0 {
 						a.apply(now, core.CallerAway{CardID: card.ID})
 						answer = awayAnswer
 						return
@@ -347,13 +355,30 @@ func (a *App) requestApproval(ctx context.Context, caller concierge.Caller, raw 
 	if holds {
 		return a.holdApproval(ctx, cardID, wait, say, words)
 	}
-	return a.heartbeat(ctx, caller, cardID, wait, left)
+	return a.heartbeat(ctx, cardID, wait, left)
+}
+
+func (a *App) askedConcierge(now time.Time, card core.ApprovalCard) string {
+	if card.TakenBack || wroteUntold(card) {
+		a.apply(now, core.CallerTold{CardID: card.ID, TakenBack: card.TakenBack, UserWrote: card.UserWrote})
+	}
+	a.apply(now, core.CallerAway{CardID: card.ID})
+	if card.Running() {
+		where, _ := a.State.ApplyingWords(card, now)
+		return stepSaid(stepApplying, "where", where)
+	}
+	step := stepAsked
+	if card.ReadsFolders() {
+		step = stepAskedRead
+	}
+	words := oswords.Say(stepSaid(step, "proposal", strconv.Itoa(max(card.Proposal, 1)), "button", card.ActionLabel()))
+	if card.TakenBack {
+		words = takenBackWords + " " + words
+	}
+	return words
 }
 
 func (a *App) holdsApproval(caller core.ID) bool {
-	if caller == core.CallerConcierge {
-		return agent.CanBackgroundToolResults(a.State.ConciergeKind())
-	}
 	ag, ok := a.State.AgentForPane(caller)
 	return ok && agent.CanBackgroundToolResults(core.AgentKind(ag.Name))
 }
@@ -370,11 +395,7 @@ func (a *App) approvalWords(card core.ApprovalCard) string {
 		return "bento is applying your approved card: " + where
 	}
 	n := len(card.Items)
-	words := "Waiting for you in bento: approve your card · " + plural(n, "row", "rows")
-	if card.Caller == core.CallerConcierge {
-		return words
-	}
-	words += " · on this agent's tab"
+	words := "Waiting for you in bento: approve your card · " + plural(n, "row", "rows") + " · on this agent's tab"
 	if k, ok := a.State.KeyBound(string(keymap.NextBlocked)); ok {
 		words += " (" + k + " goes to it)"
 	}
@@ -458,9 +479,9 @@ func (a *App) holdApproval(ctx context.Context, cardID core.ID, woken chan struc
 	}
 }
 
-func (a *App) heartbeat(ctx context.Context, caller concierge.Caller, cardID core.ID, wait chan struct{}, left time.Duration) (any, error) {
+func (a *App) heartbeat(ctx context.Context, cardID core.ID, wait chan struct{}, left time.Duration) (any, error) {
 	slice := a.approvalWait()
-	away := caller.Agent() && left > 0 && left <= slice
+	away := left > 0 && left <= slice
 	if away {
 		slice = left
 	}
@@ -631,6 +652,9 @@ type itemAsLeft struct {
 const reviseNext = "Answer each of the user's notes first, in your reply: what you change, or why nothing changes (they read it while the card waits). " +
 	"Then stage what changes (with refs; what the user edited stays) and call request_approval with rows and summary; with nothing to change, call it with summary alone."
 
+const conciergeReviseNext = "Stage what the user's notes change (with refs; what the user edited stays), then call request_approval with rows and summary; with nothing to change, call it with summary alone. " +
+	"Then end your turn with your message, the last text you write: an answer to each of their notes, what you changed or why nothing changes, and as its last line, in bold, what they press."
+
 func (a *App) deliverCard(id core.ID) any {
 	card, ok := a.State.Card(id)
 	if !ok {
@@ -658,6 +682,9 @@ func (a *App) deliverCard(id core.ID) any {
 	case core.CardRevising:
 		out.Decision, out.Note = "revise", card.Note
 		out.Next = reviseNext
+		if card.Caller == core.CallerConcierge {
+			out.Next = conciergeReviseNext
+		}
 		out.Comments = a.cardComments(card)
 		for _, it := range card.Items {
 			if it.Suggestion != "" {
@@ -669,6 +696,9 @@ func (a *App) deliverCard(id core.ID) any {
 			}
 			out.Card = append(out.Card, left)
 		}
+	}
+	if next, ok := a.addedStep(card); ok {
+		out.Next = next
 	}
 	if words, ok := card.FailedWords(); ok && card.State == core.CardDone {
 		f, _ := card.Failed()
@@ -701,6 +731,8 @@ func (a *App) deliverCard(id core.ID) any {
 				r.Result = "unticked by the user"
 				if card.State == core.CardRejected {
 					r.Result = "discarded by the user"
+				} else if it.Kind == core.KindFolderRead && it.Problem != "" {
+					r.Result, r.Error = "not allowed", it.Problem
 				}
 			case core.ResultNotRun:
 				r.Result, r.Error = "not run", it.Error

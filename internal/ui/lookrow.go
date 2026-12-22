@@ -340,7 +340,8 @@ func (u *UI) lookSettingRow(gtx layout.Context, card core.ApprovalCard, it core.
 		aside = append(aside, "yours")
 	}
 	row.Aside = strings.Join(aside, " · ")
-	row.Caution = cw.LookTicks && !it.Off && !team && (ch.Looser() || ch.Reach == core.ReachOutside || ch.Reach == core.ReachEvery)
+	widens := cw.LookTicks && !team && (ch.Looser() || ch.Reach == core.ReachOutside || ch.Reach == core.ReachEvery)
+	row.Caution, row.CautionRoom = widens && !it.Off, widens
 	if ch.ThisMac() || ch.Reach != "" || card.Caller == core.CallerConcierge {
 		row.Sub = words.Place
 	}

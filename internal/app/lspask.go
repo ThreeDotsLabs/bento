@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 )
 
 const askReady = 100 * time.Millisecond
@@ -21,7 +22,7 @@ func (a *App) askContext(id int, s *langSession, within time.Duration) (ctx cont
 	}
 	a.lang.cancels[id] = cancel
 	a.lang.mu.Unlock()
-	go func() {
+	crash.Go("waiting for "+s.adapter.Name(), func() {
 		t := time.NewTicker(askReady)
 		defer t.Stop()
 		var ready time.Duration
@@ -44,7 +45,7 @@ func (a *App) askContext(id int, s *langSession, within time.Duration) (ctx cont
 				}
 			}
 		}
-	}()
+	})
 	return ctx, func() {
 		cancel(context.Canceled)
 		a.lang.mu.Lock()

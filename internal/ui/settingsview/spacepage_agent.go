@@ -82,6 +82,10 @@ func (u *SettingsView) AgentPage(gtx layout.Context, p *SpacePage) {
 			Control: fieldAs(420, func(gtx layout.Context) layout.Dimensions {
 				return u.lookEditor(gtx, "field:run-command", &f.Run, "go run ./cmd/app", true)
 			})})
+		p.Row(uiview.SetRow{Key: "run-name", Label: "Run is called", Help: "Its name in menus. Empty: the command.",
+			Control: fieldAs(420, func(gtx layout.Context) layout.Dimensions {
+				return u.lookEditor(gtx, "field:run-name", &f.RunName, "Build and run", true)
+			})})
 		u.serversItGet(gtx, p, kind)
 		line := core.AgentToolsLine(sp.Name)
 		if !d.AgentTools().Value {

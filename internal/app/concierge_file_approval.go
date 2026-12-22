@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -21,15 +22,44 @@ func conciergeFilePermitKey(session, tool string, raw json.RawMessage) string {
 
 func (a *App) askConciergeProjectRead(ctx context.Context, call agent.MCPCall) []byte {
 	var args struct {
-		Space string `json:"space"`
+		Space  string `json:"space"`
+		Folder string `json:"folder"`
 	}
 	if json.Unmarshal(call.Input, &args) != nil {
 		return agent.AskDeny("invalid project-read arguments")
+	}
+	if strings.TrimSpace(args.Folder) != "" {
+		var allowed bool
+		var why string
+		if err := a.onLoop(ctx, func() { args.Space, allowed, why = a.folderReadHook(call, args.Folder) }); err != nil {
+			return agent.AskDeny("bento stopped waiting for this read")
+		}
+		switch {
+		case why != "":
+			return agent.AskDeny(why)
+		case allowed:
+			return agent.AskAllow()
+		}
 	}
 	if ok, why := a.askProjectRead(ctx, call, args.Space); !ok {
 		return agent.AskDeny(why)
 	}
 	return agent.AskAllow()
+}
+
+func (a *App) folderReadHook(call agent.MCPCall, folder string) (space string, allowed bool, why string) {
+	st, _ := a.State.ConciergeRuns()
+	if st.Files == core.FilesOff || call.SessionID == "" || call.SessionID != a.State.Concierge.SessionID {
+		return "", false, "the Concierge cannot read these files in this session"
+	}
+	_, sp, err := a.folderReadRoot(folder)
+	switch {
+	case err != nil:
+		return "", false, err.Error()
+	case sp.ID != "":
+		return string(sp.ID), false, ""
+	}
+	return "", true, ""
 }
 
 func (a *App) askProjectRead(ctx context.Context, call agent.MCPCall, spaceArg string) (allowed bool, why string) {

@@ -116,6 +116,7 @@ type taskField struct {
 	fromDefault                                                         string
 	base                                                                kit.Combo
 	baseDefault                                                         string
+	repoDir                                                             string
 	text                                                                widget.Editor
 	branch                                                              widget.Editor
 	images                                                              taskImages
@@ -654,6 +655,7 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 		u.ClosePopup()
 		return
 	}
+	u.takeTaskRepoLanded(f)
 	if f.focusNow {
 		f.focusNow = false
 		gtx.Execute(key.FocusCmd{Tag: f.taskTarget(f.focus)})

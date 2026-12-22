@@ -613,7 +613,7 @@ func (u *WindowView) discardedTold(card core.ApprovalCard) string {
 		return u.CardCallee(card) + " is told its request was discarded"
 	}
 	told := " will be told"
-	if card.Delivered {
+	if card.Told() {
 		told = " was told"
 	}
 	return u.CardCallee(card) + told + " nothing ran and to ask you before trying again"

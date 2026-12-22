@@ -26,10 +26,12 @@ Ghostty commit, kept in `third_party/libghostty`.
 
 Before anything goes out, the workflow checks what it built: Apple's
 signature and notarization on the zip people download, and the Linux
-signature by running the install script on the release's own files. It
-also installs each Linux package in clean containers of Debian, Ubuntu,
-Fedora, AlmaLinux and Arch, from the signed repository where there is
-one. The first check that fails stops the release.
+signature, by running the install script on the release's own files. If
+either check fails, nothing is released. After the release is out, the
+workflow installs each Linux package in clean containers of Debian,
+Ubuntu, Fedora, AlmaLinux, openSUSE and Arch, from the signed repository
+where there is one, and starts bento. A package that fails there marks
+the run as failed; the release stays out.
 
 Three things are not covered yet. The Linux build image installs Debian packages
 without pinned versions. Nobody rebuilds the prebuilt libghostty to

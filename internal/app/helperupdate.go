@@ -44,6 +44,9 @@ func helperUpdateOutcome(busy bool, up helper.Updated, err error) string {
 	case up.From == "":
 		return asked + ": nothing to do (none runs, or it runs this build)"
 	}
+	if up.Stays != "" {
+		return asked + ": it stays at the place it runs from: " + up.Stays
+	}
 	return asked + ": nothing done"
 }
 

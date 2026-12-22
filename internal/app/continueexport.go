@@ -82,7 +82,7 @@ func (a *App) conversationExportFor(caller core.ID, session string, own, target 
 		return nil
 	}
 	from, _, _, _ := a.State.ContinueEdge(caller)
-	if exportPlace(sp.ID, own, from) == exportPlace(dst.ID, target, dst.Sandbox) {
+	if a.exportPlace(sp.ID, own, from) == a.exportPlace(dst.ID, target, dst.Sandbox) {
 		return nil
 	}
 	facts, _ := core.FactsOf(kind)
@@ -90,7 +90,7 @@ func (a *App) conversationExportFor(caller core.ID, session string, own, target 
 	if s, ok := a.sessions.lookup(caller); ok {
 		e.server, _ = s.codex.(agent.ConversationExporter)
 	}
-	if name := agent.ServerConversationID(kind, session) + ".json"; own.RemEnv != "" && a.RemEnvConversationsDir != "" && filepath.IsLocal(name) && filepath.Base(name) == name {
+	if name := agent.ServerConversationID(kind, session) + ".json"; a.State.WorktreePlace(own).CopiesConversationsToThisMac() && a.RemEnvConversationsDir != "" && filepath.IsLocal(name) && filepath.Base(name) == name {
 		e.keptDir, e.kept = filepath.Join(a.RemEnvConversationsDir, string(own.RemEnv)), name
 	}
 	e.taken = a.takenAtStop(caller, session)
@@ -100,9 +100,9 @@ func (a *App) conversationExportFor(caller core.ID, session string, own, target 
 	return e
 }
 
-func exportPlace(space core.ID, wt core.Worktree, sb core.Sandbox) string {
+func (a *App) exportPlace(space core.ID, wt core.Worktree, sb core.Sandbox) string {
 	switch {
-	case wt.RemEnv != "":
+	case !a.State.WorktreePlace(wt).KeepsConversationsOnThisMac():
 		return "remote:" + string(wt.RemEnv) + ":" + wt.AgentFolder()
 	case !sb.On():
 		return "this-mac"

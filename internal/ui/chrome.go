@@ -719,7 +719,7 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 						prefs := u.state.Settings.UsagePrefs()
 						share := 0.0
 						if hasStatus && prefs.Shares {
-							share = u.state.WeeklyShare(core.UsageByAgent, agent.ID, u.now).Percent
+							share = u.state.AgentShare(agent.ID, u.now).Percent
 						}
 						segment := func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,

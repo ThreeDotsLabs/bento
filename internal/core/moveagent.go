@@ -1084,3 +1084,18 @@ func (a *applier) moveEmptyWorktree(c MoveEmptyWorktree) error {
 	}
 	return nil
 }
+
+func (s *State) MoveModelReach(paneID, remEnv ID, keyed []string) (model string, r OpencodeReach, ok bool) {
+	sp, _, _, found := s.Pane(paneID)
+	ag := s.agentByPane(paneID)
+	if !found || ag == nil || ag.Model == "" {
+		return "", OpencodeReach{}, false
+	}
+	if _, own := OwnProviderSignIn(AgentKindOfName(ag.Name)); !own {
+		return "", OpencodeReach{}, false
+	}
+	if h, ok := s.RemEnv(remEnv); ok {
+		return ag.Model, s.PaneReachOnRemEnv(paneID, h, ag.Model, keyed), true
+	}
+	return ag.Model, s.OpencodeModelReach(ag.Model, remEnv, sp.Sandbox.On(), keyed), true
+}

@@ -21,7 +21,10 @@ type TreeFilesCopied struct {
 	Count      int
 }
 
-type ShowInFinder struct{ Paths []string }
+type ShowInFinder struct {
+	Paths  []string
+	Beside string
+}
 
 type ShowInFinderRequested ShowInFinder
 

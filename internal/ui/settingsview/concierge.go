@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
@@ -31,6 +32,7 @@ type ConciergeSource interface {
 func (u *SettingsView) SetConciergeSource(s ConciergeSource) { u.ConciergeSrc = s }
 
 type ConciergeView struct {
+	CardWhole              bool
 	hints                  widget.Clickable
 	newChat                widget.Clickable
 	more                   widget.Clickable
@@ -273,7 +275,9 @@ func (u *SettingsView) ConciergeBody(gtx layout.Context) layout.Dimensions {
 	}
 	if card, ok := u.BarCard(core.CallerConcierge); ok && u.CardShown(card, gtx.Now) && !u.State().CardPreparing(card) {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Max.Y = gtx.Constraints.Max.Y * 6 / 10
+			if !v.CardWhole {
+				gtx.Constraints.Max.Y = gtx.Constraints.Max.Y * 6 / 10
+			}
 			if u.ConciergeFillsPane() {
 				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(uiview.ConciergeCardWide))
 			}
@@ -303,7 +307,7 @@ func (u *SettingsView) ConciergeBody(gtx layout.Context) layout.Dimensions {
 		}))
 	}
 	children = append(children, layout.Rigid(u.ConciergeAtOnce))
-	if out := u.State().Concierge.Outbox; len(out) > 0 {
+	if out := u.State().Concierge.Outbox; u.conciergeOutboxWaits() {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.conciergeOutboxText(gtx, out)
 		}))
@@ -347,7 +351,7 @@ func (u *SettingsView) ConciergeBody(gtx layout.Context) layout.Dimensions {
 		title = t
 	}
 	if u.State().Concierge.SettingUp() {
-		title = "Setting up bento"
+		title = "Setting up Bento"
 	}
 	sub := u.Area("concierge:title", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "· "+title).Layout)
 	return u.ToolWindowSub(gtx, "Concierge", sub, uiview.AreaConcierge, u.conciergeToolbar, func(gtx layout.Context) layout.Dimensions {
@@ -365,7 +369,7 @@ func (u *SettingsView) conciergeAsks() (urg [uiview.SlotKinds]int8, n int) {
 	if _, ok := u.SignInOf(core.CallerConcierge); ok {
 		urg[uiview.SlotSignIn] = uiview.SlotBlocks
 	}
-	if len(u.State().Concierge.Outbox) > 0 {
+	if u.conciergeOutboxWaits() {
 		urg[uiview.SlotOutbox] = uiview.SlotWaits
 	}
 	for _, v := range urg {
@@ -374,6 +378,24 @@ func (u *SettingsView) conciergeAsks() (urg [uiview.SlotKinds]int8, n int) {
 		}
 	}
 	return urg, n
+}
+
+const conciergeTyping = 3 * time.Second
+
+func (u *SettingsView) conciergeOutboxWaits() bool {
+	c := u.State().Concierge
+	if len(c.Outbox) == 0 {
+		return false
+	}
+	if c.Working || c.Unsent || u.ConciergeSrc.Concierge().State != concierge.Running {
+		return true
+	}
+	shows := c.Outbox[0].Created.Add(conciergeTyping)
+	if u.Now().Before(shows) {
+		u.WakeAt(shows)
+		return false
+	}
+	return true
 }
 
 func (u *SettingsView) ConciergeOutboxBar() uiview.SlotView {

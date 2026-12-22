@@ -545,6 +545,9 @@ func (u *UI) terminalFocused() bool {
 	if !ok || len(tab.Panes) == 0 {
 		return false
 	}
+	if v, _, card, ok := u.ShipTabView(); ok && v == core.ShipViewTerminal {
+		return u.Term.State(card.Caller).HadKeys
+	}
 	switch tab.Kind() {
 	case core.PaneDiff, core.PanePR, core.PaneEditor, core.PanePerf, core.PaneUsage, core.PaneWhatsNew, core.PaneFeedback, core.PaneSandboxes, core.PanePushed, core.PaneShip, core.PaneGitHub, core.PaneRemEnv, core.PaneCommit:
 		return false
@@ -1127,6 +1130,13 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 			u.WindowView.MoveSpace(&sp, delta)
 		}
 	case keymap.DeleteSelected:
+		if p, ok := u.scratchSelPath(); ok {
+			u.DeleteScratch(p)
+			break
+		}
+		if u.SpacesSelFile == windowview.ScratchesSel {
+			break
+		}
 		if u.deleteTreeSelection() {
 			break
 		}

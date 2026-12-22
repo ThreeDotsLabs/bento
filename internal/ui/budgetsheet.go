@@ -73,8 +73,8 @@ func (u *UI) budgetSheetSays(sh *budgetSheet) string {
 		return b.String()
 	}
 	b.WriteString(" Counts this agent and the subagents it starts.")
-	if p, lim, _, ok := s.AgentPart(sh.owner.ID, u.now); ok {
-		fmt.Fprintf(&b, " It has used %s of %s so far%s", core.UsedPercent(p), core.WeekWords(lim), usage.AgentPartMark(s, sh.owner.ID))
+	if p, lim, account, ok := s.AgentPart(sh.owner.ID, u.now); ok {
+		fmt.Fprintf(&b, " It has used %s of %s so far%s", core.UsedPercent(p), s.WeekWordsOn(account, lim), usage.AgentPartMark(s, sh.owner.ID))
 		if sh.period == core.BudgetInTotal {
 			b.WriteString(", and " + core.UsedPercent(s.AgentUsedInTotal(sh.owner.ID)) + " since it started")
 		}

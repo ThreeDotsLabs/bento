@@ -8,14 +8,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/files"
 )
 
 type OpencodeCredential struct {
@@ -31,13 +29,14 @@ type OpencodeSignIns interface {
 	ForgetCopies(context.Context, []string) (int, error)
 	ForgetKeyCopies(context.Context, []string) (int, error)
 	GiveStandIns(context.Context, []OpencodeCredential) (int, error)
+	ForgetStandInsBut(context.Context, []string) (int, error)
 }
 
 var _ OpencodeSignIns = (*OpencodeServer)(nil)
 
-func ReadThisMacsSignIns(ctx context.Context, _ Launch) ([]OpencodeCredential, error) {
-	home, _ := os.UserHomeDir()
-	return ExportOpencodeCredentials(ctx, Launch{Files: files.OS{}, AgentKind: core.AgentOpencode, Command: "opencode", Dir: home, Shell: os.Getenv("SHELL"),
+func ReadThisMacsSignIns(ctx context.Context, l Launch) ([]OpencodeCredential, error) {
+	home, _ := l.Files.UserHomeDir()
+	return ExportOpencodeCredentials(ctx, Launch{Files: l.Files, AgentKind: core.AgentOpencode, Command: "opencode", Dir: home, Shell: l.Files.Getenv("SHELL"),
 		HookURL: "http://127.0.0.1:1/hook/sign-ins"})
 }
 
@@ -183,6 +182,14 @@ func StandInOf(c OpencodeCredential) (OpencodeCredential, bool) {
 	return OpencodeCredential{ID: c.ID, IntegrationID: c.IntegrationID, Label: c.Label, Active: c.Active, Value: b}, true
 }
 
+func StandInIDs(stands []OpencodeCredential) []string {
+	ids := make([]string, 0, len(stands))
+	for _, s := range stands {
+		ids = append(ids, s.ID)
+	}
+	return ids
+}
+
 func StandInsOf(creds []OpencodeCredential) []OpencodeCredential {
 	var out []OpencodeCredential
 	for _, c := range creds {
@@ -228,6 +235,46 @@ func StandInID(authorization string) (string, bool) {
 
 func ThroughBentoConfig(body []byte) []byte {
 	return bytes.ReplaceAll(body, []byte(`"transport":"websocket"`), []byte(`"transport":"http"`))
+}
+
+func (s *OpencodeServer) giveStandInsAgain(ctx context.Context) (int, error) {
+	have, err := s.credentials(ctx)
+	if err != nil {
+		return 0, err
+	}
+	given := 0
+	for _, c := range have {
+		if !isStandIn(c) {
+			continue
+		}
+		if err := s.call(ctx, http.MethodDelete, "/api/credential/"+url.PathEscape(c.ID), nil, nil); err != nil {
+			return given, err
+		}
+		body := map[string]any{"id": c.ID, "integrationID": c.IntegrationID, "label": c.Label, "value": c.Value, "activate": c.Active}
+		if err := s.call(ctx, http.MethodPost, "/api/credential", body, nil); err != nil {
+			return given, err
+		}
+		given++
+	}
+	return given, nil
+}
+
+func (s *OpencodeServer) ForgetStandInsBut(ctx context.Context, keep []string) (int, error) {
+	have, err := s.credentials(ctx)
+	if err != nil {
+		return 0, err
+	}
+	gone := 0
+	for _, c := range have {
+		if !isStandIn(c) || slices.Contains(keep, c.ID) {
+			continue
+		}
+		if err := s.call(ctx, http.MethodDelete, "/api/credential/"+url.PathEscape(c.ID), nil, nil); err != nil {
+			return gone, err
+		}
+		gone++
+	}
+	return gone, nil
 }
 
 func (s *OpencodeServer) GiveStandIns(ctx context.Context, stands []OpencodeCredential) (int, error) {

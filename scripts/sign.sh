@@ -35,6 +35,13 @@ if [ "${RELEASE:-}" = 1 ]; then
 		echo "sign.sh: no Developer ID Application identity in the keychain: a release is signed with one (Xcode › Settings › Accounts › Manage Certificates › + › Developer ID Application)" >&2
 		exit 1
 	fi
+	case $path in
+	*.dmg)
+		# No program: no runtime, no entitlements.
+		codesign --force --sign "$identity" --identifier "$id" --timestamp "$path"
+		exit 0
+		;;
+	esac
 	# The entitlements go on the binary and on the bundle too: signing
 	# the bundle signs its main executable, bento, again.
 	set -- --options runtime --timestamp --entitlements "$(dirname "$0")/bento.entitlements"

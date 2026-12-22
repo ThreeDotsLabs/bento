@@ -20,6 +20,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/launchnote"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/opencodebin"
 )
 
@@ -234,7 +235,8 @@ func (c *boxControl) set(srv io.Closer, ctx context.Context) bool {
 func (a *App) attachBoxOpencode(s *sandboxStart, sess *session, id string, eng sandbox.Engine) {
 	paneID := s.paneID
 	l := agent.Launch{Files: a.Files, PaneID: paneID, AgentKind: core.AgentOpencode, Command: cmp.Or(s.command, "opencode"), Dir: s.startDir,
-		SessionID: s.sessionID, Resume: s.resume, ForkFrom: s.forkFrom, Model: a.opencodeStartModel(s.model, s.resume || s.forkFrom != ""), Effort: s.effort}
+		SessionID: s.sessionID, Resume: s.resume, ForkFrom: s.forkFrom, Model: a.opencodeStartModel(s.model, s.resume || s.forkFrom != ""), Effort: s.effort,
+		FallbackModels: a.opencodeFallbackModels(paneID), SignInsFirst: s.opencodeSignIns}
 	if s.forkFrom != "" {
 		l.Resume = false
 	}
@@ -296,7 +298,7 @@ func (a *App) boxOpencodeUp(paneID core.ID, sess *session, l agent.Launch, srv a
 		return
 	}
 	if err != nil {
-		err = opencodeContainerFailed(err, sess.screen())
+		err = a.opencodeStartFailed(sess, err)
 		a.apply(a.now(), startFailedKeeping(paneID, err))
 		a.agentStartFailed(paneID, err)
 		return
@@ -320,6 +322,17 @@ func ownSandboxCommand(command string) string {
 	}
 	fields[0] = filepath.Base(strings.Trim(fields[0], `"'`))
 	return strings.Join(fields, " ")
+}
+
+func (a *App) opencodeStartFailed(sess *session, err error) error {
+	return opencodeFailedWithNotes(err, sess.screen(), sess.launcherNotes())
+}
+
+func opencodeFailedWithNotes(err error, screen string, notes []launchnote.Note) error {
+	if n, ok := launchnote.Failed(notes); ok && n.Line != "" && strings.TrimSpace(screen) == "" {
+		screen = "bento-server: " + n.Line + "\n"
+	}
+	return opencodeContainerFailed(err, screen)
 }
 
 func opencodeContainerFailed(err error, screen string) error {

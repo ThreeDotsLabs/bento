@@ -14,7 +14,7 @@ Every commit on `main` and every release tag is signed by the maintainer who mad
 
 Everything the build pulls in from outside is pinned. GitHub Actions are pinned to a commit, the Go image to a digest, Zig and the Wayland headers to a SHA-256, the AppImage runtime to a SHA-256 too, and Go modules to `go.sum`, which `go mod verify` checks before each build. nfpm, which packs the `.deb` and the `.rpm`, is one of those modules and is built from source. libghostty is a static build of a pinned Ghostty commit, kept in `third_party/libghostty`.
 
-Before anything goes out, the workflow checks what it built: Apple’s signature and notarization on the zip people download, and the Linux signature by running the install script on the release’s own files. It also installs each Linux package in clean containers of Debian, Ubuntu, Fedora, AlmaLinux and Arch, from the signed repository where there is one. The first check that fails stops the release.
+Before anything goes out, the workflow checks what it built: Apple’s signature and notarization on the zip people download, and the Linux signature, by running the install script on the release’s own files. If either check fails, nothing is released. After the release is out, the workflow installs each Linux package in clean containers of Debian, Ubuntu, Fedora, AlmaLinux, openSUSE and Arch, from the signed repository where there is one, and starts bento. A package that fails there marks the run as failed; the release stays out.
 
 Three things are not covered yet. The Linux build image installs Debian packages without pinned versions. Nobody rebuilds the prebuilt libghostty to compare it with the copy in this repository. And nothing scans the dependencies for known vulnerabilities on every build.
 

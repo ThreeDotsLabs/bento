@@ -230,6 +230,13 @@ func (f *Fake) eraseInDisplay(mode int) {
 		for li := top; li < len(f.lines); li++ {
 			f.lines[li] = ""
 		}
+	case 3:
+		if f.alt {
+			return
+		}
+		f.lines = f.lines[top:]
+		f.cursorLine -= top
+		f.offset = 0
 	}
 }
 

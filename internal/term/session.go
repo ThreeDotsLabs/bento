@@ -50,7 +50,11 @@ type Session struct {
 	typeahead      []byte
 	scan           visibleScan
 	drew           atomic.Bool
+	kept           *Screen
+	at             uint64
+	counted        bool
 	still          bool
+	source         *Screen
 	tty            *os.File
 	pipe           *pipeTTY
 	progDone       chan struct{}
@@ -80,8 +84,12 @@ func (s *Session) Watch(w OutputWatcher) {
 }
 
 type Screen struct {
-	Cols, Rows int
-	VT         []byte
+	Cols, Rows           int
+	VT                   []byte
+	CursorRow, CursorCol int
+	HasCursor            bool
+	At                   uint64
+	Counted              bool
 }
 
 const placeholderClear = "\x1b[0m\x1b[H\x1b[2J\x1b[3J\x1b[?25h"
@@ -98,6 +106,7 @@ type Options struct {
 	Preload        []byte
 	OnlyEnv        bool
 	Placeholder    *Screen
+	Agent          bool
 	Waiting        func(waiting bool)
 	Ended          func()
 	Deliver        func(deliver func())
@@ -131,6 +140,7 @@ func Start(emu Emulator, opts Options) (*Session, error) {
 		_, _ = emu.Write(opts.Preload)
 	}
 	s := &Session{emu: emu, pty: f, cmd: cmd, started: make(chan struct{}), done: make(chan struct{}), waited: make(chan struct{}), onOutput: opts.OnOutput, cols: opts.Cols, rows: opts.Rows}
+	s.launcher.holds = opts.Agent
 	s.in.wake = make(chan struct{}, 1)
 	s.in.now = newPtyNow(f)
 	if opts.Placeholder != nil {
@@ -266,6 +276,7 @@ func StartFunc(emu Emulator, opts Options, prog Program) (*Session, error) {
 		_, _ = emu.Write(opts.Preload)
 	}
 	s := &Session{emu: emu, pty: ptmx, tty: tty, progDone: make(chan struct{}), done: make(chan struct{}), waited: make(chan struct{}), onOutput: opts.OnOutput, cols: opts.Cols, rows: opts.Rows}
+	s.launcher.holds = opts.Agent
 	s.in.wake = make(chan struct{}, 1)
 	s.in.now = newPtyNow(ptmx)
 	crash.Go("reading a terminal", s.readLoop)
@@ -303,6 +314,11 @@ func NewStill(emu Emulator, cols, rows int, screen *Screen) *Session {
 	s := &Session{emu: emu, still: true, done: make(chan struct{}), waited: make(chan struct{}), cols: cols, rows: rows}
 	if screen != nil {
 		drawPlaceholder(emu, *screen, cols, rows)
+		s.at, s.counted = screen.At, screen.Counted
+		if screen.Cols == cols && screen.Rows == rows {
+			src := *screen
+			s.source = &src
+		}
 	}
 	s.placeholder.Store(true)
 	return s
@@ -342,10 +358,19 @@ func (s *Session) endPlaceholder() []byte {
 		return nil
 	}
 	s.placeholder.Store(false)
+	s.kept = nil
 	_, _ = s.emu.Write([]byte(placeholderClear))
 	b := s.typeahead
 	s.typeahead = nil
 	return b
+}
+
+func (s *Session) showHeld() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if held := s.launcher.release(); len(held) > 0 {
+		_, _ = s.emu.Write(held)
+	}
 }
 
 func lookup(env []string, key string) string {
@@ -392,23 +417,29 @@ func (s *Session) readLoop() {
 
 func (s *Session) consume(p []byte) { s.consumeOld(p, false) }
 
-func (s *Session) consumeOld(p []byte, old bool) {
+func (s *Session) consumeOld(p []byte, old bool) { s.consumeAt(p, old, nil) }
+
+func (s *Session) consumeAt(p []byte, old bool, end *uint64) {
 	s.cmds.feed(p)
 	if w := s.watcher.Load(); w != nil {
 		w.w.Feed(p)
 	}
-	first := !s.drew.Load() && s.scan.visible(p)
+	s.mu.Lock()
+	draw := s.launcher.feed(p)
+	first := !s.drew.Load() && s.scan.visible(draw)
 	if first {
 		s.drew.Store(true)
+		draw = append(draw, s.launcher.programDrew()...)
 	}
-	s.launcher.feed(p, s.drew.Load())
-	s.mu.Lock()
 	var typeahead []byte
 	if first && s.placeholder.Load() {
 		typeahead = s.endPlaceholder()
 	}
 	start := time.Now()
-	_, _ = s.emu.Write(p)
+	_, _ = s.emu.Write(draw)
+	if end != nil {
+		s.at, s.counted = *end, true
+	}
 	resp := s.emu.Responses()
 	s.mu.Unlock()
 	s.emuNanos.Add(int64(time.Since(start)))
@@ -438,6 +469,7 @@ func (s *Session) wait() {
 	s.exitErr = err
 	s.endPlaceholder()
 	s.mu.Unlock()
+	s.showHeld()
 	close(s.waited)
 	if s.onOutput != nil {
 		s.onOutput()
@@ -617,6 +649,9 @@ func (s *Session) Resize(cols, rows int) error {
 	if !s.replaying {
 		s.emu.Resize(cols, rows)
 	}
+	if cols != s.cols || rows != s.rows {
+		s.source = nil
+	}
 	s.cols, s.rows = cols, rows
 	s.mu.Unlock()
 	if s.still {
@@ -689,11 +724,13 @@ func (s *Session) MouseReport(ev MouseReport) {
 func (s *Session) ClearScreen() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.source = nil
 	return s.emu.ClearScreen()
 }
 
 func (s *Session) Reset() {
 	s.mu.Lock()
+	s.source = nil
 	s.emu.Reset()
 	s.mu.Unlock()
 }

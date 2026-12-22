@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"cmp"
 	"image"
 	"image/color"
+	"strings"
 	"time"
 
 	"gioui.org/layout"
@@ -66,11 +68,36 @@ func (u *UI) runMenuItem(sp core.Space, wt core.Worktree) menus.MenuItem {
 	if sp.Run == "" {
 		return menus.MenuItem{Id: "run", Label: "Run", Disabled: true, Hint: "no run command: Space Settings › Agent"}
 	}
-	label := "Run"
-	if _, running := u.runOf(wt); running {
-		label = "Stop"
+	label := "Run " + sp.Run
+	if sp.RunName != "" {
+		label = sp.RunName
 	}
-	return menus.MenuItem{Id: "run", Label: label + " " + sp.Run, Hint: u.Hint(keymap.RunToggle), Of: keymap.RunToggle, Action: func() { u.toggleRun(wt) }}
+	if _, running := u.runOf(wt); running {
+		label = "Stop " + cmp.Or(sp.RunName, sp.Run)
+	}
+	return menus.MenuItem{Id: "run", Label: label, Hint: u.Hint(keymap.RunToggle), Of: keymap.RunToggle, Action: func() { u.toggleRun(wt) }}
+}
+
+func (u *UI) runSpaceItems(sp core.Space) []menus.MenuItem {
+	if sp.Run == "" || len(sp.Worktrees) == 0 {
+		return nil
+	}
+	wt := sp.Worktrees[0]
+	active := false
+	for i := range sp.Worktrees {
+		if w := &sp.Worktrees[i]; w.ID == u.state.ActiveWorktreeID && !w.Removing && !w.Gone {
+			wt, active = *w, true
+		}
+	}
+	item := u.runMenuItem(sp, wt)
+	item.Id = "space-run"
+	if sp.RunName == "" {
+		item.Label = strings.TrimPrefix(item.Label, "Run ")
+	}
+	if !active {
+		item.Hint = ""
+	}
+	return []menus.MenuItem{item, menus.Separator()}
 }
 
 func (v *runView) deaf(now time.Time, does string) bool {
@@ -96,6 +123,9 @@ func (u *UI) runButton(gtx layout.Context, sp core.Space, wt core.Worktree) layo
 		stopping = false
 	}
 	does, id, tip, icon, colour := "run", "btn:run", "Run "+sp.Run, u.icons.Play, theme.TextDim
+	if sp.RunName != "" {
+		tip = sp.RunName + " · " + sp.Run
+	}
 	if running {
 		does, id, tip, icon, colour = "stop", "btn:run-stop", "Stop "+sp.Run, u.icons.Stop, theme.Danger
 	}

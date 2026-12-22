@@ -56,6 +56,7 @@ type editorFiles struct {
 	scratches     []string
 	scratchesAt   time.Time
 	scratchesBusy bool
+	scratchesGen  int
 }
 
 const WatchCoalesce = 300 * time.Millisecond

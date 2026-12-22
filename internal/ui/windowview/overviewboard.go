@@ -1667,7 +1667,7 @@ func (b *OvBoard) agentLinesOn(u *WindowView, s *OvShown, st *RowState) agentLin
 	}
 	a := agentLinesOf{r: agentRow{Agent: s.Agent, Space: sp, branch: branch, marks: &s.marks}, st: st, space: space, said: freshSaid(u.State(), s.Agent)}
 	if u.State().Settings.UsagePrefs().Shares {
-		a.share = u.State().WeeklyShare(core.UsageByAgent, s.Agent.ID, u.Now()).Percent
+		a.share = u.State().AgentShare(s.Agent.ID, u.Now()).Percent
 	}
 	return a
 }
@@ -1831,7 +1831,7 @@ func (b *OvBoard) headRow(u *WindowView, gtx layout.Context, h ovHeadRow) layout
 		signs = agentSignsOf{st: h.st, ag: s.Agent, shown: s.status()}
 		signs.limitAccount = u.agentLimitAccount(s.Agent)
 		if u.State().Settings.UsagePrefs().Shares {
-			signs.share = u.State().WeeklyShare(core.UsageByAgent, s.Agent.ID, u.Now()).Percent
+			signs.share = u.State().AgentShare(s.Agent.ID, u.Now()).Percent
 		}
 		signsCall, signsDims = measure(func(gtx layout.Context) layout.Dimensions { return u.agentSigns(gtx, signs) })
 		room -= signsDims.Size.X

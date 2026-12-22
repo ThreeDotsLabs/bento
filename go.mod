@@ -14,6 +14,8 @@ require (
 	github.com/godbus/dbus/v5 v5.1.0
 	github.com/golang/snappy v1.0.0
 	github.com/google/nftables v0.3.0
+	github.com/hajimehoshi/go-mp3 v0.3.4
+	github.com/jfreymuth/pulse v0.1.3
 	github.com/junegunn/fzf v0.74.4
 	github.com/junegunn/go-shellwords v0.0.0-20250127100254-2aa3b3277741
 	github.com/moby/buildkit v0.35.0

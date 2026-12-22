@@ -7,7 +7,6 @@ import (
 	"image/color"
 	"math"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,6 +28,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -1216,7 +1216,7 @@ func (u *UI) ShellHereItem(wt core.Worktree, dir string) menus.MenuItem {
 }
 
 func fileManagerName() string {
-	if runtime.GOOS == "darwin" {
+	if oswords.FileManager() == "Finder" {
 		return "Finder"
 	}
 	return "File Manager"

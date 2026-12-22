@@ -6,7 +6,7 @@ import (
 )
 
 type Overview struct {
-	Open         bool              `json:"-"`
+	Open         bool              `json:"open,omitempty"`
 	Hidden       []ID              `json:"hidden,omitempty"`
 	HiddenSpaces []ID              `json:"hiddenSpaces,omitempty"`
 	LegacySpace  ID                `json:"space,omitempty"`
@@ -21,11 +21,11 @@ type Overview struct {
 	Grids        []OverviewGrid    `json:"grids,omitempty"`
 	Joined       []ID              `json:"-"`
 	Folded       ID                `json:"-"`
-	File         string            `json:"-"`
+	File         string            `json:"file,omitempty"`
 }
 
 func (o Overview) IsZero() bool {
-	return len(o.Hidden) == 0 && len(o.HiddenSpaces) == 0 && o.LegacySpace == "" && !o.Shells && o.Deck.IsZero() && len(o.Columns) == 0 && len(o.Digits) == 0 &&
+	return !o.Open && o.File == "" && len(o.Hidden) == 0 && len(o.HiddenSpaces) == 0 && o.LegacySpace == "" && !o.Shells && o.Deck.IsZero() && len(o.Columns) == 0 && len(o.Digits) == 0 &&
 		o.Zoom == 0 && !o.Fit && o.Selected == "" && len(o.Balloons) == 0 && len(o.Grids) == 0
 }
 

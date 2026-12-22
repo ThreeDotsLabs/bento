@@ -47,6 +47,7 @@ type SignInOpened struct {
 	AccountID ID
 	From      SignInFrom
 	SignOut   bool
+	RemEnv    ID
 }
 
 const SignInTermID ID = "sign-in-sheet"
@@ -75,6 +76,7 @@ type SignInView struct {
 	SignOut    bool
 	Connected  []string
 	Terminal   bool
+	RemEnv     string
 }
 
 type SignInPhase int

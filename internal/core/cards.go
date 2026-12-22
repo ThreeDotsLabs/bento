@@ -156,6 +156,8 @@ const RevisingBlocked = "waits for the new proposal"
 
 var kindNewSpace = ApprovalKind("new_space")
 
+var kindAddFolder = ApprovalKind("add_folder")
+
 var kindShowCommit = ApprovalKind("show_commit")
 
 var kindAddSetting = ApprovalKind("add_setting")
@@ -275,6 +277,8 @@ func (k ApprovalKind) Verb(n int) string {
 		one, many = "Remove bento's Server", "Remove bento's Server from %d Remote Environments"
 	case kindNewSpace:
 		one, many = "Add 1 Space", "Add %d Spaces"
+	case kindAddFolder:
+		one, many = "Add Space", "Add %d Spaces"
 	case kindShowCommit:
 		one, many = "Show Commit", "Show %d Commits"
 	default:
@@ -289,6 +293,9 @@ func (k ApprovalKind) Verb(n int) string {
 func (c ApprovalCard) ActionLabel() string {
 	if row, ok := c.StartRow(); ok {
 		return c.startActionLabel(row)
+	}
+	if c.ReadsFolders() {
+		return c.folderReadLabel()
 	}
 	words := c.actionWords()
 	if c.IsShip() {
@@ -409,6 +416,12 @@ func (c ApprovalCard) actionWords() []string {
 				verbs[j].n++
 			} else {
 				verbs = append(verbs, verb{kind: kindNewSpace, n: 1})
+			}
+		case addsFolder(it):
+			if j := slices.IndexFunc(verbs, func(v verb) bool { return v.text == "" && v.kind == kindAddFolder }); j >= 0 {
+				verbs[j].n++
+			} else {
+				verbs = append(verbs, verb{kind: kindAddFolder, n: 1})
 			}
 		case it.Kind == KindUseSpace:
 			if v := UseVerb(it.Param(UseParamPick)); v != "" && !slices.ContainsFunc(verbs, func(x verb) bool { return x.text == v }) {
@@ -726,6 +739,9 @@ func (a *applier) applyCards(cmd Command) error {
 		return nil
 	case CallerTurnEnded:
 		a.turnEnded(c.Caller, false)
+		if c.Caller == CallerConcierge {
+			a.conciergeStoppedAsking()
+		}
 		return nil
 	case UndoReject:
 		return a.undoReject(c)
@@ -766,6 +782,9 @@ func (a *applier) applyCards(cmd Command) error {
 		}
 		if c.Off && TeamAllows(*it) {
 			return ValidationError{"one Allow answers all of " + it.Param(ChangeParamSpaceName) + "'s space.yml: its rows go together"}
+		}
+		if !c.Off && it.Kind == KindFolderRead && it.Problem != "" && len(card.Items) > 1 {
+			return ValidationError{it.Problem}
 		}
 		if c.Off {
 			a.untick(card, it.RefOf(), "")
@@ -995,6 +1014,9 @@ func (a *applier) applyCards(cmd Command) error {
 			card.Waiting, card.InterruptedByUser = true, true
 			if card.WaitingSince.IsZero() {
 				card.WaitingSince = c.At
+			}
+			if c.Caller == CallerConcierge {
+				card.Away = true
 			}
 			a.emit(ApprovalsChanged{card.ID})
 			return nil
@@ -1725,7 +1747,7 @@ func (a *applier) decided(card *ApprovalCard) {
 	if card.Ask && card.State == CardRejected {
 		a.tellDiscarded(card)
 	}
-	card.TakenBack = false
+	card.TakenBack, card.Typed = false, false
 	card.UserWrote, card.WroteTold = time.Time{}, time.Time{}
 	a.emit(CardDecided{card.ID})
 	a.answerByOutbox(card)
@@ -1761,11 +1783,22 @@ func (a *applier) answerByOutbox(card *ApprovalCard) {
 }
 
 func (a *applier) answerConciergeByOutbox(card *ApprovalCard) {
-	if slices.ContainsFunc(a.s.Concierge.Outbox, func(it OutboxItem) bool { return it.CardID == card.ID }) {
+	if card.Typed || slices.ContainsFunc(a.s.Concierge.Outbox, func(it OutboxItem) bool { return it.CardID == card.ID }) {
 		return
 	}
-	a.s.Concierge.Outbox = append(a.s.Concierge.Outbox, OutboxItem{ID: a.s.newID("ob"), CardID: card.ID, Text: a.s.CardMessage(*card), Created: a.now})
+	a.s.Concierge.Outbox = append(a.s.Concierge.Outbox, OutboxItem{ID: a.s.newID("ob"), CardID: card.ID, Text: DecisionSaid(*card), Created: a.now})
 	a.emit(ConciergeOutboxChanged{})
+}
+
+func (a *applier) conciergeStoppedAsking() {
+	for i := range a.s.Approvals {
+		card := &a.s.Approvals[i]
+		if card.Caller != CallerConcierge || card.Apart() || card.Open() || card.Away || card.Delivered {
+			continue
+		}
+		card.Away = true
+		a.answerByOutbox(card)
+	}
 }
 
 func (a *applier) dropCardOutbox(card *ApprovalCard) {

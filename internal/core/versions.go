@@ -37,6 +37,7 @@ var RemEnvChanges = []Change{
 	{Version: semver.Version{Major: 1, Minor: 1}, For: ForAgents, Words: "each part of the sandbox's network"},
 	{Version: semver.Version{Major: 1, Minor: 2}, For: ForAgents, Words: "OpenCode with the space's environment, setup and gateway models"},
 	{Version: semver.Version{Major: 1, Minor: 3}, For: ForShells, Words: "codex and opencode typed in a shell as bento's agents"},
+	{Version: semver.Version{Major: 1, Minor: 4}, For: ForAgents, Words: "OpenCode Zen and Go on the remote environment's own OpenCode sign-in"},
 }
 
 var MacChanges = []Change{

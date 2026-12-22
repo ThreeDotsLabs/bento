@@ -48,6 +48,8 @@ type Config struct {
 	Project                          Agent
 	Run, RunProject                  string
 	RunFrom                          Layer
+	RunName, RunNameProject          string
+	RunNameFrom                      Layer
 	OlderCommand                     string
 	OlderFrom                        Layer
 	Review                           Review

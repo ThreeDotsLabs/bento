@@ -742,13 +742,14 @@ func (u *SettingsView) restoreSpaceForms(d SettingsDialog, v *spaceFormVals) {
 		return
 	}
 	f := d.Agent()
-	agent, run := v.cfg.Agent, v.cfg.Run
+	agent, run, name := v.cfg.Agent, v.cfg.Run, v.cfg.RunName
 	if f.Shared.Value {
-		agent, run = v.cfg.Project, v.cfg.RunProject
+		agent, run, name = v.cfg.Project, v.cfg.RunProject, v.cfg.RunNameProject
 	}
 	f.Cmd.SetText(agent.Command)
 	f.Dir.SetText(agent.Dir)
 	f.Run.SetText(run)
+	f.RunName.SetText(name)
 	f.accountPick = v.accountWas
 	deepCopy(v.sandbox, &d.Sandbox().Sb)
 	d.Worktrees().Path.SetText(v.worktree)
@@ -937,6 +938,9 @@ func (u *SettingsView) spaceFormCommands(d SettingsDialog) []core.Command {
 	}
 	if f.SpaceID != "" && f.RunChanged() {
 		cmds = append(cmds, f.runCommand())
+	}
+	if f.SpaceID != "" && f.RunNameChanged() {
+		cmds = append(cmds, f.runNameCommand())
 	}
 	cmds = append(cmds, d.Review().commands(sp.ID)...)
 	cmds = append(cmds, d.Sandbox().commands(sp.ID)...)

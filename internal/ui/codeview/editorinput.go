@@ -1757,7 +1757,7 @@ func (u *CodeView) extendWithServer(st *EditorState) bool { return u.extendSelec
 
 func vimOwns(e key.Event) bool {
 	c, ok := keymap.FromEvent(e)
-	return ok && keymap.TerminalOwns(c)
+	return ok && c.Name != key.NameReturn && keymap.TerminalOwns(c)
 }
 
 func sendsHintAway(ev event.Event) bool {

@@ -1,6 +1,7 @@
 package windowview
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -137,7 +138,7 @@ func (u *WindowView) interruptAgent(ag core.Agent) {
 }
 
 func (u *WindowView) Restart(panes []core.ID, how core.PendingRestart) {
-	cmd := core.RestartAgents{PaneIDs: panes, Fresh: how.Fresh, Sandbox: how.Sandbox}
+	cmd := core.RestartAgents{PaneIDs: panes, Fresh: how.Fresh, Sandbox: how.Sandbox, From: cmp.Or(how.From, core.RestartFromAgentMenu)}
 	var busy []core.Agent
 	for _, p := range panes {
 		if ag, ok := u.State().AgentForPane(p); ok && ag.InTurn() {
@@ -199,7 +200,7 @@ func (u *WindowView) AskRestartUnsandboxed(paneID core.ID) {
 	if !ok || !found {
 		return
 	}
-	cmd := core.RestartAgents{PaneIDs: []core.ID{paneID}, Sandbox: core.RestartWithoutSandbox}
+	cmd := core.RestartAgents{PaneIDs: []core.ID{paneID}, Sandbox: core.RestartWithoutSandbox, From: core.RestartFromAgentMenu}
 	name := ag.Name
 	where := kit.CmpOr(sp.Sandbox.Type.Name(), "its sandbox")
 	asks := "Claude Code's own permission prompts still ask before it acts"
@@ -209,6 +210,7 @@ func (u *WindowView) AskRestartUnsandboxed(paneID core.ID) {
 	verb := "Restart"
 	if _, _, p, ok := u.State().Pane(paneID); ok && p.Sandbox.Phase == core.PhaseBlocked {
 		verb = "Start"
+		cmd.From = core.RestartFromEnded
 	}
 	spec := uiview.ConfirmSpec{
 		Title:   verb + " " + name + " without a sandbox?",

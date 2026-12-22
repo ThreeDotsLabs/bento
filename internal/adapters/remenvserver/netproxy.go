@@ -36,15 +36,16 @@ const (
 )
 
 type netProxy struct {
-	gate    remenv.NetGate
-	resolve func(ctx context.Context, remEnv string) ([]netip.Addr, error)
-	dial    func(ctx context.Context, addr netip.AddrPort) (net.Conn, error)
-	own     func() ([]netip.Addr, error)
-	refused func(r refusal)
-	byNames bool
-	names   []string
-	opened  *anthropicOpened
-	ca      *httpsroute.CA
+	gate     remenv.NetGate
+	resolve  func(ctx context.Context, remEnv string) ([]netip.Addr, error)
+	dial     func(ctx context.Context, addr netip.AddrPort) (net.Conn, error)
+	own      func() ([]netip.Addr, error)
+	refused  func(r refusal)
+	byNames  bool
+	names    []string
+	opened   *anthropicOpened
+	opencode *opencodeOpened
+	ca       *httpsroute.CA
 
 	mu     sync.Mutex
 	open   map[net.Conn]struct{}
@@ -221,6 +222,9 @@ func (p *netProxy) serve(ctx context.Context, c net.Conn) {
 	head.N = 1<<63 - 1
 	var target string
 	switch {
+	case req.Method == http.MethodConnect && p.opensOpencode(req.URL.Host):
+		serveOpened(p.ca, opencodeHost, c, br, p.opencode.handler())
+		return
 	case req.Method == http.MethodConnect && p.opensRemEnv(req.URL.Host) != "":
 		remEnv := p.opensRemEnv(req.URL.Host)
 		h := p.opened.handler(remEnv)
@@ -457,7 +461,11 @@ func splice(c net.Conn, br *bufio.Reader, up net.Conn) {
 }
 
 func (s *Server) agentNet(uid uint32, rule *remenvv1.NetworkRule, hub *agentHooks, opened *anthropicOpened, avoid ...uint32) (run, init []string, port uint32, done func(), err error) {
-	if rule == nil && opened == nil {
+	return s.agentNetWith(uid, rule, hub, opened, nil, avoid...)
+}
+
+func (s *Server) agentNetWith(uid uint32, rule *remenvv1.NetworkRule, hub *agentHooks, opened *anthropicOpened, oc *opencodeOpened, avoid ...uint32) (run, init []string, port uint32, done func(), err error) {
+	if rule == nil && opened == nil && oc == nil {
 		return nil, nil, 0, func() {}, nil
 	}
 	report := newBlockedReport(hub)
@@ -469,11 +477,11 @@ func (s *Server) agentNet(uid uint32, rule *remenvv1.NetworkRule, hub *agentHook
 		}
 	}
 	p := newNetProxy(g, report.add)
-	if opened != nil {
+	if opened != nil || oc != nil {
 		if p.ca, _, err = s.agentCA(); err != nil {
 			return nil, nil, 0, nil, err
 		}
-		p.opened = opened
+		p.opened, p.opencode = opened, oc
 	}
 	sock, stop, err := s.serveNetProxy(uid, p)
 	if err != nil {

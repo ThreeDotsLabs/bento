@@ -134,7 +134,7 @@ func folderReadWords(r core.FolderRead, program string) core.PermWords {
 	shown := cmp.Or(r.Shown, r.Path)
 	return core.PermWords{Who: "the Concierge (" + program + " on this Mac)", What: "reads, lists and searches the text files of " + shown + ", .env files too",
 		Where: core.FolderReadWhere(shown), Until: "until " + core.FolderReadUntil(shown, filepath.Base(r.Path)),
-		Not: "can't change or run anything; can't read outside this folder", SetBy: "you, on its read card"}
+		Not: "can't change or run anything; can't read outside this folder, or files there that look like keys or sign-ins", SetBy: "you, on its read card"}
 }
 
 func runGrantWords(sp core.Space, g sandbox.RunGrant) core.PermWords {

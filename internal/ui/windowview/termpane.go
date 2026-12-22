@@ -77,6 +77,7 @@ type TermTag struct {
 	held                 string
 	heldAt               time.Time
 	LineTyped            bool
+	HadKeys              bool
 	cols, rows           int
 	scrollAcc            float32
 	sub                  float32
@@ -382,6 +383,7 @@ func (v *TermPane) Layout(u *WindowView, gtx layout.Context, pane core.Pane, t u
 		pointerShape(st, t).Add(gtx.Ops)
 		kit.SemanticArea(gtx, "term:"+string(pane.ID))
 		focused := gtx.Source.Focused(tag) && !v.WindowOut
+		st.HadKeys = gtx.Source.Focused(tag)
 
 		snap := t.Snapshot()
 		if snap.CursorRow >= 0 && snap.ScrollOffset == 0 {
@@ -694,7 +696,7 @@ func (v *TermPane) startErrorInput(u *WindowView, gtx layout.Context, st *TermTa
 		case pane.StartErrorWaits:
 			u.OpenSpaceSettingsOn(sp, uiview.SpaceTabOverview)
 		case pane.StartErrorConversation:
-			u.Sink().Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Fresh: true})
+			u.Sink().Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Fresh: true, From: core.RestartFromEnded})
 		case pane.StartErrorRow != "":
 			u.OpenSpaceSettingsRow(sp, pane.StartErrorRow)
 		case pane.StartErrorFile != "":

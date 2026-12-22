@@ -229,6 +229,7 @@ func (a *App) startControlledPane(now time.Time, id core.ID, l agent.Launch, rel
 				opts.Cols, opts.Rows, opts.OnOutput = cols, rows, out
 			}
 			a.fromStill(id, &opts)
+			opts.Agent = true
 			terminal, err := a.StartTerminal(opts)
 			if err != nil {
 				a.background(run.close)
@@ -322,6 +323,7 @@ func (a *App) tickCodexBackends(now time.Time) {
 			continue
 		}
 		s.codexProblem = false
+		a.sayModelFallback(now, id, s, ag)
 		if state.ThreadID != "" {
 			if _, _, pane, exists := a.State.Pane(id); exists && pane.SessionID != state.ThreadID {
 				s.titled = false

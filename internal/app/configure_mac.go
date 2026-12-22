@@ -128,6 +128,7 @@ type macOut struct {
 	GitLab       []macGitLabOut  `json:"gitlab"`
 	Concierge    string          `json:"concierge"`
 	Where        string          `json:"where"`
+	Next         string          `json:"next,omitempty"`
 }
 
 type macSandboxOut struct {
@@ -158,10 +159,10 @@ type macGitLabOut struct {
 	Note     string `json:"note"`
 }
 
-func (a *App) checkMac(ctx context.Context) (any, error) {
+func (a *App) checkMac(ctx context.Context, caller concierge.Caller) (any, error) {
 	var seen newSpaceSeen
 	var candidates []core.FoundAgent
-	var concierge string
+	var runsOn, next string
 	var auth AuthState
 	var gitlabs []forge.HostSignIn
 	if err := a.onLoop(ctx, func() {
@@ -169,7 +170,10 @@ func (a *App) checkMac(ctx context.Context) (any, error) {
 		gitlabs = a.GitLabSignIns()
 		seen = a.newSpaceSeen()
 		candidates = a.State.AgentCandidates()
-		concierge = a.State.ConciergeKind().Display()
+		runsOn = a.State.ConciergeKind().Display()
+		if !caller.Agent() {
+			next = a.macStep()
+		}
 	}); err != nil {
 		return nil, err
 	}
@@ -177,7 +181,7 @@ func (a *App) checkMac(ctx context.Context) (any, error) {
 	if !seen.detected {
 		det = a.sandboxDetect()(ctx)
 	}
-	out := macOut{NewSpacesRun: runsWord(seen.settings.DefaultType), Concierge: concierge + " (the program this conversation runs on)",
+	out := macOut{NewSpacesRun: runsWord(seen.settings.DefaultType), Next: next, Concierge: runsOn + " (the program this conversation runs on)",
 		Where: "Settings › Sandboxing (sandboxes, and what new spaces run in), Settings › Accounts (agent programs and their sign-ins), Settings › GitHub (the sign-in), Settings › GitLab (a sign-in per GitLab)"}
 	for _, t := range []core.SandboxType{core.SandboxNone, core.SandboxMac, core.SandboxDocker, core.SandboxVM} {
 		s := macSandboxOut{Runs: runsWord(t), Name: sandbox.PresetOf(t).Name(), Available: det.Runs(t, seen.settings.Engine)}

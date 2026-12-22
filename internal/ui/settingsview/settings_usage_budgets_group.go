@@ -151,13 +151,13 @@ func heldAtBudgetSince(ag core.Agent) (time.Time, bool) {
 
 func agentUsedWords(s *core.State, id core.ID, b core.Budget, now time.Time) string {
 	if b.Period == core.BudgetInTotal {
-		return usedWords(s.AgentUsedInTotal(id), "in total")
+		return usedWords(s.AgentUsedInTotal(id), "in total") + s.AgentPartMark(id)
 	}
-	p, _, _, ok := s.AgentPart(id, now)
+	p, lim, account, ok := s.AgentPart(id, now)
 	if !ok {
 		return ""
 	}
-	return usedWords(p, "this week")
+	return usedWords(p, s.PeriodWordsOn(account, b.Period, lim)) + s.AgentPartMark(id)
 }
 
 func usedWords(p float64, when string) string {

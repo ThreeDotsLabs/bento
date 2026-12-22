@@ -27,6 +27,7 @@ func New(th *theme.Theme, a *app.App, sink *ui.Sink) *ui.UI {
 	view.Sizes = a
 	view.Clicks = a
 	view.SetRepoTool(a.Worktrees)
+	view.SetRepoReads(func(read func()) { crash.Go("asking git of a repository", read) })
 	view.SetSpaceConfig(a)
 	view.SetSpaceSettings(a)
 	view.SetCardSecrets(a)

@@ -490,13 +490,14 @@ func (u *UI) loadProposalAgent(d *dialogState, sp core.Space) {
 	a := &d.agent
 	shared := a.Shared.Value
 	a.Cfg = cfg
-	agent, run := cfg.Agent, cfg.Run
+	agent, run, name := cfg.Agent, cfg.Run, cfg.RunName
 	if shared {
-		agent, run = cfg.Project, cfg.RunProject
+		agent, run, name = cfg.Project, cfg.RunProject, cfg.RunNameProject
 	}
 	a.Cmd.SetText(agent.Command)
 	a.Dir.SetText(agent.Dir)
 	a.Run.SetText(run)
+	a.RunName.SetText(name)
 	a.Effort = agent.Effort
 }
 
@@ -523,6 +524,9 @@ func (u *UI) SpaceEdits() map[string]string {
 	}
 	if f.SpaceID != "" && f.RunChanged() {
 		out["run"] = shipview.YamlText(f.RunValue())
+	}
+	if f.SpaceID != "" && f.RunNameChanged() {
+		out["run-name"] = shipview.YamlText(f.RunNameValue())
 	}
 	if f.AccountChanged() {
 		out["account"] = shipview.YamlText(f.AccountName())

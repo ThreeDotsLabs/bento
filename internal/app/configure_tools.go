@@ -57,9 +57,9 @@ func (a *App) configureTool(ctx context.Context, caller concierge.Caller, t conc
 				return nil, err
 			}
 		}
-		return a.checkFolder(ctx, raw)
+		return a.checkFolder(ctx, caller, raw)
 	case "check_mac":
-		return a.checkMac(ctx)
+		return a.checkMac(ctx, caller)
 	case "request_folder_read":
 		return a.requestFolderRead(ctx, caller, t, raw)
 	case "propose_space":
@@ -853,6 +853,7 @@ func (a *App) proposeSettings(now time.Time, caller concierge.Caller, t concierg
 	} else {
 		lines = append(lines, "when everything for this request is staged, call request_approval with every row, in the order they run")
 	}
+	lines = append(lines, strings.TrimSpace(a.cardButton(caller.ID)))
 	return strings.Join(lines, "\n"), nil
 }
 
@@ -891,6 +892,25 @@ func (a *App) stagedRef(caller core.ID, ref string) string {
 		}
 	}
 	return ref
+}
+
+func (a *App) cardButton(caller core.ID) string {
+	card, ok := a.State.ProposalOf(caller)
+	if !ok || !card.Open() {
+		return ""
+	}
+	if card.Revising() {
+		card.Items = card.Next
+	}
+	words := fmt.Sprintf(" The card's button reads %q.", card.ActionLabel())
+	if caller == core.CallerConcierge {
+		if card.ReadsFolders() {
+			words += stepWriteRead
+		} else {
+			words += stepWrite
+		}
+	}
+	return oswords.Say(words)
 }
 
 func (a *App) unlistedRows(caller core.ID, rows []string) []string {

@@ -157,17 +157,17 @@ func (u *ShipView) TeamCommitOnCard(gtx layout.Context, card core.ApprovalCard, 
 	head := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.TickBox(&r.Tick, x.SecID("tick", ""), !it.Off).Layout(gtx)
+				return u.TickBox(&r.Tick, x.SecID("tick", ""), !it.Off, kit.WordsElsewhere()).Layout(gtx)
 			}),
 			kit.Hspace(8),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.StepNumber(gtx, StepOf(card, it), theme.TextDim) }),
+			layout.Rigid(kit.TickPress(&r.Tick, func(gtx layout.Context) layout.Dimensions { return u.StepNumber(gtx, StepOf(card, it), theme.TextDim) })),
 			kit.Hspace(8),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						l := u.Label(theme.FontUIBold, theme.TextSize, ink, uiview.FirstLineOf(it.CommitMessage()))
 						l.MaxLines = 1
-						return u.Area(id+":title", l.Layout)(gtx)
+						return kit.TickPress(&r.Tick, u.Area(id+":title", l.Layout))(gtx)
 					}),
 					layout.Rigid(u.Area(x.SecID("diff", ""), func(gtx layout.Context) layout.Dimensions {
 						return u.diffStat(gtx, "1 file", d.added, d.removed)

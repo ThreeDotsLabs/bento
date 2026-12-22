@@ -20,6 +20,10 @@ import (
 
 func (u *UI) SpaceMenu(sp core.Space, idx int) []menus.MenuItem {
 	items := u.spaceMenu(sp)
+	if run := u.runSpaceItems(sp); len(run) > 0 {
+		at := slices.IndexFunc(items, func(m menus.MenuItem) bool { return m.Id == "move-space-up" })
+		items = slices.Insert(items, at, run...)
+	}
 	if u.State().FileStateOf(sp).Kind != core.FileFine {
 		at := slices.IndexFunc(items, func(m menus.MenuItem) bool { return m.Id == "space-settings" }) + 1
 		items = slices.Insert(items, at, menus.MenuItem{Id: "review-space-file", Label: "Review space.yml…", Action: func() { u.ReviewSpaceFile(sp) }})

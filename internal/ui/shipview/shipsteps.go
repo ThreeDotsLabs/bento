@@ -153,7 +153,13 @@ func (u *ShipView) shipStepHead(gtx layout.Context, c *ShipCtx, it core.Approval
 	children = append(children,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.shipTick(gtx, c, it, r, id) }),
 		kit.Hspace(10),
-		layout.Rigid(u.Area(id+":title", u.Label(theme.FontUIBold, theme.TextSize, ink, title).Layout)),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			words := u.Area(id+":title", u.Label(theme.FontUIBold, theme.TextSize, ink, title).Layout)
+			if shipTicks(c, it) {
+				words = kit.TickPress(&r.Tick, words)
+			}
+			return words(gtx)
+		}),
 	)
 	if w.pre != "" {
 		children = append(children, kit.Hspace(theme.PadSmall), layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, w.pre).Layout))
@@ -222,12 +228,20 @@ func (u *ShipView) shipTick(gtx layout.Context, c *ShipCtx, it core.ApprovalItem
 			return kit.SmallIconColour(gtx, u.Icons().Close, size, theme.TextFaint)
 		}
 	}
-	if !c.Card.Open() || it.Kind == core.KindMergeOn {
+	if !shipTicks(c, it) {
 		return layout.Dimensions{Size: image.Pt(gtx.Dp(size), gtx.Dp(size))}
 	}
-	tick := u.TickBox(&r.Tick, id+":tick", !it.Off)
+	tick := u.TickBox(&r.Tick, id+":tick", !it.Off, kit.WordsElsewhere())
 	tick.Room = size
 	return tick.Layout(gtx)
+}
+
+func shipTicks(c *ShipCtx, it core.ApprovalItem) bool {
+	switch it.Result {
+	case core.ResultRunning, core.ResultDone, core.ResultFailed, core.ResultNotRun, core.ResultCancelled, core.ResultInterrupted:
+		return false
+	}
+	return c.Card.Open() && it.Kind != core.KindMergeOn
 }
 
 type stepWords struct{ title, pre, target, detail string }

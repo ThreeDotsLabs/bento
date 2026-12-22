@@ -463,6 +463,9 @@ func (a *App) bentoRow(sc toolScope, row *core.ApprovalItem, args runArgs) error
 		if a.Updates == nil || a.RestartUpdated == nil {
 			return errors.New("this bento has no update to install: its title bar offers one when there is")
 		}
+		if a.UpdateHeld.Held() {
+			return errors.New(a.UpdateHeld.Sentence())
+		}
 		st := a.Updates.Snapshot()
 		if !st.Ready && !st.Available {
 			return errors.New("no update of bento is waiting: its title bar says when one is")

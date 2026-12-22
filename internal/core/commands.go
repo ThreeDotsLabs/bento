@@ -251,6 +251,14 @@ type RestartPane struct {
 	Stopped bool
 	Retry   bool
 	Cause   RestartCause
+	From    RestartFrom
+}
+
+func (c RestartPane) restartFrom() RestartFrom {
+	if c.From == RestartFromOther {
+		return RestartFromEnded
+	}
+	return c.From
 }
 
 type RestartCause string
@@ -260,6 +268,16 @@ const (
 	RestartAfterAnswer  RestartCause = "answer"
 	RestartAfterSetting RestartCause = "setting"
 	RestartAfterAccount RestartCause = "account"
+)
+
+type RestartFrom int
+
+const (
+	RestartFromOther RestartFrom = iota
+	RestartFromEnded
+	RestartFromAgentMenu
+	RestartFromChange
+	RestartFromTool
 )
 
 type RenamePane struct {

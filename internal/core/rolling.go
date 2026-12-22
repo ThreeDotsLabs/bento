@@ -925,10 +925,10 @@ func (a *applier) rollPane(p *Pane, rp RollingPane, cut bool) bool {
 	ag := a.s.agentByPane(p.ID)
 	switch {
 	case p.Kind == PaneAgent:
-		a.restartNow(p, ag, PendingRestart{})
+		a.restartNow(p, ag, PendingRestart{Resumed: cut})
 		if cut {
 			a.interrupt(ag, "a restart for its place's update was forced mid-turn (Restart Now)")
-			a.resumeInterrupted(ag.ID)
+			a.resumeAgent(ag, true)
 		}
 	case rp.Typed:
 		kind, session := AgentKindOfName(ag.Name), p.SessionID

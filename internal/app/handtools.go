@@ -278,10 +278,10 @@ func (a *App) closeSpaceRow(sc toolScope, row core.ApprovalItem, p map[string]st
 	}
 	for _, wt := range sp.Worktrees {
 		if wt.Changes.Committing() {
-			return row, fmt.Errorf("a commit is running in %s: close the space when it has ended", wt.DisplayName())
+			return row, busyNow(fmt.Errorf("a commit is running in %s: close the space when it has ended", wt.DisplayName()))
 		}
 		if wt.Removing {
-			return row, fmt.Errorf("%s is being removed: close the space when that has ended", wt.DisplayName())
+			return row, busyNow(fmt.Errorf("%s is being removed: close the space when that has ended", wt.DisplayName()))
 		}
 	}
 	p[core.CloseSpaceParam] = string(sp.ID)
@@ -328,14 +328,14 @@ func (a *App) openEditors(sp core.Space) error {
 	for _, wt := range sp.Worktrees {
 		if a.Unsaved != nil {
 			if files := a.Unsaved(wt.ID); len(files) > 0 {
-				return fmt.Errorf("%s has text typed in bento and not saved in %s (%s): ask the user to save or close it first, or to close the space themselves", sp.Name, wt.DisplayName(), strings.Join(files, ", "))
+				return busyNow(fmt.Errorf("%s has text typed in bento and not saved in %s (%s): ask the user to save or close it first, or to close the space themselves", sp.Name, wt.DisplayName(), strings.Join(files, ", ")))
 			}
 			continue
 		}
 		for _, t := range wt.Tabs {
 			switch t.Kind() {
 			case core.PaneEditor, core.PaneDiff:
-				return fmt.Errorf("%s has “%s” open in %s, which may hold unsaved text only the window can save: ask the user to close it first, or to close the space themselves", sp.Name, t.Title, wt.DisplayName())
+				return busyNow(fmt.Errorf("%s has “%s” open in %s, which may hold unsaved text only the window can save: ask the user to close it first, or to close the space themselves", sp.Name, t.Title, wt.DisplayName()))
 			}
 		}
 	}
@@ -379,7 +379,7 @@ func (a *App) openTabRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 		return row, err
 	}
 	if wt.Removing {
-		return row, fmt.Errorf("%s is being removed: nothing opens in it", wt.DisplayName())
+		return row, busyNow(fmt.Errorf("%s is being removed: nothing opens in it", wt.DisplayName()))
 	}
 	p[core.TabParamWorktree] = string(wt.ID)
 	place := sp.Name + " / " + wt.DisplayName()

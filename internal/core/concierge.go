@@ -300,6 +300,7 @@ type ApprovalCard struct {
 	Decided           time.Time         `json:"decided,omitzero"`
 	Until             time.Time         `json:"until,omitzero"`
 	Delivered         bool              `json:"delivered,omitempty"`
+	Typed             bool              `json:"typed,omitempty"`
 	Large             bool              `json:"-"`
 	Proposal          int               `json:"proposal,omitempty"`
 	Changed           []string          `json:"changed,omitempty"`
@@ -871,7 +872,7 @@ func (a *applier) applyConcierge(cmd Command) error {
 				continue
 			}
 			if card := a.s.card(it.CardID); card != nil {
-				card.Delivered = true
+				card.Typed = true
 				a.emit(ApprovalsChanged{card.ID})
 			}
 		}

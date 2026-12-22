@@ -141,7 +141,7 @@ func restartRows() []Row {
 				}
 				return core.SetRestartSettings{After: v, Prompt: s.Settings.ResumePromptText()}
 			}),
-		{Key: "restart.resume_prompt", Page: pageAgents, Label: "Resume prompt", Help: "Text typed into a resumed agent's session.", AgentHelp: "Empty uses the default, which notes that a restart interrupted the turn and asks to continue or repeat what was waiting.", Type: Text, Effect: NextStart, change: typed,
+		{Key: "restart.resume_prompt", Page: pageAgents, Label: "Resume prompt", Help: "Text sent to a resumed agent's session.", AgentHelp: "Empty uses the default, which notes that a restart interrupted the turn and asks to continue or repeat what was waiting.", Type: Text, Effect: NextStart, change: typed,
 			get: func(s *core.State, _ string) string { return s.Settings.ResumePromptText() },
 			set: func(s *core.State, _, v string) (core.Command, error) {
 				return core.SetRestartSettings{After: s.Settings.AfterRestart, Prompt: cmp.Or(v, core.DefaultResumePrompt)}, nil

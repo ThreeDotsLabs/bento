@@ -482,12 +482,41 @@ func (a *applier) resumeInterrupted(id ID) {
 		if p := a.s.pane(ag.PaneID); p != nil && p.DidntStart() {
 			continue
 		}
-		ag.Resuming = true
-		prompt := a.s.Settings.ResumePromptText()
-		ag.Outbox = slices.DeleteFunc(ag.Outbox, func(it OutboxItem) bool { return it.isResume(prompt) })
-		ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: prompt, Resume: true, Created: a.now})
+		a.resumeAgent(ag, a.s.startsBeforeResume(ag))
+	}
+}
+
+func (a *applier) resumeAgent(ag *Agent, starts bool) {
+	ag.Resuming = true
+	a.emit(PaneChanged{ag.PaneID})
+	a.dropResumePrompts(ag)
+	if r := ag.Rewake; r != nil && (!r.Told || !starts) {
+		return
+	}
+	prompt := a.s.Settings.ResumePromptText()
+	if f, _ := FactsOf(a.s.paneKind(ag.PaneID)); starts && f.WakesByHook && len(ag.Outbox) == 0 {
+		a.wakeToResume(ag, prompt)
+		return
+	}
+	ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: prompt, Resume: true, Created: a.now})
+	a.emit(OutboxChanged{ag.ID})
+}
+
+func (s *State) startsBeforeResume(ag *Agent) bool {
+	switch {
+	case ag.Asleep:
+		return true
+	case ag.Ready:
+		return false
+	}
+	return s.paneEngineWaits(ag.PaneID) || !s.goesOnThroughRestart(ag)
+}
+
+func (a *applier) dropResumePrompts(ag *Agent) {
+	n, prompt := len(ag.Outbox), a.s.Settings.ResumePromptText()
+	ag.Outbox = slices.DeleteFunc(ag.Outbox, func(it OutboxItem) bool { return it.isResume(prompt) })
+	if len(ag.Outbox) != n {
 		a.emit(OutboxChanged{ag.ID})
-		a.emit(PaneChanged{ag.PaneID})
 	}
 }
 
@@ -506,9 +535,8 @@ func (a *applier) endResume(ag *Agent) {
 		return
 	}
 	ag.Resuming = false
-	prompt := a.s.Settings.ResumePromptText()
-	ag.Outbox = slices.DeleteFunc(ag.Outbox, func(it OutboxItem) bool { return it.isResume(prompt) })
-	a.emit(OutboxChanged{ag.ID})
+	a.dropResumePrompts(ag)
+	a.dropResumeWake(ag)
 	a.emit(PaneChanged{ag.PaneID})
 }
 
@@ -540,16 +568,19 @@ func (a *applier) interruptedNotice(resumed bool) {
 	show := NoticeAction{Label: "Show Tab", Plain: true, Cmd: FocusAgent{ID: first}}
 	if len(names) == 1 {
 		n.Title = names[0] + " was interrupted" + by
-		n.Body = "Resume types " + prompt + " into its session."
+		n.Body = "Resume sends " + prompt + " to its session."
 		n.Actions = []NoticeAction{{Label: "Resume", Cmd: ResumeInterrupted{}}, show}
 	} else {
 		n.Title = fmt.Sprintf("%d agents were interrupted", len(names)) + by
-		n.Body = strings.Join(names, "\n") + "\nResume All types " + prompt + " into each session."
+		n.Body = strings.Join(names, "\n") + "\nResume All sends " + prompt + " to each session."
 		n.Actions = []NoticeAction{{Label: "Resume All", Cmd: ResumeInterrupted{}}, show}
 	}
 	if resumed {
 		n.Title += " and resumed"
-		n.Body = strings.Replace(strings.Replace(n.Body, "Resume All types ", "bento typed ", 1), "Resume types ", "bento typed ", 1)
+		n.Body = "Bento sent " + prompt + " to its session."
+		if len(names) > 1 {
+			n.Body = strings.Join(names, "\n") + "\nBento sent " + prompt + " to each session."
+		}
 		n.Actions = []NoticeAction{show}
 	}
 	n.ID = a.s.newID("notice")

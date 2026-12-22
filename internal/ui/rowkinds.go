@@ -8,6 +8,7 @@ import (
 	"gioui.org/unit"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -141,7 +142,7 @@ func (u *UI) startOnCard(gtx layout.Context, card core.ApprovalCard, it core.App
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: side, Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.TickBox(&r.Tick, id+":tick", !it.Off).Layout(gtx)
+					return u.TickBox(&r.Tick, id+":tick", !it.Off, kit.NoWords("the head beside it holds the start's fields, which edit")).Layout(gtx)
 				})
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

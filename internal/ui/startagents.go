@@ -2,11 +2,10 @@ package ui
 
 import (
 	"image"
-	"io"
+	"image/color"
 	"strconv"
 	"strings"
 
-	"gioui.org/io/clipboard"
 	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
@@ -23,8 +22,7 @@ import (
 const (
 	startAgentsTitle  = "Agents"
 	startAgentsWhy    = "The Concierge and new spaces will use the one you pick."
-	startAgentsNone   = "No agent found on this Mac. Bento runs Claude Code, Codex or OpenCode: install one, then Check Again."
-	startAgentsAgain  = "Installed one?"
+	startAgentsNone   = "No agent found on this Mac. Bento runs Claude Code, Codex or OpenCode: install one."
 	startWhyLooking   = "Looking for agents on this Mac…"
 	startWhyPick      = "Pick the agent you use above."
 	startCardLooking  = "Looking…"
@@ -34,6 +32,7 @@ const (
 
 type startAgentCard struct {
 	pick, signIn, copy widget.Clickable
+	install, check     widget.Clickable
 }
 
 type startCard struct {
@@ -133,8 +132,13 @@ func (u *UI) startAgentsInput(gtx layout.Context, cards []startCard) {
 			}
 			u.sink.Push(cmd)
 		}
-		if w.copy.Clicked(gtx) && c.install != "" {
-			gtx.Execute(clipboard.WriteCmd{Type: "text/plain", Data: io.NopCloser(strings.NewReader(c.install))})
+		if w.install.Clicked(gtx) && c.missing && c.install != "" {
+			if _, busy := u.state.AgentInstallRunning(); !busy {
+				u.sink.Push(core.InstallAgent{Word: c.word, From: core.AgentInstallFromStartScreen})
+			}
+		}
+		if w.check.Clicked(gtx) {
+			u.checkAgentsAgain()
 		}
 	}
 }
@@ -176,20 +180,14 @@ func (u *UI) startAgents(gtx layout.Context) layout.Dimensions {
 		kit.Vspace(8),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.startCardsRow(gtx, cards) }),
 	}
-	if missing {
-		kids = append(kids, kit.Vspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, startAgentsAgain).Layout),
-				kit.Hspace(8),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.SmallButton(gtx, &u.start.checkAgain, "btn:start-check-again", "Check Again", false)
-				}),
-			)
-		}))
+	for _, c := range cards {
+		if in, ok := u.state.AgentInstallOf(c.word); ok && c.missing && in.End != core.AgentInstalled {
+			kids = append(kids, kit.Vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.startInstallEnd(gtx, c, in)
+			}))
+		}
 	}
-	return layout.Inset{Top: 2, Bottom: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
-	})
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
 }
 
 func (u *UI) startCardsRow(gtx layout.Context, cards []startCard) layout.Dimensions {
@@ -244,7 +242,7 @@ func (u *UI) startCard(gtx layout.Context, c startCard) layout.Dimensions {
 	r := min(gtx.Dp(theme.RadiusGroup), size.Y/2)
 	id := "start:agent:" + c.word
 	frame := func(gtx layout.Context) layout.Dimensions {
-		kit.GroupFace(gtx, size)
+		kit.FillRoundRect(gtx, size, theme.Bg, r)
 		switch {
 		case c.picked:
 			kit.FillRoundRect(gtx, size, theme.Selected, r)
@@ -302,12 +300,14 @@ func (u *UI) startCardBody(gtx layout.Context, c startCard, draw bool) layout.Di
 	if c.signedOut {
 		kids = append(kids, kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = 0
-			return u.SmallButton(gtx, &w.signIn, "btn:start-sign-in:"+c.word, "Sign In…", true)
+			return u.SmallButton(gtx, &w.signIn, "btn:start-sign-in:"+c.word, "Sign In…", false)
 		}))
 	}
 	if c.missing && c.install != "" {
 		kids = append(kids, kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.startInstallLine(gtx, w, c)
+			return u.InstallLine(gtx, &w.copy, "start:agent:"+c.word+":install", c.install)
+		}), kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.startInstallButton(gtx, w, c)
 		}))
 	}
 	dims := layout.Inset{Top: 9, Bottom: 9, Left: 11, Right: 11}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -319,26 +319,49 @@ func (u *UI) startCardBody(gtx layout.Context, c startCard, draw bool) layout.Di
 	return dims
 }
 
-func (u *UI) startInstallLine(gtx layout.Context, w *startAgentCard, c startCard) layout.Dimensions {
-	return layout.Background{}.Layout(gtx,
-		func(gtx layout.Context) layout.Dimensions {
-			kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.SurfaceRaised, gtx.Dp(4))
-			return layout.Dimensions{Size: gtx.Constraints.Min}
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 3, Bottom: 3, Left: 6, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontMono, theme.TextSizeNote, theme.Text, c.install)
-						l.MaxLines = 1
-						return u.Area("start:agent:"+c.word+":install", l.Layout)(gtx)
-					}),
-					kit.Hspace(6),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.QuietLink(gtx, &w.copy, "btn:start-copy-install:"+c.word, "Copy")
-					}),
-				)
-			})
-		},
-	)
+func (u *UI) startInstallButton(gtx layout.Context, w *startAgentCard, c startCard) layout.Dimensions {
+	gtx.Constraints.Min.X = 0
+	u.NoteAgentInstallDrawn(c.word)
+	id := "btn:start-install:" + c.word
+	in, ran := u.state.AgentInstallOf(c.word)
+	other, busy := u.state.AgentInstallRunning()
+	switch {
+	case ran && in.Running:
+		return u.SmallBusyButton(gtx, &w.install, id, "Installing…")
+	case busy && other.Word != c.word:
+		return u.SmallDisabledButton(gtx, id, "Install", "Wait for "+u.state.AgentWordName(other.Word)+" to finish installing")
+	case ran && in.End == core.AgentInstallFailed:
+		return u.SmallButton(gtx, &w.install, id, "Try Again", false)
+	}
+	return u.SmallButton(gtx, &w.install, id, "Install", false)
+}
+
+func (u *UI) startInstallEnd(gtx layout.Context, c startCard, in core.AgentInstall) layout.Dimensions {
+	w := u.start.cardOf(c.word)
+	output := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return u.InstallOutput(gtx, "start:install-output:"+c.word, in.Output)
+	})
+	why := func(ink color.NRGBA) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUI, theme.TextSizeNote, ink, in.Why)
+			l.MaxLines = 0
+			return u.Area("start:install-why:"+c.word, l.Layout)(gtx)
+		})
+	}
+	var kids []layout.FlexChild
+	switch {
+	case in.Running:
+		kids = append(kids, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Installing "+c.name+"…").Layout), kit.Vspace(4), output)
+	case in.End == core.AgentInstallFailed:
+		kids = append(kids, why(theme.Danger))
+		if strings.TrimSpace(in.Output) != "" {
+			kids = append(kids, kit.Vspace(4), output)
+		}
+	case in.End == core.AgentInstallNotFound:
+		kids = append(kids, why(uiview.SbAmber()), kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = 0
+			return u.SmallButton(gtx, &w.check, "btn:start-check-again", "Check Again", false)
+		}))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
 }

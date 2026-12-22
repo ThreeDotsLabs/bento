@@ -39,7 +39,7 @@ func Explain(t Tool, spec string, listed []string) Reading {
 	}
 	switch s.Kind {
 	case Latest:
-		r.Line = "Newest release · offers any newer release on Update, including " + strconv.Itoa(major(rel[0])+1)
+		r.Line = "Newest release · offers any newer release on Update, including " + nextOf(LineOf(t.Name, rel[0]))
 		if pre := newerPre(listed, rel[0], t.Prefix); pre != "" {
 			r.Note = "skips pre-releases (" + pre + " is listed, not selected)"
 		}

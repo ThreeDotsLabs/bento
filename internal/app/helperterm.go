@@ -516,8 +516,8 @@ func (a *App) adoptKept(o helper.Opened) error {
 			continue
 		}
 		a.hooks.Adopt(w.Pane, agent.Tokens{Hook: w.Hook, Tools: w.Tools})
-		a.helperRun.setServer(w.Pane, w.Server)
 		if w.Server != "" {
+			a.helperRun.setServer(w.Pane, w.Server)
 			pane := w.Pane
 			a.post(func() { a.attachKeptServerAgain(pane) })
 		}
@@ -681,6 +681,7 @@ var bentosPlace = regexp.MustCompile(`\.sock\b|(^|\s)(/private)?/(tmp|var/folder
 
 func (a *App) helperRoad(paneID core.ID, what string) termRoad {
 	return termRoad{
+		pane: paneID,
 		unreachable: func(_ <-chan struct{}, err error) string {
 			return a.helperSaid(paneID, "Bento couldn't reach its daemon.", err)
 		},
@@ -711,7 +712,10 @@ func (a *App) helperRoad(paneID core.ID, what string) termRoad {
 			}
 			return a.helperAPI(context.Background())
 		},
-		attach: func(ctx context.Context, id string) (remenv.TermStream, error) {
+		attach: func(ctx context.Context, id string, from *uint64) (remenv.TermStream, error) {
+			if fa, ok := a.Helper.(helper.FromAttacher); ok {
+				return fa.AttachTerminalFrom(ctx, id, from, a.helperForeground(paneID))
+			}
 			return a.Helper.AttachTerminal(ctx, id, a.helperForeground(paneID))
 		},
 		foreground: func() (int, int, bool) { return a.helperFrontOf(paneID) },
@@ -719,7 +723,8 @@ func (a *App) helperRoad(paneID core.ID, what string) termRoad {
 		said: func(id, event string, err error, tries int) {
 			a.logLink(helperLinkName, id, event, err, tries)
 		},
-		keys: func(id, event string, waited time.Duration) { a.logKeys(helperLinkName, id, event, waited) },
+		keys:  func(id, event string, waited time.Duration) { a.logKeys(helperLinkName, id, event, waited) },
+		agent: a.agentPane(paneID),
 	}
 }
 

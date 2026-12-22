@@ -356,27 +356,12 @@ func fits(tool, want, spec string) bool {
 		return true
 	}
 	w, h := strings.Split(want, "."), strings.Split(spec, ".")
-	for i := 0; i < lineParts(tool) && i < len(w) && i < len(h); i++ {
+	for i := 0; i < tools.LineParts(tool) && i < len(w) && i < len(h); i++ {
 		if w[i] != h[i] {
 			return false
 		}
 	}
 	return true
-}
-
-func lineParts(tool string) int {
-	if tool == "node" || tool == "java" {
-		return 1
-	}
-	return 2
-}
-
-func lineOf(tool, version string) string {
-	parts := strings.Split(version, ".")
-	if n := lineParts(tool); len(parts) > n {
-		parts = parts[:n]
-	}
-	return strings.Join(parts, ".")
 }
 
 type FixKind int
@@ -684,7 +669,7 @@ func (c *checker) goMod() {
 	if !has && (!c.sb.Type.Containers() || c.ownImage) {
 		return
 	}
-	want := lineOf("go", c.f.GoMod)
+	want := tools.LineOf("go", c.f.GoMod)
 	switch {
 	case !has:
 		c.add("go.mod", "go.mod", "go.mod wants Go "+c.f.GoMod+": the space's tools have none",
@@ -727,7 +712,7 @@ func (c *checker) versions() {
 				"Add it with your own image (Use a Dockerfile…), FROM bento's.", false, Fix{Kind: FixImage, Label: "Open Image"})
 			continue
 		}
-		want := lineOf(tool, w.Version)
+		want := tools.LineOf(tool, w.Version)
 		spec, has := c.sb.Toolchains[tool]
 		switch {
 		case !has:

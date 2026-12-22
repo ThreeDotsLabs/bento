@@ -66,6 +66,7 @@ type AgentForm struct {
 	Cmd      widget.Editor
 	Dir      kit.Combo
 	Run      widget.Editor
+	RunName  widget.Editor
 	resetRun widget.Clickable
 	Shared   widget.Bool
 	resetCmd widget.Clickable
@@ -143,11 +144,14 @@ func (f *AgentForm) load(u *SettingsView, root string) {
 	f.Cmd.SingleLine, f.Cmd.Submit = true, true
 	f.Dir.Ed.SingleLine, f.Dir.Ed.Submit = true, true
 	f.Run.SingleLine, f.Run.Submit = true, true
+	f.RunName.SingleLine, f.RunName.Submit = true, true
 	f.Cmd.SetText(f.Cfg.Agent.Command)
 	f.Cmd.SetCaret(f.Cmd.Len(), f.Cmd.Len())
 	f.Dir.SetText(f.Cfg.Agent.Dir)
 	f.Run.SetText(f.Cfg.Run)
 	f.Run.SetCaret(f.Run.Len(), f.Run.Len())
+	f.RunName.SetText(f.Cfg.RunName)
+	f.RunName.SetCaret(f.RunName.Len(), f.RunName.Len())
 	f.Shared.Value = !f.Cfg.Personal()
 	f.Effort = f.Cfg.Agent.Effort
 	f.loadAccount(u)
@@ -208,14 +212,33 @@ func (f *AgentForm) runCommand() core.SetSpaceRun {
 	return core.SetSpaceRun{SpaceID: f.SpaceID, Command: f.RunValue(), Mine: !f.Shared.Value, Project: f.Shared.Value}
 }
 
+func (f *AgentForm) RunNameValue() string {
+	v := strings.TrimSpace(f.RunName.Text())
+	if v == "" && !f.Shared.Value {
+		return f.Cfg.RunNameProject
+	}
+	return v
+}
+
+func (f *AgentForm) RunNameChanged() bool {
+	if f.Shared.Value {
+		return f.RunNameValue() != f.Cfg.RunNameProject
+	}
+	return f.RunNameValue() != f.Cfg.RunName
+}
+
+func (f *AgentForm) runNameCommand() core.SetSpaceLook {
+	return core.SetSpaceLook{SpaceID: f.SpaceID, Key: core.LookRunName, Value: f.RunNameValue(), Mine: !f.Shared.Value, Project: f.Shared.Value}
+}
+
 func (f *AgentForm) changed() bool {
 	return f.Sendable() != f.base()
 }
 
 func (f *AgentForm) settle() {
-	v, run := f.Sendable(), f.RunValue()
+	v, run, name := f.Sendable(), f.RunValue(), f.RunNameValue()
 	if f.Shared.Value {
-		f.Cfg.Project, f.Cfg.RunProject = v, run
+		f.Cfg.Project, f.Cfg.RunProject, f.Cfg.RunNameProject = v, run, name
 		if f.Cfg.CommandFrom != spaceconfig.LayerLocal {
 			f.Cfg.Agent.Command = v.Command
 		}
@@ -228,8 +251,11 @@ func (f *AgentForm) settle() {
 		if f.Cfg.RunFrom != spaceconfig.LayerLocal {
 			f.Cfg.Run = run
 		}
+		if f.Cfg.RunNameFrom != spaceconfig.LayerLocal {
+			f.Cfg.RunName = name
+		}
 	} else {
-		f.Cfg.Agent, f.Cfg.Run = v, run
+		f.Cfg.Agent, f.Cfg.Run, f.Cfg.RunName = v, run, name
 	}
 	f.accountWas = f.AccountName()
 }
@@ -298,7 +324,7 @@ func (u *SettingsView) UpdateAgentForm(gtx layout.Context, f *AgentForm) (submit
 	if f.openFile.Clicked(gtx) {
 		u.OpenInBento(filepath.Join(f.root, f.layerFile()), 0)
 	}
-	for _, ed := range []*widget.Editor{&f.Cmd, &f.Run} {
+	for _, ed := range []*widget.Editor{&f.Cmd, &f.Run, &f.RunName} {
 		for {
 			ev, ok := ed.Update(gtx)
 			if !ok {

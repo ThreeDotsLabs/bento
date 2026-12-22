@@ -349,7 +349,9 @@ func (u *UI) PaneRestartBar(pane core.Pane, ag core.Agent) (uiview.SlotView, boo
 		Note: "changed since " + who + " started: " + u.lackWords(lacks) + " · a restart resumes the conversation",
 		Actions: []uiview.StripAction{{Id: "btn:restart-lacks", Label: label,
 			Tip: "Restarts " + who + " with " + u.lackWords(lacks) + ", after its turn if busy.",
-			Do:  func() { u.sink.Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Later: true}) }}},
+			Do: func() {
+				u.sink.Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Later: true, From: core.RestartFromChange})
+			}}},
 	}, true
 }
 
@@ -453,9 +455,9 @@ func (u *UI) RestartAnswer(pane core.Pane, p asksheet.Press) {
 	switch p.Kind {
 	case asksheet.PressYes:
 		ag, ok := u.state.AgentForPane(pane.ID)
-		u.sink.Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Later: !ok || !ag.InTurn()})
+		u.sink.Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Later: !ok || !ag.InTurn(), From: core.RestartFromChange})
 	case asksheet.PressOther:
-		u.sink.Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Later: true})
+		u.sink.Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Later: true, From: core.RestartFromChange})
 	}
 }
 
@@ -478,7 +480,9 @@ func (u *UI) RestartLacksAction(pane core.Pane, ag core.Agent) (uiview.StripActi
 	who := kit.CmpOr(ag.Name, "the agent")
 	return uiview.StripAction{Id: "btn:block-restart", Label: label, Primary: true,
 		Tip: "Restarts " + who + " with " + u.lackWords(lacks) + " and resumes.",
-		Do:  func() { u.sink.Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Later: true}) }}, true
+		Do: func() {
+			u.sink.Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Later: true, From: core.RestartFromChange})
+		}}, true
 }
 
 func restartPlace(a restartAgent) string {

@@ -148,6 +148,10 @@ func (s *Server) anthropicHandler(device string, acc *remenvv1.AgentAccount) htt
 			refuse(http.StatusForbidden, "permission_error", "this account's key was handed over for Codex, not Claude Code")
 			return
 		}
+		if k.kind == remenv.KeyOpencode {
+			refuse(http.StatusForbidden, "permission_error", "this sign-in is OpenCode's own: it goes to opencode.ai alone")
+			return
+		}
 		switch k.kind {
 		case remenv.KeyGateway:
 			gwOnce.Do(func() { gw = gatewayTransport() })

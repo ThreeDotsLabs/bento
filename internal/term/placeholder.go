@@ -1,6 +1,9 @@
 package term
 
-import "strings"
+import (
+	"bytes"
+	"strings"
+)
 
 func (s *Session) Size() (cols, rows int) {
 	s.mu.Lock()
@@ -18,15 +21,35 @@ func (s *Session) Screen() Screen { return s.screen(0) }
 
 const KeptScrollback = 2000
 
-func (s *Session) KeptScreen() Screen { return s.screen(KeptScrollback) }
+func (s *Session) KeptScreen() Screen {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if src := s.source; src != nil && bytes.Count(src.VT, []byte("\n")) < s.rows+KeptScrollback {
+		sc := *src
+		sc.VT = bytes.Clone(src.VT)
+		sc.At, sc.Counted = s.at, s.counted
+		return sc
+	}
+	sc := s.screenLocked(KeptScrollback)
+	sc.At, sc.Counted = s.at, s.counted
+	return sc
+}
 
 func (s *Session) screen(above int) Screen {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.screenLocked(above)
+}
+
+func (s *Session) screenLocked(above int) Screen {
 	s.emu.ScrollToBottom()
+	snap := s.emu.Snapshot()
 	scrolled, _ := s.emu.Scrollback()
 	text := strings.ReplaceAll(s.emu.Text(true), "\r\n", "\n")
 	lines := strings.Split(text, "\n")
+	if all := scrolled + s.rows; len(lines) < all && s.rows > 0 {
+		lines = append(lines, make([]string, all-len(lines))...)
+	}
 	if from := scrolled - above; from > 0 && from < len(lines) {
 		lines = lines[from:]
 	} else if from >= len(lines) {
@@ -35,7 +58,11 @@ func (s *Session) screen(above int) Screen {
 	if keep := s.rows + min(above, scrolled); len(lines) > keep && s.rows > 0 {
 		lines = lines[len(lines)-keep:]
 	}
-	return Screen{Cols: s.cols, Rows: s.rows, VT: []byte("\x1b[0m" + strings.Join(lines, "\r\n"))}
+	sc := Screen{Cols: s.cols, Rows: s.rows, VT: []byte("\x1b[0m" + strings.Join(lines, "\r\n"))}
+	if snap.CursorRow >= 0 && snap.CursorRow < snap.Rows {
+		sc.CursorRow, sc.CursorCol, sc.HasCursor = snap.CursorRow, snap.CursorCol, true
+	}
+	return sc
 }
 
 type visibleScan struct{ state scanState }

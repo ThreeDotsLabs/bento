@@ -53,12 +53,13 @@ func CheckModel(name string) error {
 	if name[0] == '#' {
 		return errors.New("a model's name can't start with #")
 	}
-	for _, r := range name {
+	for i, r := range name {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
 		case r == '.', r == '_', r == ':', r == '/', r == '[', r == ']', r == '@', r == '-', r == '#':
+		case r == '~' && i > 0:
 		default:
-			return fmt.Errorf("a model's name has only letters, digits and . _ : / [ ] @ # -, not %q", r)
+			return fmt.Errorf("a model's name has only letters, digits and . _ : / [ ] @ # - ~, not %q", r)
 		}
 	}
 	return nil

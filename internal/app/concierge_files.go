@@ -34,11 +34,11 @@ func (a *App) conciergeProjectRead(ctx context.Context, caller concierge.Caller,
 		return nil, err
 	}
 	var root, session string
-	var ask bool
+	var ask, granted bool
 	var refused error
 	if err := a.onLoop(ctx, func() {
 		session = a.State.Concierge.SessionID
-		root, ask, refused = a.projectReadRoot(caller, tool, raw, in.Space, in.Folder, false)
+		root, ask, granted, refused = a.projectReadRoot(caller, tool, raw, in.Space, in.Folder, false)
 	}); err != nil {
 		return nil, err
 	}
@@ -47,7 +47,7 @@ func (a *App) conciergeProjectRead(ctx context.Context, caller concierge.Caller,
 			return nil, noAccess(errors.New(why))
 		}
 		if err := a.onLoop(ctx, func() {
-			root, _, refused = a.projectReadRoot(caller, tool, raw, in.Space, in.Folder, true)
+			root, _, granted, refused = a.projectReadRoot(caller, tool, raw, in.Space, in.Folder, true)
 		}); err != nil {
 			return nil, err
 		}
@@ -60,6 +60,9 @@ func (a *App) conciergeProjectRead(ctx context.Context, caller concierge.Caller,
 		return nil, err
 	}
 	if tool == "read_project_file" {
+		if granted && looksLikeKeyIn(a.Files, resolved, in.Path) {
+			return nil, noAccess(fmt.Errorf("%s looks like a key or a sign-in by its name: such files stay closed in a folder the user let you read, as its card said; go on without it and tell the user you didn't open it", in.Path))
+		}
 		f, err := openProjectFile(a.Files, resolved, in.Path)
 		if err != nil {
 			return nil, err
@@ -104,56 +107,56 @@ func (a *App) conciergeProjectRead(ctx context.Context, caller concierge.Caller,
 		}
 		return map[string]any{"path": in.Path, "lines": lines, "truncated": false}, scan.Err()
 	}
-	return searchProjectText(a.Files, ctx, resolved, in.Path, in.Query, in.Glob)
+	return searchProjectText(a.Files, ctx, resolved, in.Path, in.Query, in.Glob, granted)
 }
 
-func (a *App) projectReadRoot(caller concierge.Caller, tool string, raw json.RawMessage, space, folder string, asked bool) (root string, ask bool, err error) {
+func (a *App) projectReadRoot(caller concierge.Caller, tool string, raw json.RawMessage, space, folder string, asked bool) (root string, ask, granted bool, err error) {
 	files := a.State.Settings.Concierge.Files
 	throughBento := a.State.ConciergeKind().ConciergeReadsThroughBento()
 	if !caller.Agent() && strings.TrimSpace(folder) != "" {
 		if files == core.FilesOff {
-			return "", false, turnedOff(errors.New(projectFilesOff))
+			return "", false, false, turnedOff(errors.New(projectFilesOff))
 		}
 		root, sp, err := a.folderReadRoot(folder)
 		if err != nil || sp.ID == "" {
-			return root, false, err
+			return root, false, err == nil, err
 		}
 		space = string(sp.ID)
 	}
 	if caller.Agent() {
-		return "", false, noAccess(errors.New(projectFilesOff))
+		return "", false, false, noAccess(errors.New(projectFilesOff))
 	}
 	if files == core.FilesOff {
-		return "", false, turnedOff(errors.New(projectFilesOff))
+		return "", false, false, turnedOff(errors.New(projectFilesOff))
 	}
 	sp, err := a.findSpace(a.scopeOf(caller.ID), space)
 	if err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
 	if !throughBento && a.conciergeReachesSpace(sp) {
-		return "", false, noAccess(errors.New("read a space's files with your own Read, Grep and Glob; read_project_file reads a folder that is no space yet (folder), and a space added after your start"))
+		return "", false, false, noAccess(errors.New("read a space's files with your own Read, Grep and Glob; read_project_file reads a folder that is no space yet (folder), and a space added after your start"))
 	}
 	root = expandPath(a.Files, sp.Path)
 	perm := a.State.PermBook().Resolve(core.PermissionCall{Caller: core.CallerConcierge, SpaceID: sp.ID, Server: "bento", Tool: tool, Mark: core.MarkUnknown})
 	if perm.Off() {
-		return "", false, turnedOff(errors.New(projectReadsOff(perm, sp.Name)))
+		return "", false, false, turnedOff(errors.New(projectReadsOff(perm, sp.Name)))
 	}
 	if files != core.FilesAsk {
-		return root, false, nil
+		return root, false, false, nil
 	}
 	key := conciergeFilePermitKey(a.State.Concierge.SessionID, tool, raw)
 	if perm.Runs() {
 		delete(a.conc.filePermits, key)
-		return root, false, nil
+		return root, false, false, nil
 	}
 	if a.conc.filePermits[key] < 1 {
 		if !throughBento && !asked {
-			return string(sp.ID), true, nil
+			return string(sp.ID), true, false, nil
 		}
-		return "", false, noAccess(errors.New("this project read needs approval in bento; no file was read"))
+		return "", false, false, noAccess(errors.New("this project read needs approval in bento; no file was read"))
 	}
 	a.conc.filePermits[key]--
-	return root, false, nil
+	return root, false, false, nil
 }
 
 const projectFilesOff = "the Concierge cannot read project files; Settings › Concierge › Project files"
@@ -174,7 +177,25 @@ func openProjectFile(fsys files.FS, root, name string) (files.File, error) {
 	return dir.Open(name)
 }
 
-func searchProjectText(fsys files.FS, ctx context.Context, root, folder, query, glob string) (any, error) {
+func looksLikeKeyIn(fsys files.FS, root, name string) bool {
+	if core.LooksLikeKey(name) {
+		return true
+	}
+	real, err := fsys.EvalSymlinks(filepath.Join(root, name))
+	return err == nil && core.LooksLikeKey(real)
+}
+
+const skippedNamed = 20
+
+func skippedKeys(paths []string) string {
+	named, more := paths, ""
+	if len(named) > skippedNamed {
+		named, more = named[:skippedNamed], fmt.Sprintf(" and %d more", len(paths)-skippedNamed)
+	}
+	return plural(len(paths), "file looks", "files look") + " like a key or a sign-in by name and stayed closed: " + strings.Join(named, ", ") + more
+}
+
+func searchProjectText(fsys files.FS, ctx context.Context, root, folder, query, glob string, keysClosed bool) (any, error) {
 	var re *regexp.Regexp
 	var err error
 	start := "."
@@ -199,7 +220,7 @@ func searchProjectText(fsys files.FS, ctx context.Context, root, folder, query, 
 			return nil, err
 		}
 	}
-	var matches []string
+	var matches, skipped []string
 	visited, truncated := 0, false
 	dir, err := fsys.OpenRoot(root)
 	if err != nil {
@@ -239,6 +260,10 @@ func searchProjectText(fsys files.FS, ctx context.Context, root, folder, query, 
 				return nil
 			}
 		}
+		if keysClosed && core.LooksLikeKey(entry.Name()) {
+			skipped = append(skipped, filepath.ToSlash(path))
+			return nil
+		}
 		rel := path
 		if re == nil {
 			matches = append(matches, filepath.ToSlash(rel))
@@ -274,7 +299,11 @@ func searchProjectText(fsys files.FS, ctx context.Context, root, folder, query, 
 		}
 		return scan.Err()
 	})
-	return map[string]any{"matches": matches, "truncated": truncated}, err
+	out := map[string]any{"matches": matches, "truncated": truncated}
+	if len(skipped) > 0 {
+		out["skipped"] = skippedKeys(skipped)
+	}
+	return out, err
 }
 
 func projectReadsOff(perm core.Permission, space string) string {

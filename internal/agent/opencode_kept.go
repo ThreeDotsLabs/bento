@@ -43,7 +43,7 @@ func KeepsServer(kind core.AgentKind, command string) bool {
 
 func KeptServerLaunch(l Launch, self, controlDir string, screenArgs ...string) (kept Launch, password string, err error) {
 	if !KeepsServer(l.Kind(), l.Command) || self == "" || controlDir == "" {
-		return Launch{}, "", errors.New("only an opencode bento runs under its controls runs kept in bento's helper")
+		return Launch{}, "", errors.New("only an opencode bento runs under its controls goes on in the background")
 	}
 	config, err := l.opencodeConfig()
 	if err != nil {
@@ -89,7 +89,7 @@ type KeptServerDial struct {
 
 func AttachKeptServer(ctx context.Context, l Launch, d KeptServerDial, onEvent func(Event)) (ControlledSession, error) {
 	if !KeepsServer(l.Kind(), l.Command) {
-		return nil, fmt.Errorf("%s keeps no server in bento's helper", l.Kind().Display())
+		return nil, fmt.Errorf("%s keeps no server in the background", l.Kind().Display())
 	}
 	srv, err := StartRemoteOpencode(ctx, l, OpencodeRemote{Dial: d.Dial, Password: d.Password, Up: d.Up, Ended: d.Ended, FromRemEnv: d.FromRemEnv}, onEvent)
 	if err != nil {
@@ -129,7 +129,7 @@ func withoutEnv(env []string, name string) []string {
 func KeptServerStartOf(env []string) (KeptServerStart, error) {
 	var spec KeptServerStart
 	if err := json.Unmarshal([]byte(envValue(env, KeptServerEnv)), &spec); err != nil || spec.ServerCommand == "" || spec.Screen == "" || spec.ControlDir == "" {
-		return KeptServerStart{}, errors.New("bento's OpenCode start is missing or invalid: bento's helper starts this command, not a person")
+		return KeptServerStart{}, errors.New("bento's OpenCode start is missing or invalid: Bento's daemon starts this command, not a person")
 	}
 	return spec, nil
 }

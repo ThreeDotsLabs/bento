@@ -42,11 +42,35 @@ func weekWords(limitKey string) string {
 	return "this week's limit"
 }
 
+func (s *State) weekWordsOn(account ID, limitKey string) string {
+	if scopeOfKey(limitKey) == "" && s.weeksOn(account) > 1 {
+		return "this week's all-models limit"
+	}
+	return weekWords(limitKey)
+}
+
+func (s *State) weeksOn(account ID) int {
+	n := 0
+	for _, l := range s.AccountMeter(account).Limits {
+		if l.Weekly() {
+			n++
+		}
+	}
+	return n
+}
+
 func periodWords(p BudgetPeriod) string {
 	if p == BudgetInTotal {
 		return "in total"
 	}
 	return "this week"
+}
+
+func (s *State) periodWordsOn(account ID, p BudgetPeriod, limitKey string) string {
+	if p == BudgetInTotal || s.weeksOn(account) < 2 {
+		return periodWords(p)
+	}
+	return "of " + s.weekWordsOn(account, limitKey)
 }
 
 func scopeOfKey(limitKey string) string {

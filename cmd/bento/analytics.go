@@ -109,18 +109,24 @@ var analyticsDir string
 
 var analyticsRec atomic.Pointer[analytics.Recorder]
 
-func froze(d time.Duration, verdict string) {
-	countFreeze(analyticsRec.Load(), d, verdict)
+func froze(fz perf.Freeze) {
+	countFreeze(analyticsRec.Load(), fz)
 }
 
-func countFreeze(rec *analytics.Recorder, d time.Duration, verdict string) {
-	rec.Took(d, func(t *reportpb.Timings) *reportpb.Spread { return t.WindowFroze })
-	count, ok := freezeKinds[verdict]
+func countFreeze(rec *analytics.Recorder, fz perf.Freeze) {
+	rec.Took(fz.Length, func(t *reportpb.Timings) *reportpb.Spread { return t.WindowFroze })
+	count, ok := freezeKinds[fz.Verdict]
 	if !ok {
 		rec.Bug()
 		return
 	}
 	rec.CountBy(analytics.Bento, count)
+	if fz.Unseen() {
+		rec.CountBy(analytics.Bento, func(u *reportpb.Usage) { u.App.WindowFroze.WindowNotInUse++ })
+	}
+	if fz.Pressure == "critical" {
+		rec.CountBy(analytics.Bento, func(u *reportpb.Usage) { u.App.WindowFroze.MemoryPressureCritical++ })
+	}
 }
 
 var freezeKinds = map[string]func(*reportpb.Usage){
@@ -202,6 +208,7 @@ func quitAnalytics(a *app.App, loop *reportpb.Environment) (sends bool) {
 		return false
 	}
 	a.CountKeptAtQuit()
+	a.CountUnpromptedAtQuit(time.Now())
 	ctx, cancel := context.WithTimeout(context.Background(), quitAnalyticsWithin)
 	defer cancel()
 	rec.Close(ctx, facts.quitEnvironment(loop))

@@ -232,9 +232,13 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 
 	restartName, restarts := u.ToolRestart(card, it)
 	if r.RestartCaller.Clicked(gtx) && restarts {
-		u.Restart([]core.ID{card.Caller}, core.PendingRestart{})
+		u.Restart([]core.ID{card.Caller}, core.PendingRestart{From: core.RestartFromChange})
 	}
 	_, _, opens := u.ContinueOpenOf(it)
+	agentLink, openAgent := u.spaceAgentLink(it)
+	if r.OpenAgent.Clicked(gtx) && openAgent != nil {
+		openAgent()
+	}
 	stopped := card.State == core.CardDone && (it.Result == core.ResultFailed || it.Result == core.ResultCancelled)
 	retry := stopped && !it.NoRetry
 	head := func(gtx layout.Context) layout.Dimensions {
@@ -283,6 +287,12 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 		under = append(under, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return u.LinkedText(gtx, id+":detail", detail+" · "+label, label, &r.RestartCaller, id+":restart-caller", theme.TextSizeSmall, detailInk)
+			})
+		}))
+	} else if agentLink != "" {
+		under = append(under, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return u.LinkedText(gtx, id+":detail", detail+" · "+agentLink, agentLink, &r.OpenAgent, id+":open-agent", theme.TextSizeSmall, detailInk)
 			})
 		}))
 	} else if opens {

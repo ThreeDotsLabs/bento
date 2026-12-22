@@ -106,33 +106,33 @@ type Then struct {
 }
 
 type Row struct {
-	ID            string
-	Kind          string
-	KindMono      bool
-	KindLost      bool
-	KindAccent    bool
-	Prefix, Value string
-	Mono          bool
-	Aside         string
-	AsideClick    *widget.Clickable
-	AsideRed      bool
-	Sub           string
-	SubClick      *widget.Clickable
-	SubCaution    bool
-	Tick          *widget.Bool
-	TickGreyed    string
-	Option        bool
-	Mark          Mark
-	Caution       bool
-	Any           bool
-	Click         *widget.Clickable
-	Field         layout.Widget
-	Radio         Check
-	Check         Check
-	Facts         []Fact
-	Below         layout.Widget
-	Faint         bool
-	Read          layout.Widget
+	ID                   string
+	Kind                 string
+	KindMono             bool
+	KindLost             bool
+	KindAccent           bool
+	Prefix, Value        string
+	Mono                 bool
+	Aside                string
+	AsideClick           *widget.Clickable
+	AsideRed             bool
+	Sub                  string
+	SubClick             *widget.Clickable
+	SubCaution           bool
+	Tick                 *widget.Bool
+	TickGreyed           string
+	Option               bool
+	Mark                 Mark
+	Caution, CautionRoom bool
+	Any                  bool
+	Click                *widget.Clickable
+	Field                layout.Widget
+	Radio                Check
+	Check                Check
+	Facts                []Fact
+	Below                layout.Widget
+	Faint                bool
+	Read                 layout.Widget
 }
 
 type Check struct {
@@ -758,10 +758,10 @@ func drawRow(m *menus.Menus, gtx layout.Context, r *Row, id string, off, ticks b
 		}
 		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			if len(r.Facts) == 0 && r.Below == nil {
-				return mainLine(m, gtx, r, id, off, kindW)
+				return mainLine(m, gtx, r, id, off, ticks, kindW)
 			}
 			parts := make([]layout.FlexChild, 0, 2+len(r.Facts))
-			parts = append(parts, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return mainLine(m, gtx, r, id, off, kindW) }))
+			parts = append(parts, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return mainLine(m, gtx, r, id, off, ticks, kindW) }))
 			for i := range r.Facts {
 				f := &r.Facts[i]
 				parts = append(parts, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -781,11 +781,11 @@ func drawRow(m *menus.Menus, gtx layout.Context, r *Row, id string, off, ticks b
 	})
 }
 
-func mainLine(m *menus.Menus, gtx layout.Context, r *Row, id string, off bool, kindW int) layout.Dimensions {
-	return m.Area(id+":title", func(gtx layout.Context) layout.Dimensions { return kindAndValue(m, gtx, r, id, off, kindW) })(gtx)
+func mainLine(m *menus.Menus, gtx layout.Context, r *Row, id string, off, ticks bool, kindW int) layout.Dimensions {
+	return m.Area(id+":title", func(gtx layout.Context) layout.Dimensions { return kindAndValue(m, gtx, r, id, off, ticks, kindW) })(gtx)
 }
 
-func kindAndValue(m *menus.Menus, gtx layout.Context, r *Row, id string, off bool, kindW int) layout.Dimensions {
+func kindAndValue(m *menus.Menus, gtx layout.Context, r *Row, id string, off, ticks bool, kindW int) layout.Dimensions {
 	if r.Kind == "" {
 		return value(m, gtx, r, id, off)
 	}
@@ -806,7 +806,15 @@ func kindAndValue(m *menus.Menus, gtx layout.Context, r *Row, id string, off boo
 				ll.MaxLines = 2
 				l = widgetLabel{ll.Layout}
 			}
-			return m.Area(id+":kind", l.Layout)(gtx)
+			kind := m.Area(id+":kind", l.Layout)
+			switch {
+			case !ticks || r.TickGreyed != "":
+			case r.Tick != nil:
+				return r.Tick.Layout(gtx, kind)
+			case r.Check.Click != nil:
+				return kit.TickPress(r.Check.Click, kind)(gtx)
+			}
+			return kind(gtx)
 		}),
 		kit.Hspace(colGap),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -884,12 +892,21 @@ func value(m *menus.Menus, gtx layout.Context, r *Row, id string, off bool) layo
 	line := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if !r.Caution {
+				if !r.Caution && !r.CautionRoom {
 					return layout.Dimensions{}
 				}
-				return layout.Inset{Top: 3, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return m.Caution(gtx, id, kit.CautionSizeSmall)
-				})
+				mark := func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Top: 3, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return m.Caution(gtx, id, kit.CautionSizeSmall)
+					})
+				}
+				if r.Caution {
+					return mark(gtx)
+				}
+				rec := op.Record(gtx.Ops)
+				d := mark(gtx)
+				rec.Stop()
+				return layout.Dimensions{Size: d.Size}
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				if r.Aside == "" {

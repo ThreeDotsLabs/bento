@@ -1026,7 +1026,7 @@ func writeItems(raw json.RawMessage) ([]map[string]any, error) {
 		var top map[string]any
 		_ = json.Unmarshal(raw, &top)
 		if _, hasItems := top["items"]; hasItems || top == nil {
-			return nil, errors.New("items must not be empty")
+			return nil, badArguments(errors.New("items must not be empty"))
 		}
 		items = []map[string]any{top}
 	}
@@ -1732,7 +1732,7 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 				return row, fmt.Errorf("the changes move into another worktree of %s, not %s", sp.Name, target.DisplayName())
 			}
 			if target.Removing {
-				return row, fmt.Errorf("%s is being removed: nothing can move into it", target.DisplayName())
+				return row, busyNow(fmt.Errorf("%s is being removed: nothing can move into it", target.DisplayName()))
 			}
 			if target.Gone {
 				return row, fmt.Errorf("%s was removed outside bento: nothing can move into it", target.DisplayName())
@@ -1747,7 +1747,7 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 			}
 		}
 		if wt.Removing {
-			return row, fmt.Errorf("%s is being removed: nothing can move out of it", wt.DisplayName())
+			return row, busyNow(fmt.Errorf("%s is being removed: nothing can move out of it", wt.DisplayName()))
 		}
 		if wt.Gone {
 			return row, fmt.Errorf("%s was removed outside bento: nothing can move out of it", wt.DisplayName())

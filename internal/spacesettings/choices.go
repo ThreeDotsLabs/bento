@@ -21,7 +21,7 @@ type Choice struct {
 var choices = map[string][]Choice{
 	"sandbox.runs-in":           {{"vm", "Private VM"}, {"docker", "Docker"}, {"mac", "Mac sandbox"}, {"none", "No sandbox"}},
 	"sandbox.network":           {{ListedAddresses, "HTTPS to listed addresses"}, {"listed", "HTTPS and listed ports"}, {"no-local", "Internet"}, {"open", "Internet and your Mac's ports"}, {"host", "Host"}},
-	"sandbox.docker":            {{"none", "None"}, {"socket", "Your Docker's socket"}},
+	"sandbox.docker":            {{"none", "None"}, {"socket", macDockerWords}},
 	"sandbox.git":               {{"hidden", "Hidden"}, {"read-only", "Read-only"}, {"commit", "Read and write"}},
 	"sandbox.worktrees":         {{"hidden", "Hidden"}, {"read", "Read-only"}, {"write", "Read and write"}},
 	"sandbox.home":              {{"none", "Nothing"}, {"shared", "Copy of ~/.claude"}, {"live", "~/.claude, live"}},
@@ -84,7 +84,22 @@ func (r Row) ValueLabel(text string) string {
 	if w, ok := sizeWords(r.Key, strings.TrimSpace(text)); ok {
 		return w
 	}
+	if strings.HasPrefix(r.Key, "tools.") {
+		return w
+	}
 	return listWords(strings.TrimSpace(text))
+}
+
+const (
+	macDockerWords = "Your Docker's socket"
+	vmDockerWords  = "The VM's own Docker"
+)
+
+func DockerLabel(label string, runs core.SandboxType) string {
+	if runs == core.SandboxVM {
+		return strings.Replace(label, macDockerWords, vmDockerWords, 1)
+	}
+	return strings.Replace(label, vmDockerWords, macDockerWords, 1)
 }
 
 func sizeWords(key, text string) (string, bool) {
@@ -146,7 +161,7 @@ func (r Row) Page() string {
 		return "Sandbox"
 	case k == "mac.script-consent", strings.HasPrefix(k, ScriptKeyPrefix):
 		return "Runs on your Mac"
-	case k == "mac.agent-tools", k == "mcp.through", strings.HasPrefix(k, "agent."), k == "run", k == "account", strings.HasPrefix(k, "accounts."):
+	case k == "mac.agent-tools", k == "mcp.through", strings.HasPrefix(k, "agent."), k == "run", k == "run-name", k == "account", strings.HasPrefix(k, "accounts."):
 		return "Agent"
 	case strings.HasPrefix(k, "mcp."), k == "mac.server-reviews":
 		return core.PermissionsPageName

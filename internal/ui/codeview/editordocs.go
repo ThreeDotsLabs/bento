@@ -622,7 +622,6 @@ func (v *EditorPane) docsRow(u *CodeView, gtx layout.Context, st *EditorState, d
 				off := op.Offset(image.Pt(0, (dims.Size.Y-contentH)/2)).Push(gtx.Ops)
 				call.Add(gtx.Ops)
 				off.Pop()
-				pointer.CursorPointer.Add(gtx.Ops)
 				return dims
 			}))
 		})

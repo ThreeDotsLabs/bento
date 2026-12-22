@@ -134,7 +134,7 @@ func cardDecided(card core.ApprovalCard, approve bool) func(*reportpb.Usage) {
 	switch {
 	case card.HeldCall():
 		return answered(toolOf(card.Items[0].Param(core.MCPParamServer)), approve, false)
-	case len(card.Items) == 1 && card.Items[0].Kind == core.KindFolderRead:
+	case card.ReadsFolders():
 		return answered(askedFolder, approve, false)
 	case card.Caller == core.CallerStart || core.IsShipCaller(card.Caller):
 		return nil

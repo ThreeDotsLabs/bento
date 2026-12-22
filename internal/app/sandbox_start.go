@@ -88,6 +88,7 @@ type sandboxStart struct {
 	mode                                 string
 	effort, effortFrom                   string
 	model                                string
+	opencodeSignIns                      func(context.Context, agent.OpencodeSignIns)
 	pending                              pendingWorktree
 	concierge                            bool
 	hookURL, toolsURL, macHook, bootBase string
@@ -302,6 +303,7 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 	if kind == sandbox.KindAgent {
 		s.effort, s.effortFrom = paneEffort(p, cfg)
 		s.model = p.Model
+		s.opencodeSignIns = a.opencodeSignInsFirst(paneID)
 	}
 	if kind == sandbox.KindShell && !a.State.Settings.ShellIntegrationOff && a.shellInteg.Load() {
 		s.integ = a.ShellIntegrationDir

@@ -776,9 +776,7 @@ func (u *UI) feedbackWords(id string, size unit.Sp, words string) layout.Widget 
 
 func (u *UI) feedbackTicked(gtx layout.Context, c *widget.Clickable, id, name string, on bool, under ...layout.Widget) layout.Dimensions {
 	children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		tick := u.TickBox(c, id+":tick", on)
-		tick.Words = kit.LabelledBox(id, u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, name).Layout)
-		return tick.Layout(gtx)
+		return u.TickBox(c, id+":tick", on, kit.Words(kit.LabelledBox(id, u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, name).Layout))).Layout(gtx)
 	})}
 	for _, w := range under {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {

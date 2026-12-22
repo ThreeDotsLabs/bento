@@ -32,6 +32,7 @@ type AgentFacts struct {
 	TypedMovesAlong                       bool
 	ProviderLoginArgs, ProviderLogoutArgs []string
 	ProviderLoginCancelled                int
+	RemEnvLoginArgs                       []string
 	BoxHome                               [3]string
 	BoxSkills                             string
 	SkillsAt                              []string
@@ -100,6 +101,7 @@ var agentRows = [...]AgentFacts{
 		ProviderLoginArgs:          []string{"auth", "login", "--standalone"},
 		ProviderLogoutArgs:         []string{"auth", "logout", "--standalone"},
 		ProviderLoginCancelled:     130,
+		RemEnvLoginArgs:            []string{"auth", "login", "--standalone", "opencode"},
 		SandboxSetup:               &opencodeSandboxSetup,
 		BoxHome:                    [3]string{"~/.config/opencode, read-only, opencode.json without keys", "~/.config/opencode, read-only, opencode.json without keys", "nothing of ~/.config/opencode"},
 		BoxSkills:                  "~/.claude/skills, ~/.agents/skills and ~/.config/opencode/skills",

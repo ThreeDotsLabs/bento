@@ -10,7 +10,7 @@
 # needs it. The usage sentences in Info.plist go
 # with scripts/bento.entitlements: macOS shows them when a program in a
 # bento tab asks for what the hardened runtime keeps. REGISTER=no leaves
-# the bundle out of Launch Services, for a bundle that is only zipped
+# the bundle out of Launch Services, for a bundle that is only packed
 # (a release): opening bento must not find that copy.
 set -eu
 

@@ -162,6 +162,10 @@ func NewSpaceSettings(it ApprovalItem) []SettingChange {
 	return out
 }
 
+func (c SettingChange) WidensNewSpace() bool {
+	return c.Looser() && c.Key != "packages" && !strings.HasPrefix(c.Key, "tools.")
+}
+
 func ProposesSpace(it ApprovalItem) bool {
 	return it.Kind == KindUseSpace && it.Param(UseParamRuns) != ""
 }

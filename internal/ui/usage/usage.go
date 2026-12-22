@@ -577,14 +577,11 @@ func (u *Usage) SpaceShare(gtx layout.Context, sp core.Space, share float64) lay
 }
 
 func (u *Usage) shareBox(gtx layout.Context, by core.UsageBy, id core.ID, how string) layout.Dimensions {
-	sh := u.State().WeeklyShare(by, id, u.Now())
-	limit := "all-models"
-	if sh.Limit.Scope != "" {
-		limit = sh.Limit.Scope
-	}
+	sh, here := u.boxShares(by, id)
+	limit := limitName(sh.Limit)
 	head := sharePercent(sh.Percent) + " of this week's " + limit + " limit"
 	lines := []string{how, sharesSplit, fmt.Sprintf("%s limit: %d%% used in all · resets %s", limit, int(sh.Limit.Percent+0.5), core.FormatReset(sh.Limit.ResetsAt, u.Now()))}
-	if here := u.State().WeeklyShareHere(by, id, u.Now()); len(sh.RemEnvs) > 0 && (here.AccountID != sh.AccountID || sh.Percent-here.Percent >= 0.5) {
+	if len(sh.RemEnvs) > 0 && (here.AccountID != sh.AccountID || sh.Percent-here.Percent >= 0.5) {
 		part := sh.Percent
 		if here.AccountID == sh.AccountID {
 			part -= here.Percent
@@ -599,11 +596,7 @@ func (u *Usage) shareBox(gtx layout.Context, by core.UsageBy, id core.ID, how st
 		if other.AccountID == sh.AccountID && other.Limit.Key() == sh.Limit.Key() {
 			continue
 		}
-		name := "all-models"
-		if other.Limit.Scope != "" {
-			name = other.Limit.Scope
-		}
-		line := "also " + sharePercent(other.Percent) + " of the " + name + " limit"
+		line := "also " + sharePercent(other.Percent) + " of the " + limitName(other.Limit) + " limit"
 		if other.AccountID != sh.AccountID {
 			if a, ok := u.State().Account(other.AccountID); ok {
 				line += " on " + a.Name
@@ -623,8 +616,29 @@ func (u *Usage) shareBox(gtx layout.Context, by core.UsageBy, id core.ID, how st
 	return u.BadgeTip(gtx, head, lines, false)
 }
 
+func (u *Usage) boxShares(by core.UsageBy, id core.ID) (sh, here core.AccountShare) {
+	if by == core.UsageByAgent {
+		return u.State().AgentShare(id, u.Now()), u.State().AgentShareHere(id, u.Now())
+	}
+	return u.State().WeeklyShare(by, id, u.Now()), u.State().WeeklyShareHere(by, id, u.Now())
+}
+
+func limitName(l core.UsageLimit) string {
+	if name := l.ScopeName(); name != "" {
+		return name
+	}
+	return "all-models"
+}
+
 func (u *Usage) shareLine(by core.UsageBy, id core.ID) string {
 	shares := u.State().WeeklyShares(by, id, u.Now())
+	if by == core.UsageByAgent {
+		if lead := u.State().AgentShare(id, u.Now()); lead.Percent > 0 {
+			shares = append([]core.AccountShare{lead}, slices.DeleteFunc(shares, func(sh core.AccountShare) bool {
+				return sh.AccountID == lead.AccountID && sh.Limit.Key() == lead.Limit.Key()
+			})...)
+		}
+	}
 	several := false
 	for _, sh := range shares {
 		several = several || sh.AccountID != shares[0].AccountID
@@ -632,8 +646,8 @@ func (u *Usage) shareLine(by core.UsageBy, id core.ID) string {
 	var parts []string
 	for _, sh := range shares {
 		name := "all models"
-		if sh.Limit.Scope != "" {
-			name = sh.Limit.Scope
+		if scope := sh.Limit.ScopeName(); scope != "" {
+			name = scope
 		}
 		part := fmt.Sprintf("~%d%% of %s", int(sh.Percent+0.5), name)
 		if several {

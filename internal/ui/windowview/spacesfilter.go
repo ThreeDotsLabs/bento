@@ -37,6 +37,10 @@ type spacesFilterView struct {
 
 func HiddenSel(space core.ID) string { return "hidden:" + string(space) }
 
+const ScratchSelPrefix = "scratch:"
+
+const ScratchesSel = "scratches:"
+
 func IsHiddenSel(sel string) bool { return strings.HasPrefix(sel, "hidden:") }
 
 func (u *WindowView) ToggleHidden(space core.ID, open bool) {

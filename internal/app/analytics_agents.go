@@ -234,22 +234,24 @@ func engineProblem(det detect.Detection) func(*reportpb.Usage) {
 	return func(u *reportpb.Usage) { u.Sandboxes.StartFailed.Other++ }
 }
 
-func (a *App) trackStartAsks(e core.Event) {
+func (a *App) trackStartAsks(now time.Time, e core.Event) {
 	switch ev := e.(type) {
 	case core.TabClosed:
 		for _, id := range ev.PaneIDs {
+			a.leftUnprompted(now, id)
 			delete(a.startsAsked, id)
 			delete(a.movesAsked, id)
 			delete(a.readyWaits, id)
 		}
 	case core.PaneClosed:
+		a.leftUnprompted(now, ev.PaneID)
 		delete(a.startsAsked, ev.PaneID)
 		delete(a.movesAsked, ev.PaneID)
 		delete(a.readyWaits, ev.PaneID)
 	case core.PaneRestartRequested:
 		if _, _, p, ok := a.State.Pane(ev.PaneID); ok && p.Kind == core.PaneAgent {
 			a.askRestart(ev.PaneID)
-			a.countRestartCause(ev.Cause)
+			a.countRestartCause(ev.Cause, ev.From)
 		}
 	}
 }

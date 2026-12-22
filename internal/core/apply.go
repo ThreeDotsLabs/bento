@@ -539,7 +539,7 @@ func (a *applier) apply(cmd Command) error {
 				a.stoppedRunsAgain(p)
 				a.emit(PaneChanged{p.ID})
 				a.startWakes(c.PaneID)
-				a.emit(PaneRestartRequested{PaneID: c.PaneID})
+				a.emit(PaneRestartRequested{PaneID: c.PaneID, From: c.restartFrom()})
 				return nil
 			}
 		}
@@ -558,7 +558,7 @@ func (a *applier) apply(cmd Command) error {
 		if p.StartErrorWaits {
 			p.StartError, p.StartErrorWaits = "", false
 		}
-		a.emit(PaneRestartRequested{PaneID: c.PaneID, Retry: c.Retry, Cause: c.Cause})
+		a.emit(PaneRestartRequested{PaneID: c.PaneID, Retry: c.Retry, Cause: c.Cause, From: c.restartFrom()})
 		return nil
 	case AttachAgent:
 		return a.attachAgent(c)
@@ -1020,6 +1020,13 @@ func (a *applier) apply(cmd Command) error {
 		a.s.Settings.PasteTipSeen = true
 		a.emit(SettingsChanged{})
 		return nil
+	case UpdateHeldSaid:
+		if a.s.Settings.UpdateHeldSaid == c.Version {
+			return nil
+		}
+		a.s.Settings.UpdateHeldSaid = c.Version
+		a.emit(SettingsChanged{})
+		return nil
 	case KeysIntroSeen:
 		if a.s.Settings.KeysIntroSeen {
 			return nil
@@ -1326,6 +1333,8 @@ func (a *applier) apply(cmd Command) error {
 		return a.setAgentName(c)
 	case SetNewSpaceAgent, SetAgentsFound, RecordNewSpaceAgentMigrated:
 		return a.applyNewSpaceAgent(cmd)
+	case InstallAgent, AgentInstallPrinted, AgentInstallEnded:
+		return a.applyAgentInstall(cmd)
 	case SetAgentsOffered:
 		return a.setAgentsOffered(c)
 	case AgentSetInfo:
@@ -1363,6 +1372,9 @@ func (a *applier) apply(cmd Command) error {
 		return err
 	}
 	if err := a.applyDeleteFiles(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
+	if err := a.applyDeleteScratch(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
 	if err := a.applyPasted(cmd); !errors.Is(err, ErrUnknownCommand) {
@@ -2832,6 +2844,7 @@ func (a *applier) setStatus(ag *Agent, to Status) {
 	if from == Interrupted {
 		ag.Resuming, ag.CutWaiting, ag.CutByHelper, ag.CutReply, ag.CutByExit = false, nil, false, false, false
 		ag.CutByEngine, ag.CutCommand, ag.WasDue = "", "", time.Time{}
+		a.dropResumeWake(ag)
 		if a.s.Interrupted() == 0 {
 			a.dropInterruptedNotice()
 		}

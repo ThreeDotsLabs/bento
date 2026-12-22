@@ -115,7 +115,8 @@ func (s *Server) grantOf(r *remenvv1.StartAgentRequest, opencode bool) (g agentG
 		g.Codex = &codexGrant{Profile: profile, Settings: r.GetCodexSettings()}
 	case opencode:
 		g.ClaudeJSON, g.OAuthAccount = "", nil
-		g.Opencode = &opencodeGrant{Config: r.GetOpencodeConfig(), Password: r.GetOpencodePassword(), Providers: opencodeProviders(r), SignIn: r.GetOpencodeSignIn(), Models: opencodeModels(r)}
+		g.Opencode = &opencodeGrant{Config: r.GetOpencodeConfig(), Password: r.GetOpencodePassword(), Providers: opencodeProviders(r), SignIn: r.GetOpencodeSignIn(), Models: opencodeModels(r),
+			Account: r.GetOpencodeAccount() != ""}
 	}
 	return g, profile
 }
@@ -199,6 +200,9 @@ func checkStartAgent(r *remenvv1.StartAgentRequest) error {
 		}
 	} else if slices.ContainsFunc(r.GetProviders(), func(p *remenvv1.ProviderAccount) bool { return p.GetProvider() == ProviderCodex }) {
 		return errors.New("the provider codex is a shell's alone: an agent's Codex runs on its account")
+	}
+	if r.GetOpencodeAccount() != "" && r.GetAgent() != agentOpencode {
+		return errors.New("an OpenCode sign-in goes with an OpenCode agent's start alone")
 	}
 	if r.GetAgent() == agentOpencode {
 		if len(r.GetArgs()) > 0 {
@@ -339,6 +343,9 @@ func (s *Server) startAgent(ctx context.Context, r *remenvv1.StartAgentRequest) 
 		return "", err
 	}
 	accounts := []*remenvv1.AgentAccount{r.GetAccount()}
+	if r.GetAgent() == agentOpencode && opencodeOnSignInAlone(r) {
+		accounts = nil
+	}
 	if len(r.GetProviders()) > 0 {
 		accounts = nil
 		for _, p := range r.GetProviders() {
@@ -357,6 +364,12 @@ func (s *Server) startAgent(ctx context.Context, r *remenvv1.StartAgentRequest) 
 		}
 		if _, ok := s.keys.get(device, acc.GetId()); !ok {
 			return "", errors.New("this remote environment holds no key for this agent's account: hand it over on its page")
+		}
+	}
+	var ocOpened *opencodeOpened
+	if id := r.GetOpencodeAccount(); id != "" {
+		if ocOpened, err = s.opencodeOpenedFor(device, id); err != nil {
+			return "", err
 		}
 	}
 	s.noteDevice(r.GetDevice())
@@ -447,6 +460,11 @@ func (s *Server) startAgent(ctx context.Context, r *remenvv1.StartAgentRequest) 
 		if out, err := exec.CommandContext(ctx, "setfacl", "-R", "-m", fmt.Sprintf("u:%d:rwX", uid), "-m", fmt.Sprintf("d:u:%d:rwX", uid), "-m", fmt.Sprintf("d:u:%d:rwX", me), cfg).CombinedOutput(); err != nil {
 			return "", fmt.Errorf("letting the sandbox's user at its Claude config: %s", aclWhy(out, err))
 		}
+		if opencode || shellOpencode {
+			if err := s.handOpencodeData(ctx, which, image, cfg, iu); err != nil {
+				return "", fmt.Errorf("handing OpenCode its folder in the agent's config: %w", err)
+			}
+		}
 	}
 	grant, profile := s.grantOf(r, opencode)
 	sock, done, err := s.grantSocket(uid, grant)
@@ -496,15 +514,17 @@ func (s *Server) startAgent(ctx context.Context, r *remenvv1.StartAgentRequest) 
 	}
 	var opened *anthropicOpened
 	var caFile string
-	if opensAnthropic(r) {
+	if opensAnthropic(r) || ocOpened != nil {
 		if _, caFile, err = s.agentCA(); err != nil {
 			done()
 			hooksDone()
 			return "", err
 		}
+	}
+	if opensAnthropic(r) {
 		opened = s.openedFor(device, route)
 	}
-	netRun, netInit, netPort, netDone, err := s.agentNet(uid, r.GetNetwork(), hub, opened, r.GetToolsPort())
+	netRun, netInit, netPort, netDone, err := s.agentNetWith(uid, r.GetNetwork(), hub, opened, ocOpened, r.GetToolsPort())
 	if err != nil {
 		done()
 		hooksDone()
@@ -595,9 +615,12 @@ func (s *Server) startAgent(ctx context.Context, r *remenvv1.StartAgentRequest) 
 	}
 	args = append(args, sandboxArgs(r)...)
 	args = append(args, netRun...)
-	if opened != nil {
+	if opened != nil || ocOpened != nil {
 		args = append(args, "--mount", "type=bind,src="+caFile+",dst="+AgentCAPath+",readonly",
-			"--env", "NODE_EXTRA_CA_CERTS="+AgentCAPath, "--env", anthropicOpenedVar+"=1")
+			"--env", "NODE_EXTRA_CA_CERTS="+AgentCAPath)
+	}
+	if opened != nil {
+		args = append(args, "--env", anthropicOpenedVar+"=1")
 	}
 	args = append(args, r.GetImage(), AgentInitPath, "agent-init", "--port", strconv.FormatUint(uint64(modelPort), 10))
 	if codexStart(r) {
@@ -982,7 +1005,6 @@ func AgentInit(args []string) error {
 		if err := g.setup(false); err != nil {
 			return err
 		}
-		initHandsOver()
 		return opencodeInit(g.Opencode, ln.Addr().String(), g.Env)
 	}
 	if err := g.setup(shell); err != nil {
@@ -1229,17 +1251,29 @@ func SweepAgents(s *Server) {
 }
 
 func (s *Server) handBack(ctx context.Context, which, image, dir string) error {
+	back := "0:0"
+	if which == "machine" {
+		back = fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
+	}
+	return s.chownIn(ctx, which, image, dir, back)
+}
+
+func (s *Server) handOpencodeData(ctx context.Context, which, image, cfg, iu string) error {
+	dir := filepath.Join(cfg, "opencode")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return s.chownIn(ctx, which, image, dir, iu)
+}
+
+func (s *Server) chownIn(ctx context.Context, which, image, dir, to string) error {
 	limit := handBackLimit
 	if s.handBackFor > 0 {
 		limit = s.handBackFor
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	back := "0:0"
-	if which == "machine" {
-		back = fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
-	}
-	c, done := s.oneShotCmd(ctx, which, runArgs("--rm", "--network", "none", "--mount", "type=bind,src="+dir+",dst=/w", image, "/p", "probe-op", "chown", back, "/w")...)
+	c, done := s.oneShotCmd(ctx, which, runArgs("--rm", "--network", "none", "--mount", "type=bind,src="+dir+",dst=/w", image, "/p", "probe-op", "chown", to, "/w")...)
 	c.WaitDelay = containerRemoveDelay
 	out, err := c.CombinedOutput()
 	done(err)

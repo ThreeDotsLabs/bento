@@ -150,7 +150,7 @@ func (u *WindowView) RejectedWords(card core.ApprovalCard) string {
 	switch {
 	case card.Ask && !card.AskTellsDiscard():
 		told = " · " + u.CardCallee(card) + " was told nothing"
-	case card.Delivered:
+	case card.Told():
 		told = " · " + u.CardCallee(card) + " was told"
 	}
 	return "Discarded" + told + " · Undo for " + uiview.ForWords(core.RejectUndoFor)

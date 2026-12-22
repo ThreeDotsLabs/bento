@@ -318,7 +318,11 @@ func (a *App) executeUse(now time.Time, it core.ApprovalItem, done rowDone) {
 				done.onErr(err)
 				return
 			}
-			done(rowResult{Out: map[string]string{"space": string(id)}})
+			r := rowResult{Out: map[string]string{"space": string(id)}}
+			if a.State.NoAgentFor(it) {
+				r.Note = noAgentNote
+			}
+			done(r)
 		})
 	default:
 		card, _ := a.cardOfItem(it.ID)
@@ -328,6 +332,8 @@ func (a *App) executeUse(now time.Time, it core.ApprovalItem, done rowDone) {
 			card: card.ID, item: it.ID, lenders: it.Lenders()}, done)
 	}
 }
+
+var noAgentNote = fmt.Sprintf("No agent started: the card added more than %d spaces", core.SpacesWithAgentsMax)
 
 type cloneRun struct {
 	repo, url, path string

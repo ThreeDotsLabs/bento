@@ -29,6 +29,7 @@ type appUpdates struct {
 	bundle     string
 	executable string
 	build      func()
+	held       core.UpdateHeld
 }
 
 func startUpdates(wake func()) (appUpdates, func()) {
@@ -58,9 +59,10 @@ func startUpdates(wake func()) (appUpdates, func()) {
 	if appVersion == "" {
 		return appUpdates{}, none
 	}
+	held := updateHeld(exe)
 	brew := brewPath()
-	if brew == "" || !caskInstalled(brew) {
-		return startAppZipUpdates(exe, wake)
+	if held.EachStart() || brew == "" || !caskInstalled(brew) {
+		return startAppZipUpdates(exe, held, wake)
 	}
 	bundle := appBundle(exe)
 	if bundle == "" {
@@ -71,14 +73,14 @@ func startUpdates(wake func()) (appUpdates, func()) {
 	return appUpdates{source: b, bundle: bundle}, runUpdates(b.Run)
 }
 
-func startAppZipUpdates(exe string, wake func()) (appUpdates, func()) {
+func startAppZipUpdates(exe string, held core.UpdateHeld, wake func()) (appUpdates, func()) {
 	bundle := appBundle(exe)
-	if bundle == "" || runtime.GOARCH != "arm64" || !dirWritable(filepath.Dir(bundle)) {
+	if bundle == "" || runtime.GOARCH != "arm64" {
 		return appUpdates{}, func() {}
 	}
 	a := selfupdate.NewAppZip(appVersion, bundle, wake)
 	a.Force = forceUpdate
-	return appUpdates{source: a, bundle: bundle}, runUpdates(a.Run)
+	return appUpdates{source: a, bundle: bundle, held: held}, runUpdates(a.Run)
 }
 
 func startBinaryUpdates(wake func()) (appUpdates, func()) {

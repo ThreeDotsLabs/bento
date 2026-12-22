@@ -126,6 +126,10 @@ func (a *App) watchKeys(h core.RemEnv) {
 		}
 		defer release()
 		_ = api.WatchKeys(ctx, func(r remenv.KeyRenewed) {
+			if r.Account == remEnvOpencodeAccount {
+				a.remEnvOpencodeRenewed(h, r)
+				return
+			}
 			account := core.ID(r.Account)
 			if a.keyTakenBack(h.ID, account) {
 				return

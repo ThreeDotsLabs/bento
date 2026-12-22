@@ -15,9 +15,9 @@ import (
 
 const Major = 1
 
-const Revision = 96
+const Revision = 98
 
-var Version = semver.Version{Major: Major, Minor: 3}
+var Version = semver.Version{Major: Major, Minor: 5}
 
 func ServerVersion(b *remenvv1.ServerBuild) semver.Version {
 	if v := b.GetVersion(); v != nil {
@@ -201,6 +201,7 @@ var Since = map[string]uint64{
 	AgentsTyped:                                         TypedSince,
 	AgentsCommand:                                       OwnTypeSince,
 	AgentsTypedOthers:                                   TypedOthersSince,
+	AgentsOpencodeSignIn:                                OpencodeSignInSince,
 	remenvv1.Accounts_ClaudeSignIn_FullMethodName:       PlanSignInSince,
 	remenvv1.Accounts_ClaudeSignInStatus_FullMethodName: PlanSignInSince,
 }
@@ -272,6 +273,10 @@ const TypedSince = 62
 const AgentsTypedOthers = "agents:typed-others"
 
 const TypedOthersSince = 96
+
+const AgentsOpencodeSignIn = "agents:opencode-sign-in"
+
+const OpencodeSignInSince = 97
 
 const AgentsCommand = "agents:command"
 
@@ -385,7 +390,7 @@ func Capabilities() []string {
 			out = append(out, "/"+sd.name+"/"+m)
 		}
 	}
-	out = append(out, StreamTerminals, AgentsNetworkRule, StreamTools, StreamProgram, StreamControl, StreamAsks, StreamState, AgentsProviders, AgentsCodexProfile, AgentsOwnFiles, AgentsEnv, AgentsShell, AgentsSetup, TerminalsCommand, GitUserHooks, AgentsTyped, AgentsCommand, AgentsTypedOthers)
+	out = append(out, StreamTerminals, AgentsNetworkRule, StreamTools, StreamProgram, StreamControl, StreamAsks, StreamState, AgentsProviders, AgentsCodexProfile, AgentsOwnFiles, AgentsEnv, AgentsShell, AgentsSetup, TerminalsCommand, GitUserHooks, AgentsTyped, AgentsCommand, AgentsTypedOthers, AgentsOpencodeSignIn)
 	slices.Sort(out)
 	return out
 }
@@ -418,7 +423,7 @@ var (
 	HelperServerFrames = []string{"usage", "key_refused"}
 	RemEnvClientFrames = []string{"open", "input", "resize", "close", "hook_reply", "ask_post", "ask_end", "asks_open", "ask_answer", "state"}
 	RemEnvOpens        = []string{"terminal", "hooks", "port", "tools", "program", "control"}
-	RemEnvServerFrames = []string{"opened", "output", "exited", "error", "hook", "moved_on", "settled", "ask", "ask_answered", "ask_settled", "state", "foreground", "replay_ended", "replay_size", "stderr"}
+	RemEnvServerFrames = []string{"opened", "output", "exited", "error", "hook", "moved_on", "settled", "ask", "ask_answered", "ask_settled", "state", "foreground", "replay_ended", "replay_size", "stderr", "modes"}
 )
 
 var (
@@ -427,7 +432,7 @@ var (
 		"CreateTerminalRequest": {"env_exact", "app_kept"},
 	}
 	RemEnvFields = map[string][]string{
-		"Opened":                {"terminal_id", "replay"},
+		"Opened":                {"terminal_id", "replay", "start"},
 		"CreateTerminalRequest": {"cwd", "argv", "env", "cols", "rows", "command", "shell_integration"},
 	}
 )

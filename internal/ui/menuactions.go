@@ -2,6 +2,7 @@ package ui
 
 import (
 	"cmp"
+	"path"
 	"slices"
 	"strings"
 
@@ -54,6 +55,10 @@ func (u *UI) menuActions(gtx layout.Context) []search.SearchItem {
 			}
 			rows.add(c, row)
 		}
+	}
+	if p, ok := u.scratchSelPath(); ok && u.popup.Origin == uiview.AreaSpaces {
+		name := path.Base(p)
+		add(view("scratch-row", "scratch "+name, name), u.ScratchMenu(p))
 	}
 	inTerminal := u.popup.Origin == uiview.AreaTerminal && u.docks.shown(uiview.TwTerminal)
 	sp, spOK := u.state.Space(u.state.ActiveSpaceID)

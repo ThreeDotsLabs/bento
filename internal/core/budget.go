@@ -593,7 +593,7 @@ func (a *applier) warnNearBudget(j *agentJudge, b Budget, used, mayUse float64, 
 	said.NearBudget, said.NearBudgetWeek = mayUse, week
 	name := a.s.agentTitle(j.ag)
 	n := Notice{Kind: UsageWarnNotice, AccountID: account, PaneIDs: []ID{j.ag.PaneID},
-		Title: fmt.Sprintf("%s has used %s of its %s %s", name, wholePercent(used), wholePercent(mayUse), periodWords(b.Period)),
+		Title: fmt.Sprintf("%s has used %s of its %s %s", name, wholePercent(used), wholePercent(mayUse), a.s.periodWordsOn(account, b.Period, lim.Key())),
 		Body: fmt.Sprintf("%s, on %s. At %s bento holds it before its next request and it asks you.",
 			a.s.agentPlace(j.ag), a.s.accountName(account), wholePercent(mayUse))}
 	set := NoticeAction{Label: "Set Its Budget…", Cmd: OpenBudgetSheet{AgentID: j.ag.ID}, Plain: true}

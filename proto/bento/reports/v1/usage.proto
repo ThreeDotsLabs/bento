@@ -87,6 +87,12 @@ message AppFreezes {
   // compositor, holding it while the window is out of sight.
   uint32 waiting_for_macos_to_take_the_frame = 13;
   uint32 waiting_for_the_compositor_to_take_the_frame = 14;
+  // WindowNotInUse and MemoryPressureCritical count again some of the
+  // freezes above, whatever their kind: one while the window was not
+  // the one being used, so nobody waited on it, and one while the
+  // system said memory pressure was critical.
+  uint32 window_not_in_use = 15;
+  uint32 memory_pressure_critical = 16;
 }
 
 // AppFeedback is Share Feedback: the widget opened, a report posted to
@@ -259,6 +265,22 @@ message NewSpaceUsage {
   uint32 handed_to_concierge = 7; // Set Up with the Concierge… pressed in the sheet: what it held sent to the Concierge, the sheet closed
   uint32 settings_opened_over = 8; // Settings opened over the sheet, which waits under the window as it was and comes back when it closes
   NewSpaceChoose choose = 9; // the folder field's Choose…
+  AgentInstalls agent_install = 10; // Install of an agent's program, pressed on New Space's Agent row or a start screen's card: how each ended
+  uint32 use_docker_for_agent = 11; // Use Docker pressed on New Space's Agent row, with no agent on this computer
+}
+
+// AgentInstalls is what became of each Install of an agent's program
+// (Claude Code, Codex, OpenCode) bento ran for the user, where it was
+// pressed and how it ended.
+message AgentInstalls {
+  uint32 from_new_space = 1;
+  uint32 from_start_screen = 2;
+  uint32 installed = 3; // the line worked and bento found the agent
+  uint32 not_found_after = 4; // the line worked, and bento doesn't find the agent where it looks
+  uint32 failed_program_missing = 5; // npm, curl or bash isn't on the shell's PATH: nothing ran
+  uint32 failed_npm_denied = 6; // npm couldn't write its global folder (EACCES)
+  uint32 failed_timed_out = 7; // stopped after 10 minutes
+  uint32 failed_other = 8;
 }
 
 // NewSpaceChoose is what became of each press of New Space's Choose…:
@@ -386,6 +408,11 @@ message AgentsUsage {
   uint32 exited_before_ready = 16;
   AgentsStartAsks start_asks = 17; // a question an agent's program asked before its prompt, read off its screen, by question
   AgentsRestartCause restart_cause = 18; // why a tab's agent was asked to start again (restart counts how those went), at the ask
+  AgentsRestartFrom restart_from = 19; // of restart_cause.asked: where the ask came from
+  // A turn an interrupt stopped: Esc or ⌃C in its tab, Interrupt on a
+  // menu, interrupt_agents. interrupted counts every such ask, a turn
+  // running or not (an Esc that closes a menu of the agent's program).
+  uint32 turns_interrupted = 20;
 }
 
 message AgentsStarted {
@@ -415,6 +442,15 @@ message AgentsRestartCause {
   uint32 after_answer = 2; // its start waited on your answer: the space's settings file, its commands
   uint32 after_setting = 3; // its start stopped on a setting that changed since
   uint32 after_account_change = 4; // it moved to another account
+}
+
+// AgentsRestartFrom is where a restart asked for came from.
+message AgentsRestartFrom {
+  uint32 ended = 1; // its tab after its program ended or its start stopped: Restart, Try Again, Start It Again
+  uint32 agent_menu = 2; // a Restart on the agent: its menu, its key, Get Info, a selection in Agents
+  uint32 after_change = 3; // what offers a restart after a change that needs one: Settings' bar, its Restart sheet, the tab's bar, a card's Restart
+  uint32 tool = 4; // restart_agents, the agent's own or the Concierge's: the actor says whose
+  uint32 other = 5;
 }
 
 message AgentsStartedAgent {
@@ -1228,6 +1264,7 @@ message ToolCallsRefused {
   uint32 card_rules = 1; // the card's rules: a read asked on a card of its own, a card that waits for the user
   uint32 access = 2; // what the caller may do: another space, a folder the user hasn't let it read, its own tools' part
   uint32 turned_off = 3; // something the user turned off: Settings › Concierge's Project files, a rule that turns a tool off
+  uint32 busy = 4; // what it names is busy for now: a worktree being removed, a commit running, text not saved in an editor
 }
 
 // ToolCallsWrongInput is calls of bento's tools whose input bento can't

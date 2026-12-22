@@ -142,7 +142,7 @@ func (u *CodeView) reviewHead(gtx layout.Context, card core.ApprovalCard, it cor
 			if !card.Open() {
 				return layout.Dimensions{Size: image.Pt(gtx.Dp(size), gtx.Dp(size))}
 			}
-			tick := u.TickBox(&r.Tick, id+":tick", !it.Off)
+			tick := u.TickBox(&r.Tick, id+":tick", !it.Off, kit.WordsElsewhere())
 			tick.Room = size
 			return tick.Layout(gtx)
 		}),
@@ -150,7 +150,11 @@ func (u *CodeView) reviewHead(gtx layout.Context, card core.ApprovalCard, it cor
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			l := u.Label(theme.FontUIMedium, theme.TextSizeNote, ink, it.Title)
 			l.MaxLines = 1
-			return u.Area(id+":title", l.Layout)(gtx)
+			words := u.Area(id+":title", l.Layout)
+			if card.Open() {
+				words = kit.TickPress(&r.Tick, words)
+			}
+			return words(gtx)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if !card.Open() || it.Suggestion != "" || u.NoteHere(card, it.RefOf()) {

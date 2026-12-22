@@ -23,6 +23,8 @@ type PendingRestart struct {
 	Fresh   bool
 	Sandbox RestartSandbox
 	Wake    bool
+	From    RestartFrom
+	Resumed bool
 }
 
 type RestartAgents struct {
@@ -31,6 +33,7 @@ type RestartAgents struct {
 	Sandbox RestartSandbox
 	Later   bool
 	Wake    bool
+	From    RestartFrom
 }
 
 const SelfRestartWakeWords = "you are back after the restart you asked for with restart_agents: go on from where you were."
@@ -234,7 +237,7 @@ func (a *applier) restartAgents(c RestartAgents) error {
 			return ValidationError{a.s.agentTitle(ag) + " has no sandbox to go back to"}
 		}
 	}
-	how := PendingRestart{Fresh: c.Fresh, Sandbox: c.Sandbox, Wake: c.Wake}
+	how := PendingRestart{Fresh: c.Fresh, Sandbox: c.Sandbox, Wake: c.Wake, From: c.From}
 	var done []restarted
 	for _, id := range c.PaneIDs {
 		p := a.s.pane(id)
@@ -246,7 +249,7 @@ func (a *applier) restartAgents(c RestartAgents) error {
 			p.EngineWait = ""
 		}
 		if p.StartUnderway() {
-			if err := a.apply(RestartPane{PaneID: id, Retry: true}); err != nil {
+			if err := a.apply(RestartPane{PaneID: id, Retry: true, From: c.From}); err != nil {
 				return err
 			}
 			continue
@@ -323,12 +326,13 @@ func (a *applier) restartNow(p *Pane, ag *Agent, how PendingRestart) restarted {
 	a.stoppedRunsAgain(p)
 	switch {
 	case r.out == newConversation:
+	case how.Resumed:
 	case how.Wake:
 		a.rewakeAgent(ag, a.s.paneKind(p.ID), SelfRestartWakeWords)
 	case cut:
 		a.rewakeAgent(ag, a.s.paneKind(p.ID), RestartCutWakeWords)
 	}
-	a.emit(PaneRestartRequested{PaneID: p.ID, Fresh: r.out == newConversation, Carry: carry})
+	a.emit(PaneRestartRequested{PaneID: p.ID, Fresh: r.out == newConversation, Carry: carry, From: how.From})
 	return r
 }
 

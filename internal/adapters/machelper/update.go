@@ -16,6 +16,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/remenvserver"
 	"github.com/ThreeDotsLabs/bento/internal/helper"
+	"github.com/ThreeDotsLabs/bento/internal/procargs"
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi"
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi/remenvv1"
 )
@@ -26,7 +27,40 @@ var handCallWait = drainWait + 2*freezeWait + 15*time.Second
 
 func (l Link) build() string { return l.Build }
 
+var programOf = procargs.Exec
+
+func (l Link) runsElsewhere(pid int) bool {
+	if !l.Installed || pid <= 0 {
+		return false
+	}
+	program, err := programOf(pid)
+	return err == nil && program != "" && program != l.Program
+}
+
+func (l Link) peer(ctx context.Context) int {
+	c, err := l.dial(ctx)
+	if err != nil {
+		return -1
+	}
+	defer c.Close()
+	if uc, ok := c.(*net.UnixConn); ok {
+		if pid, err := remenvserver.PeerPID(uc); err == nil {
+			return pid
+		}
+	}
+	return -1
+}
+
 func (l Link) Update(ctx context.Context, busy bool) (helper.Updated, error) {
+	up, err := l.update(ctx, busy)
+	var cant helper.CantHandOver
+	if errors.As(err, &cant) && cant.From == l.build() {
+		return helper.Updated{From: cant.From, Stays: cant.Why}, nil
+	}
+	return up, err
+}
+
+func (l Link) update(ctx context.Context, busy bool) (helper.Updated, error) {
 	if l.Build == "" {
 		return helper.Updated{}, nil
 	}
@@ -58,8 +92,11 @@ func (l Link) Update(ctx context.Context, busy bool) (helper.Updated, error) {
 		return helper.Updated{}, nil
 	}
 	from := h.GetBuild()
+	moved := false
 	if from == l.build() {
-		return helper.Updated{}, nil
+		if moved = l.runsElsewhere(pid); !moved {
+			return helper.Updated{}, nil
+		}
 	}
 	if busy && h.GetServer().GetRevision() < remenvapi.SuccessorSince {
 		return helper.Updated{From: from}, helper.ErrWaitsForIdle
@@ -80,7 +117,7 @@ func (l Link) Update(ctx context.Context, busy bool) (helper.Updated, error) {
 	deadline := time.Now().Add(handWait)
 	for time.Now().Before(deadline) {
 		if h, _, err := hello(); err == nil {
-			if last = h.GetBuild(); last == l.build() {
+			if last = h.GetBuild(); last == l.build() && (!moved || !l.runsElsewhere(l.peer(ctx))) {
 				return helper.Updated{From: from, Handed: true, To: l.build()}, nil
 			}
 			silent = time.Time{}

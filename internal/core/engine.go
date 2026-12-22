@@ -399,6 +399,7 @@ func (a *applier) engineMark(f *EngineFact, panes []ID) {
 			}
 			ag.CutByHelper, ag.CutReply, ag.Resuming = false, false, false
 			ag.CutByEngine = f.Name
+			a.dropResumeWake(ag)
 			if cmd != "" {
 				ag.CutCommand = cmd
 			}
@@ -435,6 +436,12 @@ func (a *applier) engineRunsAgain(c EngineRunsAgain) error {
 	if len(order) == 0 {
 		a.engineDone(f)
 		return nil
+	}
+	for _, id := range order {
+		if ag := a.s.agentByPane(id); ag != nil && ag.Status == Interrupted && ag.CutByEngine != "" && !f.NoTyping && !ag.Resuming {
+			a.resumeAgent(ag, true)
+			ag.Resuming = false
+		}
 	}
 	a.emit(EngineBackAsked{Key: f.Key, PaneIDs: order})
 	a.engineSaid(f)

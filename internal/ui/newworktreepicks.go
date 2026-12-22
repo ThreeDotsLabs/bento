@@ -333,7 +333,7 @@ func (u *UI) opencodeModelRows(f *taskField, now string, pick func(string) func(
 	names := map[string]string{}
 	keyed := u.ownKeyed(u.modelKind(f))
 	for _, m := range models {
-		if sandboxed && !u.state.OpencodeRunsBoxed(m.Provider, !onRemEnv, keyed) {
+		if sandboxed && !u.state.OpencodeReachAt(m.Provider, f.remEnv, sp.Sandbox.On(), keyed).Runs {
 			continue
 		}
 		if _, seen := byProvider[m.Provider]; !seen {
@@ -356,7 +356,7 @@ func (u *UI) opencodeModelRows(f *taskField, now string, pick func(string) func(
 		}
 		has = has || ticked
 		if onRemEnv && core.Provider(prov).Agent() == "" {
-			rows = append(rows, menus.MenuItem{Id: "task-model-provider:" + prov, Label: names[prov], Line: core.OpencodeOwnSignInName + ", copied to " + remEnv.Name, TickSlot: true, Ticked: ticked, Sub: sub})
+			rows = append(rows, menus.MenuItem{Id: "task-model-provider:" + prov, Label: names[prov], Line: "OpenCode signed in on " + remEnv.Name, TickSlot: true, Ticked: ticked, Sub: sub})
 			continue
 		}
 		if onRemEnv {
@@ -466,22 +466,13 @@ func (u *UI) loadTaskSpace(f *taskField, sp core.Space) {
 		f.fromDefault = sp.Worktrees[0].Branch
 	}
 	f.base.Options = nil
-	if u.repos != nil && sp.Path != "" {
-		dir := uiview.ExpandHomeUI(u.Home(), sp.Path)
-		if def := u.repos.DefaultBranch(dir); def != "" {
-			f.fromDefault = def
-		}
-		for _, b := range u.repos.LocalBranches(dir) {
-			f.taken[b], f.local[b] = true, true
-		}
-		f.base.Options = u.repos.Branches(dir)
-	}
 	f.baseDefault = "origin/" + f.fromDefault
 	if f.from.ID != "" {
 		f.base.SetText(f.from.Branch)
 	} else {
 		f.base.SetText(f.baseDefault)
 	}
+	u.askTaskRepo(f, sp)
 	cfg := u.SpaceConfigOf(sp, u.now).Agent
 	f.agent, f.account = "", ""
 	f.kind = u.state.AgentTypeOf(cfg.Command)
@@ -493,6 +484,49 @@ func (u *UI) loadTaskSpace(f *taskField, sp core.Space) {
 	u.taskDefaultPlace(f, sp)
 	if !f.placePicked {
 		f.usualPlace = f.remEnv
+	}
+}
+
+func (u *UI) askTaskRepo(f *taskField, sp core.Space) {
+	f.repoDir = ""
+	if u.repos == nil || sp.Path == "" {
+		return
+	}
+	dir := uiview.ExpandHomeUI(u.Home(), sp.Path)
+	facts, known, landed := u.askRepo(dir)
+	if known {
+		u.takeTaskRepo(f, facts)
+	}
+	if !landed {
+		f.repoDir = dir
+	}
+}
+
+func (u *UI) takeTaskRepoLanded(f *taskField) {
+	if f.repoDir == "" {
+		return
+	}
+	facts, landed := u.repoLanded(f.repoDir)
+	if !landed {
+		return
+	}
+	f.repoDir = ""
+	u.takeTaskRepo(f, facts)
+	u.renameTask(f)
+}
+
+func (u *UI) takeTaskRepo(f *taskField, facts repoFacts) {
+	for _, b := range facts.local {
+		f.taken[b], f.local[b] = true, true
+	}
+	f.base.Options = facts.all
+	if facts.def == "" {
+		return
+	}
+	was := f.baseDefault
+	f.fromDefault, f.baseDefault = facts.def, "origin/"+facts.def
+	if f.from.ID == "" && f.base.Ed.Text() == was {
+		f.base.SetText(f.baseDefault)
 	}
 }
 
@@ -668,7 +702,7 @@ func (u *UI) taskModelOptions(f *taskField) []string {
 		models, _ := u.opencodeModels(f)
 		keyed := u.ownKeyed(u.modelKind(f))
 		for _, m := range models {
-			if boxed && !u.state.OpencodeRunsBoxed(m.Provider, !onRemEnv, keyed) {
+			if boxed && !u.state.OpencodeReachAt(m.Provider, f.remEnv, sp.Sandbox.On(), keyed).Runs {
 				continue
 			}
 			out = append(out, m.Ref)

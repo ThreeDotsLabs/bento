@@ -1151,9 +1151,7 @@ func (u *UI) startRemote(gtx layout.Context, card core.ApprovalCard, it core.App
 	if r.Tick.Clicked(gtx) && card.Open() {
 		u.sink.Push(core.ToggleApprovalItem{CardID: card.ID, ItemID: it.ID})
 	}
-	tick := u.TickBox(&r.Tick, id+":remote:"+string(it.ID), !it.Off)
-	tick.Align = layout.Start
-	tick.Words = func(gtx layout.Context) layout.Dimensions {
+	tick := u.TickBox(&r.Tick, id+":remote:"+string(it.ID), !it.Off, kit.Words(func(gtx layout.Context) layout.Dimensions {
 		text := it.Title
 		if it.Detail != "" {
 			text += " · " + it.Detail
@@ -1161,7 +1159,8 @@ func (u *UI) startRemote(gtx layout.Context, card core.ApprovalCard, it core.App
 		l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, text)
 		l.MaxLines = 2
 		return l.Layout(gtx)
-	}
+	}))
+	tick.Align = layout.Start
 	return layout.Inset{Top: 4}.Layout(gtx, tick.Layout)
 }
 

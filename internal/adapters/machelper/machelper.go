@@ -263,11 +263,12 @@ func endWhenIdle(ctx context.Context, s *remenvserver.Server, idle time.Duration
 }
 
 type Link struct {
-	Dir     string
-	Program string
-	Args    []string
-	Client  string
-	Build   string
+	Dir       string
+	Program   string
+	Args      []string
+	Client    string
+	Build     string
+	Installed bool
 }
 
 var _ helper.Link = Link{}

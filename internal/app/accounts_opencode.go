@@ -1,7 +1,9 @@
 package app
 
 import (
+	"cmp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
@@ -125,4 +127,47 @@ func opencodeGatewayNames(acc core.Account) []string {
 		add(m.ID)
 	}
 	return names
+}
+
+func (a *App) opencodeFallbackModels(paneID core.ID) []string {
+	var out []string
+	for _, p := range core.Providers {
+		if acc, _, ok := a.State.ProviderAccountFor(paneID, p); ok {
+			out = append(out, opencodeGatewayNames(acc)...)
+		}
+	}
+	return out
+}
+
+func (a *App) sayModelFallback(now time.Time, paneID core.ID, s *session, ag core.Agent) {
+	if s.modelFallbackSaid {
+		return
+	}
+	f, ok := s.codex.(agent.ModelFallbacker)
+	if !ok {
+		return
+	}
+	fb, ok := f.ModelFallback()
+	if !ok {
+		return
+	}
+	s.modelFallbackSaid = true
+	a.apply(now, core.AddNotice{Notice: tabModelFallbackNotice(fb, agentName(ag), placeName(a.State, paneID))})
+}
+
+func tabModelFallbackNotice(fb agent.ModelFallback, name, place string) core.Notice {
+	short := func(m string) string {
+		if _, id, ok := strings.Cut(m, "/"); ok {
+			return id
+		}
+		return m
+	}
+	runs := cmp.Or(short(fb.RunsOn), "the model OpenCode picks")
+	return core.Notice{Title: name + " goes on with " + runs,
+		Body: "Its conversation was on " + short(fb.Asked) + ", which doesn't run on " + place + ". To pick another, switch the model in OpenCode's screen (ctrl+p)."}
+}
+
+func placeName(s *core.State, paneID core.ID) string {
+	pl, _ := s.PlaceOfPane(paneID)
+	return pl.Name
 }

@@ -1122,7 +1122,7 @@ func (s *agentShares) reset(st *core.State, now time.Time) {
 func (s *agentShares) share(st *core.State, id core.ID, now time.Time) float64 {
 	p, ok := s.kept[id]
 	if !ok {
-		p = st.WeeklyShare(core.UsageByAgent, id, now).Percent
+		p = st.AgentShare(id, now).Percent
 		s.kept[id] = p
 	}
 	return p
@@ -2011,8 +2011,10 @@ func (v *SpacesView) layoutScratchRow(u *WindowView, gtx layout.Context, r uivie
 		st := u.Row("scratches")
 		if st.Click.Clicked(gtx) {
 			u.ToggleScratches()
+			u.SpacesSelFile = ScratchesSel
+			u.FocusToolWindow(gtx, uiview.TwSpaces)
 		}
-		return u.ClickRowInAt(gtx, &st.Click, "scratches", false, u.FocusArea() == uiview.AreaSpaces, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
+		return u.ClickRowInAt(gtx, &st.Click, "scratches", u.SpacesSelFile == ScratchesSel, u.FocusArea() == uiview.AreaSpaces, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: scratchIconLeft, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				ic := u.Icons().Collapsed
 				if u.ScratchesOpen() {
@@ -2042,7 +2044,7 @@ func (v *SpacesView) layoutScratchRow(u *WindowView, gtx layout.Context, r uivie
 		if !hasWT {
 			continue
 		}
-		u.SpacesSelFile = "scratch:" + p
+		u.SpacesSelFile = ScratchSelPrefix + p
 		u.Sink().Push(core.OpenFile{WorktreeID: wt.ID, Path: p, Scratch: true, Pin: true})
 		if u.ClickCount(gtx, "scratch:"+p) >= 2 {
 			u.SetFocusArea(uiview.AreaPane)
@@ -2051,7 +2053,7 @@ func (v *SpacesView) layoutScratchRow(u *WindowView, gtx layout.Context, r uivie
 			u.FocusToolWindow(gtx, uiview.TwSpaces)
 		}
 	}
-	selected := u.SpacesSelFile == "scratch:"+p
+	selected := u.SpacesSelFile == ScratchSelPrefix+p
 	open := false
 	if hasWT {
 		for _, t := range u.State().EditorTabs(wt.ID) {
@@ -2060,6 +2062,12 @@ func (v *SpacesView) layoutScratchRow(u *WindowView, gtx layout.Context, r uivie
 			}
 		}
 	}
+	return st.Menu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
+		return v.scratchRowBody(u, gtx, st, p, selected, open)
+	}, func() []menus.MenuItem { return u.ScratchMenu(p) })
+}
+
+func (v *SpacesView) scratchRowBody(u *WindowView, gtx layout.Context, st *RowState, p string, selected, open bool) layout.Dimensions {
 	return u.ClickRowInAt(gtx, &st.Click, "scratch:"+path.Base(p), selected, u.FocusArea() == uiview.AreaSpaces, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: scratchIconLeft, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,

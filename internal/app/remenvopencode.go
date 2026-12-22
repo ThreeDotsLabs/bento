@@ -54,7 +54,8 @@ func (a *App) startRemEnvOpencode(now time.Time, paneID core.ID, wt core.Worktre
 	if len(lacking) == 0 {
 		ownKeys = nil
 	}
-	if len(providers) == 0 && ownKeys == nil {
+	signIn := h.OpencodeSignIn != ""
+	if len(providers) == 0 && ownKeys == nil && !signIn {
 		a.apply(now, core.SetPaneStart{PaneID: paneID, Error: missing[0]})
 		ended("", accountCantBeUsed(errors.New(missing[0])))
 		return
@@ -69,6 +70,9 @@ func (a *App) startRemEnvOpencode(now time.Time, paneID core.ID, wt core.Worktre
 	spec := remenv.AgentSpec{Agent: string(core.AgentOpencode), WorktreeDir: remote, Image: image.Tag(), Docker: h.Docker,
 		ImageUser: remEnvAgentImageUser, Volume: wt.AgentFolder(), StartID: newStartID(), Providers: providers, OpencodePassword: newOpencodePassword(),
 		OpencodeSignIn: a.State.Settings.OpencodeSignInBoxed}
+	if signIn {
+		spec.OpencodeAccount = remEnvOpencodeAccount
+	}
 	if spec.Docker == "" {
 		spec.Docker = remenv.AnswerAccount
 	}
@@ -95,8 +99,8 @@ func (a *App) startRemEnvOpencode(now time.Time, paneID core.ID, wt core.Worktre
 		mcpIn = &st
 	}
 	goesOn := resume || had != ""
-	launch := agent.Launch{PaneID: paneID, SessionID: p.SessionID, Dir: remote, Model: a.opencodeStartModel(p.Model, goesOn), Effort: a.remEnvEffort(p, resume),
-		Resume: goesOn, MustResume: a.mustResume(paneID, goesOn), AgentKind: core.AgentOpencode, PermissionMode: mode}
+	launch := agent.Launch{PaneID: paneID, SessionID: p.SessionID, Dir: remote, Model: a.opencodeStartModel(p.Model, goesOn), Effort: a.remEnvEffort(p, resume), FallbackModels: a.opencodeFallbackModels(paneID),
+		SignInsFirst: a.opencodeSignInsFirst(paneID), Resume: goesOn, MustResume: a.mustResume(paneID, goesOn), AgentKind: core.AgentOpencode, PermissionMode: mode}
 	if p.Fork != nil && !p.Saved && had == "" {
 		launch.ForkFrom, launch.Resume, launch.MustResume = p.Fork.Session, false, false
 		launch.Model = a.opencodeStartModel(p.Model, true)
@@ -197,7 +201,21 @@ func (a *App) startRemEnvOpencode(now time.Time, paneID core.ID, wt core.Worktre
 					fmt.Fprintf(screen, "%s\r\n", ownErr)
 				}
 			}
-			if len(providers)+len(own) == 0 {
+			start := spec
+			if signIn {
+				hello, err := api.Hello(ctx)
+				if err == nil {
+					err = a.remEnvOpencodeReady(ctx, api, h, hello)
+				}
+				if err != nil {
+					if len(providers)+len(own) == 0 {
+						return "", err
+					}
+					start.OpencodeAccount = ""
+					fmt.Fprintf(screen, "OpenCode Zen and Go don't run here this time: %s\r\n", err)
+				}
+			}
+			if len(providers)+len(own) == 0 && start.OpencodeAccount == "" {
 				return "", accountCantBeUsed(errors.New(missing[0]))
 			}
 			fmt.Fprintf(screen, "Readying bento's sandbox image on %s (built there once)…\r\n", h.Name)
@@ -211,7 +229,6 @@ func (a *App) startRemEnvOpencode(now time.Time, paneID core.ID, wt core.Worktre
 					return "", a.remEnvNoDocker(h.ID, err)
 				}
 			}
-			start := spec
 			start.Providers = remEnvProvidersIn(start.Providers, own)
 			missing = remEnvMissingLeft(h, missing, own)
 			if len(sp.Sandbox.Toolchains) > 0 {
@@ -355,7 +372,7 @@ func (a *App) startRemEnvOpencodeControl(h core.RemEnv, paneID core.ID, id strin
 			return
 		}
 		if err != nil {
-			err = opencodeContainerFailed(err, sess.screen())
+			err = a.opencodeStartFailed(sess, err)
 			gone := false
 			select {
 			case <-containerEnded:

@@ -510,6 +510,9 @@ message Timings {
   // AgentReady is from a tab opening to its agent's first hook, as
   // agent_start is to its first drawn screen.
   Spread agent_ready = 22;
+  // AgentLeftUnprompted is from an agent's first hook (agent_ready) to
+  // its end with no prompt sent to it: its tab closed, or bento quit.
+  Spread agent_left_unprompted = 23;
 }
 
 // Spread is how many times something took how long.

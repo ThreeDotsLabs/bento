@@ -140,6 +140,9 @@ func (s *State) UseWords(it ApprovalItem) (title, detail string) {
 		if name := p[UseParamName]; name != "" && name != folderName(pick.Folder) {
 			title = strings.TrimSuffix(title, "a space") + "the space " + name
 		}
+		if s.NoAgentFor(it) {
+			title += " · no agent"
+		}
 	case pick.Clone:
 		path := strings.TrimSpace(p[UseParamPath])
 		title = "Clone " + p[UseParamRepo] + " to " + path

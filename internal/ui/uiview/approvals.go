@@ -55,6 +55,7 @@ type ApprovalRow struct {
 	Team                    teamCommitWidgets
 	OpenTick, OpenIt        widget.Clickable
 	RestartCaller           widget.Clickable
+	OpenAgent               widget.Clickable
 	OpenMade, OpenMadeWeb   widget.Clickable
 	Texts                   map[string]*widget.Clickable
 	EditKey                 string

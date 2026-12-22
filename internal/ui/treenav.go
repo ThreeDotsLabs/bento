@@ -155,7 +155,7 @@ func (u *UI) spacesCursor(rows []uiview.TreeRow) int {
 			continue
 		}
 		if u.SpacesSelFile != "" {
-			if r.Scratch != "" && "scratch:"+r.Scratch == u.SpacesSelFile {
+			if r.Scratch != "" && windowview.ScratchSelPrefix+r.Scratch == u.SpacesSelFile || r.ScratchHead && u.SpacesSelFile == windowview.ScratchesSel {
 				return i
 			}
 			continue
@@ -226,11 +226,11 @@ func (u *UI) SelectTreeRow(r uiview.TreeRow) {
 		return
 	}
 	if r.ScratchHead {
-		u.SpacesSelFile = ""
+		u.SpacesSelFile = windowview.ScratchesSel
 		return
 	}
 	if r.Scratch != "" {
-		u.SpacesSelFile = "scratch:" + r.Scratch
+		u.SpacesSelFile = windowview.ScratchSelPrefix + r.Scratch
 		return
 	}
 	if r.File != nil {
@@ -304,6 +304,11 @@ func (u *UI) foldSpacesSelection(expand bool) {
 	}
 	r := rows[i]
 	switch {
+	case r.ScratchHead && expand != u.scratchesOpen:
+		u.ToggleScratches()
+	case r.ScratchHead && expand:
+		u.moveSpacesSelection(1)
+	case r.ScratchHead:
 	case r.Hidden && expand != r.HiddenOpen:
 		u.ToggleHidden(r.Space.ID, expand)
 	case r.Hidden && expand:

@@ -61,7 +61,7 @@ type Pressure interface {
 
 type Watchdog struct {
 	fsys     files.FS
-	froze    func(time.Duration, string)
+	froze    func(Freeze)
 	meters   *Meters
 	store    *Store
 	src      Sources
@@ -127,7 +127,7 @@ type WatchdogConfig struct {
 	Pressure func() string
 	GC       func() GCStat
 	Every    time.Duration
-	Froze    func(length time.Duration, verdict string)
+	Froze    func(Freeze)
 }
 
 func NewWatchdog(cfg WatchdogConfig) *Watchdog {
@@ -168,9 +168,9 @@ func (w *Watchdog) Run(ctx context.Context) {
 		case <-t.C:
 		}
 		now := w.now()
-		late := now.Sub(last) - w.every
-		last = now
+		late := max(now.Sub(last)-w.every, 0)
 		w.Check(now, late)
+		last = w.now()
 	}
 }
 
@@ -388,12 +388,14 @@ func (w *Watchdog) finish(now time.Time) {
 	w.store.addFreeze(fz)
 	w.write(fz)
 	if w.froze != nil {
-		w.froze(fz.Length, fz.Verdict)
+		w.froze(fz)
 	}
 }
 
+func (fz Freeze) Unseen() bool { return strings.Contains(fz.Screen, ScreenUnfocused) }
+
 func heldBackUnseen(fz Freeze) bool {
-	return fz.Verdict == VerdictDrawable && fz.Length < secondStacks && strings.Contains(fz.Screen, ScreenUnfocused)
+	return fz.Verdict == VerdictDrawable && fz.Length < secondStacks && fz.Unseen()
 }
 
 func (f *freezing) freeze(now time.Time, ended bool) Freeze {

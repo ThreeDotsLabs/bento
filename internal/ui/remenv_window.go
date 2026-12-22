@@ -923,7 +923,7 @@ func (u *UI) See(gtx layout.Context, h *uiview.CardHome, k uiview.HomeKind, card
 			h.Morph.Reset()
 		}
 	case card.Proposal > h.Shown && h.Held.ID == "":
-		holds := k.Holds() && card.Caller != core.CallerStart && !core.IsShipCaller(card.Caller)
+		holds := k.Holds() && card.Caller != core.CallerStart && !core.IsShipCaller(card.Caller) && !card.ReadsFolders()
 		if !holds || auto && card.AfterUser != "" {
 			from := h.Last
 			h.Shown, h.Landed = card.Proposal, gtx.Now

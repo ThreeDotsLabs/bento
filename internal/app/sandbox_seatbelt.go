@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -131,6 +132,8 @@ func (a *App) startSeatbelt(now time.Time, paneID core.ID, kind string, resume b
 	if kind == sandbox.KindAgent {
 		l.Effort, l.EffortFrom = paneEffort(p, cfg)
 		l.Model = p.Model
+		l.FallbackModels = a.opencodeFallbackModels(p.ID)
+		l.SignInsFirst = a.opencodeSignInsFirst(p.ID)
 	}
 	if s.command != "" {
 		l.Command = s.command
@@ -1181,7 +1184,12 @@ func macClaudeConfig(fsys files.FS, dir, claudeHome, home, startDir, mainDir str
 	}
 	defer own.close()
 	for _, e := range inspect.Home(fsys, claudeHome) {
-		if err := own.relink(e.Name, e.Source); err != nil {
+		if e.Store {
+			err = linkPlugins(fsys, own, e.Name, e.Source)
+		} else {
+			err = own.relink(e.Name, e.Source)
+		}
+		if err != nil {
 			return nil, err
 		}
 		reads = append(reads, e.Source)
@@ -1201,6 +1209,32 @@ func macClaudeConfig(fsys files.FS, dir, claudeHome, home, startDir, mainDir str
 		}
 	}
 	return reads, nil
+}
+
+func linkPlugins(fsys files.FS, own tree, name, source string) error {
+	entries, err := fsys.ReadDir(source)
+	if err != nil {
+		return err
+	}
+	plugins, err := own.own(name)
+	if err != nil {
+		return err
+	}
+	defer plugins.close()
+	for _, e := range entries {
+		if e.Name() == path.Base(sandbox.PluginStore) {
+			continue
+		}
+		if err := plugins.relink(e.Name(), filepath.Join(source, e.Name())); err != nil {
+			return err
+		}
+	}
+	store, err := plugins.own(path.Base(sandbox.PluginStore))
+	if err != nil {
+		return err
+	}
+	store.close()
+	return nil
 }
 
 const maxClaudeJSON = 64 << 20

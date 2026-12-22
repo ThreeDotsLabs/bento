@@ -8,6 +8,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
@@ -53,9 +54,7 @@ func (u *SettingsView) sidebarTicks(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Max.X = col
 					return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min = image.Point{}
-						tick := u.TickBox(&t.click, "settings:sidebar-tick:"+t.key, t.on)
-						tick.Words = u.Label(theme.FontUI, theme.TextSize, theme.Text, t.title).Layout
-						return tick.Layout(gtx)
+						return u.TickBox(&t.click, "settings:sidebar-tick:"+t.key, t.on, kit.Words(u.Label(theme.FontUI, theme.TextSize, theme.Text, t.title).Layout)).Layout(gtx)
 					})
 				}))
 			}

@@ -17,6 +17,10 @@ import (
 const signInTermHeight unit.Dp = 380
 
 func ownSignInHead(v core.SignInView) (title, lead string, points [][2]string) {
+	if v.RemEnv != "" {
+		return "Sign in to " + v.Program + " for " + v.RemEnv,
+			v.Program + " signs in on this Mac, in a folder of its own, and this Mac's " + v.Program + " sign-in stays as it is. Once it finishes, the sign-in goes to " + v.RemEnv + ".", nil
+	}
 	if v.SignOut {
 		return "Sign out of " + v.Program + " on this Mac",
 			"Pick the sign-in to remove on " + v.Program + "'s screen below. Its tabs and the Concierge stop using it.", nil
@@ -38,6 +42,10 @@ func ownSignInBody(v core.SignInView, cancel, startAgain signInButton, do func(f
 				line = "Still signed in: " + andList(v.Connected) + "."
 			}
 			return SignInBody{Term: true, Title: "Signed out", Mark: markOK, Line: line, Buttons: []signInButton{done}}, true
+		}
+		if v.RemEnv != "" {
+			return SignInBody{Term: true, Title: v.Program + " is signed in for " + v.RemEnv, Mark: markOK,
+				Line: "Signed in as " + andList(v.Connected) + ". " + v.Program + " agents on " + v.RemEnv + " can use OpenCode Zen and Go now.", Buttons: []signInButton{done}}, true
 		}
 		works := v.Program + " tabs and the Concierge can use it now."
 		if v.Concierge {

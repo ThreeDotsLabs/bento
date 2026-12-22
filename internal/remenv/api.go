@@ -43,6 +43,14 @@ type FrontAttacher interface {
 	AttachTerminalFront(ctx context.Context, name string, t Target, rev uint64, id string, front func(Front)) (TermStream, error)
 }
 
+type FromAttacher interface {
+	AttachTerminalFrom(ctx context.Context, name string, t Target, rev uint64, id string, from *uint64, front func(Front)) (TermStream, error)
+}
+
+type Counted interface {
+	Start() (pos uint64, ok bool)
+}
+
 type Front struct {
 	Argv                    []string
 	PID                     int
@@ -241,20 +249,23 @@ type RemEnvKey struct {
 	GatewayURL                  string
 	Refresh, IDToken, AccountID string
 	LastRefresh                 time.Time
+	Expires                     time.Time
 }
 
 type KeyRenewed struct {
 	Account                  string
 	Access, Refresh, IDToken string
 	LastRefresh              time.Time
+	Expires                  time.Time
 	Gone                     bool
 }
 
 const (
-	KeyAPIKey  = "api-key"
-	KeyGateway = "gateway"
-	KeyChatGPT = "chatgpt"
-	KeySignIn  = "sign-in"
+	KeyAPIKey   = "api-key"
+	KeyGateway  = "gateway"
+	KeyChatGPT  = "chatgpt"
+	KeyOpencode = "opencode"
+	KeySignIn   = "sign-in"
 )
 
 type AgentAccount struct {
@@ -360,6 +371,20 @@ var ErrNoType = errors.New("the remote environment's server types no outbox item
 var ErrStillRuns = errors.New("its program still runs there")
 
 var ErrTermMovedOn = errors.New("the terminal moved on past this client")
+
+type ErrTermMovedOnBy struct {
+	Skipped uint64
+}
+
+func (e ErrTermMovedOnBy) Error() string { return ErrTermMovedOn.Error() }
+
+func (e ErrTermMovedOnBy) Is(target error) bool { return target == ErrTermMovedOn }
+
+type ErrTermModes struct {
+	VT []byte
+}
+
+func (e ErrTermModes) Error() string { return "the modes the terminal's earlier output set follow" }
 
 var ErrTermReplay = errors.New("what the terminal printed before follows")
 
@@ -519,6 +544,7 @@ type AgentSpec struct {
 	SettingsJSON, MCPConfigJSON     string
 	OpencodePassword                string
 	OpencodeSignIn                  bool
+	OpencodeAccount                 string
 	ToolsLock                       string
 	Tools                           []string
 	Env                             []string

@@ -79,8 +79,11 @@ type Launch struct {
 	OwnSettingsIn      string
 	MacSandbox         *MacSandboxLine
 	Restricted         bool
+	FallbackModels     []string
+	SignInsFirst       func(context.Context, OpencodeSignIns)
 	ProjectFiles       core.FilesAccess
 	OpencodeHome       OpencodeRestrictedHome
+	OpencodeDraft      OpencodeDraft
 	NoTrack            bool
 }
 

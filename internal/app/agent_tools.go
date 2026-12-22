@@ -58,7 +58,7 @@ func (a *App) restartSelf(now time.Time, caller concierge.Caller, raw json.RawMe
 	if w := a.fileWaits(self.SpaceID); w != nil {
 		return nil, true, toolWaits{w}
 	}
-	if err := a.Dispatch(now, core.RestartAgents{PaneIDs: []core.ID{caller.ID}, Later: true, Wake: true}); err != nil {
+	if err := a.Dispatch(now, core.RestartAgents{PaneIDs: []core.ID{caller.ID}, Later: true, Wake: true, From: core.RestartFromTool}); err != nil {
 		return nil, true, err
 	}
 	return "You restart when this turn ends, with what a new agent of your space gets now; your conversation resumes, and bento wakes you to go on. End your turn now.", true, nil
@@ -227,7 +227,7 @@ func (a *App) carried(ag core.Agent, move string) bool {
 }
 
 func restartCommand(ag core.Agent, p map[string]string) core.RestartAgents {
-	cmd := core.RestartAgents{PaneIDs: []core.ID{ag.PaneID}, Fresh: p["new_conversation"] == "true", Later: p["when"] != "now", Wake: p["wake"] == "true"}
+	cmd := core.RestartAgents{PaneIDs: []core.ID{ag.PaneID}, Fresh: p["new_conversation"] == "true", Later: p["when"] != "now", Wake: p["wake"] == "true", From: core.RestartFromTool}
 	switch p["sandbox"] {
 	case "without":
 		cmd.Sandbox = core.RestartWithoutSandbox

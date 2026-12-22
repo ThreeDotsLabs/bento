@@ -25,13 +25,14 @@ type State struct {
 	Daemon             *Daemon       `json:"-"`
 	FirstQuitSaid      bool          `json:"firstQuitSaid,omitempty"`
 	stayed             *stayedIndex
-	StoppingAll        *StoppingAll `json:"-"`
-	Engines            []EngineFact `json:"engines,omitempty"`
-	Reach              []ReachFact  `json:"-"`
-	LocalOS            string       `json:"-"`
-	AgentsFound        []FoundAgent `json:"-"`
-	AgentsFoundKnown   bool         `json:"-"`
-	Cut                *CutFiles    `json:"-"`
+	StoppingAll        *StoppingAll   `json:"-"`
+	Engines            []EngineFact   `json:"engines,omitempty"`
+	Reach              []ReachFact    `json:"-"`
+	LocalOS            string         `json:"-"`
+	AgentsFound        []FoundAgent   `json:"-"`
+	AgentsFoundKnown   bool           `json:"-"`
+	AgentInstalls      []AgentInstall `json:"-"`
+	Cut                *CutFiles      `json:"-"`
 	newSpaceAgentMoved bool
 	Spaces             []Space `json:"spaces"`
 	Agents             []Agent `json:"agents"`
@@ -345,6 +346,7 @@ type Settings struct {
 	TerminalColours       string                `json:"terminalColours,omitempty"`
 	ClaudeThemeHintOff    bool                  `json:"claudeThemeHintOff,omitempty"`
 	PasteTipSeen          bool                  `json:"pasteTipSeen,omitempty"`
+	UpdateHeldSaid        string                `json:"updateHeldSaid,omitempty"`
 	KeysIntroSeen         bool                  `json:"keysIntroSeen,omitempty"`
 	StarAsk               StarAsk               `json:"starAsk,omitzero"`
 	ChangesStaged         bool                  `json:"changesStaged,omitempty"`
@@ -482,6 +484,8 @@ type Space struct {
 	UnseenWhy          string                `json:"unseenWhy,omitempty"`
 	Run                string                `json:"run,omitempty"`
 	RunMine            bool                  `json:"runMine,omitempty"`
+	RunName            string                `json:"runName,omitempty"`
+	RunNameMine        bool                  `json:"runNameMine,omitempty"`
 	Icon               string                `json:"icon,omitempty"`
 	IconMine           bool                  `json:"iconMine,omitempty"`
 	Colour             string                `json:"colour,omitempty"`

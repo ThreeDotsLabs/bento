@@ -109,6 +109,8 @@ func (r *Recorder) errorAt(ctx context.Context, err error, skip int) {
 	}
 	if f, ok := FailureOf(err); ok {
 		r.count(a, f.Count)
+	} else if p, ok := placeMade(err); ok {
+		r.withCounts(func(c *counts) { c.unnamed[p] = true })
 	} else if p, ok := callerPlace(skip + 1); ok {
 		r.withCounts(func(c *counts) { c.unnamed[p] = true })
 	}

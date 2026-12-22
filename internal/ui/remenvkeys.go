@@ -112,12 +112,13 @@ func or(own, key string) string {
 
 var remEnvGrantSources = []func(u *UI, h core.RemEnv) []RemEnvGrantRow{
 	(*UI).remEnvKeyRows,
+	(*UI).remEnvOpencodeRows,
 	(*UI).remEnvToolsRows,
 	(*UI).remEnvMCPRows,
 }
 
 func (u *UI) stepGrantRows(h core.RemEnv) []RemEnvGrantRow {
-	return u.remEnvGrantRows(h)
+	return slices.DeleteFunc(u.remEnvGrantRows(h), func(r RemEnvGrantRow) bool { return r.Tick == nil })
 }
 
 func (u *UI) remEnvGrantRows(h core.RemEnv) []RemEnvGrantRow {
@@ -308,12 +309,25 @@ func (u *UI) pageKeyRows(gtx layout.Context, b *settingsview.PageRows, h core.Re
 
 func remEnvKeysGroup(h core.RemEnv) string { return "Sign-ins and keys on " + h.Name }
 
+func (u *UI) askHand(r RemEnvGrantRow) {
+	u.askRemEnv(remEnvAsk{Title: r.Box + "?", Message: uiview.JoinNonEmpty(" ", r.Line, r.More), Action: or(r.HandAction, "Hand It Over Until You Remove It"), Do: r.Hand})
+}
+
+func (u *UI) askHandOver(h core.RemEnv, id core.ID) {
+	for _, r := range u.remEnvKeyRows(h) {
+		if r.ID == "key:"+string(id) && r.Hand != nil {
+			u.askHand(r)
+			return
+		}
+	}
+}
+
 func (u *UI) pageGrantRows(gtx layout.Context, b *settingsview.PageRows, h core.RemEnv, live remenv.Live, k *remEnvKeyState, rows []RemEnvGrantRow) {
 	for _, r := range rows {
 		r := r
 		hand, back := keyClick(&k.hand, r.ID), keyClick(&k.back, r.ID)
 		if u.remEnvPressed(gtx, hand) && r.Hand != nil {
-			u.askRemEnv(remEnvAsk{Title: r.Box + "?", Message: uiview.JoinNonEmpty(" ", r.Line, r.More), Action: or(r.HandAction, "Hand It Over Until You Remove It"), Do: r.Hand})
+			u.askHand(r)
 		}
 		if u.remEnvPressed(gtx, back) && r.Back != nil {
 			u.askRemEnv(remEnvAsk{Title: r.BackTitle, Message: r.BackMessage, Action: r.BackAction, Do: r.Back})
@@ -337,4 +351,29 @@ func (u *UI) pageGrantRows(gtx layout.Context, b *settingsview.PageRows, h core.
 			}),
 			Line: r.NotHeldLine}, r.Box)
 	}
+}
+
+func (u *UI) remEnvOpencodeRows(h core.RemEnv) []RemEnvGrantRow {
+	if h.Revision == 0 {
+		return nil
+	}
+	name := remenv.Name(h.Facts.Account, h.Name)
+	r := RemEnvGrantRow{
+		ID: "opencode-sign-in", Label: "OpenCode",
+		Box:         "Sign " + h.Name + " in to an OpenCode account, for OpenCode agents",
+		Line:        "OpenCode agents on " + h.Name + " can use OpenCode Zen and Go. Until you sign it out on " + h.Name + "'s page, people who can sign in as " + name + " could take a copy of the sign-in, which works from anywhere until OpenCode ends it.",
+		More:        "A sign-in of " + h.Name + "'s own, separate from this Mac's. OpenCode's sign-in opens in a terminal on this Mac, and your browser opens once. The sign-in goes into the memory of bento's server on " + h.Name + ", never into OpenCode's container, and renews itself there.",
+		Held:        h.OpencodeSignIn != "",
+		HeldLine:    h.Name + "'s own OpenCode sign-in, kept in the memory of bento's server there. It renews itself.",
+		NotHeldLine: "OpenCode Zen and Go don't run on " + h.Name + " until you sign it in.",
+		Hand:        func() { u.sink.Push(core.SignInRemEnvOpencode{ID: h.ID}) },
+		Back:        func() { u.sink.Push(core.SignOutRemEnvOpencode{ID: h.ID}) },
+		BackTitle:   "Sign " + h.Name + " out of OpenCode?",
+		BackMessage: "The sign-in leaves the memory of bento's server on " + h.Name + " and this Mac's Keychain, and OpenCode Zen and Go don't run there until you sign in again. bento can't end it at OpenCode, so a copy taken on " + h.Name + " before now works until OpenCode ends it.",
+		BackLabel:   "Sign Out…", BackAction: "Sign Out",
+		HandLabel: "Sign In…", HandAction: "Sign In Until You Sign It Out",
+		HeldWords: "signed in as " + h.OpencodeSignIn, NotHeldWords: "not signed in here",
+		Control: remenv.ControlKeys,
+	}
+	return []RemEnvGrantRow{r}
 }

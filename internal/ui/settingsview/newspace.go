@@ -283,7 +283,7 @@ func (u *SettingsView) newSpaceItems(gtx layout.Context, p *SpacePage) {
 	name := kit.CmpOr(p.Sp.Name, "the new space")
 	p.Add(0, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return u.setUpBand(gtx, &u.Settings.setUpNewSpace, "new-space:set-up", func() string { return u.newSpaceMessage(d) })
+			return u.setUpBand(gtx, &u.Settings.setUpNewSpace, newSpaceBand, func() string { return u.newSpaceMessage(d) })
 		})
 	})
 	if dr.likeFileAsk {
@@ -338,8 +338,11 @@ func (u *SettingsView) newSpaceItems(gtx layout.Context, p *SpacePage) {
 	agentCtl, agentLine := u.draftAgentRow(d, agentSt)
 	p.Row(uiview.SetRow{Key: "agent.command", Label: "Agent", NoTag: true, Control: agentCtl, LineW: agentLine})
 	control, account := u.agentAccountControl(d.Agent(), false)
-	if agentSt.command == "" {
-		control, account = u.noAgentAccount()
+	switch {
+	case agentSt.command == "":
+		control, account = u.noAgentAccount("The agent's accounts, once you pick it above.")
+	case agentSt.install != "":
+		control, account = u.noAgentAccount("The agent's accounts, once it is installed.")
 	}
 	p.Row(uiview.SetRow{Key: "account", Keys: []string{"accounts.*"}, Label: "Account", Control: control, LineW: account})
 }

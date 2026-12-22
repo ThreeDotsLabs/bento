@@ -103,6 +103,8 @@ func main() {
 			return
 		case "config":
 			os.Exit(configCommand(os.Args[2:], os.Stdout, os.Stderr))
+		case "restart":
+			os.Exit(restartCommand(os.Args[2:], os.Stdout, os.Stderr))
 		case "demo-play":
 			p, err := parseDemoPlay(os.Args[2:], os.Stderr)
 			if err != nil {
@@ -372,6 +374,15 @@ func run(statePath string) error {
 	hooks.OnActivate = func() {
 		w.Perform(system.ActionRaise)
 		w.Invalidate()
+	}
+	var restartCommanded atomic.Bool
+	hooks.OnRestart = func(claim string) bool {
+		if claim != claimLine {
+			return false
+		}
+		restartCommanded.Store(true)
+		w.Invalidate()
+		return true
 	}
 	clicks := make(chan string, 16)
 
@@ -751,6 +762,9 @@ func run(statePath string) error {
 					a.AppVersion = appVersion
 					if updates.source != nil {
 						view.SetUpdates(updates.source)
+						home, _ := macFiles.UserHomeDir()
+						view.SetUpdateHeld(updates.held, home)
+						a.UpdateHeld = updates.held
 						restartUpdated := func() {
 							updatedExecutable = filepath.Join(updates.bundle, "Contents", "MacOS", "bento")
 							if updates.executable != "" {
@@ -826,6 +840,9 @@ func run(statePath string) error {
 			typepace.FrameStart(now, typepace.Target{Pane: string(keysPane), Out: keysOut})
 			if restartAsked.Swap(false) {
 				crash.Guard("restarting to update", view.RestartToUpdate)
+			}
+			if restartCommanded.Swap(false) {
+				crash.Guard("restarting", func() { view.AskRestart(restart) })
 			}
 			if updateAsked.Swap(false) {
 				crash.Guard("updating the app", view.PressUpdate)

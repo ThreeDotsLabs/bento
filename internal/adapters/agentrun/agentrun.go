@@ -45,7 +45,7 @@ func (r *Runner) Start(_ context.Context, st agents.Start) (agents.Session, erro
 		opts = st.Launch.Options()
 		opts.Env = append(opts.Env, c.ExtraEnv...)
 	}
-	opts.Cols, opts.Rows, opts.OnOutput = st.Cols, st.Rows, c.OnOutput
+	opts.Cols, opts.Rows, opts.OnOutput, opts.Agent = st.Cols, st.Rows, c.OnOutput, true
 	if st.Still != nil {
 		opts.Placeholder, opts.Typeahead = st.Still, st.Typeahead
 	}

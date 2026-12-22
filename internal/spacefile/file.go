@@ -68,12 +68,18 @@ func (f File) SandboxTypo() *Error {
 
 func (f File) RunMine() bool { return f.Mine["run"] }
 
+func (f File) RunNameMine() bool { return f.Mine["run-name"] }
+
 func SetAccount(fsys files.FS, root string, l Layer, name string) error {
 	return setTop(fsys, root, l, "account", name, func(c Config) string { return c.Account })
 }
 
 func SetRun(fsys files.FS, root string, l Layer, command string) error {
 	return setTop(fsys, root, l, "run", command, func(c Config) string { return c.Run })
+}
+
+func SetRunName(fsys files.FS, root string, l Layer, name string) error {
+	return setTop(fsys, root, l, "run-name", name, func(c Config) string { return c.RunName })
 }
 
 func (f File) IconMine() bool   { return f.Mine["icon"] }

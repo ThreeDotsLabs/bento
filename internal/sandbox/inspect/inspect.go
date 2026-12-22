@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -164,6 +165,7 @@ func parts(fsys files.FS, claudeDir string, names []string) []sandbox.HomeEntry 
 		e := sandbox.HomeEntry{Name: name, Source: real, Dir: st.IsDir()}
 		if e.Dir {
 			e.Links = Links(fsys, real)
+			e.Store = name == path.Dir(sandbox.PluginStore) && isDir(fsys, filepath.Join(real, path.Base(sandbox.PluginStore)))
 		}
 		out = append(out, e)
 	}

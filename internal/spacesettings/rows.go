@@ -193,6 +193,7 @@ var Rows = []Row{
 	{Key: "agent.dir", Label: "Starts in", Help: "Worktree subfolder where agents start.", Files: InFiles, Default: ".", Effect: NewConversation, Class: NeverAsks, change: neutral},
 	{Key: "agent.effort", Label: "Effort", Help: "Reasoning effort for new agents.", AgentHelp: "Empty uses the model's default. Maps to claude's --effort or codex's model_reasoning_effort.", Files: InFiles, Effect: NewAgents, Class: NeverAsks, change: neutral},
 	{Key: "run", Label: "Run", Help: "Command started on your Mac in the active worktree.", Files: InFiles, Effect: NextCall, Class: AsksIfLooser, change: script},
+	{Key: "run-name", Label: "Run is called", Help: "What menus call the Run command.", AgentHelp: "Empty: the command itself.", Files: InFiles, Effect: AtOnce, Class: NeverAsks, change: neutral},
 	{Key: "icon", Label: "Icon", Help: "Tile icon in sidebars and pickers.", AgentHelp: "Values: auto (inferred from name, or letters), letters, or a Phosphor icon name (phosphoricons.com).", Files: InFiles, Default: "auto", Effect: AtOnce, Class: NeverAsks, change: neutral},
 	{Key: "colour", Label: "Colour", AgentHelp: "Tile colour: auto (from the space name) or a preset colour.", Files: InFiles, Default: "auto", Effect: AtOnce, Class: NeverAsks, change: neutral},
 	{Key: "account", Label: "Account", AgentHelp: "Account name used by this space's agents.", Files: InFiles, Effect: NewAgents, Class: AlwaysAsks, change: neutral},

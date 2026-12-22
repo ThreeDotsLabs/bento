@@ -81,6 +81,8 @@ func AgentInstallLine(word string) string {
 
 const NotOnThisMac = "not on this Mac"
 
+const NotOnThisMacSentence = "Not on this Mac."
+
 func (s *State) MissingAgents() []string {
 	if !s.AgentsFoundKnown {
 		return nil

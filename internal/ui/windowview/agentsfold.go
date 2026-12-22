@@ -204,7 +204,11 @@ func (v *AgentsView) groupMenu(u *WindowView, sp *core.Space) []menus.MenuItem {
 	if idx < 0 {
 		return items
 	}
-	return append(append(items, menus.Separator()), u.SpaceMenu(u.State().Spaces[idx], idx)...)
+	own := u.SpaceMenu(u.State().Spaces[idx], idx)
+	if at := slices.IndexFunc(own, func(m menus.MenuItem) bool { return m.Id == "space-run" }); at >= 0 {
+		own = slices.Delete(own, at, at+2)
+	}
+	return append(append(items, menus.Separator()), own...)
 }
 
 func (v *AgentsView) GroupFoldItem(u *WindowView, sp *core.Space) menus.MenuItem {

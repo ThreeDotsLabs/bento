@@ -200,6 +200,7 @@ type HomeEntry struct {
 	Source string
 	Dir    bool
 	Links  []HomeLink
+	Store  bool
 }
 
 type SkillsFolder struct {
@@ -389,7 +390,11 @@ func Build(sb core.Sandbox, f Facts) (Plan, error) {
 	}
 	for _, m := range sb.Mounts {
 		source, target := m.Paths(f.MacHome, p.Home)
+		store := ClaudeConfigIn(p.Home) + "/" + PluginStore
 		p.Mounts = slices.DeleteFunc(p.Mounts, func(x Mount) bool {
+			if x.Kind == Tmpfs && x.Target == store && (target == store || target == path.Dir(store)) {
+				return true
+			}
 			return x.Target == target && x.Kind == Bind && x.ReadOnly && strings.HasPrefix(x.Target, p.Home+"/")
 		})
 		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: source, Target: target, ReadOnly: m.ReadOnly, Why: "an extra folder you allowed"})
@@ -734,6 +739,9 @@ func (p *Plan) home(sb core.Sandbox, f Facts) string {
 		p.Prepare = append(p.Prepare, Prepared{Path: claude}, Prepared{Path: claude + "/projects"})
 		for _, e := range f.Home {
 			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: e.Source, Target: claude + "/" + e.Name, ReadOnly: true, Why: "your " + e.Name + ", live"})
+			if e.Store {
+				p.Mounts = append(p.Mounts, Mount{Kind: Tmpfs, Target: claude + "/" + PluginStore, Why: "the container's own folder for what plugins keep, over the Mac's"})
+			}
 		}
 		p.conversations(claude, f, Mount{Kind: Volume, Source: home})
 		return claude
@@ -766,6 +774,8 @@ func (p *Plan) home(sb core.Sandbox, f Facts) string {
 }
 
 func ClaudeConfigIn(home string) string { return home + "/.claude" }
+
+const PluginStore = "plugins/store"
 
 func (p *Plan) homeVolume(f Facts) {
 	home := volumeName(f.InstallID, f.SpaceID, "home", "")

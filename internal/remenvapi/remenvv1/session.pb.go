@@ -1782,6 +1782,7 @@ type KeyRenewed struct {
 	IdToken       string                 `protobuf:"bytes,4,opt,name=id_token,json=idToken,proto3" json:"id_token,omitempty"`
 	LastRefresh   *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=last_refresh,json=lastRefresh,proto3" json:"last_refresh,omitempty"`
 	Gone          bool                   `protobuf:"varint,6,opt,name=gone,proto3" json:"gone,omitempty"`
+	Expires       *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=expires,proto3" json:"expires,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1857,6 +1858,13 @@ func (x *KeyRenewed) GetGone() bool {
 	return false
 }
 
+func (x *KeyRenewed) GetExpires() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Expires
+	}
+	return nil
+}
+
 type PutKeyRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Device        *Device                `protobuf:"bytes,1,opt,name=device,proto3" json:"device,omitempty"`
@@ -1869,6 +1877,7 @@ type PutKeyRequest struct {
 	IdToken       string                 `protobuf:"bytes,8,opt,name=id_token,json=idToken,proto3" json:"id_token,omitempty"`
 	AccountId     string                 `protobuf:"bytes,9,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
 	LastRefresh   *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=last_refresh,json=lastRefresh,proto3" json:"last_refresh,omitempty"`
+	Expires       *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=expires,proto3" json:"expires,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1968,6 +1977,13 @@ func (x *PutKeyRequest) GetAccountId() string {
 func (x *PutKeyRequest) GetLastRefresh() *timestamppb.Timestamp {
 	if x != nil {
 		return x.LastRefresh
+	}
+	return nil
+}
+
+func (x *PutKeyRequest) GetExpires() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Expires
 	}
 	return nil
 }
@@ -3012,7 +3028,7 @@ const file_bento_remenv_v1_session_proto_rawDesc = "" +
 	"\tTakenBack\x121\n" +
 	"\adevices\x18\x01 \x03(\v2\x17.bento.remenv.v1.DeviceR\adevices\x12\x1b\n" +
 	"\tnot_ended\x18\x02 \x01(\rR\bnotEnded\x12'\n" +
-	"\x02by\x18\x03 \x03(\v2\x17.bento.remenv.v1.DeviceR\x02by\"\xdc\x01\n" +
+	"\x02by\x18\x03 \x03(\v2\x17.bento.remenv.v1.DeviceR\x02by\"\x92\x02\n" +
 	"\n" +
 	"KeyRenewed\x12\x18\n" +
 	"\aaccount\x18\x01 \x01(\tR\aaccount\x12!\n" +
@@ -3020,7 +3036,8 @@ const file_bento_remenv_v1_session_proto_rawDesc = "" +
 	"\rrefresh_token\x18\x03 \x01(\tR\frefreshToken\x12\x19\n" +
 	"\bid_token\x18\x04 \x01(\tR\aidToken\x12=\n" +
 	"\flast_refresh\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\vlastRefresh\x12\x12\n" +
-	"\x04gone\x18\x06 \x01(\bR\x04gone\"\xd5\x02\n" +
+	"\x04gone\x18\x06 \x01(\bR\x04gone\x124\n" +
+	"\aexpires\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\"\x8b\x03\n" +
 	"\rPutKeyRequest\x12/\n" +
 	"\x06device\x18\x01 \x01(\v2\x17.bento.remenv.v1.DeviceR\x06device\x12\x18\n" +
 	"\aaccount\x18\x02 \x01(\tR\aaccount\x12\x12\n" +
@@ -3034,7 +3051,8 @@ const file_bento_remenv_v1_session_proto_rawDesc = "" +
 	"\n" +
 	"account_id\x18\t \x01(\tR\taccountId\x12=\n" +
 	"\flast_refresh\x18\n" +
-	" \x01(\v2\x1a.google.protobuf.TimestampR\vlastRefresh\"W\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\vlastRefresh\x124\n" +
+	"\aexpires\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\"W\n" +
 	"\n" +
 	"KeyRequest\x12/\n" +
 	"\x06device\x18\x01 \x01(\v2\x17.bento.remenv.v1.DeviceR\x06device\x12\x18\n" +
@@ -3219,7 +3237,9 @@ var file_bento_remenv_v1_session_proto_depIdxs = []int32{
 	46,
 	46,
 	45,
+	45,
 	46,
+	45,
 	45,
 	46,
 	45,
@@ -3286,10 +3306,10 @@ var file_bento_remenv_v1_session_proto_depIdxs = []int32{
 	24,
 	17,
 	18,
-	53,
-	24,
-	24,
-	24,
+	55,
+	26,
+	26,
+	26,
 	0,
 }
 

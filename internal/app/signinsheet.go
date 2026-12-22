@@ -44,6 +44,7 @@ type sheetRun struct {
 	runs        int
 	pastedLines int
 	stopping    bool
+	remEnv      core.ID
 }
 
 func (a *App) SignInSheet() (core.SignInView, bool) {
@@ -66,7 +67,24 @@ func (a *App) SignInScreen() string {
 	return ""
 }
 
-func (a *App) openSignIn(now time.Time, id core.ID, from core.SignInFrom, signOut bool) {
+func (a *App) openSignIn(now time.Time, id core.ID, from core.SignInFrom, signOut bool, remEnv core.ID) {
+	var h core.RemEnv
+	if remEnv != "" {
+		var ok bool
+		if h, ok = a.State.RemEnv(remEnv); !ok || remEnvSignInTooOld(h) {
+			if ok {
+				a.offerRemEnvOpencodeUpdate(now, h)
+			}
+			if r := a.signIn; r != nil && r.id == id && r.remEnv == remEnv {
+				return
+			}
+			a.apply(now, core.CloseSignIn{})
+			return
+		}
+	}
+	if r := a.signIn; r != nil && r.remEnv != remEnv {
+		a.dropSignIn(now, r)
+	}
 	if r := a.signIn; r != nil {
 		if r.id == id && r.view.SignOut != signOut && !a.signInRetrying {
 			r.view.SignOut = signOut
@@ -94,8 +112,8 @@ func (a *App) openSignIn(now time.Time, id core.ID, from core.SignInFrom, signOu
 	}
 	acc = ownSignInNamed(acc)
 	_, own := core.OwnProviderSignInOf(id)
-	r := &sheetRun{id: id, cols: 100, from: from, view: core.SignInView{Account: acc, Program: acc.Agent.Display(), Mac: acc.Way == core.WayTerminal, Adding: adding,
-		SignOut: signOut, Terminal: own}}
+	r := &sheetRun{id: id, cols: 100, from: from, remEnv: remEnv, view: core.SignInView{Account: acc, Program: acc.Agent.Display(), Mac: acc.Way == core.WayTerminal && remEnv == "", Adding: adding,
+		SignOut: signOut, Terminal: own, RemEnv: h.Name}}
 	if adding {
 		r.draft = acc.ID
 	}
@@ -113,13 +131,23 @@ func (a *App) startSheetLogin(now time.Time, r *sheetRun) {
 	r.gen = a.signInGen
 	acc := r.view.Account
 	r.view = core.SignInView{Account: acc, Program: r.view.Program, Mac: r.view.Mac, Adding: r.view.Adding, Started: now, State: core.SignInWaiting,
-		Concierge: a.conciergeWaitsOn(acc.ID), Phase: core.PhaseStarting, FlashAt: r.view.FlashAt, SignOut: r.view.SignOut, Terminal: r.view.Terminal}
+		Concierge: a.conciergeWaitsOn(acc.ID) && r.remEnv == "", Phase: core.PhaseStarting, FlashAt: r.view.FlashAt, SignOut: r.view.SignOut, Terminal: r.view.Terminal,
+		RemEnv: r.view.RemEnv}
 	r.pastedLines, r.stopping = 0, false
 	opts, err := a.signInOptions(r, acc)
 	if err != nil {
 		a.stopSignIn(now, r, signInNotReady(err))
 		return
 	}
+	if r.remEnv != "" {
+		a.makeOpencodeDraft(r, func() { a.runSheetLogin(a.clock(), r, opts) })
+		return
+	}
+	a.runSheetLogin(now, r, opts)
+}
+
+func (a *App) runSheetLogin(now time.Time, r *sheetRun, opts term.Options) {
+	acc := r.view.Account
 	if a.StartTerminal == nil {
 		a.stopSignIn(now, r, "terminals are off in this build")
 		return
@@ -138,7 +166,7 @@ func (a *App) startSheetLogin(now time.Time, r *sheetRun) {
 		return
 	}
 	r.session, r.running = s, true
-	if r.view.Terminal {
+	if r.view.Terminal && r.remEnv == "" {
 		a.providerSignInStarted(r)
 	}
 	step := "started"
@@ -155,6 +183,16 @@ func (a *App) signInOptions(r *sheetRun, acc core.Account) (term.Options, error)
 	env := withoutVars(a.Files.Environ(), "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL",
 		"CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_OAUTH_SCOPES", "OPENAI_API_KEY", "CODEX_API_KEY", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy")
 	env = append(env, a.ExtraEnv...)
+	if kind, own := core.OwnProviderSignInOf(acc.ID); own && r.remEnv != "" {
+		f, _ := core.FactsOf(kind)
+		if f.RemEnvLoginArgs == nil {
+			return opts, errString(f.Display + " has no sign-in of a remote environment's own")
+		}
+		r.dir = a.remEnvOpencodeDraft(r.remEnv, r.gen)
+		d := agent.OpencodeDraft(r.dir)
+		opts.Command, opts.Args, opts.Env, opts.Dir = a.signInProgram(kind), f.RemEnvLoginArgs, d.Over(env), r.dir
+		return opts, nil
+	}
 	if kind, own := core.OwnProviderSignInOf(acc.ID); own {
 		f, _ := core.FactsOf(kind)
 		args := f.ProviderLoginArgs
@@ -313,6 +351,10 @@ func (a *App) signInExited(now time.Time, r *sheetRun, code int) {
 		return
 	}
 	text := s.Text(false)
+	if _, own := core.OwnProviderSignInOf(r.view.Account.ID); own && r.remEnv != "" {
+		a.remEnvOpencodeSignInEnded(r, code)
+		return
+	}
 	if _, own := core.OwnProviderSignInOf(r.view.Account.ID); own {
 		a.providerSignInEnded(r, code)
 		return
@@ -546,14 +588,22 @@ func (a *App) endSignInRun(r *sheetRun) {
 		r.running = false
 		r.session.Kill()
 	}
-	if r.dir != "" {
-		_ = a.Files.RemoveAll(r.dir)
-		r.dir = ""
+	if r.dir == "" {
+		return
 	}
+	dir := r.dir
+	r.dir = ""
+	remove := func() { _ = a.Files.RemoveAll(dir) }
+	if r.remEnv != "" {
+		a.background(remove)
+		return
+	}
+	remove()
 }
 
 func (a *App) closeSignIn() {
 	if r := a.signIn; r != nil {
+		r.remEnv = ""
 		a.endSignInRun(r)
 	}
 }
@@ -672,13 +722,15 @@ func (a *App) closeLeftSignIns(now time.Time) {
 }
 
 func (a *App) sweepSignInDirs() {
-	if a.Accounts.CodexHomes == "" {
-		return
-	}
-	entries, _ := a.Files.ReadDir(a.Accounts.CodexHomes)
-	for _, e := range entries {
-		if e.IsDir() && strings.HasPrefix(e.Name(), signInDirPrefix) {
-			_ = a.Files.RemoveAll(filepath.Join(a.Accounts.CodexHomes, e.Name()))
+	for _, root := range []string{a.Accounts.CodexHomes, a.Accounts.SignInDir} {
+		if root == "" {
+			continue
+		}
+		entries, _ := a.Files.ReadDir(root)
+		for _, e := range entries {
+			if e.IsDir() && strings.HasPrefix(e.Name(), signInDirPrefix) {
+				_ = a.Files.RemoveAll(filepath.Join(root, e.Name()))
+			}
 		}
 	}
 }

@@ -66,7 +66,7 @@ func (s *State) RowShare(ag *Agent, now time.Time) int {
 	if !s.Settings.UsagePrefs().Shares {
 		return 0
 	}
-	if p := s.WeeklyShare(UsageByAgent, ag.ID, now).Percent; p >= UsageShareNotable {
+	if p := s.AgentShare(ag.ID, now).Percent; p >= UsageShareNotable {
 		return int(math.Round(p))
 	}
 	return 0

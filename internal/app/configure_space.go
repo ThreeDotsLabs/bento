@@ -129,11 +129,13 @@ type folderOut struct {
 	CheckedFor   string            `json:"checked_for,omitempty"`
 	Check        []findingOut      `json:"check"`
 	Languages    []languageOut     `json:"languages"`
+	Repositories *repositoriesOut  `json:"repositories_inside,omitempty"`
 	Scripts      []string          `json:"scripts,omitempty"`
 	Note         string            `json:"note,omitempty"`
+	Next         string            `json:"next,omitempty"`
 }
 
-func (a *App) checkFolder(ctx context.Context, raw json.RawMessage) (any, error) {
+func (a *App) checkFolder(ctx context.Context, caller concierge.Caller, raw json.RawMessage) (any, error) {
 	var args struct {
 		Path string `json:"path"`
 	}
@@ -171,6 +173,9 @@ func (a *App) checkFolder(ctx context.Context, raw json.RawMessage) (any, error)
 			out.Git = true
 			out.Origin = repo
 			out.Note = "a git link: New Space clones it to " + dest + "; its files are read after the clone, and the repository check runs on the card"
+			if !caller.Agent() {
+				out.Next = stepLink
+			}
 			return out, nil
 		}
 		out.Note = dest + " is there already: what it holds is below; New Space adds that folder instead of cloning"
@@ -198,7 +203,26 @@ func (a *App) checkFolder(ctx context.Context, raw json.RawMessage) (any, error)
 				out.Origin = rm.Repo
 			}
 		}
-	} else {
+	}
+	if home := a.holdsHome(r.Root); home == "" {
+		if out.Repositories, err = a.repositoriesInside(ctx, r.Root, out.Path); err != nil {
+			return nil, err
+		}
+	}
+	if !caller.Agent() {
+		var allowed bool
+		if err := a.onLoop(ctx, func() { allowed = a.conciergeReads(r.Root) }); err != nil {
+			return nil, err
+		}
+		out.Next = folderStep(out.Repositories, allowed || r.Git)
+	}
+	switch {
+	case r.Git:
+	case out.Repositories == nil:
+		out.Note = cmp.Or(out.Note, "the user's whole home folder, or one above it: it wasn't looked through for projects; ask which folder theirs are in")
+	case out.Repositories.Total > 0:
+		out.Note = cmp.Or(out.Note, "no git repository itself, but it holds some (repositories_inside): each is a project, added as a space of its own")
+	default:
 		out.Note = cmp.Or(out.Note, "a plain folder: no git, so no worktrees, commits or pull requests")
 	}
 	team, _ := spacefile.ReadIn(a.Files, r.Root, filepath.Join(r.Root, spacefile.Project.Rel()))
@@ -433,8 +457,8 @@ func (a *App) stageNewSpace(now time.Time, caller concierge.Caller, t concierge.
 	case f.Waits > 0:
 		waits = " Once added, its space.yml needs the user's review: " + f.WaitsWords() + " They answer in Settings › " + name + " › Overview."
 	}
-	return oswords.Say(fmt.Sprintf("%s staged: %s (%s); nothing is cloned, written or added until the user approves.%s Stage the other spaces of this request (one propose_space each), then call request_approval with every row, in the order they run",
-		a.stagedRef(caller.ID, row.Ref), what, strings.Join(parts, ", "), waits)), nil
+	return oswords.Say(fmt.Sprintf("%s staged: %s (%s); nothing is cloned, written or added until the user approves.%s Stage the other spaces of this request (one propose_space each), then call request_approval with every row, in the order they run.%s%s",
+		a.stagedRef(caller.ID, row.Ref), what, strings.Join(parts, ", "), waits, stepCard, a.cardButton(caller.ID))), nil
 }
 
 var proposedSpaceEditable = []string{core.UseParamName, core.UseParamRuns, core.UseParamAccount, core.UseParamSettings}

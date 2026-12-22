@@ -175,7 +175,7 @@ func (a *App) addSpaceAt(it core.ApprovalItem, path, repo string, done func(core
 		if name == "" || a.spaceNamed(name) {
 			name = a.freeSpaceName(cmp.Or(name, filepath.Base(dir)), repo)
 		}
-		cmd := core.NewSpace{Name: name, Path: f.Root, Branch: f.Branch, NoGit: !f.Git, Sandbox: f.Sandbox, SandboxForProject: f.ForProject, NoTab: repo != ""}
+		cmd := core.NewSpace{Name: name, Path: f.Root, Branch: f.Branch, NoGit: !f.Git, Sandbox: f.Sandbox, SandboxForProject: f.ForProject, NoTab: repo != "" || a.State.NoAgentFor(it)}
 		if err := a.Dispatch(a.now(), cmd); err != nil {
 			done("", analytics.WrapFailure(err, func(u *reportpb.Usage) { u.NewSpace.AddFailed.Other++ }))
 			return

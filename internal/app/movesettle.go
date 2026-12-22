@@ -305,7 +305,7 @@ type exportConv struct {
 
 func (a *App) exportConvOf(pane core.ID) (exportConv, bool) {
 	sp, wt, p, ok := a.State.Pane(pane)
-	if !ok || wt.RemEnv != "" || p.SessionID == "" {
+	if !ok || !a.State.WorktreePlace(wt).KeepsConversationsOnThisMac() || p.SessionID == "" {
 		return exportConv{}, false
 	}
 	c := exportConv{session: agent.ServerConversationID(a.paneAgentKind(pane), p.SessionID)}

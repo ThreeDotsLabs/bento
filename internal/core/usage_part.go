@@ -30,6 +30,31 @@ func (s *State) AgentPart(agentID ID, now time.Time) (percent float64, limit Usa
 	return percent, limit, acc.ID, ok
 }
 
+func (s *State) AgentShare(agentID ID, now time.Time) AccountShare {
+	return s.agentShare(agentID, now, false)
+}
+
+func (s *State) AgentShareHere(agentID ID, now time.Time) AccountShare {
+	return s.agentShare(agentID, now, true)
+}
+
+func (s *State) agentShare(agentID ID, now time.Time, here bool) AccountShare {
+	p, lim, account, ok := s.AgentPart(agentID, now)
+	if !ok {
+		return s.weeklyShare(UsageByAgent, agentID, now, here)
+	}
+	var remEnvs []ID
+	if lim.running(now) {
+		var all float64
+		all, remEnvs = s.Usage.shareOf(account, lim, UsageByAgent, agentID, false)
+		if here && len(remEnvs) > 0 {
+			local, _ := s.Usage.shareOf(account, lim, UsageByAgent, agentID, true)
+			p, remEnvs = max(0, p-(all-local)), nil
+		}
+	}
+	return AccountShare{AccountID: account, Limit: lim, Percent: p, RemEnvs: remEnvs}
+}
+
 func (s *State) partOn(account, agentID ID, now time.Time) (percent float64, limit UsageLimit, ok bool) {
 	return s.largestAgentPart(account, agentID, now, func(l UsageLimit) float64 {
 		return s.partOf(account, l, agentID, now)

@@ -22,6 +22,7 @@ type moveSheet struct {
 	thereReading           bool
 	folder                 string
 	typed                  string
+	model                  string
 	selected               []core.ID
 	many                   *moveMany
 	ignoredMode            core.IgnoredMode
@@ -122,7 +123,7 @@ func (u *UI) refreshMoveSheet(d *dialogState) {
 	f := u.moveFacts(d.moving.factsOf(), d.moving.remEnv)
 	_, words := u.sheetFolder(*d.moving, f)
 	typed := u.moveTypedDrawn(*d.moving)
-	if words == d.moving.folder && typed == d.moving.typed && readsDrawn(f) == d.moving.reads && d.moving.ready == !f.ReadRuns(core.MoveReadFiles) && d.moving.thereReading == f.ThereReading {
+	if words == d.moving.folder && typed == d.moving.typed && u.moveModelDrawn(d.moving.pane, d.moving.remEnv) == d.moving.model && readsDrawn(f) == d.moving.reads && d.moving.ready == !f.ReadRuns(core.MoveReadFiles) && d.moving.thereReading == f.ThereReading {
 		return
 	}
 	was := d.moving.ready
@@ -217,7 +218,7 @@ func (u *UI) moveMessage(pane core.ID, name, from, to, wt string, busy []core.Ag
 }
 
 func (u *UI) moveSpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
-	ms.typed = u.moveTypedDrawn(ms)
+	ms.typed, ms.model = u.moveTypedDrawn(ms), u.moveModelDrawn(ms.pane, ms.remEnv)
 	if ms.pane == "" {
 		return u.moveEmptySpec(ms)
 	}
@@ -278,6 +279,7 @@ func (u *UI) moveSpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 	case !p.Saved:
 		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-conversation", Kind: "Conversation", Name: "goes along", What: "the conversation " + name + " was opened with; nothing was said in this tab yet", Prose: true})
 	}
+	u.moveModelRow(&spec, pane, remEnv, to)
 	f := u.moveFacts(pane, remEnv)
 	openThere := u.moveBranchThere(&spec, pane, sp.ID, remEnv, branch, to, f, u.readMoveFactsAgain(pane, remEnv))
 	ms.ready, ms.thereReading, ms.reads = !f.ReadRuns(core.MoveReadFiles), f.ThereReading, readsDrawn(f)

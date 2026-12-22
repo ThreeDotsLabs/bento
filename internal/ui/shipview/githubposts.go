@@ -121,7 +121,7 @@ func (u *ShipView) postRow(gtx layout.Context, p Post) layout.Dimensions {
 		case p.tick == nil:
 			return layout.Dimensions{Size: image.Pt(gtx.Dp(size), gtx.Dp(size))}
 		}
-		tick := u.TickBox(p.tick, p.id+":tick", !p.off)
+		tick := u.TickBox(p.tick, p.id+":tick", !p.off, kit.NoWords("the post beside it opens its context and its thread"))
 		tick.Room = size
 		return tick.Layout(gtx)
 	}

@@ -21,6 +21,7 @@ func WakeLine(words string) string {
 type Rewake struct {
 	Text    string    `json:"text"`
 	Told    bool      `json:"told,omitempty"`
+	Resume  bool      `json:"resume,omitempty"`
 	ReadyAt time.Time `json:"-"`
 }
 
@@ -66,12 +67,17 @@ func (a *applier) applyRewake(cmd Command) error {
 			return nil
 		}
 		if ag.Rewake.Told {
+			if ag.Rewake.Resume && ag.Status == Interrupted {
+				ag.Resuming = false
+				a.emit(PaneChanged{ag.PaneID})
+			}
 			a.dropRewake(ag)
 			return nil
 		}
-		text := ag.Rewake.Text
+		text, resume := ag.Rewake.Text, ag.Rewake.Resume
 		a.dropRewake(ag)
 		a.typeWake(ag, text)
+		ag.Outbox[len(ag.Outbox)-1].Resume = resume
 		return nil
 	}
 	return ErrUnknownCommand
@@ -93,6 +99,21 @@ func (a *applier) wakeAgent(ag *Agent, byHook bool, words string) {
 	}
 	ag.Rewake = &Rewake{Text: line}
 	a.emit(RewakeChanged{ag.ID})
+}
+
+func (a *applier) wakeToResume(ag *Agent, prompt string) {
+	ag.Rewake = &Rewake{Text: WakeLine(prompt), Resume: true}
+	a.emit(RewakeChanged{ag.ID})
+}
+
+func (a *applier) dropResumeWake(ag *Agent) {
+	if ag.Rewake != nil && ag.Rewake.Resume {
+		a.dropRewake(ag)
+	}
+}
+
+func (ag Agent) ResumeWaits() bool {
+	return ag.Rewake != nil && ag.Rewake.Resume && !ag.Rewake.Told
 }
 
 func (a *applier) typeWake(ag *Agent, words string) {

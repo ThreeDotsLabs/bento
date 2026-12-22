@@ -14,7 +14,7 @@ import (
 )
 
 func (u *UI) ResumeTip() string {
-	return fmt.Sprintf("Types %q into the session", u.state.Settings.ResumePromptText())
+	return fmt.Sprintf("Sends %q to the session", u.state.Settings.ResumePromptText())
 }
 
 func (u *UI) RowResume(gtx layout.Context, st *windowview.RowState, ag core.Agent) layout.Dimensions {
@@ -31,7 +31,7 @@ func (u *UI) RowResume(gtx layout.Context, st *windowview.RowState, ag core.Agen
 func (u *UI) interruptedSays(ag core.Agent, now time.Time) (text string, actions []uiview.StripAction) {
 	id := string(ag.ID)
 	prompt := fmt.Sprintf("%q", u.state.Settings.ResumePromptText())
-	text = "Interrupted" + ag.InterruptedBy() + " " + windowview.ClockTime(ag.LastEventAt, now) + " · " + ag.InterruptedWhy() + " · Resume types " + prompt
+	text = "Interrupted" + ag.InterruptedBy() + " " + windowview.ClockTime(ag.LastEventAt, now) + " · " + ag.InterruptedWhy() + " · Resume sends " + prompt
 	return text, []uiview.StripAction{
 		{Id: "btn:resume:" + id, Label: "Resume", Primary: true, Do: func() { u.sink.Push(core.ResumeInterrupted{AgentID: ag.ID}) }},
 		{Id: "btn:mark-idle:" + id, Label: "Mark as Idle", Do: func() { u.sink.Push(core.DismissInterrupted{AgentID: ag.ID}) }},

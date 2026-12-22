@@ -192,6 +192,9 @@ func (u *UI) continueProblem(f *taskField) (string, bool) {
 	if p := f.branchProblem(); p != "" {
 		return p, true
 	}
+	if p := u.continueModelProblem(f); p != "" {
+		return p, true
+	}
 	return "", false
 }
 

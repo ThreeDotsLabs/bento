@@ -33,6 +33,10 @@ func turnedOff(err error) error {
 	return &turnedDown{err: err, count: func(u *reportpb.Usage) { u.ToolFailures.Refused.TurnedOff++ }}
 }
 
+func busyNow(err error) error {
+	return &turnedDown{err: err, count: func(u *reportpb.Usage) { u.ToolFailures.Refused.Busy++ }}
+}
+
 func badArguments(err error) error {
 	return &turnedDown{err: err, count: func(u *reportpb.Usage) { u.ToolFailures.WrongInput.Arguments++ }}
 }
