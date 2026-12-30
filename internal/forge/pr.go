@@ -2,6 +2,7 @@ package forge
 
 import (
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -66,6 +67,10 @@ type PR struct {
 }
 
 func (p PR) Open() bool { return p.State != "MERGED" && p.State != "CLOSED" }
+
+func (p PR) HeadIs(branch, owner string) bool {
+	return p.Open() && p.HeadRef == branch && (owner == "" || p.HeadOwner == "" || strings.EqualFold(p.HeadOwner, owner))
+}
 
 func (p PR) HasToSend() bool {
 	return p.Open() && (len(p.Failed) > 0 || len(p.FailedWeak) > 0 || p.Mergeable == "CONFLICTING" || p.MergeState == "DIRTY")

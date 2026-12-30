@@ -43,7 +43,7 @@ func (u *UI) openSheetAtQuit(s *core.SheetAtQuit) {
 	u.sink.Push(core.KeepSheetAtQuit{})
 	r := s.Request
 	sp, ok := u.state.Space(r.SpaceID)
-	if !ok || sp.NoGit || len(sp.Worktrees) == 0 {
+	if !ok || len(sp.Worktrees) == 0 {
 		return
 	}
 	if u.openProposalAtQuit(s, sp) {

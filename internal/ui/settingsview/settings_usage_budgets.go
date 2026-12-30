@@ -10,6 +10,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -120,13 +121,13 @@ func (u *SettingsView) UsageBudgetRows(b *PageRows) {
 		b.Foot("settings:usage-budgets-foot", g.Foot)
 	}
 
-	b.Group("rules", "Rules on pace", nil)
+	b.GroupWithLead("rules", "Rules on pace", "For an agent that burns the week fast. One with a budget of its own is held at that instead.", nil)
 	for i, id := range core.UsageRuleIDs {
 		rf := &f.Rules[i]
 		group := []string{"First rule on pace", "Second rule on pace"}[i]
 		line := map[core.UsageRuleAction]string{
-			core.UsageRuleTell: "Tell Me is a notice.",
-			core.UsageRuleHold: "Hold It stops the agent before its next request and asks you; it warns once before, at four fifths.",
+			core.UsageRuleTell: "You get a notice, and the agent goes on.",
+			core.UsageRuleHold: "The agent stops before its next request and asks you. bento warns once before, at four fifths.",
 		}[rf.Action]
 		b.Row(LookRow{ID: ruleFieldID(id), Label: []string{"First rule", "Second rule"}[i], Named: group, Line: line, Problem: u.Settings.bad[ruleFieldID(id)],
 			Control: func(gtx layout.Context) layout.Dimensions { return u.ruleControls(gtx, id, rf) }},
@@ -135,6 +136,7 @@ func (u *SettingsView) UsageBudgetRows(b *PageRows) {
 		b.Entry("settings:usage-rule-"+string(id)+"-hours", "Within (hours)")
 		b.Entry("settings:usage-rule-"+string(id)+"-action", "Then")
 	}
+	u.budgetWhileRows(b)
 }
 
 const budgetsFoldID = "settings:usage-budgets-fold"
@@ -186,7 +188,7 @@ func (u *SettingsView) ruleControls(gtx layout.Context, id core.UsageRuleID, rf 
 	words := func(s string) layout.Widget { return u.Label(theme.FontUI, theme.TextSize, theme.Text, s).Layout }
 	return controls(
 		words("When one agent uses"),
-		u.sizedEditor(ruleFieldID(id), &rf.Percent, "", 48, true),
+		u.sizedEditor(ruleFieldID(id), &rf.Percent, "", 48, kit.FieldNumber),
 		words("% of a week within"),
 		u.choicePopUp("settings:usage-rule-"+string(id)+"-hours", hours, rf.hours-1, func(i int) { rf.hours = i + 1 }),
 		u.choicePopUp("settings:usage-rule-"+string(id)+"-action", actions, actionOn, func(i int) { rf.Action = ruleActionWords[i].action }),

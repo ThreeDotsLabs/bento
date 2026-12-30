@@ -29,6 +29,16 @@ func (a *App) RemEnvLive(id core.ID) (remenv.Live, bool) {
 }
 
 func (a *App) RefreshRemEnv(id core.ID) {
+	hr := a.remEnvsState()
+	if a.reachKnownDown(id) || hr.live[id] != nil && hr.live[id].Problem != "" && a.now().Sub(hr.fullAt[id]) < readEvery {
+		return
+	}
+	a.readRemEnvFull(id, a.remEnvAPI)
+}
+
+func (a *App) refreshRemEnvAsked(id core.ID) { a.readRemEnvFull(id, a.remEnvAPIAsked) }
+
+func (a *App) readRemEnvFull(id core.ID, use func(core.RemEnv) (remenv.API, func(), error)) {
 	h, ok := a.State.RemEnv(id)
 	if !ok || a.RemEnvs.Link == nil || h.Revision == 0 {
 		return
@@ -52,7 +62,7 @@ func (a *App) RefreshRemEnv(id core.ID) {
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		got, err := readRemEnv(ctx, a.remEnvAPI, h, space, a.RemEnvs.MacName)
+		got, err := readRemEnv(ctx, use, h, space, a.RemEnvs.MacName)
 		if err == nil && len(got.Agents) > 0 {
 			got.AgentSpaces = map[string]string{}
 			origins := map[string]string{}
@@ -72,14 +82,18 @@ func (a *App) RefreshRemEnv(id core.ID) {
 			}
 		}
 		a.post(func() {
-			a.remEnvsState().triedAt[id] = a.now()
+			if errors.Is(err, errReachKnownDown) {
+				l.Reading = false
+				return
+			}
+			hr := a.remEnvsState()
+			hr.triedAt[id], hr.fullAt[id] = a.now(), a.now()
 			came := a.linkRead(id, err)
 			if came {
 				defer a.measureLinkOnUp(id)
 				a.watchWakes.wake(id)
 			}
 			if err == nil {
-				a.remEnvsState().fullAt[id] = a.now()
 				a.noteCaps(id, got.Hello.Capabilities)
 				if h, ok := a.State.RemEnv(id); ok && got.Hello.Revision != 0 && got.Hello.Revision == h.Revision && got.Hello.VersionOf() != h.ServerVersion() {
 					_ = a.Dispatch(a.now(), core.SetRemEnvSetup{ID: id, Setup: h.Setup, Revision: h.Revision, Version: got.Hello.VersionOf()})
@@ -109,11 +123,36 @@ func (a *App) RefreshRemEnv(id core.ID) {
 				got.Problem, got.ProblemOutput = err.Error(), remenv.OutputOf(err)
 				got.Pings = nil
 			}
-			got.UpdateNot, got.UpdateAgain = l.UpdateNot, l.UpdateAgain
+			got.UpdateNot, got.UpdateAgain, got.UpdateSaid = l.UpdateNot, l.UpdateAgain, l.UpdateSaid
 			got.Up, got.Down = a.linkSpeeds(id)
 			*l = got
+			if remenv.LinkFailed(err) {
+				a.reachFromReads(id, err)
+			}
 		})
 	})
+}
+
+func (a *App) remEnvReadsMissed(id core.ID, err error) {
+	l := a.remEnvsState().live[id]
+	if h, ok := a.State.RemEnv(id); !ok || l == nil || !remEnvIsRead(h) {
+		return
+	}
+	a.linkRead(id, err)
+	l.Problem, l.ProblemOutput = err.Error(), remenv.OutputOf(err)
+	l.Pings = nil
+	l.Up, l.Down = a.linkSpeeds(id)
+}
+
+func (a *App) remEnvReadsBack(id core.ID) {
+	h, ok := a.State.RemEnv(id)
+	hr := a.remEnvsState()
+	if !ok || !remEnvIsRead(h) || a.now().Sub(hr.backAt[id]) < readEvery {
+		return
+	}
+	hr.backAt[id] = a.now()
+	delete(hr.fullAt, id)
+	a.readRemEnvFull(id, a.remEnvAPI)
 }
 
 func (a *App) linkRead(id core.ID, err error) (came bool) {
@@ -151,7 +190,7 @@ func (a *App) lightReadRemEnv(id core.ID) {
 		st, answer, err := readRemEnvLight(ctx, a.remEnvAPI, h, stats)
 		a.post(func() {
 			delete(hr.lightReading, id)
-			if hr.live[id] != l {
+			if hr.live[id] != l || errors.Is(err, errReachKnownDown) {
 				return
 			}
 			hr.triedAt[id] = a.now()
@@ -160,6 +199,9 @@ func (a *App) lightReadRemEnv(id core.ID) {
 			if err != nil {
 				l.Problem, l.ProblemOutput = err.Error(), remenv.OutputOf(err)
 				l.Pings = nil
+				if remenv.LinkFailed(err) {
+					a.reachFromReads(id, err)
+				}
 				return
 			}
 			l.At, l.Problem, l.ProblemOutput, l.Answer = a.now(), "", "", answer
@@ -208,7 +250,7 @@ func (a *App) RefreshRemEnvPage(id core.ID) {
 		return
 	}
 	a.remEnvLive(id).DiskAt = time.Time{}
-	a.RefreshRemEnv(id)
+	a.refreshRemEnvAsked(id)
 }
 
 func readRemEnv(ctx context.Context, use func(core.RemEnv) (remenv.API, func(), error), h core.RemEnv, space bool, self string) (remenv.Live, error) {
@@ -583,7 +625,7 @@ func (a *App) RemoveRemEnvDocker(id core.ID) {
 	a.background(func() {
 		defer cancel()
 		var f remenv.Facts
-		api, release, err := a.remEnvAPI(h)
+		api, release, err := a.remEnvAPIAsked(h)
 		if err == nil {
 			err = api.RemoveDocker(ctx, func(p remenv.Progress) { a.choreSaid(id, p) })
 			release()
@@ -661,7 +703,7 @@ func (a *App) updateRemEnvServerUnder(id core.ID, chore bool, ended func(error))
 		noticeID = a.State.Notices[len(a.State.Notices)-1].ID
 	}
 	a.settleRemEnvRuns(now)
-	l.UpdateNot, l.UpdateAgain = "", time.Time{}
+	l.UpdateNot, l.UpdateAgain, l.UpdateSaid = "", time.Time{}, ""
 	if !chore {
 		l.Doing, l.Chore = run.Doing(), run.Live()
 	}
@@ -756,6 +798,7 @@ func (a *App) updateRemEnvServerUnder(id core.ID, chore bool, ended func(error))
 					step = cur.Kind
 				}
 				l.UpdateNot = core.PageWords(run.FailedWhy(step, err, again))
+				l.UpdateSaid = run.UnsentSaid(step, err)
 				if again {
 					l.UpdateAgain = at.Add(time.Minute)
 					a.Analytics.Error(ctx, analytics.WrapFailure(err, func(u *reportpb.Usage) { u.RemoteEnvironments.ServerUpdated.RefusedAgentStarting++ }))
@@ -779,7 +822,7 @@ func (a *App) updateRemEnvServerUnder(id core.ID, chore bool, ended func(error))
 			shown(done)
 			_ = a.Dispatch(at, core.SetRemEnvSetup{ID: id, Setup: h.Setup, Revision: hello.Revision, Version: hello.VersionOf(), InstallID: hello.InstallID, AgentsKept: res.Ended == "",
 				Sent: remenv.SentServer{Revision: b.Revision, SHA256: b.SHA256, Signed: b.Signed}})
-			a.RefreshRemEnv(id)
+			a.refreshRemEnvAsked(id)
 			ended(nil)
 		})
 	})
@@ -791,13 +834,17 @@ const spaceEvery = 10 * time.Minute
 
 const lightEvery = 5 * time.Second
 
+func remEnvIsRead(h core.RemEnv) bool {
+	return h.Revision != 0 && h.Setup.State == core.SetupDone
+}
+
 func (a *App) tickRemEnvReads(now time.Time) {
 	if a.RemEnvs.Link == nil {
 		return
 	}
 	hr := a.remEnvsState()
 	for _, h := range a.State.Settings.RemEnvs {
-		if h.Revision == 0 || h.Setup.State != core.SetupDone {
+		if !remEnvIsRead(h) || a.reachKnownDown(h.ID) {
 			continue
 		}
 		l := a.remEnvLive(h.ID)
@@ -806,7 +853,7 @@ func (a *App) tickRemEnvReads(now time.Time) {
 		}
 		switch {
 		case now.Sub(hr.fullAt[h.ID]) >= readEvery:
-			a.RefreshRemEnv(h.ID)
+			a.readRemEnvFull(h.ID, a.remEnvAPI)
 		case a.readsLightly(h.ID) && now.Sub(hr.triedAt[h.ID]) >= lightEvery:
 			a.lightReadRemEnv(h.ID)
 		}
@@ -829,7 +876,7 @@ func (a *App) remEnvReadsWake() (time.Time, bool) {
 	hr := a.remEnvsState()
 	var next time.Time
 	for _, h := range a.State.Settings.RemEnvs {
-		if h.Revision == 0 || h.Setup.State != core.SetupDone || !a.readsLightly(h.ID) {
+		if !remEnvIsRead(h) || !a.readsLightly(h.ID) || a.reachKnownDown(h.ID) {
 			continue
 		}
 		l := hr.live[h.ID]
@@ -864,7 +911,7 @@ func (a *App) FreeUpRemEnvSpace(id core.ID) {
 		defer cancel()
 		var d remenv.DiskUse
 		done := "Space on " + h.Name + " is freed up"
-		api, release, err := a.remEnvAPI(h)
+		api, release, err := a.remEnvAPIAsked(h)
 		if err == nil {
 			var fresh remenv.API
 			var freshDone func()
@@ -922,7 +969,7 @@ func (a *App) TakeBackRemEnvSignInOf(id core.ID, device string) {
 	a.choreAgain(id, func() { a.TakeBackRemEnvSignInOf(id, device) })
 	a.background(func() {
 		defer cancel()
-		api, release, err := a.remEnvAPI(h)
+		api, release, err := a.remEnvAPIAsked(h)
 		notEnded := 0
 		if err == nil {
 			if notEnded, err = api.TakeBack(ctx, device); errors.Is(err, remenv.ErrNoTakeBack) {
@@ -939,7 +986,7 @@ func (a *App) TakeBackRemEnvSignInOf(id core.ID, device string) {
 			if notEnded > 0 {
 				l.Said = "It was removed, but OpenAI didn't say it ended its ChatGPT sign-in for " + h.Name + ": sign that session out at chatgpt.com › Settings › Security."
 			}
-			a.RefreshRemEnv(id)
+			a.refreshRemEnvAsked(id)
 		})
 	})
 }
@@ -959,7 +1006,7 @@ func (a *App) LetRemEnvMacBack(id core.ID, device string) {
 	a.choreAgain(id, func() { a.LetRemEnvMacBack(id, device) })
 	a.background(func() {
 		defer cancel()
-		api, release, err := a.remEnvAPI(h)
+		api, release, err := a.remEnvAPIAsked(h)
 		if err == nil {
 			err = api.LetBack(ctx, device)
 			release()
@@ -970,7 +1017,7 @@ func (a *App) LetRemEnvMacBack(id core.ID, device string) {
 				l.Said = remenv.After("It wasn't let back", err)
 				return
 			}
-			a.RefreshRemEnv(id)
+			a.refreshRemEnvAsked(id)
 		})
 	})
 }

@@ -52,6 +52,7 @@ func (a *applier) applySpaceLook(cmd Command) error {
 		return ValidationError{"a space's look is its icon, its colour or its run command's name, not " + string(c.Key)}
 	}
 	if *val == value && *mine == c.Mine {
+		a.same = true
 		return nil
 	}
 	*val, *mine = value, c.Mine

@@ -9,7 +9,9 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
 const ConciergeCardWide = 720
@@ -22,6 +24,7 @@ type ApprovalRow struct {
 	Editing, Described      bool
 	View                    RowView
 	Label                   string
+	Also                    []core.ID
 	Look                    asksheet.Row
 	Files, Description      widget.Clickable
 	Open                    bool
@@ -83,8 +86,8 @@ func (r *ApprovalRow) ID(id, suffix string) string {
 }
 
 type ParamField struct {
-	Key, Label string
-	Multi      bool
+	Key, Label   string
+	Multi, Words bool
 }
 
 func paramFields(k core.ApprovalKind) []ParamField {
@@ -97,32 +100,35 @@ func paramFields(k core.ApprovalKind) []ParamField {
 		return []ParamField{{Key: "text", Label: "Prompt", Multi: true}}
 	case core.KindSetSetting, core.KindChangeSetting:
 		return []ParamField{{Key: "value", Label: "Value", Multi: false}}
+	case core.KindNewBranch:
+		return []ParamField{{Key: core.ParamNewBranch, Label: "Name", Multi: false}}
 	case core.KindMoveChanges:
 		return []ParamField{{Key: "branch", Label: "Branch", Multi: false}}
 	case core.KindRename:
-		return []ParamField{{Key: "name", Label: "Name", Multi: false}}
+		return []ParamField{{Key: "name", Label: "Name", Multi: false, Words: true}}
 	case core.KindRequestReview:
 		return []ParamField{{Key: core.ParamReviewers, Label: "Reviewers", Multi: false}}
 	case core.KindRewriteCommits:
 		return []ParamField{{Key: core.GitParamMessage, Label: "Message", Multi: true}}
 	case core.KindUpdatePR:
-		return []ParamField{{Key: core.GitParamTitle, Label: "Title"}, {Key: core.GitParamBody, Label: "Description", Multi: true}}
+		return []ParamField{{Key: core.GitParamTitle, Label: "Title", Words: true}, {Key: core.GitParamBody, Label: "Description", Multi: true}}
 	}
 	return nil
 }
 
 func RowFields(it core.ApprovalItem) []ParamField { return paramFields(it.Kind) }
 
-func ReviewWhere(it core.ApprovalItem, i int) string {
+func ReviewWhere(u *kit.Kit, it core.ApprovalItem, i int) layout.Widget {
 	at := it.Param(core.ReviewCommentKey(i, "line"))
 	if s := it.Param(core.ReviewCommentKey(i, "start_line")); s != "" {
 		at = s + "-" + at
 	}
 	where := it.Param(core.ReviewCommentKey(i, "path")) + ":" + at
+	side := ""
 	if it.Param(core.ReviewCommentKey(i, "side")) == "LEFT" {
-		where += " (old)"
+		side = " (old)"
 	}
-	return where
+	return kit.OneLine(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, where), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, side))
 }
 
 func Changes(n int) string {
@@ -144,6 +150,9 @@ func SendLabelOf(n int, callee string) string {
 
 func FirstUndone(card core.ApprovalCard) (core.ApprovalItem, bool) {
 	for _, it := range card.Items {
+		if !it.Listed() {
+			continue
+		}
 		switch it.Result {
 		case core.ResultFailed, core.ResultNotRun, core.ResultInterrupted, core.ResultCancelled:
 			return it, true

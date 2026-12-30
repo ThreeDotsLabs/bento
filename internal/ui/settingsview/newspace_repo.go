@@ -72,34 +72,19 @@ func (u *SettingsView) newSpaceRepoGroup(gtx layout.Context, p *SpacePage) {
 	if r.show.Clicked(gtx) {
 		r.shown = !r.shown
 	}
-	p.HeadingWith("new-space-repo", "Repository", func(gtx layout.Context) layout.Dimensions {
-		if link {
-			return layout.Dimensions{}
-		}
-		label := "Show…"
-		if r.shown {
-			label = "Hide"
-		}
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-			layout.Rigid(u.Area("new-space-repo:count", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim,
-				"space.yml: "+kit.Plural(len(waits), "setting reaches", "settings reach")+" your Mac · ").Layout)),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.Link(gtx, &r.show, "btn:new-space-repo-show", label)
-			}),
-		)
-	})
+	p.Heading("new-space-repo", "What its files may do on your Mac", "")
+	p.Add(0, func(gtx layout.Context) layout.Dimensions { return u.repoRadios(gtx, r, link, len(waits)) }, core.RepoTrustKey)
 	if r.shown && !link {
-		p.Add(4, func(gtx layout.Context) layout.Dimensions {
+		p.Add(8, func(gtx layout.Context) layout.Dimensions {
 			sb := d.Sandbox().Sb.Type
 			return u.Area("new-space-repo:rows", func(gtx layout.Context) layout.Dimensions {
 				return u.repoChanges(gtx, p, u.repoMemOf(core.DraftSpaceID), waits, promptSandbox(waits, sb))
 			})(gtx)
 		}, "repository.rows")
 	}
-	p.Add(8, func(gtx layout.Context) layout.Dimensions { return u.repoRadios(gtx, r, link) }, core.RepoTrustKey)
 }
 
-func (u *SettingsView) repoRadios(gtx layout.Context, r *draftRepo, link bool) layout.Dimensions {
+func (u *SettingsView) repoRadios(gtx layout.Context, r *draftRepo, link bool, waits int) layout.Dimensions {
 	if link {
 		r.trusted = false
 	}
@@ -133,12 +118,16 @@ func (u *SettingsView) repoRadios(gtx layout.Context, r *draftRepo, link bool) l
 		trustLine = "After cloning, on the first prompt."
 	}
 	rows := []radio{
-		{&r.restricted, "new-space-repo:restricted", "Restricted", "Bento asks you before space.yml can change anything on your Mac.", false, false},
+		{&r.restricted, "new-space-repo:restricted", "Restricted", "bento asks you before space.yml can change anything on your Mac.", false, false},
 		{&r.trust, "new-space-repo:trusted", "Trusted", trustLine, true, link},
 	}
 	children := make([]layout.FlexChild, 0, len(rows))
 	for i, rd := range rows {
 		on := picked == i
+		end := func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }
+		if i == 1 && !link {
+			end = func(gtx layout.Context) layout.Dimensions { return u.repoCount(gtx, r, waits) }
+		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			label := rd.id
 			if rd.off {
@@ -147,28 +136,50 @@ func (u *SettingsView) repoRadios(gtx layout.Context, r *draftRepo, link bool) l
 			ring := gtx.Source.Focused(rd.c) && r.pressed != rd.c
 			row := func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return u.repoRadioRow(gtx, rd.c, rd.id, rd.title, rd.line, on, ring, rd.amber, rd.off)
+				return inGroupRow(func(gtx layout.Context) layout.Dimensions {
+					return u.repoRadioRow(gtx, rd.c, rd.id, rd.title, rd.line, on, ring, rd.amber, rd.off)
+				})(gtx)
 			}
-			if rd.off {
-				return u.GreyedMember(gtx, rd.c, u.Area(label, row))
+			press := func(gtx layout.Context) layout.Dimensions {
+				if rd.off {
+					return u.GreyedMember(gtx, rd.c, u.Area(label, row))
+				}
+				return rd.c.Layout(gtx, kit.LabelledBox(label, row))
 			}
-			return rd.c.Layout(gtx, kit.LabelledBox(label, row))
+			return hairedRow(gtx, i > 0, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, layout.Flexed(1, press), layout.Rigid(end))
+			})
 		}))
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	return InWell(gtx, wellAlone, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	})
+}
+
+func (u *SettingsView) repoCount(gtx layout.Context, r *draftRepo, waits int) layout.Dimensions {
+	label := "Show…"
+	if r.shown {
+		label = "Hide"
+	}
+	return layout.Inset{Right: lookRowPadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(u.Area("new-space-repo:count", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim,
+				kit.Plural(waits, "setting of space.yml reaches", "settings of space.yml reach")+" your Mac.").Layout)),
+			kit.Hspace(12),
+			layout.Rigid(u.smallButton(&r.show, "btn:new-space-repo-show", label)),
+		)
+	})
 }
 
 func (u *SettingsView) repoRadioRow(gtx layout.Context, ringKey *widget.Clickable, id, title, line string, on, ring, amber, off bool) layout.Dimensions {
-	nameInk, lineInk := theme.TextDim, theme.TextDim
-	if on {
-		nameInk = theme.Text
-	}
+	nameInk, lineInk := theme.Text, theme.TextDim
 	if off {
 		nameInk, lineInk = theme.TextFaint, theme.TextFaint
 	}
-	return layout.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = gtx.Dp(presetDot)
 				return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					dims := u.RadioDot(gtx, on)
 					if ring {
@@ -177,9 +188,9 @@ func (u *SettingsView) repoRadioRow(gtx layout.Context, ringKey *widget.Clickabl
 					return dims
 				})
 			}),
-			kit.Hspace(8),
+			kit.Hspace(presetGap),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				name := u.Area(id+":title", u.Label(theme.FontUIMedium, theme.TextSize, nameInk, title).Layout)
+				name := u.Area(id+":title", u.Label(theme.FontUIBold, theme.TextSize, nameInk, title).Layout)
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if amber {

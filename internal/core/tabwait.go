@@ -31,7 +31,7 @@ func (a *applier) keepWhileWaiting(pane ID) {
 		if card.State != CardDone || card.IsShip() {
 			continue
 		}
-		if _, failed, _ := card.Counts(); failed > 0 {
+		if card.Unsettled() > 0 {
 			continue
 		}
 		if !card.namesTab(pane) {

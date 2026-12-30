@@ -26,16 +26,41 @@ type reachRuns struct {
 }
 
 type machineReach struct {
-	h        core.RemEnv
-	waiters  map[core.ID]*reachWaiter
-	now      chan struct{}
-	closes   []string
-	tries    int
-	rows     bool
-	stop     chan struct{}
-	stopOnce sync.Once
-	over     chan struct{}
-	overOnce sync.Once
+	h           core.RemEnv
+	waiters     map[core.ID]*reachWaiter
+	now         chan struct{}
+	closes      []string
+	again       chan struct{}
+	tries       int
+	err         error
+	refused     bool
+	rows        bool
+	reads, said bool
+	stop        chan struct{}
+	stopOnce    sync.Once
+	over        chan struct{}
+	overOnce    sync.Once
+}
+
+func newMachineReach(h core.RemEnv) *machineReach {
+	return &machineReach{h: h, waiters: map[core.ID]*reachWaiter{}, now: make(chan struct{}, 1), again: make(chan struct{}, 1), stop: make(chan struct{}), over: make(chan struct{})}
+}
+
+func (mr *machineReach) told() bool {
+	return len(mr.waiters) > 0 || len(mr.closes) > 0 || mr.rows
+}
+
+func (mr *machineReach) tell(err error) (error, bool) {
+	if err == nil || errors.Is(err, errReachKnownDown) {
+		err = mr.err
+	}
+	_, refused := remenv.ReachWhy(err)
+	mr.tries, mr.err, mr.refused, mr.said = 1, err, refused, true
+	select {
+	case mr.again <- struct{}{}:
+	default:
+	}
+	return err, refused
 }
 
 func (mr *machineReach) end() { mr.overOnce.Do(func() { close(mr.over) }) }
@@ -60,6 +85,14 @@ func (a *App) reachKnownDown(id core.ID) bool {
 	return ok
 }
 
+func (a *App) reachTold(id core.ID) bool {
+	rs := a.reachState()
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	mr := rs.m[id]
+	return mr != nil && mr.told()
+}
+
 func (a *App) reachOver(id core.ID) <-chan struct{} {
 	rs := a.reachState()
 	rs.mu.Lock()
@@ -72,32 +105,43 @@ func (a *App) reachOver(id core.ID) <-chan struct{} {
 
 var errReachKnownDown = reachDown{}
 
-type reachDown struct{}
+type reachDown struct{ name string }
 
-func (reachDown) Error() string { return "its remote environment doesn't answer: its check tries it" }
+func (e reachDown) Error() string {
+	if e.name == "" {
+		return "its remote environment doesn't answer: its check tries it"
+	}
+	return e.name + " doesn't answer: its check tries it"
+}
+
+func (e reachDown) Is(target error) bool {
+	return target == errReachKnownDown || target == remenv.ErrNotConnected
+}
 
 func (a *App) reachWait(ctx context.Context, h core.RemEnv, pane core.ID, err error) (attached func(), werr error) {
 	rs := a.reachState()
 	rs.mu.Lock()
 	mr, running := rs.m[h.ID]
 	if !running {
-		mr = &machineReach{h: h, waiters: map[core.ID]*reachWaiter{}, now: make(chan struct{}, 1), stop: make(chan struct{}), over: make(chan struct{})}
+		mr = newMachineReach(h)
 		rs.m[h.ID] = mr
 	}
+	first, refused := !mr.told(), false
 	w := &reachWaiter{go_: make(chan struct{}), attached: make(chan struct{})}
 	mr.waiters[pane] = w
-	if !running {
-		mr.tries = 1
+	if first {
+		err, refused = mr.tell(err)
 	}
-	tries := mr.tries
 	rs.mu.Unlock()
-	if !running {
-		why, refused := remenv.ReachWhy(err)
+	if first {
+		why, _ := remenv.ReachWhy(err)
 		next := a.now().Add(reachFirstWait)
 		a.post(func() {
 			a.apply(a.now(), core.RemEnvNotReached{RemEnv: h.ID, At: a.now(), Why: why, Error: reachErrorWords(err), NextTry: next, Refused: refused})
 		})
-		a.logLink(h.Name, "", "not reached", err, tries)
+		a.logLink(h.Name, "", "not reached", err, 1)
+	}
+	if !running {
 		crash.Go("reach check", func() { a.reachCheck(mr, refused) })
 	}
 	once := sync.OnceFunc(func() { close(w.attached) })
@@ -150,19 +194,29 @@ func (a *App) reachCheck(mr *machineReach, refused bool) {
 			return
 		case <-mr.stop:
 			return
+		case <-mr.again:
+			rs.mu.Lock()
+			refused = mr.refused
+			rs.mu.Unlock()
+			wait = reachFirstWait
+			continue
 		case <-mr.now:
 		case <-woke:
 		case <-timer:
 		}
+		h, known := a.remEnvFiles.dir.get(mr.h.ID)
+		if !known {
+			h = mr.h
+		}
 		rs.mu.Lock()
-		idle := len(mr.waiters) == 0 && len(mr.closes) == 0 && !mr.rows
+		idle := !mr.told() && !(mr.reads && known && remEnvIsRead(h))
 		rs.mu.Unlock()
 		if idle {
 			a.reachEnd(mr)
 			return
 		}
 		tctx, cancel := context.WithTimeout(ctx, reachTryLimit)
-		api, _, release, err := a.remEnvAPIFresh(tctx, mr.h)
+		api, _, release, err := a.remEnvAPIFresh(tctx, h)
 		cancel()
 		if err == nil {
 			a.reachAnswered(mr, api, release)
@@ -173,11 +227,19 @@ func (a *App) reachCheck(mr *machineReach, refused bool) {
 		refused = refusedNow
 		rs.mu.Lock()
 		mr.tries++
-		tries := mr.tries
+		mr.err, mr.refused = err, refusedNow
+		tries, told, was := mr.tries, mr.told(), mr.said
+		mr.said = told
 		rs.mu.Unlock()
 		next := a.now().Add(wait)
 		a.post(func() {
-			a.apply(a.now(), core.RemEnvNotReached{RemEnv: mr.h.ID, At: a.now(), Why: why, Error: reachErrorWords(err), NextTry: next, Refused: refusedNow})
+			switch {
+			case told:
+				a.apply(a.now(), core.RemEnvNotReached{RemEnv: mr.h.ID, At: a.now(), Why: why, Error: reachErrorWords(err), NextTry: next, Refused: refusedNow})
+			case was:
+				a.apply(a.now(), core.RemEnvReached{RemEnv: mr.h.ID, At: a.now()})
+			}
+			a.remEnvReadsMissed(mr.h.ID, err)
 		})
 		a.logLink(mr.h.Name, "", "try failed", err, tries)
 	}
@@ -215,6 +277,9 @@ func (a *App) reachAnswered(mr *machineReach, api remenv.API, release func()) {
 		if said && f.Down() {
 			a.rereadRemEnvRows(mr.h.ID)
 		}
+		a.remEnvsState().answers[mr.h.ID]++
+		a.watchWakes.wake(mr.h.ID)
+		a.remEnvReadsBack(mr.h.ID)
 		shown := a.State.ShownTab()
 		var lead []chan struct{}
 		for id, w := range waiters {
@@ -270,8 +335,16 @@ func (a *App) reachCloseLater(h core.RemEnv, term string) {
 	rs.mu.Lock()
 	mr, running := rs.m[h.ID]
 	if !running {
-		mr = &machineReach{h: h, waiters: map[core.ID]*reachWaiter{}, now: make(chan struct{}, 1), stop: make(chan struct{}), over: make(chan struct{}), tries: 1}
+		mr = newMachineReach(h)
+		mr.tries = 1
 		rs.m[h.ID] = mr
+	}
+	if running && !mr.told() {
+		mr.refused = false
+		select {
+		case mr.again <- struct{}{}:
+		default:
+		}
 	}
 	if term != "" {
 		mr.closes = append(mr.closes, term)
@@ -287,15 +360,45 @@ func (a *App) reachFromRows(h core.RemEnv, err error) {
 	rs.mu.Lock()
 	mr, running := rs.m[h.ID]
 	if !running {
-		mr = &machineReach{h: h, waiters: map[core.ID]*reachWaiter{}, now: make(chan struct{}, 1), stop: make(chan struct{}), over: make(chan struct{})}
+		mr = newMachineReach(h)
 		rs.m[h.ID] = mr
-		mr.tries = 1
 	}
+	first, refused := !mr.told(), false
 	mr.rows = true
+	if first {
+		err, refused = mr.tell(err)
+	}
+	rs.mu.Unlock()
+	if first {
+		why, _ := remenv.ReachWhy(err)
+		a.apply(a.now(), core.RemEnvNotReached{RemEnv: h.ID, At: a.now(), Why: why, Error: reachErrorWords(err), NextTry: a.now().Add(reachFirstWait), Refused: refused})
+		a.logLink(h.Name, "", "not reached", err, 1)
+	}
+	if !running {
+		crash.Go("reach check", func() { a.reachCheck(mr, refused) })
+	}
+}
+
+func (a *App) reachFromReads(id core.ID, err error) {
+	h, ok := a.State.RemEnv(id)
+	if !ok || !remEnvIsRead(h) {
+		return
+	}
+	_, refused := remenv.ReachWhy(err)
+	rs := a.reachState()
+	rs.mu.Lock()
+	mr, running := rs.m[id]
+	if !running {
+		mr = newMachineReach(h)
+		mr.tries, mr.err, mr.refused = 1, err, refused
+		rs.m[id] = mr
+	}
+	mr.reads = true
+	if !running && errors.Is(err, remenv.ErrLinkLost) {
+		mr.now <- struct{}{}
+	}
 	rs.mu.Unlock()
 	if !running {
-		why, refused := remenv.ReachWhy(err)
-		a.apply(a.now(), core.RemEnvNotReached{RemEnv: h.ID, At: a.now(), Why: why, Error: reachErrorWords(err), NextTry: a.now().Add(reachFirstWait), Refused: refused})
 		a.logLink(h.Name, "", "not reached", err, 1)
 		crash.Go("reach check", func() { a.reachCheck(mr, refused) })
 	}

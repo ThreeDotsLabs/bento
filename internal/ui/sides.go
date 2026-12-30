@@ -120,7 +120,7 @@ func (u *UI) layoutBody(gtx layout.Context) layout.Dimensions {
 	u.plan = p
 	u.fitColumns(p)
 	u.placeColumns(p)
-	u.mainX, u.footAsks = p.main.Min.X, u.footAsks[:0]
+	u.mainX, u.footAsks, u.askCards = p.main.Min.X, u.footAsks[:0], u.askCards[:0]
 	u.rightOfMain = size.X - p.main.Max.X
 	u.rowTop = 0
 	if !p.row.Empty() {

@@ -54,7 +54,7 @@ func (u *CodeView) ReviewOnCard(gtx layout.Context, card core.ApprovalCard, it c
 		key := core.ReviewCommentKey(i, "body")
 		comments = append(comments,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 10, Left: 58}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, uiview.ReviewWhere(it, i)).Layout)
+				return layout.Inset{Top: 10, Left: 58}.Layout(gtx, uiview.ReviewWhere(u.Kit, it, i))
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				code := core.ReviewCommentCode(it, i)

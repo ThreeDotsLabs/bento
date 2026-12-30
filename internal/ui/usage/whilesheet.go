@@ -2,6 +2,7 @@ package usage
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -9,11 +10,13 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -28,7 +31,7 @@ const (
 	untilTyped
 )
 
-const whileSheetWidth = 580
+const whileSheetWidth unit.Dp = 580
 
 type whileSheet struct {
 	until   whileUntil
@@ -40,7 +43,7 @@ type whileSheet struct {
 	tag     struct{}
 
 	start, cancel, end, done widget.Clickable
-	startOff                 widget.Clickable
+	frame                    asksheet.Sheet
 
 	preview    []core.WhileAccount
 	previewKey whilePreviewKey
@@ -228,63 +231,51 @@ func (t *Tab) LayoutWhileSheet(gtx layout.Context) {
 	}
 	t.TextField(&s.percent, uiview.AreaPane)
 	t.TextField(&s.at, uiview.AreaPane)
-	px := func(n int) unit.Dp { return unit.Dp(float32(n) / gtx.Metric.PxPerDp) }
-	t.OverlayAt(gtx, layout.N, layout.Inset{Top: px(t.SheetTop() + gtx.Dp(12))}, whileSheetWidth, "sheet:budget-while", func(gtx layout.Context) layout.Dimensions {
-		event.Op(gtx.Ops, &s.tag)
-		if runs {
-			return t.whileRunning(gtx, s, running, now)
-		}
-		return t.whileToStart(gtx, s, until, untilOK, canStart, now)
-	})
-}
-
-func (t *Tab) whileHead(gtx layout.Context, title string) layout.Dimensions {
-	return layout.Inset{Left: 20, Right: 20, Top: 16, Bottom: 12}.Layout(gtx, t.Area("budget-while:title", t.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, title).Layout))
-}
-
-func (t *Tab) whileFoot(gtx layout.Context, buttons ...layout.Widget) layout.Dimensions {
-	children := []layout.FlexChild{layout.Flexed(1, t.FootRoom("usage-while"))}
-	for i, b := range buttons {
-		if i > 0 {
-			children = append(children, kit.Hspace(8))
-		}
-		children = append(children, layout.Rigid(b))
+	a := t.whileToStart(gtx, s, until, untilOK, canStart, now)
+	if runs {
+		a = t.whileRunning(s, running, now)
 	}
-	return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		kit.FillRect(gtx, gtx.Constraints.Min, theme.SurfaceRaised)
-		return layout.Dimensions{Size: gtx.Constraints.Min}
-	}, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		return layout.Inset{Left: 20, Right: 16, Top: 10, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
-		})
+	macro := op.Record(gtx.Ops)
+	asksheet.Scrim(t.Kit, gtx, "sheet:budget-while")
+	t.TabScoped(gtx, "sheet:budget-while", func(gtx layout.Context) layout.Dimensions {
+		return asksheet.Box{ID: "sheet:budget-while", Width: whileSheetWidth, Top: t.SheetTop() + gtx.Dp(12), Tag: &s.tag}.Layout(t.Kit, t.TabMenus(), gtx, &s.frame, &a)
 	})
+	kit.Defer(gtx, macro.Stop())
 }
 
-func (t *Tab) whileToStart(gtx layout.Context, s *whileSheet, until time.Time, untilOK, canStart bool, now time.Time) layout.Dimensions {
+func (t *Tab) whileFoot(left *asksheet.Button, buttons ...asksheet.Button) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		var first layout.Widget
+		if left != nil {
+			first = asksheet.FootButton(t.TabMenus(), *left)
+		}
+		faces := make([]layout.Widget, len(buttons))
+		for i, b := range buttons {
+			faces[i] = asksheet.FootButton(t.TabMenus(), b)
+		}
+		return asksheet.FootRow(gtx, first, t.FootRoom("usage-while"), faces...)
+	}
+}
+
+func (t *Tab) whileToStart(gtx layout.Context, s *whileSheet, until time.Time, untilOK, canStart bool, now time.Time) asksheet.Ask {
 	reset, hasReset := soonestReset(s.preview, now)
 	labels := []string{morningWords(now), "in 4 hours", "the week resets", "a time…"}
 	tips := []string{"", "until " + core.UsageClock(now.Add(4*time.Hour), now), "", ""}
 	if hasReset {
 		tips[2] = "until " + core.UsageClock(reset, now) + " (soonest weekly reset)"
 	}
-	ends := "Ends automatically at " + core.UsageClock(until, now) + "."
-	if !untilOK {
-		ends = ""
+	_, percentOK := readPercent(s.percent.Text())
+	word := func(text string) layout.FlexChild {
+		return layout.Rigid(t.Label(theme.FontUI, theme.TextSize, theme.Text, text).Layout)
 	}
-	body := []layout.FlexChild{
+	sentence := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(t.Label(theme.FontUI, theme.TextSize, theme.Text, "Until").Layout),
-				kit.Hspace(10),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return t.untilControl(gtx, s, labels, tips, hasReset)
-				}),
-			)
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, word("Until"), kit.Hspace(10),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return t.untilControl(gtx, s, labels, tips, hasReset) }))
 		}),
 	}
 	if s.until == untilTyped {
-		body = append(body, kit.Vspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		sentence = append(sentence, kit.Vspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			why := ""
 			if !untilOK {
 				why = whileTimeWhy
@@ -292,58 +283,53 @@ func (t *Tab) whileToStart(gtx layout.Context, s *whileSheet, until time.Time, u
 			return t.whileField(gtx, &s.at, "budget-while:time", "18:30 or Fri 18:30", 160, why)
 		}))
 	}
-	body = append(body,
-		kit.Vspace(12),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(t.Label(theme.FontUI, theme.TextSize, theme.Text, "all agents together may use at most").Layout),
-				kit.Hspace(8),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return t.whileField(gtx, &s.percent, "budget-while:percent", "", 52, "")
-				}),
-				kit.Hspace(6),
-				layout.Rigid(t.Label(theme.FontUI, theme.TextSize, theme.Text, "% of a week, on each account").Layout),
-			)
-		}),
-	)
-	if _, ok := readPercent(s.percent.Text()); !ok {
-		body = append(body, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, whilePercentWhy(s.good))
-			l.MaxLines = 0
-			return t.Area("budget-while:percent-why", l.Layout)(gtx)
-		}))
+	sentence = append(sentence, kit.Vspace(12), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			word("all agents together may use at most"), kit.Hspace(8),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return t.whileField(gtx, &s.percent, "budget-while:percent", "", 52, "")
+			}),
+			kit.Hspace(8), word("% of a week, on each account"))
+	}))
+	if !percentOK {
+		sentence = append(sentence, kit.Vspace(6), layout.Rigid(t.Area("budget-while:percent-why", t.NoteColour(whilePercentWhy(s.good), theme.Danger))))
 	}
-	body = append(body, kit.Vspace(12), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return t.whileAccounts(gtx, s.preview, "budget-while:account:")
-	}))
-	body = append(body, kit.Vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Tracks agent usage from now. When reached, agents on that account pause before their next request until you approve. "+t.whileUnlimited()+ends)
-		l.MaxLines = 0
-		return t.Area("budget-while:explain", l.Layout)(gtx)
-	}))
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return t.whileHead(gtx, "Budget for a While") }),
-		layout.Rigid(kit.Hline(theme.Border)),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 20, Right: 20, Top: 14, Bottom: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, body...)
-			})
-		}),
-		layout.Rigid(kit.Hline(theme.Border)),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return t.whileFoot(gtx,
-				func(gtx layout.Context) layout.Dimensions {
-					return t.Button(gtx, &s.cancel, "budget-while:cancel", "Cancel", false)
-				},
-				func(gtx layout.Context) layout.Dimensions {
-					if !canStart {
-						return t.ButtonWith(gtx, &s.startOff, "budget-while:start:disabled", kit.ButtonPlain, kit.ButtonRegular, t.ButtonLabel(kit.ButtonRegular, "Start"))
-					}
-					return t.ChordButton(gtx, &s.start, "budget-while:start", "Start", keymap.Spell("⌘Return"), true)
-				},
-			)
-		}),
-	)
+	body := func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return asksheet.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.UniformInset(asksheet.RowPadX()).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, sentence...)
+					})
+				})
+			}),
+			kit.Vspace(12),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return t.whileAccounts(gtx, s.preview, "budget-while:account:", [2]string{"Used now", "They stop at"}, func(a core.WhileAccount) [2]string {
+					return [2]string{wholePercent(a.Stood), whileStops(a)}
+				})
+			}),
+			kit.Vspace(8),
+			layout.Rigid(t.Area("budget-while:explain", t.NoteColour("It counts what agents use from now on. An agent whose account reaches it pauses before its next request until you allow more. "+t.whileUnlimited(), theme.TextDim))),
+		)
+	}
+	off := ""
+	switch {
+	case !percentOK:
+		off = whilePercentWhy(s.good)
+	case !untilOK:
+		off = whileTimeWhy
+	}
+	says := "It ends by itself " + atClock(core.UsageClock(until, now)) + "."
+	if !untilOK {
+		says = "It ends by itself at the time you set."
+	}
+	if canStart {
+		off = ""
+	}
+	return asksheet.Ask{ID: "budget-while", Title: "Budget for a while", Fact: says, Body: body, Answers: t.whileFoot(nil,
+		asksheet.Button{Click: &s.cancel, ID: "budget-while:cancel", Label: "Cancel", Chord: keymap.Spell("Esc")},
+		asksheet.Button{Click: &s.start, ID: "budget-while:start", Label: "Start", Chord: keymap.Spell("⌘↩"), Kind: kit.ButtonPrimary, Off: off})}
 }
 
 func (t *Tab) whileUnlimited() string {
@@ -360,82 +346,77 @@ func morningWords(now time.Time) string {
 	return "tomorrow 08:00"
 }
 
-func (t *Tab) whileRunning(gtx layout.Context, s *whileSheet, st core.WhileStatus, now time.Time) layout.Dimensions {
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return t.whileHead(gtx, "Budget for a While: running") }),
-		layout.Rigid(kit.Hline(theme.Border)),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 20, Right: 20, Top: 14, Bottom: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						text := fmt.Sprintf("Until %s, all agents together may use at most %d%% of a week, on each account. %sSince %s:", core.UsageClock(st.Until, now), st.Percent, t.whileUnlimited(), core.UsageClock(st.Started, now))
-						l := t.Label(theme.FontUI, theme.TextSize, theme.Text, text)
-						l.MaxLines = 0
-						return t.Area("budget-while:running", l.Layout)(gtx)
-					}),
-					kit.Vspace(10),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return t.whileAccounts(gtx, st.Accounts, "budget-while:running-account:")
-					}),
-					kit.Vspace(10),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Ends automatically at "+core.UsageClock(st.Until, now)+", or click End Now to resume paused agents.")
-						l.MaxLines = 0
-						return l.Layout(gtx)
-					}),
-				)
-			})
-		}),
-		layout.Rigid(kit.Hline(theme.Border)),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return t.whileFoot(gtx,
-				func(gtx layout.Context) layout.Dimensions {
-					return t.Button(gtx, &s.end, "budget-while:end", "End Now", false)
-				},
-				func(gtx layout.Context) layout.Dimensions {
-					return t.ChordButton(gtx, &s.done, "budget-while:done", "Done", keymap.Spell("⌘Return"), true)
-				},
-			)
-		}),
-	)
+func (t *Tab) whileRunning(s *whileSheet, st core.WhileStatus, now time.Time) asksheet.Ask {
+	body := func(gtx layout.Context) layout.Dimensions {
+		note := "End Now resumes the agents it holds."
+		if words := t.whileUnlimited(); words != "" {
+			note = words + note
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return t.whileAccounts(gtx, st.Accounts, "budget-while:running-account:", [2]string{"Used since " + core.UsageClock(st.Started, now), "They stop at"}, func(a core.WhileAccount) [2]string {
+					return [2]string{core.UsedPercent(a.Used) + " of " + strconv.Itoa(a.MayUse) + "%", whileStops(a)}
+				})
+			}),
+			kit.Vspace(8),
+			layout.Rigid(t.NoteColour(note, theme.TextDim)),
+		)
+	}
+	return asksheet.Ask{ID: "budget-while", Title: "Budget for a while",
+		Fact: fmt.Sprintf("Until %s, all agents together may use at most %d%% of a week, on each account.", core.UsageClock(st.Until, now), st.Percent),
+		Body: body, Answers: t.whileFoot(&asksheet.Button{Click: &s.end, ID: "budget-while:end", Label: "End Now"},
+			asksheet.Button{Click: &s.done, ID: "budget-while:done", Label: "Close", Chord: keymap.Spell("Esc")})}
 }
 
-func (t *Tab) whileAccounts(gtx layout.Context, accounts []core.WhileAccount, prefix string) layout.Dimensions {
-	rows := make([]layout.FlexChild, 0, len(accounts))
-	for _, a := range accounts {
-		name := a.Name
-		if acc, ok := t.State().Account(a.AccountID); ok && acc.Agent.Name() != core.AgentClaude.Name() {
-			name += " · " + t.State().AgentTypeName(acc.Agent)
-		}
-		c := theme.TextDim
-		switch {
-		case !a.Reached.IsZero():
-			c = theme.Danger
-		case a.PlanFirst:
-			c = theme.StatusColor(core.Working)
-		}
-		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X = gtx.Dp(170)
-						l := t.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.Text, name)
-						l.MaxLines = 1
-						return l.Layout(gtx)
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						l := t.Label(theme.FontUI, theme.TextSizeSmall, c, a.Line)
-						l.MaxLines = 0
-						return t.Area(prefix+string(a.AccountID), l.Layout)(gtx)
-					}),
-				)
-			})
-		}))
+func wholePercent(p float64) string { return strconv.Itoa(int(math.Floor(p+1e-6))) + "%" }
+
+func whileStops(a core.WhileAccount) string {
+	if a.PlanFirst {
+		return "100%"
 	}
-	if len(rows) == 0 {
-		return t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "No account has been read yet: it counts from the first reading.").Layout(gtx)
+	return wholePercent(a.HoldsAt)
+}
+
+func (t *Tab) whileAccounts(gtx layout.Context, accounts []core.WhileAccount, prefix string, heads [2]string, numbers func(core.WhileAccount) [2]string) layout.Dimensions {
+	if len(accounts) == 0 {
+		return t.NoteColour("No account has been read yet: it counts from the first reading.", theme.TextDim)(gtx)
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+	cols := []asksheet.Col{{Head: "Account"}, {Head: heads[0], W: 132, End: true}, {Head: heads[1], W: 92, End: true}}
+	return asksheet.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+		rows := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions { return asksheet.TableHeads(t.TabMenus(), gtx, cols, false) })}
+		for _, a := range accounts {
+			name := a.Name
+			if acc, ok := t.State().Account(a.AccountID); ok && acc.Agent.Name() != core.AgentClaude.Name() {
+				name += " · " + t.State().AgentTypeName(acc.Agent)
+			}
+			cells, under, ink := numbers(a), "", theme.TextDim
+			switch {
+			case a.PerToken:
+				cells, under = [2]string{}, uiview.UpperFirst(a.Line)+"."
+			case !a.Reached.IsZero():
+				under, ink = "Its agents are held since "+core.UsageClock(a.Reached, t.Now())+".", theme.Danger
+			case a.PlanFirst:
+				under, ink = "The plan's own limit comes first.", theme.Batch
+			}
+			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return asksheet.Hair(gtx, false) }),
+				layout.Rigid(t.Area(prefix+string(a.AccountID), func(gtx layout.Context) layout.Dimensions {
+					return asksheet.TableLine(gtx, cols, func(gtx layout.Context, i int) layout.Dimensions {
+						if i > 0 {
+							return t.Label(theme.FontUI, theme.TextSize, theme.Text, cells[i-1]).Layout(gtx)
+						}
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(t.Label(theme.FontUI, theme.TextSize, theme.Text, name).Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								if under == "" {
+									return layout.Dimensions{}
+								}
+								return t.NoteColour(under, ink)(gtx)
+							}))
+					})
+				})))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+	})
 }
 
 func (t *Tab) whileField(gtx layout.Context, ed *widget.Editor, id, hint string, width unit.Dp, why string) layout.Dimensions {
@@ -451,8 +432,8 @@ func (t *Tab) whileField(gtx layout.Context, ed *widget.Editor, id, hint string,
 		return t.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			es := t.Editor(ed, hint)
-			es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontMono, theme.TextSize, theme.Text, theme.TextFaint, theme.TextSelection
-			return t.Area(id, es.Layout)(gtx)
+			es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.TextSize, theme.Text, theme.TextFaint, theme.TextSelection
+			return t.Area(id, t.FieldEditor(es, kit.FieldNumber))(gtx)
 		})
 	}
 	if why == "" {
@@ -461,7 +442,7 @@ func (t *Tab) whileField(gtx layout.Context, ed *widget.Editor, id, hint string,
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(field),
 		kit.Vspace(4),
-		layout.Rigid(t.Area(id+"-why", t.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, why).Layout)),
+		layout.Rigid(t.Area(id+"-why", t.Label(theme.FontUI, theme.TextSizeNote, theme.Danger, why).Layout)),
 	)
 }
 
@@ -560,4 +541,11 @@ type whileWords struct {
 	key     whilePreviewKey
 	words   string
 	reached bool
+}
+
+func atClock(clock string) string {
+	if clock != "" && clock[0] >= '0' && clock[0] <= '9' {
+		return "at " + clock
+	}
+	return clock
 }

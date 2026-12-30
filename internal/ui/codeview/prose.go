@@ -30,6 +30,7 @@ type ProseSpan struct {
 	Text          string
 	Link          string
 	Whole         bool
+	AsTyped       bool
 	Under, Strike ProseStroke
 	Box           ProseBox
 	Gap           float32
@@ -284,7 +285,7 @@ func (l *ProseLayout) shape(gtx layout.Context, shaper *text.Shaper) {
 			x += run.pad
 			boxed = sp.Box
 		}
-		params := text.Parameters{Font: sp.Font, PxPerEm: fixed.I(run.px), MaxWidth: 1 << 24, Locale: gtx.Locale}
+		params := text.Parameters{Font: sp.Font, PxPerEm: fixed.I(run.px), MaxWidth: 1 << 24, Locale: gtx.Locale, NoLigatures: sp.AsTyped || theme.IsMono(sp.Font)}
 		first := len(l.Stops)
 		for rest := sp.Text; rest != ""; {
 			seg, fed := rest, false

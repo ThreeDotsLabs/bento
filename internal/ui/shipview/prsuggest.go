@@ -10,6 +10,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -165,6 +166,17 @@ func (u *ShipView) RunCommand(cmd core.Command) {
 	case core.OpenConciergeSettings:
 		u.OpenSettingsOn(uiview.PageConcierge, "agents")
 		return
+	case core.RunKeyAction:
+		u.Host.RunKeyAction(keymap.Action(c.Action))
+		return
+	case core.OpenNewWorktree:
+		u.Host.OpenNewWorktree(c.SpaceID)
+		return
+	case core.OpenSandboxSettings:
+		if sp, ok := u.State().Space(c.SpaceID); ok {
+			u.OpenSpaceSettingsOn(sp, uiview.SpaceTabSandbox)
+		}
+		return
 	case core.OpenUsageSettings:
 		u.OpenSettingsOn(uiview.PageUsage, "rules")
 		return
@@ -213,7 +225,7 @@ func (u *ShipView) RunCommand(cmd core.Command) {
 			}
 			agent = ag.ID
 		}
-		u.Sink().Push(core.QueuePrompt{AgentID: agent, Text: c.Text, At: u.Now()})
+		u.Sink().Push(core.QueuePrompt{AgentID: agent, Text: c.Text, At: u.Now(), Bentos: true})
 		return
 	}
 	u.Sink().Push(cmd)

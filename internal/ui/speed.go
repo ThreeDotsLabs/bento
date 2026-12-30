@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"gioui.org/layout"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
@@ -74,12 +72,10 @@ func (u *UI) SpeedSection(gtx layout.Context, v *settingsview.SandboxesView, sp 
 	}
 	para := func(id string, ink color.NRGBA, text string) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeNote, ink, text)
-			l.MaxLines = 0
 			if id == "" {
-				return l.Layout(gtx)
+				return u.NoteColour(text, ink)(gtx)
 			}
-			return u.Area(id, l.Layout)(gtx)
+			return u.Area(id, u.NoteColour(text, ink))(gtx)
 		}
 	}
 	switch {
@@ -105,11 +101,11 @@ func (u *UI) SpeedSection(gtx layout.Context, v *settingsview.SandboxesView, sp 
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.SmallButton(gtx, &v.Wait, "btn:measure-wait", "Wait Until It's Quiet", false)
+							return u.Button(gtx, &v.Wait, "btn:measure-wait", "Wait Until It's Quiet", false)
 						}),
 						kit.Hspace(8),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.SmallButton(gtx, &v.Anyway, "btn:measure-anyway", "Measure Anyway", false)
+							return u.Button(gtx, &v.Anyway, "btn:measure-anyway", "Measure Anyway", false)
 						}),
 					)
 				}))
@@ -161,8 +157,9 @@ func (u *UI) SpeedSection(gtx layout.Context, v *settingsview.SandboxesView, sp 
 		for _, n := range m.Notes {
 			note("measure-note", n)
 		}
-		note("measure-when", measuredWith(*m))
 		if v.ShowDetails {
+			note("measure-rounds", speedRounds(*m))
+			note("measure-when", measuredWith(*m))
 			for _, t := range m.Types {
 				if ver := m.Versions[t]; ver != "" {
 					note("measure-versions:"+t.Key(), t.Name()+": "+ver)
@@ -175,7 +172,7 @@ func (u *UI) SpeedSection(gtx layout.Context, v *settingsview.SandboxesView, sp 
 		}
 		notes = append(notes, kit.Vspace(2), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = 0
-			return u.SmallButton(gtx, &v.Details, "btn:measure-details", label, false)
+			return u.Button(gtx, &v.Details, "btn:measure-details", label, false)
 		}))
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, notes...)
 	})
@@ -279,10 +276,7 @@ func (u *UI) speedFigures(m core.SandboxMeasurement) layout.Widget {
 		}
 		var cells []layout.FlexChild
 		for i, f := range figs {
-			if i > 0 {
-				cells = append(cells, kit.Hspace(36))
-			}
-			cells = append(cells, layout.Rigid(u.Area(fmt.Sprintf("speed-figure:%d", i), func(gtx layout.Context) layout.Dimensions {
+			cells = append(cells, layout.Flexed(1, u.Area(fmt.Sprintf("speed-figure:%d", i), func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, f.label).Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -398,7 +392,7 @@ func (u *UI) speedStaleLine(gtx layout.Context, v *settingsview.SandboxesView, w
 				if u.MeasureState().Running {
 					return layout.Dimensions{}
 				}
-				return u.SmallButton(gtx, &v.Again2, "btn:measure-now", "Measure Now", false)
+				return u.Button(gtx, &v.Again2, "btn:measure-now", "Measure Now", false)
 			}),
 		)
 	})(gtx)
@@ -413,23 +407,29 @@ func measuredWith(m core.SandboxMeasurement) string {
 	return uiview.UpperFirst(out)
 }
 
-func speedFootnotes(m core.SandboxMeasurement) []string {
-	var out []string
+func speedSpread(m core.SandboxMeasurement) float64 {
 	most := 0.0
 	for _, s := range m.Summaries {
 		if s.Ran() {
 			most = max(most, s.Spread)
 		}
 	}
+	return most
+}
+
+func speedRounds(m core.SandboxMeasurement) string {
 	line := fmt.Sprintf("Each number is the middle of the last %d of %d rounds", measure.Rounds-1, measure.Rounds)
-	if most > 0 {
+	if most := speedSpread(m); most > 0 {
 		line += fmt.Sprintf("; they moved by up to %.0f%%", most*100)
 	}
-	line += "."
-	if m.Busy() || most > 0.15 {
-		line += fmt.Sprintf(" The Mac was busy (load %.0f on %d CPUs): read differences under 1.2× as about the same.", max(m.LoadBefore, m.LoadAfter), m.CPUs)
+	return line + "."
+}
+
+func speedFootnotes(m core.SandboxMeasurement) []string {
+	var out []string
+	if m.Busy() || speedSpread(m) > 0.15 {
+		out = append(out, fmt.Sprintf("The Mac was busy (load %.0f on %d CPUs): read differences under 1.2× as about the same.", max(m.LoadBefore, m.LoadAfter), m.CPUs))
 	}
-	out = append(out, line)
 	if base, ok := m.Of(string(measure.Tests), core.SandboxNone); ok && base.Check >= 0.3 {
 		out = append(out, "macOS's check is on for programs bento starts. Adding bento under System Settings › Privacy & Security › Developer Tools turns it off.")
 	}
@@ -585,7 +585,7 @@ func (u *UI) speedCell(gtx layout.Context, step measure.Step, t core.SandboxType
 		if sub == "" {
 			sub = first
 		} else {
-			sub += " · " + first
+			sub += ", " + first
 		}
 	}
 	frac := 0.0
@@ -595,7 +595,7 @@ func (u *UI) speedCell(gtx layout.Context, step measure.Step, t core.SandboxType
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-				layout.Rigid(u.Label(theme.FontMono, theme.TextSizeNote, theme.Text, measure.Format(step, s.Median)).Layout),
+				layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeNote, theme.Text, measure.Format(step, s.Median)).Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if tag == "" {
 						return layout.Dimensions{}
@@ -611,9 +611,7 @@ func (u *UI) speedCell(gtx layout.Context, step measure.Step, t core.SandboxType
 				return layout.Dimensions{}
 			}
 			return layout.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUI, theme.TextSizeNote, speedSubColour(s), sub)
-				l.MaxLines = 0
-				return l.Layout(gtx)
+				return u.NoteColour(sub, theme.TextDim)(gtx)
 			})
 		}),
 	)
@@ -624,7 +622,7 @@ func speedSub(step measure.Step, t core.SandboxType, s core.MeasureSummary) stri
 		return ""
 	}
 	if s.Check >= 0.05 && s.Programs > 0 {
-		return fmt.Sprintf("%s the work · %s macOS checking %d new programs", measure.Seconds(max(s.Median-s.Check, 0.001)), measure.Seconds(s.Check), s.Programs)
+		return fmt.Sprintf("%s the work, %s macOS checking %d new programs", measure.Seconds(max(s.Median-s.Check, 0.001)), measure.Seconds(s.Check), s.Programs)
 	}
 	if t == core.SandboxDocker {
 		return "no check on Linux"
@@ -632,20 +630,9 @@ func speedSub(step measure.Step, t core.SandboxType, s core.MeasureSummary) stri
 	return ""
 }
 
-func speedSubColour(s core.MeasureSummary) color.NRGBA {
-	if s.Check >= 0.05 {
-		return uiview.SbAmber()
-	}
-	return theme.TextDim
-}
-
 func speedBar(gtx layout.Context, frac float64) layout.Dimensions {
 	w := min(gtx.Dp(160), gtx.Constraints.Max.X)
-	h := gtx.Dp(3)
-	fill := int(float64(w) * min(max(frac, 0), 1))
-	paint.FillShape(gtx.Ops, theme.Mix(theme.Surface, theme.Text, 0.12), clip.Rect{Max: image.Pt(w, h)}.Op())
-	if fill > 0 {
-		paint.FillShape(gtx.Ops, theme.Accent, clip.Rect{Max: image.Pt(max(fill, 1), h)}.Op())
-	}
-	return layout.Dimensions{Size: image.Pt(w, h)}
+	size := image.Pt(w, gtx.Dp(4))
+	kit.MeterFace(gtx, size, float32(frac), theme.Accent)
+	return layout.Dimensions{Size: size}
 }

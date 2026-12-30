@@ -3,9 +3,7 @@ package app
 import (
 	"errors"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
@@ -19,12 +17,19 @@ type tempTrash struct{ fsys files.FS }
 
 func (t tempTrash) Trash(p string) (string, error) {
 	fsys := t.fsys
-	dir := filepath.Join(fsys.TempDir(), "bento-trash", strconv.FormatInt(time.Now().UnixNano(), 36))
-	if err := fsys.MkdirAll(dir, 0o700); err != nil {
+	dir, err := trashFolder(fsys, filepath.Join(fsys.TempDir(), "bento-trash"))
+	if err != nil {
 		return "", err
 	}
 	to := filepath.Join(dir, filepath.Base(p))
 	return to, fsys.Rename(p, to)
+}
+
+func trashFolder(fsys files.FS, dir string) (string, error) {
+	if err := fsys.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	return fsys.MkdirTemp(dir, "")
 }
 
 func (a *App) trasher() Trasher { return a.placeTrasher() }

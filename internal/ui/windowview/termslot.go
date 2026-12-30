@@ -17,12 +17,12 @@ const SlotHeight unit.Dp = 34
 
 func (u *WindowView) SlotBars(now time.Time, pane core.Pane, ag core.Agent, hasAgent bool) (urg [uiview.SlotKinds]int8, n int) {
 	if hasAgent {
-		if card, ok := u.BarCard(pane.ID); ok && u.CardShown(card, now) {
+		if card, ok := u.BarCard(pane.ID); ok && u.CardShown(card, now) && !u.State().CardPreparing(card) {
 			urg[uiview.SlotApproval] = uiview.SlotNote
 			if _, retry := uiview.FirstUndone(card); retry && card.State == core.CardDone {
 				urg[uiview.SlotApproval] = uiview.SlotWaits
 			}
-			if (card.Open() && !u.State().CardPreparing(card)) || card.Running() || card.State == core.CardInterrupted {
+			if card.Open() || card.Running() || card.State == core.CardInterrupted {
 				urg[uiview.SlotApproval] = uiview.SlotBlocks
 			}
 		}
@@ -39,6 +39,14 @@ func (u *WindowView) SlotBars(now time.Time, pane core.Pane, ag core.Agent, hasA
 		}
 		if len(ag.Outbox) > 0 {
 			urg[uiview.SlotOutbox] = uiview.SlotWaits
+		}
+		if ag.Refused != nil {
+			if _, ok := u.State().RefusedTurn(&ag); ok {
+				urg[uiview.SlotOutbox] = uiview.SlotBlocks
+			}
+		}
+		if _, ok := u.State().KeptNeedsUser(&ag); ok {
+			urg[uiview.SlotOutbox] = uiview.SlotBlocks
 		}
 		if u.SendHereShown(ag) {
 			urg[uiview.SlotBatch] = uiview.SlotWaits
@@ -81,6 +89,9 @@ func (u *WindowView) SlotBars(now time.Time, pane core.Pane, ag core.Agent, hasA
 			urg[uiview.SlotMCPAsk] = uiview.SlotNote
 		}
 		urg[uiview.SlotHold], urg[uiview.SlotHoldAsk] = u.holdBars(ag)
+		if _, ok := u.TurnBarOf(ag); ok {
+			urg[uiview.SlotTurnBar] = uiview.SlotNote
+		}
 		if pane.MCP != nil {
 			if len(u.McpWaiting(pane)) > 0 {
 				urg[uiview.SlotMCPNew] = uiview.SlotWaits
@@ -165,6 +176,8 @@ func (u *WindowView) SlotViewOf(gtx layout.Context, pane core.Pane, ag core.Agen
 		return u.holdAskView(pane, ag)
 	case uiview.SlotRolling:
 		return u.RollingBar(pane)
+	case uiview.SlotTurnBar:
+		return u.TurnBarView(gtx, pane, ag)
 	}
 	if u.paneOnRemEnv(pane) {
 		return u.RestingView(gtx, pane)
@@ -232,8 +245,10 @@ func (u *WindowView) SlotTitle(pane core.Pane, ag core.Agent, s *uiview.PaneSlot
 	case uiview.SlotInterrupted:
 		return "Interrupted" + ag.InterruptedBy()
 	case uiview.SlotOutbox:
-		one, many := core.OutboxNoun(ag.Outbox)
-		return kit.Plural(len(ag.Outbox), one+" waits", many+" wait")
+		if v, ok := u.State().RefusedTurn(&ag); ok {
+			return strings.TrimSuffix(v.Says, ".")
+		}
+		return u.OutboxSays(ag, u.Now()).Count
 	case uiview.SlotBatch:
 		return "Batch · " + kit.Plural(u.State().BatchCount(ag.WorktreeID), "comment", "comments")
 	case uiview.SlotManagedMCP:
@@ -263,7 +278,7 @@ func (u *WindowView) SlotTitle(pane core.Pane, ag core.Agent, s *uiview.PaneSlot
 			return a.Title
 		}
 		if lacks := restart.Restartable(u.PaneLacks(pane)); len(lacks) > 0 {
-			return "Lacks " + restart.Names(lacks)
+			return u.RestartWords(lacks, kit.CmpOr(ag.Name, "the agent"))
 		}
 		return "Restarts when its turn ends"
 	case uiview.SlotContinue:
@@ -280,6 +295,8 @@ func (u *WindowView) SlotTitle(pane core.Pane, ag core.Agent, s *uiview.PaneSlot
 	case uiview.SlotHoldAsk:
 		a, _ := u.holdOf(ag)
 		return a.Head
+	case uiview.SlotTurnBar:
+		return u.TurnBarWords(ag)
 	}
 	if _, wt, _, ok := u.State().Pane(pane.ID); ok && wt.RemEnv != "" {
 		if h, ok := u.State().RemEnv(wt.RemEnv); ok {

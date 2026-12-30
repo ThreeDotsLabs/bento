@@ -14,6 +14,10 @@ type BranchPoint struct {
 	Head      string
 }
 
+type NoBaseError struct{ Name string }
+
+func (e NoBaseError) Error() string { return e.Name + " isn't in this repository" }
+
 func BranchBase(ctx context.Context, r git.Facts, base string) (BranchPoint, error) {
 	b, err := readBase(ctx, r, base, "HEAD")
 	if err != nil {
@@ -38,7 +42,7 @@ func BranchBase(ctx context.Context, r git.Facts, base string) (BranchPoint, err
 		}
 	}
 	if best.Ref == "" {
-		return BranchPoint{}, fmt.Errorf("%s isn't in this repository", base)
+		return BranchPoint{}, NoBaseError{Name: base}
 	}
 	best.Head = string(head)
 	return best, nil
@@ -91,11 +95,77 @@ func CommitsAhead(ctx context.Context, r git.Facts, from, to string) (int, error
 
 type BranchInfo struct {
 	Branch, Base, Default          string
+	Local, HasLocal, HasOrigin     bool
 	Point                          BranchPoint
 	Commits, Files, Added, Deleted int
+	All, Uncommitted               *Tally
+	DiskErr                        string
+	Reading                        bool
 	Pushed, OnRemote               bool
 	IsBase                         bool
 	Err                            string
+}
+
+func (i BranchInfo) NothingListed() bool {
+	if i.Err != "" || i.Commits > 0 || i.Files > 0 {
+		return false
+	}
+	none := func(t *Tally) bool { return t != nil && t.Files == 0 || t == nil && i.DiskErr != "" }
+	return none(i.All) && none(i.Uncommitted)
+}
+
+type Tally struct{ Files, Added, Deleted int }
+
+func (ch Changes) Tally() Tally {
+	t := Tally{Files: len(ch.Files)}
+	for _, f := range ch.Files {
+		t.Added += max(f.Added, 0)
+		t.Deleted += max(f.Deleted, 0)
+	}
+	return t
+}
+
+func OriginPoint(ctx context.Context, r git.Facts, base string) (BranchPoint, error) {
+	return exactPoint(ctx, r, "refs/remotes/origin/"+base)
+}
+
+func LocalPoint(ctx context.Context, r git.Facts, base string) (BranchPoint, error) {
+	p, err := exactPoint(ctx, r, "refs/heads/"+base)
+	if err == nil && p.Ref == "" {
+		err = NoBaseError{Name: "local " + base}
+	}
+	return p, err
+}
+
+func Copies(ctx context.Context, r git.Facts, branch string) (local, origin bool) {
+	l, o := git.Ref("refs/heads/"+branch), git.Ref("refs/remotes/origin/"+branch)
+	got, err := r.Resolve(ctx, l, o)
+	return err == nil && got[l] != "", err == nil && got[o] != ""
+}
+
+func (p BranchPoint) Name() string {
+	return strings.TrimPrefix(strings.TrimPrefix(p.Ref, "refs/heads/"), "refs/remotes/")
+}
+
+func (p BranchPoint) IsLocal() bool { return strings.HasPrefix(p.Ref, "refs/heads/") }
+
+func exactPoint(ctx context.Context, r git.Facts, ref string) (BranchPoint, error) {
+	got, err := r.Resolve(ctx, git.Ref(ref), "HEAD")
+	if err != nil {
+		return BranchPoint{}, err
+	}
+	at, head := got[git.Ref(ref)], got["HEAD"]
+	if head == "" {
+		return BranchPoint{}, fmt.Errorf("HEAD: %w", git.ErrNoCommits)
+	}
+	if at == "" {
+		return BranchPoint{}, nil
+	}
+	mb, err := mergeBase(ctx, r, at, head)
+	if err != nil {
+		return BranchPoint{}, err
+	}
+	return BranchPoint{Ref: ref, MergeBase: string(mb), Head: string(head)}, nil
 }
 
 func RemoteHead(ctx context.Context, r git.Facts, t Target) string { return t.Head(ctx, r) }

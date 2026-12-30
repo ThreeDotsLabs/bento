@@ -125,7 +125,7 @@ func spacesOfPanes(s *State, ids []ID) string {
 	if len(names) == 0 {
 		return ""
 	}
-	return " In " + andList(names) + "."
+	return " In " + namesUpTo(names, sentenceNames) + "."
 }
 
 func (a *applier) launcherWarned(c LauncherWarned) error {

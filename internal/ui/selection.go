@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 
 	"gioui.org/layout"
 	"gioui.org/unit"
@@ -58,10 +59,18 @@ func (u *UI) MarkMany(wt core.Worktree, targets []uiview.MarkTarget, on bool) {
 		files++
 		list(t.Key)
 		if on {
-			cmd.Marks = append(cmd.Marks, core.ReviewMark{Path: t.Key, Hash: t.Hash, Hunks: u.DiffPaneHere().HunksFor(wt.ID, t.Key), Content: t.Content})
+			hunks := u.DiffPaneHere().HunksFor(wt.ID, t.Key)
+			cmd.Marks = append(cmd.Marks, core.ReviewMark{Path: t.Key, Hash: t.Hash, Hunks: hunks, Content: t.Content})
+			for _, m := range u.sameDiffMarks(wt, t) {
+				if !listed[m.Path] {
+					list(m.Path)
+					m.Hunks = hunks
+					cmd.Marks = append(cmd.Marks, m)
+				}
+			}
 			continue
 		}
-		for _, k := range t.Also {
+		for _, k := range slices.Concat(t.Also, sameDiffKeys(wt, t)) {
 			list(k)
 		}
 	}

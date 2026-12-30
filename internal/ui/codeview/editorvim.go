@@ -3,16 +3,16 @@ package codeview
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"strings"
 	"time"
 	"unicode"
 
-	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
+	"gioui.org/unit"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -458,6 +458,9 @@ func vimModeText(m vim.Mode) string {
 
 func (u *CodeView) VimChip(gtx layout.Context, st *EditorState) layout.Dimensions {
 	on := u.VimOn()
+	if on && st.Live && st.past == nil {
+		return u.vimChipGreyed(gtx)
+	}
 	st.vimMenu.Area.Activation = pointer.ButtonPrimary
 	if !on && st.vimChipBtn.Clicked(gtx) {
 		u.ShareClick(keymap.EditorToggleVim)
@@ -495,17 +498,7 @@ func (u *CodeView) VimChip(gtx layout.Context, st *EditorState) layout.Dimension
 		fillC = theme.Text
 	}
 	chip := func(gtx layout.Context) layout.Dimensions {
-		body := kit.LabelledBox("vim:chip:"+strings.ToLower(text), func(gtx layout.Context) layout.Dimensions {
-			return layout.Background{}.Layout(gtx,
-				func(gtx layout.Context) layout.Dimensions {
-					kit.TagFace(gtx, gtx.Constraints.Min, fillC)
-					return layout.Dimensions{Size: gtx.Constraints.Min}
-				},
-				func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: 7, Right: 7, Top: 1, Bottom: 1}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, textC, text).Layout)
-				},
-			)
-		})
+		body := u.vimChipFace(text, fillC, textC)
 		if on {
 			return body(gtx)
 		}
@@ -530,6 +523,29 @@ func (u *CodeView) VimChip(gtx layout.Context, st *EditorState) layout.Dimension
 	}
 	children = append(children, kit.Hspace(theme.PadSmall))
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+}
+
+func (u *CodeView) vimChipFace(text string, tone, ink color.NRGBA) layout.Widget {
+	return kit.LabelledBox("vim:chip:"+strings.ToLower(text), func(gtx layout.Context) layout.Dimensions {
+		return layout.Background{}.Layout(gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				kit.TagFace(gtx, gtx.Constraints.Min, tone)
+				return layout.Dimensions{Size: gtx.Constraints.Min}
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: 7, Right: 7, Top: 1, Bottom: 1}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, ink, text).Layout)
+			},
+		)
+	})
+}
+
+func (u *CodeView) vimChipGreyed(gtx layout.Context) layout.Dimensions {
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(u.tippedWidget("tip:vim-chip", "Vim keys work in Source", func(gtx layout.Context) layout.Dimensions {
+			return u.GreyedStop(gtx, "vim-chip", u.vimChipFace("Vim", theme.TextFaint, theme.TextFaint))
+		})),
+		kit.Hspace(theme.PadSmall),
+	)
 }
 
 func (u *CodeView) tippedWidget(id, text string, w layout.Widget) layout.Widget {
@@ -732,60 +748,66 @@ func (u *CodeView) LayoutVimHelp(gtx layout.Context) {
 	eng := u.Code.vimEngine(u, st)
 	filter := strings.ToLower(strings.TrimSpace(p.Query.Text()))
 	groups := eng.CheatSheet()
-	u.Overlay(gtx, layout.N, 60, 960, "popup:vim-help", func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.Tag)
-		cols := []layout.FlexChild{}
-		for _, g := range groups {
-			g := g
-			var rows []layout.FlexChild
-			for _, r := range g.Rows {
-				if filter != "" && !strings.Contains(strings.ToLower(r.Keys+" "+r.Desc), filter) {
-					continue
-				}
-				r := r
-				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.X = gtx.Dp(64)
-							return u.Keycap(gtx, keymap.Spell(r.Keys))
-						}),
-						kit.Hspace(theme.PadSmall),
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, r.Desc).Layout),
-					)
-				}), kit.Vspace(3))
-			}
-			if len(rows) == 0 {
+	var cols []layout.FlexChild
+	for _, g := range groups {
+		var rows []layout.FlexChild
+		for _, r := range g.Rows {
+			if filter != "" && !strings.Contains(strings.ToLower(r.Keys+" "+r.Desc), filter) {
 				continue
 			}
-			cols = append(cols, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, append([]layout.FlexChild{layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, g.Title).Layout), kit.Vspace(6)}, rows...)...)
-			}), kit.Hspace(theme.Pad*2))
+			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.vimHelpRow(gtx, r.Keys, r.Desc) }), kit.Vspace(theme.PadSmall))
 		}
-		return layout.Inset{Left: 18, Right: 18, Top: 14, Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "Vim keys in bento").Layout),
-						kit.Hspace(theme.Pad*2),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Max.X = gtx.Dp(200)
-							gtx.Constraints.Min.X = gtx.Constraints.Max.X
-							return u.fieldBox(gtx, &p.Query, "vim-help-filter", "filter")
-						}),
-						layout.Flexed(1, layout.Spacer{}.Layout),
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, vimBentosChords()+" always go to bento").Layout),
-					)
-				}),
-				kit.Vspace(14),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx, cols...)
-				}),
-				kit.Vspace(12),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Not in this version: macros, marks, folds, :s, named registers. Yank and delete use the macOS clipboard (Settings › Editor).").Layout),
-			)
-		})
+		if len(rows) == 0 {
+			continue
+		}
+		cols = append(cols, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			head := layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, g.Title).Layout)
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, append([]layout.FlexChild{head, kit.Vspace(theme.Pad)}, rows...)...)
+		}), kit.Hspace(theme.Pad*2))
+	}
+	u.ListPopup(gtx, kit.ListPopup{
+		ID:  "popup:vim-help",
+		Tag: &p.Tag,
+		Top: vimHelpTop, Width: vimHelpWidth,
+		Head: func(gtx layout.Context) layout.Dimensions {
+			return u.ListField(gtx, u.Icons().Search, u.Area("vim-help-filter", kit.ListEditor(u.Editor(&p.Query, "Filter the Vim keys bento has"))),
+				u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, vimBentosChords()+" always go to bento").Layout)
+		},
+		Rows: func(gtx layout.Context) layout.Dimensions {
+			if len(cols) == 0 {
+				return u.ListEmpty(gtx, "vim-help:empty", "No Vim key matches “"+strings.TrimSpace(p.Query.Text())+"”.", "")
+			}
+			return layout.Inset{Left: kit.ListSide, Right: kit.ListSide, Top: 14, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx, cols...)
+			})
+		},
+		Foot: func(gtx layout.Context) layout.Dimensions {
+			return u.ListFoot(gtx, "vim-help", []kit.FootKey{kit.FootSays("Not in this version: macros, marks, folds, :s, named registers. Yank and delete use the macOS clipboard (Settings › Editor).")})
+		},
 	})
+}
+
+const (
+	vimHelpTop           = 60
+	vimHelpWidth         = 960
+	vimHelpKeys  unit.Dp = 72
+)
+
+func (u *CodeView) vimHelpRow(gtx layout.Context, keys, does string) layout.Dimensions {
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			column := gtx.Dp(vimHelpKeys)
+			gtx.Constraints.Min.X = 0
+			dims := u.Keycap(gtx, keymap.Spell(keys))
+			dims.Size.X = max(dims.Size.X+gtx.Dp(theme.PadSmall), column)
+			return dims
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, does)
+			l.MaxLines, l.LineHeightScale = 0, theme.Leading
+			return l.Layout(gtx)
+		}),
+	)
 }
 
 func vimUndoKey() string {

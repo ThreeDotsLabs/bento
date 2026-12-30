@@ -1,18 +1,18 @@
 # Start a side task in its own worktree
 
-> A second task turns up mid-work. Type it in one sentence, or tell the agent to hand it over, and another agent starts on it in a worktree of its own.
+> When a second task comes up mid-work, describe it in one line or ask your current agent to hand it off so another agent starts on it in its own worktree.
 
 Page: https://bento.threedots.tech/docs/use-cases/side-task-worktree/
 
-A second task turns up while an agent works on the first. One sentence starts another agent on it, on its own branch, and you stay where you are.
+When a second task comes up while an agent is working on the first, you can start another agent on its own branch without leaving your current tab.
 
 ## Start with one sentence {#start-with-one-sentence}
 
 ![The new worktree sheet over an agent's tab in watermill: the task add jitter to the retry backoff, and under it the branch retry-jitter from origin/master.](/assets/docs/shots/use-cases/side-task-worktree/new-worktree-sheet.webp)
 
-⌘N over an agent's tab starts a second agent from one sentence, on a branch Bento names from it, while you stay in your tab.
+Pressing ⌘N from an agent tab starts a second agent on a new branch without leaving your current tab.
 
-Press `Cmd+N` (Ctrl+7 on Linux) from anywhere, type the task and press `Return`.
+Press `Cmd+N` (Ctrl+7 on Linux) from anywhere, type the task, and press `Return`.
 
 Prompt · the ⌘N fieldCopy
 
@@ -20,15 +20,15 @@ Prompt · the ⌘N fieldCopy
 add jitter to the retry backoff
 ```
 
-Bento names the branch from your words. `Cmd+Return` (Ctrl+Enter) starts the agent and takes you to its tab.
+Bento generates the branch name from your prompt. Press `Cmd+Return` (Ctrl+Enter) instead to start the agent and switch directly to its tab.
 
 ## Let an agent hand it over {#let-an-agent-hand-it-over}
 
 ![The sheet claude wants to start Claude Code in a new worktree from Fix the retry backoff regressions in watermill, with the branch retry-jitter and the button Start in Background.](/assets/docs/shots/use-cases/side-task-worktree/proposal.webp)
 
-An agent's side task opens as the ⌘N sheet, with its prompt and branch for you to change before you start it.
+An agent's side-task proposal opens in the same ⌘N sheet so you can edit the prompt or branch before starting it.
 
-When the task comes up inside an agent’s conversation, tell that agent. It knows the context and writes the new agent’s first prompt.
+If the side task comes up inside an agent’s conversation, ask that agent to spin it off. It already has the context and will write the new agent’s initial prompt.
 
 Prompt · an agent's tabCopy
 
@@ -36,9 +36,9 @@ Prompt · an agent's tabCopy
 This is broken too: start a separate worktree with an agent to fix it. Give it all the context, but let it find the solution.
 ```
 
-The proposal opens as the same sheet, filled in. Change the prompt or the branch, then press `Return`.
+The proposal opens in the same sheet, pre-filled. Edit the prompt or branch name if needed, then press `Return`.
 
 ## What to watch for {#what-to-watch-for}
 
-* The new worktree starts from origin’s default branch. Pick your own branch under **from**, or put what the task needs in the prompt.
-* Agents write long first prompts. Cut the prompt on the sheet.
+* The new worktree branches off origin’s default branch. Choose a different base branch under **from**, or include any needed context in the prompt.
+* Agents tend to write long initial prompts; trim the prompt in the sheet if you want something tighter.

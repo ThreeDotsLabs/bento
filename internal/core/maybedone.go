@@ -8,6 +8,13 @@ import (
 
 const MayBeDoneAfter = 5 * time.Minute
 
+func stillAfter(ag *Agent, turn time.Duration) time.Duration {
+	if ag.Activity == BackgroundActivity {
+		return max(turn, MayBeDoneAfter)
+	}
+	return turn
+}
+
 type AgentStill struct {
 	AgentID ID
 	Since   time.Time
@@ -32,7 +39,7 @@ func (s *State) inSilentEngine(paneID ID) bool {
 	return false
 }
 
-func (s *State) StillSince(ag *Agent, out, now time.Time) time.Time {
+func (s *State) StillSince(ag *Agent, out, now time.Time, turn time.Duration) time.Time {
 	if !s.StillCounts(ag) {
 		return time.Time{}
 	}
@@ -42,13 +49,13 @@ func (s *State) StillSince(ag *Agent, out, now time.Time) time.Time {
 			last = at
 		}
 	}
-	if last.IsZero() || now.Sub(last) < MayBeDoneAfter {
+	if last.IsZero() || now.Sub(last) < stillAfter(ag, turn) {
 		return time.Time{}
 	}
 	return last
 }
 
-func (s *State) StillDue(ag *Agent, out time.Time) time.Time {
+func (s *State) StillDue(ag *Agent, out time.Time, turn time.Duration) time.Time {
 	if !s.StillCounts(ag) || !ag.StillSince.IsZero() {
 		return time.Time{}
 	}
@@ -61,12 +68,15 @@ func (s *State) StillDue(ag *Agent, out time.Time) time.Time {
 	if last.IsZero() {
 		return time.Time{}
 	}
-	return last.Add(MayBeDoneAfter)
+	return last.Add(stillAfter(ag, turn))
 }
 
 func MayBeDoneWords(program string, since, now time.Time) string {
-	m := max(int(now.Sub(since)/time.Minute), int(MayBeDoneAfter/time.Minute))
-	return program + " may be done: its screen has been still for " + strconv.Itoa(m) + " min."
+	still := "over 30 s"
+	if m := int(now.Sub(since) / time.Minute); m > 0 {
+		still = strconv.Itoa(m) + " min"
+	}
+	return program + " may be done: its screen has been still for " + still + "."
 }
 
 func (a *applier) applyMayBeDone(cmd Command) error {

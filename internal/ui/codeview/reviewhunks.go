@@ -18,7 +18,7 @@ func (v *DiffPane) markKey(wt core.Worktree, sel string, carry bool) string {
 	case v.Commit != "":
 		return uiview.CommitFileKey(v.Commit, sel)
 	case v.Branch:
-		return uiview.BranchFileKey(sel)
+		return v.branchMark
 	case v.Pr > 0:
 		key := uiview.PrFileKey(v.Pr, sel)
 		if _, ok := wt.Review.MarkFor(key); !ok && carry {
@@ -34,7 +34,7 @@ func (v *DiffPane) ownMarkKey(sel string) string {
 	case v.Commit != "":
 		return uiview.CommitFileKey(v.Commit, sel)
 	case v.Branch:
-		return uiview.BranchFileKey(sel)
+		return v.branchMark
 	case v.Pr > 0:
 		return uiview.PrFileKey(v.Pr, sel)
 	}

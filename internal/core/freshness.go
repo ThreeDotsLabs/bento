@@ -6,6 +6,10 @@ import (
 	"time"
 )
 
+const NoRemote = "no remote"
+
+const NothingPushed = "origin has no branch yet"
+
 type BehindMode string
 
 const (
@@ -80,6 +84,7 @@ type MergedPR struct {
 type Freshness struct {
 	Known         bool
 	Err           string
+	NoCommits     bool
 	Base          string
 	IsBase        bool
 	Ref           string
@@ -97,6 +102,7 @@ type Freshness struct {
 	PushedHead    string
 	PushedAhead   int
 	PushedAt      time.Time
+	PushedSeen    time.Time
 	OwnMerges     bool
 	StackWhy      string
 	Check         *PullCheck
@@ -115,6 +121,10 @@ func (f Freshness) Unpushed() int {
 		return f.Ahead
 	}
 	return max(f.Ahead-f.PushedAhead, 0)
+}
+
+func (f Freshness) UnpushedKnown() bool {
+	return f.Pushed || !f.IsBase || f.Ref != f.Base
 }
 
 func (f Freshness) UpdateMerges() bool {
@@ -313,6 +323,9 @@ func (a *applier) applyFreshness(cmd Command) error {
 			n.Above = 0
 		}
 		n.HintDone, n.DirtyHintDone = f.HintDone, f.DirtyHintDone
+		if n.PRSuggest != f.PRSuggest {
+			a.ownSwitchMoved(SuggestPR)
+		}
 		fetchWasOff := f.FetchOff
 		*f = n
 		a.emit(SettingsChanged{})

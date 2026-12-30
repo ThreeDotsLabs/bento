@@ -102,15 +102,26 @@ func (s *remEnvTypedShell) start(pane core.ID, sp core.Space, kind core.AgentKin
 		t.Env = append(t.Env, "BENTO_SESSION_ID="+l.SessionID)
 	}
 	t.Argv = append(t.Argv, mcp...)
+	answer := func(settings []string) {
+		t.Argv = append(t.Argv, settings...)
+		t.Argv = append(t.Argv, agent.ClaudeModelArgs(l.Model)...)
+		t.Argv = append(t.Argv, agent.ClaudeEffortArgs(l.Effort)...)
+		t.Argv = append(t.Argv, req.Args...)
+		done(t, nil)
+	}
 	if typedFlag(req.Args, "--settings") {
 		t.Note = "your --settings goes alone: Claude Code reads one --settings, so bento's hooks aren't added and this tab won't show claude's status"
-	} else {
-		t.Argv = append(t.Argv, settings...)
+		answer(nil)
+		return
 	}
-	t.Argv = append(t.Argv, agent.ClaudeModelArgs(l.Model)...)
-	t.Argv = append(t.Argv, agent.ClaudeEffortArgs(l.Effort)...)
-	t.Argv = append(t.Argv, req.Args...)
-	done(t, nil)
+	if !l.NoAsking {
+		answer(settings)
+		return
+	}
+	a.background(func() {
+		line := a.remEnvStatusLine(&sp, h.Name)
+		a.post(func() { answer(agent.NoWarning(remEnvTypedArgs(false, 0, line))) })
+	})
 }
 
 func remEnvServesTyped(caps []string) bool { return slices.Contains(caps, remenvapi.AgentsTyped) }

@@ -104,7 +104,7 @@ func (u *UI) PushFixConflictsCant(wt core.ID) string {
 
 func (u *UI) ShipDialogID() string { return u.dialog.id() }
 
-func (u *UI) ShipDialogTitle() string { return u.dialog.title() }
+func (u *UI) ShipDialogTitle() string { return u.dialogTitle(u.dialog) }
 
 func (u *UI) ShipDialogTag() event.Tag { return &u.dialog.tag }
 
@@ -287,6 +287,8 @@ func (u *UI) NoteOnSelection(gtx layout.Context, place uiview.NotePlace, sel str
 
 func (u *UI) ShipKindBody(c *shipview.ShipCtx, it core.ApprovalItem, r *uiview.ApprovalRow) layout.Widget {
 	switch spec := kindSpecOf(it.Kind); {
+	case it.Cannot != "":
+		return func(layout.Context) layout.Dimensions { return layout.Dimensions{} }
 	case spec.step != nil:
 		return func(gtx layout.Context) layout.Dimensions { return spec.step(u, gtx, c, it, r) }
 	case spec.row != nil:
@@ -580,38 +582,6 @@ func (u *UI) loadProposalForms(d *dialogState, sp core.Space) {
 	}
 }
 
-func (u *UI) proposalPageChanges(d *dialogState, sp core.Space) layout.Widget {
-	card, ok := u.ShownProposal()
-	if !ok {
-		return nil
-	}
-	var keys []string
-	for _, it := range card.Items {
-		ch, ok := core.SettingChangeOf(it)
-		if !ok || it.Off || ch.SpaceID != sp.ID || slices.Contains(keys, ch.Key) {
-			continue
-		}
-		github := ch.Key == "mac.github-reads" && d.spaceTab == uiview.SpaceTabGitHub
-		if uiview.TabOfKey(ch.Key) != d.spaceTab && !github {
-			continue
-		}
-		keys = append(keys, ch.Key)
-	}
-	if len(keys) == 0 {
-		return nil
-	}
-	return func(gtx layout.Context) layout.Dimensions {
-		p := u.NewSpacePage(d, sp)
-		children := []layout.FlexChild{layout.Rigid(u.Area("proposal-page-changes", u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.TextDim, kit.Plural(len(keys), "change", "changes")+" of the proposal on this page").Layout))}
-		for _, k := range keys {
-			r := uiview.SetRow{Key: k, Label: shipview.SettingName(sp.ID, k), NoTag: true}
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.SetRowView(gtx, p, r) }))
-		}
-		children = append(children, kit.Vspace(10))
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-	}
-}
-
 func (u *UI) besideColumn(gtx layout.Context) (image.Rectangle, bool) {
 	if !u.inProposal || !u.docks.shown(uiview.TwConcierge) {
 		return image.Rectangle{}, false
@@ -798,7 +768,7 @@ func (u *UI) NewSpaceProposalItems(gtx layout.Context, p *settingsview.SpacePage
 	if nameYours {
 		nameMore = u.YoursLine("name", "yours · the Concierge proposed "+kit.CmpOr(wasName, filepath.Base(p.Sp.Path)), useName)
 	}
-	proposedSheetRow(u, p, nameYours, uiview.SetRow{Id: "new-space-name", Label: "Name", Control: u.Field("field:name", "", ed, filepath.Base(p.Sp.Path), false), More: nameMore,
+	proposedSheetRow(u, p, nameYours, uiview.SetRow{Id: "new-space-name", Label: "Name", Control: u.FieldFor("field:name", "", ed, filepath.Base(p.Sp.Path), kit.FieldWords), More: nameMore,
 		Tag: func(gtx layout.Context) layout.Dimensions { return u.ProposalTag(gtx, "proposal-tag:name", nameYours) }})
 
 	p.Heading("new-space-cards", "How agents run here", "")

@@ -471,18 +471,18 @@ func issueStillAsStaged(it core.ApprovalItem, d forge.IssueDetail) error {
 	switch it.Param(core.GitParamAction) {
 	case core.IssueWordClose:
 		if d.State == "CLOSED" {
-			return stepError{err: fmt.Errorf("#%s was closed on %s since the row was staged", n, site), noRetry: true, retryWhy: "it is closed already"}
+			return stepError{err: fmt.Errorf("#%s was closed on %s since the card was made", n, site), noRetry: true, retryWhy: "it is closed already"}
 		}
 	case core.IssueWordReopen:
 		if d.State != "CLOSED" {
-			return stepError{err: fmt.Errorf("#%s was reopened on %s since the row was staged", n, site), noRetry: true, retryWhy: "it is open already"}
+			return stepError{err: fmt.Errorf("#%s was reopened on %s since the card was made", n, site), noRetry: true, retryWhy: "it is open already"}
 		}
 	case core.IssueWordEdit:
 		if was, ok := it.Params[core.IssueParamTitleWas]; ok && was != "" && was != d.Title {
-			return stepError{err: fmt.Errorf("#%s's title changed on %s since the row was staged (now %q)", n, site, d.Title), noRetry: true, stageAgain: "stage the edit again from what " + site + " has now"}
+			return stepError{err: fmt.Errorf("#%s's title changed on %s since the card was made (now %q)", n, site, d.Title), noRetry: true, stageAgain: "stage the edit again from what " + site + " has now"}
 		}
 		if was, ok := it.Params[core.IssueParamBodyWas]; ok && strings.TrimSpace(was) != strings.TrimSpace(d.Body) {
-			return stepError{err: fmt.Errorf("#%s's description changed on %s since the row was staged", n, site), noRetry: true, stageAgain: "stage the edit again from what " + site + " has now"}
+			return stepError{err: fmt.Errorf("#%s's description changed on %s since the card was made", n, site), noRetry: true, stageAgain: "stage the edit again from what " + site + " has now"}
 		}
 	}
 	return nil

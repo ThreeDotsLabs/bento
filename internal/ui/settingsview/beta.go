@@ -1,7 +1,6 @@
 package settingsview
 
 import (
-	"image/color"
 	"slices"
 
 	"gioui.org/layout"
@@ -50,9 +49,6 @@ func pageBeta(p uiview.SettingsPage) (core.BetaFeature, bool) {
 	return "", false
 }
 
-func (u *SettingsView) navBetaMark(gtx layout.Context, f core.BetaFeature, on bool, ink color.NRGBA) layout.Dimensions {
-	if !on {
-		ink = theme.BetaInk
-	}
-	return u.BetaMarkPlain(gtx, f, ink)
+func (u *SettingsView) navBetaMark(gtx layout.Context, f core.BetaFeature) layout.Dimensions {
+	return u.BetaMarkPlain(gtx, f, theme.BetaInk)
 }

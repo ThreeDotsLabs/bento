@@ -144,7 +144,7 @@ func (u *UI) lookMenuValue(gtx layout.Context, m *menus.Menu, id string, words l
 func (u *UI) cautionTop(gtx layout.Context, id string, w layout.Widget) layout.Dimensions {
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 3, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 2, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return u.Caution(gtx, id, kit.CautionSizeSmall)
 			})
 		}),
@@ -368,7 +368,7 @@ func worktreeLook(u *UI, x *uiview.RowView) lookParts {
 		p.sub = strings.Join(strings.Fields(w.Who+" "+w.WhoRest), " ")
 		p.caution = false
 	case core.InWorktree(it):
-		p.aside = "there already"
+		p.kind, p.aside = "Worktree", "there already"
 		p.sub = joinDot(core.KeepsWords(len(core.KeptFiles(it))), agent.Text)
 	case core.ByHand(it):
 		p.sub = kit.CmpOr(it.Param(core.ParamByHandWhy), it.Error)
@@ -401,7 +401,7 @@ func (u *UI) worktreeOnCardLook(gtx layout.Context, card core.ApprovalCard, it c
 		row.Check = asksheet.Check{Click: &r.Tick, On: !it.Off}
 	}
 	p := worktreeLook(u, x)
-	row.Value, row.Mono, row.Aside, row.Sub, row.Caution = p.value, p.mono, p.aside, p.sub, p.caution
+	row.Kind, row.Value, row.Mono, row.Aside, row.Sub, row.Caution = kit.CmpOr(p.kind, row.Kind), p.value, p.mono, p.aside, p.sub, p.caution
 	if it.Note != "" {
 		row.Sub = it.Note
 	}
@@ -750,7 +750,8 @@ func (u *UI) lookPushes(gtx layout.Context, card core.ApprovalCard, row core.App
 	if offer && signIn {
 		lines = append(lines, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.LinkSized(gtx, &r.SignIn, id+":sign-in", core.GitHubSignInLabel, theme.TextSizeNote)
+				gtx.Constraints.Min.X = 0
+				return u.SmallButton(gtx, &r.SignIn, id+":sign-in", core.GitHubSignInLabel, false)
 			})
 		}))
 	}
@@ -790,7 +791,8 @@ func (u *UI) pushesOpened(gtx layout.Context, card core.ApprovalCard, row core.A
 	if card.Open() {
 		lines = append(lines, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.LinkSized(gtx, &fold.CheckAgain, id+":check-again", "Check Again", theme.TextSizeSmall)
+				gtx.Constraints.Min.X = 0
+				return u.SmallButton(gtx, &fold.CheckAgain, id+":check-again", "Check Again", false)
 			})
 		}))
 	}

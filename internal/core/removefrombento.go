@@ -48,6 +48,7 @@ func (a *applier) dropFromBento(sp *Space, wt *Worktree, by string, tell bool) e
 	for _, id := range panes {
 		a.withdraw(id, "its worktree was removed from bento", a.now, false)
 	}
+	went := WaitingWentSays(a.s.WaitingIn(*wt))
 	agents := a.forgetWorktree(id)
 	a.emit(WorktreeTabsClosed{ID: id, AgentIDs: agents})
 	if i := slices.IndexFunc(a.s.Removed, func(r RemovedWorktree) bool { return r.Worktree.ID == id }); i >= 0 {
@@ -57,6 +58,10 @@ func (a *applier) dropFromBento(sp *Space, wt *Worktree, by string, tell bool) e
 		r.Worktree.RemoveOnMerge = nil
 	}
 	removed := *wt
+	body := FromBentoStays(removed.Branch, a.s.RemEnvLeftName(removed))
+	if went != "" {
+		body += " " + upperFirst(went) + "."
+	}
 	next := neighbour(sp, id).ID
 	childrenTakeItsPlace(sp, id)
 	sp.Worktrees = slices.DeleteFunc(sp.Worktrees, func(w Worktree) bool { return w.ID == id })
@@ -69,7 +74,7 @@ func (a *applier) dropFromBento(sp *Space, wt *Worktree, by string, tell bool) e
 		return nil
 	}
 	return a.apply(AddNotice{Notice: Notice{
-		Title: removed.DisplayName() + " removed from Bento", Body: FromBentoStays(removed.Branch, a.s.RemEnvLeftName(removed)),
+		Title: removed.DisplayName() + " removed from Bento", Body: body,
 		Info: true, Until: a.now.Add(FromBentoUndoFor),
 		Actions: []NoticeAction{{Label: "Undo", Cmd: UndoRemove{ID: id}}},
 	}})

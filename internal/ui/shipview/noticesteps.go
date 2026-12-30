@@ -6,6 +6,8 @@ func StepStateName(s core.StepState) string {
 	switch s {
 	case core.StepNow:
 		return "now"
+	case core.StepWaitsForYou:
+		return "waits"
 	case core.StepDone:
 		return "done"
 	case core.StepFailed:

@@ -268,6 +268,8 @@ type CommitRequested struct {
 	Message    string
 	Amend      bool
 	Push       bool
+	Typed      bool
+	Sentence   string
 }
 
 type PushRequested struct{ WorktreeID ID }
@@ -470,11 +472,8 @@ func (a *applier) applyChanges(cmd Command) error {
 		if wt == nil {
 			return NotFoundError{"worktree", c.WorktreeID}
 		}
-		if strings.TrimSpace(wt.Changes.Message) == "" && !wt.Changes.Amend {
-			return ValidationError{"commit message must not be empty"}
-		}
-		if wt.Changes.Committing() {
-			return ValidationError{"a commit is running in this worktree"}
+		if why := wt.Changes.commitRefused(wt.Changes.Message, wt.Changes.Amend); why != nil {
+			return why
 		}
 		a.emit(CommitRequested{WorktreeID: wt.ID, Message: wt.Changes.Message, Amend: wt.Changes.Amend, Push: c.Push})
 		return nil
@@ -483,16 +482,9 @@ func (a *applier) applyChanges(cmd Command) error {
 		if wt == nil {
 			return NotFoundError{"worktree", c.WorktreeID}
 		}
-		if msg := strings.TrimSpace(wt.Changes.Message); msg != "" {
-			h := remove(a.s.Settings.CommitMessages, msg)
-			h = append([]string{msg}, h...)
-			if len(h) > CommitMessageHistory {
-				h = h[:CommitMessageHistory]
-			}
-			a.s.Settings.CommitMessages = h
-		}
+		a.keepMessage(wt.Changes.Message)
 		wt.Changes.Message, wt.Changes.Amend = "", false
-		wt.Changes.Pinned, wt.Changes.From, wt.Changes.By, wt.Changes.ProposedMessage, wt.Changes.UserPinned = nil, "", "", "", false
+		wt.Changes.setPins(DraftPins{})
 		wt.Changes.Unticked, wt.Changes.UntickedHunks, wt.Changes.Included = nil, nil, nil
 		wt.Changes.LeftOut = nil
 		for _, p := range c.LeftOut {

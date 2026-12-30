@@ -323,7 +323,27 @@ func pushFailedName(kind string, res gitdiff.PushResult, f pushFacts) string {
 	case res.Rejected:
 		return "Rejected before anything was sent"
 	}
+	if kind == core.PushStepConnect {
+		if name := connectedBut(gitText(res.Output, res.Err), cmp.Or(f.host, f.remoteName())); name != "" {
+			return name
+		}
+	}
 	return pushStepName(kind, core.StepFailed, f)
+}
+
+func connectedBut(out, host string) string {
+	switch trouble, _ := signInTroubleOf(out); trouble {
+	case signInNone:
+		return "No password for " + host
+	case signInRefusedPassword, signInSSHKey, signInSSO:
+		return host + " refused the sign-in"
+	case signInNoAccess:
+		return "No write access on " + host
+	}
+	if _, kind := remoteReason(out); kind == remoteRepositoryNotFound {
+		return host + " has no such repository"
+	}
+	return ""
 }
 
 const hookPromptLines = 60
@@ -359,8 +379,12 @@ func (a *App) pushWebLink(wtID core.ID) (label, url string) {
 	f := a.forgeFor(s.list.Repo)
 	w := f.Words()
 	other := f.isOther()
+	owner := ""
+	if wt.PushTo().Here() {
+		owner = s.list.Repo.Owner
+	}
 	for _, pr := range s.list.PRs {
-		if pr.HeadRef == wt.Branch {
+		if pr.HeadIs(wt.Branch, owner) {
 			url := fmt.Sprintf("%s/pull/%d", s.list.Repo.URL(), pr.Number)
 			if other && pr.URL != "" {
 				url = pr.URL

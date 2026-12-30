@@ -28,7 +28,7 @@ func (u *ShipView) ShipPullBody(gtx layout.Context, c *ShipCtx, it core.Approval
 		})
 	}
 	if s.Pull.ByBento && c.Card.Open() {
-		added := "Added by bento: " + t + " has commits the branch lacks, and a plain push would be refused."
+		added := "Added by bento: " + t + " has commits not on this branch, and a plain push would be refused."
 		if s.Pull.DuringRun {
 			added = "Added by bento: " + t + " moved during the run."
 		}

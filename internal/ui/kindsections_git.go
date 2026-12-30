@@ -31,7 +31,7 @@ var (
 	prTitleSection = rowSection{name: "title", field: core.GitParamTitle, whole: true, shows: func(_ *UI, _ core.ApprovalCard, it core.ApprovalItem) bool {
 		return slices.Contains(it.Editable, core.GitParamTitle)
 	}, full: func(u *UI, gtx layout.Context, x *uiview.RowView) layout.Dimensions {
-		return u.rowField(gtx, x, uiview.ParamField{Key: core.GitParamTitle, Label: "Title"})
+		return u.rowField(gtx, x, uiview.ParamField{Key: core.GitParamTitle, Label: "Title", Words: true})
 	}}
 	prBodySection = rowSection{name: "description", field: core.GitParamBody, whole: true, shows: func(_ *UI, _ core.ApprovalCard, it core.ApprovalItem) bool {
 		return slices.Contains(it.Editable, core.GitParamBody)

@@ -37,16 +37,17 @@ func (u *UI) liveOf(h core.RemEnv) remenv.SetupLive {
 	return live
 }
 
-func markGlyph(m remenv.LineMark) (string, kit.Colour) {
+func (u *UI) lineMark(m remenv.LineMark) layout.Widget {
+	mark := kit.StepToCome
 	switch m.State {
 	case remenv.LineDone:
-		return "✓", uiview.SbGreen()
+		mark = kit.StepDone
 	case remenv.LineFailed:
-		return "✕", settingsview.SbRed()
+		mark = kit.StepFailed
 	case remenv.LineUnseen:
-		return "·", theme.TextDim
+		return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "·").Layout
 	}
-	return "○", theme.TextDim
+	return u.StepMarkOn(theme.TextSizeNote, mark)
 }
 
 func markInk(m remenv.LineMark) kit.Colour {
@@ -68,12 +69,12 @@ func (u *UI) checkedLine(w remenv.LinesWait) layout.Widget {
 			u.WakeAt(gtx.Now.Add(time.Second))
 		}
 		var text string
-		ink := theme.Text
+		failed := false
 		switch {
 		case w.Looking:
 			text, next = "Checking…", ""
 		case w.LookErr != "":
-			text, ink = "✕ Couldn't look at "+u.now.Format("15:04")+": "+w.LookErr, settingsview.SbRed()
+			text, failed = "Couldn't look at "+u.now.Format("15:04")+": "+w.LookErr, true
 		case !w.Checked.IsZero():
 			text = remenv.CheckedWords(w.Checked, w.Marks)
 		}
@@ -85,7 +86,10 @@ func (u *UI) checkedLine(w remenv.LinesWait) layout.Widget {
 				if text == "" {
 					return layout.Dimensions{}
 				}
-				return u.para("remenv:checked", text, ink)(gtx)
+				if failed {
+					return u.failedPara("remenv:checked", text)(gtx)
+				}
+				return u.para("remenv:checked", text, theme.Text)(gtx)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if next == "" {
@@ -231,7 +235,7 @@ func (u *UI) askAgentPanel(sp core.Space, wt core.Worktree, task string, ls *rem
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(u.dimPara("remenv:agent-where", "bento opens a new agent tab in "+wt.DisplayName()+" of "+sp.Name+" with this task. It reads and proposes lines; nothing runs on the remote environment.")),
 					kit.Vspace(8),
-					layout.Rigid(u.Area("remenv:agent-task", u.wrapText(theme.FontMono, theme.TextSizeNote, theme.Text, task))),
+					layout.Rigid(u.Area("remenv:agent-task", u.wrapText(theme.FontUI, theme.TextSizeNote, theme.Text, task))),
 					kit.Vspace(10),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
@@ -258,20 +262,23 @@ func (u *UI) pasteRootSaw(h core.RemEnv, ls *remEnvLinesState) layout.Widget {
 		case text == "":
 			reading = u.dimPara("remenv:paste-note", "What root's terminal said, pasted here, stays on this Mac. bento reads the errors it knows.")
 		case r.Known:
-			reading = u.para("remenv:paste-reading", "✕ "+r.Sentence(), settingsview.SbRed())
+			reading = u.failedPara("remenv:paste-reading", r.Sentence())
 		default:
 			reading = u.dimPara("remenv:paste-reading", "bento doesn't recognize this error. Ask an Agent… sends what bento read of "+h.Name+".")
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(u.Field("remenv:paste", "", &ls.paste, "Paste the output of the block here", false)),
+			layout.Rigid(u.FieldFor("remenv:paste", "", &ls.paste, "Paste the output of the block here", kit.FieldCodeAsked)),
 			kit.Vspace(6),
 			layout.Rigid(reading),
 		)
 	}
 }
 
-func (u *UI) rootRan(h core.RemEnv, w remenv.LinesWait) layout.Widget {
+func (u *UI) rootRan(h core.RemEnv, w remenv.LinesWait, s *remEnvTabState) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
+		if s.rootCopy.Clicked(gtx) {
+			u.pendingCopy = said.Scrub(w.RootOut)
+		}
 		if !w.RootRunning && w.RootOut == "" && w.RootErr == "" {
 			return layout.Dimensions{}
 		}
@@ -280,19 +287,21 @@ func (u *UI) rootRan(h core.RemEnv, w remenv.LinesWait) layout.Widget {
 			head += " · running"
 			u.WakeAt(gtx.Now.Add(time.Second))
 		}
+		out := kit.Term{ID: "remenv:root-term", CopyID: "remenv:root-copy", Lines: u.Area("remenv:root-out", u.TermLabel(said.Tail(w.RootOut, 12)).Layout)}
+		if !w.RootRunning && w.RootOut != "" {
+			out.Copy = &s.rootCopy
+		}
 		children := []layout.FlexChild{
 			layout.Rigid(u.dimPara("remenv:root-head", head)),
 			kit.Vspace(6),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.Box(gtx, theme.BorderLight, theme.Bg, func(gtx layout.Context) layout.Dimensions {
-					return layout.UniformInset(10).Layout(gtx, u.Area("remenv:root-out", u.wrapText(theme.FontMono, theme.TextSizeNote, theme.Text, said.Tail(w.RootOut, 12))))
-				})
+				return u.TermBlock(gtx, out)
 			}),
 		}
 		if r := remenv.ReadRootSaw(w.RootOut); r.Known {
-			children = append(children, kit.Vspace(6), layout.Rigid(u.para("remenv:root-reading", "✕ "+r.Sentence(), settingsview.SbRed())))
+			children = append(children, kit.Vspace(6), layout.Rigid(u.failedPara("remenv:root-reading", r.Sentence())))
 		} else if w.RootErr != "" {
-			children = append(children, kit.Vspace(6), layout.Rigid(u.para("remenv:root-err", "✕ "+w.RootErr, settingsview.SbRed())))
+			children = append(children, kit.Vspace(6), layout.Rigid(u.failedPara("remenv:root-err", w.RootErr)))
 		}
 		return layout.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)

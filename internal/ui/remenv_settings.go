@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"slices"
+
 	"gioui.org/layout"
 	"gioui.org/widget"
 
@@ -19,6 +21,25 @@ func (u *UI) DrawConciergeTerm(gtx layout.Context, t uiview.Terminal) layout.Dim
 }
 
 func (u *UI) RefocusConcierge() { u.Term.Refocus = core.CallerConcierge }
+
+func (u *UI) ConciergeKeysAsked() bool {
+	if u.Term.Refocus != core.CallerConcierge || u.focusArea != uiview.AreaConcierge || u.Modal() != "" {
+		return false
+	}
+	u.Term.Refocus = ""
+	return true
+}
+
+func (u *UI) SuggestionsKey() string {
+	if u.focusArea != uiview.AreaConcierge || len(u.balloonKeys.stops) > 0 || u.Concierge.SuggestionsKeyed() {
+		return ""
+	}
+	a := u.balloonChordAction()
+	if a == "" {
+		return ""
+	}
+	return u.Hint(a)
+}
 
 func (u *UI) PaneAskCount(paneID core.ID, home uiview.PromptHome) int {
 	return len(u.PaneAsksOf(paneID, home).Items)
@@ -53,7 +74,12 @@ func (u *UI) ShownDialog() settingsview.SettingsDialog {
 	return u.dialog
 }
 
-func (u *UI) SetDialog(d settingsview.SettingsDialog) { u.dialog = d.(*dialogState) }
+func (u *UI) SetDialog(d settingsview.SettingsDialog) {
+	u.dialog = d.(*dialogState)
+	if u.dialog.kind == uiview.DialogNone {
+		u.stacked = slices.DeleteFunc(u.stacked, func(s stackedDialog) bool { return s.d.isDraft() })
+	}
+}
 
 func (u *UI) NewDialog(kind uiview.DialogKind, target core.ID) settingsview.SettingsDialog {
 	return &dialogState{kind: kind, target: target}
@@ -92,7 +118,6 @@ func (d *dialogState) SetDraft(v *settingsview.NewSpaceDraft) { d.draft = v }
 func (d *dialogState) NameField() *widget.Editor              { return &d.name }
 func (d *dialogState) PathField() *widget.Editor              { return &d.path }
 func (d *dialogState) BodyList() *widget.List                 { return &d.bodyList }
-func (d *dialogState) CopyPlan() *widget.Clickable            { return &d.copyPlan }
 func (d *dialogState) Repo() *worktree.Repo                   { return &d.repo }
 func (d *dialogState) SaveFor() *uiview.SaveForChoice         { return &d.saveFor }
 func (d *dialogState) Agent() *settingsview.AgentForm         { return &d.agent }
@@ -109,15 +134,17 @@ func (u *UI) SpaceTeamWaitLine(gtx layout.Context, d settingsview.SettingsDialog
 	return u.teamWaitLine(gtx, d.(*dialogState), sp)
 }
 
-func (u *UI) SpaceProposalChanges(d settingsview.SettingsDialog, sp core.Space) layout.Widget {
-	return u.proposalPageChanges(d.(*dialogState), sp)
-}
-
 func (u *UI) ConciergeInColumn() bool { return u.columnOf(uiview.TwConcierge) != nil }
 
 func (u *UI) ReposKnown() bool { return u.repos != nil }
 
-func (u *UI) InspectRepoAt(path string) (worktree.Repo, error) { return u.repos.Inspect(path) }
+func (u *UI) InspectRepoAt(path string) (worktree.Repo, error) {
+	repo, err := u.repos.Inspect(path)
+	if err == nil && u.fsys != nil && worktree.IsHome(u.fsys, path, repo.Real) {
+		return worktree.Repo{}, worktree.ErrHome
+	}
+	return repo, err
+}
 
 func (u *UI) AgentSourceSet() bool { return u.agentSrc != nil }
 

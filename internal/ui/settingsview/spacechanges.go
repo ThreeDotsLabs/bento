@@ -144,7 +144,7 @@ func (u *SettingsView) changesTrack(gtx layout.Context, c *githubCell, id string
 		whys = make([]string, len(c.segs))
 		whys[greyed] = why
 	}
-	return u.levelTrackIn(gtx, c.segs[:], nil, c.ids[:], LevelWords[:], on, kit.ArrowMoves, id, nil, whys)
+	return u.levelTrackIn(gtx, c.segs[:], nil, c.ids[:], LevelWords[:], on, kit.ArrowMoves, id, nil, whys, nil)
 }
 
 func (u *SettingsView) changesTrackW(gtx layout.Context) int {
@@ -220,7 +220,19 @@ func (u *SettingsView) changesHead(gtx layout.Context, col, trackW int) layout.D
 
 func (u *SettingsView) changesRowView(gtx layout.Context, r changesRow, trackW int) layout.Dimensions {
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	col := func(w layout.Widget) layout.Widget {
+	col := func(w, note layout.Widget) layout.Widget {
+		track := w
+		if note != nil {
+			w = func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(track),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.X, gtx.Constraints.Max.X = 0, trackW
+						return layout.Inset{Left: 6, Top: 2}.Layout(gtx, note)
+					}),
+				)
+			}
+		}
 		return func(gtx layout.Context) layout.Dimensions {
 			if w == nil {
 				return u.changesDash(gtx, trackW)
@@ -257,7 +269,7 @@ func (u *SettingsView) changesRowView(gtx layout.Context, r changesRow, trackW i
 								gtx.Constraints.Min.X, gtx.Constraints.Max.X = c, c
 								return u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, word).Layout(gtx)
 							}),
-							layout.Rigid(col(w)),
+							layout.Rigid(col(w, nil)),
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								if note == nil {
 									return layout.Dimensions{}
@@ -284,21 +296,9 @@ func (u *SettingsView) changesRowView(gtx layout.Context, r changesRow, trackW i
 						return name(gtx)
 					}),
 					kit.Hspace(theme.PadSmall),
-					layout.Rigid(col(r.read)),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if r.readNote == nil {
-							return layout.Dimensions{}
-						}
-						return layout.Inset{Left: 8}.Layout(gtx, r.readNote)
-					}),
+					layout.Rigid(col(r.read, r.readNote)),
 					kit.Hspace(changesGap),
-					layout.Rigid(col(r.write)),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						if r.note == nil {
-							return layout.Dimensions{}
-						}
-						return layout.Inset{Left: 8}.Layout(gtx, r.note)
-					}),
+					layout.Rigid(col(r.write, r.note)),
 				)
 			}),
 			layout.Rigid(lines),
@@ -326,7 +326,10 @@ func (u *SettingsView) changesName(name, sub string, mono bool) layout.Widget {
 		if mono {
 			font = theme.FontMono
 		}
-		n := u.Label(font, theme.TextSizeNote, theme.Text, name)
+		n := u.Label(font, theme.TextSize, theme.Text, name)
+		if mono {
+			n.TextSize = theme.TextSizeMono
+		}
 		n.MaxLines, n.WrapPolicy = 0, text.WrapWords
 		if sub == "" {
 			return n.Layout(gtx)
@@ -334,9 +337,7 @@ func (u *SettingsView) changesName(name, sub string, mono bool) layout.Widget {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(n.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, sub)
-				l.MaxLines = 0
-				return l.Layout(gtx)
+				return u.NoteColour(sub, theme.TextDim)(gtx)
 			}),
 		)
 	}
@@ -344,17 +345,13 @@ func (u *SettingsView) changesName(name, sub string, mono bool) layout.Widget {
 
 func (u *SettingsView) changesLine(id, words string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, words)
-		l.MaxLines = 0
-		return kit.LabelledBox(id, l.Layout)(gtx)
+		return kit.LabelledBox(id, u.NoteColour(words, theme.TextDim))(gtx)
 	}
 }
 
 func (u *SettingsView) changesNote(id, words string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, words)
-		l.MaxLines = 0
-		return u.Area(id, l.Layout)(gtx)
+		return u.Area(id, u.NoteColour(words, theme.TextDim))(gtx)
 	}
 }
 
@@ -411,15 +408,17 @@ func githubWriteOff(space string, area core.GitHubArea) string {
 	return "Agents in " + space + " are told not to propose " + what + "."
 }
 
-func githubOutside(space string) string { return "outside " + space + ": a change always asks" }
+func githubOutside(space string) string {
+	return "A change to a repository that isn't " + uiview.PossessiveOf(space) + " own always asks."
+}
 
-const githubWriteFoot = "Write: Code is a push of the agent's branch · Pull requests are opened as drafts · Issues and pull requests include comments."
+const githubWriteFoot = "A write to Code is a push of the agent's branch. Pull requests are opened as drafts. Issues and pull requests include comments."
 
 func changesAlways(space string) [3][2]string {
 	return [3][2]string{
-		{"Force Push · removing a worktree or an agent", "can't be put back"},
-		{"Another space · a repository that isn't " + space + "'s", "outside " + space},
-		{oswords.Say("Permissions · settings that loosen · commands on this Mac"), "gives the agent more"},
+		{"Force Push, removing a worktree or an agent", "Can't be put back"},
+		{"Another space, a repository that isn't " + space + "'s", "Outside " + space},
+		{oswords.Say("Permissions, settings that loosen, commands on this Mac"), "Gives the agent more"},
 	}
 }
 
@@ -428,7 +427,7 @@ func (u *SettingsView) permsBentoElems(f *SpaceMCPForm, sp *core.Space) {
 	add := func(e uiview.PermElem) { v.Elems = append(v.Elems, e) }
 	add(uiview.PermElem{Kind: elemPageHead, Id: "perms-head:bento", Text: "bento", Sub: "bento's own tools"})
 	add(uiview.PermElem{Kind: elemLead, Id: "perms-lead:bento", Text: "What agents in " + sp.Name + " change in bento itself: worktrees, agents, tabs.", Top: 2})
-	add(uiview.PermElem{Kind: elemChangesRow, Id: PermBentoRow, Server: PermChosenBento, Text: "In bento · worktrees, agents, tabs", Head: true, Tool: -1})
+	add(uiview.PermElem{Kind: elemChangesRow, Id: PermBentoRow, Server: PermChosenBento, Text: "In bento: worktrees, agents, tabs", Head: true, Tool: -1})
 	group := bentoGroupLevel(f.changes)
 	hidden := 0
 	for i, t := range bentoTools {
@@ -460,7 +459,7 @@ func (u *SettingsView) permsChangesAllElems(f *SpaceMCPForm, sp *core.Space) {
 	for _, s := range v.Servers {
 		add(uiview.PermElem{Kind: elemChangesRow, Id: "perms-changes:server:" + s.Key, Server: s.Key, Text: s.Name})
 	}
-	add(uiview.PermElem{Kind: elemNote, Id: "perms-note:one-tool-apart", Text: "A server's page sets one tool apart."})
+	add(uiview.PermElem{Kind: elemNote, Id: "perms-note:one-tool-apart", Text: "To set one tool apart, open its server in the list."})
 }
 
 func (u *SettingsView) permsChangesRow(gtx layout.Context, f *SpaceMCPForm, sp core.Space, v *uiview.PermsView, statuses []uiview.McpStatus, e *uiview.PermElem, part wellPart) layout.Dimensions {
@@ -470,7 +469,7 @@ func (u *SettingsView) permsChangesRow(gtx layout.Context, f *SpaceMCPForm, sp c
 	case e.Server == PermChosenBento && f.Perms.Chosen == PermChosenBento:
 		r = u.bentoRow(f, sp, e, r)
 	case e.Server == PermChosenBento:
-		r.name = u.changesName("bento", "worktrees, agents, tabs", false)
+		r.name = u.changesName("bento", "Worktrees, agents, tabs", false)
 		r = u.bentoGroupCols(f, sp, e.Id, r)
 	case e.Server == PermChosenGitHub:
 		r = u.githubAllRow(f, sp, e, r)
@@ -513,10 +512,17 @@ func (u *SettingsView) bentoGroupCols(f *SpaceMCPForm, sp core.Space, id string,
 	on := bentoGroupLevel(f.changes)
 	c := f.track(id + ":write")
 	r.write = func(gtx layout.Context) layout.Dimensions {
-		return u.changesTrack(gtx, c, id+":write", on, -1, "", func(i int) { f.stageBentoGroup(changeAnswers[i]) })
+		return u.changesTrack(gtx, c, id+":write", on, -1, "", func(i int) {
+			row := []string{"bento", "In bento", "Write"}
+			if f.Perms.Chosen != PermChosenBento {
+				row = []string{"All servers", "bento", "Write"}
+			}
+			u.saysLevel(sp, false, levelWord(on), LevelWords[i], row...)
+			f.stageBentoGroup(changeAnswers[i])
+		})
 	}
 	if on < 0 {
-		r.note = u.changesNote("perms-mixed:"+id, "mixed")
+		r.note = u.changesNote("perms-mixed:"+id, "Mixed")
 	}
 	if on == 2 {
 		r.caution = id
@@ -536,10 +542,13 @@ func (u *SettingsView) bentoRow(f *SpaceMCPForm, sp core.Space, e *uiview.PermEl
 	r.name = u.changesName(t.name, "", true)
 	c := f.track(e.Id + ":write")
 	r.write = func(gtx layout.Context) layout.Dimensions {
-		return u.changesTrack(gtx, c, e.Id+":write", on, -1, "", func(i int) { f.stageBentoTool(t, changeAnswers[i]) })
+		return u.changesTrack(gtx, c, e.Id+":write", on, -1, "", func(i int) {
+			u.saysLevel(sp, false, levelWord(on), LevelWords[i], "bento", t.name, "Write")
+			f.stageBentoTool(t, changeAnswers[i])
+		})
 	}
 	if on < 0 {
-		r.note = u.changesNote("perms-mixed:"+e.Id, "mixed")
+		r.note = u.changesNote("perms-mixed:"+e.Id, "Mixed")
 	}
 	if on == 2 && f.changes.InBento != core.GrantYes {
 		r.caution = e.Id
@@ -578,16 +587,22 @@ func (u *SettingsView) serverAllRow(f *SpaceMCPForm, sp core.Space, s *uiview.Pe
 	}
 	rc, wc := f.track(id+":read"), f.track(id+":write")
 	r.read = func(gtx layout.Context) layout.Dimensions {
-		return u.changesTrack(gtx, rc, id+":read", read, -1, "", func(i int) { set([]int{ro}, i) })
+		return u.changesTrack(gtx, rc, id+":read", read, -1, "", func(i int) {
+			u.saysLevel(sp, project, levelWord(read), LevelWords[i], "All servers", s.Name, "Read")
+			set([]int{ro}, i)
+		})
 	}
 	r.write = func(gtx layout.Context) layout.Dimensions {
-		return u.changesTrack(gtx, wc, id+":write", write, -1, "", func(i int) { set(writes, i) })
+		return u.changesTrack(gtx, wc, id+":write", write, -1, "", func(i int) {
+			u.saysLevel(sp, project, levelWord(write), LevelWords[i], "All servers", s.Name, "Write")
+			set(writes, i)
+		})
 	}
 	if read < 0 {
-		r.readNote = u.changesNote("perms-mixed:"+id+":read", "mixed")
+		r.readNote = u.changesNote("perms-mixed:"+id+":read", "Mixed")
 	}
 	if write < 0 {
-		r.note = u.changesNote("perms-mixed:"+id, "mixed")
+		r.note = u.changesNote("perms-mixed:"+id, "Mixed")
 	}
 	if write == 2 {
 		r.caution = id
@@ -608,12 +623,12 @@ func (u *SettingsView) githubAllRow(f *SpaceMCPForm, sp core.Space, e *uiview.Pe
 			f.Perms.Choose(PermChosenGitHub)
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, "github").Layout),
+			layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, "github").Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "per repository on ").Layout),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Per repository, on ").Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.LinkWith(gtx, link, "link:perms-github-page", "its page ›", theme.TextSizeSmall, theme.TextDim, theme.Text, theme.Text)
+						return u.LinkWith(gtx, link, "link:perms-github-page", "its page ›", theme.TextSizeNote, theme.TextDim, theme.Text, theme.Text)
 					}),
 				)
 			}),
@@ -622,16 +637,26 @@ func (u *SettingsView) githubAllRow(f *SpaceMCPForm, sp core.Space, e *uiview.Pe
 	read, write := g.allLevels()
 	rc, wc := f.track(e.Id+":read"), f.track(e.Id+":write")
 	r.read = func(gtx layout.Context) layout.Dimensions {
-		return u.changesTrack(gtx, rc, e.Id+":read", read, -1, "", func(i int) { g.setAllReads(githubAnswers[i]) })
+		return u.changesTrack(gtx, rc, e.Id+":read", read, -1, "", func(i int) {
+			u.saysLevel(sp, false, levelWord(read), LevelWords[i], "All servers", "github", "Read")
+			g.setAllReads(githubAnswers[i])
+		})
 	}
 	r.write = func(gtx layout.Context) layout.Dimensions {
-		return u.changesTrack(gtx, wc, e.Id+":write", write, -1, "", func(i int) { g.setAllWrites(githubAnswers[i]) })
+		return u.changesTrack(gtx, wc, e.Id+":write", write, -1, "", func(i int) {
+			now := LevelWords[i]
+			if githubAnswers[i] == core.GrantYes {
+				now += " in " + sp.Name + "'s own repos"
+			}
+			u.saysLevel(sp, false, levelWord(write), now, "All servers", "github", "Write")
+			g.setAllWrites(githubAnswers[i])
+		})
 	}
 	if read < 0 {
-		r.readNote = u.changesNote("perms-mixed:"+e.Id+":read", "mixed")
+		r.readNote = u.changesNote("perms-mixed:"+e.Id+":read", "Mixed")
 	}
 	if write < 0 {
-		r.note = u.changesNote("perms-mixed:"+e.Id, "mixed")
+		r.note = u.changesNote("perms-mixed:"+e.Id, "Mixed")
 	}
 	return r
 }
@@ -722,7 +747,7 @@ func (u *SettingsView) permsPageHead(gtx layout.Context, e *uiview.PermElem) lay
 			if e.Sub == "" {
 				return layout.Dimensions{}
 			}
-			return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, e.Sub).Layout)
+			return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, e.Sub).Layout)
 		}),
 	)
 }

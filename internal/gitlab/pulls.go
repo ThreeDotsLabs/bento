@@ -3,7 +3,6 @@ package gitlab
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -275,12 +274,7 @@ func (c *Client) branchHead(h headCommit, merged []string) forge.BranchHead {
 	return b
 }
 
-func detailQuery(stack bool) string {
-	s := ""
-	if stack {
-		s = ` stack{iid title state draft sourceBranch targetBranch detailedMergeStatus}`
-	}
-	return `query glDetail($path:ID!,$iid:String!){
+const detailQuery = `query glDetail($path:ID!,$iid:String!){
   currentUser{username}
   project(fullPath:$path){
     onlyAllowMergeIfPipelineSucceeds mergeRequestsFfOnlyEnabled
@@ -293,11 +287,11 @@ func detailQuery(stack bool) string {
       headPipeline{id status source failureReason jobs(first:100,retried:false){count pageInfo{hasNextPage endCursor} nodes{` + jobFields + `}}}
       commits(first:100){nodes{sha shortId title committedDate authorName author{username}}}
       notes(filter:ONLY_ACTIVITY,first:100){nodes{id body createdAt author{username} systemNoteMetadata{action}}}
-      resourceLabelEvents(first:100){nodes{action createdAt user{username} label{title}}}` + s + `
+      resourceLabelEvents(first:100){nodes{action createdAt user{username} label{title}}}
+      stack{iid title state draft sourceBranch targetBranch detailedMergeStatus}
     }
   }
 }`
-}
 
 type stackEntry struct {
 	IID                 string `json:"iid"`
@@ -433,12 +427,7 @@ func (c *Client) PRDetail(ctx context.Context, repo forge.Repo, number int) (for
 		} `json:"project"`
 	}
 	vars := map[string]any{"path": project, "iid": strconv.Itoa(number)}
-	err := c.graphQL(ctx, detailQuery(true), vars, &out)
-	if e := (*forge.Error)(nil); errors.As(err, &e) && strings.Contains(e.Message, "'stack'") {
-		out.Project = nil
-		err = c.graphQL(ctx, detailQuery(false), vars, &out)
-	}
-	if err != nil {
+	if err := c.graphQL(ctx, detailQuery, vars, &out); err != nil {
 		return forge.Detail{}, err
 	}
 	if out.Project == nil {

@@ -1,17 +1,20 @@
 package ui
 
 import (
+	"image"
 	"strconv"
 	"strings"
 
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
-	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 func taskBudgetPicks() []string {
@@ -93,37 +96,100 @@ func (f *taskField) stepBudget(delta int) {
 	}
 }
 
-func (u *UI) taskSignInProblem(f *taskField) (core.Account, string) {
-	if f.cont != nil {
-		return core.Account{}, ""
+func (u *UI) taskSignInPlace(f *taskField) core.SignInPlace {
+	if h, ok := u.taskPickedRemEnv(f); ok {
+		return core.SignInOnRemEnv(h.ID)
 	}
+	if u.taskSandboxShown(f) != core.SandboxNone {
+		return core.SignInSandboxes
+	}
+	return core.SignInThisMac
+}
+
+func (u *UI) taskSignInNeed(f *taskField) (core.Account, settingsview.SignInNeed, bool) {
 	acc, ok := u.taskAccount(f)
-	if !ok {
-		return core.Account{}, ""
+	if !ok || f.cont != nil || u.taskNeedsAgent(f) {
+		return core.Account{}, settingsview.SignInNeed{}, false
 	}
-	return acc, u.SignInProblem(acc.ID)
+	need, ok := u.SignInNeedAt(acc, u.taskSignInPlace(f), core.SignInFromUnsaid)
+	return acc, need, ok
+}
+
+func (u *UI) taskSignInFirst(f *taskField) core.Command {
+	_, need, ok := u.taskSignInNeed(f)
+	if !ok || !need.Missing || u.taskProblem(f) != SignInRefusedWhy {
+		return nil
+	}
+	return need.SignIn
+}
+
+type signInSlot struct {
+	account core.ID
+	place   core.SignInPlace
+	held    bool
+}
+
+func (u *UI) taskSignInSlot(f *taskField, acc core.Account, shown bool) bool {
+	place := u.taskSignInPlace(f)
+	if f.signInSlot.account != acc.ID || f.signInSlot.place != place {
+		unread := place == core.SignInThisMac && !u.SignInLooked(acc.ID)
+		f.signInSlot = signInSlot{account: acc.ID, place: place, held: f.first.owedBy != "" && unread}
+	}
+	f.signInSlot.held = f.signInSlot.held || shown
+	return f.signInSlot.held
 }
 
 func (u *UI) taskAccountLine(f *taskField) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		acc, why := u.taskSignInProblem(f)
-		if why == "" {
+		acc, need, ok := u.taskSignInNeed(f)
+		if f.cont != nil || !u.taskSignInSlot(f, acc, ok) {
 			return layout.Dimensions{}
 		}
 		return layout.Inset{Top: asksheet.Gap / 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(kit.LabelledBox("task-account", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Account · "+acc.Name).Layout)),
-				kit.Hspace(theme.Pad),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, "● "+uiview.UpperFirst(why))
-					l.MaxLines = 2
-					return kit.LabelledBox("task-account-why", l.Layout)(gtx)
-				}),
-				kit.Hspace(theme.Pad),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.ButtonWith(gtx, &f.signIn, "btn:task-sign-in", kit.ButtonPrimary, kit.ButtonRegular, chordContent(u, "Sign In…", "", kit.ButtonPrimary))
-				}),
-			)
+			gtx.Constraints.Min.Y = gtx.Dp(signInRowTall)
+			if !ok {
+				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, gtx.Constraints.Min.Y)}
+			}
+			return u.taskSignInRow(gtx, f, acc, need)
 		})
 	}
+}
+
+const signInRowTall = 28
+
+func (u *UI) taskSignInRow(gtx layout.Context, f *taskField, acc core.Account, need settingsview.SignInNeed) layout.Dimensions {
+	words, ink := need.Words, theme.TextDim
+	var row []layout.FlexChild
+	if need.Missing {
+		if acc.Name == core.TerminalAccountName {
+			words = strings.TrimSuffix(oswords.Say(words), oswords.Say(" on this Mac"))
+		}
+		ink = theme.Danger
+		row = append(row, layout.Rigid(kit.LabelledBox("task-account", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Account · "+acc.Name).Layout)), kit.Hspace(theme.Pad),
+			layout.Rigid(u.OnLine(theme.TextSizeSmall, theme.DotSmall, func(gtx layout.Context) layout.Dimensions {
+				return u.DotSized(gtx, core.Blocked, false, theme.DotSmall)
+			})), kit.Hspace(theme.PadSmall+1))
+	}
+	row = append(row, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+		l := u.Label(theme.FontUI, theme.TextSizeSmall, ink, words)
+		l.MaxLines = 2
+		return kit.LabelledBox("task-account-why", l.Layout)(gtx)
+	}))
+	if need.SignIn != nil {
+		row = append(row, kit.Hspace(theme.Pad), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			kind, chord := kit.ButtonPlain, ""
+			if need.Missing {
+				kind = kit.ButtonPrimary
+			}
+			if u.taskSignInFirst(f) != nil {
+				chord = keymap.Spell("↩")
+			}
+			return u.ButtonWith(gtx, &f.signIn, "btn:task-sign-in", kind, kit.ButtonRegular, chordContent(u, "Sign In…", chord, kind))
+		}))
+	}
+	tall := gtx.Constraints.Min.Y
+	gtx.Constraints.Min.Y = 0
+	dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, row...)
+	dims.Size.Y = max(dims.Size.Y, tall)
+	return dims
 }

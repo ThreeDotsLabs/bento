@@ -7,7 +7,6 @@ import (
 	"image"
 	"io"
 	"path/filepath"
-	"strconv"
 	"sync"
 	"time"
 
@@ -22,11 +21,13 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/fswatch"
 	"github.com/ThreeDotsLabs/bento/internal/git"
+	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/helper"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
 	"github.com/ThreeDotsLabs/bento/internal/outside"
+	"github.com/ThreeDotsLabs/bento/internal/search/filelist"
 	"github.com/ThreeDotsLabs/bento/internal/usagerec"
 )
 
@@ -70,11 +71,14 @@ type World struct {
 	PickedProgram             func(word string) string
 	FindProgram               func(word string) string
 	RunInstall                func(ctx context.Context, line string, env []string, out io.Writer) error
+	RunClone                  func(ctx context.Context, run gitdiff.CloneRun) gitdiff.CloneResult
+	FileList                  func(fsys files.FS, dir string) *filelist.List
 	TaskShell                 func(ctx context.Context, c spawn.Cmd) (stdout []byte, err error)
 	AgentProgram              func(command string) string
 	CheckClaude               func(command string) agent.CheckResult
 	ChannelBinary             string
 	SelfBinary                string
+	DirWritable               func(dir string) bool
 	ManagedMCPPath            string
 	ClaudeConfig              string
 	Accounts                  AccountsConfig
@@ -102,6 +106,7 @@ type World struct {
 	UsageRecord          usagerec.Record
 	NotificationSettings func() error
 	LocalOS              string
+	TempFolders          []string
 	LocalNetworkSettings func() error
 	DockBadge            func(n int)
 	DockBounce           func()
@@ -219,8 +224,8 @@ type rootTrash struct {
 }
 
 func (r rootTrash) Trash(p string) (string, error) {
-	dir := filepath.Join(r.dir, strconv.FormatInt(time.Now().UnixNano(), 36))
-	if err := r.fsys.MkdirAll(dir, 0o700); err != nil {
+	dir, err := trashFolder(r.fsys, r.dir)
+	if err != nil {
 		return "", err
 	}
 	to := filepath.Join(dir, filepath.Base(p))

@@ -1,6 +1,7 @@
 package codeview
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"path"
@@ -38,6 +39,7 @@ type docMode struct {
 	link  func(string)
 	split bool
 	full  int
+	live  *mdLive
 }
 
 func (d *docMode) press(u *CodeView, gtx layout.Context) {
@@ -101,10 +103,14 @@ func (v *DiffPane) layoutDocLine(u *CodeView, gtx layout.Context, wt core.Worktr
 	v.Md.lefts[i] = x
 	for _, c := range cells {
 		laid := v.recordMDCell(u, gtx, wt, sel, c, col)
+		v.Md.spots[i] = mdSpot{top: laid.top, mid: laid.lineY + laid.lineH/2, bottom: laid.bottom}
 		shift := Breakout(laid.extra, x, full-x-width)
 		v.Md.lefts[i] = x - shift
 		cs := op.Offset(image.Pt(x-shift, y)).Push(gtx.Ops)
 		v.paintMDCell(u, gtx, i, c, width+laid.extra, laid.h, laid)
+		if v.doc.live != nil {
+			u.liveLinkOver(gtx, v.doc.live, i)
+		}
 		cs.Pop()
 		y += laid.h
 	}
@@ -142,9 +148,6 @@ func (u *CodeView) mdView(st *EditorState) string {
 }
 
 func (u *CodeView) setMDView(st *EditorState, view string) {
-	if cur := u.mdView(st); cur != core.MDRendered {
-		st.lastSource = cur
-	}
 	u.Sink().Push(core.SetEditorView{PaneID: st.paneID, View: view})
 }
 
@@ -154,29 +157,27 @@ func (u *CodeView) toggleRendered(st *EditorState) {
 	}
 	u.CountUse(func(c *reportpb.Usage) { c.Editor.MarkdownViewSwitched++ })
 	if u.mdView(st) == core.MDRendered {
-		u.setMDView(st, st.sourceLayout())
+		u.setMDView(st, st.editingLayout())
 		return
 	}
 	u.setMDView(st, core.MDRendered)
 }
 
+func (st *EditorState) editingLayout() string {
+	return cmp.Or(st.lastEditing, core.MDSource)
+}
+
 func (st *EditorState) sourceLayout() string {
-	if st.lastSource == core.MDSplit {
+	if st.lastEditing == core.MDSplit {
 		return core.MDSplit
 	}
 	return core.MDSource
 }
 
 func (v *EditorPane) docPane(u *CodeView, st *EditorState, wt core.Worktree, gtx layout.Context, split bool) *DiffPane {
-	if st.Doc == nil {
-		st.Doc = &DiffPane{doc: &docMode{st: st}, Unified: true}
-		st.Doc.Md.whole = true
-		st.Doc.Md.list.Axis = layout.Vertical
-	}
-	d := st.Doc
+	st.leaveLive()
+	d := v.docView(u, st, wt)
 	d.doc.split = split
-	d.doc.link = func(link string) { u.openEditorLink(st, wt, link) }
-	d.Wt, d.Path, d.TextOK = wt.ID, st.Path, true
 	if st.docVer == st.Buf.Version() && d.Text != nil {
 		return d
 	}
@@ -201,6 +202,18 @@ func (v *EditorPane) docPane(u *CodeView, st *EditorState, wt core.Worktree, gtx
 			d.Md.scrollPair = p
 		}
 	}
+	return d
+}
+
+func (v *EditorPane) docView(u *CodeView, st *EditorState, wt core.Worktree) *DiffPane {
+	if st.Doc == nil {
+		st.Doc = &DiffPane{doc: &docMode{st: st}, Unified: true}
+		st.Doc.Md.whole = true
+		st.Doc.Md.list.Axis = layout.Vertical
+	}
+	d := st.Doc
+	d.doc.link = func(link string) { u.openEditorLink(st, wt, link) }
+	d.Wt, d.Path, d.TextOK = wt.ID, st.Path, true
 	return d
 }
 
@@ -230,6 +243,13 @@ func (v *EditorPane) layoutRenderedView(u *CodeView, gtx layout.Context, st *Edi
 	gtx.Constraints = layout.Exact(size)
 	kit.Fill(gtx, theme.Bg)
 	st.Rendered = true
+	if st.Live && !st.locked() {
+		st.menu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
+			v.layoutLive(u, gtx, st, wt)
+			return layout.Dimensions{Size: size}
+		}, func() []menus.MenuItem { return v.MenuItems(u, st, wt) })
+		return layout.Dimensions{Size: size}
+	}
 	v.handleInput(u, gtx, st, wt)
 	kc := clip.Rect{}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &st.Tag)
@@ -240,6 +260,7 @@ func (v *EditorPane) layoutRenderedView(u *CodeView, gtx layout.Context, st *Edi
 		u.MdRef().tick = func(line int) { v.tickTask(u, st, line-1, gtx.Now) }
 	}
 	d.layoutDoc(u, gtx, wt, st.Path)
+	st.seenRendered()
 	u.MdRef().tick = nil
 	u.MdRef().Highlight, u.MdRef().currentIn = nil, nil
 	return layout.Dimensions{Size: size}
@@ -287,6 +308,9 @@ func (v *EditorPane) handleRenderedKey(u *CodeView, gtx layout.Context, st *Edit
 			u.setMDView(st, st.sourceLayout())
 			u.OpenGotoLine()
 		default:
+			if st.liveOn() && v.RunAction(u, gtx, st, wt, a) {
+				break
+			}
 			if strings.HasPrefix(string(a), "editor.") {
 				v.readOnlyNudge(u, st)
 				return
@@ -331,11 +355,11 @@ func (v *EditorPane) handleRenderedKey(u *CodeView, gtx layout.Context, st *Edit
 }
 
 func (v *EditorPane) readOnlyNudge(u *CodeView, st *EditorState) {
-	if st.nudged {
+	if st.nudged || st.Live {
 		return
 	}
 	st.nudged = true
-	how := "pick Source in the bar above"
+	how := "pick Live in the bar above"
 	if h := u.Hint(keymap.EditorToggleRendered); h != "" {
 		how = h + " or " + how
 	}
@@ -420,6 +444,16 @@ func HeadingSlug(text string) string {
 }
 
 func RenderedStatus(st *EditorState) string {
+	switch {
+	case st.past != nil:
+		return st.PositionText()
+	case st.Live && st.locked():
+		return "Live · read-only"
+	case st.Live && st.liveOn() && st.live.placed:
+		return "Live · " + st.PositionText()
+	case st.Live:
+		return "Live"
+	}
 	return "Rendered · read-only"
 }
 
@@ -649,10 +683,10 @@ func (v *DiffPane) docImage(u *CodeView, gtx layout.Context, wt core.Worktree, s
 	case remote:
 		pic, ok = u.RemoteImages.RemoteImage(target)
 	case v.doc != nil:
-		_, pic, ok = u.Images.DiffImages(v.Wt, 0, false, target, "doc")
+		_, pic, ok = u.Images.DiffImages(v.Wt, 0, false, core.BranchAll, target, "doc")
 	default:
 		var old diffimage.Picture
-		old, pic, ok = u.Images.DiffImages(v.Wt, v.Pr, v.Branch, target, v.fileHash(u, wt, target))
+		old, pic, ok = u.Images.DiffImages(v.Wt, v.Pr, v.Branch, v.Listed, target, v.fileHash(u, wt, target))
 		if side == core.SideOld {
 			pic = old
 		}

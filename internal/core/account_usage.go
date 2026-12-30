@@ -718,9 +718,9 @@ func (a *applier) switchPane(p *Pane, to ID) {
 	a.emit(PaneAccountChanged{PaneID: p.ID})
 	if ag := a.s.agentByPane(p.ID); ag != nil {
 		cut := ag.InTurn()
-		a.setStatus(ag, Idle)
+		a.stopsForRestart(ag)
 		if cut {
-			a.rewakeAgent(ag, a.s.paneKind(p.ID), RestartCutWakeWords)
+			a.restartCutTurn(p, ag)
 		}
 	}
 	a.emit(PaneRestartRequested{PaneID: p.ID, Cause: RestartAfterAccount})
@@ -933,7 +933,7 @@ func (s *State) keyBalloonWords(acc Account, c AccountKeyFailed, panes []ID) (ti
 			}
 			refused = w + "'s request was refused."
 		default:
-			refused = "Requests of " + andList(who) + " were refused."
+			refused = "Requests of " + namesUpTo(who, sentenceNames) + " were refused."
 		}
 		switch t := c.Trouble; {
 		case t.Step() != "":
@@ -959,7 +959,7 @@ func (s *State) keyBalloonWords(acc Account, c AccountKeyFailed, panes []ID) (ti
 	case 1:
 		return title, first + ". " + who[0] + " gets an error " + until + "; its next message goes through then."
 	}
-	return title, first + ". " + andList(who) + " get an error " + until + "; their next message goes through then."
+	return title, first + ". " + namesUpTo(who, sentenceNames) + " get an error " + until + "; their next message goes through then."
 }
 
 func (s *State) agentWhere(paneID ID, withSpace bool) string {
@@ -985,6 +985,7 @@ func (s *State) agentWhere(paneID ID, withSpace bool) string {
 }
 
 func (a *applier) accountKeyCame(c AccountKeyCame) error {
+	a.refusedKeyChanged(c.AccountID)
 	for _, n := range slices.Clone(a.s.Notices) {
 		if n.Kind == AccountKeyNotice && n.AccountID == c.AccountID {
 			if err := a.apply(DismissNotice{ID: n.ID}); err != nil {

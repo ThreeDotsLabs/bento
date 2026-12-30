@@ -75,10 +75,16 @@ func ApplyAt(s *State, cmd Command, now time.Time) ([]Event, error) {
 	if err := a.apply(cmd); err != nil {
 		return nil, err
 	}
+	if a.same {
+		return nil, nil
+	}
+	a.settleKept()
 	a.settleGone()
 	a.settleMoveStops()
 	a.settleStayed()
 	a.settleLoneTicks()
+	a.settleShipAsks()
+	a.settleNewBranches()
 	a.boardStill = stillAgent && before.found && a.agentBoardKey(still) == before && s.boardInputs() == inputs
 	a.settleOverview()
 	settled := s.boardInputs()
@@ -92,6 +98,7 @@ func ApplyAt(s *State, cmd Command, now time.Time) ([]Event, error) {
 	a.settleRolling(cmd)
 	a.settleReminders()
 	a.noteUsageTab()
+	a.settleSuggestions()
 	if s.boardInputs() != settled {
 		s.boardOwed = true
 	}
@@ -106,7 +113,9 @@ type applier struct {
 	navLanding bool
 	browseSel  bool
 	grouped    *readsAnswered
+	exit       *exited
 	board      *boardIndex
+	same       bool
 	boardStill bool
 }
 
@@ -118,6 +127,9 @@ func (a *applier) apply(cmd Command) error {
 		return a.newSpace(c)
 	case CreateSpace:
 		return a.createSpace(c)
+	case AddDropped:
+		a.emit(AddDroppedAsked{c})
+		return nil
 	case CancelSpaceClone:
 		a.emit(SpaceCloneCancelled(c))
 		return nil
@@ -158,6 +170,18 @@ func (a *applier) apply(cmd Command) error {
 		return err
 	case NewWorktree:
 		return a.newWorktree(c)
+	case FirstSheetDone:
+		return a.firstSheetDone(c)
+	case KeepSpaceAgent:
+		return a.keepSpaceAgent(c)
+	case SetTurnWork:
+		return a.setTurnWork(c)
+	case TurnFilesLeft:
+		return a.turnFilesLeft(c)
+	case TurnCommitsLeft:
+		return a.turnCommitsLeft(c)
+	case CloseTurnBar:
+		return a.closeTurnBar(c)
 	case ForgetFirstTab:
 		delete(a.s.FirstTabs, firstTabKey(c.SpaceID, c.Branch))
 		return nil
@@ -204,7 +228,7 @@ func (a *applier) apply(cmd Command) error {
 		if wt.Gone {
 			return ValidationError{goneWhy}
 		}
-		a.openFirstTab(sp.ID, wt, c.Background)
+		a.openFirstTab(sp.ID, wt, cmp.Or(c.Branch, wt.Branch), c.Background)
 		return nil
 
 	case ImportWorktrees:
@@ -519,6 +543,8 @@ func (a *applier) apply(cmd Command) error {
 		return a.closePane(c)
 	case ToggleZoom:
 		return a.toggleZoom(c)
+	case StartTaskAgain:
+		return a.startTaskAgain(c)
 	case RestartPane:
 		p := a.s.pane(c.PaneID)
 		if p == nil {
@@ -549,7 +575,10 @@ func (a *applier) apply(cmd Command) error {
 			}
 		}
 		if ag := a.s.agentByPane(c.PaneID); ag != nil {
-			a.setStatus(ag, Idle)
+			if ag.Exited {
+				a.taskTyped(ag, "")
+			}
+			a.stopsForRestart(ag)
 		}
 		p.stopLeftGone()
 		a.stoppedRunsAgain(p)
@@ -594,7 +623,7 @@ func (a *applier) apply(cmd Command) error {
 		}
 		p.Kind = PaneAgent
 		if ag := a.s.agentByPane(c.PaneID); ag != nil && ag.Status != Interrupted {
-			a.setStatus(ag, Idle)
+			a.stopsForRestart(ag)
 		}
 		a.emit(PaneRestartRequested{PaneID: c.PaneID})
 		return nil
@@ -668,7 +697,7 @@ func (a *applier) apply(cmd Command) error {
 		p.NoEffort = c.NoEffort
 		if p.AgentID != "" {
 			if ag := a.s.agent(p.AgentID); ag != nil {
-				ag.Ready, ag.StartedAt, ag.HookCheck = false, c.At, HookCheck{}
+				a.agentStarts(ag, c)
 			}
 		}
 		a.emit(PaneChanged{c.PaneID})
@@ -684,6 +713,9 @@ func (a *applier) apply(cmd Command) error {
 		}
 		return nil
 	case AddNotice:
+		if c.Notice.Suggestion != "" && !a.suggestionShows(c.Notice.Suggestion) {
+			return nil
+		}
 		n := keepNoticeOutput(placeNotice(c.Notice))
 		if i := slices.IndexFunc(a.s.Notices, func(old Notice) bool { return sameNotice(old, n) || replacesNotice(old, n) }); i >= 0 {
 			n.ID = a.s.Notices[i].ID
@@ -1081,6 +1113,12 @@ func (a *applier) apply(cmd Command) error {
 		a.emit(SettingsChanged{})
 		return nil
 	case SetWindowFocused:
+		switch {
+		case c.Focused && a.s.WindowAway && a.now.Sub(a.s.AwaySince) >= MissedWait:
+			a.emit(WindowBack{Away: a.s.AwaySince, At: a.now})
+		case !c.Focused && !a.s.WindowAway:
+			a.s.AwaySince = a.now
+		}
 		a.s.WindowAway = !c.Focused
 		a.holdNoticesAway(!c.Focused)
 		return nil
@@ -1095,9 +1133,22 @@ func (a *applier) apply(cmd Command) error {
 			return nil
 		}
 		if c.Status == Done || c.Status == Idle {
-			ag.TurnEndFailed = c.Failed
+			ag.TurnEndFailed, ag.TurnEndRefused = c.Failed, c.Refused != nil
 		} else if c.Status == Working || c.Status == Blocked {
-			ag.TurnEndFailed = false
+			ag.TurnEndFailed, ag.TurnEndRefused = false, false
+		}
+		switch {
+		case c.Refused != nil:
+			ag.CutReply = false
+			a.turnRefused(ag, *c.Refused)
+		case c.Status == Done:
+			ag.turnTook()
+			a.refusedEnds(ag)
+		case c.Status == Idle:
+			ag.turnTook()
+			if ag.InTurn() && !ag.Exited {
+				a.refusedEnds(ag)
+			}
 		}
 		if ag.CutReply && ag.Status != Interrupted && (c.Status == Done || c.Status == Idle) {
 			if c.Failed {
@@ -1129,6 +1180,9 @@ func (a *applier) apply(cmd Command) error {
 		ag := a.s.agent(c.AgentID)
 		if ag == nil {
 			return NotFoundError{"agent", c.AgentID}
+		}
+		if ag.Shells > 0 && c.Shells == 0 && ag.Status != Working {
+			ag.Running = nil
 		}
 		if ag.Shells != c.Shells || !slices.Equal(ag.ShellCommands, c.Commands) {
 			ag.Shells, ag.ShellCommands = c.Shells, slices.Clone(c.Commands)
@@ -1211,11 +1265,7 @@ func (a *applier) apply(cmd Command) error {
 		if ag == nil {
 			return NotFoundError{"agent", c.AgentID}
 		}
-		if r := ag.Reply(); r.Has() && !r.Read {
-			r.Read = true
-			ag.Said = &r
-			a.emit(PaneChanged{ag.PaneID})
-		}
+		a.readReply(ag)
 		return nil
 	case AgentInterrupted:
 		ag := a.s.agent(c.AgentID)
@@ -1228,9 +1278,11 @@ func (a *applier) apply(cmd Command) error {
 		if p := a.s.pane(ag.PaneID); p != nil && p.StopLeft != nil && !c.Heard {
 			return nil
 		}
+		ag.turnTook()
 		if ag.Status == Working || ag.Status == Blocked {
 			ag.OutboxHeld = true
 			ag.TurnStopped = true
+			a.refusedEnds(ag)
 			a.moveCutsTurn(ag)
 			a.setStatus(ag, Idle)
 			ag.ResultAt = a.now
@@ -1244,8 +1296,19 @@ func (a *applier) apply(cmd Command) error {
 		a.s.Settings.StarAsk.Used(a.now)
 		ag.TurnStopped = false
 		ag.HeardPrompt, ag.HeardPromptAt = strings.TrimSpace(c.Prompt), a.now
-		if !takeOthersPrompt(ag, c.Prompt) {
+		a.deliversNow(ag, func(it OutboxItem) bool { return a.took(it, PlainPrompt(c.Prompt)) })
+		others := takeOthersPrompt(ag, c.Prompt)
+		typed := a.keepTurnWords(ag, c.Prompt, others, c.NewTurn)
+		upTo := a.now
+		if !typed.IsZero() {
+			upTo = typed
+		}
+		a.missedTask(ag, upTo)
+		if !others {
 			ag.TurnAt, ag.TurnPrompted = a.now, true
+			if err := a.usedAgent(ag.Name); err != nil {
+				return err
+			}
 		} else if ag.TurnAt.IsZero() {
 			ag.TurnAt = a.now
 		}
@@ -1331,8 +1394,11 @@ func (a *applier) apply(cmd Command) error {
 		return nil
 	case SetAgentName:
 		return a.setAgentName(c)
-	case SetNewSpaceAgent, SetAgentsFound, RecordNewSpaceAgentMigrated:
+	case SetNewSpaceAgent, UsedAgent, SetAgentsFound, SetRanFolders, RecordNewSpaceAgentMigrated:
 		return a.applyNewSpaceAgent(cmd)
+	case SetAddingFolder:
+		a.setAddingFolder(c)
+		return nil
 	case InstallAgent, AgentInstallPrinted, AgentInstallEnded:
 		return a.applyAgentInstall(cmd)
 	case SetAgentsOffered:
@@ -1347,6 +1413,7 @@ func (a *applier) apply(cmd Command) error {
 			return nil
 		}
 		a.addSpent(ag, c.Cost)
+		a.followEffort(ag, c.Effort)
 		modelChanged := ag.Model != c.Model
 		ag.Model, ag.Effort, ag.ContextUsed, ag.Cost, ag.APIDuration = c.Model, c.Effort, c.ContextUsed, c.Cost, c.APIDuration
 		ag.CostKnown = known
@@ -1440,6 +1507,9 @@ func (a *applier) apply(cmd Command) error {
 	if err := a.applyStartedReach(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
+	if err := a.applyStartedIn(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
 	if err := a.applyRolling(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
@@ -1515,6 +1585,9 @@ func (a *applier) apply(cmd Command) error {
 	if err := a.applyAccountUsage(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
+	if err := a.applyRefused(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
 	if err := a.applyPlanSignIns(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
@@ -1561,6 +1634,9 @@ func (a *applier) apply(cmd Command) error {
 		return err
 	}
 	if err := a.applyDefaultPlace(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
+	if err := a.applySandboxTry(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
 	if err := a.applyPortForward(cmd); !errors.Is(err, ErrUnknownCommand) {
@@ -1653,6 +1729,9 @@ func (a *applier) apply(cmd Command) error {
 	if err := a.applyAgentSleep(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
+	if err := a.applyComputerAwake(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
 	if err := a.applyWakeDraft(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
@@ -1707,6 +1786,12 @@ func (a *applier) apply(cmd Command) error {
 	if err := a.applyShellGrant(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
+	if err := a.applyTypedCommit(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
+	if err := a.applyTypedAction(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
 	if err := a.applyTyped(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
@@ -1743,6 +1828,9 @@ func (a *applier) apply(cmd Command) error {
 	if err := a.applyStarAsk(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
+	if err := a.applySuggestion(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
 	if err := a.applyMark(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
@@ -1770,7 +1858,7 @@ func (a *applier) newSpace(c NewSpace) error {
 	if err := checkSandbox(c.Sandbox); err != nil {
 		return err
 	}
-	sp := Space{ID: a.s.newID("sp"), Name: name, Path: c.Path, Sandbox: c.Sandbox, NoGit: c.NoGit}
+	sp := Space{ID: a.s.newID("sp"), Name: name, Path: c.Path, Sandbox: c.Sandbox, NoGit: c.NoGit, FirstSheet: c.FirstSheet, Starters: c.FirstSheet != ""}
 	a.s.Spaces = append(a.s.Spaces, sp)
 	a.adoptKeptRecords(sp)
 	for _, g := range c.Grants {
@@ -1785,7 +1873,10 @@ func (a *applier) newSpace(c NewSpace) error {
 	if c.NoGit {
 		wt.Name = folderName(c.Path)
 	}
-	if !c.NoTab {
+	switch {
+	case c.FirstSheet != "":
+		a.selectPlace(spp.ID, wt.ID, "", false)
+	case !c.NoTab:
 		a.openTab(a.s.homeOf(wt), "", PaneAgent, "", false)
 	}
 	return nil
@@ -1830,6 +1921,7 @@ func (a *applier) closeSpace(c CloseSpace) error {
 			return ValidationError{fmt.Sprintf("the worktree %s is being removed; close the space when that has ended", wt.DisplayName())}
 		}
 	}
+	a.dropSandboxTry(c.ID)
 	a.closedSpaceRows(a.s.Spaces[idx])
 	a.forgetInBalloons(a.s.parkedIn(func(r RecentTab) bool { return r.SpaceID == c.ID }))
 	for i := range a.s.Recent {
@@ -1949,6 +2041,9 @@ func (a *applier) newWorktree(c NewWorktree) error {
 	if err := a.checkStartPicks(sp, c); err != nil {
 		return err
 	}
+	if c.InFolder && (!sp.NoGit || !a.s.PlaceIn(c.RemEnv).FoldersOnThisMac()) {
+		return ValidationError{"only a task of a folder without git works in the folder itself, on this Mac"}
+	}
 	if err := a.checkOnRemEnv(c); err != nil {
 		return err
 	}
@@ -1990,13 +2085,17 @@ func (a *applier) newWorktree(c NewWorktree) error {
 		first.Base = sp.Worktrees[0].Branch
 	}
 	a.s.FirstTabs[firstTabKey(sp.ID, branch)] = first
+	if c.Tab != PaneShell && !c.NoTab {
+		sp.FirstSheet = ""
+		a.firstTaskStarted(c)
+	}
 	var moveOf ID
 	if c.For != "" && c.NoTab && a.moveMaking(c.For, branch) {
 		moveOf = c.For
 	}
 	a.emit(WorktreeRequested{MoveOf: moveOf, SpaceID: sp.ID, MainID: sp.Worktrees[0].ID, Branch: branch, Base: base, PullRequest: c.PullRequest, Remote: remote, Repo: strings.TrimSpace(c.Repo),
 		Head: strings.TrimSpace(c.Head), HeadRepo: strings.TrimSpace(c.HeadRepo), Existing: c.Existing, Tab: c.Tab, Prompt: strings.TrimSpace(c.Prompt), Images: ImagesIn(c.Prompt, c.Images),
-		Effort: c.Effort, Agent: strings.TrimSpace(c.Agent), Model: c.Model, Parent: c.Parent, FromDefault: c.FromDefault, StartFrom: c.StartFrom, Background: c.Background, NoTab: c.NoTab, Moves: c.Moves, RemEnv: c.RemEnv, Sandbox: c.Sandbox, Account: c.Account, Sheet: c.Sheet})
+		Effort: c.Effort, Agent: strings.TrimSpace(c.Agent), Model: c.Model, Parent: c.Parent, FromDefault: c.FromDefault, StartFrom: c.StartFrom, Background: c.Background, NoTab: c.NoTab, Moves: c.Moves, RemEnv: c.RemEnv, Sandbox: c.Sandbox, Account: c.Account, InFolder: c.InFolder, Sheet: c.Sheet})
 	return nil
 }
 
@@ -2209,15 +2308,15 @@ func (a *applier) importWorktrees(c ImportWorktrees) error {
 	}
 	if selected != "" {
 		_, wt := a.s.worktree(selected)
-		a.openFirstTab(sp.ID, wt, false)
+		a.openFirstTab(sp.ID, wt, wt.Branch, false)
 	} else if a.s.ActiveWorktreeID == "" && a.s.ActiveSpaceID == sp.ID && a.s.CreateFront == nil {
 		a.setSelection(sp.ID, sp.Worktrees[0].ID, sp.Worktrees[0].ActiveTabID)
 	}
 	return nil
 }
 
-func (a *applier) openFirstTab(spaceID ID, wt *Worktree, background bool) {
-	key := firstTabKey(spaceID, wt.Branch)
+func (a *applier) openFirstTab(spaceID ID, wt *Worktree, branch string, background bool) {
+	key := firstTabKey(spaceID, branch)
 	first := a.s.FirstTabs[key]
 	delete(a.s.FirstTabs, key)
 	if first.Tab == PaneShell {
@@ -2249,6 +2348,12 @@ func (a *applier) openFirstTab(spaceID ID, wt *Worktree, background bool) {
 		ag := &a.s.Agents[len(a.s.Agents)-1]
 		ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: prompt, Images: ImagesIn(prompt, first.Images), FirstTask: true, Created: a.now})
 		a.emit(OutboxChanged{ag.ID})
+		if first.Sheet && first.Background {
+			a.emit(BackgroundTaskStarted{AgentID: ag.ID})
+		}
+	}
+	if !first.Background && len(a.s.Agents) > before {
+		a.s.opensItself = a.s.Agents[len(a.s.Agents)-1].TabID
 	}
 }
 
@@ -2375,6 +2480,7 @@ func (a *applier) selectTabIn(h TabHome, tabID ID) {
 	}
 	if h.Strip.ActiveTabID != tabID {
 		h.Strip.ActiveTabID = tabID
+		a.openedAgentTab(tabID)
 		a.emit(TerminalSelectionChanged{TabID: tabID})
 	}
 	if tabID != "" {
@@ -2427,6 +2533,7 @@ func (a *applier) newPane(h TabHome, tabID ID, kind PaneKind, command, sessionID
 		}
 		pane.AgentID = ag.ID
 		a.s.Agents = append(a.s.Agents, ag)
+		a.agentCame(sp.ID)
 	case PaneShell:
 		pane.Name = "shell"
 	case PaneTask:
@@ -2492,6 +2599,7 @@ func (a *applier) attachAgent(c AttachAgent) error {
 	}
 	ag := Agent{ID: a.s.newID("ag"), Name: name, SpaceID: sp.ID, WorktreeID: wt.ID, TabID: tabID, PaneID: c.PaneID, Status: Idle, LastEventAt: a.now, LastNews: NewsStarted}
 	a.s.Agents = append(a.s.Agents, ag)
+	a.agentCame(sp.ID)
 	pane := a.s.pane(c.PaneID)
 	pane.AgentID, pane.SessionID, pane.Saved = ag.ID, strings.TrimSpace(c.SessionID), false
 	a.emit(AgentAttached{PaneID: c.PaneID, AgentID: ag.ID})
@@ -2643,11 +2751,19 @@ func (a *applier) dropTabs(h TabHome, match func(Tab) bool, grace time.Duration)
 		}
 		ev := TabClosed{ID: t.ID}
 		var until time.Time
+		of := func(ag Agent) bool { return ag.TabID == t.ID && !staysWith(&t, ag.PaneID) }
+		waited := a.waitedFor(of)
+		a.tasksToDraft(of)
+		a.commentsToBatch(of)
 		if grace > 0 && canPark(t) {
 			until = a.now.Add(grace)
 			ev.Parked = true
 			titled, _ := t.TitlePane()
 			c := closedTab{tab: t, agent: titled.Kind == PaneAgent}
+			if len(t.Panes) == 1 {
+				ag := a.s.agentByPane(t.Panes[0].ID)
+				c.held = a.s.TaskStageOf(t.Panes[0].ID).For != "" && (ag == nil || ag.Refused == nil)
+			}
 			for i := range t.Panes {
 				p := &t.Panes[i]
 				c.readers = a.s.shellReaders(p.ID, c.readers)
@@ -2684,7 +2800,10 @@ func (a *applier) dropTabs(h TabHome, match func(Tab) bool, grace time.Duration)
 					ev.InterruptPanes = append(ev.InterruptPanes, p.ID)
 				}
 			}
+			c.waited = waited
 			parked = append(parked, c)
+		} else {
+			a.sayWent(h, t.Title, "the tab", waited)
 		}
 		for pi := range t.Panes {
 			a.keepClosedMove(&t.Panes[pi], t.ID)
@@ -2795,6 +2914,7 @@ func (a *applier) renamePane(c RenamePane) error {
 func (a *applier) setStatus(ag *Agent, to Status) {
 	seen := to == Done && ag.Status != Done && a.lookHandles(ag)
 	a.noteTurn(ag, to)
+	a.turnBarFollows(ag, to)
 	if ag.Status != to {
 		a.rewakeTurn(ag, to)
 	}
@@ -2829,6 +2949,7 @@ func (a *applier) setStatus(ag *Agent, to Status) {
 	ag.StillSince = time.Time{}
 	a.emit(AgentStatusChanged{AgentID: ag.ID, From: from, To: to})
 	a.threadsFollowStatus(ag, from, to)
+	a.shipAskFollows(ag, from, to)
 	if (from == Working || from == Blocked) && to != Working && to != Blocked {
 		if p := a.s.pane(ag.PaneID); p != nil {
 			a.moveStopEnded(p)
@@ -2851,6 +2972,9 @@ func (a *applier) setStatus(ag *Agent, to Status) {
 	}
 	if (to == Done || to == Idle || to == Interrupted) && (from == Working || from == Blocked) {
 		a.cardsTurnEnded(ag)
+	}
+	if (to == Done || to == Idle) && (from == Working || from == Blocked) {
+		a.firstTurnFinished(ag)
 	}
 	if to == Done || to == Idle || to == Interrupted {
 		ag.Activity, ag.Prompting, ag.Command = "", false, ""
@@ -2885,6 +3009,7 @@ func (a *applier) selectPlace(spaceID, worktreeID, tabID ID, browse bool) {
 		wt.ActiveTabID = tabID
 	}
 	if changed {
+		a.openedAgentTab(tabID)
 		a.emit(SelectionChanged{SpaceID: spaceID, WorktreeID: worktreeID, TabID: tabID})
 	}
 	if tabID != "" {
@@ -2917,10 +3042,31 @@ func (a *applier) followSeen() {
 		a.readPR(k)
 	}
 	for i := range a.s.Agents {
-		if ag := &a.s.Agents[i]; ag.TabID == visible && a.s.lookTakes(ag) {
+		ag := &a.s.Agents[i]
+		if ag.TabID != visible {
+			continue
+		}
+		if a.s.replyUnseen(ag) {
+			a.readReply(ag)
+		}
+		if a.s.lookTakes(ag) {
 			a.seeResult(ag)
 		}
 	}
+}
+
+func (s *State) replyUnseen(ag *Agent) bool {
+	return ag.ID != s.KeptUnread && ag.Reply().Has() && !ag.Reply().Read
+}
+
+func (a *applier) readReply(ag *Agent) {
+	r := ag.Reply()
+	if !r.Has() || r.Read {
+		return
+	}
+	r.Read = true
+	ag.Said = &r
+	a.emit(PaneChanged{ag.PaneID})
 }
 
 func (a *applier) seeWaited(tabID ID) {
@@ -2976,7 +3122,7 @@ func (s *State) SeenDue() (time.Time, bool) {
 
 func (s *State) lookDue(tabID ID) bool {
 	for i := range s.Agents {
-		if ag := &s.Agents[i]; ag.TabID == tabID && (s.lookTakes(ag) || (ag.WaitedForBento > 0 || ag.ResumedInBento != "") && !ag.WaitedSeen) {
+		if ag := &s.Agents[i]; ag.TabID == tabID && (s.lookTakes(ag) || s.replyUnseen(ag) || (ag.WaitedForBento > 0 || ag.ResumedInBento != "") && !ag.WaitedSeen) {
 			return true
 		}
 	}

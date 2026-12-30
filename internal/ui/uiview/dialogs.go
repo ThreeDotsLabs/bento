@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
+
 	"github.com/ThreeDotsLabs/bento/internal/core"
 )
 
@@ -45,6 +47,10 @@ type ConfirmSpec struct {
 	Do               func()
 	List             []ConfirmRow
 	Rows             []ConfirmRow
+	Cols             []asksheet.Col
+	Live             func() []ConfirmRow
+	Sentences        func(string) string
+	Details          []ConfirmRow
 	Count            func(n int) string
 	None             string
 	Off              bool
@@ -53,6 +59,7 @@ type ConfirmSpec struct {
 	Native           bool
 	Safe             bool
 	Plain            bool
+	Restores         bool
 	Other            string
 	OtherLine        string
 	OtherDo          func()
@@ -87,7 +94,12 @@ type ConfirmChoice struct {
 	Rewords        map[string]RowWords
 }
 
-type RowWords struct{ Name, What, Kind, Greyed string }
+const ConfirmMessageRow = "message"
+
+type RowWords struct {
+	Name, What, Kind, Greyed string
+	Cells                    []asksheet.Cell
+}
 
 func (c ConfirmSpec) Picked(i int) ConfirmSpec {
 	if i < 0 || i >= len(c.Choices) {
@@ -116,7 +128,7 @@ func (c ConfirmSpec) Picked(i int) ConfirmSpec {
 	return c
 }
 
-func (c ConfirmSpec) Warns() bool { return !c.Safe && !c.Plain && !c.Widens }
+func (c ConfirmSpec) Warns() bool { return !c.Safe && !c.Plain && !c.Widens && !c.Restores }
 
 func ExpandHomeUI(home, p string) string {
 	if home != "" && (p == "~" || strings.HasPrefix(p, "~/")) {

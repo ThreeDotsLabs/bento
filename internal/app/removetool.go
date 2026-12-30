@@ -169,5 +169,17 @@ func (a *App) executeRemove(now time.Time, it core.ApprovalItem, in map[string]s
 		done.onErr(err)
 		return
 	}
-	a.whenRemoved(id, done.onErr)
+	card, _ := a.cardOfItem(it.ID)
+	a.waitForRemoval(id, &removalWait{
+		done: func(err error) {
+			if errors.Is(err, errRemovalKept) {
+				done(rowResult{Err: err, Skipped: true})
+				return
+			}
+			done.onErr(err)
+		},
+		asks: func(about string) {
+			a.rowWait(card.ID, it.ID, core.StepWait{What: "bento asks before it removes " + about, Who: "the user", Since: a.now()}, false)
+		},
+	})
 }

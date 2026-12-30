@@ -10,6 +10,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/localcmd"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -79,7 +80,7 @@ func (u *UI) menuActions(gtx layout.Context) []search.SearchItem {
 		}
 		if tab, ok := u.state.ActiveTab(); ok && !inTerminal && !overview {
 			idx := slices.IndexFunc(wt.Tabs, func(t core.Tab) bool { return t.ID == tab.ID })
-			at := view("tab", "tab "+tab.Title, tab.Title)
+			at := view("tab", "tab "+tab.Title, uiview.NameOfTab(tab).First)
 			add(at, withoutAgentGroup(u.tabMenu(wt, tab, idx)))
 			if pane := tab.Active(); pane.ID != "" {
 				var t uiview.Terminal
@@ -207,7 +208,18 @@ func (r *menuRows) add(c menuCtx, it search.SearchItem) {
 	r.items = append(r.items, it)
 }
 
+var actionNames = func() map[keymap.Action]string {
+	names := make(map[keymap.Action]string, len(keymap.Actions))
+	for _, info := range keymap.Actions {
+		names[info.ID] = info.Label
+	}
+	return names
+}()
+
 func (u *UI) menuRow(c menuCtx, it menus.MenuItem) search.SearchItem {
+	if it.Of == keymap.ShipStart {
+		it.Disabled, it.Line = it.Disabled && it.Line == "", ""
+	}
 	hint := it.Hint
 	if hint == "" && it.Of != "" {
 		hint = u.Hint(it.Of)
@@ -219,17 +231,29 @@ func (u *UI) menuRow(c menuCtx, it menus.MenuItem) search.SearchItem {
 		Of: it.Of, InView: c.inView, Ticked: it.Ticked,
 	}
 	if it.Disabled {
-		why := cmp.Or(it.Line, hint)
-		row.Off, row.Why = true, cmp.Or(uiview.UpperFirst(why), it.Label+" can't run now")
+		why := cmp.Or(it.Line, it.Why)
+		if why == "" && it.Hint != u.Hint(it.Of) {
+			why = it.Hint
+		}
+		if why == "" && c.inView && it.Of != "" {
+			why = u.ActionWhy(it.Of)
+		}
+		if size := uiview.DefaultSizeWhy(u.state, it.Of); size != "" {
+			why, detail = size, ""
+		}
+		row.Off, row.Why = true, uiview.UpperFirst(why)
 		if why != "" {
 			detail += ": " + why
 		}
 	} else if hint != "" {
-		detail += " · " + hint
+		row.Keys = hint
 	}
 	row.Detail = strings.TrimPrefix(detail, ": ")
 	if c.inView && it.Of != "" {
 		row.Covers = it.Of
+	}
+	if name := actionNames[it.Of]; name != it.Label {
+		row.Name = name
 	}
 	if run, of, local := it.Action, it.Of, it.Local; run != nil {
 		row.Runs = []func(){func() {
@@ -270,7 +294,12 @@ func flattenMenu(items []menus.MenuItem, parent string) []menus.MenuItem {
 		}
 		switch {
 		case it.Sub != nil:
-			out = append(out, flattenMenu(it.Sub, label)...)
+			for _, sub := range flattenMenu(it.Sub, label) {
+				if it.Disabled {
+					sub.Disabled, sub.Line, sub.Why, sub.Hint = true, it.Line, it.Why, it.Hint
+				}
+				out = append(out, sub)
+			}
 		case it.Label == "" || (it.Action == nil && !it.Disabled) || (it.Disabled && it.Action == nil && it.Hint == "" && it.Of == ""):
 		default:
 			it.Label = label

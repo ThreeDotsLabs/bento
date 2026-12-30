@@ -110,7 +110,8 @@ func (u *SettingsView) stepper(gtx layout.Context, lessID, moreID, valueID, valu
 	return u.stepperBox(gtx, w.Click(lessID), w.Click(moreID), lessID, moreID, u.Area(valueID, u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, value).Layout))
 }
 
-func (u *SettingsView) vmPanel(gtx layout.Context, f *SandboxForm) layout.Dimensions {
+func (u *SettingsView) vmRows(gtx layout.Context, p *SpacePage) {
+	f := p.D.Sandbox()
 	v := &f.vm
 	if !v.asked && u.Sandbox() != nil {
 		v.asked = true
@@ -135,97 +136,59 @@ func (u *SettingsView) vmPanel(gtx layout.Context, f *SandboxForm) layout.Dimens
 	if d.CPUs == core.VMCPUsMax {
 		cpusOf = fmt.Sprintf("every CPU of the Mac it runs on: %d here", macCPUs)
 	}
-	line := func(what, name, value, of string) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X = gtx.Dp(60)
-						return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, name).Layout(gtx)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.stepper(gtx, "btn:vm-"+what+"-less", "btn:vm-"+what+"-more", "vm-"+what+":value", value)
-					}),
-					kit.Hspace(10),
-					layout.Flexed(1, u.Area("vm-"+what+":of", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, of).Layout)),
-				)
-			})
-		})
+	p.InGroup(func(gtx layout.Context) layout.Dimensions { return u.vmStateRow(gtx, f, info, made) })
+	limit := func(what, key, name, value, of string) {
+		p.Row(uiview.SetRow{Key: "sandbox.vm." + key, Id: "vm-" + what, Label: name, LineW: u.Area("vm-"+what+":of", u.NoteColour(of, theme.TextDim)),
+			Control: func(gtx layout.Context) layout.Dimensions {
+				return u.stepper(gtx, "btn:vm-"+what+"-less", "btn:vm-"+what+"-more", "vm-"+what+":value", value)
+			}})
 	}
-	return kit.LabelledBox("vm-panel", func(gtx layout.Context) layout.Dimensions {
-		return u.Box(gtx, theme.BorderLight, theme.Surface, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(uiview.SbIcon(u.SbIcons().Types[core.SandboxVM], theme.TextDim, 14)),
-						kit.Hspace(8),
-						layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, theme.Text, "This space's VM").Layout),
-						kit.Hspace(10),
-						layout.Flexed(1, u.Area("vm-state", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, vmStateText(info, made)).Layout)),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							switch {
-							case info.Busy != "":
-								return u.Area("vm-busy", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, info.Busy).Layout)(gtx)
-							case !made || !info.Running():
-								return layout.Dimensions{}
-							}
-							return u.Button(gtx, &v.stopBtn, "btn:vm-stop", "Stop", false)
-						}),
-					)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if info.Busy == "" {
-						return layout.Dimensions{}
-					}
-					return u.LoadLine(gtx, "vm-busy-wait", vmBusyLoad(info))
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if info.Problem == "" {
-						return layout.Dimensions{}
-					}
-					return layout.Inset{Top: 6}.Layout(gtx, u.Area("vm-problem", u.Label(theme.FontUI, theme.TextSizeSmall, SbRed(), info.Problem).Layout))
-				}),
-				kit.Vspace(8),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-								line("cpus", "CPUs", vmCPUsWords(d.CPUs), cpusOf),
-								line("memory", "Memory", fmt.Sprintf("%d GB", d.MemoryGB), "taken as used, back when the VM stops"),
-								line("disk", "Disk", fmt.Sprintf("%d GB", d.DiskGB), "grows as written, never shrinks"),
-								line("stop", "Stops", fmt.Sprintf("%d min", d.StopAfterMin), "after the space's last tab in it"),
-							)
-						}),
-						layout.Rigid(u.originTag(f, sandbox.OptVM)),
-					)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					have := int(info.DiskSize >> 30)
-					want := f.Sb.VM.WithDefaults().DiskGB
-					if !made || have <= 0 || want == have {
-						return layout.Dimensions{}
-					}
-					if want < have {
-						return layout.Inset{Top: 6}.Layout(gtx, u.Area("vm-disk-change", u.Label(theme.FontUI, theme.TextSizeSmall, uiview.SbAmber(), fmt.Sprintf("A disk never shrinks: this VM keeps %d GB; %d GB applies to a VM made from now on (Delete… on the Sandboxes page).", have, want)).Layout))
-					}
-					return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(u.Area("vm-disk-change", u.Label(theme.FontUI, theme.TextSizeSmall, theme.Accent, fmt.Sprintf("Grows from %d to %d GB at the VM's next start", have, want)).Layout)),
-							kit.Hspace(10),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								if !info.Running() || info.Busy != "" {
-									return layout.Dimensions{}
-								}
-								return u.Button(gtx, &v.growNow, "btn:vm-grow-now", "Stop Now and Grow", false)
-							}),
-						)
-					})
-				}),
-				kit.Vspace(8),
-				u.Para("vm-note", theme.TextDim, "Runs this space's Docker sandbox in a dedicated Lima VM with its own Docker daemon and mounted folders only. Limits are upper bounds; disk size only grows. Mac file edits don't wake VM file watchers."),
-			)
-		})
-	})(gtx)
+	limit("cpus", "cpus", "CPUs", vmCPUsWords(d.CPUs), uiview.UpperFirst(cpusOf)+".")
+	limit("memory", "memory-gb", "Memory", fmt.Sprintf("%d GB", d.MemoryGB), "Taken as it is used, and back when the VM stops.")
+	limit("disk", "disk-gb", "Disk", fmt.Sprintf("%d GB", d.DiskGB), "Grows as it is written, never shrinks.")
+	if w := u.vmDiskChange(f, info, made); w != nil {
+		p.InGroup(inGroupRow(w))
+	}
+	limit("stop", "stop-after-min", "Stops after", fmt.Sprintf("%d min", d.StopAfterMin), "From the space's last tab in it.")
+}
+
+func (u *SettingsView) vmStateRow(gtx layout.Context, f *SandboxForm, info sandbox.VMInfo, made bool) layout.Dimensions {
+	t := Thing{ID: "vm", Name: "Lima VM", After: u.Area("vm-state", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, vmStateText(info, made)).Layout),
+		Tile: u.IconMark("cube"),
+		Line: "Runs this space's Docker sandbox in a VM of its own, with its own Docker daemon and mounted folders only. Mac file edits don't wake VM file watchers."}
+	switch {
+	case info.Busy != "":
+		t.Actions = u.Area("vm-busy", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, info.Busy).Layout)
+		t.More = func(gtx layout.Context) layout.Dimensions { return u.LoadLine(gtx, "vm-busy-wait", vmBusyLoad(info)) }
+	case made && info.Running():
+		t.Actions = u.smallButton(&f.vm.stopBtn, "btn:vm-stop", "Stop")
+	}
+	if info.Problem != "" {
+		t.More = u.Area("vm-problem", u.NoteColour(info.Problem, theme.Danger))
+	}
+	return kit.LabelledBox("vm-panel", func(gtx layout.Context) layout.Dimensions { return u.ThingView(gtx, t) })(gtx)
+}
+
+func (u *SettingsView) vmDiskChange(f *SandboxForm, info sandbox.VMInfo, made bool) layout.Widget {
+	have, want := int(info.DiskSize>>30), f.Sb.VM.WithDefaults().DiskGB
+	if !made || have <= 0 || want == have {
+		return nil
+	}
+	if want < have {
+		return u.Area("vm-disk-change", u.NoteColour(fmt.Sprintf("A disk never shrinks: this VM keeps %d GB. %d GB applies to a VM made from now on (Delete… on the Sandboxes page).", have, want), uiview.SbAmber()))
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, u.Area("vm-disk-change", u.NoteColour(fmt.Sprintf("Grows from %d to %d GB at the VM's next start.", have, want), theme.Text))),
+			kit.Hspace(12),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !info.Running() || info.Busy != "" {
+					return layout.Dimensions{}
+				}
+				return u.rowButton(gtx, &f.vm.growNow, "btn:vm-grow-now", "Stop Now and Grow")
+			}),
+		)
+	}
 }
 
 func vmBusyLoad(vm sandbox.VMInfo) kit.Load {

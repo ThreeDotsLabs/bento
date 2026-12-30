@@ -22,7 +22,7 @@ const OptType Option = "type"
 
 const OptVM Option = "vm"
 
-var Parts = []Option{OptType, OptVM, OptGit, OptWorktrees, OptHome, OptSkills, OptCaches, OptNetwork, OptSecrets, OptDocker, OptSudo, OptTools, OptImage, OptAgent, OptSetup, OptLimits, OptGPU, OptExtras}
+var Parts = []Option{OptType, OptVM, OptEdits, OptGit, OptWorktrees, OptHome, OptSkills, OptCaches, OptNetwork, OptSecrets, OptDocker, OptSudo, OptTools, OptImage, OptAgent, OptSetup, OptLimits, OptGPU, OptExtras}
 
 var partFields = map[Option][]string{
 	OptType:      {"Type"},
@@ -36,6 +36,7 @@ var partFields = map[Option][]string{
 	OptSecrets:   {"Secrets"},
 	OptDocker:    {"Docker"},
 	OptSudo:      {"AllowSudo"},
+	OptEdits:     {"Edits"},
 	OptTools:     {"Tools"},
 	OptImage:     {"Image", "Toolchains", "Packages"},
 	OptAgent:     {"Agent"},
@@ -206,6 +207,8 @@ func PartValue(sb core.Sandbox, o Option) string {
 			return "allowed"
 		}
 		return "not allowed"
+	case OptEdits:
+		return strings.ToLower(EditsName(sb.Edits))
 	case OptTools:
 		switch sb.Tools {
 		case core.ToolsAll:

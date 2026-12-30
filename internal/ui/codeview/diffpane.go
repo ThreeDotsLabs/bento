@@ -20,6 +20,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"gioui.org/widget/material"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/diffimage"
@@ -133,6 +134,8 @@ type DiffPane struct {
 	Path         string
 	Pr           int
 	Branch       bool
+	Listed       core.BranchList
+	branchMark   string
 	Commit       string
 
 	Unified                 bool
@@ -221,7 +224,7 @@ func (u *CodeView) DiffTabSrc(wt core.Worktree) uiview.DiffSrc {
 	case wt.PR.Branch.History.InDiff && u.Commits() != nil:
 		s.Path, s.Commit = wt.PR.Branch.History.DiffPath, wt.PR.Branch.History.DiffOID
 	case u.BranchDiffActive(wt):
-		s.Path, s.Branch, s.Scope = wt.PR.Branch.Selected, true, wt.PR.Branch.Scope
+		s.Path, s.Branch, s.List, s.Scope = wt.PR.Branch.Selected, true, u.BranchList(wt), wt.PR.Branch.Scope
 	case u.PrDiffActive(wt):
 		s.Path, s.Pr, s.Scope = wt.PR.Selected, wt.PR.Number, wt.PR.Scope
 	}
@@ -251,9 +254,13 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 	}
 	v.src = src
 	sel, pr, branch, scope := src.Path, src.Pr, src.Branch, src.Scope
-	if pr != v.Pr || branch != v.Branch || src.Commit != v.Commit {
-		v.Pr, v.Branch, v.Commit = pr, branch, src.Commit
+	if pr != v.Pr || branch != v.Branch || src.List != v.Listed || src.Commit != v.Commit {
+		v.Pr, v.Branch, v.Listed, v.Commit = pr, branch, src.List, src.Commit
 		v.key = ""
+	}
+	v.branchMark = ""
+	if branch {
+		v.branchMark = u.BranchMarkKey(wt.ID, src.List, sel)
 	}
 	if !core.SelectedFile(sel) {
 		if src.Ship != nil {
@@ -277,7 +284,7 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 	case !scope.All() && u.History() != nil:
 		d, loaded = u.History().ScopeDiff(wt.ID, pr, scope, sel)
 	case branch:
-		d, loaded = u.Branches().BranchDiff(wt.ID, sel)
+		d, loaded = u.Branches().BranchDiff(wt.ID, src.List, sel)
 	case pr > 0:
 		d, loaded = u.Pulls().PRDiff(wt.ID, pr, sel)
 	case u.Changes() != nil:
@@ -292,7 +299,7 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 	v.editInput(u, gtx, wt)
 	if v.Md.Shown && v.doc == nil {
 		v.readOnlyKeys(u, gtx, sel)
-	} else if !v.editable(u) {
+	} else if !v.editable(u) || v.goneFromDisk() {
 		v.caretInput(u, gtx, sel)
 	}
 	v.navSession(u, gtx, wt, sel)
@@ -340,7 +347,7 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 	if loaded {
 		v.HandleFolds(gtx)
 		if u.Texts != nil {
-			v.Text, v.TextOK = u.Texts.DiffText(wt.ID, pr, branch, v.textScope(), sel, hunkKey(d))
+			v.Text, v.TextOK = u.Texts.DiffText(wt.ID, pr, branch && !v.branchOnDisk(), v.textScope(), sel, hunkKey(d))
 		}
 		if v.ed().rowsOK {
 			v.Text, v.TextOK = v.ed().lines, true
@@ -360,7 +367,7 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 			d = v.Diff
 			v.ed().rowsOK = false
 			if u.Texts != nil {
-				v.Text, v.TextOK = u.Texts.DiffText(wt.ID, pr, branch, v.textScope(), sel, hunkKey(d))
+				v.Text, v.TextOK = u.Texts.DiffText(wt.ID, pr, branch && !v.branchOnDisk(), v.textScope(), sel, hunkKey(d))
 			}
 		}
 		v.Diff = d
@@ -434,10 +441,10 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 					return u.LoadingHint(gtx, "Reading diff…", u.readLoad(wt.ID, "git is reading", "the diff", "load/diff"))
 				case v.Commit == "" && v.drawsSVG(u, sel):
 					v.readWhole(u, gtx, wt)
-					return v.layoutImages(u, gtx, wt, sel, v.fileHash(u, wt, sel))
+					return v.layoutImages(u, gtx, wt, sel, v.pictureVersion(u, wt, sel))
 				case d.Binary && u.Images != nil && diffimage.Is(sel) && v.Commit == "":
 					v.readWhole(u, gtx, wt)
-					return v.layoutImages(u, gtx, wt, sel, v.fileHash(u, wt, sel))
+					return v.layoutImages(u, gtx, wt, sel, v.pictureVersion(u, wt, sel))
 				case d.Binary:
 					v.readWhole(u, gtx, wt)
 					if sizes := sizesWords(d.OldSize, d.NewSize); sizes != "" {
@@ -532,7 +539,21 @@ func (v *DiffPane) FileSource() uiview.FileSource {
 	if v.Commit != "" {
 		return uiview.FileSource{Commit: v.Commit}
 	}
-	return uiview.FileSource{Number: v.Pr, Branch: v.Branch}
+	return uiview.FileSource{Number: v.Pr, Branch: v.Branch, List: v.Listed}
+}
+
+func (v *DiffPane) branchSides(wt core.Worktree, info gitdiff.BranchInfo) string {
+	base := info.Base
+	if info.IsBase && info.Point.Ref != "" {
+		base = info.Point.Name()
+	}
+	switch {
+	case v.Listed == core.BranchUncommitted, v.Listed == core.BranchAll && info.IsBase && info.Point.Ref == "":
+		return "files on disk → last commit"
+	case v.Listed == core.BranchAll:
+		return "files on disk → " + base
+	}
+	return wt.Branch + " → " + base
 }
 
 func (v *DiffPane) ownChanges() bool { return v.Pr == 0 && !v.Branch && v.Commit == "" }
@@ -793,18 +814,28 @@ func (v *DiffPane) toolbar(u *CodeView, wt core.Worktree, sel string, d gitdiff.
 						})
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						label := sel
+						mono := func(s string) material.LabelStyle {
+							return u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, s)
+						}
+						says := func(s string) material.LabelStyle {
+							return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, s)
+						}
+						label, parts := sel, [2]material.LabelStyle{mono(sel)}
 						switch {
 						case v.src.Ship != nil && v.src.Ship.F.Label != "":
 							label = sel + " · " + v.src.Ship.F.Label
+							parts[1] = says(" · " + v.src.Ship.F.Label)
 						case v.Pr > 0:
 							w := uiview.WordsOf(u.Pulls(), wt.ID)
-							label = w.Short + " " + w.Ref(v.Pr) + " · " + sel
+							pr := w.Short + " " + w.Ref(v.Pr) + " · "
+							label = pr + sel
+							parts[0], parts[1] = says(pr), mono(sel)
 						case v.Branch && u.Branches() != nil:
 							info, _ := u.Branches().BranchInfo(wt.ID)
-							label = fmt.Sprintf("%s → %s · %s", wt.Branch, info.Base, sel)
+							label = v.branchSides(wt, info) + " · " + sel
+							parts[0] = mono(label)
 						}
-						return u.Area("diff:path:"+label, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, label).Layout)(gtx)
+						return u.Area("diff:path:"+label, kit.OneLine(parts[:]...))(gtx)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						from := u.NavFrom()
@@ -1038,10 +1069,11 @@ func (v *DiffPane) LineMenuItems(u *CodeView, wt core.Worktree, sel string) []me
 			menus.Separator(),
 		)
 	}
+	resetHint, noReset := uiview.ResetSizeHint(u.State(), keymap.DiffZoomReset, u.Hint(keymap.DiffZoomReset))
 	items = append(items,
 		menus.MenuItem{Id: "diff-zoom-in", Label: "Zoom In", Hint: u.Hint(keymap.DiffZoomIn), Of: keymap.DiffZoomIn, Action: func() { u.ZoomDiff(+1) }},
 		menus.MenuItem{Id: "diff-zoom-out", Label: "Zoom Out", Hint: u.Hint(keymap.DiffZoomOut), Of: keymap.DiffZoomOut, Action: func() { u.ZoomDiff(-1) }},
-		menus.MenuItem{Id: "diff-zoom-reset", Label: "Reset Font Size", Hint: u.Hint(keymap.DiffZoomReset), Of: keymap.DiffZoomReset, Disabled: u.State().Settings.DiffFontSize == 0, Action: func() { u.ZoomDiff(0) }},
+		menus.MenuItem{Id: "diff-zoom-reset", Label: "Reset Font Size", Hint: resetHint, Of: keymap.DiffZoomReset, Disabled: noReset, Action: func() { u.ZoomDiff(0) }},
 		menus.Separator(),
 		menus.MenuItem{Id: "diff-soft-wrap", Label: "Soft-Wrap Lines", Hint: u.Hint(keymap.DiffSoftWrap), Of: keymap.DiffSoftWrap, Ticked: v.Wrap, Action: func() { u.ToggleDiffWrap() }},
 		menus.Separator(),
@@ -1060,7 +1092,7 @@ func (v *DiffPane) LineMenuItems(u *CodeView, wt core.Worktree, sel string) []me
 		menus.MenuItem{Id: "diff-mark-reviewed", Label: "Mark Reviewed", Hint: u.Hint(keymap.MarkReviewed), Of: keymap.MarkReviewed, Action: func() { u.toggleReviewed(v, wt) }},
 	)
 	items = append(items, menus.MenuItem{Id: "diff-annotate", Label: "Annotate with Git Blame", Of: keymap.EditorAnnotate, Local: true, Ticked: v.blame.on,
-		Disabled: !v.canBlame(u, wt, sel), Action: func() { v.toggleBlame(u) }})
+		Disabled: !v.canBlame(u, wt, sel), Line: v.blameWhy(u, wt, sel), Action: func() { v.toggleBlame(u) }})
 	switch {
 	case v.Commit != "":
 	case v.ownChanges():
@@ -1123,7 +1155,7 @@ func (u *CodeView) reviewedFace(gtx layout.Context, c *widget.Clickable, id stri
 }
 
 func (v *DiffPane) viewKey(wt core.ID, sel string) string {
-	return fmt.Sprintf("%s\x00%d\x00%v%s\x00%s\x00%v\x00%s", wt, v.Pr, v.Branch, v.Commit, sel, v.Unified, v.scope.Range())
+	return fmt.Sprintf("%s\x00%d\x00%v%s\x00%s\x00%v\x00%s", wt, v.Pr, v.Branch, string(v.Listed)+v.Commit, sel, v.Unified, v.scope.Range())
 }
 
 func (v *DiffPane) buildKey(wt core.ID, sel string, d gitdiff.FileDiff) string {
@@ -1149,7 +1181,7 @@ func (v *DiffPane) Build(wt core.ID, sel string, d gitdiff.FileDiff) {
 		return
 	}
 	sameView := strings.HasPrefix(v.key, view+"\x00")
-	sameFile := strings.HasPrefix(v.key, fmt.Sprintf("%s\x00%d\x00%v%s\x00%s\x00", wt, v.Pr, v.Branch, v.Commit, sel))
+	sameFile := strings.HasPrefix(v.key, fmt.Sprintf("%s\x00%d\x00%v%s\x00%s\x00", wt, v.Pr, v.Branch, string(v.Listed)+v.Commit, sel))
 	if !sameFile {
 		v.reveal = nil
 	}
@@ -1317,6 +1349,13 @@ func (v *DiffPane) fileHash(u *CodeView, wt core.Worktree, sel string) string {
 		return u.TreeHashes(wt, src)[sel]
 	}
 	return u.CommitHash(sel)
+}
+
+func (v *DiffPane) pictureVersion(u *CodeView, wt core.Worktree, sel string) string {
+	if !v.Branch {
+		return v.fileHash(u, wt, sel)
+	}
+	return v.fileHash(u, wt, sel) + u.diffContent(wt, v, sel)
 }
 
 func (v *DiffPane) fileMark(u *CodeView, wt core.Worktree, sel string) core.MarkState {

@@ -9,6 +9,7 @@ type SwitcherEntry struct {
 	Id                      string
 	Label                   string
 	Detail                  string
+	End                     string
 	Tab                     bool
 	Dim                     bool
 	Dot                     bool

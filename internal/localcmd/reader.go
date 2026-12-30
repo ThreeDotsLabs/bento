@@ -15,9 +15,12 @@ import (
 )
 
 type World struct {
-	Current Place
-	Spaces  []Space
-	Typing  bool
+	Current  Place
+	Commit   Place
+	Spaces   []Space
+	Typing   bool
+	Programs []Program
+	Remotes  []string
 }
 
 type Place struct{ Space, Worktree string }
@@ -32,24 +35,70 @@ const (
 	NewShell     = "new_shell"
 	OpenWorktree = "open_worktree"
 	NewWorktree  = "new_worktree"
+	Commit       = "commit"
 	Show         = "show"
 	ListAgents   = "list_agents"
+	Find         = "find"
+	StartWork    = "start_work"
+	CreatePR     = "create_pull_request"
+	NewIssue     = "new_issue"
+	Mute         = "mute"
+	Unmute       = "unmute"
+	SetBudget    = "set_budget"
+	Rename       = "rename"
+	ForwardPort  = "forward_port"
 	Several      = "several"
 	None         = "none"
 )
 
 type Call struct {
-	Action   string `json:"action"`
-	Space    string `json:"space,omitempty"`
-	Worktree string `json:"worktree,omitempty"`
-	Branch   string `json:"branch,omitempty"`
-	Base     string `json:"base,omitempty"`
-	Prompt   string `json:"prompt,omitempty"`
-	Window   string `json:"window,omitempty"`
-	Status   string `json:"status,omitempty"`
-	OlderMin int    `json:"older_than_min,omitempty"`
-	Count    bool   `json:"count,omitempty"`
+	Action     string `json:"action"`
+	Space      string `json:"space,omitempty"`
+	Worktree   string `json:"worktree,omitempty"`
+	Branch     string `json:"branch,omitempty"`
+	Base       string `json:"base,omitempty"`
+	Prompt     string `json:"prompt,omitempty"`
+	Message    string `json:"message,omitempty"`
+	Window     string `json:"window,omitempty"`
+	Status     string `json:"status,omitempty"`
+	OlderMin   int    `json:"older_than_min,omitempty"`
+	Count      bool   `json:"count,omitempty"`
+	Program    string `json:"program,omitempty"`
+	Model      string `json:"model,omitempty"`
+	Effort     string `json:"effort,omitempty"`
+	Machine    string `json:"machine,omitempty"`
+	Sandbox    string `json:"sandbox,omitempty"`
+	Background bool   `json:"background,omitempty"`
+	Unread     string `json:"unread,omitempty"`
+	Number     int    `json:"number,omitempty"`
+	Of         string `json:"of,omitempty"`
+	Hash       bool   `json:"hash,omitempty"`
+	Title      string `json:"title,omitempty"`
+	Draft      bool   `json:"draft,omitempty"`
+	Minutes    int    `json:"minutes,omitempty"`
+	Until      string `json:"until,omitempty"`
+	Percent    int    `json:"percent,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	Old        string `json:"old,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Port       int    `json:"port,omitempty"`
 }
+
+const (
+	UntilTomorrow     = "tomorrow"
+	UntilTurnedBackOn = "turned_back_on"
+)
+
+const (
+	OfWorktree = "worktree"
+	OfTab      = "tab"
+	OfAgent    = "agent"
+)
+
+const (
+	OfPullRequest = "pull_request"
+	OfIssue       = "issue"
+)
 
 type Result struct {
 	Call       Call
@@ -58,6 +107,7 @@ type Result struct {
 	Mixed      bool
 	Spans      []Span
 	Candidates []Place
+	Whole      *Result
 }
 
 type Span struct {
@@ -72,6 +122,7 @@ const (
 	SpanTask     = "task"
 	SpanJoin     = "join"
 	SpanAge      = "age"
+	SpanPick     = "pick"
 )
 
 type Reader struct{ t *tagger }
@@ -96,7 +147,7 @@ func New() (*Reader, error) {
 	return &Reader{t: &own}, nil
 }
 
-func (r *Reader) Read(w World, sentence string) Result {
+func (r *Reader) readPlain(w World, sentence string) Result {
 	if len(strings.Fields(sentence)) < 2 {
 		return Result{Call: Call{Action: None}}
 	}
@@ -105,7 +156,7 @@ func (r *Reader) Read(w World, sentence string) Result {
 	}
 	c := r.t.predictPart(w, sentence, 2, false)
 	res, problem, candidates := place(w, sentence, c)
-	unplaced := c.Space == "" && c.Worktree == "" && problem == "" && !hereRe.MatchString(sentence)
+	unplaced := c.Space == "" && c.Worktree == "" && problem == "" && !hereRe.MatchString(withoutTask(sentence, c.Prompt))
 	switch {
 	case unplaced && c.Action == OpenWorktree:
 		if p, span, _, ok := nameAtEnd(w, sentence, false); ok {
@@ -121,7 +172,7 @@ func (r *Reader) Read(w World, sentence string) Result {
 			return out
 		}
 	}
-	if len(candidates) > 0 && res.Prompt != "" {
+	if len(candidates) > 0 && res.Prompt != "" && !saysTask(sentence) {
 		task := strings.Fields(res.Prompt)
 		for n := 1; n <= min(3, len(task)); n++ {
 			p, _, whole := worktreesNamed(w, c.Worktree+" "+strings.Join(task[:n], " "), "", false, saidWord)

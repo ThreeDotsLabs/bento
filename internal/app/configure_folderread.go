@@ -45,7 +45,7 @@ func (a *App) requestFolderRead(ctx context.Context, caller concierge.Caller, t 
 	}
 	asks := make([]core.FolderReadAsk, 0, len(asked))
 	for i, f := range asked {
-		typed, why := strings.TrimRight(strings.TrimSpace(f.Path), "/"), strings.TrimSpace(f.Why)
+		typed, why := placeTyped(f.Path), strings.TrimSpace(f.Why)
 		if typed == "" && strings.TrimSpace(f.Path) != "" {
 			typed = "/"
 		}
@@ -79,8 +79,8 @@ func (a *App) requestFolderRead(ctx context.Context, caller concierge.Caller, t 
 }
 
 func (a *App) readFolderLook(typed string) (root, shown, problem string) {
-	if typed = strings.TrimSpace(typed); strings.Trim(typed, "/") != "" {
-		typed = strings.TrimRight(typed, "/")
+	if cut := placeTyped(typed); cut != "" || strings.TrimSpace(typed) == "" {
+		typed = cut
 	}
 	switch {
 	case typed == "":
@@ -324,6 +324,9 @@ func (a *App) folderReadNext(card core.ApprovalCard) (string, bool) {
 	if sp, ok := a.State.SpaceAtFolder(it.Param(core.FolderReadParamPath), a.expand); ok {
 		return fmt.Sprintf("The user chose %s, which is the space %s: read it as a space (read_project_file and search_project_files with space %q, or your own file tools).", shown, sp.Name, sp.Name), true
 	}
+	if was, picked := it.Proposed[core.FolderReadParamShown]; picked && was == "" {
+		return stepSaid(stepPicked, "folder", shown), true
+	}
 	return stepSaid(stepAllowed+stepRead, "folder", shown), true
 }
 
@@ -356,7 +359,7 @@ func (a *App) folderReadsNext(card core.ApprovalCard) (string, bool) {
 }
 
 func (a *App) folderReadRoot(folder string) (string, core.Space, error) {
-	typed := strings.TrimRight(strings.TrimSpace(folder), "/")
+	typed := placeTyped(folder)
 	dir := filepath.Clean(expandPath(a.Files, typed))
 	for _, g := range a.State.FolderReadsStanding(a.expand) {
 		if g.Path == dir || g.Shown == typed {

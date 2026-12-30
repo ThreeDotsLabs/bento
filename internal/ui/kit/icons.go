@@ -232,9 +232,10 @@ type IconSet struct {
 	Locate                                                                         *widget.Icon
 	Compare, Tick                                                                  *widget.Icon
 	Merge                                                                          *widget.Icon
+	Uncommitted                                                                    *widget.Icon
 	NavBack, NavForward                                                            *widget.Icon
 	Speed, Trend                                                                   *widget.Icon
-	MdSource, MdRendered                                                           *widget.Icon
+	MdSource, MdLive, MdRendered                                                   *widget.Icon
 	Outline, LineWidth                                                             *widget.Icon
 	Stack, Play, Stop, Pause, Restart, Logs                                        *widget.Icon
 	Bolt, OnMac                                                                    *widget.Icon
@@ -261,6 +262,7 @@ func NewIconSet() IconSet {
 		Plug:       MustIcon(icons.NotificationPower),
 		Open:       MustIcon(icons.ActionLockOpen),
 		MdSource:   MustIcon(icons.ActionCode),
+		MdLive:     MustIcon(icons.EditorBorderColor),
 		MdRendered: MustIcon(icons.ActionChromeReaderMode),
 		Outline:    MustIcon(icons.ActionTOC),
 		LineWidth:  MustIcon(icons.ActionSettingsEthernet),
@@ -301,7 +303,7 @@ func NewIconSet() IconSet {
 		Pr:           MustIcon(icons.CommunicationCallMerge),
 		Account:      MustIcon(icons.ActionAccountCircle),
 		CheckOK:      MustIcon(icons.ActionCheckCircle),
-		CheckFail:    MustIcon(icons.AlertError),
+		CheckFail:    MustIcon(icons.NavigationCancel),
 		CheckPending: MustIcon(icons.ActionSchedule),
 		Todo:         MustIcon(icons.ToggleRadioButtonUnchecked),
 		RadioOn:      MustIcon(icons.ToggleRadioButtonChecked),
@@ -351,7 +353,8 @@ func NewIconSet() IconSet {
 		SoundOff:   MustIcon(icons.AVVolumeOff),
 		Headphones: MustIcon(icons.HardwareHeadset),
 
-		Feedback: MustIcon(FeedbackIcon()),
+		Feedback:    MustIcon(FeedbackIcon()),
+		Uncommitted: MustIcon(UncommittedIcon()),
 	}
 }
 
@@ -441,6 +444,37 @@ func FeedbackIcon() []byte {
 	poly([2]float32{4, 5.5}, [2]float32{4, 17}, [2]float32{10.3, 17}, [2]float32{12, 19.4}, [2]float32{13.7, 17}, [2]float32{20, 17}, [2]float32{20, 5.5})
 	poly([2]float32{11.25, 7.5}, [2]float32{12.75, 7.5}, [2]float32{12.75, 12.5}, [2]float32{11.25, 12.5})
 	poly([2]float32{11, 14}, [2]float32{13, 14}, [2]float32{13, 16}, [2]float32{11, 16})
+	b, err := e.Bytes()
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+func UncommittedIcon() []byte {
+	var e iconvg.Encoder
+	e.Reset(iconvg.Metadata{ViewBox: iconvg.Rectangle{Max: f32.Vec2{24, 24}}, Palette: iconvg.DefaultPalette})
+	for _, x := range []float32{1.5, 18} {
+		e.StartPath(0, x, 11.2)
+		e.AbsLineTo(x+4.5, 11.2)
+		e.AbsLineTo(x+4.5, 12.8)
+		e.AbsLineTo(x, 12.8)
+		e.ClosePathEndPath()
+	}
+	const out, in, half = 5.4, 3.7, 27 * math.Pi / 180
+	at := func(r, a float64) (x, y float32) { return float32(12 + r*math.Cos(a)), float32(12 + r*math.Sin(a)) }
+	for i := range 4 {
+		a := float64(i) * math.Pi / 2
+		x, y := at(out, a-half)
+		e.StartPath(0, x, y)
+		x, y = at(out, a+half)
+		e.AbsArcTo(out, out, 0, false, true, x, y)
+		x, y = at(in, a+half)
+		e.AbsLineTo(x, y)
+		x, y = at(in, a-half)
+		e.AbsArcTo(in, in, 0, false, false, x, y)
+		e.ClosePathEndPath()
+	}
 	b, err := e.Bytes()
 	if err != nil {
 		panic(err)

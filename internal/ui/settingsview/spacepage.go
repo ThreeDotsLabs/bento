@@ -119,6 +119,9 @@ func (w *spaceWidgets) Toggle(gtx layout.Context, id string) bool {
 }
 
 type spaceUI interface {
+	LookRowView(gtx layout.Context, r LookRow) layout.Dimensions
+	TableHead(gtx layout.Context, cols []Col) layout.Dimensions
+	TableRowView(gtx layout.Context, cols []Col, r TableRow) layout.Dimensions
 	Label(f font.Font, size unit.Sp, c color.NRGBA, s string) material.LabelStyle
 	Area(id string, w layout.Widget) layout.Widget
 	NoteColour(text string, c kit.Colour) layout.Widget
@@ -135,6 +138,7 @@ type SpacePage struct {
 	well, wells int
 	remEnvs     []string
 	pin         *pinnedFoot
+	look        bool
 }
 
 type pinnedFoot struct {
@@ -201,9 +205,9 @@ func (p *SpacePage) Add(top unit.Dp, w layout.Widget, keys ...string) {
 func (p *SpacePage) Heading(id, title, sub string) { p.HeadingWith(id, title, nil) }
 
 func (p *SpacePage) HeadingWith(id, title string, right layout.Widget) {
-	top := unit.Dp(18)
+	top := sectionGap
 	if len(p.Items) == 0 {
-		top = 4
+		top = 0
 	}
 	p.Add(top, p.u.lookHeading("space-section:"+id, title, right))
 	p.NewGroup()
@@ -231,6 +235,29 @@ func (p *SpacePage) Row(r uiview.SetRow) {
 
 func (p *SpacePage) InGroup(w layout.Widget, keys ...string) {
 	p.Items = append(p.Items, uiview.SpaceItem{Keys: keys, W: w, Well: p.well})
+}
+
+func (p *SpacePage) Fact(r LookRow, keys ...string) {
+	r.Fact = true
+	if p.well == 0 {
+		p.NewGroup()
+	}
+	p.InGroup(func(gtx layout.Context) layout.Dimensions { return p.u.LookRowView(gtx, r) }, keys...)
+	p.Items[len(p.Items)-1].Close = uint8(closeFact)
+}
+
+func (p *SpacePage) Table(cols []Col, rows []TableRow, keys ...string) {
+	if p.well == 0 {
+		p.NewGroup()
+	}
+	add := func(w layout.Widget, keys ...string) {
+		p.InGroup(w, keys...)
+		p.Items[len(p.Items)-1].Close = uint8(closeTable)
+	}
+	add(func(gtx layout.Context) layout.Dimensions { return p.u.TableHead(gtx, cols) }, keys...)
+	for _, r := range rows {
+		add(func(gtx layout.Context) layout.Dimensions { return p.u.TableRowView(gtx, cols, r) })
+	}
 }
 
 func (u *SettingsView) spaceRowView(gtx layout.Context, p *SpacePage, r uiview.SetRow) layout.Dimensions {
@@ -297,8 +324,14 @@ func (u *SettingsView) SetRowView(gtx layout.Context, p *SpacePage, r uiview.Set
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.proposalWord(gtx, yoursCh, true) }),
 			)
 		}
-		row.LineW = func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
+		if r.GreyW != nil && row.Control == nil {
+			row.Control = r.GreyW
+		}
+		row.LineW = nil
+		if len(lines) > 0 {
+			row.LineW = func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
+			}
 		}
 		return u.Area("proposal-row:"+kit.CmpOr(proposedKey, yoursKey), func(gtx layout.Context) layout.Dimensions {
 			return u.LookRowView(gtx, row)
@@ -383,7 +416,11 @@ func (u *SettingsView) layoutSpacePage(gtx layout.Context, p *SpacePage) layout.
 	if j := &w.Jump; j.Pending && j.Space == p.Sp.ID && j.Tab == p.D.SpaceTab() {
 		j.Pending = false
 		if i := uiview.ItemOf(p.Items, j.Key); i >= 0 {
-			l.Position = layout.Position{BeforeEnd: true, First: max(i-1, 0)}
+			first := max(i-1, 0)
+			if u.InProposal() {
+				first = i
+			}
+			l.Position = layout.Position{BeforeEnd: true, First: first}
 			w.landed = spaceLanding{space: p.Sp.ID, key: j.Key, mark: uiview.LiveRow{Lit: true}, fit: true}
 		}
 	}
@@ -428,6 +465,7 @@ func (u *SettingsView) layoutSpacePage(gtx layout.Context, p *SpacePage) layout.
 		u.fitLanded(gtx, l, heights, landedAt, dims.Size.Y)
 	}
 	pinFoot(gtx, p.pin, &l.Position, heights, tops, dims.Size, &w.Sp.pinned)
+	u.scrollEdge(gtx, &l.List, pageWall)
 	return dims
 }
 
@@ -476,7 +514,7 @@ func (u *SettingsView) fitLanded(gtx layout.Context, l *widget.List, heights []i
 }
 
 func (u *SettingsView) spacePageRow(gtx layout.Context, p *SpacePage, i int, wells []int, marked, landedAt int, alpha float32, topPx *int) layout.Dimensions {
-	gtx.Constraints.Min.X = gtx.Constraints.Max.X - gtx.Dp(14)
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X - gtx.Dp(pageGutter)
 	gtx.Constraints.Max.X = gtx.Constraints.Min.X
 	it := p.Items[i]
 	part := wellOf(wells, i)
@@ -491,11 +529,24 @@ func (u *SettingsView) spacePageRow(gtx layout.Context, p *SpacePage, i int, wel
 	if topPx != nil {
 		*topPx = gtx.Dp(top)
 	}
-	return layout.Inset{Top: top}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		w := func(gtx layout.Context) layout.Dimensions { return InWell(gtx, part, it.W) }
-		row := w
+	end := unit.Dp(0)
+	if i == len(p.Items)-1 {
+		end = pageEnd
+	}
+	return layout.Inset{Top: top, Bottom: end}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		first, last := part == wellFirst || part == wellAlone, part == wellLast || part == wellAlone
+		at := func(i int) closeKind {
+			if i < 0 || i >= len(p.Items) {
+				return notClose
+			}
+			return closeKind(p.Items[i].Close)
+		}
+		now := closeKind(it.Close)
+		w := closeRow(now, first || at(i-1) != now, last || at(i+1) != now, it.W)
+		haired := first || hairOver(at(i-1), now)
+		row := func(gtx layout.Context) layout.Dimensions { return inWell(gtx, part, haired, w) }
 		if i == marked {
-			row = func(gtx layout.Context) layout.Dimensions { return u.landedRow(gtx, w, alpha) }
+			row = func(gtx layout.Context) layout.Dimensions { return u.landedRow(gtx, part, w, alpha) }
 		}
 		if i == landedAt {
 			return u.TabRegion(gtx, landedRegion, row)

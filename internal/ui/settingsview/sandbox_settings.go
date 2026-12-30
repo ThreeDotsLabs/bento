@@ -390,12 +390,11 @@ func (u *SettingsView) sandboxGPU(t core.SandboxType) sandbox.GPUReport {
 }
 
 func (u *SettingsView) sudoInVM(gtx layout.Context) layout.Dimensions {
-	why := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Every agent and shell is root inside its container already: the VM holds only this space's folders, so root there reaches nothing of your Mac.")
-	why.MaxLines = 0
+	why := u.NoteColour("Every agent and shell is root inside its container already: the VM holds only this space's folders, so root there reaches nothing of your Mac.", theme.TextDim)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(u.CheckboxGreyed("checkbox:sandbox-sudo-vm", true, "Allow sudo in the container")),
-		kit.Vspace(2),
-		layout.Rigid(u.Area("sandbox-sudo-vm-why", why.Layout)),
+		kit.Vspace(4),
+		layout.Rigid(u.Area("sandbox-sudo-vm-why", why)),
 	)
 }
 
@@ -446,16 +445,14 @@ func (u *SettingsView) optionEffect(f *SandboxForm, o sandbox.Option) (effect, s
 		}
 		return "Read-only: ~/.claude/skills (Codex: ~/.agents/skills, ~/.codex/skills)", "and where their links lead, as they are now", false
 	case sandbox.OptCaches:
-		var names []string
-		for _, c := range sb.Caches {
-			if !c.Off {
-				names = append(names, c.Name+" ("+cacheStrategyName(sb.Type, c.Name, c.Strategy)+")")
-			}
-		}
-		if len(names) == 0 {
+		names := cachesWords(sb)
+		if names == "" {
 			return "Per space, found when an agent starts", "Found from the project's files: go.mod, package.json, pyproject.toml, pom.xml and the like.", false
 		}
-		return strings.Join(names, ", "), "", hasMacCache(sb)
+		if hasMacCache(sb) {
+			return names, "Agents write a cache your Mac's own builds use.", true
+		}
+		return names, "", false
 	case sandbox.OptNetwork:
 		if sb.Network == core.NetUnset {
 			return sandbox.NetworkName(sb.Net()) + " (" + sb.Type.Name() + "'s preset)", sandbox.NetworkRun(sb.Type, sb.Net()).Line, false
@@ -532,14 +529,7 @@ func (u *SettingsView) optionEffect(f *SandboxForm, o sandbox.Option) (effect, s
 		}
 		return kit.CmpOr(words, "claude"), sub, false
 	case sandbox.OptSetup:
-		n := fmt.Sprintf("%d variables · %d commands before the agent · %d services on your Mac", len(sb.Env), len(sb.Setup), len(sb.Services))
-		if len(sb.Env)+len(sb.Setup)+len(sb.Services)+len(sb.Mounts) == 0 {
-			return "Nothing extra", "", false
-		}
-		if len(sb.Mounts) > 0 {
-			n += fmt.Sprintf(" · %d extra folders", len(sb.Mounts))
-		}
-		return n, "", len(sb.Services) > 0 || len(sb.Mounts) > 0
+		return setupWords(sb), "", len(sb.Services) > 0 || len(sb.Mounts) > 0
 	case sandbox.OptLimits:
 		mem := "8 GB or half the engine's memory"
 		if sb.Limits.MemoryMB > 0 {
@@ -563,6 +553,14 @@ func (u *SettingsView) optionEffect(f *SandboxForm, o sandbox.Option) (effect, s
 		return strings.Join(extras, ", "), "", true
 	case sandbox.OptGPU:
 		return u.gpuEffect(sb)
+	case sandbox.OptEdits:
+		if sb.Edits == core.EditsAllow && !sandbox.EditsAllowed(sb) {
+			return "Allow, with no effect: agents ask", "", false
+		}
+		if sb.Edits == core.EditsAllow {
+			return "Allowed: agents edit and run commands without asking", "", true
+		}
+		return "Agents ask before each edit and command", "", false
 	case sandbox.OptSudo:
 		if sb.AllowSudo {
 			return "Allowed: root inside the container", "Install packages and edit system files in this container only (never your Mac or other containers). Applies on next start.", true
@@ -683,78 +681,66 @@ func (u *SettingsView) networkLists(gtx layout.Context, f *SandboxForm) layout.D
 			break
 		}
 	}
-	var children []layout.FlexChild
+	var rows []layout.Widget
 	if why := spacesettings.NotIn("sandbox.except")[f.Sb.Type]; why != "" && len(f.Sb.Except) > 0 {
 		var addrs []string
 		for _, e := range f.Sb.Except {
 			addrs = append(addrs, e.Address)
 		}
-		children = append(children, layout.Rigid(u.Area("net-exceptions-unused", func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Addresses let through anyway ("+strings.Join(addrs, ", ")+"): "+why)
-			l.MaxLines = 0
-			return l.Layout(gtx)
-		})), kit.Vspace(8))
+		rows = append(rows, inGroupRow(u.Area("net-exceptions-unused", u.NoteColour("Addresses let through anyway ("+strings.Join(addrs, ", ")+"): "+why, theme.TextDim))))
 	}
 	if f.Sb.Type.Containers() && sandbox.KeepsOut(f.Sb) {
-		children = append(children,
-			layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "Addresses let through anyway").Layout), kit.Vspace(4))
 		for i, e := range f.Sb.Except {
-			status, col := "any port", theme.TextDim
-			if u.Sandbox() != nil {
-				switch s := u.Sandbox().ExceptionStatus(e.Address); s {
-				case "reachable":
-					status, col = s, uiview.SbGreen()
-				case "":
-					if strings.Contains(e.Address, ":") {
-						status = "checking…"
-					}
-				default:
-					status = s
-				}
-			}
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(u.Area("net-exception:"+e.Address, u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, e.Address).Layout)),
-					kit.Hspace(8),
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, e.Note).Layout),
-					kit.Hspace(8),
-					layout.Rigid(u.Area("net-exception-status:"+e.Address, u.Label(theme.FontUI, theme.TextSizeSmall, col, status).Layout)),
-					layout.Flexed(1, layout.Spacer{}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Link(gtx, &f.exDrops[i], "btn:net-exception-remove:"+e.Address, "Remove")
-					}),
-				)
-			}), kit.Vspace(3))
+			rows = append(rows, u.exceptionRow(f, i, e))
 		}
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, u.Field("field:net-exception", "", &f.except, "192.168.1.50:8123 home assistant, or host.docker.internal:5432 for a port of this Mac", false)),
-				kit.Hspace(8),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.Button(gtx, &f.addExcept, "btn:net-exception-add", "Allow", false)
-				}),
-			)
-		}))
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return u.LookRowView(gtx, LookRow{ID: "net-exception-new", Label: "Another address", Line: "An address, a port after it, then a note to yourself. host.docker.internal:5432 is a port of this Mac.",
+				Control: func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, u.RowField("field:net-exception", &f.except, "192.168.1.50:8123 home assistant", kit.FieldCode)),
+						kit.Hspace(8),
+						layout.Rigid(u.smallButton(&f.addExcept, "btn:net-exception-add", "Allow")),
+					)
+				}})
+		})
 	}
 	if u.Sandbox() != nil && f.spaceID != "" {
 		note := "Verify tries this space's network from inside its sandbox: your Mac's localhost, your network, the exceptions."
 		if sp, ok := u.State().Space(f.spaceID); ok && !reflect.DeepEqual(sp.Sandbox, f.Sb) {
 			note = "Verify tries the settings as saved: what you just changed applies first."
 		}
-		children = append(children, kit.Vspace(12), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, note)
-					l.MaxLines = 0
-					return l.Layout(gtx)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.Link(gtx, &f.netVerify, "btn:network-verify", "Verify…")
-				}),
+		rows = append(rows, inGroupRow(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, u.NoteColour(note, theme.TextDim)),
+				kit.Hspace(12),
+				layout.Rigid(u.smallButton(&f.netVerify, "btn:network-verify", "Verify…")),
 			)
 		}))
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	return unfoldedRows(gtx, rows)
+}
+
+func (u *SettingsView) exceptionRow(f *SandboxForm, i int, e core.NetException) layout.Widget {
+	status, ink := "Any port", StateFine()
+	if u.Sandbox() != nil {
+		switch s := u.Sandbox().ExceptionStatus(e.Address); s {
+		case "reachable":
+			status = "Reachable"
+		case "":
+			if strings.Contains(e.Address, ":") {
+				status = "Checking…"
+			}
+		default:
+			status = uiview.UpperFirst(s)
+		}
+	}
+	return u.Area("net-exception:"+e.Address, func(gtx layout.Context) layout.Dimensions {
+		return u.ThingView(gtx, Thing{ID: "net-exception:" + e.Address, Name: e.Address, NameMono: true, Beside: e.Note,
+			StateW: func(gtx layout.Context) layout.Dimensions {
+				return u.StateWords(gtx, "net-exception-status:"+e.Address, status, "", ink)
+			},
+			Actions: u.smallButton(&f.exDrops[i], "btn:net-exception-remove:"+e.Address, "Remove")})
+	})
 }
 
 func (u *SettingsView) sandboxConfirmView(gtx layout.Context, f *SandboxForm) layout.Dimensions {
@@ -773,11 +759,20 @@ func (u *SettingsView) sandboxConfirmSheet(gtx layout.Context, f *SandboxForm, s
 	return layout.N.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		w := min(gtx.Dp(sandboxConfirmWidth), size.X-gtx.Dp(24))
 		gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-		gtx.Constraints.Max.Y = size.Y - gtx.Dp(24)
-		return layout.Inset{Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		hang := u.sheetHang(gtx, size.Y)
+		gtx.Constraints.Max.Y = size.Y - gtx.Dp(24) - hang
+		return layout.Inset{Top: 12 + gtx.Metric.PxToDp(hang)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return u.confirmPanel(gtx, f)
 		})
 	})
+}
+
+func (u *SettingsView) sheetHang(gtx layout.Context, h int) int {
+	band := u.Settings.Win.bandH
+	if h-band < gtx.Dp(460) {
+		return 0
+	}
+	return band
 }
 
 const sandboxConfirmWidth unit.Dp = 520
@@ -865,4 +860,25 @@ func GitEffect(sb core.Sandbox) (effect, sub string, amber bool) {
 		return "Read-only: history and diffs, no commits", "Each commit waits on a card for you; at this level an agent can't change .git/config or hooks.", false
 	}
 	return "Read-only: history and diffs, no commits", "Each commit waits on a card for you; no level lets an agent change .git/config or hooks.", false
+}
+
+func setupWords(sb core.Sandbox) string {
+	var parts []string
+	for _, k := range []struct {
+		n         int
+		one, many string
+	}{
+		{len(sb.Mounts), "folder", "folders"},
+		{len(sb.Services), "service on your Mac", "services on your Mac"},
+		{len(sb.Setup), "command before the agent", "commands before the agent"},
+		{len(sb.Env), "variable", "variables"},
+	} {
+		if k.n > 0 {
+			parts = append(parts, kit.Plural(k.n, k.one, k.many))
+		}
+	}
+	if len(parts) == 0 {
+		return "Nothing extra"
+	}
+	return uiview.UpperFirst(joinAnd(parts))
 }

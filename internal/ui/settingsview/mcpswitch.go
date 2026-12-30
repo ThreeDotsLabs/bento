@@ -295,8 +295,9 @@ func (u *SettingsView) mcpSwitchSheetView(gtx layout.Context) layout.Dimensions 
 		return layout.N.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			w := min(gtx.Dp(sandboxConfirmWidth+60), size.X-gtx.Dp(24))
 			gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-			gtx.Constraints.Max.Y = size.Y - gtx.Dp(24)
-			return layout.Inset{Top: 12}.Layout(gtx, u.mcpSwitchPanel)
+			hang := u.sheetHang(gtx, size.Y)
+			gtx.Constraints.Max.Y = size.Y - gtx.Dp(24) - hang
+			return layout.Inset{Top: 12 + gtx.Metric.PxToDp(hang)}.Layout(gtx, u.mcpSwitchPanel)
 		})
 	})
 }
@@ -352,10 +353,10 @@ func (u *SettingsView) mcpSwitchPanel(gtx layout.Context) layout.Dimensions {
 		Yes:   asksheet.Button{Label: "Let Agents Connect on Their Own", Chord: keymap.Spell("⌘↩"), Kind: kit.ButtonPrimary}}
 	a.Rows = []asksheet.Row{
 		{ID: "who", Kind: "Who", Value: who},
-		{ID: "signs-in", Kind: "Signs in", Value: "each agent itself: the token stays where it runs, inside its sandbox, where it reads it"},
 		{ID: "writes", Kind: "Writes", Value: "go straight to the server: none waits on a card"},
 		{ID: "calls", Kind: "Calls", Value: "bento logs none"},
-		{ID: "once", Kind: "Sign-ins", Value: "each sandbox signs in once and keeps it across restarts; what bento keeps stays in the Keychain, unused"},
+		{ID: "signs-in", Kind: "Signs in", Value: "each agent itself: the token stays where it runs, inside its sandbox, where it reads it",
+			Sub: "Each sandbox signs in once and keeps it across restarts. What bento keeps stays in the Keychain, unused."},
 	}
 	if len(f.stays) > 0 {
 		a.Rows = append(a.Rows, asksheet.Row{ID: "stays", Kind: "Stays with bento", Value: strings.Join(f.stays, ", "), Sub: "bento's own tools and GitHub, and servers that send a space's secret only bento has"})

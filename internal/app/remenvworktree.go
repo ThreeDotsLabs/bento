@@ -107,6 +107,13 @@ func (a *App) createOnRemEnv(ctx context.Context, run *createRun) {
 		run.mu.Unlock()
 		end(worktree.CreateResult{Err: err, Stop: stop, Output: err.Error()})
 	}
+	noCommits := func() {
+		why := core.NoCommitsToSend(run.spaceName, h.Name)
+		run.mu.Lock()
+		run.failedAs, run.failedWhy = "Nothing to start from in "+run.spaceName, why
+		run.mu.Unlock()
+		end(worktree.CreateResult{Err: errors.New(why), Stop: worktree.StopOther})
+	}
 	if !ok || link == nil {
 		fail(errors.New("the remote environment is no longer in bento"))
 		return
@@ -124,6 +131,10 @@ func (a *App) createOnRemEnv(ctx context.Context, run *createRun) {
 		}
 		origin = originForRemEnv(origin)
 		send := origin == ""
+		if send && worktree.NoCommits(a.gitAt(dir)) {
+			noCommits()
+			return
+		}
 		repo, wt, err := remEnvWorktreeDirs(h, dir, branch)
 		if err != nil {
 			fail(err)
@@ -288,6 +299,10 @@ func (a *App) createOnRemEnv(ctx context.Context, run *createRun) {
 			}
 			err = attempt()
 		}
+		if err != nil && a.originIsEmpty(run, dir) {
+			noCommits()
+			return
+		}
 		if err != nil {
 			why := remenv.FolderTrouble(remEnvWorktreeFailed(wt, h.Name, err), h.Choice.DirOf(), h.Name)
 			if left {
@@ -313,10 +328,19 @@ func (a *App) createOnRemEnv(ctx context.Context, run *createRun) {
 	})
 }
 
+func (a *App) originIsEmpty(run *createRun, dir string) bool {
+	run.mu.Lock()
+	unborn := strings.Contains(run.output.String(), "fatal: invalid reference: ")
+	run.mu.Unlock()
+	return unborn && worktree.NoCommits(a.gitAt(dir))
+}
+
 func (a *App) remEnvDefaultBase(ctx context.Context, dir string) (string, gitdiff.LocalBase) {
 	r := a.gitAt(dir)
 	branch := worktree.DefaultBranch(r)
-	_ = gitdiff.FetchBranch(ctx, r, gitdiff.Origin(branch))
+	limited, stop := context.WithTimeout(ctx, startFetchFor)
+	_ = gitdiff.FetchBranch(limited, r, gitdiff.Origin(branch))
+	stop()
 	lead, _ := gitdiff.ReadLocalBase(ctx, r, branch)
 	return branch, lead
 }
@@ -376,8 +400,13 @@ func (a *App) startRemEnvAgent(now time.Time, paneID core.ID, wt core.Worktree, 
 	}
 	a.remEnvAttachAgain(now, paneID, p, had)
 	mode, ended := a.remEnvTask(now, paneID, wt, resume || had != "", a.remEnvStartCount(now, paneID, kind, had))
+	started := core.StartedIn{StartPlace: sandbox.RemEnvPlace(core.Sandbox{})}
+	if sp, _, ok := a.worktreeOf(wt.ID); ok {
+		started.StartPlace = sandbox.RemEnvPlace(sp.Sandbox)
+		own, started.NoAsking = agentArgs(sp.Sandbox, started.StartPlace, kind, own, mode)
+	}
 	if kind == core.AgentCodex {
-		a.startRemEnvCodex(now, paneID, wt, p, h, remote, own, resume, had, mode, ended, before)
+		a.startRemEnvCodex(now, paneID, wt, p, h, remote, own, started, resume, had, mode, ended, before)
 		return
 	}
 	args := []string{"--settings", agent.SandboxSettings(remenv.AgentServerPath, false, nil, nil, mcp.Answers{}, statusline.Line{})}
@@ -727,6 +756,9 @@ func (a *App) startRemEnvAgent(now time.Time, paneID core.ID, wt core.Worktree, 
 		if start.Args, err = remEnvOwnConfig(ctx, api, h, remote, start.Args); err != nil {
 			return "", err
 		}
+		if started.NoAsking {
+			start.Args = agent.NoWarning(start.Args)
+		}
 		if !serves || mcpIn == nil || !h.MCP {
 			var off bool
 			if start.Args, off = remEnvConnectorsOff(start.Args); !off {
@@ -766,13 +798,17 @@ func (a *App) startRemEnvAgent(now time.Time, paneID core.ID, wt core.Worktree, 
 		if handed > 0 {
 			checked("the keys", "handed over again: "+plural(handed, "key", "keys"))
 		}
-		if err := a.startGateThere(ctx, paneID); err != nil {
+		asks, err := a.startGateThere(ctx, paneID, started)
+		if err != nil {
 			return "", err
 		}
+		if asks {
+			start.Args = agent.AskingArgs(kind, start.Args)
+		}
 		run.enter(core.StepContainerStarting, "")
-		started := run.call("start", "starting the container")
+		called := run.call("start", "starting the container")
 		id, err := api.StartAgent(ctx, start)
-		started(err)
+		called(err)
 		if errors.Is(err, remenv.ErrNoClaude) {
 			if _, err := a.sendRemEnvClaude(ctx, run, link, h, version, program, spec.ClaudeSHA256, screen); err != nil {
 				return "", err
@@ -1229,7 +1265,7 @@ func (c *countWriter) Write(b []byte) (int, error) {
 }
 
 func (a *App) forkSteps(paneID core.ID, h core.RemEnv, session string, sp *core.Space) []core.StartStep {
-	code := "only what " + h.Name + " lacks"
+	code := "only what " + h.Name + " doesn't have"
 	st := a.remEnvsState()
 	st.mu.Lock()
 	if w := st.forkCode[session]; w != "" {
@@ -1266,7 +1302,7 @@ func (a *App) addForkCode(session, remEnv, words string) {
 		st.forkCode = map[string]string{}
 	}
 	if st.forkCode[session] == "" {
-		st.forkCode[session] = "only what " + remEnv + " lacks"
+		st.forkCode[session] = "only what " + remEnv + " doesn't have"
 	}
 	st.forkCode[session] += " · " + words
 }
@@ -1460,7 +1496,7 @@ func (a *App) joinRemEnvAgent(now time.Time, paneID core.ID, h core.RemEnv, p co
 		}
 		a.post(func() {
 			if _, _, p, ok := a.State.Pane(paneID); ok && p.StartError != "" {
-				a.apply(a.now(), core.SetPaneStart{PaneID: paneID, At: a.now()})
+				a.apply(a.now(), core.SetPaneStart{PaneID: paneID, At: a.now(), Attach: true})
 			}
 		})
 		return term, nil

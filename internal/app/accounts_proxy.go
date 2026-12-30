@@ -15,6 +15,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/httppool"
 	"github.com/ThreeDotsLabs/bento/internal/intercept"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
 	"github.com/ThreeDotsLabs/bento/internal/said"
@@ -28,7 +29,7 @@ const (
 	proxyMaxBody      = 256 << 20
 )
 
-var proxyClient = &http.Client{}
+var proxyClient = &http.Client{Transport: httppool.PassThrough()}
 
 type signInEntry struct {
 	si    TerminalSignIn

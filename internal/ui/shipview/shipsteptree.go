@@ -20,6 +20,10 @@ type shipStepRef struct {
 	commit *core.ShipCommit
 }
 
+func (s shipStepRef) runs() bool {
+	return s.it == nil || !s.it.Off && s.it.OffReason() == ""
+}
+
 func shipListSteps(card core.ApprovalCard) []shipStepRef {
 	return appendListSteps(nil, card)
 }
@@ -33,9 +37,18 @@ func appendListSteps(out []shipStepRef, card core.ApprovalCard) []shipStepRef {
 		}
 		out = append(out, shipStepRef{n: len(out) + 1, key: c.OID, commit: c})
 	}
+	steps := len(out)
 	for i := range card.Items {
 		it := &card.Items[i]
-		out = append(out, shipStepRef{n: len(out) + 1, key: string(it.ID), row: true, it: it})
+		if !it.Listed() {
+			continue
+		}
+		n := 0
+		if it.Counts() {
+			steps++
+			n = steps
+		}
+		out = append(out, shipStepRef{n: n, key: string(it.ID), row: true, it: it})
 	}
 	return out
 }
@@ -76,13 +89,20 @@ func (v *CommitView) shipStepRow(rows []changeRow, gid string, st shipStepRef) {
 	}
 }
 
+func stepMarkBefore(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return core.StepMark(n) + " "
+}
+
 func (v *CommitView) shipLeafStep(in shipTreeIn, st shipStepRef) changeRow {
 	it := *st.it
 	title := it.Title
 	if title == "" {
 		title = uiview.ShipStepName(it)
 	}
-	r := changeRow{Id: "ship:srow:" + string(it.ID), Kind: rowGroup, group: groupShipCommit, label: core.StepMark(st.n) + " " + title, dim: it.Off}
+	r := changeRow{Id: "ship:srow:" + string(it.ID), Kind: rowGroup, group: groupShipCommit, label: stepMarkBefore(st.n) + title, dim: it.Off}
 	v.shipStepTag(&r, in, it)
 	info := v.shipSet(&r)
 	info.noTick, info.noMarks = true, true
@@ -93,12 +113,15 @@ func (v *CommitView) shipLeafStep(in shipTreeIn, st shipStepRef) changeRow {
 func (v *CommitView) shipStepTag(r *changeRow, in shipTreeIn, it core.ApprovalItem) {
 	card := in.card
 	switch {
+	case it.OffReason() != "":
 	case it.Off:
 		v.shipSet(r).who = "unticked"
 	case it.Kind == core.KindPull && it.Step != nil && it.Step.Pull != nil && it.Result == core.ResultPending && card.Open():
 		v.shipSet(r).who, v.shipSet(r).warn = shipPullTag(it, in.callee)
 	case it.Problem != "":
 		v.shipSet(r).who, v.shipSet(r).warn = "needs you", true
+	case in.signIn == it.ID && it.ID != "":
+		v.shipSet(r).who, v.shipSet(r).warn = in.signInTag, true
 	case it.RemoteMoved() != "":
 		v.shipSet(r).who, v.shipSet(r).warn = it.Step.Target.Remote+" moved", true
 	case it.PRNow != "":
@@ -249,6 +272,9 @@ func shipStepReviewed(st shipStepRef, read *shipReadState) bool {
 
 func shipStepsRead(steps []shipStepRef, read *shipReadState) (reviewed, total int, notRead []string) {
 	for _, st := range steps {
+		if !st.runs() || st.row && st.it.LeavesOpen() {
+			continue
+		}
 		total++
 		if shipStepReviewed(st, read) {
 			reviewed++

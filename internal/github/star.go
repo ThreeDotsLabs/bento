@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
 
 var ErrNotPublic = errors.New("the repository isn't public")
@@ -29,12 +30,10 @@ func (c *Client) StarCount(ctx context.Context, repo string) (int, error) {
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	start := time.Now()
-	resp, err := c.http().Do(req)
-	if err != nil {
+	resp, raw, err := forge.Exchange(c.http(), req, 1<<20)
+	if resp == nil {
 		return 0, unreached(ctx, c.Machine, err, start)
 	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		return 0, ErrNotPublic

@@ -82,6 +82,7 @@ func (b broken) CanPush(context.Context, PushRequest) error                 { re
 func (b broken) RemoteHead(context.Context, string, string) (Oid, error)    { return "", b.err }
 func (b broken) SetUpstream(context.Context, string, string, Ref) error     { return b.err }
 func (b broken) CreateRemote(context.Context, string, string) error         { return b.err }
+func (b broken) SaveIdentity(context.Context, string, string) error         { return b.err }
 func (b broken) List(context.Context) ([]WorktreeInfo, error)               { return nil, b.err }
 func (b broken) Lock(context.Context, string, string) error                 { return b.err }
 func (b broken) Unlock(context.Context, string) error                       { return b.err }

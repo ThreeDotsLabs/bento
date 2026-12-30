@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"image/color"
@@ -187,7 +188,7 @@ func (u *UI) composeError(gtx layout.Context, msg string) layout.Dimensions {
 	return u.Area("compose:error", func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.WarningTriangle(gtx, gtx.Dp(14)) }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.FailMark(gtx, gtx.Dp(14)) }),
 				kit.Hspace(theme.Pad),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, msg)
@@ -529,6 +530,15 @@ func (u *UI) composeStackButtons(gtx layout.Context, wt core.Worktree, st *compo
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }
 
+func composeDoing(op compose.Op) string { return strings.ToLower(op.Doing()) }
+
+func killing(op compose.Op) string {
+	if op == compose.OpKill {
+		return composeDoing(op)
+	}
+	return ""
+}
+
 func (u *UI) composeStackMenu(wt core.Worktree, stack compose.Stack) []menus.MenuItem {
 	file := stack.File.Path
 	act := func(op compose.Op) func() {
@@ -536,21 +546,24 @@ func (u *UI) composeStackMenu(wt core.Worktree, stack compose.Stack) []menus.Men
 			u.sink.Push(core.ComposeAction{WorktreeID: wt.ID, File: file, Op: string(op)})
 		}
 	}
-	busy := stack.Op != ""
+	doing, down, none := composeDoing(stack.Op), "not running", ""
 	up := "Up"
 	if stack.Up() {
-		up = "Up (Apply Changes)"
+		up, down = "Up (Apply Changes)", ""
+	}
+	if !stack.Created() {
+		none = "no containers"
 	}
 	return []menus.MenuItem{
-		{Id: "compose-up", Label: up, Disabled: busy, Action: act(compose.OpUp)},
-		{Id: "compose-stop", Label: "Stop", Disabled: busy || !stack.Up(), Action: act(compose.OpStop)},
-		{Id: "compose-restart", Label: "Restart", Disabled: busy || !stack.Up(), Action: act(compose.OpRestart)},
-		{Id: "compose-kill", Label: "Kill", Disabled: !stack.Up() || stack.Op == compose.OpKill, Danger: true, Action: act(compose.OpKill)},
-		{Id: "compose-down", Label: "Down (Remove Containers)", Disabled: busy || !stack.Created(), Danger: true, Action: act(compose.OpDown)},
+		menus.MenuItem{Id: "compose-up", Label: up, Action: act(compose.OpUp)}.Unless(doing),
+		menus.MenuItem{Id: "compose-stop", Label: "Stop", Action: act(compose.OpStop)}.Unless(cmp.Or(doing, down)),
+		menus.MenuItem{Id: "compose-restart", Label: "Restart", Action: act(compose.OpRestart)}.Unless(cmp.Or(doing, down)),
+		menus.MenuItem{Id: "compose-kill", Label: "Kill", Danger: true, Action: act(compose.OpKill)}.Unless(cmp.Or(killing(stack.Op), down)),
+		menus.MenuItem{Id: "compose-down", Label: "Down (Remove Containers)", Danger: true, Action: act(compose.OpDown)}.Unless(cmp.Or(doing, none)),
 		menus.Separator(),
-		{Id: "compose-logs", Label: "Show All Logs", Disabled: !stack.Created(), Action: func() {
+		menus.MenuItem{Id: "compose-logs", Label: "Show All Logs", Action: func() {
 			u.sink.Push(core.OpenComposeLogs{WorktreeID: wt.ID, File: file, Pin: true})
-		}},
+		}}.Unless(none),
 		{Id: "compose-profiles", Label: "Profiles", Sub: u.composeProfilesMenu(wt, stack)},
 		menus.Separator(),
 		{Id: "compose-open", Label: "Open " + stack.File.Name(), Action: func() {
@@ -592,11 +605,15 @@ func (u *UI) composeProfilesMenu(wt core.Worktree, stack compose.Stack) []menus.
 	if len(items) > 0 {
 		items = append(items, menus.Separator())
 	}
+	noProfile := ""
+	if len(stack.Profiles) == 0 {
+		noProfile = "none chosen"
+	}
 	items = append(items,
 		menus.MenuItem{Id: "compose-profile-other", Label: "Other…", Action: func() {
 			u.StartRename(uiview.RenameProfile, core.ID(composeKey(wt.ID, file)), "")
 		}},
-		menus.MenuItem{Id: "compose-profile-none", Label: "None", Disabled: len(stack.Profiles) == 0, Action: func() { set(nil) }},
+		menus.MenuItem{Id: "compose-profile-none", Label: "None", Action: func() { set(nil) }}.Unless(noProfile),
 	)
 	return items
 }
@@ -719,16 +736,20 @@ func (u *UI) composeContainerMenu(wt core.Worktree, stack compose.Stack, c compo
 			u.sink.Push(core.ComposeAction{WorktreeID: wt.ID, File: file, Service: c.Service, Op: string(op)})
 		}
 	}
-	busy := stack.ServiceOps[c.Service] != ""
+	op := stack.ServiceOps[c.Service]
+	doing, up, down := composeDoing(op), "", "not running"
+	if c.Up() {
+		up, down = "already running", ""
+	}
 	return []menus.MenuItem{
 		{Id: "compose-logs", Label: "Show Logs", Action: func() {
 			u.sink.Push(core.OpenComposeLogs{WorktreeID: wt.ID, File: file, Service: c.Service, Pin: true})
 		}},
 		menus.Separator(),
-		{Id: "compose-start", Label: "Start", Disabled: busy || c.Up(), Action: act(compose.OpStart)},
-		{Id: "compose-stop", Label: "Stop", Disabled: busy || !c.Up(), Action: act(compose.OpStop)},
-		{Id: "compose-restart", Label: "Restart", Disabled: busy || !c.Up(), Action: act(compose.OpRestart)},
-		{Id: "compose-kill", Label: "Kill", Disabled: !c.Up() || stack.ServiceOps[c.Service] == compose.OpKill, Danger: true, Action: act(compose.OpKill)},
+		menus.MenuItem{Id: "compose-start", Label: "Start", Action: act(compose.OpStart)}.Unless(cmp.Or(doing, up)),
+		menus.MenuItem{Id: "compose-stop", Label: "Stop", Action: act(compose.OpStop)}.Unless(cmp.Or(doing, down)),
+		menus.MenuItem{Id: "compose-restart", Label: "Restart", Action: act(compose.OpRestart)}.Unless(cmp.Or(doing, down)),
+		menus.MenuItem{Id: "compose-kill", Label: "Kill", Danger: true, Action: act(compose.OpKill)}.Unless(cmp.Or(killing(op), down)),
 	}
 }
 

@@ -30,7 +30,7 @@ var sources = []source{
 	},
 	{
 		name:  "JetBrains Mono",
-		about: "The terminal's and the editor's font. SIL Open Font License 1.1.",
+		about: "SIL Open Font License 1.1.",
 		files: []string{"internal/ui/theme/fonts/OFL-JetBrainsMono.txt"},
 	},
 	{
@@ -40,7 +40,7 @@ var sources = []source{
 	},
 	{
 		name:  "Source Code Pro",
-		about: "SIL Open Font License 1.1.",
+		about: "The terminal's and the editor's default font. SIL Open Font License 1.1.",
 		files: []string{"internal/ui/theme/fonts/OFL-SourceCodePro.txt"},
 	},
 	{

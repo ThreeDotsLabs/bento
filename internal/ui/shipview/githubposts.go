@@ -220,7 +220,7 @@ func (u *ShipView) postResolve(gtx layout.Context, p Post) layout.Dimensions {
 			return u.Area(p.id+":resolve:none", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, "—").Layout)(gtx)
 		case p.resolveEditable:
 			cb := u.MaterialCheckBox(u.Th.Theme, p.resolve, "")
-			cb.IconColor, cb.Color, cb.Size = theme.Accent, theme.TextDim, 16
+			cb.IconColor, cb.Color, cb.Size = theme.Accent, theme.TextDim, 20
 			return u.Area(p.id+":resolve", cb.Layout)(gtx)
 		}
 		state := "off"
@@ -347,7 +347,7 @@ func postPreview(p Post) string {
 		last := c.Last[len(c.Last)-1]
 		return "last: " + last.Author + ": " + strconv.Quote(uiview.FirstLineOf(last.Body))
 	case p.kind == core.KindReply:
-		return "Thread wasn't loaded — open in the PR tab to view it"
+		return "The thread wasn't loaded: open it in the PR tab"
 	case p.number <= 0:
 		return "it posts once the step above opens it"
 	case c.OnTitle != "":
@@ -424,7 +424,7 @@ func (u *ShipView) PostsHead(gtx layout.Context, id string, number int, c core.P
 				case c.OnIssue && c.OnURL != "":
 					return u.LinkSized(gtx, open, id+":open", "Open Issue ↗", theme.TextSizeSmall)
 				case !c.OnIssue && wt != "":
-					return u.LinkSized(gtx, open, id+":open", "Open in PR Tab", theme.TextSizeSmall)
+					return u.LinkSized(gtx, open, id+":open", "Open in "+u.WordsOf(wt).Short+" Tab", theme.TextSizeSmall)
 				}
 				return layout.Dimensions{}
 			}),

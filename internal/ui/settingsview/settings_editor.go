@@ -27,45 +27,46 @@ func (u *SettingsView) serverStatus(l lang.Language) (lang.Status, bool) {
 	return u.SettingsLangStatus(wt.ID, lang.SamplePath(l)), true
 }
 
-func (u *SettingsView) serverLine(f *uiview.EditorSettingsForm, l lang.Language, st lang.Status) string {
-	on := f.Servers[l.ID].Value
+type serverStand struct {
+	state, line string
+	ink         kit.Colour
+	waits       bool
+}
+
+func serverStandOf(on bool, l lang.Language, st lang.Status) serverStand {
+	dim := func(state, line string) serverStand { return serverStand{state: state, line: line, ink: StateFine()} }
 	if !on {
-		return l.ServerOffWhy
+		return dim("Off", l.ServerOffWhy)
 	}
 	switch st.State {
 	case "":
+		return serverStand{ink: StateFine()}
 	case "off":
-		return "turning on…"
+		return dim("Turning on…", "")
 	case "needs":
-		return "needs " + st.Needs.What + ": " + st.Needs.Found
+		return serverStand{state: "Needs " + st.Needs.What, line: uiview.Sentence(st.Needs.Found), ink: StateWaits(), waits: true}
 	case "missing":
-		switch {
-		case st.Failed != "":
-			return st.Failed
-		case st.Detail != "":
-			return st.Detail
+		if st.Failed != "" {
+			return serverStand{state: "Not installed", line: uiview.Sentence(st.Failed), ink: StateBad(), waits: true}
 		}
-		return "not installed"
+		return serverStand{state: "Not installed", line: uiview.Sentence(st.Detail), ink: theme.Text}
 	case "locating":
-		return "looking…"
+		return dim("Looking…", "")
 	case "installing":
-		return "installing… " + st.Detail
+		return dim("Installing…", uiview.UpperFirst(st.Detail))
 	case "outdated":
-		return st.Version + " on your PATH " + st.Detail
-	default:
-		if st.Newer != "" && st.Failed != "" {
-			return st.Failed
+		return serverStand{state: "Too old", line: uiview.Sentence(strings.TrimSpace(st.Version + " is on your PATH. " + uiview.UpperFirst(st.Detail))), ink: StateWaits(), waits: true}
+	case "failed":
+		return serverStand{state: "Stopped", line: uiview.Sentence(kitOr(st.Failed, st.Detail)), ink: StateBad(), waits: true}
+	}
+	if st.Newer != "" {
+		out := serverStand{state: st.Newer + " is out", ink: theme.Text}
+		if st.Failed != "" {
+			out.line, out.ink, out.waits = uiview.Sentence(st.Failed), StateBad(), true
 		}
-		return strings.Join(slices.DeleteFunc([]string{st.Version, st.Where, serverUpdate(st)}, func(s string) bool { return s == "" }), " · ")
+		return out
 	}
-	return ""
-}
-
-func serverUpdate(st lang.Status) string {
-	if st.Newer == "" {
-		return ""
-	}
-	return st.Newer + " available"
+	return dim("Ready", "")
 }
 
 func serverUpdates(st lang.Status) bool {
@@ -76,50 +77,67 @@ func serverUpdates(st lang.Status) bool {
 	return st.Newer != ""
 }
 
-func (u *SettingsView) serverControl(f *uiview.EditorSettingsForm, l lang.Language, st lang.Status) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions {
-		var button layout.Widget
-		if f.Servers[l.ID].Value {
-			switch {
-			case st.State == "missing":
-				id := "settings:editor-server-install-" + l.ID
-				c := u.StripButton("settings", id)
-				if c.Clicked(gtx) {
-					u.InstallLangServer(l.ID)
-				}
-				button = u.smallButton(&c.Clickable, id, "Install")
-			case serverUpdates(st):
-				id := "settings:editor-server-install-" + l.ID
-				c := u.StripButton("settings", id)
-				if c.Clicked(gtx) {
-					u.InstallLangServer(l.ID)
-				}
-				button = u.smallButton(&c.Clickable, id, "Update")
-			case st.State == "installing":
-				id := "settings:editor-server-install-" + l.ID
-				c := u.StripButton("settings", id)
-				label := "Install"
-				if st.Newer != "" {
-					label = "Update"
-				}
-				button = func(gtx layout.Context) layout.Dimensions { return u.SmallBusyButton(gtx, &c.Clickable, id, label) }
-			case st.State == "needs", st.State == "locating" && st.Again:
-				id := "settings:editor-server-check-" + l.ID
-				c := u.StripButton("settings", id)
-				if st.State == "locating" {
-					button = func(gtx layout.Context) layout.Dimensions {
-						return u.SmallBusyButton(gtx, &c.Clickable, id, "Check Again")
-					}
-					break
-				}
-				if c.Clicked(gtx) {
-					u.CheckLangServer(l.ID)
-				}
-				button = u.smallButton(&c.Clickable, id, "Check Again")
-			}
-		}
-		return controls(u.boolSwitch("settings:editor-server-"+l.ID, f.Servers[l.ID]), button)(gtx)
+func (u *SettingsView) serverButton(gtx layout.Context, on bool, l lang.Language, st lang.Status) layout.Widget {
+	if !on {
+		return nil
 	}
+	install, check := "settings:editor-server-install-"+l.ID, "settings:editor-server-check-"+l.ID
+	press := func(id string, do func(string)) *widget.Clickable {
+		c := u.StripButton("settings", id)
+		if c.Clicked(gtx) {
+			do(l.ID)
+		}
+		return &c.Clickable
+	}
+	busy := func(id, label string) layout.Widget {
+		c := u.StripButton("settings", id)
+		return func(gtx layout.Context) layout.Dimensions { return u.SmallBusyButton(gtx, &c.Clickable, id, label) }
+	}
+	switch {
+	case st.State == "missing":
+		return u.smallButton(press(install, u.InstallLangServer), install, "Install")
+	case serverUpdates(st):
+		return u.smallButton(press(install, u.InstallLangServer), install, "Update")
+	case st.State == "installing" && st.Newer != "":
+		return busy(install, "Update")
+	case st.State == "installing":
+		return busy(install, "Install")
+	case st.State == "locating" && st.Again:
+		return busy(check, "Check Again")
+	case st.State == "needs":
+		return u.smallButton(press(check, u.CheckLangServer), check, "Check Again")
+	}
+	return nil
+}
+
+var serverCols = []Col{{Head: "Language", W: 176}, {Head: "Server", Flex: 1, Dim: true}, {Head: "State", W: 176}, {W: 108, End: true}, {W: 56, End: true}}
+
+func (u *SettingsView) serverRow(f *uiview.EditorSettingsForm, l lang.Language, st lang.Status) TableRow {
+	id := "settings:editor-server-" + l.ID
+	on := f.Servers[l.ID].Value
+	stand := serverStandOf(on, l, st)
+	server := strings.TrimSpace(lang.TitleOf(l.Server) + " " + kitOr(st.Version, kitOr(st.Pinned, lang.PinnedOf(l.Server))))
+	word := u.macRow("editor.language_servers."+l.ID, LookRow{}).Word
+	row := TableRow{ID: id, Named: appsettings.ServerRowLabel(l), Cells: []string{lang.GroupName(l), server, stand.state}, Line: stand.line,
+		Inks: map[int]kit.Colour{2: stand.ink},
+		CellW: map[int]layout.Widget{
+			3: func(gtx layout.Context) layout.Dimensions {
+				if w := u.serverButton(gtx, on, l, st); w != nil {
+					return w(gtx)
+				}
+				return layout.Dimensions{}
+			},
+			4: controls(word, u.boolSwitch(id, f.Servers[l.ID])),
+		}}
+	if st.Where != "" && on {
+		row.Tips = map[int]string{1: st.Where}
+	}
+	if st.State == "installing" && on {
+		wait := core.StepWait{What: "bento is installing " + server, Since: st.Since, Typical: st.Typical, Forecast: st.Forecast}
+		row.LineW = stacked(0, u.Area("setting-line:"+id, u.NoteColour(stand.line, theme.TextDim)),
+			func(gtx layout.Context) layout.Dimensions { return u.WaitLine(gtx, id+":wait", wait) })
+	}
+	return row
 }
 
 func (u *SettingsView) editorPage(gtx layout.Context) layout.Dimensions {
@@ -200,7 +218,7 @@ func (u *SettingsView) editorRows(b *PageRows) {
 		},
 		Line: wrapNote(u.Hint(keymap.EditorSoftWrap))}), "Which files wrap long lines.")
 	patterns := LookRow{ID: "settings:editor-wrap-patterns", Label: "Files matching", Indent: true,
-		Control: u.sizedEditor("settings:editor-wrap-patterns", &f.WrapPatterns, core.DefaultWrapPatterns, 320, true)}
+		Control: u.sizedEditor("settings:editor-wrap-patterns", &f.WrapPatterns, core.DefaultWrapPatterns, 320, kit.FieldCode)}
 	if f.WrapMode.Value != core.WrapMatching {
 		patterns.Grey = "Used when Soft wrap is Files matching."
 	}
@@ -211,12 +229,12 @@ func (u *SettingsView) editorRows(b *PageRows) {
 
 	b.Group("markdown", "Markdown", nil)
 	view := func(gtx layout.Context) layout.Dimensions {
-		views := []string{core.MDRendered, core.MDSplit, core.MDSource}
+		views := []string{core.MDRendered, core.MDLive, core.MDSplit, core.MDSource}
 		on := slices.Index(views, f.MdView.Value)
-		return u.labelTrack(gtx, "settings:editor-md", []string{"settings:editor-md:rendered", "settings:editor-md:split", "settings:editor-md:source"}, []string{"Rendered", "Split", "Source"}, on, func(i int) { f.MdView.Value = views[i] })
+		return u.labelTrack(gtx, "settings:editor-md", []string{"settings:editor-md:rendered", "settings:editor-md:live", "settings:editor-md:split", "settings:editor-md:source"}, []string{"Rendered", "Live", "Split", "Source"}, on, func(i int) { f.MdView.Value = views[i] })
 	}
 	b.Row(u.macRow("markdown.opens_in", LookRow{ID: "settings:editor-md-opens", Label: "Opens in", Control: view, Line: mdViewNote(u.Hint(keymap.EditorToggleRendered))}),
-		"Rendered, Split: source and rendered, or Source.")
+		"Rendered: read-only. Live: type into the rendered text. Split: source beside rendered. Source: the file's text.")
 	var faces []string
 	for _, face := range core.MDFaces {
 		faces = append(faces, uiview.MdFaceNames[face])
@@ -258,28 +276,22 @@ func (u *SettingsView) editorRows(b *PageRows) {
 	sw("editor.hover_docs", "settings:editor-hover-docs", &f.HoverDocs, "Show a name's documentation when the pointer rests on it", keymap.Spell("Off, it still comes on F1 at the caret."))
 	sw("editor.find_panel", "settings:editor-find-panel", &f.FindPanel, "Find in Files opens in the Find window", u.Hint(keymap.FindInFiles)+" puts the keyboard in the Find window's query instead of opening the dialog.")
 
-	b.Group("servers", "Language servers", nil)
+	servers, need := make([]TableRow, 0, len(lang.ServerGroups())), 0
 	for _, l := range lang.ServerGroups() {
-		id := "settings:editor-server-" + l.ID
 		st, _ := u.serverStatus(l)
-		row := LookRow{ID: id, Label: lang.GroupName(l), Named: appsettings.ServerRowLabel(l),
-			Sub:     strings.TrimSpace(lang.TitleOf(l.Server) + " " + kitOr(st.Pinned, lang.PinnedOf(l.Server))),
-			Control: u.serverControl(f, l, st), Line: u.serverLine(f, l, st)}
-		if st.State == "needs" && f.Servers[l.ID].Value {
-			row.LineW = u.Area("setting-line:"+id, u.NoteColour(row.Line, theme.Caution))
+		if serverStandOf(f.Servers[l.ID].Value, l, st).waits {
+			need++
 		}
-		if st.State == "installing" && f.Servers[l.ID].Value {
-			line, wait := row.Line, core.StepWait{What: "bento is installing " + row.Sub, Since: st.Since, Typical: st.Typical, Forecast: st.Forecast}
-			row.LineW = func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(u.Area("setting-line:"+id, u.NoteColour(line, theme.TextDim))),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.WaitLine(gtx, id+":wait", wait) }),
-				)
-			}
-		}
-		b.Row(u.macRow("editor.language_servers."+l.ID, row),
-			keymap.Spell("⌘B, implementations and usages come from these. Each installs into bento's data folder only after you say so on the strip above a file, or here; an update to a newer version waits here too. Off hides the strip and the chooser for that language. What agents get for a language in a sandbox is in a space's Settings › Image and tools › Languages."))
+		servers = append(servers, u.serverRow(f, l, st))
 	}
+	if need > 0 {
+		words, _ := NeedYouLead(0, need, len(servers), "language", "languages")
+		b.GroupWithLead("servers", "Language servers", words, nil)
+	} else {
+		b.Group("servers", "Language servers", nil)
+	}
+	b.Table(serverCols, servers,
+		keymap.Spell("⌘B, implementations and usages come from these. Each installs into bento's data folder only after you say so on the strip above a file, or here; an update to a newer version waits here too. Off hides the strip and the chooser for that language. What agents get for a language in a sandbox is in a space's Settings › Image and tools › Languages."))
 	b.OnPage(8, u.Area("settings:editor-servers-note", u.NoteColour(ServersNote, theme.TextDim)))
 	u.downloadRows(b)
 

@@ -7,6 +7,8 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
@@ -16,6 +18,7 @@ type usageSettings struct {
 	thresholds, pace, reset widget.Bool
 	shares                  widget.Bool
 	sound                   widget.Editor
+	tab                     widget.Clickable
 	Budgets                 usageBudgetForm
 }
 
@@ -57,10 +60,10 @@ func (u *SettingsView) usagePage(gtx layout.Context) layout.Dimensions {
 
 func (u *SettingsView) usageRows(b *PageRows) {
 	s := &u.Settings.Usage
-	u.UsageBudgetRows(b)
-	u.budgetWhileRows(b)
 
-	b.Group("limits", "Claude usage limits", nil)
+	u.UsageBudgetRows(b)
+
+	b.Group("limits", "In the status bar", nil)
 	const limits = "The plan's rate-limit windows, as its agents report them while they work."
 	b.Row(u.macRow("usage.show", LookRow{ID: "settings:usage-show", Label: "Show usage in the status bar", Control: u.boolSwitch("settings:usage-show", &s.show)}), limits)
 	bar := []popItem{{id: "all", words: "All windows"}, {id: "session", words: "Session and the tightest weekly"}}
@@ -71,26 +74,39 @@ func (u *SettingsView) usageRows(b *PageRows) {
 	b.Row(u.macRow("usage.compact", LookRow{ID: "settings:usage-bar", Label: "Status bar shows", Named: "Status bar shows: all windows, or session and the tightest weekly",
 		Control: u.choicePopUp("settings:usage-bar", bar, barOn, func(i int) { s.compact.Value = i == 1 })}), "")
 
-	b.Group("thresholds", "Thresholds", nil)
+	b.Group("alerts", "Warn me", nil)
+	b.Place("thresholds")
 	field := func(id string, ed *widget.Editor) layout.Widget {
-		return u.unitAfter(u.sharedEditor(id, "settings:usage-warn", ed, 52), "% of a window")
+		return u.sharedEditor(id, "settings:usage-warn", ed, 52)
 	}
-	b.Row(u.macRow("usage.warn", LookRow{ID: "settings:usage-warn", Label: "Warn at", Control: field("settings:usage-warn", &s.warn), Line: "The status bar turns amber.", Problem: u.Settings.bad["settings:usage-warn"]}),
+	words := func(w string) layout.Widget { return u.Label(theme.FontUI, theme.TextSize, theme.TextDim, w).Layout }
+	mark := func(key string) layout.Widget { return u.macRow(key, LookRow{}).Word }
+	b.Row(LookRow{ID: "settings:usage-warn", Label: "When a limit reaches", Named: "Warn at", Problem: u.Settings.bad["settings:usage-warn"],
+		Line: "The status bar turns amber at the first, red at the second.",
+		Control: controls(field("settings:usage-warn", &s.warn), words("%, then"), field("settings:usage-alert", &s.alert), words("%"),
+			mark("usage.warn"), mark("usage.alert"))},
 		"Colour the status bar and send the alerts below. Percent of a window used; warn below alert.")
-	b.Row(u.macRow("usage.alert", LookRow{ID: "settings:usage-alert", Label: "Alert at", Control: field("settings:usage-alert", &s.alert), Line: "The status bar turns red."}), "")
-
-	b.Group("alerts", "Alerts", nil)
+	b.Found("settings:usage-alert", "Alert at", "The status bar turns red. Percent of a window used.")
 	const alerts = "Each fires once per window, and again after the window resets. Sound and system notification follow Settings › Notifications."
-	sw := func(key, id string, v *widget.Bool, label string) {
-		b.Row(u.macRow(key, LookRow{ID: id, Label: label, Control: u.boolSwitch(id, v)}), alerts)
+	sw := func(key, id string, v *widget.Bool, label, line string) {
+		b.Row(u.macRow(key, LookRow{ID: id, Label: label, Line: line, Control: u.boolSwitch(id, v)}), alerts)
 	}
-	sw("usage.alerts", "settings:usage-thresholds", &s.thresholds, "When a threshold is crossed, and when a limit is reached")
-	sw("usage.pace", "settings:usage-pace", &s.pace, "When a window will likely be full before it resets")
-	sw("usage.reset", "settings:usage-reset", &s.reset, "When a window resets after a warning")
-	b.Row(u.macRow("usage.sound", LookRow{ID: "settings:sound-usage", Label: "Usage sound", Control: u.sizedEditor("settings:sound-usage", &s.sound, "built-in", 300, true)}),
+	sw("usage.alerts", "settings:usage-thresholds", &s.thresholds, "Alert when a limit fills up", "At both percentages above, and when it is full.")
+	sw("usage.pace", "settings:usage-pace", &s.pace, "Alert when it will run out early", "When your agents' pace would use it up before it resets.")
+	sw("usage.reset", "settings:usage-reset", &s.reset, "Alert when it resets", "Only after a warning.")
+	b.Row(u.macRow("usage.sound", LookRow{ID: "settings:sound-usage", Label: "Usage sound", Line: "A sound file's path. Empty for the built-in sound.", Control: u.sizedEditor("settings:sound-usage", &s.sound, "Built-in", 300, kit.FieldCodeAsked)}),
 		"Empty for the built-in sound.")
 
-	b.Group("agents", "Agents", nil)
+	b.Group("agents", "In the lists", nil)
 	b.Row(u.macRow("usage.shares", LookRow{ID: "settings:usage-shares", Label: "Show each agent's share of the week", Control: u.boolSwitch("settings:usage-shares", &s.shares),
 		Line: "Estimated, in the Agents and Spaces tool windows."}), "")
+}
+
+func (u *SettingsView) usageTabButton(gtx layout.Context) layout.Dimensions {
+	c := &u.Settings.Usage.tab
+	if c.Clicked(gtx) {
+		u.CloseDialog()
+		u.Sink().Push(core.OpenUsageTab{})
+	}
+	return u.SmallButton(gtx, c, "btn:settings-usage-tab", "Open the Usage Tab", false)
 }

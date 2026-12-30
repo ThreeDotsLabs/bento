@@ -23,6 +23,7 @@ type API interface {
 	PostReview(ctx context.Context, repo Repo, number int, event, body string, comments []ReviewDraft) (string, error)
 	Viewer(ctx context.Context) (string, error)
 	Issue(ctx context.Context, repo Repo, number int) (IssueDetail, error)
+	ByNumber(ctx context.Context, repo Repo, number int, pull bool) (Numbered, error)
 	File(ctx context.Context, repo Repo, path, ref string) (text string, ok bool, err error)
 	PRFiles(ctx context.Context, repo Repo, number int) ([]PRFile, error)
 	MergedPRs(ctx context.Context, repo Repo, branches []string) (map[string]MergedPR, error)

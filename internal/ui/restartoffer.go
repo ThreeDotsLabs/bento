@@ -23,6 +23,7 @@ const restartAskEvery = 30 * time.Second
 const restartSettles = 5 * time.Second
 
 type restartViews struct {
+	kinds  map[string]*restartKind
 	asked  map[string]time.Time
 	lines  map[string][]core.CommandLine
 	frame  time.Time
@@ -62,7 +63,7 @@ func (u *UI) PaneLacks(p core.Pane) []restart.Lack {
 	var lacks []restart.Lack
 	if had, ok := p.StartRecord(); ok {
 		if sp, wt, _, ok := u.state.Pane(p.ID); ok {
-			lacks = restart.Diff(had, restart.Now(u.state, sp, wt, p, had, u.restartRead(sp, p, had)))
+			lacks = restart.Meant(restart.Diff(had, restart.Now(u.state, sp, wt, p, had, u.restartRead(sp, p, had))), p.Bento != u.appVersion)
 		}
 	}
 	v.lacks[p.ID] = lacks
@@ -223,6 +224,24 @@ func (u *UI) lackWords(lacks []restart.Lack) string {
 	return restart.AndWords(a)
 }
 
+func (u *UI) RestartWords(lacks []restart.Lack, who string) string {
+	return restart.Sentence(lacks, who, func(id core.ID) string {
+		acc, _ := u.state.Account(id)
+		return acc.Name
+	})
+}
+
+func (u *UI) restartNote(lacks []restart.Lack) string {
+	const keeps = "A restart keeps the conversation."
+	if len(lacks) == 1 && !lacks[0].Items {
+		return keeps
+	}
+	if slices.ContainsFunc(lacks, func(l restart.Lack) bool { return strings.HasPrefix(l.Key, restart.KeyCommand) }) {
+		return keeps
+	}
+	return "A restart gives it " + u.lackWords(lacks) + ", and keeps the conversation."
+}
+
 func (u *UI) RestartOfferBar(gtx layout.Context) layout.Dimensions {
 	v := &u.restarts
 	agents, space, ok := u.restartOfferAgents()
@@ -238,7 +257,7 @@ func (u *UI) RestartOfferBar(gtx layout.Context) layout.Dimensions {
 		return layout.Dimensions{}
 	}
 	if v.show.Clicked(gtx) && !v.sheet {
-		v.sheet, v.ticks = true, nil
+		v.sheet, v.ticks, v.kinds = true, nil, nil
 	}
 	var waiting int
 	var lacks []restart.Lack
@@ -252,8 +271,8 @@ func (u *UI) RestartOfferBar(gtx layout.Context) layout.Dimensions {
 	if space != "" {
 		in = " in " + space
 	}
-	head := kit.Plural(len(agents), "running agent", "running agents") + in + " started before: " + restart.Names(lacks)
-	line := map[bool]string{true: "It gets it from its next start.", false: "Each gets it from its next start."}[len(agents) == 1]
+	head := u.RestartWords(lacks, kit.Plural(len(agents), "agent", "agents")+in)
+	line := map[bool]string{true: "A restart keeps its conversation.", false: "A restart keeps each one's conversation."}[len(agents) == 1]
 	show := "Restart " + kit.Plural(waiting, "Agent", "Agents") + "…"
 	if waiting == 1 {
 		for _, a := range agents {
@@ -329,24 +348,24 @@ func (u *UI) PaneRestartBar(pane core.Pane, ag core.Agent) (uiview.SlotView, boo
 	if pane.RestartNext == nil && len(lacks) == 0 {
 		return uiview.SlotView{}, false
 	}
+	who := kit.CmpOr(ag.Name, "the agent")
 	if pane.RestartNext != nil {
 		v := u.RestartBar(pane)
 		if len(lacks) > 0 {
-			v.Text = "Lacks " + restart.Names(lacks)
+			v.Text = u.RestartWords(lacks, who)
 			v.TextID = "restart-bar:lacks"
 			v.Note = "restarts when its turn ends · " + v.Note
 		}
 		return v, true
 	}
-	label := "Restart"
+	label := "Restart " + who
 	if ag.InTurn() {
 		label = windowview.RestartLaterLabel(1)
 	}
-	who := kit.CmpOr(ag.Name, "the agent")
 	return uiview.SlotView{
 		Strip: "restart-lacks:" + string(pane.ID), Accent: uiview.SbAmber(), Icon: u.icons.History, IconInk: uiview.SbAmber(),
-		TextID: "restart-bar:lacks", Text: "Lacks " + restart.Names(lacks), Ink: theme.Text,
-		Note: "changed since " + who + " started: " + u.lackWords(lacks) + " · a restart resumes the conversation",
+		TextID: "restart-bar:lacks", Text: u.RestartWords(lacks, who), Ink: theme.Text,
+		Note: u.restartNote(lacks),
 		Actions: []uiview.StripAction{{Id: "btn:restart-lacks", Label: label,
 			Tip: "Restarts " + who + " with " + u.lackWords(lacks) + ", after its turn if busy.",
 			Do: func() {

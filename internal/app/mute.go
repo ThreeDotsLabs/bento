@@ -68,13 +68,13 @@ func muteDetail(waiting, news []string) string {
 		if n == 1 {
 			verb = "waits"
 		}
-		lines = fmt.Sprintf("%d %s for you · %s", n, verb, nameList(waiting))
+		lines = fmt.Sprintf("%d %s for you: %s", n, verb, nameList(waiting))
 	}
-	if n := len(news); n > 0 {
+	if len(news) > 0 {
 		if lines != "" {
 			lines += "\n"
 		}
-		lines += fmt.Sprintf("%d news · %s", n, nameList(news))
+		lines += "News: " + nameList(news)
 	}
 	return lines
 }

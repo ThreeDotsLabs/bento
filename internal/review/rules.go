@@ -64,25 +64,25 @@ func (r Rule) Tag() string {
 func (r Rule) Matches() string {
 	switch r {
 	case RuleIdentical:
-		return "the same hunks as an earlier file of the change, line numbers aside"
+		return "the same change as in an earlier file, line numbers aside"
 	case RuleGenerated:
-		return "generated patterns, a \"Code generated … DO NOT EDIT\" header"
+		return "a generated pattern, or a \"Code generated … DO NOT EDIT\" header"
 	case RuleLock:
-		return "go.sum, package-lock.json, yarn.lock, uv.lock, …"
+		return "go.sum, package-lock.json, yarn.lock, uv.lock and others"
 	case RuleVendored:
-		return "vendor/, node_modules/, dist/, build/, linguist-vendored"
+		return "vendor/, node_modules/, dist/, build/, or linguist-vendored"
 	case RuleMoved:
-		return "a rename with no changed line, a mode-only change"
+		return "renamed with no changed line, or only its permissions changed"
 	case RuleSymlink:
-		return "file mode 120000"
+		return "links to other files"
 	case RuleBinary:
-		return "git's binary marker"
+		return "files git can't show as text"
 	case RuleFixture:
-		return "testdata/, __snapshots__/, *.golden, the space's fixtures"
+		return "testdata/, __snapshots__/, *.golden, and the space's fixtures"
 	case RuleWhitespace:
-		return "no line left when whitespace is ignored"
+		return "no line is left when whitespace is ignored"
 	case RuleDeleted:
-		return "the whole file is removed"
+		return "the whole file is gone"
 	}
 	return ""
 }
@@ -173,6 +173,22 @@ func (s Signal) Label() string {
 		return "Kind of file (content people read +2, source and docs +1)"
 	}
 	return string(s)
+}
+
+func (s Signal) Points() string {
+	switch s {
+	case SignalSize:
+		return "3 points for the largest fifth of the change, 1 for the next 30%"
+	case SignalChurn:
+		return "From 1 point for 2 commits to 4 for 11 or more"
+	case SignalAuthors:
+		return "1 point for 2 authors, 2 for 3 or more"
+	case SignalAge:
+		return "2 points when nobody touched it for 180 days, 1 for a new file"
+	case SignalKind:
+		return "2 points for content people read, 1 for source and docs"
+	}
+	return ""
 }
 
 type Config struct {

@@ -7,6 +7,8 @@ import (
 
 type Overview struct {
 	Open         bool              `json:"open,omitempty"`
+	Opened       bool              `json:"opened,omitempty"`
+	New          bool              `json:"new,omitempty"`
 	Hidden       []ID              `json:"hidden,omitempty"`
 	HiddenSpaces []ID              `json:"hiddenSpaces,omitempty"`
 	LegacySpace  ID                `json:"space,omitempty"`
@@ -25,7 +27,7 @@ type Overview struct {
 }
 
 func (o Overview) IsZero() bool {
-	return !o.Open && o.File == "" && len(o.Hidden) == 0 && len(o.HiddenSpaces) == 0 && o.LegacySpace == "" && !o.Shells && o.Deck.IsZero() && len(o.Columns) == 0 && len(o.Digits) == 0 &&
+	return !o.Open && !o.Opened && o.File == "" && len(o.Hidden) == 0 && len(o.HiddenSpaces) == 0 && o.LegacySpace == "" && !o.Shells && o.Deck.IsZero() && len(o.Columns) == 0 && len(o.Digits) == 0 &&
 		o.Zoom == 0 && !o.Fit && o.Selected == "" && len(o.Balloons) == 0 && len(o.Grids) == 0
 }
 
@@ -57,7 +59,10 @@ func (a *applier) applyOverview(cmd Command) error {
 		if opening || closing {
 			o.Folded = ""
 		}
-		o.Open = c.Open
+		if opening && !o.EverOpened() {
+			o.New = true
+		}
+		o.Open, o.Opened = c.Open, o.Opened || c.Open
 		a.emit(OverviewChanged{})
 		if opening {
 			a.openDeck()

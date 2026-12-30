@@ -207,13 +207,3 @@ func (a *App) codexForSandbox(ctx context.Context, who sandbox.Whoami, update fu
 	})
 	return dir, version, err
 }
-
-func codexEnvWithoutHome(env []string) []string {
-	out := make([]string, 0, len(env))
-	for _, kv := range env {
-		if !strings.HasPrefix(kv, "CODEX_HOME=") {
-			out = append(out, kv)
-		}
-	}
-	return out
-}

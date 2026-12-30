@@ -54,7 +54,7 @@ message Report {
   // Environment is in the first report of a launch and in the daily one.
   Environment environment = 8;
   // Onboarding is how long a new install took to its first working
-  // agent, sent once, in the report right after.
+  // agent and its first pull request, each sent once.
   Onboarding onboarding = 9;
   // BentoProblems are what went wrong in bento's own code.
   BentoProblems bento_problems = 10;
@@ -402,11 +402,13 @@ enum AgentAccountKeyFrom {
   AGENT_ACCOUNT_KEY_FROM_FILE = 7;
 }
 
-// Onboarding is how long a new install took to its first working agent:
-// the first turn an agent in a tab finished, the Concierge never. Each
-// time is known once per install, ever, and sent in the report right
-// after the first (TRIGGER_ONBOARDING_DONE). What came after (a commit, a merge,
-// coming back) the server reads from the counts and the reports' times.
+// Onboarding is how long a new install took to its first working agent
+// (the first turn an agent in a tab finished, the Concierge never) and to
+// its first pull request. Each time is known once per install, ever. The
+// first working agent's goes in a report right after it
+// (TRIGGER_ONBOARDING_DONE), the others with the next report. What came
+// after (a merge, coming back) the server reads from the counts and the
+// reports' times.
 message Onboarding {
   // DemoSeconds is how long the first launch's demo ran, to its end or to
   // Skip; unset when it had none. Exact: it happens once, nothing lasting
@@ -415,6 +417,10 @@ message Onboarding {
   // SecondsToFirstWorkingAgent is from the first launch to the first
   // working agent, the demo's time left out; unset until there is one.
   optional uint32 seconds_to_first_working_agent = 2;
+  // SecondsToFirstPullRequest is from the first launch to the first pull
+  // request bento opened, the demo's time left out; unset until there is
+  // one, and on an install older than this count.
+  optional uint32 seconds_to_first_pull_request = 3;
 }
 
 // BentoSourceLine is a place in bento's own source code, never in

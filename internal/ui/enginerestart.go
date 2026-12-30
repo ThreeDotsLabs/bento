@@ -33,10 +33,11 @@ func (u *UI) pollRestartEngine() {
 func RestartEngineQuestion(s *core.State, f core.EngineFact) uiview.ConfirmSpec {
 	agents, shells := s.EngineSilentWaiting(f)
 	return uiview.ConfirmSpec{
-		Title:   core.RestartEngineTitle(f, agents, shells),
-		Message: core.RestartEngineMessage(f),
-		Action:  core.RestartEngineLabel(f, agents, shells),
-		Cmd:     core.RestartEngine{Key: f.Key},
+		Title:    core.RestartEngineTitle(f, agents, shells),
+		Message:  core.RestartEngineMessage(f),
+		Action:   core.RestartEngineLabel(f, agents, shells),
+		Cmd:      core.RestartEngine{Key: f.Key},
+		Restores: true,
 	}
 }
 

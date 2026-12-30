@@ -11,8 +11,7 @@ var (
 	textPathRE  = regexp.MustCompile(`(^|[\s(\["'])((?:[\w.\-+]+/)*[\w\-+][\w.\-+]*\.[A-Za-z]\w*(:\d+(?:[:-]\d+)?)?)`)
 )
 
-func markPaths(doc []Block) {
-	first := ""
+func markPaths(doc []Block, first string) string {
 	eachInlines(doc, func(in []Inline, heading bool) []Inline {
 		if heading {
 			first = ""
@@ -46,6 +45,7 @@ func markPaths(doc []Block) {
 		}
 		return out
 	})
+	return first
 }
 
 func cmpOr(a, b string) string {
@@ -56,37 +56,32 @@ func cmpOr(a, b string) string {
 }
 
 func appendTextPaths(out []Inline, x Inline, named func(file string)) []Inline {
-	rest := x.Text
-	for rest != "" {
+	from := 0
+	for from < len(x.Text) {
+		rest := x.Text[from:]
 		m := textPathRE.FindStringSubmatchIndex(rest)
 		if m == nil {
 			break
 		}
 		start, end := m[4], m[5]
 		if end < len(rest) && (rest[end] == '/' || rest[end] == '@') {
-			y := x
-			y.Text = rest[:end]
-			out = append(out, y)
-			rest = rest[end:]
+			out = append(out, cut(x, from, from+end))
+			from += end
 			continue
 		}
 		if start > 0 {
-			y := x
-			y.Text = rest[:start]
-			out = append(out, y)
+			out = append(out, cut(x, from, from+start))
 		}
-		y := x
-		y.Text, y.Path = rest[start:end], rest[start:end]
+		y := cut(x, from+start, from+end)
+		y.Path = y.Text
 		out = append(out, y)
 		if m[6] >= 0 {
 			named(rest[start:m[6]])
 		}
-		rest = rest[end:]
+		from += end
 	}
-	if rest != "" {
-		y := x
-		y.Text = rest
-		out = append(out, y)
+	if from < len(x.Text) {
+		out = append(out, cut(x, from, len(x.Text)))
 	}
 	return joinPlain(out)
 }
@@ -95,12 +90,8 @@ func joinPlain(in []Inline) []Inline {
 	out := in[:0]
 	for _, x := range in {
 		if n := len(out); n > 0 && x.Path == "" && out[n-1].Path == "" && out[n-1].Link == "" && !out[n-1].Code && !x.Code && x.Link == "" && !x.Image && !out[n-1].Image {
-			p := out[n-1]
-			p.Text = ""
-			q := x
-			q.Text = ""
-			if p == q {
-				out[n-1].Text += x.Text
+			if sameStyle(out[n-1], x) {
+				join(&out[n-1], x)
 				continue
 			}
 		}

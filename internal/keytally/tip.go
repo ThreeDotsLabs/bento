@@ -37,11 +37,19 @@ func Tip(t Tally, a keymap.Action, m Moment) bool {
 	if len(u.Hands) < TipAfter {
 		return false
 	}
-	since := m.Now.Add(-TipWithin)
-	if u.Hands[len(u.Hands)-TipAfter].Before(since) {
+	if u.Hands[len(u.Hands)-TipAfter].Before(m.Now.Add(-TipWithin)) {
 		return false
 	}
-	return u.Key.IsZero() || u.Key.Before(since)
+	return !t.keyPressed(a)
+}
+
+func (t Tally) keyPressed(a keymap.Action) bool {
+	for other, u := range t.Actions {
+		if !u.Key.IsZero() && Family(other) == Family(a) {
+			return true
+		}
+	}
+	return false
 }
 
 func Tipped(t *Tally, a keymap.Action, now time.Time) {

@@ -103,6 +103,8 @@ type Options struct {
 	Args                []string
 	NoLiveLock          bool
 	Handover            *Handover
+	ClearLid            func() error
+	HoldIdle            func(d time.Duration) (drop func(), err error)
 	Now                 func() time.Time
 	DialApp             func(target string) (net.Conn, error)
 	KeepSignIn          func(helper.SignIn) error
@@ -176,6 +178,18 @@ func Serve(ctx context.Context, o Options) error {
 		s.Retired = o.retired(rl)
 	}
 	s.Serves = []string{remenvapi.HelperGatewayModel, remenvapi.HelperHTTPS, remenvapi.HelperResponses, remenvapi.HelperRenewal, remenvapi.HelperMCP, remenvapi.HelperUsage, remenvapi.HelperRenewsAlways}
+	if o.ClearLid != nil {
+		s.Serves = append(s.Serves, remenvapi.HelperLid)
+		rl.lid = newLidGuard(o.ClearLid, rl.now)
+		if o.HoldIdle != nil {
+			s.Serves = append(s.Serves, remenvapi.HelperAwakeHandOver)
+			rl.lid.holdIdle = o.HoldIdle
+		}
+		rl.lid.log = o.Log
+		rl.lid.take(rl.handedLid)
+		defer rl.lid.end()
+		go rl.lid.watch(ctx)
+	}
 	rl.kept = s.AppKept
 	rl.keepSignIn = o.KeepSignIn
 	rl.readKey = o.ReadKey
@@ -219,7 +233,7 @@ func Serve(ctx context.Context, o Options) error {
 	if o.Log != nil {
 		rl.log = o.Log.Printf
 	}
-	go endWhenIdle(ctx, s, o.IdleEnd, cancel)
+	go endWhenIdle(ctx, s, rl.lid.bridges, o.IdleEnd, cancel)
 	if rl.desk != nil {
 		go rl.desk.watchShells(ctx)
 	}
@@ -229,7 +243,7 @@ func Serve(ctx context.Context, o Options) error {
 	return s.Serve(ctx, l)
 }
 
-func endWhenIdle(ctx context.Context, s *remenvserver.Server, idle time.Duration, end func()) {
+func endWhenIdle(ctx context.Context, s *remenvserver.Server, bridges func() bool, idle time.Duration, end func()) {
 	every := min(idle/4, time.Second)
 	tick := time.NewTicker(every)
 	defer tick.Stop()
@@ -244,7 +258,7 @@ func endWhenIdle(ctx context.Context, s *remenvserver.Server, idle time.Duration
 				s.Log.Printf("keeps %d terminals, %d connections open", now[0], now[1])
 				said = now
 			}
-			if s.Clients() > 0 || s.Keeps() > 0 || s.IsRetired() {
+			if s.Clients() > 0 || s.Keeps() > 0 || s.IsRetired() || bridges() {
 				since = time.Time{}
 				continue
 			}

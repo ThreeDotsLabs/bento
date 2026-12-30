@@ -26,7 +26,7 @@ func (a *App) startOut(pane core.ID) bool {
 }
 
 func (a *App) killStart(now time.Time, ag core.Agent) rowResult {
-	_, wt, p, _ := a.State.Pane(ag.PaneID)
+	sp, wt, p, _ := a.State.Pane(ag.PaneID)
 	foot := a.State.CancelledFootWords(ag.PaneID)
 	out := map[string]string{"cancelled": "start"}
 	if r := p.StartedFrom; r != nil {
@@ -47,6 +47,8 @@ func (a *App) killStart(now time.Time, ag core.Agent) rowResult {
 	switch {
 	case p.StartedFrom == nil:
 		note += "; its worktree stays, other work is in it"
+	case len(sp.Worktrees) > 0 && sp.Worktrees[0].ID == wt.ID:
+		note += "; it ran in " + sp.Name + "'s own folder, which stays"
 	case a.State.WorktreePlace(wt).StartIsItsServers() && strings.Contains(foot, "when it answers"):
 		note += "; its worktree is removed once " + a.State.PlaceName(wt.RemEnv) + " answers"
 	default:

@@ -133,6 +133,9 @@ func (u *UI) taskModelSwitch(gtx layout.Context, f *taskField, word, name string
 	}
 	lit, usual := u.taskModelLit(f), u.taskUsualModel(f)
 	var segs []taskSeg
+	if usual == "" {
+		segs = append(segs, taskSeg{id: "task-model:default", label: "Default", lit: lit == "", usual: true, pick: func() { f.setModel("") }})
+	}
 	for _, m := range f.taskModelSegIDs() {
 		id := m.ID
 		segs = append(segs, taskSeg{id: "task-model:" + id, label: m.Name, lit: lit == id, usual: usual == id,

@@ -60,7 +60,7 @@ func (a *App) updateBeforeRemoval(ctx context.Context, h core.RemEnv) (core.RemE
 }
 
 func (a *App) updateThere(ctx context.Context, h core.RemEnv) error {
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		return err
 	}

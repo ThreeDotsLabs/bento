@@ -382,9 +382,7 @@ func (u *FindView) queryRow(gtx layout.Context, s *Search) layout.Dimensions {
 		}),
 		kit.Hspace(theme.Pad),
 		layout.Flexed(1, u.Area("field:"+s.id, func(gtx layout.Context) layout.Dimensions {
-			es := u.Editor(&s.Query, "Search")
-			es.Font = theme.FontMono
-			return es.Layout(gtx)
+			return u.FieldEditor(u.Editor(&s.Query, "Search"), kit.FieldCodeAsked)(gtx)
 		})),
 		kit.Hspace(theme.Pad),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {

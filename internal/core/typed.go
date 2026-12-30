@@ -18,6 +18,13 @@ type TypedStep struct {
 	Cmd   Command
 }
 
+func (s TypedStep) Line() string {
+	if s.Where == "" {
+		return s.Label
+	}
+	return s.Label + " in " + s.Where
+}
+
 type RunTyped struct {
 	Sentence string
 	Steps    []TypedStep
@@ -49,7 +56,14 @@ func (s *State) OnPlace(wt Worktree) string {
 	return wt.DisplayName() + " on " + s.placeName(wt.RemEnv)
 }
 
-type MarkMisread struct{ Sentence string }
+type MarkMisread struct{ Sentence, Read string }
+
+type NoteSentence struct{ Sentence, What string }
+
+const (
+	SentenceNoRow = "no row"
+	SentenceAsked = "asked the concierge"
+)
 
 type SetLocalCommands struct {
 	Off   bool
@@ -60,6 +74,7 @@ func (RunTyped) isCommand()          {}
 func (UndoTyped) isCommand()         {}
 func (AskRemoveWorktree) isCommand() {}
 func (MarkMisread) isCommand()       {}
+func (NoteSentence) isCommand()      {}
 func (SetLocalCommands) isCommand()  {}
 
 type TypedRan struct {
@@ -69,11 +84,14 @@ type TypedRan struct {
 
 type TypedUndone struct{ Sentence string }
 
-type TypedMisread struct{ Sentence string }
+type TypedMisread struct{ Sentence, Read string }
 
-func (TypedRan) isEvent()     {}
-func (TypedUndone) isEvent()  {}
-func (TypedMisread) isEvent() {}
+type SentenceNoted struct{ Sentence, What string }
+
+func (TypedRan) isEvent()      {}
+func (TypedUndone) isEvent()   {}
+func (TypedMisread) isEvent()  {}
+func (SentenceNoted) isEvent() {}
 
 func (a *applier) applyTyped(cmd Command) error {
 	switch c := cmd.(type) {
@@ -87,17 +105,18 @@ func (a *applier) applyTyped(cmd Command) error {
 				errs = append(errs, err)
 			}
 		}
-		a.s.Notices = slices.DeleteFunc(a.s.Notices, func(n Notice) bool { return n.Kind == TypedNoticeKind })
+		a.dropTypedNotices()
 		undone := len(c.Cmds) > 0
+		later := slices.ContainsFunc(c.Cmds, func(cmd Command) bool { _, ok := cmd.(UndoCommit); return ok })
 		if undone {
 			a.emit(TypedUndone{c.Sentence})
 		}
 		if c.Misread {
 			title := "Noted"
-			if undone {
+			if undone && !later {
 				title = "Undone and noted"
 			}
-			a.misread(c.Sentence, title, c.Stays)
+			a.misread(TypedMisread{Sentence: c.Sentence}, title, c.Stays)
 		}
 		a.emit(NoticesChanged{})
 		return errors.Join(errs...)
@@ -116,8 +135,14 @@ func (a *applier) applyTyped(cmd Command) error {
 		if strings.TrimSpace(c.Sentence) == "" {
 			return ValidationError{"no sentence"}
 		}
-		a.misread(c.Sentence, "Noted", nil)
+		a.misread(TypedMisread(c), "Noted", nil)
 		a.emit(NoticesChanged{})
+		return nil
+	case NoteSentence:
+		if strings.TrimSpace(c.Sentence) == "" {
+			return ValidationError{"no sentence"}
+		}
+		a.emit(SentenceNoted(c))
 		return nil
 	case SetLocalCommands:
 		if a.s.Settings.NoLocalCommands == c.Off && a.s.Settings.NoCommandLog == c.NoLog {
@@ -130,11 +155,11 @@ func (a *applier) applyTyped(cmd Command) error {
 	return ErrUnknownCommand
 }
 
-func (a *applier) misread(sentence, title string, stays []TypedWorktree) {
-	a.emit(TypedMisread{sentence})
+func (a *applier) misread(ev TypedMisread, title string, stays []TypedWorktree) {
+	a.emit(ev)
 	n := Notice{
 		ID: a.s.newID("notice"), Kind: TypedNoticeKind, Info: true, Until: a.now.Add(typedUndoFor / 2),
-		Title: title, Body: fmt.Sprintf("“%s” is kept for the next training.", sentence),
+		Title: title, Body: fmt.Sprintf("“%s” is kept for the next training.", ev.Sentence),
 	}
 	if len(stays) > 0 {
 		n.Until = a.now.Add(typedUndoFor)
@@ -191,17 +216,40 @@ func (a *applier) runTyped(c RunTyped) error {
 	var undo []Command
 	var stays []TypedWorktree
 	var lines, labels []string
+	var acted []typedDone
 	for _, st := range c.Steps {
+		commit, isCommit := st.Cmd.(CommitTyped)
+		if isCommit {
+			commit.Sentence = c.Sentence
+			st.Cmd = commit
+		}
+		forward, isForward := st.Cmd.(ForwardTyped)
+		if isForward {
+			forward.Sentence = c.Sentence
+			st.Cmd = forward
+		}
+		line := st.Line()
+		labels = append(labels, line)
+		if done, ok, err := a.runTypedAction(st.Cmd); err != nil {
+			return err
+		} else if ok {
+			lines, acted = append(lines, done.said), append(acted, done)
+			undo = append(undo, done.undo...)
+			continue
+		}
 		before := a.s.ActiveWorktreeID
 		_, wtBefore := a.s.worktree(before)
 		var tabBefore ID
 		if wtBefore != nil {
 			tabBefore = wtBefore.ActiveTabID
 		}
+		tabs, pr := a.s.pageTabs(st.Cmd)
 		if err := a.apply(st.Cmd); err != nil {
 			return err
 		}
 		switch cmd := st.Cmd.(type) {
+		case OpenPR, OpenGitHubTab:
+			undo = append(undo, a.s.undoPage(st.Cmd, tabs, pr, before, tabBefore)...)
 		case NewTab:
 			if _, wt := a.s.worktree(cmd.WorktreeID); wt != nil && len(wt.Tabs) > 0 {
 				undo = append(undo, CloseTab{ID: wt.Tabs[len(wt.Tabs)-1].ID, Now: true})
@@ -219,17 +267,27 @@ func (a *applier) runTyped(c RunTyped) error {
 		case NewWorktree:
 			stays = append(stays, TypedWorktree{SpaceID: cmd.SpaceID, Branch: strings.TrimSpace(cmd.Branch), RemEnv: cmd.RemEnv})
 		}
-		line := st.Label
-		if st.Where != "" {
-			line += " in " + st.Where
+		if !isCommit && !isForward {
+			lines = append(lines, line)
 		}
-		lines, labels = append(lines, line), append(labels, line)
+	}
+	if len(lines) == 0 {
+		a.dropTypedNotices()
+		a.emit(NoticesChanged{})
+		a.emit(TypedRan{Sentence: c.Sentence, Steps: labels})
+		return nil
 	}
 	slices.Reverse(undo)
-	n := Notice{ID: a.s.newID("notice"), Kind: TypedNoticeKind, Info: true, Until: a.now.Add(typedUndoFor), Title: lines[0]}
+	n := Notice{Title: lines[0]}
 	if len(lines) > 1 {
 		n.Title = fmt.Sprintf("Ran %d commands", len(lines))
 		n.Body = strings.Join(lines, "\n")
+	}
+	if len(c.Steps) == 1 && len(acted) == 1 && len(undo) > 0 && acted[0].back != "Undo" {
+		n.Actions = wayBack(acted[0].back, c.Sentence, undo)
+		a.typedNotice(n)
+		a.emit(TypedRan{Sentence: c.Sentence, Steps: labels})
+		return nil
 	}
 	if len(undo) > 0 {
 		n.Actions = append(n.Actions, NoticeAction{Label: "Undo", Cmd: UndoTyped{Sentence: c.Sentence, Cmds: undo, Misread: true}})
@@ -237,16 +295,65 @@ func (a *applier) runTyped(c RunTyped) error {
 	if len(undo) == 0 || len(stays) > 0 {
 		n.Actions = append(n.Actions, NoticeAction{Label: "Not what I meant", Quiet: true, Cmd: UndoTyped{Sentence: c.Sentence, Cmds: undo, Misread: true, Stays: stays}})
 	}
-	a.s.Notices = slices.DeleteFunc(a.s.Notices, func(n Notice) bool { return n.Kind == TypedNoticeKind })
-	a.s.Notices = append(a.s.Notices, n)
-	a.emit(NoticesChanged{})
+	a.typedNotice(n)
 	a.emit(TypedRan{Sentence: c.Sentence, Steps: labels})
 	return nil
 }
 
+func (s *State) pageTabs(cmd Command) (ids []ID, pr int) {
+	var at ID
+	switch c := cmd.(type) {
+	case OpenPR:
+		at = c.WorktreeID
+	case OpenGitHubTab:
+		at = c.WorktreeID
+	}
+	_, wt := s.worktree(at)
+	if wt == nil {
+		return nil, 0
+	}
+	for i := range wt.Tabs {
+		ids = append(ids, wt.Tabs[i].ID)
+	}
+	if t := prTabOf(wt); t != nil {
+		pr = t.only().PR
+	}
+	return ids, pr
+}
+
+func (s *State) undoPage(cmd Command, had []ID, hadPR int, before, tabBefore ID) []Command {
+	var undo []Command
+	if _, wt := s.worktree(s.ActiveWorktreeID); tabBefore != "" && wt != nil && wt.ActiveTabID != tabBefore {
+		undo = append(undo, SelectTab{ID: tabBefore})
+	} else if before != "" && s.ActiveWorktreeID != before {
+		undo = append(undo, OpenWorktree{ID: before})
+	}
+	now, _ := s.pageTabs(cmd)
+	for _, id := range now {
+		if !slices.Contains(had, id) {
+			undo = append(undo, CloseTab{ID: id, Now: true})
+		}
+	}
+	if c, ok := cmd.(OpenPR); ok && hadPR > 0 && hadPR != c.Number {
+		undo = append(undo, OpenPR{WorktreeID: c.WorktreeID, Number: hadPR, As: TabPR})
+	}
+	return undo
+}
+
+func (a *applier) typedNotice(n Notice) {
+	n.ID, n.Kind, n.Info, n.Until = a.s.newID("notice"), TypedNoticeKind, true, a.now.Add(typedUndoFor)
+	a.dropTypedNotices()
+	a.s.Notices = append(a.s.Notices, n)
+	a.emit(NoticesChanged{})
+}
+
+func (a *applier) dropTypedNotices() {
+	a.s.Notices = slices.DeleteFunc(a.s.Notices, func(n Notice) bool { return n.Kind == TypedNoticeKind })
+}
+
 func typedAllowed(cmd Command) bool {
 	switch cmd.(type) {
-	case NewTab, OpenWorktree, NewWorktree:
+	case NewTab, OpenWorktree, NewWorktree, CommitTyped, OpenPR, OpenGitHubTab, RestartAgents, SleepAgents, WakeAgents, MuteNotifications, SetBudget, RenameWorktree, RenameTab, RenamePane, ForwardTyped:
 		return true
 	}
 	return false

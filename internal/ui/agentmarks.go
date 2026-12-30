@@ -98,6 +98,10 @@ func agentMarkOf(kind core.AgentKind, name string) agentMark {
 	return agentMark{letter: letter, inset: 0.18, light: tone, dark: tone}
 }
 
+func (u *UI) ProgramMark(gtx layout.Context, kind core.AgentKind, size unit.Dp) layout.Dimensions {
+	return agentTile(gtx, agentMarkOf(kind, ""), gtx.Dp(size))
+}
+
 func agentTile(gtx layout.Context, m agentMark, side int) layout.Dimensions {
 	t := m.tone()
 	r := image.Rect(0, 0, side, side)

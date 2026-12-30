@@ -79,8 +79,8 @@ func (u *UI) DiffChanges(wt core.Worktree, pr int, branch bool, scope core.Commi
 	switch {
 	case !scope.All() && u.history != nil:
 		ch, ok = u.history.ScopeChanges(wt.ID, pr, scope)
-	case branch && u.branches != nil:
-		ch, ok = u.branches.BranchChanges(wt.ID)
+	case branch && u.branches != nil && (u.changes == nil || u.BranchList(wt) != core.BranchUncommitted):
+		ch, ok = u.branches.BranchChanges(wt.ID, u.BranchList(wt))
 	case pr > 0 && u.pulls != nil:
 		ch, ok = u.pulls.PRChanges(wt.ID, pr)
 	case u.changes != nil:

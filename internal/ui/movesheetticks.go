@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -27,18 +28,22 @@ type ignoredRowWords struct {
 	keys, over     bool
 }
 
-func (w ignoredRowWords) said(goes bool, to, staysOn string) string {
-	switch {
-	case w.keys && goes:
-		return "to " + to + " · keys or tokens · " + w.size
-	case w.keys:
-		return "on " + staysOn + " · keys or tokens · " + w.size
-	case goes:
-		return "to " + to + " · " + w.size
-	case w.over:
-		return "on " + staysOn + " · " + w.size + ", so it starts unticked · tick it to send it too"
+func (w ignoredRowWords) said() string {
+	if w.over {
+		return "Over " + sizeWords(core.MoveIgnoredCap) + ", so it starts unticked."
 	}
-	return "on " + staysOn + " · " + w.size
+	return ""
+}
+
+func (w ignoredRowWords) cells(goes bool) []asksheet.Cell {
+	first := asksheet.Cell{}
+	switch {
+	case !goes:
+		first = asksheet.Cell{Text: goesKind(false), Dim: true}
+	case w.keys:
+		first = asksheet.Cell{Text: "Keys or tokens", Caution: true}
+	}
+	return []asksheet.Cell{first, {Text: w.size, Dim: true}}
 }
 
 func goesKind(goes bool) string {
@@ -55,7 +60,7 @@ func (m movedIgnored) rewords(t sheetTicks, on []bool) map[string]uiview.RowWord
 	out := make(map[string]uiview.RowWords, len(m.words))
 	for _, w := range m.words {
 		goes := m.mode == core.IgnoredAll || t.on(on, w.id)
-		out[w.id] = uiview.RowWords{Name: w.name, What: w.said(goes, m.to, m.staysOn), Kind: goesKind(goes)}
+		out[w.id] = uiview.RowWords{Name: w.name, What: w.said(), Cells: w.cells(goes)}
 	}
 	return out
 }
@@ -132,20 +137,17 @@ func ignoredRowsChose(spec *uiview.ConfirmSpec, f core.MoveFacts, remEnv core.ID
 		}
 		sz := sizeWords(ig.Size)
 		if ig.Over {
-			sz = "big (over " + sizeWords(core.MoveIgnoredCap) + ")"
+			sz = ""
 		}
-		row := uiview.ConfirmRow{Id: prefix + ig.Path, Name: middle(ig.Path, 52), Tick: true, On: c.Starts(ig.Path, ig.Over), KindAccent: true}
+		row := uiview.ConfirmRow{Id: prefix + ig.Path, Name: middle(ig.Path, 52), Tick: true, On: c.Starts(ig.Path, ig.Over)}
 		w := ignoredRowWords{id: row.Id, name: row.Name, size: sz, keys: keys, over: ig.Over}
+		row.What, row.Cells = w.said(), w.cells(row.On)
 		switch {
 		case keys && keep.TakesNoKeys():
-			row.Greyed, row.On, row.What = "stays on "+staysOn+": "+keep.NoKeysWhy(), false, sz
-			row.Kind = goesKind(false)
+			row.Greyed, row.On, row.What = "stays on "+staysOn+": "+keep.NoKeysWhy(), false, ""
+			row.Cells = w.cells(false)
 			m.keysStay = append(m.keysStay, ig.Path)
-		case keys:
-			row.Warn = true
-			fallthrough
 		default:
-			row.What, row.Kind = w.said(row.On, to, staysOn), goesKind(row.On)
 			m.words = append(m.words, w)
 		}
 		spec.Rows = append(spec.Rows, row)

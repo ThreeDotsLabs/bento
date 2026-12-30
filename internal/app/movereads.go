@@ -102,7 +102,7 @@ func (a *App) factsOf(m *moveFactsRead, remote bool) core.MoveFacts {
 		}
 		if !r.Done && r.place != "" {
 			switch {
-			case !a.reachKnownDown(r.place):
+			case !a.reachTold(r.place):
 				r.down = time.Time{}
 			case r.down.IsZero():
 				r.down = now

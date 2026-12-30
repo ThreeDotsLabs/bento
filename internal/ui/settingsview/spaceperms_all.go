@@ -53,11 +53,11 @@ func (u *SettingsView) permsAllElems(f *SpaceMCPForm, sp *core.Space, staged *co
 		}
 	}
 	if len(runs) > 0 {
-		add(uiview.PermElem{Kind: elemHeading, Id: "perms-title:runs", Text: "Allowed: without asking · " + kit.Plural(nRuns, "tool", "tools"), Top: 16})
+		add(uiview.PermElem{Kind: elemHeading, Id: "perms-title:runs", Text: "Allowed without asking: " + kit.Plural(nRuns, "tool", "tools"), Top: 16})
 		v.Elems = append(v.Elems, runs...)
 	}
 	if len(offs) > 0 {
-		add(uiview.PermElem{Kind: elemHeading, Id: "perms-title:offs", Text: "Off · " + kit.Plural(nOffs, "tool", "tools"), Top: 12})
+		add(uiview.PermElem{Kind: elemHeading, Id: "perms-title:offs", Text: "Off: " + kit.Plural(nOffs, "tool", "tools"), Top: 12})
 		v.Elems = append(v.Elems, offs...)
 	}
 
@@ -84,11 +84,11 @@ func (u *SettingsView) permsAllElems(f *SpaceMCPForm, sp *core.Space, staged *co
 			continue
 		}
 		any = true
-		add(uiview.PermElem{Kind: elemHeading, Id: "perms-title:" + string(part.scope), Text: part.title + " · " + kit.Plural(len(rows), "permission", "permissions"), Top: 16})
+		add(uiview.PermElem{Kind: elemHeading, Id: "perms-title:" + string(part.scope), Text: part.title + ": " + kit.Plural(len(rows), "permission", "permissions"), Top: 16})
 		v.Elems = append(v.Elems, rows...)
 	}
 	if !any {
-		add(uiview.PermElem{Kind: elemHeading, Id: "perms-title:standing", Text: "Standing permissions · none", Top: 16})
+		add(uiview.PermElem{Kind: elemHeading, Id: "perms-title:standing", Text: "Standing permissions", Top: 16})
 		add(uiview.PermElem{Kind: elemNote, Id: "perms-note:standing", Top: 2,
 			Text: "None now: what a prompt allows for longer than one call is listed here, with Revoke."})
 		u.permsServerLines(v)
@@ -100,13 +100,13 @@ func (u *SettingsView) permsAllElems(f *SpaceMCPForm, sp *core.Space, staged *co
 func (u *SettingsView) permsServerLines(v *uiview.PermsView) {
 	add := func(e uiview.PermElem) { v.Elems = append(v.Elems, e) }
 	if len(v.Servers) > 0 {
-		add(uiview.PermElem{Kind: elemHeading, Id: "perms-title:servers", Text: "Servers · " + kit.Plural(len(v.Servers), "server", "servers"), Top: 14})
+		add(uiview.PermElem{Kind: elemHeading, Id: "perms-title:servers", Text: "Servers", Top: 14})
 		for _, s := range v.Servers {
-			sub := kit.CmpOr(s.Counted, "no tools listed yet")
+			sub := kit.CmpOr(countedWords(s.Counted), "No tools listed yet")
 			if s.Use.Route == mcp.ThroughBento {
-				sub += " · through bento"
+				sub += ", through bento"
 			}
-			add(uiview.PermElem{Kind: elemList, Id: "perms-server-line:" + s.Key, Server: s.Key, Text: s.Name, Sub: sub, Top: 2})
+			add(uiview.PermElem{Kind: elemList, Id: "perms-server-line:" + s.Key, Server: s.Key, Text: s.Name, Sub: sub, SubWords: true, Top: 2})
 		}
 	}
 }
@@ -137,7 +137,7 @@ func GrantWords(g core.Standing, who bool) (says, line string) {
 	if w.SetBy != "" {
 		parts = append(parts, w.SetBy)
 	}
-	return says, strings.Join(parts, " · ")
+	return says, strings.Join(parts, ", ")
 }
 
 func GrantWider(g core.Standing) bool {
@@ -271,12 +271,16 @@ func (u *SettingsView) permsListLine(gtx layout.Context, f *SpaceMCPForm, e *uiv
 	w := f.Perms.Widget(e.Id)
 	h, in := unit.Dp(26), unit.Dp(4)
 	h, in = 40, lookRowPadX-4
+	face, size := theme.FontMono, theme.TextSizeSmall
+	if e.SubWords {
+		face, size = theme.FontUI, theme.TextSizeNote
+	}
 	return u.ClickRow(gtx, &w.Row, e.Id, false, h, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: in, Right: in}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 				layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, e.Text).Layout),
 				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, " · ").Layout),
-				layout.Flexed(1, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, e.Sub).Layout),
+				layout.Flexed(1, u.Label(face, size, theme.TextDim, e.Sub).Layout),
 				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "›").Layout),
 			)
 		})

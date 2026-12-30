@@ -50,9 +50,9 @@ func (f *taskField) taskSpaceFixed() bool {
 	return f.from.ID != "" || f.handOver != nil || f.cont != nil
 }
 
-func taskSpaceWhy(sp core.Space) string {
+func (f *taskField) taskSpaceWhy(sp core.Space) string {
 	switch {
-	case sp.NoGit:
+	case sp.NoGit && !f.ofFolder:
 		return core.NeedsGit
 	case len(sp.Worktrees) == 0:
 		return "its worktrees aren't listed yet"
@@ -74,7 +74,7 @@ func (u *UI) taskSpaceItems(f *taskField) []menus.MenuItem {
 		}
 		it := menus.MenuItem{Id: "task-space:" + sp.Name, Label: sp.Name, Hint: sandboxWords(sp), Radio: true, TickSlot: true, Ticked: sp.ID == f.space}
 		it.Lead = kit.LabelledBox("menu-space-tile:"+sp.Name, func(gtx layout.Context) layout.Dimensions { return u.SpaceTileAt(gtx, sp.Name, theme.IconInline) })
-		if why := taskSpaceWhy(sp); why != "" {
+		if why := f.taskSpaceWhy(sp); why != "" {
 			it.Disabled, it.Line, it.Hint = true, why, ""
 			it.Lead = kit.LabelledBox("menu-space-tile:"+sp.Name, func(gtx layout.Context) layout.Dimensions {
 				defer paint.PushOpacity(gtx.Ops, 0.4).Pop()
@@ -128,6 +128,8 @@ func (u *UI) taskAgentRows(sp core.Space) []taskAgentRow {
 	return rows
 }
 
+const agentSignedOut = "not signed in"
+
 func (u *UI) taskAgentItems(f *taskField, sp core.Space) []menus.MenuItem {
 	picked, _ := u.taskPickedAgent(f, sp)
 	var items []menus.MenuItem
@@ -135,9 +137,15 @@ func (u *UI) taskAgentItems(f *taskField, sp core.Space) []menus.MenuItem {
 		it := menus.MenuItem{Id: "task-agent:" + row.word, Label: row.name, Radio: true, TickSlot: true, Ticked: row.word == picked}
 		if i == 0 {
 			it.Hint = "the space's agent"
+			if row.why == "" && u.taskNeedsAgent(f) {
+				row.why = core.AgentNotInstalled
+			}
 			if f.agent != "" {
 				it.Hint = "usual · the space's agent"
 			}
+		}
+		if row.why == "" && u.taskPlace(f) == "" && u.pickSignedOut(row.word) {
+			it.Line = agentSignedOut
 		}
 		switch {
 		case row.why != "":
@@ -320,7 +328,7 @@ func (u *UI) opencodeModelRows(f *taskField, now string, pick func(string) func(
 		return []menus.MenuItem{{Id: "task-model:opencode-asking", Label: "Asking OpenCode for its models…", Disabled: true}}, false
 	}
 	if len(models) == 0 {
-		return []menus.MenuItem{{Id: "task-model:opencode-none", Label: "OpenCode lists no models", Line: "Add Account… in Settings › Accounts, or /connect in OpenCode's screen", Disabled: true}}, false
+		return []menus.MenuItem{{Id: "task-model:opencode-none", Label: "OpenCode lists no models", Line: "Add Account… in Settings › Accounts, or /connect in OpenCode's screen", Disabled: true, Info: true}}, false
 	}
 	sp, _ := u.state.Space(f.space)
 	sandboxed := sp.Sandbox.On()
@@ -372,7 +380,7 @@ func (u *UI) opencodeModelRows(f *taskField, now string, pick func(string) func(
 		rows = append(rows, menus.MenuItem{Id: "task-model-provider:" + prov, Label: names[prov], Line: u.opencodePayer(prov, sandboxed), TickSlot: true, Ticked: ticked, Sub: sub})
 	}
 	if len(rows) == 0 {
-		return []menus.MenuItem{{Id: "task-model:opencode-none", Label: "No models in the sandbox", Line: "In a sandbox OpenCode runs on bento's accounts: Add Account… in Settings › Accounts", Disabled: true}}, false
+		return []menus.MenuItem{{Id: "task-model:opencode-none", Label: "No models in the sandbox", Line: "In a sandbox OpenCode runs on bento's accounts: Add Account… in Settings › Accounts", Disabled: true, Info: true}}, false
 	}
 	return rows, has
 }
@@ -434,9 +442,14 @@ func (f *taskField) taskModelProblem() string {
 
 func (u *UI) taskSwitchSpace(f *taskField, id core.ID) {
 	sp, ok := u.state.Space(id)
-	if !ok || id == f.space || f.taskSpaceFixed() || taskSpaceWhy(sp) != "" {
+	if !ok || id == f.space || f.taskSpaceFixed() || f.taskSpaceWhy(sp) != "" {
 		return
 	}
+	if f.saving.was != nil {
+		u.sink.Push(*f.saving.was)
+	}
+	f.saving = taskSaving{}
+	f.work = nil
 	u.loadTaskSpace(f, sp)
 	f.draft, f.given.on = sp.TaskDraft, false
 	wt := sp.Worktrees[0]
@@ -456,6 +469,11 @@ func (u *UI) taskSwitchSpace(f *taskField, id core.ID) {
 }
 
 func (u *UI) loadTaskSpace(f *taskField, sp core.Space) {
+	u.taskSpaceDefaults(f, sp)
+	u.askTaskRepo(f, sp)
+}
+
+func (u *UI) taskSpaceDefaults(f *taskField, sp core.Space) {
 	f.space = sp.ID
 	f.taken, f.local = map[string]bool{}, map[string]bool{}
 	for _, wt := range sp.Worktrees {
@@ -466,13 +484,13 @@ func (u *UI) loadTaskSpace(f *taskField, sp core.Space) {
 		f.fromDefault = sp.Worktrees[0].Branch
 	}
 	f.base.Options = nil
+	f.noCommits, f.noGit, f.ofFolder = false, sp.NoGit, f.ofFolder || sp.NoGit
 	f.baseDefault = "origin/" + f.fromDefault
 	if f.from.ID != "" {
 		f.base.SetText(f.from.Branch)
 	} else {
 		f.base.SetText(f.baseDefault)
 	}
-	u.askTaskRepo(f, sp)
 	cfg := u.SpaceConfigOf(sp, u.now).Agent
 	f.agent, f.account = "", ""
 	f.kind = u.state.AgentTypeOf(cfg.Command)
@@ -489,7 +507,7 @@ func (u *UI) loadTaskSpace(f *taskField, sp core.Space) {
 
 func (u *UI) askTaskRepo(f *taskField, sp core.Space) {
 	f.repoDir = ""
-	if u.repos == nil || sp.Path == "" {
+	if u.repos == nil || sp.Path == "" || sp.NoGit {
 		return
 	}
 	dir := uiview.ExpandHomeUI(u.Home(), sp.Path)
@@ -519,6 +537,7 @@ func (u *UI) takeTaskRepo(f *taskField, facts repoFacts) {
 	for _, b := range facts.local {
 		f.taken[b], f.local[b] = true, true
 	}
+	f.noCommits = facts.noCommits
 	f.base.Options = facts.all
 	if facts.def == "" {
 		return
@@ -539,7 +558,7 @@ func (u *UI) taskStep(f *taskField, sp core.Space, at taskFocus, delta int) {
 	case taskFocusSpace:
 		var ids []core.ID
 		for _, s := range u.state.Spaces {
-			if taskSpaceWhy(s) == "" {
+			if f.taskSpaceWhy(s) == "" {
 				ids = append(ids, s.ID)
 			}
 		}
@@ -689,7 +708,7 @@ func (u *UI) taskModelField(gtx layout.Context, f *taskField) layout.Dimensions 
 	gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(taskFieldModelWidth))
 	gtx.Constraints.Min.X = min(gtx.Dp(taskFieldModelMinWidth), gtx.Constraints.Max.X)
 	f.modelCombo.Options = u.taskModelOptions(f)
-	f.modelCombo.ListWidth = taskModelListWidth
+	f.modelCombo.ListWidth, f.modelCombo.HintWords = taskModelListWidth, true
 	return u.Area("task-model-other", u.comboSmall("task-model", &f.modelCombo, "a model's name"))(gtx)
 }
 

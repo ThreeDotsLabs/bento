@@ -95,7 +95,7 @@ func (u *ShipView) PrNoticeLines(p core.Ping) []layout.FlexChild {
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: 22, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-					layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeNote, NewsColour(p.News), p.What).Layout),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, NewsColour(p.News), p.What).Layout),
 					kit.Hspace(8),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return layout.E.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, p.Where).Layout)

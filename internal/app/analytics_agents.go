@@ -59,7 +59,7 @@ func (a *App) startAskedBy(paneID core.ID) (analytics.Actor, bool) {
 }
 
 func (a *App) agentUp(now time.Time, p core.Pane) {
-	if a.onRemEnv(p.ID) {
+	if a.onRemEnv(p.ID) || a.trying(p.ID) {
 		return
 	}
 	actor, restart := analytics.Bento, false
@@ -116,7 +116,7 @@ func (a *App) startedIn(ps core.PaneSandbox) func(*reportpb.Usage) {
 
 func (a *App) agentStartFailed(paneID core.ID, err error) {
 	_, wt, p, ok := a.State.Pane(paneID)
-	if !ok || p.Kind != core.PaneAgent || wt.RemEnv != "" {
+	if !ok || p.Kind != core.PaneAgent || wt.RemEnv != "" || a.trying(paneID) {
 		return
 	}
 	restart := false

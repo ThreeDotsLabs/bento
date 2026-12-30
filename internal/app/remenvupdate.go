@@ -44,7 +44,7 @@ func (a *App) handleRemEnvs(now time.Time, e core.Event) {
 		}
 	case core.RemEnvUpdateAsked:
 		if ev.WhenIdle {
-			a.RefreshRemEnv(ev.ID)
+			a.refreshRemEnvAsked(ev.ID)
 			return
 		}
 		a.UpdateRemEnvServer(ev.ID)

@@ -61,8 +61,7 @@ func (a *App) deliverOutbox(now time.Time, agentID core.ID) {
 	if ag.Held() && !channel {
 		return
 	}
-	idle := atPrompt(ag)
-	if !a.handWakeDraft(now, s, ag, idle) {
+	if !a.handWakeDraft(now, s, ag, atPrompt(ag)) {
 		return
 	}
 	if s.codexSending || s.typing || s.remEnvTyping != "" {
@@ -72,15 +71,24 @@ func (a *App) deliverOutbox(now time.Time, agentID core.ID) {
 		return
 	}
 	var delivered []core.ID
-	for _, item := range ag.Outbox {
-		if !ag.Ready && !channel && !item.Forced {
+	asks := false
+	for _, item := range a.State.OutboxNext(&ag, channel) {
+		if asks && !item.Forced {
 			continue
 		}
-		if !idle && !item.Now {
-			continue
-		}
-		if (ag.Unsent || ag.OutboxHeld) && !item.Forced {
-			continue
+		if item.Ship && !ag.InTurn() && item.Typed.IsZero() {
+			if len(delivered) > 0 {
+				break
+			}
+			text, ready := a.shipAskText(now, ag, item)
+			if !ready {
+				asks = true
+				continue
+			}
+			if text != item.Text {
+				a.apply(now, core.RetextShipAsk{AgentID: ag.ID, ItemID: item.ID, Text: text})
+				return
+			}
 		}
 		src, ready := a.messageSource(ag.ID, item)
 		if !ready {
@@ -91,6 +99,7 @@ func (a *App) deliverOutbox(now time.Time, agentID core.ID) {
 			delivered = append(delivered, item.ID)
 			continue
 		}
+		s.givesWords(item, msg)
 		if len(item.Images) > 0 {
 			if !a.deliverCodexOutbox(s, ag, item, msg) && !ag.Held() && s.run != nil {
 				a.typeItem(s, ag, item, msg)
@@ -126,6 +135,31 @@ func (a *App) deliverOutbox(now time.Time, agentID core.ID) {
 	if len(delivered) > 0 {
 		a.apply(now, core.OutboxDelivered{AgentID: ag.ID, ItemIDs: delivered})
 	}
+}
+
+const bentosWordsKept = 8
+
+func (s *session) givesWords(item core.OutboxItem, msg string) {
+	msg = strings.TrimSpace(msg)
+	if !item.BentosWords() || slices.Contains(s.bentosWords, msg) {
+		return
+	}
+	s.bentosWords = append(s.bentosWords, msg)
+	if over := len(s.bentosWords) - bentosWordsKept; over > 0 {
+		s.bentosWords = slices.Delete(s.bentosWords, 0, over)
+	}
+}
+
+func (s *session) tookBentosWords(prompt string) bool {
+	if s == nil {
+		return false
+	}
+	i := slices.IndexFunc(s.bentosWords, func(w string) bool { return core.SamePrompt(w, prompt) })
+	if i < 0 {
+		return false
+	}
+	s.bentosWords = slices.Delete(s.bentosWords, i, i+1)
+	return true
 }
 
 type outboxText struct {

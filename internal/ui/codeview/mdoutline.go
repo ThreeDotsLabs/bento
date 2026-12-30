@@ -11,6 +11,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/lang"
 	"github.com/ThreeDotsLabs/bento/internal/markdown"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -110,6 +111,12 @@ func (v *DiffPane) layoutOutline(u *CodeView, gtx layout.Context, rail int) {
 	o.sync(v)
 	for i := range o.entries {
 		if o.clicks[i].Clicked(gtx) && o.entries[i].line >= 0 {
+			if st := v.doc.st; v.doc.live != nil && st.liveOn() {
+				v.doc.press(u, gtx)
+				u.Code.jumpTo(u, st, lang.Location{WorktreeID: string(st.Wt), Path: st.Path, Line: o.entries[i].from})
+				gtx.Execute(op.InvalidateCmd{})
+				continue
+			}
 			pos := &v.Md.list.Position
 			pos.First, pos.Offset, pos.BeforeEnd = o.entries[i].line, 0, true
 			o.current = i

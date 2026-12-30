@@ -158,28 +158,31 @@ type Answer struct {
 	Grey   string
 }
 
+const (
+	DockerStepName = "Docker"
+	ImageStepName  = "The sandbox's image"
+)
+
 func (d DockerStep) RunName() string {
 	for _, a := range d.Answers {
 		if a.ID != d.Picked {
 			continue
 		}
-		switch {
-		case strings.HasPrefix(a.Title, "Use"):
-			return a.Title
-		case a.ID == AnswerAccount:
-			return "Install Docker in this account"
+		switch a.ID {
+		case AnswerAccount:
+			return DockerStepName + " in this account"
 		default:
-			return "Install the machine's Docker"
+			return DockerStepName + ", the machine's"
 		}
 	}
-	return "Docker"
+	return DockerStepName
 }
 
 type SandboxStep struct {
 	Dir string
 }
 
-func (s SandboxStep) RunName() string { return "Try a sandbox in " + s.Dir }
+func (s SandboxStep) RunName() string { return FolderTitle + " in " + s.Dir }
 
 type SignInStep struct {
 	Use       string
@@ -187,8 +190,6 @@ type SignInStep struct {
 	Paragraph string
 	SignIn    bool
 }
-
-const ImageStepName = "Build the sandbox's image"
 
 type UseAccount struct {
 	Name   string
@@ -198,7 +199,7 @@ type UseAccount struct {
 
 func SignInToName(account, _ string) string { return "Sign in to " + account }
 
-func KeysName(_ string) string { return "Sign in & access" }
+func KeysName(_ string) string { return "Sign-ins and access" }
 
 const DefaultSandboxDir = "~/src"
 

@@ -159,7 +159,7 @@ func (u *SettingsView) ownSignInRows(gtx layout.Context, p *SpacePage, o *ownShe
 				kit.Hspace(8),
 				field("field:own-header-scheme", &si.scheme, "Bearer (or none)", 120),
 				kit.Hspace(8),
-				layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, "‹secret›").Layout),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "‹secret›").Layout),
 			)
 		}),
 		u.panelRow("secret", "The secret from", u.signInChoices(f, si)),

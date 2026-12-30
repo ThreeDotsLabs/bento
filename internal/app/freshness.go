@@ -23,6 +23,7 @@ const (
 type freshEntry struct {
 	f        core.Freshness
 	readAt   time.Time
+	head     string
 	busy     bool
 	space    core.ID
 	again    bool
@@ -61,6 +62,12 @@ func (c *freshCache) setBusy(e *freshEntry, busy bool) {
 		}
 	}
 	e.busy = busy
+}
+
+func (c *freshCache) headOf(id core.ID) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.wt(id).head
 }
 
 func (c *freshCache) wt(id core.ID) *freshEntry {
@@ -148,6 +155,7 @@ func (a *App) readFreshness(wtID core.ID) {
 	dir := expandHome(a.Files, wt.Path)
 	place := a.State.MachineName(wt.RemEnv)
 	sync, onRemEnv := a.remEnvMainSyncOf(expandHome(a.Files, sp.Path), wt)
+	started := a.now()
 	a.background(func() {
 		ctx := context.Background()
 		if onRemEnv {
@@ -158,7 +166,7 @@ func (a *App) readFreshness(wtID core.ID) {
 		a.finishStacks(ctx, sp.ID, wt, at, dir)
 		a.offerOwnOpen(ctx, wt, dir)
 		a.offerMainCut(ctx, wt, dir)
-		st := a.readStanding(ctx, sp.ID, wt, at, dir, wt.PR.Branch.Base, merged, fetchedAt, fetchErr)
+		st := a.readStanding(ctx, sp.ID, wt, at, dir, wt.PR.Branch.BaseBranch(), merged, fetchedAt, fetchErr)
 		a.readUncommitted(ctx, dir, &st)
 		st.f.StackWhy = a.stackWhyKnown(place)
 		f, err, branch, head := st.f, st.err, st.branch, st.head
@@ -178,9 +186,17 @@ func (a *App) readFreshness(wtID core.ID) {
 			if missed {
 				f = e.f
 			}
+			f.PushedSeen = e.f.PushedSeen
+			pushed := e.f.Known && f.PushedHead != e.f.PushedHead
+			if pushed {
+				f.PushedSeen = started
+			}
 			e.f, e.readAt, e.missed = f, a.now(), missed
 			if !checking {
 				e.checkKey = key
+			}
+			if !missed {
+				e.head = head
 			}
 			again := false
 			if !checking {
@@ -188,8 +204,18 @@ func (a *App) readFreshness(wtID core.ID) {
 				again, e.again = e.again, false
 			}
 			a.fresh.mu.Unlock()
+			if pushed && a.hasTurnWork(wtID) {
+				a.refreshPulls(sp.ID)
+			}
 			if err == nil {
 				a.checkShipStale(a.now(), wtID, head, f.PushedHead)
+				if a.hasTurnWork(wtID) && f.UnpushedKnown() {
+					left := core.TurnCommitsLeft{WorktreeID: wtID, Head: head, Unpushed: f.Unpushed()}
+					if !f.IsBase && f.State() != core.FreshMerged {
+						left.OnOrigin = min(f.PushedAhead, f.Ahead)
+					}
+					a.apply(a.now(), left)
+				}
 			}
 			if err == nil && f.Landing != nil && f.Landing.Arrive == 0 {
 				a.landedAway(a.now(), wtID)
@@ -295,9 +321,11 @@ func (a *App) fetchMain(spaceID core.ID, fetch bool) {
 			target := gitdiff.Origin(branch)
 			got.ref = target.String()
 			before, _ := r.Resolve(ctx, git.Ref(target.Ref()))
-			if err := gitdiff.FetchBranch(ctx, r, target); err != nil {
+			if err := gitdiff.FetchBranch(ctx, r, target); nothingPushed(ctx, r, err) {
+				fetched, local, got.err = true, core.NothingPushed, err
+			} else if err != nil {
 				fetchErr, local = gitSentence("Could not fetch "+got.ref, "", err), originLocal(ctx, r, branch, err)
-				if local != noRemote {
+				if local != core.NoRemote {
 					fetchSaid = fetchLine(err)
 				}
 				got.err = err
@@ -335,7 +363,7 @@ func (a *App) fetchMain(spaceID core.ID, fetch bool) {
 				if fetched {
 					s.fetchedAt = s.tried
 					s.fetchFails = 0
-				} else if local == noRemote {
+				} else if local == core.NoRemote {
 					s.fetchFails = 0
 				} else {
 					s.fetchFails++
@@ -369,6 +397,23 @@ func (a *App) fetchMain(spaceID core.ID, fetch bool) {
 			a.readSpaceFreshness(spaceID)
 		})
 	})
+}
+
+func nothingPushed(ctx context.Context, r git.Facts, err error) bool {
+	if !errors.Is(err, git.ErrNoRemoteRef) {
+		return false
+	}
+	refs, err := r.Refs(ctx, "refs/remotes/origin/")
+	return err == nil && len(refs) == 0
+}
+
+func (a *App) firstPushed(spaceID core.ID) {
+	a.fresh.mu.Lock()
+	first := a.fresh.space(spaceID).local == core.NothingPushed
+	a.fresh.mu.Unlock()
+	if first {
+		a.fetchMain(spaceID, true)
+	}
 }
 
 type fetchOutcome struct {
@@ -466,7 +511,7 @@ func (a *App) readAllMerged() {
 }
 
 func (s *freshSpace) fetchWait(fetchOn bool) time.Duration {
-	if !fetchOn || s.fetchFails == 0 || s.local == noRemote {
+	if !fetchOn || s.fetchFails == 0 || s.local == core.NoRemote {
 		return FreshFetch
 	}
 	return min(FreshFetchRetry<<min(s.fetchFails-1, 5), FreshFetch)

@@ -391,6 +391,10 @@ func (a *applier) applyScripts(cmd Command) error {
 		if sp == nil {
 			return NotFoundError{"space", c.SpaceID}
 		}
+		if sp.RepoPath == c.Repo {
+			a.same = true
+			return nil
+		}
 		sp.RepoPath = c.Repo
 		return nil
 	case MoveRepoKeys:

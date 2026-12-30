@@ -16,18 +16,18 @@ import (
 
 const signInTermHeight unit.Dp = 380
 
-func ownSignInHead(v core.SignInView) (title, lead string, points [][2]string) {
+func ownSignInHead(v core.SignInView) (title, lead string) {
 	if v.RemEnv != "" {
 		return "Sign in to " + v.Program + " for " + v.RemEnv,
-			v.Program + " signs in on this Mac, in a folder of its own, and this Mac's " + v.Program + " sign-in stays as it is. Once it finishes, the sign-in goes to " + v.RemEnv + ".", nil
+			v.Program + " signs in on this Mac, in a folder of its own, and this Mac's " + v.Program + " sign-in stays as it is. Once it finishes, the sign-in goes to " + v.RemEnv + "."
 	}
 	if v.SignOut {
 		return "Sign out of " + v.Program + " on this Mac",
-			"Pick the sign-in to remove on " + v.Program + "'s screen below. Its tabs and the Concierge stop using it.", nil
+			"Pick the sign-in to remove on " + v.Program + "'s screen below. Its tabs and the Concierge stop using it."
 	}
 	return "Sign in to " + v.Program + " on this Mac",
 		v.Program + " signs in on its own screen below and keeps the sign-in on this Mac. Its tabs, the Concierge and " +
-			strings.ToLower(v.Program) + " in your terminal use it.", nil
+			strings.ToLower(v.Program) + " in your terminal use it."
 }
 
 func ownSignInBody(v core.SignInView, cancel, startAgain signInButton, do func(func(SignIns)) func()) (SignInBody, bool) {

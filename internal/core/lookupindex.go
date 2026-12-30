@@ -164,6 +164,9 @@ func (s *State) idxPane(id ID) (panePos, bool) {
 func (s *State) spacePane(id ID) *Pane {
 	at, ok := s.idxPane(id)
 	if !ok {
+		if _, _, t := s.tryTabOfPane(id); t != nil {
+			return t.pane(id)
+		}
 		return nil
 	}
 	return &s.Spaces[at.sp].Worktrees[at.wt].Tabs[at.tab].Panes[at.p]

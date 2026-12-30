@@ -19,7 +19,8 @@ import (
 )
 
 type CellRun struct {
-	Glyphs []text.Glyph
+	Glyphs    []text.Glyph
+	Ligatures bool
 }
 
 func (c *CellRun) Place(sh *text.Shaper, params text.Parameters, s string, cols []int, cellW int, stems *theme.StemTable) {
@@ -60,11 +61,12 @@ func (c *CellRun) Draw(gtx layout.Context, sh *text.Shaper, f font.Font, size un
 		maxW = 1 << 24
 	}
 	c.Place(sh, text.Parameters{
-		Font:     f,
-		PxPerEm:  fixed.I(gtx.Sp(size)),
-		MaxLines: 1,
-		MaxWidth: maxW,
-		Locale:   gtx.Locale,
+		Font:        f,
+		PxPerEm:     fixed.I(gtx.Sp(size)),
+		MaxLines:    1,
+		MaxWidth:    maxW,
+		Locale:      gtx.Locale,
+		NoLigatures: !c.Ligatures,
 	}, s, cols, cellW, stems)
 	if len(c.Glyphs) == 0 {
 		return

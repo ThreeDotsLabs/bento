@@ -544,20 +544,6 @@ func (s *Session) TakeCopied() (string, bool) {
 	return s.emu.TakeCopied()
 }
 
-func (s *Session) Descendants() [][]string {
-	pid := s.programPid()
-	if pid <= 0 {
-		return nil
-	}
-	var out [][]string
-	for _, p := range descendants(pid) {
-		if argv, err := processArgs(p); err == nil && len(argv) > 0 {
-			out = append(out, argv)
-		}
-	}
-	return out
-}
-
 func (s *Session) Running() []Proc {
 	pid := s.programPid()
 	if pid <= 0 {
@@ -625,9 +611,7 @@ func (s *Session) TakeInput() bool { return s.input.Swap(false) }
 func (s *Session) TakeEntered() bool { return s.entered.Swap(false) }
 
 func (s *Session) SendKey(ev key.Event, text string) (bool, error) {
-	s.mu.Lock()
-	b := s.emu.EncodeKey(ev, text)
-	s.mu.Unlock()
+	b := s.EncodeKey(ev, text)
 	if len(b) == 0 {
 		return false, nil
 	}
@@ -635,6 +619,12 @@ func (s *Session) SendKey(ev key.Event, text string) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+func (s *Session) EncodeKey(ev key.Event, text string) []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.emu.EncodeKey(ev, text)
 }
 
 func (s *Session) Resize(cols, rows int) error {

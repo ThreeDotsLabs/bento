@@ -32,7 +32,7 @@ func (u *Kit) WaitsBox(id string, waits []core.StepWait, now time.Time, left uni
 										return l.Layout(gtx)
 									}),
 									Hspace(12),
-									layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, clock).Layout),
+									layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, clock).Layout),
 								)
 							}))
 						},

@@ -21,6 +21,13 @@ func (u *UI) BranchDiffActive(wt core.Worktree) bool {
 }
 
 func (u *UI) TreeMark(wt core.Worktree, src uiview.FileSource, p, hash, content string) core.MarkState {
+	if src.Branch && src.List == core.BranchAll {
+		same := []string{uiview.BranchFileKey(p), uiview.AllFileKey(p), p}
+		if (hash != "" || content != "") && wt.Review.MarkIn(same, hash, content) == core.Reviewed {
+			return core.Reviewed
+		}
+		return wt.Review.Mark(u.BranchMarkKey(wt.ID, src.List, p), hash)
+	}
 	keys := []string{src.MarkKey(p)}
 	if src.Carry {
 		keys = append(keys, uiview.BranchFileKey(p), p)
@@ -44,7 +51,7 @@ func (u *UI) TreeContent(wt core.Worktree, src uiview.FileSource, p string) stri
 		shown, ok, _ = u.commits.ShownCommit(wt.ID, src.Commit)
 		ch = shown.Changes
 	case src.Branch && u.branches != nil:
-		ch, ok = u.branches.BranchChanges(wt.ID)
+		ch, ok = u.branches.BranchChanges(wt.ID, src.List)
 	case !src.Branch && u.pulls != nil:
 		ch, ok = u.pulls.PRChanges(wt.ID, src.Number)
 	}
@@ -53,7 +60,7 @@ func (u *UI) TreeContent(wt core.Worktree, src uiview.FileSource, p string) stri
 	}
 	for _, f := range ch.Files {
 		if f.Path == p {
-			return gitdiff.ContentKey(ch.Base[p], f.Blob)
+			return src.ContentOf(ch, f, u.TreeHashes(wt, src)[p])
 		}
 	}
 	return ""
@@ -107,6 +114,25 @@ func (u *UI) DisabledButton(gtx layout.Context, id, label, why string) layout.Di
 
 func (u *UI) SmallDisabledButton(gtx layout.Context, id, label, why string) layout.Dimensions {
 	return u.disabledButtonSized(gtx, id, label, why, kit.ButtonSmall)
+}
+
+func (u *UI) DisabledChordButton(gtx layout.Context, id, label, hint, why string) layout.Dimensions {
+	if hint == "" {
+		return u.DisabledButton(gtx, id, label, why)
+	}
+	return u.Tipped(gtx, "tooltip:"+id, why, func(gtx layout.Context) layout.Dimensions {
+		return u.GreyedStop(gtx, id, u.Area(id+":disabled", func(gtx layout.Context) layout.Dimensions {
+			return layout.Background{}.Layout(gtx, disabledFace(u), func(gtx layout.Context) layout.Dimensions {
+				return kit.ButtonInset(kit.ButtonRegular).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+						layout.Rigid(u.Label(theme.FontUIMedium, kit.ButtonText(kit.ButtonRegular), kit.GreyedInk(), label).Layout),
+						kit.Hspace(uiview.ButtonHintGap),
+						layout.Rigid(u.Label(theme.FontUI, kit.ButtonText(kit.ButtonRegular), kit.GreyedInk(), hint).Layout),
+					)
+				})
+			})
+		}))
+	})
 }
 
 func (u *UI) disabledButtonSized(gtx layout.Context, id, label, why string, size kit.ButtonSize) layout.Dimensions {

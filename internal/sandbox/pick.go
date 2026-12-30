@@ -10,6 +10,9 @@ func ForPane(sp core.Space, p core.Pane, usual core.NetworkMode) core.Sandbox {
 	if p.OpenNetwork && sb.Type.Containers() && sb.Net() != core.NetHost {
 		sb.Network = core.NetOpen
 	}
+	if (p.SandboxPick != nil || p.OpenNetwork) && !WithoutAsking(sp.Sandbox, PlaceOf(sb)) {
+		sb.Edits = core.EditsAsk
+	}
 	return sb
 }
 

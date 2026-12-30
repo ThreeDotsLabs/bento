@@ -3,6 +3,7 @@ package shipview
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"gioui.org/layout"
@@ -81,16 +82,29 @@ type checkRowState struct {
 	l                            checkList
 	c                            *forge.Check
 	key, ciID, greyedID, why     string
+	rowID, timeID, whyID         string
+	linkKey, linkID, linkWord    string
+	manualID                     string
 	menu                         *menus.Menu
 	framed, body, greyed, ciLink layout.Widget
+	actions, details             layout.Widget
 	build                        func() []menus.MenuItem
 	u                            *ShipView
 	outcome                      string
 	lead                         unit.Dp
-	row, field, refused          layout.Widget
+	field, refused               layout.Widget
 	refusal                      layout.Widget
 	name, workflow, took         string
 	link                         *widget.Clickable
+}
+
+func (rs *checkRowState) shown() string { return shownCheckName(rs.name, rs.c.Workflow) }
+
+func (rs *checkRowState) about() string {
+	if rs.c.Manual {
+		return manualWords(kit.CmpOr(rs.v.site, "GitLab"))
+	}
+	return rs.workflow
 }
 
 func (v *mergeBox) rowState(l checkList, c *forge.Check) *checkRowState {
@@ -103,7 +117,12 @@ func (v *mergeBox) rowState(l checkList, c *forge.Check) *checkRowState {
 			return rs
 		}
 	}
-	rs := &checkRowState{v: v, l: l, c: c, key: checkKey(l, c), ciID: l.check + "-ci:" + c.Name}
+	rs := &checkRowState{v: v, l: l, c: c, key: checkKey(l, c), ciID: l.check + "-ci:" + c.Name, outcome: forge.CheckOutcome(*c)}
+	rs.rowID, rs.timeID, rs.whyID = l.check+":"+c.Name+":"+strings.ToLower(rs.outcome), l.check+"-time:"+c.Name, l.check+"-why:"+c.Name
+	rs.linkKey, rs.linkID, rs.linkWord = l.key+":check:"+c.Name, l.check+"-details:"+c.Name, "Details ↗"
+	if c.Manual {
+		rs.manualID, rs.linkID, rs.linkWord = l.check+"-manual:"+c.Name, l.check+"-open:"+c.Name, "Open on "+kit.CmpOr(v.site, "GitLab")+" ↗"
+	}
 	rs.greyedID, rs.why = rs.ciID+":greyed", otherAppWhy(c)
 	if v.checkMenus == nil {
 		v.checkMenus = map[string]*menus.Menu{}
@@ -112,15 +131,20 @@ func (v *mergeBox) rowState(l checkList, c *forge.Check) *checkRowState {
 		rs.menu = &menus.Menu{Width: 340}
 		v.checkMenus[rs.key] = rs.menu
 	}
-	line := func(gtx layout.Context) layout.Dimensions {
-		return v.checkRowLine(rs.u, gtx, l, c, rs.outcome, rs.name, rs.workflow, rs.took, rs.link)
+	rs.details = func(gtx layout.Context) layout.Dimensions {
+		switch {
+		case c.URL == "":
+			return layout.Dimensions{}
+		case needsYou(rs.outcome):
+			return rs.u.Link(gtx, rs.link, rs.linkID, rs.linkWord)
+		}
+		return rs.u.LinkWith(gtx, rs.link, rs.linkID, rs.linkWord, theme.TextSizeSmall, theme.TextDim, theme.Text, theme.Text)
 	}
-	rs.row = func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: rs.lead}.Layout(gtx, line)
+	rs.actions = func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(v.ciLinkOf(rs, rs.outcome)), layout.Rigid(v.sendLinkOf(rs.u, l, c, rs.outcome)), layout.Rigid(rs.details))
 	}
-	rs.body = func(gtx layout.Context) layout.Dimensions {
-		return v.checkRowBody(rs.u, gtx, l, c, rs.outcome, rs.lead, rs.row, rs.field, rs.refused)
-	}
+	rs.body = func(gtx layout.Context) layout.Dimensions { return v.checkRowBody(gtx, rs) }
 	rs.build = func() []menus.MenuItem { return v.checkMenu(rs.u, l, c, rs.outcome) }
 	rs.framed = func(gtx layout.Context) layout.Dimensions {
 		return rs.menu.LayoutLazy(rs.u.MenusOf(), gtx, rs.body, rs.build)
@@ -285,26 +309,20 @@ func (u *ShipView) RerunFailedItem(wt core.Worktree, n int) menus.MenuItem {
 		return item
 	}
 	item.Label = "Re-run Failed Jobs of " + act.Name
-	item.Disabled = u.CommandBusy(act)
+	if u.CommandBusy(act) {
+		item = item.Unless("under way")
+	}
 	item.Action = func() { u.Sink().Push(act) }
 	return item
 }
 
-func (u *ShipView) RerunFailedKey() {
+func (u *ShipView) RerunFailedKey() (run func(), no core.Notice) {
+	const name = "Re-run Failed Jobs"
 	wt, pr, ok := u.PRInFront()
-	why := "No pull request in front: open one, or a worktree with one"
-	if ok {
-		item := u.RerunFailedItem(wt, pr.Number)
-		if !item.Disabled {
-			item.Action()
-			return
-		}
-		why = item.Line
+	if !ok {
+		return nil, core.Notice{Title: name, Body: noPRInFront}
 	}
-	if why == "" {
-		why = "It is on its way"
-	}
-	u.Sink().Push(core.AddNotice{Notice: core.Notice{Title: "Re-run Failed Jobs", Body: why}})
+	return pressItem(u.RerunFailedItem(wt, pr.Number), name)
 }
 
 func (u *ShipView) RunWorkflowItem(wt core.Worktree) menus.MenuItem {

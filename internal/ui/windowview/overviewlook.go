@@ -112,7 +112,7 @@ func (l *ovLook) headRow(u *WindowView, gtx layout.Context, v *OverviewView, s *
 			layout.Rigid(u.Area("overview-look:"+string(l.Pane), u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, s.Title).Layout)),
 			kit.Hspace(10),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				lb := u.Label(theme.FontMono, theme.TextSizeNote, theme.TextFaint, whereOf(s))
+				lb := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextFaint, whereOf(s))
 				lb.MaxLines = 1
 				return lb.Layout(gtx)
 			}),

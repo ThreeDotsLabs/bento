@@ -16,6 +16,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
@@ -24,6 +25,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/localcmd"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/search/fuzzy"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -45,6 +47,8 @@ type popupState struct {
 	gotoPopup
 	newTabPopup
 	search.SearchPopup
+	typedRepos   map[string]bool
+	typedChanges map[core.ID]bool
 	uiview.PopupList
 
 	ctrlHeld bool
@@ -65,8 +69,9 @@ type recentPopup struct {
 }
 
 type gotoPopup struct {
-	gotoWT      core.ID
-	gotoEntries []gotoFileEntry
+	gotoWT        core.ID
+	gotoEntries   []gotoFileEntry
+	gotoLineWrong bool
 }
 
 type newTabPopup struct {
@@ -210,7 +215,8 @@ func (u *UI) agentEntries(at windowview.NewTabPlace) []uiview.SwitcherEntry {
 func (p *popupState) enterAgentLevel(entries []uiview.SwitcherEntry) {
 	p.level.start(+1)
 	p.top, p.topSelected = p.Entries, p.Selected
-	p.Entries, p.Selected, p.Scroll = entries, min(1, len(entries)-1), 0
+	p.Entries, p.Selected = entries, min(1, len(entries)-1)
+	p.Rows.Restart()
 }
 
 func (p *popupState) leaveAgentLevel() bool {
@@ -218,7 +224,8 @@ func (p *popupState) leaveAgentLevel() bool {
 		return false
 	}
 	p.level.start(-1)
-	p.Entries, p.Selected, p.Scroll = p.top, p.topSelected, 0
+	p.Entries, p.Selected = p.top, p.topSelected
+	p.Rows.Restart()
 	p.top = nil
 	return true
 }
@@ -268,6 +275,9 @@ func (u *UI) newTabMenu() []menus.MenuItem {
 				}
 			}
 			item.Line = e.Line
+		}
+		if len(u.state.Spaces) == 0 {
+			item.Disabled, item.Line, item.Sub = true, NoSpaceWhy, nil
 		}
 		items = append(items, item)
 	}
@@ -337,7 +347,11 @@ func (u *UI) ClosePopup() {
 		if !f.started && f.cont == nil {
 			u.CountUse(func(c *reportpb.Usage) { c.Worktrees.NewWorktreeSheetLeft++ })
 		}
+		u.firstSheetLeft(f)
 		u.keepTaskDraft(f)
+	}
+	if q := u.popup.Unread; q != "" {
+		u.sink.Push(core.NoteSentence{Sentence: q, What: core.SentenceNoRow})
 	}
 	u.popup = popupState{}
 	u.askRefocus()
@@ -532,45 +546,71 @@ func (u *UI) layoutNewTabChooser(gtx layout.Context) {
 
 	at := u.newTabAt()
 	wt, sp := at.Wt, at.Sp
-	u.Overlay(gtx, layout.N, 120, 400, "popup:newtab", func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.Tag)
-		defer u.pushed(gtx, &p.level)()
-		idx := make([]int, len(p.Entries))
-		for i := range idx {
-			idx[i] = i
-		}
-		digits := kit.FootKey{ID: "digits", Keys: "1–9", Word: "Open"}
-		title, foot := "New tab", []kit.FootKey{digits, {ID: "paste", Keys: keymap.Spell("⌘V"), Word: "Start Work on a Link"}}
+	digits := kit.FootKey{ID: "digits", Keys: "1–9", Word: "Open"}
+	title, foot := "New tab", []kit.FootKey{digits, {ID: "paste", Keys: keymap.Spell("⌘V"), Word: "Start Work on a Link"}}
+	if p.top != nil {
+		title, foot = "‹ New tab › Agent with", []kit.FootKey{digits, {ID: "back", Keys: keymap.Spell("←"), Word: "Back"}}
+	}
+	switch {
+	case at.Card:
+		title = sp.Name + " / " + wt.DisplayName() + " ›"
+		foot = []kit.FootKey{digits, {ID: "back", Keys: keymap.Spell("⌫"), Word: "Back"}}
 		if p.top != nil {
-			title, foot = "‹ New tab › Agent with", []kit.FootKey{digits, {ID: "back", Keys: keymap.Spell("←"), Word: "Back"}}
+			title += " Agent with"
 		}
-		switch {
-		case at.Card:
-			title = sp.Name + " / " + wt.DisplayName() + " ›"
-			foot = []kit.FootKey{digits, {ID: "back", Keys: keymap.Spell("⌫"), Word: "Back"}}
-			if p.top != nil {
-				title += " Agent with"
-			}
-		case wt.ID != "":
-			title += " · " + sp.Name + " / " + wt.DisplayName()
+	case wt.ID != "":
+		title += " · " + sp.Name + " / " + wt.DisplayName()
+	}
+	if p.pasteNote != "" {
+		foot = append([]kit.FootKey{kit.FootSays(p.pasteNote)}, foot...)
+	}
+	u.ListPopup(gtx, kit.ListPopup{
+		ID:    "popup:newtab",
+		Tag:   &p.Tag,
+		Width: 400,
+		Above: func(gtx layout.Context) layout.Dimensions { return u.newTabTitle(gtx, title) },
+		Rows: func(gtx layout.Context) layout.Dimensions {
+			defer u.pushed(gtx, &p.level)()
+			return u.entryRows(gtx, "newtab:")
+		},
+		Foot: u.Area("newtab-foot", func(gtx layout.Context) layout.Dimensions { return u.ListFoot(gtx, "new-tab", foot) }),
+	})
+}
+
+func (u *UI) newTabTitle(gtx layout.Context, title string) layout.Dimensions {
+	p := &u.popup
+	return u.ListTitle(gtx, func(gtx layout.Context) layout.Dimensions {
+		words := func(ink kit.Colour, s string) layout.FlexChild {
+			l := u.ListTitleWords(s)
+			l.Color = ink
+			return layout.Rigid(l.Layout)
 		}
-		if p.pasteNote != "" {
-			foot = append([]kit.FootKey{kit.FootSays(p.pasteNote)}, foot...)
+		crumb, rest, cut := strings.Cut(title, " › ")
+		if p.top == nil || !cut {
+			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, words(theme.TextDim, title))
 		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.PopupColumn(gtx, "newtab:", title, idx)
+				return u.QuietLink(gtx, &p.crumb, "newtab-back", crumb)
 			}),
-			layout.Rigid(kit.Hline(theme.BorderLight)),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.Area("newtab-foot", func(gtx layout.Context) layout.Dimensions {
-						return u.FootKeysOf(gtx, "new-tab", foot)
-					})(gtx)
-				})
-			}),
+			kit.Hspace(theme.PadSmall),
+			words(theme.TextDim, "› "+rest),
 		)
+	})
+}
+
+func (u *UI) entryRows(gtx layout.Context, prefix string) layout.Dimensions {
+	p := &u.popup
+	first := 0
+	for first < len(p.Entries) && !p.Entries[first].Pickable() {
+		first++
+	}
+	entries := p.Entries
+	return u.ListRows(gtx, &p.Rows, len(entries), p.Selected, first, func(gtx layout.Context, i int) layout.Dimensions {
+		if p.Kind == uiview.PopupNone || i >= len(p.Entries) {
+			return layout.Dimensions{}
+		}
+		return u.entryRow(gtx, prefix, i)
 	})
 }
 
@@ -871,77 +911,50 @@ func (u *UI) switcherColumn(gtx layout.Context, title string, idx []int) layout.
 }
 
 func (u *UI) PopupColumn(gtx layout.Context, prefix, title string, idx []int) layout.Dimensions {
-	p := &u.popup
 	children := []layout.FlexChild{kit.Vspace(6)}
 	if title != "" {
 		children = []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				crumb, rest, cut := strings.Cut(title, " › ")
-				if p.Kind != uiview.PopupNewTab || p.top == nil || !cut {
-					return u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, title).Layout(gtx)
-				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.QuietLink(gtx, &p.crumb, "newtab-back", crumb)
-					}),
-					kit.Hspace(theme.PadSmall),
-					layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "› "+rest).Layout),
-				)
-			})
+			return u.ListHead(gtx, prefix+"title", title)
 		})}
 	}
 	for _, i := range idx {
-		e := p.Entries[i]
-		labelColor := theme.Text
-		if e.Dim {
-			labelColor = theme.TextDim
-		}
-		if e.Head {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 2}.Layout(gtx,
-					kit.LabelledBox(prefix+e.Id, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, e.Label).Layout))
-			}))
-			continue
-		}
-		if e.Off && e.Line != "" {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.Area(prefix+e.Id, func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: 12, Right: 12, Top: theme.PadSmall + 2, Bottom: theme.PadSmall + 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Dimensions{Size: image.Pt(gtx.Dp(18), 0)}
-							}),
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								line := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, e.Line)
-								line.MaxLines = 0
-								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-									layout.Rigid(u.Label(theme.FontUI, theme.TextSize, labelColor, e.Label).Layout),
-									kit.Vspace(2),
-									layout.Rigid(u.Area("line:"+prefix+e.Id, line.Layout)),
-								)
-							}),
-						)
-					})
-				})(gtx)
-			}))
-			continue
-		}
-		look := popupRowLook{}
-		if p.Kind == uiview.PopupNewTab || p.Kind == uiview.PopupRecent || p.Kind == uiview.PopupOverviewNew || p.Kind == uiview.PopupSwitcher && e.Tab {
-			look.keyWidth, look.key = 18, p.numberLabel(i)
-			if p.Kind == uiview.PopupRecent || p.Kind == uiview.PopupOverviewNew {
-				look.keyWidth = search.SearchKeyColumn
-			}
-		}
-		look.spaceColumn = p.Kind == uiview.PopupRecent
-		click, selected := &p.Clicks[i], i == p.Selected
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.popupRow(gtx, click, prefix+e.Id, selected, look, e)
-		}))
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.entryRow(gtx, prefix, i) }))
 	}
 	children = append(children, kit.Vspace(6))
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
+
+func (u *UI) entryRow(gtx layout.Context, prefix string, i int) layout.Dimensions {
+	p := &u.popup
+	e := p.Entries[i]
+	if e.Head {
+		return u.ListHead(gtx, prefix+e.Id, e.Label)
+	}
+	look := popupRowLook{off: e.Off}
+	if p.Kind == uiview.PopupNewTab || p.Kind == uiview.PopupRecent || p.Kind == uiview.PopupOverviewNew || p.Kind == uiview.PopupSwitcher && e.Tab {
+		look.keyWidth, look.key = popupKeyColumn, p.numberLabel(i)
+		if p.Kind == uiview.PopupRecent || p.Kind == uiview.PopupOverviewNew {
+			look.keyWidth = search.SearchKeyColumn
+		}
+	}
+	if e.Off && e.Line != "" {
+		return u.Area(prefix+e.Id, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: kit.ListSide + look.keyWidth, Right: kit.ListSide, Top: theme.PadSmall + 2, Bottom: theme.PadSmall + 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				line := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, e.Line)
+				line.MaxLines, line.LineHeightScale = 0, theme.Leading
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, e.Label).Layout),
+					kit.Vspace(2),
+					layout.Rigid(u.Area("line:"+prefix+e.Id, line.Layout)),
+				)
+			})
+		})(gtx)
+	}
+	look.spaceColumn = p.Kind == uiview.PopupRecent
+	return u.popupRow(gtx, &p.Clicks[i], prefix+e.Id, i == p.Selected, look, e)
+}
+
+const popupKeyColumn unit.Dp = 18
 
 func dotLabel(e uiview.SwitcherEntry) string {
 	if e.NoAgent {
@@ -1047,13 +1060,9 @@ func (u *UI) layoutSearch(gtx layout.Context) {
 			u.Escape()
 			return
 		case key.NameDownArrow:
-			if n := len(p.Results); n > 0 {
-				p.Selected = (p.Selected + 1) % n
-			}
+			p.Selected = search.StepRow(p.Results, p.Selected, 1)
 		case key.NameUpArrow:
-			if n := len(p.Results); n > 0 {
-				p.Selected = (p.Selected - 1 + n) % n
-			}
+			p.Selected = search.StepRow(p.Results, p.Selected, -1)
 		case key.NameReturn:
 			if u.markSearchMisread() {
 				return
@@ -1068,6 +1077,7 @@ func (u *UI) layoutSearch(gtx layout.Context) {
 				p.Tab = (p.Tab + 1) % search.SearchFilter(len(searchTabNames))
 			}
 			p.Selected = 0
+			p.Rows.Restart()
 		}
 	}
 	changed := false
@@ -1084,6 +1094,7 @@ func (u *UI) layoutSearch(gtx layout.Context) {
 		case widget.ChangeEvent:
 			p.Selected, p.Counted = 0, ""
 			changed = true
+			p.Asks.Typed(gtx.Now)
 		}
 	}
 	u.pickSearchTab(gtx)
@@ -1093,12 +1104,16 @@ func (u *UI) layoutSearch(gtx layout.Context) {
 	if p.MenuActs == nil {
 		p.MenuActs = u.menuActions(gtx)
 	}
+	p.Asks.Waits = false
 	p.Results = u.searchResults()
-	if changed {
-		u.SearchFirstPick()
+	if p.Asks.Waits {
+		gtx.Execute(op.InvalidateCmd{At: p.Asks.TypedAt.Add(search.NumberQuiet)})
 	}
-	if p.Selected >= len(p.Results) {
-		p.Selected = 0
+	if changed {
+		p.Rows.Restart()
+	}
+	if changed || p.Selected >= len(p.Results) || !search.Runs(p.Results[p.Selected]) {
+		u.SearchFirstPick()
 	}
 	for i := range p.Results {
 		if p.Results[i].Kind == search.SearchSetting {
@@ -1117,28 +1132,19 @@ func (u *UI) layoutSearch(gtx layout.Context) {
 		p.Clicks = append(p.Clicks, widget.Clickable{})
 	}
 
-	u.Overlay(gtx, layout.N, 80, 760, "popup:search", func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(u.searchTabs),
-			layout.Rigid(kit.Hline(theme.BorderLight)),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return kit.SmallIconColour(gtx, u.icons.Search, theme.IconInline, theme.TextDim)
-						}),
-						kit.Hspace(theme.Pad),
-						layout.Flexed(1, u.SearchQuery),
-					)
-				})
-			}),
-			layout.Rigid(kit.Hline(theme.BorderLight)),
-			layout.Rigid(u.searchResultRows),
-			layout.Rigid(kit.Hline(theme.BorderLight)),
-			layout.Rigid(u.SearchFoot),
-		)
+	u.ListPopup(gtx, kit.ListPopup{
+		ID:  "popup:search",
+		Top: searchTop, Width: kit.ListPopupWide,
+		Above: u.searchTabs,
+		Head: func(gtx layout.Context) layout.Dimensions {
+			return u.ListField(gtx, u.icons.Search, u.SearchQuery)
+		},
+		Rows: u.searchResultRows,
+		Foot: u.SearchFoot,
 	})
 }
+
+const searchTop = 80
 
 func (u *UI) pickSearchTab(gtx layout.Context) {
 	p := &u.popup
@@ -1147,6 +1153,7 @@ func (u *UI) pickSearchTab(gtx layout.Context) {
 		clicked := c.Clicked(gtx)
 		if _, pressed := u.PressedNow(gtx, c); (pressed || clicked && !uiview.EndedPress(gtx, c)) && p.Tab != search.SearchFilter(i) {
 			p.Tab, p.Selected = search.SearchFilter(i), 0
+			p.Rows.Restart()
 		}
 	}
 }
@@ -1187,6 +1194,7 @@ func (u *UI) searchTabs(gtx layout.Context) layout.Dimensions {
 
 func (u *UI) searchResults() []search.SearchItem {
 	p := &u.popup
+	p.Unread = ""
 	var kinds map[search.SearchKind]bool
 	switch p.Tab {
 	case search.FilterSpaces:
@@ -1247,18 +1255,30 @@ func (u *UI) searchResults() []search.SearchItem {
 		}
 		return items
 	}
-	key := search.RankKey{Query: q, Tab: p.Tab, Rows: len(items)}
+	key := search.RankKey{Query: q, Tab: p.Tab, Rows: len(items), Greyed: search.GreyedSum(items)}
 	if p.Ranked == nil || p.RankedFor != key {
 		p.Ranked, p.RankedFor = search.SearchRank(items, q), key
 	}
 	out := slices.Clone(p.Ranked)
 	slices.SortStableFunc(out, func(a, b search.SearchItem) int { return cmp.Compare(boolInt(a.Off), boolInt(b.Off)) })
+	named := search.Named(out, q)
+	var whole, startsAs []search.SearchItem
+	if named >= 0 {
+		whole = []search.SearchItem{out[named]}
+		if it := out[named]; it.Off && it.Kind == search.SearchAction {
+			out = slices.Insert(slices.Delete(out, named, named+1), 0, it)
+		}
+	} else if it, ok := search.StartsAsAction(items, q); ok {
+		startsAs = []search.SearchItem{it}
+	}
 	if len(out) > 12 {
 		out = out[:12]
 	}
 	switch p.Tab {
 	case search.FilterFiles:
 		out = u.SearchFiles(q, 40)
+	case search.FilterActions:
+		out = append(u.NumberItems(q), out...)
 	case search.FilterAll:
 		if files := u.SearchFiles(q, searchFilesInAll); search.LooksLikeAFile(q) {
 			out = append(files, out...)
@@ -1270,10 +1290,43 @@ func (u *UI) searchResults() []search.SearchItem {
 		if len(set) == 0 {
 			c = u.SearchCommand(q)
 		}
+		if u.readsCommit() && len(c) == 1 && u.commitsHere(c[0]) {
+			if i := slices.IndexFunc(items, func(it search.SearchItem) bool { return it.Action == keymap.CommitAndPush }); i >= 0 {
+				id := items[i].Id
+				out = slices.DeleteFunc(out, func(it search.SearchItem) bool { return it.Id == id })
+				c = []search.SearchItem{c[0], items[i]}
+			}
+		}
+		var titles []search.SearchItem
+		if len(set) == 0 && !u.readsHost() && !u.readsCommit() {
+			titles = u.TitleItems(q)
+		}
+		if act := u.windowRead(); act != "" && len(c) > 0 {
+			same := func(it search.SearchItem) bool { return it.Action == act || it.Of == act }
+			out, whole, startsAs = slices.DeleteFunc(out, same), slices.DeleteFunc(whole, same), slices.DeleteFunc(startsAs, same)
+		}
+		if len(titles) > 0 {
+			out = slices.DeleteFunc(out, func(it search.SearchItem) bool { return it.Partial })
+			under := 0
+			for under < len(out) && search.HasWords(q, out[under]) {
+				under++
+			}
+			out = slices.Insert(out, under, titles...)
+		}
 		if len(set) > 0 || len(c) > 0 {
 			out = slices.DeleteFunc(out, func(it search.SearchItem) bool { return it.Partial })
 		}
-		if len(set) > 0 {
+		if len(startsAs) > 0 && len(set) == 0 && (len(c) == 0 || search.CutsTheName(c[0], startsAs[0])) {
+			whole = startsAs
+			if len(c) == 0 {
+				out = slices.DeleteFunc(out, func(it search.SearchItem) bool { return it.Id == whole[0].Id })
+				out = slices.Concat(whole, out)
+			}
+		}
+		if len(whole) > 0 && (len(set) > 0 || len(c) > 0) {
+			out = slices.DeleteFunc(out, func(it search.SearchItem) bool { return it.Id == whole[0].Id })
+			out = slices.Concat(whole, set, c, out)
+		} else if len(set) > 0 {
 			out = append(set, out...)
 		} else if len(c) > 0 {
 			if len(out) > 0 && u.thatOne(out[0], c[0]) {
@@ -1282,10 +1335,17 @@ func (u *UI) searchResults() []search.SearchItem {
 				out = append(c, out...)
 			}
 		}
+		var wish []search.SearchItem
 		if len(set) == 0 && len(c) == 0 {
-			out = append(u.SettingItems(q), out...)
+			wish = u.SettingItems(q)
+			out = append(wish, out...)
 		}
-		out = append(u.commitRows(q), out...)
+		commits := u.commitRows(q)
+		if read := len(set) + len(c) + len(titles) + len(startsAs) + len(wish) + len(commits); read == 0 &&
+			!u.state.Settings.NoLocalCommands && len(strings.Fields(q)) > 1 && !search.HasRow(out, q) {
+			p.Unread = strings.TrimSpace(q)
+		}
+		out = append(commits, out...)
 	}
 	if text := strings.TrimSpace(q); text != "" && u.ConciergeSrc != nil && (p.Tab == search.FilterActions || p.Tab == search.FilterAll) {
 		out = append(out, search.SearchItem{Kind: search.SearchAsk, Id: "action:ask-concierge-text", Title: "Ask the Concierge: “" + text + "”", Detail: "types it into the chat", Cmd: core.ConciergeType{Text: text}})
@@ -1296,7 +1356,7 @@ func (u *UI) searchResults() []search.SearchItem {
 func (u *UI) thatOne(found, command search.SearchItem) bool {
 	switch command.Id {
 	case "command:problem":
-		return found.Whole
+		return found.Whole && !u.readsCommit()
 	case "command:" + localcmd.NewAgent, "command:" + localcmd.NewShell:
 		if u.placeSaid() {
 			return false
@@ -1311,6 +1371,43 @@ func (u *UI) thatOne(found, command search.SearchItem) bool {
 		return found.Whole && aboutSaid(found, u.popup.Query.Text())
 	}
 	return false
+}
+
+func (u *UI) readsCommit() bool {
+	r := u.Command.Starts
+	return r != nil && u.Command.Query == strings.TrimSpace(u.popup.Query.Text()) && r.Call.Action == localcmd.Commit
+}
+
+func (u *UI) readsHost() bool {
+	r := u.Command.Starts
+	if r == nil || u.Command.Query != strings.TrimSpace(u.popup.Query.Text()) {
+		return false
+	}
+	switch r.Call.Action {
+	case localcmd.Find, localcmd.StartWork, localcmd.CreatePR, localcmd.NewIssue:
+		return true
+	}
+	return false
+}
+
+func (u *UI) windowRead() keymap.Action {
+	if !u.readsHost() {
+		return ""
+	}
+	switch u.Command.Starts.Call.Action {
+	case localcmd.CreatePR:
+		return keymap.CreatePullRequest
+	case localcmd.NewIssue:
+		return keymap.NewIssue
+	}
+	return ""
+}
+
+func (u *UI) commitsHere(it search.SearchItem) bool {
+	return slices.ContainsFunc(it.Steps, func(st core.TypedStep) bool {
+		cmd, ok := st.Cmd.(core.CommitTyped)
+		return ok && cmd.WorktreeID == u.state.ActiveWorktreeID
+	})
 }
 
 func aboutSaid(it search.SearchItem, q string) bool {
@@ -1339,48 +1436,62 @@ func (u *UI) placeSaid() bool {
 func (u *UI) searchResultRows(gtx layout.Context) layout.Dimensions {
 	p := &u.popup
 	if len(p.Results) == 0 {
-		return layout.Inset{Left: 12, Top: 10, Bottom: 10}.Layout(gtx,
-			kit.LabelledBox("search:empty", u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "nothing matches").Layout))
+		says, way := u.searchEmpty()
+		return u.ListEmpty(gtx, "search:empty", says, way)
 	}
 	words := queryWords(p.Query.Text())
-	children := []layout.FlexChild{kit.Vspace(4)}
-	for i := range p.Results {
-		it := p.Results[i]
-		id := "search:" + it.Id
-		keyCol := u.RowNumber(id, p.rowKey(i))
-		switch {
-		case it.Kind == search.SearchSetting:
+	return u.ListRows(gtx, &p.Rows, len(p.Results), p.Selected, search.FirstPick(p.Results), func(gtx layout.Context, i int) layout.Dimensions {
+		if len(p.Results[i].Lines) == 0 {
+			return u.searchResultRow(gtx, i, words)
+		}
+		children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.searchResultRow(gtx, i, words) })}
+		for n, line := range p.Results[i].Lines {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.SearchSettingRow(gtx, it, i == p.Selected, keyCol)
-			}))
-		case it.Kind == search.SearchCommand || it.Agent != nil:
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.ClickRowKeyed(gtx, &p.Clicks[i], id, i == p.Selected, theme.Popup, search.SearchRowHeight(it), func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							keyCol,
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								return u.SearchRow(gtx, it, i == p.Selected)
-							}),
-						)
-					})
-				})
-			}))
-		default:
-			look := popupRowLook{keyWidth: search.SearchKeyColumn, key: p.rowKey(i), iconColumn: true}
-			e := u.searchEntry(it, words)
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.popupRow(gtx, &p.Clicks[i], id, i == p.Selected, look, e)
+				return u.SearchCommandLine(gtx, n+1, line, u.RowNumber("", ""))
 			}))
 		}
-		for n, line := range it.Lines {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.SearchCommandLine(gtx, n+1, line)
-			}))
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	})
+}
+
+func (u *UI) searchEmpty() (says, way string) {
+	p := &u.popup
+	q := strings.TrimSpace(p.Query.Text())
+	what := strings.TrimSuffix(strings.ToLower(searchTabNames[p.Tab]), "s")
+	if q == "" {
+		if p.Tab == search.FilterFiles {
+			return "Type a part of a file's name or path.", ""
 		}
+		return "There is nothing here yet.", ""
 	}
-	children = append(children, kit.Vspace(4))
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	if p.Tab == search.FilterAll {
+		return "Nothing matches “" + q + "”.", ""
+	}
+	return noneMatches(what, q), keymap.KeyWord(key.NameTab) + " looks for it among the other kinds."
+}
+
+func (u *UI) searchResultRow(gtx layout.Context, i int, words []*fuzzy.Filter) layout.Dimensions {
+	p := &u.popup
+	it := p.Results[i]
+	id := "search:" + it.Id
+	chosen := i == p.Selected
+	keyCol := u.RowNumber(id, p.rowKey(i))
+	if it.Kind == search.SearchSetting {
+		return u.SearchSettingRow(gtx, it, chosen, keyCol)
+	}
+	if it.Kind != search.SearchCommand && it.Kind != search.SearchHost && it.Agent == nil {
+		look := popupRowLook{keyWidth: search.SearchKeyColumn, key: p.rowKey(i), iconColumn: true, off: it.Off}
+		return u.popupRow(gtx, &p.Clicks[i], id, chosen, look, u.searchEntry(it, words))
+	}
+	runs := search.Runs(it)
+	return u.popupRowFace(gtx, &p.Clicks[i], id, chosen && runs, runs && !it.Off, search.SearchRowHeight(it), func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: kit.ListRowSide, Right: kit.ListRowSide}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				keyCol,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return u.SearchRow(gtx, it, chosen) }),
+			)
+		})
+	})
 }
 
 func (u *UI) runSearchResult() bool {
@@ -1403,6 +1514,9 @@ func (u *UI) runSearchResult() bool {
 		return false
 	}
 	u.ClosePopup()
+	if ran := typedRuns[it.Does]; ran != nil && !it.Off {
+		u.CountUse(ran)
+	}
 	switch {
 	case it.Off && it.Action == "":
 		u.notifyRefused(it.Why)
@@ -1410,9 +1524,14 @@ func (u *UI) runSearchResult() bool {
 		u.ApplySetting(it)
 		u.focusArea = uiview.AreaPane
 	case it.Id == "action:ask-concierge-text":
-		u.AskConcierge(it.Cmd.(core.ConciergeType).Text)
+		text := it.Cmd.(core.ConciergeType).Text
+		u.sink.Push(core.NoteSentence{Sentence: text, What: core.SentenceAsked})
+		u.AskConcierge(text)
 	case len(it.Steps) > 0 || len(it.Runs) > 0:
 		if len(it.Steps) > 0 {
+			if slices.ContainsFunc(it.Steps, func(st core.TypedStep) bool { _, ok := st.Cmd.(core.CommitTyped); return ok }) {
+				u.SaveAllEditors()
+			}
 			u.sink.Push(core.RunTyped{Sentence: it.Sentence, Steps: it.Steps})
 			u.focusArea = uiview.AreaPane
 		}
@@ -1445,7 +1564,7 @@ func (u *UI) markSearchMisread() bool {
 	if p.Selected < 0 || p.Selected >= len(p.Results) || (p.Results[p.Selected].Kind != search.SearchCommand && p.Results[p.Selected].Kind != search.SearchSetting) {
 		return false
 	}
-	u.sink.Push(core.MarkMisread{Sentence: strings.TrimSpace(p.Query.Text())})
+	u.sink.Push(core.MarkMisread{Sentence: strings.TrimSpace(p.Query.Text()), Read: search.ReadAs(p.Results[p.Selected])})
 	u.ClosePopup()
 	return true
 }

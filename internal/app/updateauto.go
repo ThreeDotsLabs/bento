@@ -62,7 +62,7 @@ func (a *App) autoUpdateOn(now time.Time, wtID core.ID, onto updateOnto, row boo
 	dir := expandHome(a.Files, wt.Path)
 	a.background(func() {
 		ctx, r := context.Background(), a.gitAt(dir)
-		base := wt.PR.Branch.Base
+		base := wt.PR.Branch.BaseBranch()
 		if base == "" {
 			base = worktree.DefaultBranch(r)
 		}

@@ -337,7 +337,7 @@ func (a *App) updateEnded(now time.Time, done *core.Notice, f updateFacts, res g
 		})
 	case f.how == core.UpdateMergeIntoBase && res.Own > 0:
 		done.Title = f.failed()
-		done.Body = f.branch + " got " + plural(res.Own, "commit", "commits") + " that " + f.ref + " lacks while this ran, and " + f.branch + " stayed where it was. Merge again: bento puts " + f.ref + " on top of " + map[bool]string{true: "it", false: "them"}[res.Own == 1] + " first."
+		done.Body = f.branch + " got " + plural(res.Own, "commit", "commits") + " not in " + f.ref + " while this ran, and " + f.branch + " stayed where it was. Merge again: bento puts " + f.ref + " on top of " + map[bool]string{true: "it", false: "them"}[res.Own == 1] + " first."
 		done.Retry = retry
 	case f.how == core.UpdateMergeIntoBase && len(overwrittenFiles(res.Output)) > 0:
 		done.Title = f.failed()

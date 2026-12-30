@@ -11,7 +11,6 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
-	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -72,15 +71,11 @@ func (u *UI) toggleMute(now time.Time) {
 }
 
 func muteState(st core.Settings, now time.Time) (until, left string) {
+	until = "Muted " + st.MutedUntilWords(now)
 	if st.MuteNoEnd {
-		return "Muted until you turn it back on", ""
+		return until, ""
 	}
-	end := st.MutedUntil.Local()
-	until = "Muted until " + end.Format("15:04")
-	if !settingsview.DayStart(end).Equal(settingsview.DayStart(now)) {
-		until = "Muted until tomorrow, " + end.Format("15:04")
-	}
-	return until, leftText(end.Sub(now))
+	return until, leftText(st.MutedUntil.Sub(now))
 }
 
 func leftText(d time.Duration) string {
@@ -110,8 +105,8 @@ func (u *UI) wakeForMute(now time.Time) {
 
 func (u *UI) bellTip(gtx layout.Context, w layout.Widget) layout.Dimensions {
 	title, hint := "Notifications", u.Hint(keymap.NotificationHistory)
-	if n := u.settingsWaiting; n > 0 && u.SettingsOpen() {
-		title += " · " + kit.Plural(n, "balloon waits", "balloons wait") + " until you close Settings"
+	if waits := u.waitWords(); waits != "" {
+		title += " · " + waits
 	}
 	if st := u.state.Settings; st.Muted(gtx.Now) {
 		until, _ := muteState(st, gtx.Now)

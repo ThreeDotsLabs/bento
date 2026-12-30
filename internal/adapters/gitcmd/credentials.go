@@ -264,6 +264,20 @@ func NoPasswordHost(out string) string {
 	return strings.ToLower(u.Hostname())
 }
 
+var refusedPassword = regexp.MustCompile(`(?i)authentication failed for '([^']+)'`)
+
+func RefusedHost(out string) string {
+	m := refusedPassword.FindStringSubmatch(out)
+	if m == nil {
+		return ""
+	}
+	u, err := url.Parse(m[1])
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
+}
+
 func SawFailure(fsys files.FS, out string) (again bool) {
 	l, ok := fsys.(TokenLender)
 	if !ok || NoPasswordHost(out) != LentHost || LentSpent(out) {

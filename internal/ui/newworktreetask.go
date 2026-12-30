@@ -20,21 +20,20 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
-	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/search"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/windowview"
 )
 
 const (
-	newWorktreeRow                   = "new-worktree"
-	newWorktreeLetter       key.Name = "N"
-	taskFieldWidth                   = 760
-	taskFieldMinHeight               = 64
-	taskFieldMaxHeight               = 180
-	taskFieldBranchWidth             = 240
-	taskFieldBaseWidth               = 150
-	taskFieldBranchMinWidth          = 120
+	newWorktreeRow                = "new-worktree"
+	newWorktreeLetter    key.Name = "N"
+	taskFieldWidth                = 760
+	taskFieldMinHeight            = 64
+	taskFieldMaxHeight            = 180
+	taskFieldBranchWidth          = 240
+	taskFieldBaseWidth            = 150
 )
 
 type taskFocus int
@@ -55,18 +54,40 @@ const (
 	taskFocusSignIn
 	taskFocusCloseHere
 	taskFocusGoTo
+	taskFocusStarter1
+	taskFocusStarter2
+	taskFocusStarter3
+	taskFocusChangeRuns
+	taskFocusClear
+	taskFocusInstall
 )
 
 func (u *UI) taskFoci(f *taskField) []taskFocus {
 	if f.cont == nil {
-		foci := []taskFocus{taskFocusText, taskFocusBranch}
-		if state, _ := u.taskBranch(f); state != branchExists {
+		foci := []taskFocus{taskFocusText}
+		needsAgent := u.taskNeedsAgent(f)
+		if needsAgent {
+			f.installTags = u.agentInstallTags(&f.first.installs)
+			for i := range f.installTags {
+				foci = append(foci, taskFocusInstall+taskFocus(i))
+			}
+		}
+		if u.startersShown(f) {
+			foci = append(foci, taskFocusStarter1, taskFocusStarter2, taskFocusStarter3)
+		}
+		inFolder := u.taskInFolder(f)
+		if !inFolder {
+			foci = append(foci, taskFocusBranch)
+		}
+		if state, _ := u.taskBranch(f); !inFolder && state != branchExists {
 			foci = append(foci, taskFocusBase)
 		}
-		if _, ok := f.taskModels(); ok {
-			foci = append(foci, taskFocusModel)
+		if !needsAgent {
+			if _, ok := f.taskModels(); ok {
+				foci = append(foci, taskFocusModel)
+			}
+			foci = append(foci, taskFocusEffort)
 		}
-		foci = append(foci, taskFocusEffort)
 		if !f.taskSpaceFixed() {
 			foci = append(foci, taskFocusSpace)
 		}
@@ -95,7 +116,7 @@ func (u *UI) taskLineFoci(f *taskField, foci []taskFocus) []taskFocus {
 			foci = append(foci, taskFocusPlaceWay)
 		}
 	}
-	if _, why := u.taskSignInProblem(f); why != "" {
+	if _, need, ok := u.taskSignInNeed(f); ok && need.SignIn != nil {
 		foci = append(foci, taskFocusSignIn)
 	}
 	if f.cont != nil && u.continueMoves(f) {
@@ -104,10 +125,22 @@ func (u *UI) taskLineFoci(f *taskField, foci []taskFocus) []taskFocus {
 	if _, _, goTo := u.taskBranchNote(f); goTo {
 		foci = append(foci, taskFocusGoTo)
 	}
+	if u.firstBarOf(f).added != "" {
+		foci = append(foci, taskFocusChangeRuns)
+	}
+	if strings.TrimSpace(f.text.Text()) != "" {
+		foci = append(foci, taskFocusClear)
+	}
 	return foci
 }
 
 type taskField struct {
+	work                                                                *search.Work
+	noCommits                                                           bool
+	noGit                                                               bool
+	ofFolder                                                            bool
+	installTags                                                         []event.Tag
+	first                                                               firstTaskField
 	gateway                                                             *core.Account
 	gatewayMore                                                         []core.Model
 	branchRest                                                          widget.Clickable
@@ -116,8 +149,11 @@ type taskField struct {
 	fromDefault                                                         string
 	base                                                                kit.Combo
 	baseDefault                                                         string
+	noteOf                                                              *taskNoteOf
+	noteUnder                                                           bool
 	repoDir                                                             string
 	text                                                                widget.Editor
+	saving                                                              taskSaving
 	branch                                                              widget.Editor
 	images                                                              taskImages
 	named, namedFrom                                                    string
@@ -128,6 +164,7 @@ type taskField struct {
 	taken, local                                                        map[string]bool
 	goTo                                                                widget.Clickable
 	signIn                                                              widget.Clickable
+	signInSlot                                                          signInSlot
 	effort, spaceEffort                                                 string
 	effortTag                                                           int
 	segs                                                                map[string]*widget.Clickable
@@ -161,6 +198,12 @@ type taskField struct {
 	cancelled                                                           *startCancelled
 	proposal                                                            *taskProposal
 	given                                                               taskBack
+}
+
+type taskNoteOf struct {
+	space  core.ID
+	base   string
+	branch branchName
 }
 
 func (u *UI) newWorktreeEntry(sp core.Space, name string) uiview.SwitcherEntry {
@@ -327,16 +370,20 @@ func (f *taskField) closeBaseList() bool {
 }
 
 func (u *UI) taskProblem(f *taskField) string {
-	if p := f.branchProblem(); p != "" {
+	if u.taskNeedsAgent(f) {
+		return startWhyNoProgram
+	}
+	inFolder := u.taskInFolder(f)
+	if p := f.branchProblem(); p != "" && !inFolder {
 		return p
 	}
-	if note, block, _ := u.taskBranchNote(f); block && !u.proposalInPlace(f) {
+	if note, block, _ := u.taskBranchNote(f); block && !inFolder && !u.proposalInPlace(f) {
 		return note
 	}
 	if p := f.taskModelProblem(); p != "" {
 		return p
 	}
-	if _, why := u.taskSignInProblem(f); why != "" {
+	if _, need, ok := u.taskSignInNeed(f); ok && need.Missing {
 		return SignInRefusedWhy
 	}
 	if stop, ok := u.taskKnownStop(f); ok {
@@ -345,10 +392,21 @@ func (u *UI) taskProblem(f *taskField) string {
 	if p := u.taskPlaceProblem(f); p != "" {
 		return p
 	}
-	if state, _ := u.taskBranch(f); state == branchExists {
+	if state, _ := u.taskBranch(f); inFolder || state == branchExists {
 		return ""
 	}
 	return f.baseProblem()
+}
+
+func (u *UI) taskInFolder(f *taskField) bool {
+	return (f.noCommits || f.noGit) && f.cont == nil && f.proposal == nil && u.taskPlace(f) == ""
+}
+
+func inFolderWhy(sp core.Space) string {
+	if sp.NoGit {
+		return core.NoGitHere(sp.Name)
+	}
+	return core.NoCommitsYet(sp.Name)
 }
 
 func (u *UI) keepTaskDraft(f *taskField) {
@@ -361,6 +419,7 @@ func (u *UI) keepTaskDraft(f *taskField) {
 		return
 	}
 	u.forgetCancelledStart(f)
+	u.taskWordsSaved(f)
 	if f.started {
 		return
 	}
@@ -374,11 +433,43 @@ func (u *UI) keepTaskDraft(f *taskField) {
 	}
 }
 
+type taskSaving struct {
+	sent *string
+	was  *core.SetTaskDraft
+}
+
+func (u *UI) taskWordsSaved(f *taskField) {
+	if sp, ok := u.state.Space(f.space); ok && f.saving.sent != nil && sp.TaskDraft == *f.saving.sent {
+		f.draft, f.saving.sent = sp.TaskDraft, nil
+	}
+}
+
+func (u *UI) saveTaskWords(f *taskField) {
+	u.taskWordsSaved(f)
+	sp, ok := u.state.Space(f.space)
+	if !ok || f.started || f.cont != nil || f.proposal != nil || f.again || f.given.on || f.cancelled != nil {
+		return
+	}
+	s, text := &f.saving, f.text.Text()
+	if strings.TrimSpace(text) == strings.TrimSpace(f.draft) || sp.TaskDraft != f.draft || s.sent != nil {
+		return
+	}
+	if s.was == nil {
+		s.was = &core.SetTaskDraft{SpaceID: f.space, Text: sp.TaskDraft, Images: sp.TaskDraftImages}
+	}
+	s.sent = &text
+	u.sink.Push(core.SetTaskDraft{SpaceID: f.space, Text: text, Images: f.images.images})
+}
+
 func (u *UI) startTask(f *taskField, open bool) {
 	if u.sheetGuarded(f) {
 		return
 	}
 	if f.proposal != nil {
+		if signIn := u.taskSignInFirst(f); signIn != nil && !f.proposal.gone {
+			u.sink.Push(signIn)
+			return
+		}
 		if f.proposal.gone || u.taskProblem(f) != "" {
 			return
 		}
@@ -389,21 +480,36 @@ func (u *UI) startTask(f *taskField, open bool) {
 		u.startContinue(f, open)
 		return
 	}
+	if signIn := u.taskSignInFirst(f); signIn != nil {
+		u.sink.Push(signIn)
+		return
+	}
 	if u.taskProblem(f) != "" {
 		return
 	}
+	front := open || u.taskOpensInFront(f)
+	u.taskWordsSaved(f)
 	cmd := u.taskRequest(f)
 	text, branch := cmd.Prompt, cmd.Branch
 	cmd.Background = !open && text != ""
 	if next, ok := u.taskStillOn(f); ok {
 		branch, cmd.Branch = next, next
 	}
+	if f.noGit && branch == "" {
+		branch, cmd.Branch = "task", "task"
+	}
 	f.started = true
-	cmd.Sheet = true
+	cmd.Sheet, cmd.InFolder = true, f.noGit
 	u.forgetCancelledStart(f)
 	u.forgetStartBack(f)
 	u.CountUse(func(c *reportpb.Usage) { c.Worktrees.CreatedFrom.NewWorktreeSheet++ })
-	if sp, ok := u.state.Space(f.space); ok && f.draft != "" && strings.TrimSpace(sp.TaskDraft) == strings.TrimSpace(f.draft) {
+	u.countFirstTask(f, text)
+	if f.agent != "" && u.firstAgentUnpicked(f) {
+		u.sink.Push(core.KeepSpaceAgent{SpaceID: f.space, Word: f.agent})
+	}
+	if f.saving.sent != nil {
+		u.sink.Push(core.SetTaskDraft{SpaceID: f.space})
+	} else if sp, ok := u.state.Space(f.space); ok && f.draft != "" && strings.TrimSpace(sp.TaskDraft) == strings.TrimSpace(f.draft) {
 		u.sink.Push(core.SetTaskDraft{SpaceID: f.space})
 	}
 	u.keepStartedSheet(f, branch)
@@ -412,7 +518,7 @@ func (u *UI) startTask(f *taskField, open bool) {
 		u.sink.Push(*f.handOver)
 	}
 	switch {
-	case cmd.Background:
+	case cmd.Background && !front:
 	case u.OverviewOpen():
 		u.Overview.ExpectWorktree(&u.WindowView, f.space, branch)
 	default:
@@ -451,6 +557,9 @@ func (u *UI) taskRequest(f *taskField) core.NewWorktree {
 	default:
 		cmd.Base = base
 	}
+	if f.work != nil {
+		f.work.On(&cmd)
+	}
 	return cmd
 }
 
@@ -462,6 +571,9 @@ func (f *taskField) contPane() core.ID {
 }
 
 func (f *taskField) taskTarget(at taskFocus) event.Tag {
+	if i := int(at - taskFocusInstall); i >= 0 && i < len(f.installTags) {
+		return f.installTags[i]
+	}
 	switch at {
 	case taskFocusBranch:
 		return &f.branch
@@ -490,6 +602,12 @@ func (f *taskField) taskTarget(at taskFocus) event.Tag {
 		}
 	case taskFocusGoTo:
 		return &f.goTo
+	case taskFocusStarter1, taskFocusStarter2, taskFocusStarter3:
+		return &f.first.starters[at-taskFocusStarter1]
+	case taskFocusChangeRuns:
+		return &f.first.changeRuns
+	case taskFocusClear:
+		return &f.clear
 	}
 	return &f.text
 }
@@ -599,8 +717,8 @@ func (u *UI) taskKeys(gtx layout.Context, f *taskField) bool {
 	case f.back.Clicked(gtx):
 		return u.leaveTaskField()
 	case f.signIn.Clicked(gtx):
-		if acc, ok := u.taskAccount(f); ok {
-			u.sink.Push(settingsview.SignInCommand(acc, core.SignInFromUnsaid))
+		if _, need, ok := u.taskSignInNeed(f); ok && need.SignIn != nil {
+			u.sink.Push(need.SignIn)
 		}
 	case f.goTo.Clicked(gtx):
 		if state, wt := u.taskBranch(f); state == branchOpen {
@@ -656,6 +774,12 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 		return
 	}
 	u.takeTaskRepoLanded(f)
+	u.taskAgentLanded(f)
+	u.saveTaskWords(f)
+	u.agentInstallsInput(gtx, &f.first.installs)
+	needsAgent := u.taskNeedsAgent(f)
+	u.startLocally(f)
+	f.first.short = windowDp(gtx) < taskSheetTall+12
 	if f.focusNow {
 		f.focusNow = false
 		gtx.Execute(key.FocusCmd{Tag: f.taskTarget(f.focus)})
@@ -674,8 +798,19 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 		problem, problemRed, goTo = note, block, link
 	}
 	hint, width := "What should "+word+" do?", taskFieldWidth
+	if u.taskNeedsAgent(f) {
+		hint = "What should the agent do?"
+	}
 
 	title, place := name+" in a new worktree", ""
+	switch {
+	case needsAgent && u.taskInFolder(f):
+		title = "New Task"
+	case needsAgent:
+		title = "New Worktree"
+	case u.taskInFolder(f):
+		title = name + " in " + sp.Name
+	}
 	if f.cont != nil {
 		word, title, place = f.cont.agent, "Continue in a new worktree", f.cont.tab
 		hint, width = "What should the copy do there?", continueFieldWidth
@@ -714,16 +849,17 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 			escKey,
 		}
 	}
-	u.OverlayRounded(gtx, layout.N, 120, width, asksheet.Radius, "popup:newtab", func(gtx layout.Context) layout.Dimensions {
+	u.OverlayRounded(gtx, layout.N, taskSheetTop(gtx), width, asksheet.Radius, "popup:newtab", func(gtx layout.Context) layout.Dimensions {
 		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
 		event.Op(gtx.Ops, &p.Tag)
 		defer u.pushed(gtx, &p.level)()
-		return asksheet.Pad(gtx, func(gtx layout.Context) layout.Dimensions {
+		return asksheet.Pad(&u.Kit, gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.taskHead(gtx, f, crumb, title, place)
 				}),
 				kit.Vspace(asksheet.Gap),
+				layout.Rigid(u.layoutFirstBar(f)),
 				layout.Rigid(u.taskCancelledDraftLine(f)),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					focused := gtx.Source.Focused(&f.text) && !u.look.Focus
@@ -750,6 +886,8 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 						})
 					})(gtx)
 				}),
+				layout.Rigid(u.taskInstalls(f)),
+				layout.Rigid(u.layoutStarters(f)),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if f.images.problem == "" {
 						return layout.Dimensions{}
@@ -759,11 +897,16 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 					return layout.Inset{Top: asksheet.Gap / 2}.Layout(gtx, kit.LabelledBox("task-image-problem", l.Layout))
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if u.taskInFolder(f) {
+						l := u.Label(theme.FontUI, theme.TextSize, theme.TextDim, inFolderWhy(sp))
+						l.MaxLines = 0
+						return layout.Inset{Top: asksheet.Gap}.Layout(gtx, u.Area("task-no-commits", l.Layout))
+					}
 					return layout.Inset{Top: asksheet.Gap}.Layout(gtx, u.taskBranchLine(f))
 				}),
 				layout.Rigid(u.taskNoteLine(f)),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if f.cont != nil {
+					if f.cont != nil || needsAgent {
 						return layout.Dimensions{}
 					}
 					return layout.Inset{Top: asksheet.Gap}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -774,6 +917,9 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 					return u.taskModelWhyLine(f, name)(gtx)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if needsAgent {
+						return layout.Dimensions{}
+					}
 					top := asksheet.Gap / 2
 					if f.cont != nil {
 						top = asksheet.Gap
@@ -834,7 +980,7 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 				}),
 				layout.Rigid(u.taskKnownStopLine(f)),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if stop, ok := u.taskKnownStop(f); problem == "" || ok && problem == stop.Words {
+					if stop, ok := u.taskKnownStop(f); problem == "" || needsAgent || problem == SignInRefusedWhy || ok && problem == stop.Words {
 						return layout.Dimensions{}
 					}
 					ink, id := theme.Danger, "task-problem:red"
@@ -864,6 +1010,16 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 			)
 		})
 	})
+}
+
+func taskSheetTop(gtx layout.Context) int {
+	return min(max(windowDp(gtx)-taskSheetTall, 12), 120)
+}
+
+const taskSheetTall = 640
+
+func windowDp(gtx layout.Context) int {
+	return int(float32(gtx.Constraints.Max.Y) / gtx.Metric.PxPerDp)
 }
 
 func (u *UI) taskHead(gtx layout.Context, f *taskField, crumb, title, place string) layout.Dimensions {
@@ -905,7 +1061,7 @@ func (u *UI) taskHead(gtx layout.Context, f *taskField, crumb, title, place stri
 const taskCloseOut unit.Dp = 6
 
 func (u *UI) taskFoot(gtx layout.Context, f *taskField, keys []kit.FootKey, word string, empty bool, stops string) layout.Dimensions {
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.End}.Layout(gtx,
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			room := gtx.Constraints.Max.X
 			gtx.Constraints.Min.X = 0
@@ -919,29 +1075,43 @@ func (u *UI) taskFoot(gtx layout.Context, f *taskField, keys []kit.FootKey, word
 			if f.proposal != nil {
 				return u.proposalButtons(gtx, f, stops)
 			}
+			if u.taskNeedsAgent(f) {
+				word = "Agent"
+			}
 			if empty && f.cont == nil {
 				return u.taskButton(gtx, &f.start, "btn:task-open-claude", "Open "+word, keymap.Spell("↩"), true, stops)
+			}
+			start := func(gtx layout.Context) layout.Dimensions {
+				return u.taskButton(gtx, &f.start, "btn:task-start", u.startLabel(f, word), keymap.Spell("↩"), true, stops)
+			}
+			if u.taskOpensInFront(f) {
+				return start(gtx)
 			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.taskButton(gtx, &f.open, "btn:task-open", "Start and Open", uiview.SubmitHint(), false, stops)
 				}),
 				kit.Hspace(theme.Pad),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.taskButton(gtx, &f.start, "btn:task-start", u.startLabel(f), keymap.Spell("↩"), true, stops)
-				}),
+				layout.Rigid(start),
 			)
 		}),
 	)
 }
 
 func (u *UI) taskButton(gtx layout.Context, c *widget.Clickable, id, label, chord string, primary bool, why string) layout.Dimensions {
-	if why != "" {
-		return u.DisabledButton(gtx, id, label, why)
-	}
 	kind := kit.ButtonPlain
 	if primary {
 		kind = kit.ButtonPrimary
+	}
+	if why == SignInRefusedWhy {
+		measured := op.Record(gtx.Ops)
+		wide := chordContent(u, label, chord, kind)(theme.Text)(gtx)
+		measured.Stop()
+		gtx.Constraints.Min.X = min(wide.Size.X, gtx.Constraints.Max.X)
+		return u.disabledButtonWide(gtx, id, label, why)
+	}
+	if why != "" {
+		return u.DisabledButton(gtx, id, label, why)
 	}
 	return u.ButtonWith(gtx, c, id, kind, kit.ButtonRegular, chordContent(u, label, chord, kind))
 }
@@ -971,14 +1141,20 @@ func (u *UI) taskBranchLine(f *taskField) layout.Widget {
 					}
 					es := u.Editor(&f.branch, "branch")
 					es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = face, theme.TextSizeMono, theme.Text, theme.TextFaint, theme.TextSelection
+					if f.branch.Len() == 0 {
+						return u.FieldEditor(es, kit.FieldCodeAsked)(gtx)
+					}
 					return es.Layout(gtx)
 				}
 				border := theme.BorderLight
 				if focused {
 					border = theme.Accent
 				}
-				gtx.Constraints.Min.X = min(gtx.Dp(taskFieldBranchMinWidth), gtx.Constraints.Max.X)
-				return u.taskFieldFrame(gtx, border, draw)
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				return u.taskFieldFrame(gtx, border, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					return draw(gtx)
+				})
 			})(gtx)
 		}
 		fields := []layout.FlexChild{layout.Rigid(name)}
@@ -1001,6 +1177,7 @@ func (u *UI) taskBranchLine(f *taskField) layout.Widget {
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, fields...)
 			}),
+			layout.Flexed(1, u.taskLateNote(f)),
 		)
 	}
 }
@@ -1018,19 +1195,43 @@ func (u *UI) taskNoteWords(f *taskField) string {
 	return ""
 }
 
+func (u *UI) taskNoteUnder(f *taskField) bool {
+	state, _ := u.taskBranch(f)
+	of := taskNoteOf{space: f.space, base: strings.TrimSpace(f.base.Ed.Text()), branch: state}
+	if of.base == f.baseDefault {
+		of.base = ""
+	}
+	if f.noteOf == nil || *f.noteOf != of {
+		f.noteOf, f.noteUnder = &of, u.taskNoteWords(f) != ""
+	}
+	return f.noteUnder
+}
+
 func (u *UI) taskNoteLine(f *taskField) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		words := u.taskNoteWords(f)
-		if words == "" {
+		if !u.taskNoteUnder(f) {
 			return layout.Dimensions{}
 		}
-		return layout.Inset{Top: asksheet.Gap / 2}.Layout(gtx, kit.LabelledBox("task-from", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextFaint, words).Layout))
+		return layout.Inset{Top: asksheet.Gap / 2}.Layout(gtx, kit.LabelledBox("task-from", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextFaint, u.taskNoteWords(f)).Layout))
+	}
+}
+
+func (u *UI) taskLateNote(f *taskField) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		words := u.taskNoteWords(f)
+		if words == "" || u.taskNoteUnder(f) {
+			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
+		}
+		return layout.Inset{Left: theme.Pad}.Layout(gtx, kit.LabelledBox("task-from", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, words).Layout))
 	}
 }
 
 func (u *UI) baseNote(f *taskField) string {
 	switch base := strings.TrimSpace(f.base.Ed.Text()); {
 	case base == f.baseDefault:
+		if u.noRemote(f.space) {
+			return "at its last commit"
+		}
 		if local := u.originLocal(f.space); local != "" {
 			return local + ": from local " + f.fromDefault
 		}
@@ -1053,6 +1254,19 @@ func (u *UI) originLocal(space core.ID) string {
 	return fr.Local
 }
 
+func (u *UI) noRemote(space core.ID) bool { return u.originLocal(space) == core.NoRemote }
+
+func (u *UI) startLocally(f *taskField) {
+	if f.baseDefault == f.fromDefault || !u.noRemote(f.space) {
+		return
+	}
+	was := f.baseDefault
+	f.baseDefault = f.fromDefault
+	if f.from.ID == "" && f.base.Ed.Text() == was {
+		f.base.SetText(f.baseDefault)
+	}
+}
+
 func (u *UI) localLead(space core.ID, branch string) string {
 	sp, ok := u.state.Space(space)
 	if !ok || len(sp.Worktrees) == 0 || branch == "" {
@@ -1063,7 +1277,7 @@ func (u *UI) localLead(space core.ID, branch string) string {
 		return ""
 	}
 	if fr.Behind > 0 {
-		return branch + " has " + kit.Plural(fr.Ahead, "commit", "commits") + " origin/" + branch + " lacks"
+		return branch + " has " + kit.Plural(fr.Ahead, "commit", "commits") + " not on origin/" + branch
 	}
 	return branch + " is " + kit.Plural(fr.Ahead, "commit", "commits") + " ahead of origin/" + branch
 }

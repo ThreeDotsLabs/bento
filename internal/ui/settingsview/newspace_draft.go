@@ -1,6 +1,7 @@
 package settingsview
 
 import (
+	"image"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -20,30 +22,44 @@ import (
 )
 
 type NewSpaceDraft struct {
-	makeFolder                                      bool
-	base                                            core.Sandbox
-	team                                            bool
-	teamBy                                          string
-	picked                                          bool
-	link, dest                                      string
-	held                                            []core.Command
-	like                                            *startLike
-	customize, startLike                            widget.Clickable
-	likeMenu                                        menus.Menu
-	likeBtn                                         widget.Clickable
-	likeChangeMenu                                  menus.Menu
-	likeFileAsk                                     bool
-	likeFileWhy                                     string
-	likeFile                                        widget.Editor
-	likeFileUse, likeFileCancel                     widget.Clickable
-	create, cancel                                  widget.Clickable
-	teamFile                                        bool
-	agentPicked                                     bool
-	agentStart                                      string
-	agentMenu                                       menus.Menu
-	installGo, installCopy, installCheck, useDocker widget.Clickable
-	repo                                            draftRepo
-	inside                                          draftInside
+	makeFolder                                                         bool
+	base                                                               core.Sandbox
+	team                                                               bool
+	teamBy                                                             string
+	picked                                                             bool
+	link, dest                                                         string
+	held                                                               []core.Command
+	like                                                               *startLike
+	more                                                               bool
+	moreBtn                                                            widget.Clickable
+	allPages                                                           widget.Clickable
+	pagesOnRead                                                        bool
+	agentRoom, accountRoom                                             lateRoom
+	pagesOf                                                            string
+	likeMenu                                                           menus.Menu
+	likeBtn                                                            widget.Clickable
+	likeChangeMenu                                                     menus.Menu
+	likeChangeBtn                                                      widget.Clickable
+	likeFileAsk                                                        bool
+	likeFileWhy                                                        string
+	likeFile                                                           widget.Editor
+	likeFileUse, likeFileCancel                                        widget.Clickable
+	create, cancel                                                     widget.Clickable
+	teamFile                                                           bool
+	agentPicked                                                        bool
+	agentStart                                                         string
+	agentMenu                                                          menus.Menu
+	installGo, installCopy, installCopyOutput, installCheck, useDocker widget.Clickable
+	repo                                                               draftRepo
+	inside                                                             draftInside
+	agentRan                                                           string
+	suggested                                                          string
+	guarded                                                            bool
+	look                                                               *draftLook
+	unread                                                             bool
+	line                                                               DraftLine
+	choosing                                                           string
+	lineH                                                              int
 }
 
 func (u *SettingsView) draftRoot(d SettingsDialog) string {
@@ -56,7 +72,7 @@ func (u *SettingsView) draftRoot(d SettingsDialog) string {
 	if d.Repo().Root != "" {
 		return d.Repo().Root
 	}
-	return strings.TrimRight(uiview.ExpandHomeUI(u.Home(), strings.TrimSpace(d.PathField().Text())), "/")
+	return strings.TrimRight(uiview.ExpandHomeUI(u.Home(), DraftFolder(d)), "/")
 }
 
 func (u *SettingsView) draftSpace(d SettingsDialog) core.Space {
@@ -70,7 +86,7 @@ func (u *SettingsView) HoldForDraft(cmd core.Command) bool {
 		return false
 	}
 	root := u.draftRoot(d)
-	if !core.NamesDraft(cmd, root, d.PathField().Text(), d.Draft().dest) {
+	if !core.NamesDraft(cmd, root, DraftFolder(d), d.Draft().dest) {
 		return false
 	}
 	d.Draft().held = append(d.Draft().held, cmd)
@@ -117,27 +133,34 @@ func (u *SettingsView) CreateDraft(d SettingsDialog) {
 	}
 	dr := d.Draft()
 	root := u.draftRoot(d)
-	ns := core.NewSpace{Name: u.NewSpaceName(d), Path: root, Sandbox: dr.base}
+	ns := core.NewSpace{Name: u.NewSpaceName(d), Path: root, Sandbox: dr.base, FirstSheet: core.FirstSheetAdded}
 	if dr.link == "" {
 		ns.Branch, ns.NoGit = d.Repo().Branch, d.Repo().Root != "" && !d.Repo().Git
 		if !u.ReposKnown() {
-			ns.Path = strings.TrimRight(strings.TrimSpace(d.PathField().Text()), "/")
+			ns.Path = strings.TrimRight(DraftFolder(d), "/")
 		}
 	} else {
 		ns.Path = dr.dest
 	}
-	c := core.CreateSpace{Space: ns, Clone: dr.link, MakeFolder: dr.link == "" && dr.makeFolder, Trusted: u.draftTrusted(d)}
+	c := core.CreateSpace{Space: ns, Clone: dr.link, MakeFolder: dr.link == "" && dr.makeFolder, Trusted: u.draftTrusted(d),
+		InPlace: u.ShownDialog() != d}
+	if sp, wt, held := u.draftHeld(d); held {
+		c.Second = draftSecond(d, sp, wt)
+	}
 	if dr.like != nil {
 		c.Files = dr.like.files()
 	}
-	then := slices.Clone(dr.held)
-	if d.Kind() == uiview.DialogSpaceSettings || d.Agent().edited() || d.Sandbox().edited() || d.Agent().AccountChanged() {
-		then = append(then, u.draftPending(d, ns.Path)...)
+	dr.leaveAgentToApp(d.Agent())
+	held := slices.Clone(dr.held)
+	if d.Kind() == uiview.DialogSpaceSettings || dr.agentIsPicked() || d.Agent().edited() || d.Sandbox().edited() || d.Agent().AccountChanged() {
+		held = append(held, u.draftPending(d, ns.Path)...)
 	}
-	c.Then = then
+	c.Then = held
 	first := u.firstSpaceAgent(d)
 	u.countInsideAdded(d)
-	u.SetDialog(u.NewDialog(uiview.DialogNone, ""))
+	if u.ShownDialog() == d || u.ShownDialog().IsDraft() {
+		u.SetDialog(u.NewDialog(uiview.DialogNone, ""))
+	}
 	if first != nil {
 		u.Sink().Push(first)
 	}
@@ -147,7 +170,7 @@ func (u *SettingsView) CreateDraft(d SettingsDialog) {
 func (u *SettingsView) draftPending(d SettingsDialog, path string) []core.Command {
 	var out []core.Command
 	f := d.Agent()
-	if f.changed() {
+	if f.changed() || d.Draft().agentIsPicked() && f.Cfg.CommandFrom == spaceconfig.LayerDefault {
 		out = append(out, f.save(path))
 	}
 	if f.AccountChanged() {
@@ -187,22 +210,24 @@ func (u *SettingsView) customizeDraft(d SettingsDialog, tab uiview.SpaceTab) {
 	d.SetKind(uiview.DialogSpaceSettings)
 	d.SetTarget(core.DraftSpaceID)
 	d.SetSpaceTab(tab)
-	d.Review().load(u, root)
-	repo, err := u.RepoFile(root)
-	if d.Draft().link != "" {
-		repo, err = sandbox.RepoFile{}, nil
+	if at := root + "\x00" + d.Draft().link; d.Draft().pagesOf != at {
+		d.Draft().pagesOf = at
+		d.Review().load(u, root)
+		repo, _ := u.RepoFile(root)
+		if d.Draft().link != "" {
+			repo = sandbox.RepoFile{}
+		}
+		d.Worktrees().load(u, root, repo)
+		d.GitHub().load(u.draftSpace(d))
+		d.AgentTools().Value = true
+		d.SetAgentToolsWas(true)
 	}
-	d.Worktrees().load(u, root, repo)
-	d.GitHub().load(u.draftSpace(d))
-	d.AgentTools().Value = true
-	d.SetAgentToolsWas(true)
 	d.Sandbox().command = func() string { return d.Agent().Values().Command }
 	d.Sandbox().staged = func() bool { return u.spaceFormsChanged(d) }
 	d.Agent().sandbox = &d.Sandbox().Sb
 	d.SaveFor().Project = false
 	u.Settings.Win.Team = false
 	d.Sandbox().forProject, d.Agent().Shared.Value, d.Worktrees().ForProject = false, false, false
-	_ = err
 	FollowSaveForOf(d)
 	d.SetFocused(true)
 	w := &u.Settings.Win
@@ -221,13 +246,8 @@ func (u *SettingsView) cloneDest(link string) (string, forge.Repo, bool) {
 }
 
 func isGitLink(s string) bool {
-	s = strings.TrimSpace(s)
-	if strings.Contains(s, "://") {
-		return true
-	}
-	at, colon := strings.Index(s, "@"), strings.Index(s, ":")
-	slash := strings.Index(s, "/")
-	return at > 0 && colon > at && (slash < 0 || slash > colon)
+	_, link := forge.PlaceTyped(s)
+	return link
 }
 
 func linkName(link string) string {
@@ -261,35 +281,38 @@ func (u *SettingsView) draftNav(gtx layout.Context) layout.Dimensions {
 	return layout.Inset{Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		children := make([]layout.FlexChild, 0, len(rows)+2)
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: navLeft, Right: 12, Bottom: 3}.Layout(gtx, u.Area("settings-group:new-space", func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.TextFaint, "New space · "+where)
+			return layout.Inset{Left: navLabelLeft, Right: 12, Bottom: 3}.Layout(gtx, u.Area("settings-group:new-space", func(gtx layout.Context) layout.Dimensions {
+				l := u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.TextFaint, "New space in "+where)
 				l.MaxLines = 2
 				return l.Layout(gtx)
 			}))
 		}))
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.ClickRow(gtx, &widget.Clickable{}, "settings-space:"+kit.CmpOr(sp.Name, "new space"), false, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: navLeft, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.X = gtx.Dp(16)
-							return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "▾").Layout(gtx)
-						}),
-						kit.Hspace(4),
-						layout.Flexed(1, u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, kit.CmpOr(sp.Name, "new space")).Layout),
-					)
-				})
+		name := kit.CmpOr(sp.Name, "new space")
+		children = append(children, layout.Rigid(u.Area("settings-space:"+name, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(navRowH))
+			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: navLabelLeft, Right: 12}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, name).Layout)
 			})
-		}))
+		})))
 		for _, r := range rows[1:] {
 			on := d.SpaceTab() == r.tab
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.ClickRow(gtx, &w.pageBtns[r.idx], "space-tab:"+uiview.SpaceTabID(r.tab), on, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: navSubLeft, Right: 12}.Layout(gtx, u.Label(theme.FontUI, theme.TextSize, theme.Text, uiview.SpaceTabName(r.tab)).Layout)
-				})
+				return u.draftNavRow(gtx, &w.pageBtns[r.idx], r.tab, on)
 			}))
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	})
+}
+
+func (u *SettingsView) draftNavRow(gtx layout.Context, c *widget.Clickable, tab uiview.SpaceTab, on bool) layout.Dimensions {
+	id := uiview.SpaceTabID(tab)
+	return u.ClickRowFillIn(gtx, c, "space-tab:"+id, on, navRowFill(gtx, c), navRowH, navFillIn, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: navLeft, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return navPageIcon(gtx, "space-"+id, on) }),
+				layout.Rigid(u.Label(navFont(on), theme.TextSize, theme.Text, uiview.SpaceTabName(tab)).Layout),
+			)
+		})
 	})
 }
 
@@ -300,31 +323,31 @@ func (u *SettingsView) draftFoot(gtx layout.Context, d SettingsDialog) layout.Di
 		return layout.Dimensions{}
 	}
 	why := u.NewSpaceWhy(d)
+	if why == "" && DraftReading(d) {
+		why = draftReadingLine(d)
+	}
 	if dr.create.Clicked(gtx) && why == "" {
 		u.FlushSettings()
 		u.CreateDraft(d)
 		return layout.Dimensions{}
 	}
-	text, ink := "Nothing is made until Create · Cancel leaves nothing on disk or in bento", theme.TextDim
+	text, ink := "Nothing is made until Create. Cancel leaves nothing on disk or in bento.", theme.TextDim
 	if why != "" {
 		text, ink = why, theme.Danger
 		if why == newSpaceAgentLooking {
 			ink = theme.TextDim
 		}
 	}
-	side := "Changes go to " + spacefile.LocalName + ", only you"
+	side := "Changes go to " + spacefile.LocalName + ", for only you."
 	if d.SaveFor().Project {
-		side = "Changes go to " + spacefile.SharedName + ", for the team, not committed"
+		side = "Changes go to " + spacefile.SharedName + ", for the team, not committed."
 	}
-	label := "Create"
-	if name := u.NewSpaceName(d); name != "" {
-		label = "Create " + name
-	}
+	label := u.DraftCreateLabel(d)
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(u.Area("settings:foot", u.Label(theme.FontUI, theme.TextSizeNote, ink, text).Layout)),
-				layout.Rigid(u.Area("settings:foot-side", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, side).Layout)),
+				layout.Rigid(u.Area("settings:foot-side", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, side).Layout)),
 			)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {

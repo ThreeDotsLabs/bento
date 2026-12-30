@@ -426,7 +426,7 @@ func remEnvMainMovedNotice(s remEnvMainSync, m remEnvMainMoved) core.Notice {
 	n := core.Notice{WorktreeID: s.wt, Kind: core.RemEnvMainLeftKind, Info: true,
 		Title: m.branch + " on " + s.place + " is " + core.ThisMac + "'s " + m.branch + " now (" + short(m.now) + ")."}
 	if m.kept != "" {
-		n.Body = "Its commits " + core.ThisMac + "'s " + m.branch + " lacked are kept on " + s.place + ", off " + m.branch + "."
+		n.Body = "Its commits not on " + core.ThisMac + "'s " + m.branch + " are kept on " + s.place + ", off " + m.branch + "."
 	}
 	return n
 }

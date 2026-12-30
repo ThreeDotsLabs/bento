@@ -52,6 +52,13 @@ type pidConn struct {
 
 func (c pidConn) RemoteAddr() net.Addr { return c.addr }
 
+func ConnPID(c net.Conn) int {
+	if at, ok := c.RemoteAddr().(peerAddr); ok {
+		return at.pid
+	}
+	return 0
+}
+
 func (s *Server) withPeerPID(c net.Conn) net.Conn {
 	uc, ok := c.(*net.UnixConn)
 	if !s.Helper || !ok {

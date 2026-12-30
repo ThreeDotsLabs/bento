@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 )
 
 type TabRange int
@@ -40,10 +41,11 @@ type tabModel struct {
 	WeekWords string
 	Weeks     []weekChoice
 	Ran       int
+	Lead      string
+	LeadInk   ink
 
 	Chart    chartModel
 	Tree     []treeRow
-	MaxPart  float64
 	PartHead string
 
 	PastFrom   time.Time
@@ -82,18 +84,18 @@ func limitWords(l core.UsageLimit) string {
 }
 
 type tileModel struct {
-	ID        core.ID
-	Name      string
-	Plan      string
-	PerToken  bool
-	Codex     bool
-	Big, Unit string
-	Outside   string
-	Foot      string
-	FootInk   ink
-	At        time.Time
-	Age       string
-	Body      string
+	ID          core.ID
+	Name        string
+	Plan        string
+	PerToken    bool
+	Codex       bool
+	Big, Unit   string
+	Outside     string
+	Foot        string
+	FootInk     ink
+	At          time.Time
+	Age         string
+	Spent, Body string
 }
 
 type windowModel struct {
@@ -262,7 +264,7 @@ func buildTabModel(s *core.State, key modelKey, folded map[string]bool, now time
 	m.MissingWhy = missingReason(m.Missing)
 	accts := tabAccounts(s)
 	for i, a := range accts {
-		m.Accounts = append(m.Accounts, tileOf(s, a, now))
+		m.Accounts = append(m.Accounts, tileOf(s, a, sharedName(accts, a), now))
 		if a.ID == key.picked {
 			m.Picked = i
 		}
@@ -279,13 +281,19 @@ func buildTabModel(s *core.State, key modelKey, folded map[string]bool, now time
 		}
 	}
 	m.NoWeek = len(m.Accounts) > 0 && !slices.ContainsFunc(m.Accounts, func(t tileModel) bool { return !t.PerToken })
-	if m.Picked < 0 || m.Accounts[m.Picked].PerToken {
+	if m.Picked < 0 {
+		return m
+	}
+	if m.Accounts[m.Picked].PerToken {
+		m.Lead, m.LeadInk = m.Accounts[m.Picked].Spent, inkDim
 		return m
 	}
 	acc := accts[m.Picked]
 	meter := s.AccountMeter(acc.ID)
 	week, ok := core.TightestWeek(meter.Limits)
 	if !ok {
+		t := m.Accounts[m.Picked]
+		m.Lead, m.LeadInk = sentence(strings.TrimSpace(t.Foot)), inkDim
 		return m
 	}
 	for _, l := range meter.Limits {
@@ -311,7 +319,10 @@ func buildTabModel(s *core.State, key modelKey, folded map[string]bool, now time
 	}
 	this := splitOf(end)
 	if words, in := forecastOf(s, acc.ID, week, this, now); in == inkRed {
-		m.Accounts[m.Picked].Foot = strings.SplitN(words, " · ", 2)[0]
+		m.Accounts[m.Picked].Foot = upperFirst(strings.SplitN(words, ", ", 2)[0])
+	}
+	if tightest, ok := core.TightestWeek(meter.Limits); ok {
+		m.Lead, m.LeadInk = leadOf(s, acc.ID, tightest, splitOf(tightest.ResetsAt), now)
 	}
 	for _, l := range meter.Limits {
 		m.Windows = append(m.Windows, windowOf(s, acc.ID, l, this, now))
@@ -350,9 +361,6 @@ func buildTabModel(s *core.State, key modelKey, folded map[string]bool, now time
 		}
 		m.Tree, m.Ran = pastTree(s, acc, parts, folded, now)
 	}
-	for _, r := range m.Tree {
-		m.MaxPart = max(m.MaxPart, r.Part)
-	}
 	cellsOf(m.Tree, of)
 	return m
 }
@@ -365,15 +373,72 @@ func missingReason(m core.UsageRecordMissing) string {
 	return strings.TrimSpace(strings.TrimLeft(why, ": "))
 }
 
-func tileOf(s *core.State, a core.Account, now time.Time) tileModel {
+func weekName(l core.UsageLimit) string {
+	if scope := l.ScopeName(); scope != "" {
+		return scope
+	}
+	return "the week"
+}
+
+func sentence(words string) string {
+	if words == "" || strings.HasSuffix(words, ".") {
+		return upperFirst(words)
+	}
+	return upperFirst(words) + "."
+}
+
+func leadOf(s *core.State, account core.ID, l core.UsageLimit, this core.UsageSplit, now time.Time) (string, ink) {
+	l = LiveLimit(l, now)
+	name := weekName(l)
+	resets := "It resets " + core.UsageClock(l.ResetsAt, now) + "."
+	if l.Percent >= 100 {
+		words := name + " is full"
+		if since, ok := fullSince(this); ok {
+			words += " since " + core.UsageClock(since, now)
+		}
+		return upperFirst(words) + ". " + resets, inkRed
+	}
+	of := "the week"
+	if scope := l.ScopeName(); scope != "" {
+		of = "the " + scope + " week"
+	}
+	used := core.UsedPercent(l.Percent) + " of " + of + " is used."
+	if _, missing := s.UsageRecordMissing(); missing {
+		return used + " " + resets, inkDim
+	}
+	f, _ := s.UsageForecast(account, l.Key())
+	switch f.Kind {
+	case core.ForecastLikely:
+		return fmt.Sprintf("%s is likely full on %s, %s before it resets.", upperFirst(name), dayPartWords(f.FullAt, now), span(l.ResetsAt.Sub(f.FullAt))), inkAmber
+	case core.ForecastEnough:
+		return fmt.Sprintf("%s likely lasts: about %.0f%% used when it resets %s.", upperFirst(name), min(math.Round(f.AtReset), 99), core.UsageClock(l.ResetsAt, now)), inkDim
+	}
+	return used + " It's too early to say whether it lasts.", inkDim
+}
+
+func span(d time.Duration) string {
+	if h := int(math.Round(d.Hours())); h < 36 {
+		return kit.Plural(max(h, 1), "hour", "hours")
+	}
+	return kit.Plural(int(math.Round(d.Hours()/24)), "day", "days")
+}
+
+func sharedName(all []core.Account, a core.Account) bool {
+	return slices.ContainsFunc(all, func(o core.Account) bool { return o.ID != a.ID && o.Name == a.Name })
+}
+
+func tileOf(s *core.State, a core.Account, shared bool, now time.Time) tileModel {
 	m := s.AccountMeter(a.ID)
 	t := tileModel{ID: a.ID, Name: a.Name, Plan: s.PlanName(a.ID), At: m.At, Codex: a.Agent.Name() == core.AgentCodex.Name()}
 	t.Age = tileAge(s, a.ID, m.At, now)
 	if t.Plan == "" {
 		t.Plan = accountKindWord(a)
 	}
-	if a.Agent.Name() != core.AgentClaude.Name() {
-		t.Plan = s.AgentTypeName(a.Agent) + " · " + t.Plan
+	switch {
+	case shared:
+		t.Name += ", " + s.AgentTypeName(a.Agent)
+	case a.Agent.Name() != core.AgentClaude.Name():
+		t.Plan = s.AgentTypeName(a.Agent) + ", " + t.Plan
 	}
 	if perToken(a, m) {
 		t.PerToken = true
@@ -381,8 +446,9 @@ func tileOf(s *core.State, a core.Account, now time.Time) tileModel {
 		if m.SpentFrom.IsZero() {
 			t.Unit = "this month"
 		}
-		t.Foot, t.FootInk = "billed per token: "+core.BudgetWhyPerToken, inkDim
-		parts := []string{"No weekly limit window to chart, forecast, or budget.", t.Big + " " + t.Unit + "."}
+		t.Foot, t.FootInk = "Billed per token: "+core.BudgetWhyPerToken, inkDim
+		t.Spent = t.Big + " spent " + t.Unit + "."
+		parts := []string{"There is " + core.BudgetWhyPerToken + ", so nothing to chart, forecast or budget."}
 		for _, words := range []string{DayWords(s, m.Today.On(now)), m.TokenWords()} {
 			if words != "" {
 				parts = append(parts, words+".")
@@ -398,11 +464,11 @@ func tileOf(s *core.State, a core.Account, now time.Time) tileModel {
 	week, ok := core.TightestWeek(live)
 	if !ok && len(live) > 0 {
 		l := live[0]
-		t.Big, t.Unit, t.Foot, t.FootInk = fmt.Sprintf("%d%%", int(l.Percent)), "of "+l.Name(), "no week read yet", inkDim
+		t.Big, t.Unit, t.Foot, t.FootInk = fmt.Sprintf("%d%%", int(l.Percent)), "of "+l.Name(), "No week read yet", inkDim
 		return t
 	}
 	if !ok {
-		t.Big, t.Unit, t.Foot, t.FootInk = "—", "not read yet", "updates when an agent responds", inkDim
+		t.Big, t.Unit, t.Foot, t.FootInk = "—", "not read yet", "Updates when an agent responds", inkDim
 		if a.SignsInItself() {
 			t.Unit, t.Foot = "", s.NoReadingWords(a)
 		}
@@ -411,17 +477,14 @@ func tileOf(s *core.State, a core.Account, now time.Time) tileModel {
 	t.Big = fmt.Sprintf("%d%%", int(week.Percent))
 	t.Unit = "of the week"
 	if scope := week.ScopeName(); scope != "" {
-		t.Unit += " · " + scope
+		t.Unit = "of the " + scope + " week"
 	}
 	t.Outside = outsideWords(s, a.ID, week, now)
 	words, in := forecastOf(s, a.ID, week, core.UsageSplit{}, now)
-	if i := strings.Index(words, " · "); i >= 0 {
-		words = words[:i]
+	if i := strings.IndexAny(words, ",("); i >= 0 {
+		words = strings.TrimSpace(words[:i])
 	}
-	if i := strings.Index(words, " ("); i >= 0 {
-		words = words[:i]
-	}
-	t.Foot, t.FootInk = words, in
+	t.Foot, t.FootInk = upperFirst(words), in
 	return t
 }
 
@@ -432,7 +495,7 @@ func outsideWords(s *core.State, account core.ID, week core.UsageLimit, now time
 	if words == "0%" {
 		return ""
 	}
-	return "· " + words + " outside bento"
+	return words + " outside bento"
 }
 
 func accountKindWord(a core.Account) string {
@@ -453,7 +516,7 @@ func tileAge(s *core.State, account core.ID, at, now time.Time) string {
 	if s.AskingLimits(account) {
 		parts = append(parts, "asking…")
 	}
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, ", ")
 }
 
 func windowOf(s *core.State, account core.ID, l core.UsageLimit, this core.UsageSplit, now time.Time) windowModel {
@@ -479,16 +542,16 @@ func forecastOf(s *core.State, account core.ID, l core.UsageLimit, this core.Usa
 		if since, ok := fullSince(this); ok {
 			words += " since " + core.UsageClock(since, now)
 		}
-		return words + " · resets " + core.UsageClock(l.ResetsAt, now), inkRed
+		return words, inkRed
 	}
 	if _, missing := s.UsageRecordMissing(); missing {
-		return "no forecast: the record is missing", inkDim
+		return "", inkDim
 	}
 	f, ok := s.UsageForecast(account, l.Key())
 	if !ok {
 		return "too early to say", inkDim
 	}
-	words := core.ForecastWords(f, l.ResetsAt, now.Location())
+	words := strings.ReplaceAll(core.ForecastWords(f, l.ResetsAt, now.Location()), " · ", ", ")
 	if f.Kind == core.ForecastLikely {
 		return words, inkAmber
 	}

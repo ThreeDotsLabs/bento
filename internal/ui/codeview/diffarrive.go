@@ -3,7 +3,6 @@ package codeview
 import (
 	"path"
 
-	"gioui.org/io/key"
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -49,7 +48,7 @@ func (v *DiffPane) arriveCaret(u *CodeView, gtx layout.Context) {
 		}
 		st.lastInput = gtx.Now
 		e.reveal = true
-		gtx.Execute(key.FocusCmd{Tag: &st.Tag})
+		u.FocusPressed(gtx, &st.Tag)
 	}
 }
 

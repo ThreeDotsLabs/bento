@@ -1,28 +1,28 @@
 package ui
 
 import (
-	"github.com/ThreeDotsLabs/bento/internal/filepick"
-	"github.com/ThreeDotsLabs/bento/internal/keymap"
-	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
-	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+	"cmp"
 	"image"
-	"image/color"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"gioui.org/io/event"
+	"github.com/ThreeDotsLabs/bento/internal/filepick"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
@@ -30,29 +30,31 @@ import (
 )
 
 type remEnvSheetState struct {
-	open                                        bool
-	field, port, key                            widget.Editor
-	jump                                        string
-	jumpMenu                                    menus.Menu
-	ask                                         *remEnvAsk
-	askBox                                      int
-	askFocus                                    bool
-	askCancel, askDo, askClose, askAlt, askShow widget.Clickable
-	askTick                                     widget.Bool
-	viaTerminal                                 string
-	answer                                      widget.Editor
-	more                                        bool
-	pick                                        int
-	tag, askTag                                 int
-	cancel, connect, foldMore                   widget.Clickable
-	retry, output, close                        widget.Clickable
-	answerBtn, cancelAsk, term                  widget.Clickable
-	rows                                        [maxRemEnvRows]widget.Clickable
-	showOutput                                  bool
-	asked                                       int
-	serverAsked                                 core.ID
-	focused                                     bool
-	connected                                   bool
+	open                                       bool
+	field, port, key                           widget.Editor
+	jump                                       string
+	jumpMenu                                   menus.Menu
+	ask                                        *remEnvAsk
+	askBox                                     int
+	askFocus                                   bool
+	askCancel, askDo, askAlt, askShow, askMore widget.Clickable
+	askDetails                                 bool
+	askFrame, addFrame, sshFrame               asksheet.Sheet
+	askTick                                    widget.Bool
+	viaTerminal                                string
+	answer                                     widget.Editor
+	more                                       bool
+	pick                                       int
+	tag, askTag                                int
+	cancel, connect, foldMore                  widget.Clickable
+	retry, output, copyOutput                  widget.Clickable
+	answerBtn, cancelAsk, term                 widget.Clickable
+	rows                                       [maxRemEnvRows]widget.Clickable
+	showOutput                                 bool
+	asked                                      int
+	serverAsked                                core.ID
+	focused                                    bool
+	connected                                  bool
 }
 
 const maxRemEnvRows = 4
@@ -182,7 +184,7 @@ func (u *UI) remEnvTarget() (name string, t remenv.Target, problem string) {
 
 type remEnvAsk struct {
 	Title, Message, Action string
-	Safe                   bool
+	Safe, Widens, ForGood  bool
 	Do                     func()
 	Wide                   bool
 	Cancelled              func()
@@ -192,6 +194,7 @@ type remEnvAsk struct {
 	Show                   string
 	ShowDo                 func()
 	Rows                   []remEnvAskRow
+	Details                []remEnvAskRow
 	Live                   func() []remEnvAskRow
 	CancelNote             string
 	Tick, TickLine         string
@@ -209,7 +212,7 @@ type remEnvAskRow struct{ Head, Text, Dim string }
 
 func (u *UI) askRemEnv(a remEnvAsk) {
 	s := &u.remEnvSheet
-	s.ask, s.askFocus = &a, false
+	s.ask, s.askFocus, s.askDetails = &a, false, false
 	s.askTick.Value = a.Ticked != nil && *a.Ticked
 	u.main.refocus, u.terminal.refocus = false, false
 }
@@ -259,7 +262,7 @@ func (u *UI) layoutRemEnvAsk(gtx layout.Context) {
 			return
 		}
 	}
-	if s.askCancel.Clicked(gtx) || s.askClose.Clicked(gtx) {
+	if s.askCancel.Clicked(gtx) {
 		done(false)
 		return
 	}
@@ -280,150 +283,81 @@ func (u *UI) layoutRemEnvAsk(gtx layout.Context) {
 		a.ShowDo()
 		return
 	}
-	width := unit.Dp(480)
-	if a.Wide {
-		width = 640
+	if s.askMore.Clicked(gtx) {
+		s.askDetails = !s.askDetails
 	}
-	u.sheetFrame(gtx, "sheet:remenv-ask", width, func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &s.askBox)
-		if !s.askFocus {
-			gtx.Execute(key.FocusCmd{Tag: &s.askBox})
-			s.askFocus = true
-		}
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		ink := settingsview.SbRed()
-		if a.Safe {
-			ink = theme.Text
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, u.Area("remenv-ask:title", u.wrapText(theme.FontUIBold, theme.TextSizeTitle, theme.Text, a.Title))),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.IconButton(gtx, &s.askClose, "btn:remenv-ask-close", u.icons.Close, false, 16)
-					}),
-				)
-			}),
-			kit.Vspace(12),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if a.Message == "" {
-					return layout.Dimensions{}
-				}
-				return u.para("remenv-ask:message", a.Message, theme.Text)(gtx)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				facts := a.LiveRows()
-				rows := make([]layout.FlexChild, 0, 3*len(facts))
-				for i, r := range facts {
-					if i > 0 || a.Message != "" {
-						rows = append(rows, kit.Vspace(12))
-					}
-					if r.Head != "" {
-						rows = append(rows,
-							layout.Rigid(u.Area("remenv-ask:row-head:"+strconv.Itoa(i), u.wrapText(theme.FontUIBold, theme.TextSize, theme.Text, r.Head))),
-							kit.Vspace(2))
-					}
-					rows = append(rows, layout.Rigid(u.para("remenv-ask:row:"+strconv.Itoa(i), r.Text, theme.Text)))
-					if r.Dim != "" {
-						rows = append(rows, kit.Vspace(2), layout.Rigid(u.dimPara("remenv-ask:row-dim:"+strconv.Itoa(i), r.Dim)))
-					}
-				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if a.Tick == "" || a.Ticked == nil {
-					return layout.Dimensions{}
-				}
-				return layout.Inset{Top: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(u.Checkbox("remenv-ask:tick", &s.askTick, a.Tick)),
-						kit.Vspace(4),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if a.TickLine == "" {
-								return layout.Dimensions{}
-							}
-							return layout.Inset{Left: 26}.Layout(gtx, u.dimPara("remenv-ask:tick-line", a.TickLine))
-						}),
-					)
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if a.Alt == "" {
-					return layout.Dimensions{}
-				}
-				return layout.Inset{Top: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.X = 0
-							return u.Button(gtx, &s.askAlt, "btn:remenv-ask-alt", a.Alt, false)
-						}),
-						kit.Vspace(6),
-						layout.Rigid(u.dimPara("remenv-ask:alt-note", a.AltNote)),
-					)
-				})
-			}),
-			kit.Vspace(16),
-			layout.Rigid(kit.Hline(theme.BorderLight)),
-			kit.Vspace(12),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						if a.Show == "" {
-							return u.dimPara("remenv-ask:keys", keymap.KeyWord(key.NameReturn)+" cancels")(gtx)
-						}
-						full := gtx.Constraints.Max.X
-						gtx.Constraints.Min.X = 0
-						dims := u.Button(gtx, &s.askShow, "btn:remenv-ask-show", a.Show, false)
-						dims.Size.X = full
-						return dims
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						cancel := a.Cancel
-						if cancel == "" {
-							cancel = "Cancel"
-						}
-						return u.Button(gtx, &s.askCancel, "btn:remenv-ask-cancel", cancel, false)
-					}),
-					kit.Hspace(8),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.ButtonWith(gtx, &s.askDo, "btn:remenv-ask-do", kit.ButtonPlain, kit.ButtonRegular, func(color.NRGBA) layout.Widget {
-							return func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-									layout.Rigid(u.Label(theme.FontUIMedium, kit.ButtonText(kit.ButtonRegular), ink, a.Action).Layout),
-									kit.Hspace(8),
-									layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, keymap.Spell("⌘Return")).Layout),
-								)
-							}
-						})
-					}),
-				)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if a.Show == "" {
-					return layout.Dimensions{}
-				}
-				return layout.Inset{Top: 8}.Layout(gtx, u.dimPara("remenv-ask:keys", keymap.KeyWord(key.NameReturn)+" cancels"))
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if a.CancelNote == "" {
-					return layout.Dimensions{}
-				}
-				return layout.Inset{Top: 8}.Layout(gtx, u.dimPara("remenv-ask:cancel-note", a.CancelNote))
-			}),
-		)
-	})
+	if !s.askFocus {
+		gtx.Execute(key.FocusCmd{Tag: &s.askBox})
+		s.askFocus = true
+	}
+	sheet := u.remEnvAskSheet(a)
+	width := confirmSheetWidth
+	if a.Wide {
+		width = remEnvAskWide
+	}
+	asksheet.Scrim(&u.Kit, gtx, "sheet:remenv-ask")
+	u.layoutBox(gtx, asksheet.Box{ID: "sheet:remenv-ask", Width: width, Place: asksheet.Hung, Tag: &s.askBox}, &s.askFrame, &sheet)
 }
 
-func (u *UI) sheetFrame(gtx layout.Context, id string, width unit.Dp, content layout.Widget) {
-	win := gtx.Constraints.Max
-	paint.FillShape(gtx.Ops, theme.Overlay, clip.Rect{Max: win}.Op())
-	u.Area(id+":scrim", func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: win} })(gtx)
-	w := min(gtx.Dp(width), win.X-gtx.Dp(32))
-	top := gtx.Dp(asksheet.SheetTop)
-	defer op.Offset(image.Pt((win.X-w)/2, top)).Push(gtx.Ops).Pop()
-	gtx.Constraints = layout.Constraints{Min: image.Pt(w, 0), Max: image.Pt(w, max(win.Y-top-gtx.Dp(20), gtx.Dp(160)))}
-	asksheet.Frame(&u.Kit, gtx, kit.Labelled(id, content))
+const remEnvAskWide unit.Dp = 640
+
+func (u *UI) remEnvAskSheet(a *remEnvAsk) asksheet.Ask {
+	s := &u.remEnvSheet
+	sheet := asksheet.Ask{ID: "remenv-ask", Title: a.Title, Fact: a.Message, Caution: a.Widens}
+	facts := a.LiveRows()
+	if s.askDetails {
+		facts = append(slices.Clone(facts), a.Details...)
+	}
+	long := slices.ContainsFunc(facts, func(r remEnvAskRow) bool { return len([]rune(r.Head)) > remEnvAskKind })
+	for i, r := range facts {
+		row := asksheet.Row{ID: strconv.Itoa(i), Kind: r.Head, Value: r.Text, Sub: r.Dim}
+		if long && r.Head != "" {
+			row.Kind, row.Value, row.Sub = "", r.Head, uiview.JoinNonEmpty("\n", r.Text, r.Dim)
+		}
+		sheet.Rows = append(sheet.Rows, row)
+	}
+	if a.CancelNote != "" {
+		sheet.Rows = append(sheet.Rows, asksheet.Row{ID: "cancel-note", Value: a.CancelNote})
+	}
+	if a.Tick != "" && a.Ticked != nil {
+		sheet.Rows = append(sheet.Rows, asksheet.Row{ID: "tick", Value: a.Tick, Sub: a.TickLine, Tick: &s.askTick, Option: true})
+	}
+	if a.Alt != "" {
+		sheet.Under = []asksheet.Under{{Label: a.Alt, Line: a.AltNote}}
+	}
+	sheet.Answers = func(gtx layout.Context) layout.Dimensions { return u.remEnvAskFoot(gtx, a) }
+	return sheet
+}
+
+const remEnvAskKind = 22
+
+func (u *UI) remEnvAskFoot(gtx layout.Context, a *remEnvAsk) layout.Dimensions {
+	s := &u.remEnvSheet
+	var left layout.Widget
+	switch {
+	case a.Show != "":
+		left = u.boxAnswer(asksheet.Button{Click: &s.askShow, ID: "btn:remenv-ask-show", Label: a.Show})
+	case a.Alt != "":
+		left = u.boxAnswer(asksheet.Button{Click: &s.askAlt, ID: "btn:remenv-ask-alt", Label: a.Alt})
+	case len(a.Details) > 0:
+		label := "Details"
+		if s.askDetails {
+			label = "Hide Details"
+		}
+		left = u.boxAnswer(asksheet.Button{Click: &s.askMore, ID: "btn:remenv-ask-details", Label: label})
+	}
+	do := asksheet.Button{Click: &s.askDo, ID: "btn:remenv-ask-do", Label: a.Action, Chord: keymap.Spell("⌘↩")}
+	switch {
+	case a.Safe || a.Widens:
+		do.Kind = kit.ButtonPrimary
+	case a.ForGood:
+		do.Kind = kit.ButtonDanger
+	default:
+		do.Lost = true
+	}
+	return asksheet.FootRow(gtx, left, nil,
+		u.boxAnswer(asksheet.Button{Click: &s.askCancel, ID: "btn:remenv-ask-cancel", Label: cmp.Or(a.Cancel, "Cancel"), Chord: keymap.Spell("↩")}),
+		u.boxAnswer(do))
 }
 
 func (u *UI) layoutAddRemEnv(gtx layout.Context) {
@@ -486,7 +420,7 @@ func (u *UI) layoutAddRemEnv(gtx layout.Context) {
 		s.viaTerminal = ""
 		connect()
 	}
-	if s.cancel.Clicked(gtx) || s.close.Clicked(gtx) {
+	if s.cancel.Clicked(gtx) {
 		u.closeAddRemEnv()
 		return
 	}
@@ -496,34 +430,26 @@ func (u *UI) layoutAddRemEnv(gtx layout.Context) {
 	if s.output.Clicked(gtx) {
 		s.showOutput = !s.showOutput
 	}
-	u.sheetFrame(gtx, "sheet:add-remenv", 520, func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &s.tag)
-		if !s.focused {
-			gtx.Execute(key.FocusCmd{Tag: &s.field})
-			s.focused = true
+	if s.copyOutput.Clicked(gtx) {
+		if c, ok := u.remEnvSrc.RemEnvConnecting(); ok {
+			u.pendingCopy = said.Scrub(c.Output)
 		}
+	}
+	if !s.focused {
+		gtx.Execute(key.FocusCmd{Tag: &s.field})
+		s.focused = true
+	}
+	body := func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		children := []layout.FlexChild{
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, u.Area("add-remenv:title", u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "Add a Remote Environment").Layout)),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.IconButton(gtx, &s.close, "btn:add-remenv-close", u.icons.Close, false, 16)
-					}),
-				)
-			}),
-			kit.Vspace(12),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				border := theme.BorderLight
 				if gtx.Source.Focused(&s.field) {
 					border = theme.Accent
 				}
-				return u.InputBox(gtx, border, u.fieldEditor("add-remenv:field", &s.field, "user@host, or a name from ~/.ssh/config", theme.TextSizeMono))
+				return u.InputBox(gtx, border, u.fieldEditor("add-remenv:field", &s.field, "user@host, or a name from ~/.ssh/config", theme.TextSizeMono, kit.FieldCodeAsked))
 			}),
-			kit.Vspace(8),
-			layout.Rigid(u.dimPara("add-remenv:how", "Type an address, or pick a host ssh already knows.")),
-			kit.Vspace(10),
+			kit.Vspace(12),
 		}
 		typed := strings.TrimSpace(s.field.Text())
 		known, read := u.remEnvSrc.SSHConfigHosts()
@@ -587,30 +513,28 @@ func (u *UI) layoutAddRemEnv(gtx layout.Context) {
 		case hasConn && !running:
 			children = append(children, kit.Vspace(10), layout.Rigid(u.connectProblem(conn)))
 		}
-		children = append(children, kit.Vspace(14), layout.Rigid(kit.Hline(theme.BorderLight)), kit.Vspace(10),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				hint := ""
-				if running {
-					hint = connectingWords(conn, gtx.Now)
-					gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second)})
-				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, u.dimPara("add-remenv:hint", hint)),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Button(gtx, &s.cancel, "btn:add-remenv-cancel", "Cancel", false)
-					}),
-					kit.Hspace(8),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if problem != "" && !running {
-							return u.DisabledButton(gtx, "btn:add-remenv-connect", "Connect", problem)
-						}
-						return u.BusyButton(gtx, &s.connect, "btn:add-remenv-connect", "Connect", true, running)
-					}),
-				)
-			}))
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	}
+	foot := func(gtx layout.Context) layout.Dimensions {
+		var words layout.Widget
+		if running {
+			words = u.dimPara("add-remenv:hint", connectingWords(conn, gtx.Now))
+			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second)})
+		}
+		do := asksheet.Button{Click: &s.connect, ID: "btn:add-remenv-connect", Label: "Connect", Chord: keymap.Spell("↩"), Kind: kit.ButtonPrimary, Busy: running}
+		if !running {
+			do.Off = problem
+		}
+		return asksheet.FootRow(gtx, nil, words,
+			u.boxAnswer(asksheet.Button{Click: &s.cancel, ID: "btn:add-remenv-cancel", Label: "Cancel", Chord: keymap.Spell("Esc")}), u.boxAnswer(do))
+	}
+	asksheet.Scrim(&u.Kit, gtx, "sheet:add-remenv")
+	u.layoutBox(gtx, asksheet.Box{ID: "sheet:add-remenv", Width: remEnvAddWidth, Place: asksheet.Hung, Tag: &s.tag}, &s.addFrame, &asksheet.Ask{
+		ID: "add-remenv", Title: "Add a Remote Environment", Fact: "Type an address, or pick a host ssh already knows.", Body: body, Answers: foot,
 	})
 }
+
+const remEnvAddWidth unit.Dp = 520
 
 func (u *UI) remEnvOptions() layout.Widget {
 	s := &u.remEnvSheet
@@ -638,9 +562,9 @@ func (u *UI) remEnvOptions() layout.Widget {
 					row("add-remenv:key-row", "Key", u.PathAround("add-remenv:key", &s.key, uiview.PathOpts{Kind: filepick.File, Title: "The ssh key to use", Button: "Choose Key", Hidden: true},
 						u.Field("add-remenv:key", "", &s.key, "~/.ssh/id_ed25519", false))),
 					row("add-remenv:jump-row", "Jump host", func(gtx layout.Context) layout.Dimensions {
-						words := s.jump
-						if words == "" {
-							words = "None"
+						jump := u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, s.jump)
+						if s.jump == "" {
+							jump = u.Label(theme.FontUI, theme.TextSize, theme.Text, "None")
 						}
 						return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return u.lookMenuValue(gtx, &s.jumpMenu, "add-remenv:jump", func(gtx layout.Context) layout.Dimensions {
@@ -648,7 +572,7 @@ func (u *UI) remEnvOptions() layout.Widget {
 								return u.BoxPadded(gtx, theme.BorderLight, theme.Bg, 0, func(gtx layout.Context) layout.Dimensions {
 									return layout.Inset{Left: 10, Right: 8, Top: 5, Bottom: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 										return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-											layout.Rigid(u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, words).Layout),
+											layout.Rigid(jump.Layout),
 											kit.Hspace(6),
 											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 												return uiview.SmallIcon(gtx, u.icons.Dropdown, theme.IconChevron)
@@ -700,13 +624,13 @@ func (u *UI) connectProblem(c remenv.Connecting) layout.Widget {
 		switch {
 		case c.ChangedKey != nil:
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(u.Area("add-remenv:changed-key", u.wrapText(theme.FontMono, theme.TextSizeSmall, settingsview.SbRed(), c.ChangedKey.Warning))),
+				layout.Rigid(u.failedTerm("add-remenv:changed-key", c.ChangedKey.Warning)),
 				kit.Vspace(6),
 				layout.Rigid(u.para("add-remenv:remove-line", c.ChangedKey.RemoveLine(), theme.Text)),
 			)
 		case c.Sentence != "":
 			children := []layout.FlexChild{
-				layout.Rigid(u.Area("add-remenv:ssh-said", u.wrapText(theme.FontMono, theme.TextSizeSmall, settingsview.SbRed(), c.Sentence))),
+				layout.Rigid(u.failedTerm("add-remenv:ssh-said", c.Sentence)),
 			}
 			children = append(children, kit.Vspace(4), layout.Rigid(u.dimPara("add-remenv:nothing-added", "Nothing was added.")))
 			if w := u.LocalNetwork("add-remenv", c.Target, c.Sentence, nil); w != nil {
@@ -721,17 +645,29 @@ func (u *UI) connectProblem(c remenv.Connecting) layout.Widget {
 						}),
 						kit.Hspace(8),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.Button(gtx, &s.output, "btn:add-remenv-output", "Show ssh's Output", false)
+							return u.Button(gtx, &s.output, "btn:add-remenv-output", map[bool]string{false: "Show ssh's Output", true: "Hide ssh's Output"}[s.showOutput], false)
 						}),
 					)
 				}),
 			)
 			if s.showOutput {
-				children = append(children, kit.Vspace(6), layout.Rigid(u.Area("add-remenv:output", u.wrapText(theme.FontMono, theme.TextSizeSmall, theme.TextDim, c.Output))))
+				children = append(children, kit.Vspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := u.TermLabel(c.Output)
+					l.Color = theme.TextDim
+					return u.TermBlock(gtx, kit.Term{ID: "add-remenv:output:block", Copy: &s.copyOutput, CopyID: "add-remenv:output:copy", Lines: u.Area("add-remenv:output", l.Layout)})
+				}))
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		}
 		return u.para("add-remenv:problem", c.Problem, settingsview.SbRed())(gtx)
+	}
+}
+
+func (u *UI) failedTerm(id, words string) layout.Widget {
+	l := u.TermLabel(words)
+	l.Color = theme.Danger
+	return func(gtx layout.Context) layout.Dimensions {
+		return u.TermBlock(gtx, kit.Term{ID: id + ":block", Lines: u.Area(id, l.Layout)})
 	}
 }
 
@@ -767,50 +703,33 @@ func (u *UI) layoutAskSheet(gtx layout.Context, q remenv.Question) {
 	if s.term.Clicked(gtx) {
 		u.terminalInstead(q)
 	}
-	u.sheetFrame(gtx, "sheet:remenv-asks", 520, func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &s.askTag)
-		if fresh {
-			gtx.Execute(key.FocusCmd{Tag: &s.answer})
-		}
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		title, whose := q.RemEnv+" asks", "Verbatim from "+q.RemEnv+"'s ssh server; your input goes to "+q.RemEnv+"."
-		if k := q.Kind(); k == remenv.AsksHostKey || k == remenv.AsksPassphrase {
-			title, whose = "ssh asks, connecting to "+q.RemEnv, "Verbatim from ssh; your input stays on this Mac."
-		}
+	if fresh {
+		gtx.Execute(key.FocusCmd{Tag: &s.answer})
+	}
+	title, whose := q.RemEnv+" asks", "Verbatim from "+q.RemEnv+"'s ssh server; your input goes to "+q.RemEnv+"."
+	if k := q.Kind(); k == remenv.AsksHostKey || k == remenv.AsksPassphrase {
+		title, whose = "ssh asks, connecting to "+q.RemEnv, "Verbatim from ssh; your input stays on this Mac."
+	}
+	body := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(u.Area("remenv-asks:title", u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, title).Layout)),
-			kit.Vspace(10),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.Box(gtx, theme.BorderLight, theme.SurfaceRaised, u.Area("remenv-asks:prompt", u.wrapText(theme.FontMono, theme.TextSizeMono, theme.Text, strings.TrimRight(q.Prompt, " "))))
+				return u.TermBlock(gtx, kit.Term{ID: "remenv-asks:prompt:block", Lines: u.Area("remenv-asks:prompt", u.TermLabel(strings.TrimRight(q.Prompt, " ")).Layout)})
 			}),
-			kit.Vspace(10),
+			kit.Vspace(12),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.InputBox(gtx, theme.Accent, u.fieldEditor("remenv-asks:field", &s.answer, "", theme.TextSizeMono))
-			}),
-			kit.Vspace(6),
-			layout.Rigid(u.dimPara("remenv-asks:words", whose)),
-			kit.Vspace(14),
-			layout.Rigid(kit.Hline(theme.BorderLight)),
-			kit.Vspace(10),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.QuietControl(gtx, &s.term, "btn:remenv-asks-terminal", u.Label(theme.FontUI, theme.TextSize, theme.Accent, "Use a Terminal Instead").Layout)
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: theme.Pad}.Layout(gtx, u.FootRoom("remenv-ssh"))
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Button(gtx, &s.cancelAsk, "btn:remenv-asks-cancel", "Cancel", false)
-					}),
-					kit.Hspace(8),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Button(gtx, &s.answerBtn, "btn:remenv-asks-answer", "Answer", true)
-					}),
-				)
+				return u.InputBox(gtx, theme.Accent, u.fieldEditor("remenv-asks:field", &s.answer, "", theme.TextSizeMono, kit.FieldCode))
 			}),
 		)
+	}
+	foot := func(gtx layout.Context) layout.Dimensions {
+		return asksheet.FootRow(gtx,
+			u.boxAnswer(asksheet.Button{Click: &s.term, ID: "btn:remenv-asks-terminal", Label: "Use a Terminal Instead"}), u.FootRoom("remenv-ssh"),
+			u.boxAnswer(asksheet.Button{Click: &s.cancelAsk, ID: "btn:remenv-asks-cancel", Label: "Cancel", Chord: keymap.Spell("Esc")}),
+			u.boxAnswer(asksheet.Button{Click: &s.answerBtn, ID: "btn:remenv-asks-answer", Label: "Answer", Chord: keymap.Spell("↩"), Kind: kit.ButtonPrimary}))
+	}
+	asksheet.Scrim(&u.Kit, gtx, "sheet:remenv-asks")
+	u.layoutBox(gtx, asksheet.Box{ID: "sheet:remenv-asks", Width: remEnvAddWidth, Place: asksheet.Hung, Tag: &s.askTag}, &s.sshFrame, &asksheet.Ask{
+		ID: "remenv-asks", Title: title, Fact: whose, Body: body, Answers: foot,
 	})
 }
 

@@ -107,13 +107,15 @@ type SystemToaster struct {
 	run     func(spawn.Cmd) error
 }
 
-func NewSystemToaster(fsys files.FS) *SystemToaster {
+func NewSystemToaster(fsys files.FS) *SystemToaster { return newSystemToaster(fsys, runtime.GOOS) }
+
+func newSystemToaster(fsys files.FS, goos string) *SystemToaster {
 	t := &SystemToaster{fsys: fsys, run: runToEnd}
-	name := "notify-send"
-	if runtime.GOOS == "darwin" {
-		name = "osascript"
+	if goos == "darwin" {
+		t.lookErr = WayFor(false, PermissionNone).Err("")
+		return t
 	}
-	t.program, t.lookErr = exec.LookPath(name)
+	t.program, t.lookErr = exec.LookPath("notify-send")
 	return t
 }
 
@@ -140,17 +142,9 @@ func (s *SystemToaster) ToastNow(t Toast) error {
 }
 
 func (s *SystemToaster) cmd(t Toast) spawn.Cmd {
-	var args []string
-	switch runtime.GOOS {
-	case "darwin":
-		script := fmt.Sprintf("display notification %q with title %q subtitle %q", t.Body, t.Title, t.Subtitle)
-		args = []string{"-e", script}
-	default:
-		body := t.Body
-		if t.Subtitle != "" {
-			body = t.Subtitle + "\n" + body
-		}
-		args = []string{t.Title, body}
+	body := t.Body
+	if t.Subtitle != "" {
+		body = t.Subtitle + "\n" + body
 	}
-	return spawn.Cmd{Path: s.program, Args: args, Env: s.fsys.Environ()}
+	return spawn.Cmd{Path: s.program, Args: []string{"--app-name=bento", t.Title, body}, Env: s.fsys.Environ()}
 }

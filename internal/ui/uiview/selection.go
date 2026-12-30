@@ -107,9 +107,13 @@ func (m MarkState) Suffix() string {
 }
 
 func HeaderMenu(prefix, what string, n int, all bool, mark, unmark func(), rest ...menus.MenuItem) []menus.MenuItem {
+	noneYet := ""
+	if !all && n == 0 {
+		noneYet = "none reviewed yet"
+	}
 	items := []menus.MenuItem{
 		{Id: prefix + "-mark-reviewed", Label: fmt.Sprintf("Mark %s as Reviewed (%s)", what, kit.Plural(n, "file", "files")), Action: mark},
-		{Id: prefix + "-mark-not-reviewed", Label: fmt.Sprintf("Mark %s as Not Reviewed", what), Disabled: !all && n == 0, Action: unmark},
+		menus.MenuItem{Id: prefix + "-mark-not-reviewed", Label: fmt.Sprintf("Mark %s as Not Reviewed", what), Action: unmark}.Unless(noneYet),
 	}
 	if len(rest) > 0 {
 		items = append(items, menus.Separator())

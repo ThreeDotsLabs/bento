@@ -141,6 +141,11 @@ func (u *UI) SignInMain(gtx layout.Context, b *widget.Clickable, c *uiview.SignI
 				return u.NowButtonBusy(gtx, b, id, v.Main)
 			}
 			return u.NowButton(gtx, b, id, v.Main)
+		case uiview.SignInRow:
+			if v.Busy {
+				return u.busyFace(gtx, b, id, v.Main, false, kit.ButtonRegular)
+			}
+			return u.RowButton(gtx, b, id, v.Main)
 		case uiview.SignInSmall:
 			if v.Busy {
 				return u.SmallBusyButton(gtx, b, id, v.Main)

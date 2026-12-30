@@ -39,6 +39,8 @@ message Usage {
   RemoteEnvironmentsUsage remote_environments = 24; // remote environments (a Beta)
   KeepRunningUsage keep_running = 25; // agents kept running when bento quits (a Beta)
   StarAskUsage star_ask = 26; // the ask for a star on bento's repository: how it was answered, never by whom
+  SuggestionsUsage suggestions = 27; // what bento suggests by itself, one at a time: which, and how it ended
+  TypedSentencesUsage typed_sentences = 28; // sentences typed into Search Everywhere: how many ran, by what they asked for, never a word of them
 }
 
 // AppUsage is bento itself. Launches, and launches after an update or a
@@ -267,6 +269,43 @@ message NewSpaceUsage {
   NewSpaceChoose choose = 9; // the folder field's Choose…
   AgentInstalls agent_install = 10; // Install of an agent's program, pressed on New Space's Agent row or a start screen's card: how each ended
   uint32 use_docker_for_agent = 11; // Use Docker pressed on New Space's Agent row, with no agent on this computer
+  NewSpaceProjectScreen project_screen = 12; // the project screen, shown while bento has no space, by the agent state it stood in
+  NewSpaceProjectFrom project_from = 13; // where the folder of a project added from the project screen or New Space's quick sheet came from
+  NewSpaceFirstTask first_task = 14; // the window a task starts in, after a project was added, and where the install's first task came from
+}
+
+// NewSpaceFirstTask is the ⌘N window of a project just added, and where the
+// install's first task came from.
+message NewSpaceFirstTask {
+  uint32 closed_without_task = 2; // the first one opened for the project, closed with no task started
+  uint32 from_typed = 3; // the install's first task: words typed in the window
+  uint32 from_starter = 4; // the install's first task: a starter's words, as filled or changed
+  uint32 from_empty = 5; // the install's first task: the window's Open with no words
+  uint32 from_link = 6; // the install's first task: an issue's or a pull request's link (Start Work)
+  // window_by_itself was that window opening by itself after the project
+  // was added. It opens by a press alone; suggestions.first_task is what
+  // comes in its place.
+  reserved 1;
+  reserved "window_by_itself";
+}
+
+// NewSpaceProjectScreen counts each showing of the project screen
+// ("Which project?", or "First, an agent" with none), once a showing,
+// by the agent programs it found.
+message NewSpaceProjectScreen {
+  uint32 no_agent = 1; // no agent program on this computer: "First, an agent"
+  uint32 one_agent = 2;
+  uint32 several_agents = 3;
+  uint32 not_signed_in = 4; // the agent a project would start with has no sign-in
+}
+
+// NewSpaceProjectFrom is where an added project's folder came from.
+message NewSpaceProjectFrom {
+  uint32 found = 1; // a row of the folders where agent programs ran
+  uint32 chosen = 2; // Choose Folder…
+  uint32 pasted = 3; // a git link pasted and cloned
+  uint32 dropped = 4; // a folder dropped on the window
+  uint32 command = 5; // bento ‹folder› typed in a terminal
 }
 
 // AgentInstalls is what became of each Install of an agent's program
@@ -293,14 +332,17 @@ message NewSpaceChoose {
   uint32 failed = 4;
 }
 
-// NewSpaceInsideRepository is New Space's box for a folder inside a git
+// NewSpaceInsideRepository is New Space's line for a folder inside a git
 // repository (a monorepo's service): how often it shows, which way people
 // go, and how many folder spaces are made inside a repository anyway.
 message NewSpaceInsideRepository {
   uint32 sheets_shown = 1; // New Space sheets that showed it, once each
   uint32 used_root = 2; // Use <the repository> pressed
-  uint32 kept_folder = 3; // Keep … as a Folder Space pressed
   uint32 added_as_folder_space = 4; // created as a folder space inside a repository
+  // kept_folder was a press of Keep … as a Folder Space. The button is
+  // gone: Create keeps the folder, counted in added_as_folder_space.
+  reserved 3;
+  reserved "kept_folder";
 }
 
 message NewSpaceOpened {
@@ -495,6 +537,22 @@ message SandboxesUsage {
   SandboxesBlocked blocked = 3; // by what
   uint32 container_engine_app_opened = 4;
   SandboxesStartStopped start_stopped = 5; // a start that stopped: where, what was to blame, what was done next
+  SandboxesTried tried = 6; // a space's agent started once in its sandbox with no tab, to see that it works: by end
+}
+
+// SandboxesTried is how the tries of a space's sandbox end, each by the
+// sandbox's kind. A try that waits for the user counts there once, and in
+// works or failed when it goes on.
+message SandboxesTried {
+  SandboxesTriedIn works = 1;
+  SandboxesTriedIn waits = 2;
+  SandboxesTriedIn failed = 3;
+}
+
+message SandboxesTriedIn {
+  uint32 mac_sandbox = 1;
+  uint32 docker = 2;
+  uint32 vm = 3;
 }
 
 // SandboxesStartStopped says how often a start stops at each step, how
@@ -663,6 +721,18 @@ message ShippingUsage {
   ShippingFiles commit_window_files = 7;
   ShippingShip ship = 8;
   ShippingStepRefused step_refused = 9; // by why: an agent's ship step bento refused before git or the code host ran
+  ShippingTurnBar turn_bar = 10; // the bar over an agent's pane when its turn ended with changes, and each of its buttons
+}
+
+// ShippingTurnBar is the bar that says what an agent's turn left
+// changed: each bar once, each press.
+message ShippingTurnBar {
+  uint32 shown = 1; // a bar stood over an agent's pane, once per turn's end
+  uint32 show_changes = 2; // Show Changes pressed
+  uint32 ship = 3; // Ship… pressed
+  uint32 ask_agent = 4; // Ask ‹agent› to Ship… pressed
+  uint32 closed = 5; // its × pressed
+  uint32 how_it_works = 6; // the first-time line's How shipping works link pressed
 }
 
 message ShippingStepRefused {
@@ -802,6 +872,7 @@ message ConciergeMessagesTyped {
   uint32 start_work = 3; // Start Work's sheet handed to it
   uint32 card_answer = 4; // a decided card's answer, typed once the call that waited for it was gone
   uint32 new_space_set_up = 5; // New Space's sheet handed to it with Set Up with the Concierge…
+  uint32 sandbox_set_up = 6; // the sandbox suggestion's Set Up with the Concierge…
 }
 
 message ConciergeOpened {
@@ -1146,6 +1217,7 @@ message ToolReadsUsage {
   uint32 docs_listed = 36; // list_docs: their pages
   uint32 language_server_log = 37; // read_language_server_log: what a language server said
   uint32 problems = 38; // get_problems: the errors and warnings in the code
+  uint32 sandbox_tried = 39; // check_sandbox: a space's agent started once in its sandbox, with no tab
 }
 
 // ToolFailuresUsage is the calls of bento's tools that answered an error:
@@ -1258,6 +1330,7 @@ message ToolFailuresUsage {
   uint32 read_language_server_log = 101; // a language server's log read
   uint32 get_problems = 102; // the problems in the code listed
   uint32 format_file = 105; // a file of a worktree formatted by its language server
+  uint32 check_sandbox = 106; // a space's agent started once in its sandbox
   // Answered with an error but no failure, counted apart from the fields
   // above and sending no report: a rule of bento's that turned the call
   // down, and input of the caller's bento can't take.
@@ -1366,7 +1439,7 @@ message RemoteEnvironmentsUsage {
   // Choose, move_agent's ignored): a move with none to pick is not
   // among them.
   RemoteEnvironmentsMovesByIgnoredFiles moves_by_ignored_files = 16;
-  // MovesToldToGoNow is a move asked with Move When Its Turn Ends that
+  // MovesToldToGoNow is a move asked with Move After This Turn that
   // was then told to go now while it waited (the waiting bar's Move Now,
   // or move_agent's when now on it), once a move: a second press, or
   // one after the turn ended, is not another.
@@ -1399,7 +1472,7 @@ message RemoteEnvironmentsMovesCut {
 }
 
 // RemoteEnvironmentsMovesBegun is a move asked with Move Now (the turns
-// under way stopped) or with Move When Its Turn Ends.
+// under way stopped) or with Move After This Turn.
 message RemoteEnvironmentsMovesBegun {
   uint32 move_now = 1;
   uint32 when_turn_ends = 2;
@@ -1512,4 +1585,56 @@ message StarAskUsage {
   uint32 later = 5; // Not Now, or the balloon's ×
   uint32 no = 6; // No Thanks
   uint32 undone = 7; // the star's Undo
+}
+
+// SuggestionsUsage is what bento suggests by itself, one at a time,
+// a field each: a new suggestion adds its own.
+message SuggestionsUsage {
+  SuggestionCounts key_tip = 1; // the key of what was done by hand
+  SuggestionCounts keys_intro = 2; // the first start's balloon about the keys
+  SuggestionCounts star_ask = 3; // the ask for a star; its answers are star_ask's own
+  SuggestionCounts pr_suggest = 4; // a pull request for a pushed branch
+  SuggestionCounts missed_wait = 5; // an agent waited behind another window: turn on notifications
+  SuggestionCounts sandbox = 6; // the second task of a space with no sandbox
+  SuggestionCounts overview = 7; // four agents at work at once
+  SuggestionCounts background_task = 8; // the first task started in the background: where it is
+  SuggestionCounts first_task = 9; // a project just added is ready for its first task: the window of a new task
+  SuggestionCounts overview_deck = 10; // the first time the Overview is open: how it brings an agent that needs an answer
+}
+
+// SuggestionCounts is one suggestion: how often it came and what ended it.
+message SuggestionCounts {
+  uint32 shown = 1;
+  uint32 acted = 2; // its button, or the thing done while it stood
+  uint32 closed = 3; // closed without a press
+  uint32 retired = 4; // never shown: what it suggests was done first
+}
+
+// TypedSentencesUsage is what became of the sentences typed into Search
+// Everywhere: counts only, no sentence and nothing one names.
+message TypedSentencesUsage {
+  TypedSentencesRan ran = 1; // Return on the row a sentence was read as, by what it asks for
+  uint32 not_what_i_meant = 2; // Not What I Meant, and an Undo that says the same
+  uint32 nothing_found = 3; // the box closed on a sentence it had no row for
+}
+
+message TypedSentencesRan {
+  uint32 new_agent = 1;
+  uint32 new_worktree = 2;
+  uint32 new_shell_tab = 3;
+  uint32 open_worktree = 4;
+  uint32 commit = 5;
+  uint32 find = 6; // a pull request or an issue
+  uint32 start_work = 7; // on a pull request or an issue
+  uint32 create_pull_request = 8; // its window, filled
+  uint32 new_issue = 9; // its window, filled
+  uint32 restart_set = 10; // agents by their state, as the next two
+  uint32 sleep_set = 11;
+  uint32 wake_set = 12;
+  uint32 mute = 13;
+  uint32 unmute = 14;
+  uint32 budget = 15;
+  uint32 rename = 16;
+  uint32 port_forward = 17;
+  uint32 several = 18; // several commands in one sentence
 }

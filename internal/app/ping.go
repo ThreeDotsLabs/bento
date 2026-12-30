@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/localcmd"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 )
 
 type ringing struct {
@@ -182,6 +184,13 @@ func (a *App) toastFailed(now time.Time, err error) {
 		return
 	}
 	a.toastFailedSaid = true
+	if refused := (*notify.RefusedError)(nil); errors.As(err, &refused) {
+		a.apply(now, core.AddNotice{Notice: core.Notice{
+			Title: "System notifications aren't showing",
+			Body:  "macOS refused them" + notify.Because(refused.Why) + ". Allow Bento in System Settings › Notifications.",
+		}})
+		return
+	}
 	a.apply(now, core.AddNotice{Notice: core.Notice{
 		Title: "Desktop notification failed",
 		Body:  errThen(err, "Settings › Notifications › Send a Test checks them."),
@@ -197,6 +206,12 @@ func (a *App) ringDue(now time.Time, ev notify.Event) {
 	asks := false
 	if ag, ok := a.State.Agent(ev.Key); ok && ev.Kind == notify.Done && ag.Verdict == localcmd.VerdictAsks {
 		asks, custom = true, st.SoundInput
+	}
+	refused, isRefused := core.RefusedView{}, false
+	if ag, ok := a.State.Agent(ev.Key); ok && ev.Kind == notify.Done {
+		if refused, isRefused = a.State.RefusedTurn(&ag); isRefused {
+			asks, custom = true, st.SoundInput
+		}
 	}
 	skipped := func() {
 		a.Notify.Log.Record(notify.Entry{At: now, Event: "skip", Key: string(ev.Key), Kind: ev.Kind.String(), Result: "gone"})
@@ -242,6 +257,9 @@ func (a *App) ringDue(now time.Time, ev notify.Event) {
 	if asks {
 		r.ping.Kind, r.ping.Asks = core.PingInput, true
 		r.ping.What, r.ping.Detail = core.Waiting{Kind: core.WaitQuestion, Detail: ag.LeftLine}.Words()
+	}
+	if isRefused {
+		r.ping.What, r.ping.Detail = "Needs you", oswords.Say(refused.Says)
 	}
 	a.overviewRinging(now, &r, ev.Kind == notify.Input || asks)
 	a.ring(now, r)
@@ -397,5 +415,43 @@ func (a *App) tickPings(now time.Time) {
 			a.apply(now, core.DismissPing{ID: p.ID})
 			return
 		}
+	}
+}
+
+var notifyPermissions = map[notify.Permission]core.NotifyPermission{
+	notify.PermissionNotAsked: core.NotifyNotAsked,
+	notify.PermissionDenied:   core.NotifyDenied,
+	notify.PermissionGranted:  core.NotifyAllowed,
+}
+
+func (a *App) readNotifyPermission(now time.Time) {
+	if to := notifyPermissions[notify.PermissionOf(a.Toaster)]; to != a.State.NotifyPermission {
+		a.apply(now, core.SetNotifyPermission{To: to})
+	}
+}
+
+func (a *App) tickNotifyPermission(now time.Time) {
+	listed := a.ConciergeShown && a.State.SuggestionListed(core.SuggestMissedWait)
+	if listed || a.State.SuggestionWaits(core.SuggestMissedWait) {
+		a.readNotifyPermission(now)
+	}
+}
+
+func (a *App) turnOnNotifications(now time.Time) {
+	switch notify.PermissionOf(a.Toaster) {
+	case notify.PermissionGranted, notify.PermissionNotNeeded:
+	case notify.PermissionNotAsked, notify.PermissionPending:
+		a.Toaster.(notify.Asker).Ask()
+	default:
+		a.openNotificationSettings(now)
+	}
+}
+
+func (a *App) openNotificationSettings(now time.Time) {
+	if a.NotificationSettings == nil {
+		return
+	}
+	if err := a.NotificationSettings(); err != nil {
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Notification settings did not open", Body: errSentence(err)}})
 	}
 }

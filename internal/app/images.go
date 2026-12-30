@@ -23,13 +23,14 @@ type imageEntry struct {
 	old, neu diffimage.Picture
 	ok       bool
 	reading  bool
+	failed   *failedRead
 }
 
-func (a *App) DiffImages(wt core.ID, pr int, branch bool, path, version string) (old, neu diffimage.Picture, ok bool) {
+func (a *App) DiffImages(wt core.ID, pr int, branch bool, list core.BranchList, path, version string) (old, neu diffimage.Picture, ok bool) {
 	if a.noGitAt(wt) {
 		return
 	}
-	key := fmt.Sprintf("%s\x00%d\x00%t\x00%s", wt, pr, branch, path)
+	key := fmt.Sprintf("%s\x00%d\x00%t%s\x00%s", wt, pr, branch, list, path)
 	a.images.mu.Lock()
 	e := a.images.entry(key)
 	if e.ok && e.version == version {
@@ -37,14 +38,18 @@ func (a *App) DiffImages(wt core.ID, pr int, branch bool, path, version string) 
 		a.images.mu.Unlock()
 		return old, neu, true
 	}
-	start := !e.reading
-	e.reading = true
+	dir, last := a.viewDir(wt, pr), e.failed
+	start := !e.reading && !a.stillFailed(last, version, dir)
+	if start {
+		e.reading = true
+	}
 	a.images.mu.Unlock()
 	if !start {
 		return old, neu, false
 	}
+	read := a.startViewRead(version, dir, last)
 	a.background(func() {
-		dir, oldRev, newRev, err := a.imageRevs(wt, pr, branch)
+		dir, oldRev, newRev, err := a.imageRevs(wt, pr, branch && list != core.BranchUncommitted, list)
 		var o, n diffimage.Picture
 		if err == nil {
 			o, err = a.readPicture(dir, oldRev, path)
@@ -53,9 +58,10 @@ func (a *App) DiffImages(wt core.ID, pr int, branch bool, path, version string) 
 			n, err = a.readPicture(dir, newRev, path)
 		}
 		a.post(func() {
+			failed := a.viewReadFailed(read, err)
 			a.images.mu.Lock()
 			defer a.images.mu.Unlock()
-			e.reading = false
+			e.reading, e.failed = false, failed
 			if err == nil {
 				e.version, e.old, e.neu, e.ok = version, o, n, true
 			}
@@ -123,7 +129,7 @@ func (a *App) readPicture(dir, rev, path string) (diffimage.Picture, error) {
 	return diffimage.Decode(b, missing), nil
 }
 
-func (a *App) imageRevs(wt core.ID, pr int, branch bool) (dir, oldRev, newRev string, err error) {
+func (a *App) imageRevs(wt core.ID, pr int, branch bool, list core.BranchList) (dir, oldRev, newRev string, err error) {
 	switch {
 	case pr > 0:
 		sp, _, ok := a.spaceOfWorktree(wt)
@@ -145,6 +151,12 @@ func (a *App) imageRevs(wt core.ID, pr int, branch bool) (dir, oldRev, newRev st
 		a.branches.mu.Lock()
 		p := a.branches.get(wt).info.Point
 		a.branches.mu.Unlock()
+		switch {
+		case p.MergeBase == "":
+			return dir, "HEAD", "", nil
+		case list == core.BranchAll:
+			return dir, p.MergeBase, "", nil
+		}
 		return dir, p.MergeBase, p.Head, nil
 	}
 	dir, ok := a.worktreeDir(wt)

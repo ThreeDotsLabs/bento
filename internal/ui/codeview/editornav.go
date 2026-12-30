@@ -9,10 +9,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
-	"gioui.org/op/clip"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -267,6 +265,10 @@ func NoServerWords(s lang.Status) (title, body string) {
 }
 
 func (u *CodeView) noServer(st *EditorState, s lang.Status) {
+	u.Sink().Push(core.AddNotice{Notice: u.noServerNotice(st, s)})
+}
+
+func (u *CodeView) noServerNotice(st *EditorState, s lang.Status) core.Notice {
 	title, body := NoServerWords(s)
 	n := core.Notice{Title: title, Body: body, Line: core.NoticeLineFailed, Until: u.Now().Add(EditorBalloonTime)}
 	if s.State == "failed" {
@@ -295,7 +297,7 @@ func (u *CodeView) noServer(st *EditorState, s lang.Status) {
 	case s.State == "off", s.State == "needs", s.State == "none" && !strings.EqualFold(s.Language, lang.Plain.Name):
 		n.Kind = core.LangServerNoticeKind
 	}
-	u.Sink().Push(core.AddNotice{Notice: n})
+	return n
 }
 
 func upperFirst(s string) string {
@@ -493,8 +495,12 @@ func (u *CodeView) ShowServerLog(wt core.ID, s lang.Status) {
 }
 
 func (u *CodeView) LangMenu(st *EditorState, s lang.Status) []menus.MenuItem {
+	noLog := ""
+	if s.Log == "" {
+		noLog = s.Server + notStarted
+	}
 	items := []menus.MenuItem{
-		{Id: "lsp-log", Label: "Show " + s.Server + " Log", Of: keymap.ServerLog, Disabled: s.Log == "", Action: func() { u.ShowServerLog(st.Wt, s) }},
+		{Id: "lsp-log", Label: "Show " + s.Server + " Log", Of: keymap.ServerLog, Disabled: s.Log == "", Line: noLog, Action: func() { u.ShowServerLog(st.Wt, s) }},
 	}
 	if word, _ := ProblemsWord(s); word != "" {
 		items = append(items, menus.MenuItem{Id: "lsp-problems", Label: "Show Problems in Code", Of: keymap.CodeProblems, Action: func() { u.ShowCodeProblems(st) }})
@@ -861,7 +867,11 @@ func (v *EditorPane) jumpTo(u *CodeView, st *EditorState, l lang.Location) {
 		from := st.Caret()
 		st.SetCaret(buffer.Pos{Line: l.Line - 1, Col: l.Col})
 		st.PendingReveal, st.PendingCentre = true, true
-		st.revealInDoc(l.Line)
+		if st.liveOn() {
+			st.live.toHeading(l.Line - 1)
+		} else {
+			st.revealInDoc(l.Line)
+		}
 		if tab := u.tabOfPane(st.paneID); tab != "" {
 			u.Sink().Push(core.NavJump{TabID: tab, FromLine: from.Line + 1, FromCol: from.Col, Line: l.Line, Col: l.Col})
 		}
@@ -1004,24 +1014,20 @@ func (u *CodeView) LayoutNavChooser(gtx layout.Context) {
 			return
 		}
 	}
-	p.Scroll = kit.ScrollToShow(p.Scroll, p.Selected, GotoFileRows, n)
-	u.Overlay(gtx, layout.N, 120, 640, "popup:nav", func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.Tag)
-		children := []layout.FlexChild{
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(kit.LabelledBox("nav:title", u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, c.title).Layout)),
-					)
-				})
-			}),
-		}
-		for i := p.Scroll; i < min(p.Scroll+GotoFileRows, n); i++ {
-			children = append(children, layout.Rigid(u.navRow(c, i)))
-		}
-		children = append(children, kit.Vspace(6))
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	u.ListPopup(gtx, kit.ListPopup{
+		ID:  "popup:nav",
+		Tag: &p.Tag,
+		Head: func(gtx layout.Context) layout.Dimensions {
+			return u.ListTitle(gtx, kit.LabelledBox("nav:title", u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, c.title).Layout))
+		},
+		Rows: func(gtx layout.Context) layout.Dimensions { return u.navRows(gtx, c) },
+	})
+}
+
+func (u *CodeView) navRows(gtx layout.Context, c *navChooser) layout.Dimensions {
+	p := u.NavPopupRef()
+	return u.ListRows(gtx, &p.Rows, len(c.Locs), p.Selected, 0, func(gtx layout.Context, i int) layout.Dimensions {
+		return u.navRow(c, i)(gtx)
 	})
 }
 
@@ -1031,24 +1037,25 @@ func (u *CodeView) navRow(c *navChooser, i int) layout.Widget {
 	where := fmt.Sprintf("%s:%d", l.Path, l.Line)
 	if l.WorktreeID != "" {
 		if w, ok := u.WorktreeByID(core.ID(l.WorktreeID)); ok && w.ID != u.State().ActiveWorktreeID {
-			where = w.DisplayName() + " · " + where
+			where = w.DisplayName() + ", " + where
 		}
 	}
 	text := strings.TrimSpace(l.Text)
 	if l.Name != "" {
 		text = l.Name
 		if l.Detail != "" {
-			where = l.Detail + " · " + where
+			where = l.Detail + ", " + where
 		}
 	}
 	return func(gtx layout.Context) layout.Dimensions {
-		return u.ClickRow(gtx, &p.Clicks[i], fmt.Sprintf("nav:%s:%d", l.Path, l.Line), i == p.Selected, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return u.ClickRowKeyed(gtx, &p.Clicks[i], fmt.Sprintf("nav:%s:%d", l.Path, l.Line), i == p.Selected, theme.Popup, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: kit.ListRowSide, Right: kit.ListRowSide}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					u.RowNumber(fmt.Sprintf("nav:%s:%d", l.Path, l.Line), u.PopupRowKey(i)),
-					layout.Rigid(u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, text).Layout),
-					layout.Flexed(1, layout.Spacer{}.Layout),
-					layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, where).Layout),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return kit.ListWords(gtx, u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, text).Layout,
+							u.Label(theme.FontMono, theme.TextSizeSmall, kit.RowInk(gtx, theme.TextDim), where).Layout)
+					}),
 				)
 			})
 		})
@@ -1100,7 +1107,8 @@ func (u *CodeView) LayoutSymbols(gtx layout.Context) {
 		if q != p.symQuery || c.Locs == nil {
 			p.symQuery = q
 			c.Locs = mdHeadings(st, q)
-			p.Selected, p.Scroll = 0, 0
+			p.Selected = 0
+			p.Rows.Restart()
 		}
 	} else if q != p.symQuery {
 		p.symQuery = q
@@ -1122,7 +1130,8 @@ func (u *CodeView) LayoutSymbols(gtx layout.Context) {
 		locs, done, failed, loading := u.LangSrc.SymbolResult(p.symID)
 		if done {
 			c.failed, c.loading = failed, loading
-			c.Locs, p.symID, p.Selected, p.Scroll = locs, 0, 0, 0
+			c.Locs, p.symID, p.Selected = locs, 0, 0
+			p.Rows.Restart()
 		} else {
 			u.WakeAt(gtx.Now.Add(40 * time.Millisecond))
 		}
@@ -1190,55 +1199,52 @@ func (u *CodeView) LayoutSymbols(gtx layout.Context) {
 			return
 		}
 	}
-	p.Scroll = kit.ScrollToShow(p.Scroll, p.Selected, GotoFileRows, n)
-	u.Overlay(gtx, layout.N, 120, 640, "popup:symbols", func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.Tag)
-		children := []layout.FlexChild{
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return kit.SmallIconColour(gtx, u.Icons().Search, theme.IconInline, theme.TextDim)
-						}),
-						kit.Hspace(theme.Pad),
-						layout.Flexed(1, u.Area("field:symbols", func(gtx layout.Context) layout.Dimensions {
-							hint := "Go to Symbol · a type, function or method name"
-							if c.headings {
-								hint = "Go to Heading"
-							}
-							return u.Editor(&p.Query, hint).Layout(gtx)
-						})),
-					)
-				})
-			}),
-			layout.Rigid(kit.Hline(theme.BorderLight)),
-		}
-		if n == 0 {
-			msg := "type to search the workspace symbols"
-			if p.symID != 0 {
-				msg = "searching…"
-			} else if q != "" {
-				msg = "nothing found"
-				if s := u.LangStatus(st); !c.headings && (s.Problem != "" || c.failed != "") {
-					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.symbolsProblem(gtx, st, s, cmp.Or(s.Problem, c.failed))
-					}))
-				}
+	hint := "Go to a type, a function or a method"
+	if c.headings {
+		hint = "Go to a heading"
+	}
+	u.ListPopup(gtx, kit.ListPopup{
+		ID:  "popup:symbols",
+		Tag: &p.Tag,
+		Head: func(gtx layout.Context) layout.Dimensions {
+			return u.ListField(gtx, u.Icons().Search, u.Area("field:symbols", kit.ListEditor(u.Editor(&p.Query, hint))))
+		},
+		Rows: func(gtx layout.Context) layout.Dimensions {
+			var children []layout.FlexChild
+			if n == 0 {
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.symbolsEmpty(gtx, st, c, q) }))
+			} else {
+				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return u.navRows(gtx, c) }))
 			}
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Top: 10, Bottom: 10}.Layout(gtx, kit.LabelledBox("symbols:empty", u.Label(theme.FontUI, theme.TextSize, theme.TextDim, msg).Layout))
-			}))
-		}
-		for i := p.Scroll; i < min(p.Scroll+GotoFileRows, n); i++ {
-			children = append(children, layout.Rigid(u.navRow(c, i)))
-		}
-		if line := SymbolsLoadingLine(c.loading); line != "" && !c.headings && q != "" && p.symID == 0 {
-			children = append(children, layout.Rigid(u.symbolsLoadingRow(line)))
-		}
-		children = append(children, kit.Vspace(6))
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+			if line := SymbolsLoadingLine(c.loading); line != "" && !c.headings && q != "" && p.symID == 0 {
+				children = append(children, layout.Rigid(u.symbolsLoadingRow(line)))
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		},
 	})
+}
+
+func (u *CodeView) symbolsEmpty(gtx layout.Context, st *EditorState, c *navChooser, q string) layout.Dimensions {
+	says := "Type a part of a name. The whole worktree is searched."
+	what := "symbol"
+	if c.headings {
+		says, what = "This file has no headings.", "heading"
+	}
+	switch {
+	case u.NavPopupRef().symID != 0:
+		says = "Searching…"
+	case q != "":
+		says = "No " + what + " matches “" + q + "”."
+		if s := u.LangStatus(st); !c.headings && (s.Problem != "" || c.failed != "") {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.symbolsProblem(gtx, st, s, cmp.Or(s.Problem, c.failed))
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.ListEmpty(gtx, "symbols:empty", says, "") }),
+			)
+		}
+	}
+	return u.ListEmpty(gtx, "symbols:empty", says, "")
 }
 
 func (v *EditorPane) semanticSpans(u *CodeView, st *EditorState) [][]highlight.Span {

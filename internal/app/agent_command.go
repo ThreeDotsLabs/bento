@@ -7,6 +7,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
 
 type commandViews struct {
@@ -41,6 +42,7 @@ type commandIn struct {
 	sb                         core.Sandbox
 	command                    string
 	sbCommand, sbFrom          string
+	noAsking                   bool
 	launch                     agent.Launch
 	mcp                        mcpStart
 	own                        mcpStart
@@ -170,8 +172,9 @@ func (a *App) commandIn(sp core.Space, kind core.AgentKind, staged core.CommandI
 		l.Key = k
 		in.askKey, in.signsInItself = k.Ask, k.SignsInItself
 	} else if ok {
-		l.Key = a.codexKeyFor(acc)
+		l.Key, l.SourceConfigHome = a.codexKeyFor(acc), a.terminalCodexHome()
 	}
+	l.Key, _ = a.throughBento(l.Key, sp.Sandbox, carriedIn(kind, sp.Sandbox, a.State.WorktreePlace(wt)))
 	switch {
 	case sandboxed && sp.Sandbox.Type == core.SandboxMac:
 		l.Command, l.Shell = "claude", "/bin/sh"
@@ -180,10 +183,13 @@ func (a *App) commandIn(sp core.Space, kind core.AgentKind, staged core.CommandI
 		}
 		l.OwnSettingsIn = sandboxSettingsRoot(a.Files, wt.Path)
 		l.Channel = ""
+		l = l.StartingWith(agentWords(sp.Sandbox, sandbox.PlaceOf(sp.Sandbox), kind, l.Command, ""))
 		l.ManagedMCP = a.managedMCPOn()
 		in.mcp = a.mcpStartFor("", sp, wt, kind, dir, true, sp.Sandbox.Home == core.HomeShared, codexRouteOf(kind, codexWhere{sandboxed: true}))
 		in.mcp.base, in.mcpOn = l.HookURL, l.HookURL != ""
+		l = l.InMacSandbox(a.codexStateOf(sp.ID, sp.Sandbox.Home))
 	case sandboxed:
+		in.sbCommand, in.noAsking = agentWords(sp.Sandbox, sandbox.PlaceOf(sp.Sandbox), kind, in.sbCommand, "")
 		in.mcp = a.mcpStartFor("", sp, wt, kind, dir, true, sp.Sandbox.Home == core.HomeShared, codexRouteOf(kind, codexWhere{sandboxed: true}))
 		in.mcp.managed, in.mcp.base, in.mcpOn = false, l.HookURL, l.HookURL != ""
 		in.secrets = agentSecrets(sp.Sandbox)
@@ -224,14 +230,14 @@ func (a *App) previewCommand(in commandIn) []core.CommandLine {
 	if in.sb.Type == core.SandboxMac {
 		l.MCPConfig = withServers(l.MCPConfig, out.servers)
 		l.AskMCP, l.DenyMCP, l.RepoMCP = out.ask, out.deny, out.repo
-		if in.controlled {
+		if in.controlled && l.PrivateCodexHome == "" {
 			return agent.ExplainControlledConfiguration(l, agent.Provenance{Command: in.sbFrom, Sandbox: "the Mac sandbox", Asked: out.asked})
 		}
 		return agent.Explain(l.Invocation(agent.Provenance{Command: in.sbFrom, Sandbox: "the Mac sandbox", Asked: out.asked}))
 	}
 	if program, args, ok := agent.BoxServe(in.kind); ok {
 		inv := agent.Invocation{Kind: in.kind, Program: program, Args: args, Secrets: in.secrets, Env: core.NoTrackEnv(l.NoTrack),
-			From: agent.Provenance{Command: in.sbFrom, Words: in.sbCommand, Sandbox: "its sandbox", Asked: out.asked, Effort: l.EffortFrom, Model: l.Model}}
+			From: agent.Provenance{Command: in.sbFrom, Words: in.sbCommand, Sandbox: "its sandbox", Asked: out.asked, Effort: l.EffortFrom, Model: l.Model, NoAsking: in.noAsking}}
 		return agent.Explain(inv)
 	}
 	argv, err := sandboxArgv(in.sbCommand)
@@ -240,12 +246,14 @@ func (a *App) previewCommand(in commandIn) []core.CommandLine {
 	}
 	flags := sandboxAgentFlags(in.askKey, out.ask, out.deny, out.repo, "", false, in.toolsURL, out.servers, l.Effort, l.Model, a.sandboxStatusLine(in.space, in.sb, in.macHome, in.claudeHome))
 	if in.kind == core.AgentCodex {
-		for _, o := range core.CodexNoTrack(l.NoTrack) {
-			flags = append(flags, "-c", o)
-		}
+		flags = agent.SandboxCodexFlags(l.Key, l.HookURL, in.toolsURL, out.servers, l.Effort, l.Model, l.NoTrack)
+	}
+	if in.noAsking {
+		flags = agent.NoWarning(flags)
 	}
 	inv := sandboxInvocation(argv, flags, newSession, false, in.sbCommand, in.sbFrom, out.asked, in.secrets, nil)
-	inv.From.Effort = l.EffortFrom
+	inv.From.Effort, inv.From.NoAsking = l.EffortFrom, in.noAsking
 	inv.Env = core.NoTrackEnv(l.NoTrack)
-	return agent.Explain(inv)
+	inv.HookURL = l.HookURL
+	return agent.Explain(inv.WithServers(withServers(l.MCPConfig, out.servers), in.toolsURL))
 }

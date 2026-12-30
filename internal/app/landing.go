@@ -214,7 +214,7 @@ func (l landRead) conflictsWords(files []string) string {
 	if l.merges {
 		how = "merging " + them + " into " + l.branch
 	}
-	return fmt.Sprintf("%s has %s that %s lacks, and %s stops on conflicts in %s.", l.main, plural(l.lacks, "commit", "commits"), l.branch, how, conflictNames(files))
+	return fmt.Sprintf("%s has %s not in %s, and %s stops on conflicts in %s.", l.main, plural(l.lacks, "commit", "commits"), l.branch, how, conflictNames(files))
 }
 
 func (l landRead) conflictsForAgent(files []string, word string) string {
@@ -224,7 +224,7 @@ func (l landRead) conflictsForAgent(files []string, word string) string {
 		typed = "git merge " + l.main
 		how = "merges " + l.main + " into " + l.branch
 	}
-	return fmt.Sprintf("%s has %s that %s lacks, and bringing them together stops on conflicts in %s. Nothing was changed. "+
+	return fmt.Sprintf("%s has %s not in %s, and bringing them together stops on conflicts in %s. Nothing was changed. "+
 		"update_worktree with action update doesn't resolve them: it stages %q, a new %s tab that %s and resolves them once the user approves. "+
 		"To resolve them yourself, %s in your worktree (it doesn't stop before a file git ignores would be written over: read git status --ignored first), then stage merge_into_base again",
 		l.main, plural(l.lacks, "commit", "commits"), l.branch, strings.Join(files, ", "),
@@ -237,9 +237,9 @@ func (l landRead) onTopWords() string {
 		them = "it"
 	}
 	if l.merges {
-		return fmt.Sprintf("%s had %s %s lacked: bento merged %s into %s first. No conflicts; not re-tested.", l.main, plural(l.lacks, "commit", "commits"), l.branch, them, l.branch)
+		return fmt.Sprintf("%s had %s not in %s: bento merged %s into %s first. No conflicts; not re-tested.", l.main, plural(l.lacks, "commit", "commits"), l.branch, them, l.branch)
 	}
-	return fmt.Sprintf("%s had %s it lacked: bento put it on top of %s first. No conflicts; not re-tested.", l.main, plural(l.lacks, "commit", "commits"), them)
+	return fmt.Sprintf("%s had %s not on this branch: bento put it on top of %s first. No conflicts; not re-tested.", l.main, plural(l.lacks, "commit", "commits"), them)
 }
 
 func (l landRead) dirtyWords() string {

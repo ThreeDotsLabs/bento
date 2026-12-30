@@ -58,6 +58,7 @@ func (a *applier) applyRun(cmd Command) error {
 		}
 		command := strings.TrimSpace(c.Command)
 		if sp.Run == command && sp.RunMine == c.Mine {
+			a.same = true
 			return nil
 		}
 		sp.Run, sp.RunMine = command, c.Mine

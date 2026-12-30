@@ -697,6 +697,8 @@ func conciergePromptCount(typed core.TypedMessage) func(*reportpb.Usage) {
 		return func(u *reportpb.Usage) { u.Concierge.MessagesTyped.StartWork++ }
 	case core.TypedCardAnswer:
 		return func(u *reportpb.Usage) { u.Concierge.MessagesTyped.CardAnswer++ }
+	case core.TypedSandboxSetUp:
+		return func(u *reportpb.Usage) { u.Concierge.MessagesTyped.SandboxSetUp++ }
 	case core.TypedNewSpaceSetUp:
 		return func(u *reportpb.Usage) { u.Concierge.MessagesTyped.NewSpaceSetUp++ }
 	}

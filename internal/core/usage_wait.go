@@ -140,7 +140,7 @@ func (a *applier) resumeHeld(ag *Agent) {
 	if ag.Status == Interrupted {
 		ag.Resuming = true
 	}
-	ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: h.Line, Created: a.now})
+	ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: h.Line, ByOthers: true, Bentos: true, Created: a.now})
 	ag.Hold = nil
 	a.emit(OutboxChanged{ag.ID})
 	a.emit(PaneChanged{ag.PaneID})

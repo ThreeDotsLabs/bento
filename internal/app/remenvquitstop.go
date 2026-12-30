@@ -54,7 +54,7 @@ func (a *App) stopRemEnvAgents(work []remEnvStop, stopped func(onLoop func())) (
 }
 
 func (a *App) stopAgentsOn(ctx context.Context, w remEnvStop, stopped func(onLoop func())) (int, error) {
-	api, release, err := a.remEnvAPI(w.env)
+	api, release, err := a.remEnvAPIAsked(w.env)
 	if err != nil {
 		return len(w.panes), fmt.Errorf("bento couldn't reach %s: %w", w.env.Name, err)
 	}

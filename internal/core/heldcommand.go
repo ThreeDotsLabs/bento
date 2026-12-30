@@ -138,7 +138,8 @@ func (s *State) spaceOfPane(id ID) *Space {
 			}
 		}
 	}
-	return nil
+	sp, _, _ := s.tryTabOfPane(id)
+	return sp
 }
 
 func CommandFiles(command string) []string {

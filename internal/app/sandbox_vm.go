@@ -165,17 +165,22 @@ func (a *App) ensureVMHeld(ctx context.Context, l vm.Lima, s vm.Spec, say func(s
 	}
 }
 
-func vmBusy(sp core.Space) bool {
-	return anyPane(sp, func(p core.Pane) bool {
-		if p.Sandbox.Unsandboxed || p.Sandbox.Type != core.SandboxVM {
-			return false
-		}
-		switch p.Sandbox.Phase {
-		case core.PhaseNone, core.PhaseBlocked:
-			return false
-		}
+func (a *App) vmBusy(sp core.Space) bool {
+	if t, ok := a.State.SandboxTryOf(sp.ID); ok && t.Going() && inVM(*t.Pane()) {
 		return true
-	})
+	}
+	return anyPane(sp, inVM)
+}
+
+func inVM(p core.Pane) bool {
+	if p.Sandbox.Unsandboxed || p.Sandbox.Type != core.SandboxVM {
+		return false
+	}
+	switch p.Sandbox.Phase {
+	case core.PhaseNone, core.PhaseBlocked:
+		return false
+	}
+	return true
 }
 
 func vmWanted(sp core.Space) bool {
@@ -215,7 +220,7 @@ func (a *App) tickVMs(now time.Time) {
 		}
 		_, known := r.used[sp.ID]
 		asked := r.starts.at(a.vmName(sp.ID))
-		if vmBusy(sp) || (!r.seeded && !known) || asked != r.startsSeen[sp.ID] {
+		if a.vmBusy(sp) || (!r.seeded && !known) || asked != r.startsSeen[sp.ID] {
 			r.used[sp.ID] = now
 		}
 		if r.startsSeen == nil {
@@ -230,7 +235,7 @@ func (a *App) tickVMs(now time.Time) {
 			continue
 		}
 		sp, ok := a.State.Space(id)
-		if ok && vmBusy(sp) {
+		if ok && a.vmBusy(sp) {
 			r.used[id] = now
 			continue
 		}

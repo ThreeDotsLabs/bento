@@ -34,6 +34,8 @@ type Space struct {
 	good      bool
 }
 
+func Unread(root string) *Space { return &Space{Root: root, Values: values(nil, nil, nil)} }
+
 func Read(fsys files.FS, root string, last *Space, mac Mac) *Space {
 	s := &Space{Root: root}
 	team, you, closed, err := texts(fsys, root)
@@ -106,6 +108,9 @@ func values(team, you []byte, mac Mac) []Value {
 			continue
 		}
 		inTeam, inYou := teamDoc.Lookup(r.Key), youDoc.Lookup(r.Key)
+		if r.Files&InTeam == 0 {
+			inTeam = nil
+		}
 		keys := slices.Sorted(func(yield func(string) bool) {
 			for k := range inTeam {
 				if !yield(k) {

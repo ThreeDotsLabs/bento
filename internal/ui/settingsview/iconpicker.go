@@ -3,6 +3,7 @@ package settingsview
 import (
 	"cmp"
 	"image"
+	"image/color"
 	"strconv"
 	"strings"
 
@@ -34,7 +35,6 @@ const (
 
 type IconPicker struct {
 	space   core.ID
-	team    bool
 	teamOff string
 	ed      widget.Editor
 	list    widget.List
@@ -75,10 +75,14 @@ type pickRow struct {
 }
 
 func (u *SettingsView) OpenIconPicker(sp core.Space, teamOff string) {
-	p := &IconPicker{space: sp.ID, team: !sp.IconMine && teamOff == "", teamOff: teamOff, sel: -1, clicks: map[string]*widget.Clickable{}}
+	p := &IconPicker{space: sp.ID, teamOff: teamOff, sel: -1, clicks: map[string]*widget.Clickable{}}
 	p.ed.SingleLine = true
 	p.list.Axis = layout.Vertical
 	u.Settings.IconPick = p
+}
+
+func (u *SettingsView) pickerTeam(p *IconPicker) bool {
+	return u.ShownDialog().SaveFor().Project && p.teamOff == ""
 }
 
 func (u *SettingsView) CloseIconPicker() bool {
@@ -229,10 +233,11 @@ func (u *SettingsView) pickIcon(sp core.Space, value string) {
 
 func (u *SettingsView) pickLook(sp core.Space, k core.LookKey, value string) {
 	p := u.Settings.IconPick
-	if value == spaceicon.Auto && p.team {
+	team := u.pickerTeam(p)
+	if value == spaceicon.Auto && team {
 		value = ""
 	}
-	u.Sink().Push(core.SetSpaceLook{SpaceID: sp.ID, Key: k, Value: value, Mine: !p.team, Project: p.team})
+	u.Sink().Push(core.SetSpaceLook{SpaceID: sp.ID, Key: k, Value: value, Mine: !team, Project: team})
 }
 
 func (u *SettingsView) LayoutIconPicker(gtx layout.Context) {
@@ -258,6 +263,9 @@ func (u *SettingsView) LayoutIconPicker(gtx layout.Context) {
 	if at := u.Settings.Win.ShownAt; !at.Empty() {
 		defer op.Offset(at.Min).Push(gtx.Ops).Pop()
 		gtx.Constraints = layout.Exact(at.Size())
+		m := op.Record(gtx.Ops)
+		kit.FillRoundRectAt(gtx, image.Rectangle{Max: at.Size()}, theme.Overlay, gtx.Dp(6))
+		kit.Defer(gtx, m.Stop())
 	}
 	u.Overlay(gtx, layout.Center, 0, pickerWidth, "iconpick", func(gtx layout.Context) layout.Dimensions {
 		return u.iconPickerBody(gtx, p, sp)
@@ -270,7 +278,9 @@ func (u *SettingsView) iconPickerBody(gtx layout.Context, p *IconPicker, sp core
 	}
 	for i := range p.files {
 		if p.files[i].Clicked(gtx) {
-			p.team = i == 1 && p.teamOff == ""
+			if team := i == 1; !team || p.teamOff == "" {
+				u.setChangeFor(u.ShownDialog(), team)
+			}
 		}
 	}
 	if p.auto.Clicked(gtx) {
@@ -314,13 +324,13 @@ func (u *SettingsView) pickerHead(gtx layout.Context, p *IconPicker, sp core.Spa
 			return u.Area("iconpick:tile", func(gtx layout.Context) layout.Dimensions { return u.SpaceTileAt(gtx, sp.Name, 32) })(gtx)
 		}),
 		kit.Hspace(10),
-		layout.Flexed(1, u.Area("iconpick:name", u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, sp.Name).Layout)),
+		layout.Flexed(1, u.Area("iconpick:name", u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "Icon of "+sp.Name).Layout)),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			on := 0
-			if p.team {
+			if u.pickerTeam(p) {
 				on = 1
 			}
-			return u.SegmentedOff(gtx, kit.ButtonSmall, "iconpick-file", []*widget.Clickable{&p.files[0], &p.files[1]}, []string{"Only for You", "For the Team"}, []string{"mine", "team"}, []string{"", p.teamOff}, on)
+			return u.SegmentedOff(gtx, kit.ButtonSmall, "iconpick-file", []*widget.Clickable{&p.files[0], &p.files[1]}, []string{"Only me", "The team"}, []string{"mine", "team"}, []string{"", p.teamOff}, on)
 		}),
 		kit.Hspace(8),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -462,9 +472,9 @@ func (u *SettingsView) pickerCell(gtx layout.Context, p *IconPicker, sp core.Spa
 
 func (u *SettingsView) pickerChoices(gtx layout.Context, p *IconPicker, sp core.Space, names []string) layout.Dimensions {
 	guess, word := spaceicon.GuessFrom(sp.Name, names)
-	autoWords := "Auto · letters: no word of the name is sure"
+	autoWords := "Automatic: letters, no word of the name is sure"
 	if guess != "" {
-		autoWords = "Auto · " + guess + ", from " + word
+		autoWords = "Automatic: " + iconWords(guess) + ", from “" + word + "”"
 	}
 	choice := func(c *widget.Clickable, id string, look kit.SpaceLook, words string, on bool) layout.FlexChild {
 		return layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -497,80 +507,81 @@ func (u *SettingsView) pickerStatus(gtx layout.Context, p *IconPicker, sp core.S
 	if name == "" && p.sel >= 0 && p.sel < len(p.flat) {
 		name = p.flat[p.sel]
 	}
-	file := spacefile.Project.Rel()
-	if !p.team {
-		file = spacefile.Mine.Rel()
+	file, whose := spacefile.Project.Rel(), "for the team"
+	if !u.pickerTeam(p) {
+		file, whose = spacefile.Mine.Rel(), "for only you"
 	}
 	line := ""
 	switch {
 	case name != "":
-		line = "icon: " + name + "  ·  " + file
+		line = uiview.UpperFirst(iconWords(name)) + ", " + whose + ", in " + file + "."
 		for _, other := range names {
 			if other != sp.Name && u.SpaceLookOf(other).Icon == name {
-				also := "Also " + other + "'s"
+				also := " Also " + other + "'s"
 				if c := u.SpaceTileColourOf(other); c == u.SpaceTileColourOf(sp.Name) {
 					also += ", in the same " + cmp.Or(kit.SpaceTileColourName(c), "colour")
 				}
-				line += "  ·  " + also
+				line += also + "."
 				break
 			}
 		}
-	case sp.Icon != "":
-		line = "icon: " + sp.Icon + "  ·  " + file
 	case p.teamOff != "":
 		line = p.teamOff
 	default:
-		line = "A pick writes " + file
+		line = "A pick is " + whose + ", in " + file + "."
 	}
-	return u.Area("iconpick:status", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, line).Layout)(gtx)
+	return u.Area("iconpick:status", u.NoteColour(line, theme.TextDim))(gtx)
 }
+
+const (
+	colourDisc unit.Dp = 22
+	colourSlot unit.Dp = 32
+)
 
 func (u *SettingsView) pickerColours(gtx layout.Context, p *IconPicker, sp core.Space) layout.Dimensions {
 	auto := u.SpaceTileAutoColour(sp.Name)
-	autoWords := "Auto"
+	autoTip := "Automatic, from the name"
 	if n := kit.SpaceTileColourName(auto); n != "" {
-		autoWords = "Auto · " + n
+		autoTip = "Automatic, from the name: " + n
 	}
 	set := sp.Colour
 	if _, ok := kit.SpaceTileColourNamed(set); !ok {
 		set = ""
 	}
+	disc := func(c *widget.Clickable, id, swatch, tip string, col color.NRGBA, on bool) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			slot, side := gtx.Dp(colourSlot), gtx.Dp(colourDisc)
+			size := image.Pt(slot, slot)
+			gtx.Constraints = layout.Exact(size)
+			u.TextTip(gtx, id, tip, func(gtx layout.Context) layout.Dimensions {
+				return c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					in := (slot - side) / 2
+					r := image.Rect(in, in, in+side, in+side)
+					kit.FillEllipse(gtx, r, col)
+					if on || c.Hovered() {
+						ring := theme.TextDim
+						if on {
+							ring = theme.Accent
+						}
+						u.Strokes.Rrect(gtx, r.Inset(-gtx.Dp(3)), side, float32(gtx.Dp(2)), ring)
+					}
+					return u.Area(swatch, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: size} })(gtx)
+				})
+			})
+			return layout.Dimensions{Size: size}
+		})
+	}
 	children := []layout.FlexChild{
 		layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, "Colour").Layout),
 		kit.Hspace(12),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.Button(gtx, &p.colours[0], "iconpick-colour:auto", autoWords, set == "")
-		}),
-		kit.Hspace(6),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			side := gtx.Dp(12)
-			kit.FillEllipse(gtx, image.Rectangle{Max: image.Pt(side, side)}, auto)
-			return u.Area("iconpick-colour:auto-swatch", func(gtx layout.Context) layout.Dimensions {
-				return layout.Dimensions{Size: image.Pt(side, side)}
-			})(gtx)
-		}),
+		disc(&p.colours[0], "iconpick-colour:auto", "iconpick-colour:auto-swatch", autoTip, auto, set == ""),
+		kit.Hspace(4),
+		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Automatic").Layout),
 		kit.Hspace(16),
 	}
 	for i, n := range kit.SpaceTileColourNames {
 		col, _ := kit.SpaceTileColourNamed(n)
-		c := &p.colours[i+1]
-		on := set == n
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			side := gtx.Dp(22)
-			gtx.Constraints = layout.Exact(image.Pt(side+gtx.Dp(6), side))
-			return u.TextTip(gtx, "iconpick-colour:"+n, strings.ToUpper(n[:1])+n[1:], func(gtx layout.Context) layout.Dimensions {
-				return c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					r := image.Rectangle{Max: image.Pt(side, side)}
-					kit.FillEllipse(gtx, r, col)
-					if on || c.Hovered() {
-						u.Strokes.Rrect(gtx, r.Inset(-gtx.Dp(2)), side, float32(gtx.Dp(1))*1.5, theme.Text)
-					}
-					return u.Area("iconpick-colour-swatch:"+n, func(gtx layout.Context) layout.Dimensions {
-						return layout.Dimensions{Size: image.Pt(side, side)}
-					})(gtx)
-				})
-			})
-		}))
+		children = append(children, disc(&p.colours[i+1], "iconpick-colour:"+n, "iconpick-colour-swatch:"+n, uiview.UpperFirst(n), col, set == n))
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }
@@ -580,26 +591,26 @@ func iconRowWords(sp core.Space, team, guess, word string) string {
 		switch v {
 		case "", spaceicon.Auto:
 			if guess == "" {
-				return "auto (letters)"
+				return "automatic, its letters"
 			}
-			return "auto (" + guess + ", from " + word + ")"
+			return "automatic, " + iconWords(guess) + " from “" + word + "”"
 		case spaceicon.Letters:
 			return "letters"
 		}
-		return v
+		return iconWords(v)
 	}
-	words := say(sp.Icon)
-	if v := sp.Icon; v == "" || v == spaceicon.Auto || v == spaceicon.Letters {
-		words = strings.ToUpper(words[:1]) + words[1:]
+	words := uiview.UpperFirst(say(sp.Icon))
+	if !sp.IconMine {
+		return words
 	}
-	if sp.IconMine {
-		words += ", for you"
-		if t := say(team); t != say(sp.Icon) {
-			words += "  ·  the team's: " + t
-		}
+	words += ", only for you"
+	if t := say(team); t != say(sp.Icon) {
+		words += ". The team's: " + t
 	}
 	return words
 }
+
+func iconWords(name string) string { return strings.ReplaceAll(name, "-", " ") }
 
 func (u *SettingsView) iconRow(gtx layout.Context, p *SpacePage) {
 	sp := p.Sp
@@ -654,6 +665,7 @@ func (u *SettingsView) iconRow(gtx layout.Context, p *SpacePage) {
 	}
 	guess, word := spaceicon.GuessFrom(sp.Name, u.SpaceNamesNoted())
 	words := iconRowWords(sp, p.S.File.Project.Icon, guess, word)
+	top := p.lookGroup()
 	p.Row(uiview.SetRow{Key: "icon", Keys: []string{"colour"}, Label: "Icon", LineW: line, NoTag: true, Control: func(gtx layout.Context) layout.Dimensions {
 		return flowOnLine(gtx, 8, 4,
 			u.Area("space-icon:tile", func(gtx layout.Context) layout.Dimensions { return u.SpaceTileAt(gtx, sp.Name, 18) }),
@@ -661,4 +673,5 @@ func (u *SettingsView) iconRow(gtx layout.Context, p *SpacePage) {
 			u.smallButton(change, "btn:space-icon-change", "Change…"),
 		)
 	}})
+	p.Items[len(p.Items)-1].Top = top
 }

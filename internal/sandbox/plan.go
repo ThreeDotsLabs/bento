@@ -18,6 +18,7 @@ import (
 const (
 	ToolsDir          = "/opt/bento/tools"
 	HelperDir         = "/opt/bento/bin"
+	InsideEnv         = "BENTO_SANDBOX"
 	Helper            = HelperDir + "/bento-agent"
 	ClaudeDir         = "/opt/bento/claude"
 	CodexDir          = "/opt/bento/codex"

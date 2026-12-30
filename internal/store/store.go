@@ -35,7 +35,7 @@ func (m *Memory) Load() (*core.State, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.data == nil {
-		return core.NewState(), nil
+		return core.NewInstallState(), nil
 	}
 	return decode(m.data)
 }
@@ -163,7 +163,7 @@ func (j *JSON) Load() (*core.State, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		<-read
 		j.saw(nil)
-		return core.NewState(), nil
+		return core.NewInstallState(), nil
 	}
 	if err != nil {
 		<-read
@@ -414,6 +414,7 @@ type Behind struct {
 	synced       bool
 	spare        *core.State
 	took         time.Duration
+	wroteBytes   int
 
 	copyMu sync.Mutex
 	copier *copier
@@ -470,6 +471,12 @@ func (b *Behind) EncodeTook() time.Duration {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.took
+}
+
+func (b *Behind) Wrote() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.wroteBytes
 }
 
 type syncWaiter struct {
@@ -534,9 +541,12 @@ func (b *Behind) drain() {
 		data, seq, synced := b.pending, b.saved, b.synced
 		b.pending, b.synced = nil, false
 		b.mu.Unlock()
-		took, err := b.safeWrite(data, synced)
+		took, size, err := b.safeWrite(data, synced)
 		b.mu.Lock()
 		b.err, b.wrote, b.took = err, seq, took
+		if err == nil {
+			b.wroteBytes = size
+		}
 		b.spare = data
 		waiting := b.waiters[:0]
 		for _, w := range b.waiters {
@@ -554,7 +564,7 @@ func (b *Behind) drain() {
 	b.mu.Unlock()
 }
 
-func (b *Behind) safeWrite(data *core.State, synced bool) (took time.Duration, err error) {
+func (b *Behind) safeWrite(data *core.State, synced bool) (took time.Duration, size int, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("saving the state: %v", r)
@@ -564,9 +574,9 @@ func (b *Behind) safeWrite(data *core.State, synced bool) (took time.Duration, e
 	state, cards, err := b.encode(data)
 	took = time.Since(start)
 	if err != nil {
-		return took, err
+		return took, 0, err
 	}
-	return took, b.write(state, cards, synced)
+	return took, len(state), b.write(state, cards, synced)
 }
 
 func (b *Behind) Wait() error {

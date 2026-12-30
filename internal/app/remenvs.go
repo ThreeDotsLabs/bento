@@ -41,87 +41,88 @@ type RemEnvTokens interface {
 }
 
 type remEnvsRun struct {
-	folders            map[remEnvFolderKey]remenv.FolderCheck
-	folderChange       map[core.ID]remenv.FolderChange
-	linkUp             map[core.ID]bool
-	fullAt, triedAt    map[core.ID]time.Time
-	lightReading       map[core.ID]bool
-	updateWaits        map[core.ID]*remEnvUpdateWait
-	waits              remEnvWaits
-	reach              *reachRuns
-	reachOnce          sync.Once
-	cancelled          map[core.ID]*cancelledStart
-	statesMu           sync.Mutex
-	states             map[core.ID]*remenv.StateBox
-	mcpNames           []string
-	mcpNamesAt         time.Time
-	mcpReading         bool
-	copies             remEnvCopies
-	macDisk            macDisk
-	verified           map[core.ID]remenv.Isolation
-	verifyRuns         map[core.ID]remEnvVerifyRun
-	verifyGen          int
-	firstUpdates       map[core.ID]*remEnvFirstUpdate
-	choreRetry         map[core.ID]func()
-	removeAnyway       map[core.ID]serverAnyway
-	serverAsks         map[core.ID]core.ServerRemoveAsk
-	serverAskSeq       int
-	serverRemovalWaits map[core.ID][]serverRemovalWait
-	serverAccepted     map[core.ID]map[string]bool
-	serverPast         map[core.ID]string
-	serverCancelled    map[core.ID]bool
-	serverHeld         map[core.ID]*quitHeld
-	conversations      map[core.ID]*core.RemEnvConversations
-	goneThere          map[core.ID]map[core.ID]bool
-	serverAskAgain     map[core.ID]map[core.ID]bool
-	prompts            map[core.ID]*convPrompts
-	imageBuilds        map[core.ID]chan struct{}
-	shellStopped       map[core.ID]bool
-	hooksSaid          map[core.ID]bool
-	agentTools         remEnvAgentTools
-	links              linkChecks
-	ownAsks            remEnvOwnAsks
-	mu                 sync.Mutex
-	connect            *remenv.Connecting
-	stopConnect        context.CancelFunc
-	stoppedConnect     *remenv.Connecting
-	asks               []*remEnvQuestion
-	lastAsk            int
-	setups             map[core.ID]*setupRun
-	live               map[core.ID]*remenv.Live
-	config             []remenv.ConfigHost
-	reading            bool
-	read               bool
-	carried            map[string]remEnvCarried
-	tokens             map[string]string
-	removing           map[core.ID]string
-	terms              map[core.ID]*term.Session
-	blocks             remEnvBlocks
-	caps               map[core.ID][]string
-	bytes              map[core.ID]int64
-	ahead              map[string]aheadCopy
-	moves              map[core.ID]*moveEstimate
-	forkCode           map[string]string
-	capped             map[core.ID]map[string]string
-	termBytes          map[core.ID]map[string]int64
-	fronts             map[string]remEnvFront
-	remote             map[core.ID]string
-	paneTerms          map[core.ID]remEnvPaneTerm
-	agentCfg           map[core.ID]string
-	ranGuess           map[core.ID]core.AgentKind
-	guessing           map[core.ID]bool
-	keySums            map[string][32]byte
-	keyGone            map[string]bool
-	stands             map[string]bool
-	watches            map[remEnvWatchKey]*remEnvWatching
-	watchGone          map[core.ID]bool
-	allowSent          map[core.ID]remenv.Allowance
-	noType             map[core.ID]bool
-	copying            bool
-	copyMu             sync.Mutex
-	copiedAt           time.Time
-	settled            map[string]settledCopy
-	chores             map[core.ID]*remEnvChoreRun
+	folders                 map[remEnvFolderKey]remenv.FolderCheck
+	folderChange            map[core.ID]remenv.FolderChange
+	linkUp                  map[core.ID]bool
+	fullAt, triedAt, backAt map[core.ID]time.Time
+	lightReading            map[core.ID]bool
+	answers                 map[core.ID]int
+	updateWaits             map[core.ID]*remEnvUpdateWait
+	waits                   remEnvWaits
+	reach                   *reachRuns
+	reachOnce               sync.Once
+	cancelled               map[core.ID]*cancelledStart
+	statesMu                sync.Mutex
+	states                  map[core.ID]*remenv.StateBox
+	mcpNames                []string
+	mcpNamesAt              time.Time
+	mcpReading              bool
+	copies                  remEnvCopies
+	macDisk                 macDisk
+	verified                map[core.ID]remenv.Isolation
+	verifyRuns              map[core.ID]remEnvVerifyRun
+	verifyGen               int
+	firstUpdates            map[core.ID]*remEnvFirstUpdate
+	choreRetry              map[core.ID]func()
+	removeAnyway            map[core.ID]serverAnyway
+	serverAsks              map[core.ID]core.ServerRemoveAsk
+	serverAskSeq            int
+	serverRemovalWaits      map[core.ID][]serverRemovalWait
+	serverAccepted          map[core.ID]map[string]bool
+	serverPast              map[core.ID]string
+	serverCancelled         map[core.ID]bool
+	serverHeld              map[core.ID]*quitHeld
+	conversations           map[core.ID]*core.RemEnvConversations
+	goneThere               map[core.ID]map[core.ID]bool
+	serverAskAgain          map[core.ID]map[core.ID]bool
+	prompts                 map[core.ID]*convPrompts
+	imageBuilds             map[core.ID]chan struct{}
+	shellStopped            map[core.ID]bool
+	hooksSaid               map[core.ID]bool
+	agentTools              remEnvAgentTools
+	links                   linkChecks
+	ownAsks                 remEnvOwnAsks
+	mu                      sync.Mutex
+	connect                 *remenv.Connecting
+	stopConnect             context.CancelFunc
+	stoppedConnect          *remenv.Connecting
+	asks                    []*remEnvQuestion
+	lastAsk                 int
+	setups                  map[core.ID]*setupRun
+	live                    map[core.ID]*remenv.Live
+	config                  []remenv.ConfigHost
+	reading                 bool
+	read                    bool
+	carried                 map[string]remEnvCarried
+	tokens                  map[string]string
+	removing                map[core.ID]string
+	terms                   map[core.ID]*term.Session
+	blocks                  remEnvBlocks
+	caps                    map[core.ID][]string
+	bytes                   map[core.ID]int64
+	ahead                   map[string]aheadCopy
+	moves                   map[core.ID]*moveEstimate
+	forkCode                map[string]string
+	capped                  map[core.ID]map[string]string
+	termBytes               map[core.ID]map[string]int64
+	fronts                  map[string]remEnvFront
+	remote                  map[core.ID]string
+	paneTerms               map[core.ID]remEnvPaneTerm
+	agentCfg                map[core.ID]string
+	ranGuess                map[core.ID]core.AgentKind
+	guessing                map[core.ID]bool
+	keySums                 map[string][32]byte
+	keyGone                 map[string]bool
+	stands                  map[string]bool
+	watches                 map[remEnvWatchKey]*remEnvWatching
+	watchGone               map[core.ID]bool
+	allowSent               map[core.ID]remenv.Allowance
+	noType                  map[core.ID]bool
+	copying                 bool
+	copyMu                  sync.Mutex
+	copiedAt                time.Time
+	settled                 map[string]settledCopy
+	chores                  map[core.ID]*remEnvChoreRun
 }
 
 type remEnvPaneTerm struct {
@@ -142,7 +143,7 @@ type remEnvAnswer struct {
 
 func (a *App) remEnvsState() *remEnvsRun {
 	if a.RemEnvs.run == nil {
-		a.RemEnvs.run = &remEnvsRun{folders: map[remEnvFolderKey]remenv.FolderCheck{}, folderChange: map[core.ID]remenv.FolderChange{}, setups: map[core.ID]*setupRun{}, live: map[core.ID]*remenv.Live{}, carried: map[string]remEnvCarried{}, tokens: map[string]string{}, removing: map[core.ID]string{}, terms: map[core.ID]*term.Session{}, caps: map[core.ID][]string{}, bytes: map[core.ID]int64{}, remote: map[core.ID]string{}, paneTerms: map[core.ID]remEnvPaneTerm{}, agentCfg: map[core.ID]string{}, ranGuess: map[core.ID]core.AgentKind{}, guessing: map[core.ID]bool{}, noType: map[core.ID]bool{}, linkUp: map[core.ID]bool{}, fullAt: map[core.ID]time.Time{}, triedAt: map[core.ID]time.Time{}, lightReading: map[core.ID]bool{}}
+		a.RemEnvs.run = &remEnvsRun{folders: map[remEnvFolderKey]remenv.FolderCheck{}, folderChange: map[core.ID]remenv.FolderChange{}, setups: map[core.ID]*setupRun{}, live: map[core.ID]*remenv.Live{}, carried: map[string]remEnvCarried{}, tokens: map[string]string{}, removing: map[core.ID]string{}, terms: map[core.ID]*term.Session{}, caps: map[core.ID][]string{}, bytes: map[core.ID]int64{}, remote: map[core.ID]string{}, paneTerms: map[core.ID]remEnvPaneTerm{}, agentCfg: map[core.ID]string{}, ranGuess: map[core.ID]core.AgentKind{}, guessing: map[core.ID]bool{}, noType: map[core.ID]bool{}, linkUp: map[core.ID]bool{}, fullAt: map[core.ID]time.Time{}, triedAt: map[core.ID]time.Time{}, backAt: map[core.ID]time.Time{}, answers: map[core.ID]int{}, lightReading: map[core.ID]bool{}}
 	}
 	return a.RemEnvs.run
 }
@@ -463,6 +464,7 @@ func (a *App) remEnvRemoved(ev core.RemEnvRemoved) {
 	delete(h.linkUp, ev.ID)
 	delete(h.fullAt, ev.ID)
 	delete(h.triedAt, ev.ID)
+	delete(h.backAt, ev.ID)
 	a.forgetLinkSpeeds(ev.ID)
 	if s := h.setups[ev.ID]; s != nil {
 		s.cancel()

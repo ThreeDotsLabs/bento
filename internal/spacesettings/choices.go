@@ -19,38 +19,39 @@ type Choice struct {
 }
 
 var choices = map[string][]Choice{
-	"sandbox.runs-in":           {{"vm", "Private VM"}, {"docker", "Docker"}, {"mac", "Mac sandbox"}, {"none", "No sandbox"}},
-	"sandbox.network":           {{ListedAddresses, "HTTPS to listed addresses"}, {"listed", "HTTPS and listed ports"}, {"no-local", "Internet"}, {"open", "Internet and your Mac's ports"}, {"host", "Host"}},
-	"sandbox.docker":            {{"none", "None"}, {"socket", macDockerWords}},
-	"sandbox.git":               {{"hidden", "Hidden"}, {"read-only", "Read-only"}, {"commit", "Read and write"}},
-	"sandbox.worktrees":         {{"hidden", "Hidden"}, {"read", "Read-only"}, {"write", "Read and write"}},
-	"sandbox.home":              {{"none", "Nothing"}, {"shared", "Copy of ~/.claude"}, {"live", "~/.claude, live"}},
-	"sandbox.skills":            {{"off", "Off"}, {"read", "Read-only"}, {"write", "Read and write"}},
-	"sandbox.tools":             {{"off", "Off"}, {"space", "On"}, {"all", "On, and every other space known and seen"}},
-	"sandbox.allow-sudo":        {{"false", "Off"}, {"true", "On"}},
-	"sandbox.image.own-claude":  {{"false", "Off"}, {"true", "On"}},
-	"mcp.through":               {{"bento", "bento"}, {"agent", "The agent"}},
-	"mcp.servers.*.through":     {{"bento", "bento"}, {"agent", "The agent"}},
-	"mcp.read-only":             ruleChoices,
-	"mcp.not-marked":            ruleChoices,
-	"mcp.destructive":           ruleChoices,
-	"mcp.servers.*.read-only":   ruleChoices,
-	"mcp.servers.*.not-marked":  ruleChoices,
-	"mcp.servers.*.destructive": ruleChoices,
-	"mcp.servers.*.tools.*":     ruleChoices,
-	"colour":                    {{"auto", "Auto"}, {"blue", "Blue"}, {"indigo", "Indigo"}, {"purple", "Purple"}, {"magenta", "Magenta"}, {"pink", "Pink"}, {"orange", "Orange"}, {"brown", "Brown"}, {"teal", "Teal"}, {"mint", "Mint"}, {"forest", "Forest"}},
-	"agent.effort":              {{"low", "Low"}, {"medium", "Medium"}, {"high", "High"}, {"xhigh", "Extra high"}, {"max", "Max"}},
-	"mac.agent-tools":           {{"false", "Off"}, {"true", "On"}},
-	core.RepoTrustKey:           {{core.RepoTrustRestricted, "Restricted"}, {core.RepoTrustTrusted, "Trusted"}},
-	"mac.scripts.*":             scriptChoices,
-	"mac.scripts.*.*":           scriptChoices,
+	"sandbox.runs-in":            {{"vm", "Private VM"}, {"docker", "Docker"}, {"mac", "Mac sandbox"}, {"none", "No sandbox"}},
+	"sandbox.network":            {{ListedAddresses, "HTTPS to listed addresses"}, {"listed", "HTTPS and listed ports"}, {"no-local", "Internet"}, {"open", "Internet and your Mac's ports"}, {"host", "Host"}},
+	"sandbox.docker":             {{"none", "None"}, {"socket", macDockerWords}},
+	"sandbox.git":                {{"hidden", "Hidden"}, {"read-only", "Read-only"}, {"commit", "Read and write"}},
+	"sandbox.worktrees":          {{"hidden", "Hidden"}, {"read", "Read-only"}, {"write", "Read and write"}},
+	"sandbox.home":               {{"none", "Nothing"}, {"shared", "Copy of ~/.claude"}, {"live", "~/.claude, live"}},
+	"sandbox.skills":             {{"off", "Off"}, {"read", "Read-only"}, {"write", "Read and write"}},
+	"sandbox.tools":              {{"off", "Off"}, {"space", "On"}, {"all", "On, and every other space known and seen"}},
+	"sandbox.allow-sudo":         {{"false", "Off"}, {"true", "On"}},
+	"sandbox.edits-and-commands": {{"ask", "Ask"}, {"allow", "Allow"}},
+	"sandbox.image.own-claude":   {{"false", "Off"}, {"true", "On"}},
+	"mcp.through":                {{"bento", "bento"}, {"agent", "The agent"}},
+	"mcp.servers.*.through":      {{"bento", "bento"}, {"agent", "The agent"}},
+	"mcp.read-only":              ruleChoices,
+	"mcp.not-marked":             ruleChoices,
+	"mcp.destructive":            ruleChoices,
+	"mcp.servers.*.read-only":    ruleChoices,
+	"mcp.servers.*.not-marked":   ruleChoices,
+	"mcp.servers.*.destructive":  ruleChoices,
+	"mcp.servers.*.tools.*":      ruleChoices,
+	"colour":                     {{"auto", "Auto"}, {"blue", "Blue"}, {"indigo", "Indigo"}, {"purple", "Purple"}, {"magenta", "Magenta"}, {"pink", "Pink"}, {"orange", "Orange"}, {"brown", "Brown"}, {"teal", "Teal"}, {"mint", "Mint"}, {"forest", "Forest"}},
+	"agent.effort":               {{"low", "Low"}, {"medium", "Medium"}, {"high", "High"}, {"xhigh", "Extra high"}, {"max", "Max"}},
+	"mac.agent-tools":            {{"false", "Off"}, {"true", "On"}},
+	core.RepoTrustKey:            {{core.RepoTrustRestricted, "Restricted"}, {core.RepoTrustTrusted, "Trusted"}},
+	"mac.scripts.*":              scriptChoices,
+	"mac.scripts.*.*":            scriptChoices,
 }
 
 const ListedAddresses = "{internet: listed-addresses}"
 
 var scriptChoices = []Choice{{ScriptNever, "Doesn't run"}, {ScriptAsks, "Asks first"}, {ScriptAllowed, "Allowed"}}
 
-var ruleChoices = []Choice{{"off", "Off"}, {"asks", "Asks"}, {"runs", "Runs"}}
+var ruleChoices = []Choice{{"off", "Off"}, {"asks", "Ask"}, {"runs", "Allow"}}
 
 func (r Row) Choices() []Choice { return choices[r.Key] }
 
@@ -128,6 +129,41 @@ func listWords(text string) string {
 		return text
 	}
 	return strings.Join(items, ", ")
+}
+
+func PlainWords(text string) string {
+	if !strings.HasPrefix(text, "[") && !strings.HasPrefix(text, "{") {
+		return text
+	}
+	var doc yaml.Node
+	if yaml.Unmarshal([]byte(text), &doc) != nil || len(doc.Content) != 1 {
+		return text
+	}
+	if w := nodeWords(doc.Content[0]); w != "" {
+		return w
+	}
+	return "none"
+}
+
+func nodeWords(n *yaml.Node) string {
+	var parts []string
+	switch n.Kind {
+	case yaml.SequenceNode:
+		sep := ", "
+		for _, c := range n.Content {
+			if c.Kind != yaml.ScalarNode {
+				sep = " · "
+			}
+			parts = append(parts, nodeWords(c))
+		}
+		return strings.Join(parts, sep)
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			parts = append(parts, n.Content[i].Value+": "+nodeWords(n.Content[i+1]))
+		}
+		return strings.Join(parts, ", ")
+	}
+	return n.Value
 }
 
 func (r Row) Takes(text string) string {

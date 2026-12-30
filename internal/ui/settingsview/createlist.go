@@ -111,11 +111,11 @@ func (u *SettingsView) CreateList(gtx layout.Context, f core.CreateFront, n core
 	}
 	narrow := gtx.Constraints.Max.X < gtx.Dp(narrowHead)
 	children := []layout.FlexChild{
-		layout.Rigid(u.startHeadRow("create-head:"+id, !running && failed, title, colour, func(gtx layout.Context) layout.Dimensions {
+		layout.Rigid(u.startHeadRow("create-head:"+id, startMarkOf(!running && failed, false, false), title, colour, func(gtx layout.Context) layout.Dimensions {
 			if right == "" || narrow {
 				return layout.Dimensions{}
 			}
-			return kit.LabelledBox("create-when:"+id, u.Label(theme.FontMono, theme.TextSize, rightInk, right).Layout)(gtx)
+			return kit.LabelledBox("create-when:"+id, u.Label(theme.Digits(theme.FontUI), theme.TextSize, rightInk, right).Layout)(gtx)
 		})),
 	}
 	if say := strings.TrimSpace(n.Body); !running && say != "" {
@@ -130,7 +130,7 @@ func (u *SettingsView) CreateList(gtx layout.Context, f core.CreateFront, n core
 	children = append(children, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: 28}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			if narrow && right != "" {
-				return kit.LabelledBox("create-when:"+id, u.Label(theme.FontUI, theme.TextSizeSmall, rightInk, right).Layout)(gtx)
+				return kit.LabelledBox("create-when:"+id, u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, rightInk, right).Layout)(gtx)
 			}
 			return u.cutSubLine(gtx, "create-sub:"+id, sub)
 		})
@@ -143,7 +143,7 @@ func (u *SettingsView) CreateList(gtx layout.Context, f core.CreateFront, n core
 	}
 	if strings.TrimSpace(typed) != "" {
 		children = append(children, kit.Vspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, "typed: "+typed+" · "+agentName+" gets it once it's up")
+			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "typed: "+typed+" · "+agentName+" gets it once it's up")
 			l.MaxLines = 2
 			return layout.Inset{Left: 28}.Layout(gtx, kit.LabelledBox("create-typed:"+id, l.Layout))
 		}))
@@ -283,14 +283,23 @@ func (u *SettingsView) createButtons(st *CreateListState, n core.Notice, p *core
 	}
 }
 
-func (u *SettingsView) startHeadRow(id string, stopped bool, title string, colour kit.Colour, right layout.Widget) layout.Widget {
+func (u *SettingsView) startHeadRow(id string, mark startMark, title string, colour kit.Colour, right layout.Widget) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if stopped {
-					return uiview.SbIcon(u.SbIcons().Cross, SbRed(), 18)(gtx)
-				}
-				return u.Spinner(theme.Accent)(gtx)
+				side := gtx.Dp(18)
+				gtx.Constraints = layout.Exact(image.Pt(side, side))
+				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					switch mark {
+					case startFailed:
+						return kit.FailMark(gtx, gtx.Dp(18))
+					case startCancelled:
+						return kit.SmallIconColour(gtx, u.Icons().Held, 18, theme.TextDim)
+					case startWaits:
+						return kit.WaitsDot(gtx)
+					}
+					return u.Spinner(theme.Accent)(gtx)
+				})
 			}),
 			kit.Hspace(10),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

@@ -308,9 +308,7 @@ func (u *FindView) folderList(gtx layout.Context, s *Search) {
 						}),
 						kit.Hspace(theme.PadSmall),
 						layout.Flexed(1, u.Area("field:"+s.id+"-folder", func(gtx layout.Context) layout.Dimensions {
-							es := u.Editor(&p.ed, "Type a folder's name")
-							es.Font = theme.FontMono
-							return es.Layout(gtx)
+							return u.FieldEditor(u.Editor(&p.ed, "Type a folder's name"), kit.FieldCodeAsked)(gtx)
 						})),
 					)
 				})

@@ -12,7 +12,6 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
-	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
 func sinceDay(at, now time.Time) string {
@@ -36,22 +35,22 @@ func onDay(at, now time.Time) string {
 func (u *UI) scriptState(sp core.Space, sc core.Script, now time.Time) (state, way string) {
 	st := u.state.Sandboxing
 	if sc.Mine {
-		return "Runs without asking: a script of yours never asks", ""
+		return "Runs without asking: a script of yours never asks.", ""
 	}
 	if at, ok := st.Allows(sp.Repo(), sc.Kind, sc.Text); ok {
-		return "Allowed" + sinceDay(at, now) + " · asks again if its text changes", "stop"
+		return "Allowed" + sinceDay(at, now) + ". It asks again if its text changes.", "stop"
 	}
 	if at, ok := sandboxGrant(st, sp, sc); ok {
-		return "Allowed" + sinceDay(at, now) + " · asks again if its text changes", "stop"
+		return "Allowed" + sinceDay(at, now) + ". It asks again if its text changes.", "stop"
 	}
 	r := st.Refusal(sp.Repo(), sc.Kind, sc.Text)
 	switch {
 	case r.Never:
-		return "Not run: you said Turn Off in " + sp.Name + " " + onDay(r.At, now) + " · it doesn't run, and doesn't ask", "again"
+		return "Not run: you said Turn Off in " + sp.Name + " " + onDay(r.At, now) + ". It doesn't run, and doesn't ask.", "again"
 	case r.Count > 0:
-		return "Not run: you said Don't Allow " + onDay(r.At, now) + " · it asks again the next time", ""
+		return "Not run: you said Don't Allow " + onDay(r.At, now) + ". It asks again the next time.", ""
 	}
-	return "Not asked yet · asks the first time it would run, " + scriptWhere(sc.Kind), ""
+	return "Not asked yet. It asks the first time it would run, " + scriptWhere(sc.Kind) + ".", ""
 }
 
 func sandboxGrant(st core.SandboxSettings, sp core.Space, sc core.Script) (time.Time, bool) {
@@ -100,9 +99,9 @@ func (u *UI) ScriptRow(gtx layout.Context, p *settingsview.SpacePage, sc core.Sc
 			u.sink.Push(core.AskScriptAgain{Repo: sp.Repo(), Hash: sc.Hash()})
 		}
 	}
-	label := sc.Kind.Label()
+	what := sc.Kind.Label()
 	if sc.Name != "" {
-		label += " · " + sc.Name
+		what += ": " + sc.Name
 	}
 	src, word, file := spacesettings.Team, spacesettings.Team.Pill(), spacefile.Project
 	if sc.Mine {
@@ -113,43 +112,38 @@ func (u *UI) ScriptRow(gtx layout.Context, p *settingsview.SpacePage, sc core.Sc
 	if sc.Mine {
 		head = "Yours, in " + spacefile.LocalName
 	}
-	row := settingsview.LookRow{ID: "script:" + id, Label: label, Sub: sc.Key,
-		Control: func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(520))
-			return u.Area("script-text:"+id, func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, sc.Text)
-				l.MaxLines = 0
-				return layout.Inset{Top: 3}.Layout(gtx, l.Layout)
-			})(gtx)
-		},
+	row := settingsview.RunsRow{ID: "script-row:" + id, TextID: "script-text:" + id, StateID: "script-state:" + id,
+		Icon: scriptIcon(sc.Kind), Text: sc.Text, What: what + ".", State: state,
 		Word: func(gtx layout.Context) layout.Dimensions {
 			return u.SourceWord(gtx, "script-word:"+string(sp.ID)+":"+id, "script-tag:"+id+":"+sourceWord(src), word, func() []menus.MenuItem {
 				return []menus.MenuItem{
-					{Id: "script-word-head:" + id, Label: head, Disabled: true},
+					{Id: "script-word-head:" + id, Label: head, Line: sc.Key, Disabled: true, Info: true},
 					{Id: "btn:script-open:" + id, Label: "Open " + filepath.Base(path), Action: func() { u.OpenInBento(path, 0) }},
 				}
 			})
 		},
-		LineW: func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, u.Area("script-state:"+id, u.NoteColour(state, theme.TextDim))),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					switch way {
-					case "stop":
-						return layout.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return u.RevokeButton(gtx, c, "btn:script-"+way+":"+id)
-						})
-					case "again":
-						return layout.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return u.SmallButton(gtx, c, "btn:script-"+way+":"+id, "Ask Again", false)
-						})
-					}
-					return layout.Dimensions{}
-				}),
-			)
-		},
 	}
-	return u.Area("script-row:"+id, func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, row) })
+	switch way {
+	case "stop":
+		row.Action = func(gtx layout.Context) layout.Dimensions { return u.RevokeButton(gtx, c, "btn:script-"+way+":"+id) }
+	case "again":
+		row.Action = func(gtx layout.Context) layout.Dimensions {
+			return u.Button(gtx, c, "btn:script-"+way+":"+id, "Ask Again", false)
+		}
+	}
+	return func(gtx layout.Context) layout.Dimensions { return u.RunsRowView(gtx, row) }
+}
+
+func scriptIcon(k core.ScriptKind) string {
+	switch k {
+	case core.ScriptOnCreate, core.ScriptOnRemove:
+		return "git-fork"
+	case core.ScriptAgent:
+		return "robot"
+	case core.ScriptAccountKey:
+		return "key"
+	}
+	return "terminal-window"
 }
 
 func sourceWord(s spacesettings.Source) string {
@@ -157,10 +151,6 @@ func sourceWord(s spacesettings.Source) string {
 		return "you"
 	}
 	return "team"
-}
-
-func (u *UI) ScriptNoneRow(k core.ScriptKind) layout.Widget {
-	return u.ScriptInfoRow("scripts."+string(k), k.Label(), "None", "")
 }
 
 func (u *UI) ScriptInfoRow(id, label, value, help string) layout.Widget {

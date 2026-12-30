@@ -69,6 +69,8 @@ type rankInput struct {
 	whitespace map[string]bool
 	headers    map[string]string
 	untouched  map[string]time.Time
+	stamps     map[string]string
+	unsure     bool
 }
 
 func (in *rankInput) rank(s reviewSetup) review.Insights {
@@ -110,6 +112,15 @@ func worktreeInput(fsys files.FS, ctx context.Context, r git.Repo, dir string, c
 	in := &rankInput{files: files, attributes: repo.attributes, history: repo.history, headers: map[string]string{}, untouched: map[string]time.Time{}}
 	in.hashes, _ = gitdiff.DiffHashes(fsys, ctx, r, dir, ch)
 	in.whitespace, _ = gitdiff.WhitespaceOnly(ctx, r, files)
+	var unknown []string
+	for _, f := range files {
+		if f.Kind != gitdiff.Deleted && (f.Binary || in.hashes[f.Path] == "") {
+			unknown = append(unknown, f.Path)
+		}
+	}
+	var err error
+	in.stamps, err = gitdiff.DiskStamps(fsys, dir, unknown)
+	in.unsure = err != nil
 	for _, f := range files {
 		if f.Kind != gitdiff.Deleted {
 			if h := review.GeneratedHeader(fsys, dir, f.Path); h != "" {
@@ -208,13 +219,26 @@ func (a *App) rerank(root string) {
 			continue
 		}
 		a.branches.mu.Lock()
-		in := a.branches.get(id).rank
+		in, all := a.branches.get(id).rank, a.branches.get(id).all.rank
 		a.branches.mu.Unlock()
 		jobs = append(jobs, job{in, path, func(in *rankInput, ins review.Insights) {
 			a.branches.mu.Lock()
 			defer a.branches.mu.Unlock()
 			if e := a.branches.get(id); e.rank == in && gen >= e.rankedGen {
 				e.insights, e.rankedGen = ins, gen
+				if e.all.rank == in {
+					e.all.insights, e.all.rankedGen = ins, gen
+				}
+			}
+		}})
+		if all == nil || all == in {
+			continue
+		}
+		jobs = append(jobs, job{all, path, func(in *rankInput, ins review.Insights) {
+			a.branches.mu.Lock()
+			defer a.branches.mu.Unlock()
+			if e := a.branches.get(id); e.all.rank == in && gen >= e.all.rankedGen {
+				e.all.insights, e.all.rankedGen = ins, gen
 			}
 		}})
 	}

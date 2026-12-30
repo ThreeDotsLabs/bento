@@ -81,7 +81,10 @@ func (u *UI) noticeLineKeys(gtx layout.Context, n core.Notice, b *shipview.Notic
 
 func (u *UI) noticeSheetKeys(gtx layout.Context, n core.Notice, b *shipview.NoticeButtons, a *asksheet.Ask) {
 	id := noticeStopID(n.ID)
-	btns := make([]balloonBtn, 0, 3)
+	btns := make([]balloonBtn, 0, 5)
+	if n.Kind == core.SuggestionKind && n.Open != nil {
+		btns = append(btns, balloonBtn{id: "docs", word: n.OpenLabel, inWords: true, press: b.Open.Click})
+	}
 	if len(a.Dots) > 0 {
 		btns = append(btns, balloonBtn{id: "dots", word: balloonDotsWord, menu: b.Sheet.DotsMenu()})
 	}
@@ -198,7 +201,7 @@ func (u *UI) balloonChordAction() keymap.Action {
 	switch {
 	case !term:
 		return keymap.BalloonKeys
-	case u.askInFront(pane), u.balloonKeys.askJustLeft(pane, u.now, u.frameN):
+	case u.turnBarWouldTake(pane), u.askInFront(pane), u.balloonKeys.askJustLeft(pane, u.now, u.frameN):
 		return ""
 	}
 	return keymap.PromptKeys

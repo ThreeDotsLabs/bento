@@ -26,7 +26,7 @@ const (
 )
 
 func (k ApprovalKind) Ships() bool {
-	return k == KindCommit || k == KindPull || k == KindPush || k == KindOpenPR || k == KindMergeOn || k == KindShipReply
+	return k == KindNewBranch || k == KindCommit || k == KindPull || k == KindPush || k == KindOpenPR || k == KindMergeOn || k == KindShipReply
 }
 
 type PullVerdict string
@@ -83,7 +83,7 @@ func (a *applier) pullAfterRun(c ShipPullAfterRun) error {
 		switch it.Result {
 		case ResultFailed, ResultNotRun:
 			it.Result, it.Error, it.Note, it.Out, it.Output, it.Progress, it.FailFacts = ResultPending, "", "", nil, "", nil, ""
-			it.NoRetry, it.RetryWhy, it.StageAgain = false, "", ""
+			it.NoRetry, it.RetryWhy, it.StageAgain, it.Way = false, "", "", ""
 		}
 	}
 	card.State, card.Until, card.Delivered, card.Decided = CardPending, time.Time{}, false, time.Time{}
@@ -156,6 +156,7 @@ type ShipStep struct {
 	BaseRef      string `json:"baseRef,omitempty"`
 	BaseRepo     string `json:"baseRepo,omitempty"`
 	Worktree     ID     `json:"worktree,omitempty"`
+	PushesTo     string `json:"pushesTo,omitempty"`
 
 	Head        string           `json:"head,omitempty"`
 	Commits     []ShipCommit     `json:"commits,omitempty"`
@@ -176,6 +177,9 @@ type ShipStep struct {
 	RolledBack  []RolledBack     `json:"rolledBack,omitempty"`
 	Unticked    []string         `json:"unticked,omitempty"`
 	MergeHead   string           `json:"mergeHead,omitempty"`
+
+	From       string       `json:"from,omitempty"`
+	NewTargets []PushChoice `json:"newTargets,omitempty"`
 
 	Target     PushTarget     `json:"target,omitzero"`
 	Targets    []PushChoice   `json:"targets,omitempty"`
@@ -293,27 +297,30 @@ const (
 type FactKind string
 
 const (
-	FactSecret     FactKind = "secret"
-	FactNotTheirs  FactKind = "not_written_by_agent"
-	FactLFS        FactKind = "lfs"
-	FactBigFile    FactKind = "big_file"
-	FactSubmodule  FactKind = "submodule"
-	FactHeldBack   FactKind = "held_back"
-	FactIdentity   FactKind = "identity"
-	FactWaits      FactKind = "waits"
-	FactOwnRepo    FactKind = "own_repo"
-	FactMoved      FactKind = "moved"
-	FactOverwrite  FactKind = "overwrite"
-	FactOthersPR   FactKind = "someone_elses_pr"
-	FactRemEnv     FactKind = "host"
-	FactPRForHead  FactKind = "pr_for_head"
-	FactBypass     FactKind = "bypass"
-	FactDraftPR    FactKind = "draft"
-	FactQueue      FactKind = "merge_queue"
-	FactAsked      FactKind = "agent_asked"
-	FactDraftOffer FactKind = "draft_offer"
-	FactRefused    FactKind = "refused"
-	FactAgentWorks FactKind = "agent_works"
+	FactSecret      FactKind = "secret"
+	FactNotTheirs   FactKind = "not_written_by_agent"
+	FactLFS         FactKind = "lfs"
+	FactBigFile     FactKind = "big_file"
+	FactSubmodule   FactKind = "submodule"
+	FactHeldBack    FactKind = "held_back"
+	FactIdentity    FactKind = "identity"
+	FactNoIdentity  FactKind = "no_identity"
+	FactWaits       FactKind = "waits"
+	FactFirstCommit FactKind = "first_commit"
+	FactIgnored     FactKind = "ignored"
+	FactOwnRepo     FactKind = "own_repo"
+	FactMoved       FactKind = "moved"
+	FactOverwrite   FactKind = "overwrite"
+	FactOthersPR    FactKind = "someone_elses_pr"
+	FactRemEnv      FactKind = "host"
+	FactPRForHead   FactKind = "pr_for_head"
+	FactBypass      FactKind = "bypass"
+	FactDraftPR     FactKind = "draft"
+	FactQueue       FactKind = "merge_queue"
+	FactAsked       FactKind = "agent_asked"
+	FactDraftOffer  FactKind = "draft_offer"
+	FactRefused     FactKind = "refused"
+	FactAgentWorks  FactKind = "agent_works"
 )
 
 type FactOffer string
@@ -323,6 +330,7 @@ const (
 	OfferUntickFile   FactOffer = "untick_file"
 	OfferNotASecret   FactOffer = "not_a_secret"
 	OfferTakeNewer    FactOffer = "take_newer"
+	OfferSetIdentity  FactOffer = "set_identity"
 )
 
 type RowFact struct {
@@ -335,6 +343,8 @@ type RowFact struct {
 	Key      string    `json:"key,omitempty"`
 	Offer    FactOffer `json:"offer,omitempty"`
 	No       bool      `json:"no,omitempty"`
+	Saving   bool      `json:"-"`
+	Failed   string    `json:"failed,omitempty"`
 	Unticked bool      `json:"unticked,omitempty"`
 }
 
@@ -370,6 +380,7 @@ type MergeFacts struct {
 	Draft        bool      `json:"draft,omitempty"`
 	Asked        MergeWhen `json:"asked,omitempty"`
 	PRWords      PRWords   `json:"prWords,omitzero"`
+	Unread       bool      `json:"unread,omitempty"`
 }
 
 type MergeOption struct {
@@ -407,6 +418,10 @@ func (m MergeFacts) Options() []MergeOption {
 	}
 	if m.Draft && now.Off == "" {
 		now.Off = "a draft " + m.PRWords.PR() + " cannot be merged"
+	}
+	if m.Unread {
+		ready.Off = "needs a " + m.PRWords.SiteName() + " sign-in"
+		now.Off = ready.Off
 	}
 	return []MergeOption{leave, ready, now}
 }
@@ -543,6 +558,14 @@ func (it ApprovalItem) Bypasses() bool {
 	return it.Step.Merge.bypassOffered()
 }
 
+func (it ApprovalItem) mergeUnread() bool {
+	return it.Step != nil && it.Step.Merge != nil && it.Step.Merge.Unread
+}
+
+func (c ApprovalCard) MergeUnread() bool {
+	return c.Open() && slices.ContainsFunc(c.Items, ApprovalItem.mergeUnread)
+}
+
 func (m MergeFacts) bypassOffered() bool {
 	return len(m.Required) > 0 && m.YouCanBypass && !m.Draft
 }
@@ -580,6 +603,64 @@ type SetDiskBlobs struct {
 type NotASecret struct {
 	WorktreeID ID
 	Key        string
+}
+
+type SaveGitIdentity struct {
+	WorktreeID  ID
+	Name, Email string
+}
+
+type SaveGitIdentityRequested struct {
+	WorktreeID  ID
+	Name, Email string
+}
+
+func (SaveGitIdentityRequested) isEvent() {}
+
+type SetCommitIdentity struct {
+	WorktreeID ID
+	Identity   string
+}
+
+type GitIdentityNotSaved struct {
+	WorktreeID ID
+	Why        string
+}
+
+func IdentityFact(identity string) RowFact {
+	if identity == "" {
+		return RowFact{Kind: FactNoIdentity, Warn: true, Offer: OfferSetIdentity, Text: "Git has no name and email here to commit as."}
+	}
+	return RowFact{Kind: FactIdentity, Text: "Committed as " + identity}
+}
+
+func (a *applier) identityFacts(wt ID, to func(f RowFact, step *ShipStep) RowFact) {
+	for i := range a.s.Approvals {
+		card := &a.s.Approvals[i]
+		if card.ShipFor() != wt || !card.Open() {
+			continue
+		}
+		for j := range card.Items {
+			it := &card.Items[j]
+			k := slices.IndexFunc(it.Facts, func(f RowFact) bool { return f.Kind == FactNoIdentity })
+			if k < 0 {
+				continue
+			}
+			if it.Step != nil {
+				step := *it.Step
+				it.Step = &step
+			}
+			it.Facts = slices.Clone(it.Facts)
+			it.Facts[k] = to(it.Facts[k], it.Step)
+			a.emit(ApprovalsChanged{card.ID})
+		}
+	}
+}
+
+func (c ApprovalCard) LacksIdentity() bool {
+	return slices.ContainsFunc(c.CommitSteps(), func(it ApprovalItem) bool {
+		return slices.ContainsFunc(it.Facts, func(f RowFact) bool { return f.Kind == FactNoIdentity })
+	})
 }
 
 type ReadCardAgain struct{ CardID ID }
@@ -622,7 +703,7 @@ func PullResolvePrompt(it ApprovalItem, word string) string {
 	for _, c := range it.Step.Overwrites {
 		n += 1 + len(c.Brings)
 	}
-	return fmt.Sprintf("%s has %d %s this branch lacks, and git expects conflicts with the work here in %s. "+
+	return fmt.Sprintf("%s has %d %s not on this branch, and git expects conflicts with the work here in %s. "+
 		"Rebase onto %s here and resolve them yourself: update_worktree won't do this rebase (its update brings the base, and where that conflicts it stages %q, a new %s tab). "+
 		"git rebase %s doesn't stop before a file git ignores would be written over: read git status --ignored first. Commit the uncommitted changes first. Resolve the conflicts, run what checks the change, then propose it again on your card.",
 		t, n, plural(n, "commit"), strings.Join(it.Step.Pull.Files, ", "), t, "Fix conflicts in "+it.Step.Target.Branch+" with "+word, word, t)
@@ -725,6 +806,7 @@ func (c ApprovalCard) ShipRolledBackOf() []RolledBack {
 type UndoCommit struct {
 	WorktreeID ID
 	OID        string
+	Pins       *DraftPins
 }
 
 type PinRequested struct {
@@ -739,6 +821,7 @@ type CardReadAgainRequested struct{ CardID ID }
 type UndoCommitRequested struct {
 	WorktreeID ID
 	OID        string
+	Pins       *DraftPins
 }
 
 func (TakeNewerOnDisk) isCommand()       {}
@@ -746,6 +829,9 @@ func (TickStepFiles) isCommand()         {}
 func (PinFiles) isCommand()              {}
 func (SetDiskBlobs) isCommand()          {}
 func (NotASecret) isCommand()            {}
+func (SaveGitIdentity) isCommand()       {}
+func (GitIdentityNotSaved) isCommand()   {}
+func (SetCommitIdentity) isCommand()     {}
 func (ReadCardAgain) isCommand()         {}
 func (MarkCardStale) isCommand()         {}
 func (ShipRemoteMoved) isCommand()       {}
@@ -774,6 +860,8 @@ func (a *applier) applyShip(cmd Command) error {
 	switch c := cmd.(type) {
 	case OpenShip:
 		return a.openShip(c, true)
+	case NameNewBranch:
+		return a.nameNewBranch(c)
 	case ShipWorktree:
 		return a.shipWorktree(c)
 	case ShipDraftFailed:
@@ -918,6 +1006,37 @@ func (a *applier) applyShip(cmd Command) error {
 				}
 			}
 		}
+		return nil
+	case SaveGitIdentity:
+		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		name, email := strings.TrimSpace(c.Name), strings.TrimSpace(c.Email)
+		if name == "" || email == "" {
+			return ValidationError{"git needs both a name and an email"}
+		}
+		a.identityFacts(c.WorktreeID, func(f RowFact, _ *ShipStep) RowFact {
+			f.Saving, f.Failed = true, ""
+			return f
+		})
+		a.emit(SaveGitIdentityRequested{WorktreeID: c.WorktreeID, Name: name, Email: email})
+		return nil
+	case GitIdentityNotSaved:
+		a.identityFacts(c.WorktreeID, func(f RowFact, _ *ShipStep) RowFact {
+			f.Saving, f.Failed = false, c.Why
+			return f
+		})
+		return nil
+	case SetCommitIdentity:
+		if c.Identity == "" {
+			return nil
+		}
+		a.identityFacts(c.WorktreeID, func(_ RowFact, step *ShipStep) RowFact {
+			if step != nil {
+				step.Identity = c.Identity
+			}
+			return IdentityFact(c.Identity)
+		})
 		return nil
 	case NotASecret:
 		_, wt := a.s.worktree(c.WorktreeID)
@@ -1217,6 +1336,9 @@ func (a *applier) applyShip(cmd Command) error {
 				continue
 			}
 			it := &card.Items[i]
+			if it.mergeUnread() && !r.mergeUnread() && r.Param("method") != "" {
+				it.Params["method"] = r.Param("method")
+			}
 			it.Step, it.Facts, it.Needs, it.Danger = r.Step, r.Facts, r.Needs, r.Danger
 			if r.Title != "" {
 				it.Title = r.Title
@@ -1225,6 +1347,7 @@ func (a *applier) applyShip(cmd Command) error {
 			if r.Verb != "" {
 				it.Verb = r.Verb
 			}
+			setCannot(it, r.Cannot)
 			if r.TickWhy != "" && it.TickWhy == "" {
 				it.Off, it.OffWhy = true, r.TickWhy
 			}
@@ -1246,7 +1369,7 @@ func (a *applier) applyShip(cmd Command) error {
 		if c.OID == "" {
 			return ValidationError{"which commit?"}
 		}
-		a.emit(UndoCommitRequested{WorktreeID: c.WorktreeID, OID: c.OID})
+		a.emit(UndoCommitRequested(c))
 		return nil
 	}
 	return ErrUnknownCommand

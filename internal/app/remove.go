@@ -28,7 +28,7 @@ import (
 type removals struct {
 	held       heldTrash
 	bySpace    map[core.ID]*removeRun
-	waiting    map[core.ID]func(error)
+	waiting    map[core.ID]*removalWait
 	kept       map[core.ID]*keptRemoval
 	recreating map[core.ID]bool
 	ranIn      map[string]core.ID
@@ -42,6 +42,14 @@ type removals struct {
 	looking    bool
 	lookAgain  time.Time
 }
+
+type removalWait struct {
+	done  func(error)
+	asks  func(about string)
+	asked bool
+}
+
+var errRemovalKept = errors.New("kept: its question was closed with nothing removed")
 
 type removeRun struct {
 	space     core.ID
@@ -88,6 +96,7 @@ type removeItem struct {
 	onlyHere             int
 	orClose              core.ID
 	agent                string
+	waited               []core.OutboxItem
 	noTerminal           string
 	place, setAside      string
 	look                 string
@@ -610,6 +619,9 @@ func (a *App) closeRemoved(now time.Time, run *removeRun, item *removeItem) {
 		item.begin(core.RemoveStepClose, now)
 	}
 	run.mu.Unlock()
+	if _, wt, ok := a.worktreeOf(item.wt); ok {
+		item.waited = a.State.WaitingIn(wt)
+	}
 	a.apply(now, core.CloseRemovedTabs{ID: item.wt, Keep: item.undoable, By: item.by})
 	a.removalChanged(run)
 	stops := a.stopsOf(item.path)
@@ -959,10 +971,33 @@ func (a *App) giveBack(now time.Time, item *removeItem) {
 			a.apply(now, core.ForgetRemoved{ID: item.wt})
 		}
 	}
-	if done, ok := a.removals.waiting[item.wt]; ok {
+	w, ok := a.removals.waiting[item.wt]
+	switch {
+	case !ok:
+	case item.asked != "" && w.asks != nil:
+		w.asked = true
+		w.asks(item.asked)
+	default:
 		delete(a.removals.waiting, item.wt)
-		done(item.failure())
+		w.done(item.failure())
 	}
+}
+
+func (a *App) removeAskEnded(ev core.RemoveAskEnded) {
+	w, ok := a.removals.waiting[ev.WorktreeID]
+	if !ok || !w.asked {
+		return
+	}
+	_, wt, there := a.worktreeOf(ev.WorktreeID)
+	if there && (wt.Removing || a.State.RemoveAskOpen(ev.WorktreeID)) {
+		return
+	}
+	delete(a.removals.waiting, ev.WorktreeID)
+	if !there {
+		w.done(nil)
+		return
+	}
+	w.done(errRemovalKept)
 }
 
 func (a *App) removalChanged(run *removeRun) {
@@ -1213,10 +1248,14 @@ func (a *App) ranIn(space core.ID, dir string) {
 }
 
 func (a *App) whenRemoved(wt core.ID, done func(error)) {
+	a.waitForRemoval(wt, &removalWait{done: done})
+}
+
+func (a *App) waitForRemoval(wt core.ID, w *removalWait) {
 	if a.removals.waiting == nil {
-		a.removals.waiting = map[core.ID]func(error){}
+		a.removals.waiting = map[core.ID]*removalWait{}
 	}
-	a.removals.waiting[wt] = done
+	a.removals.waiting[wt] = w
 }
 
 func (a *App) tabsOf(id core.ID) (tabs int, what string) {

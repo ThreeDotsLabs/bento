@@ -116,6 +116,7 @@ func (u *Kit) ringOn(gtx layout.Context, t *Tooltip) bool {
 }
 
 func (u *Kit) EndTipFrame(gtx layout.Context) {
+	u.endHovers()
 	marks := u.Strokes.Rings + u.fillsFocused
 	u.fillsFocused = 0
 	if u.RingsLast == 0 && marks > 0 {
@@ -129,6 +130,9 @@ func (u *Kit) ringTipBox(gtx layout.Context, t *Tooltip, row bool, anchor image.
 	off, ok := tipOffset(place, anchor, size, gap), true
 	if o, known := gtx.Source.Origin(&t.Tag); known && u.WinSize.X > 0 {
 		off, ok = u.ringTipPlace(gtx, o.Round(), row, anchor, place, size, gap)
+	}
+	if ok {
+		off, ok = u.offBalloons(gtx, t, off, size, anchor, gap)
 	}
 	if !ok {
 		return

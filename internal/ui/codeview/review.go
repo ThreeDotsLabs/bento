@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"slices"
 	"strings"
 	"time"
 
@@ -367,7 +368,7 @@ func (u *CodeView) AgentItems(gtx layout.Context, wt core.Worktree, current uivi
 	for _, ag := range u.newestAgents(wt.ID) {
 		items = append(items, u.AgentItem(gtx, ag, current, pick))
 	}
-	items = append(items, menus.MenuItem{Id: "agent-new", Label: CheckMark(current.NewAgent) + u.SendToNewAgentLabel(wt), Action: func() { pick("", true) }})
+	items = append(items, menus.MenuItem{Id: "agent-new", Radio: true, Ticked: current.NewAgent, Label: u.SendToNewAgentLabel(wt), Action: func() { pick("", true) }})
 	return items
 }
 
@@ -383,7 +384,7 @@ func (u *CodeView) newestAgents(wt core.ID) []core.Agent {
 
 func (u *CodeView) AgentItem(gtx layout.Context, ag core.Agent, current uiview.ReviewTarget, pick func(id core.ID, newAgent bool)) menus.MenuItem {
 	id := ag.ID
-	item := menus.MenuItem{Id: "agent-" + string(ag.ID), Label: CheckMark(!current.NewAgent && current.Agent == id) + dotGlyph(u.State().AgentStatus(&ag)) + " " + uiview.Truncate(u.AgentLabel(ag), 28), Hint: u.ActivityText(ag, gtx.Now), Action: func() { pick(id, false) }}
+	item := menus.MenuItem{Id: "agent-" + string(ag.ID), Radio: true, Ticked: !current.NewAgent && current.Agent == id, Dot: true, Status: u.State().AgentStatus(&ag), Label: uiview.Truncate(u.AgentLabel(ag), 28), Hint: u.ActivityText(ag, gtx.Now), Action: func() { pick(id, false) }}
 	if u.AgentExited(ag) {
 		item.Hint, item.Disabled, item.Action = "exited", true, nil
 	}
@@ -396,24 +397,9 @@ func (u *CodeView) SendNowItems(gtx layout.Context, wt core.Worktree, current ui
 	return append(items,
 		menus.Separator(),
 		menus.MenuItem{Id: "when-head", Label: "When", Disabled: true},
-		menus.MenuItem{Id: "send-when-done", Label: CheckMark(!u.ReviewRef().Now) + "When its turn ends", Hint: "default while it works", Action: func() { u.ReviewRef().Now = false }},
-		menus.MenuItem{Id: "send-now", Label: CheckMark(u.ReviewRef().Now) + "Now", Hint: "the agent queues it", Action: func() { u.ReviewRef().Now = true }},
+		menus.MenuItem{Id: "send-when-done", Radio: true, Ticked: !u.ReviewRef().Now, Label: "When its turn ends", Hint: "default while it works", Action: func() { u.ReviewRef().Now = false }},
+		menus.MenuItem{Id: "send-now", Radio: true, Ticked: u.ReviewRef().Now, Label: "Now", Hint: "the agent queues it", Action: func() { u.ReviewRef().Now = true }},
 	)
-}
-
-func CheckMark(on bool) string {
-	if on {
-		return "✓ "
-	}
-	return "   "
-}
-
-func dotGlyph(s core.Status) string {
-	switch s {
-	case core.Blocked, core.Working, core.Done, core.Interrupted:
-		return "●"
-	}
-	return "○"
 }
 
 func (u *CodeView) LayoutComposer(gtx layout.Context, wt core.Worktree) layout.Dimensions {
@@ -654,7 +640,7 @@ func (u *CodeView) LayoutComposer(gtx layout.Context, wt core.Worktree) layout.D
 	if c.Ctx.Kind == core.ContextCard {
 		inset = layout.Inset{Top: theme.PadSmall, Bottom: theme.PadSmall}
 	}
-	field := func(ed *widget.Editor, id, hint string, mono bool, minH unit.Dp) layout.Widget {
+	field := func(ed *widget.Editor, id, hint string, holds kit.FieldText, minH unit.Dp) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.Y = gtx.Dp(minH)
 			gtx.Constraints.Max.Y = gtx.Dp(240)
@@ -667,15 +653,11 @@ func (u *CodeView) LayoutComposer(gtx layout.Context, wt core.Worktree) layout.D
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					u.TextField(ed, uiview.AreaPane)
 					es := u.Editor(ed, hint)
-					es.Font = theme.FontUI
-					if mono {
-						es.Font = theme.FontMono
-					}
 					es.TextSize = theme.TextSize
 					es.Color = theme.Text
 					es.HintColor = theme.TextFaint
 					es.SelectionColor = theme.TextSelection
-					return u.Area(id, es.Layout)(gtx)
+					return u.Area(id, u.FieldEditor(es, holds))(gtx)
 				})
 			})
 		}
@@ -724,9 +706,9 @@ func (u *CodeView) LayoutComposer(gtx layout.Context, wt core.Worktree) layout.D
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.UniformInset(theme.Pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							note := field(&c.Editor, "field:composer", "Leave a comment", false, 84)
+							note := field(&c.Editor, "field:composer", "Leave a comment", kit.FieldWords, 84)
 							if c.Suggesting {
-								note = field(&c.Editor, "field:composer", "Why, if it needs saying", false, 44)
+								note = field(&c.Editor, "field:composer", "Why, if it needs saying", kit.FieldWords, 44)
 							}
 							if !pr {
 								return note(gtx)
@@ -743,7 +725,7 @@ func (u *CodeView) LayoutComposer(gtx layout.Context, wt core.Worktree) layout.D
 							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 								layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Suggested wording, in place of what is quoted").Layout),
 								kit.Vspace(theme.PadSmall),
-								layout.Rigid(field(&c.Suggestion, "field:composer-suggestion", "The wording you suggest", true, 44)),
+								layout.Rigid(field(&c.Suggestion, "field:composer-suggestion", "The wording you suggest", kit.FieldCodeAsked, 44)),
 							)
 						})
 					}),
@@ -810,29 +792,47 @@ func (u *CodeView) SplitButton(gtx layout.Context, main, arrow *widget.Clickable
 }
 
 func (u *CodeView) SplitChordButton(gtx layout.Context, main, arrow *widget.Clickable, m *menus.Menu, id string, lead layout.Widget, label, hint string, items []menus.MenuItem) layout.Dimensions {
-	m.Area.Activation = pointer.ButtonPrimary
-	leadless := lead == nil
+	return u.SplitWith(gtx, uiview.Split{Main: main, Arrow: arrow, Menu: m, ID: id, Lead: lead, Label: label, Hint: hint, Items: items})
+}
+
+func (u *CodeView) SplitWith(gtx layout.Context, s uiview.Split) layout.Dimensions {
+	s.Menu.Area.Activation = pointer.ButtonPrimary
+	kind := kit.ButtonPlain
+	if s.Primary {
+		kind = kit.ButtonPrimary
+		u.PrimaryIDs = append(u.PrimaryIDs, s.ID)
+	}
+	ink := kit.ButtonInk(kind)
+	id := s.ID
+	if s.Busy {
+		id += ":busy"
+	}
 	half := func(c *widget.Clickable, id string, left bool, content layout.Widget) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
 			return u.Ringed(gtx, c, kit.ButtonRadius(gtx), func(gtx layout.Context) layout.Dimensions {
 				return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
 					return layout.Background{}.Layout(gtx,
 						func(gtx layout.Context) layout.Dimensions {
-							if held, over := u.Held(c, id), c.Hovered(); held || over {
-								r := kit.ControlCorner(gtx, gtx.Constraints.Min.Y)
-								rr := clip.RRect{Rect: image.Rectangle{Max: gtx.Constraints.Min}}
-								if left {
-									rr.NW, rr.SW = r, r
-								} else {
-									rr.NE, rr.SE = r, r
-								}
-								veil := theme.Text
-								veil.A = 0x0a
-								if held {
-									veil.A = 0x14
-								}
-								paint.FillShape(gtx.Ops, veil, rr.Op(gtx.Ops))
+							held, over := u.Held(c, id), c.Hovered()
+							if !held && !over || s.Busy && left {
+								return layout.Dimensions{Size: gtx.Constraints.Min}
 							}
+							r := kit.ControlCorner(gtx, gtx.Constraints.Min.Y)
+							rr := clip.RRect{Rect: image.Rectangle{Max: gtx.Constraints.Min}}
+							if left {
+								rr.NW, rr.SW = r, r
+							} else {
+								rr.NE, rr.SE = r, r
+							}
+							fill := theme.Text
+							fill.A = 0x0a
+							if held {
+								fill.A = 0x14
+							}
+							if s.Primary {
+								fill = kit.StateFill(theme.Accent, theme.AccentHover, theme.AccentPressed, held, over)
+							}
+							paint.FillShape(gtx.Ops, fill, rr.Op(gtx.Ops))
 							return layout.Dimensions{Size: gtx.Constraints.Min}
 						},
 						content,
@@ -841,43 +841,72 @@ func (u *CodeView) SplitChordButton(gtx layout.Context, main, arrow *widget.Clic
 			})
 		}
 	}
+	in := kit.ButtonInset(kit.ButtonRegular)
+	label := func(gtx layout.Context) layout.Dimensions {
+		words, chord := ink, theme.TextDim
+		if s.Primary {
+			chord = ink
+		}
+		lead, space, in := s.Lead, theme.Pad, in
+		if s.Busy {
+			if !s.Primary {
+				words = theme.TextDim
+			}
+			lead, space = u.Spinner(words), 6
+			in.Left -= theme.PadSmall
+		}
+		return in.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			var parts [4]layout.FlexChild
+			row := parts[:0]
+			if lead != nil {
+				row = append(row, layout.Rigid(lead), kit.Hspace(space))
+			}
+			row = append(row, layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, words, s.Label).Layout))
+			if s.Hint != "" {
+				row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: uiview.ButtonHintGap}.Layout(gtx, u.Label(theme.FontUI, theme.TextSize, chord, s.Hint).Layout)
+				}))
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, row...)
+		})
+	}
+	main := half(s.Main, id, true, label)
+	if tip := s.Tip; tip != nil {
+		press := main
+		main = func(gtx layout.Context) layout.Dimensions { return tip(gtx, press) }
+	}
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			kit.PlainFace(gtx, gtx.Constraints.Min, false, false)
-			return layout.Dimensions{Size: gtx.Constraints.Min}
+			size := gtx.Constraints.Min
+			if s.Primary {
+				kit.PrimaryFace(gtx, size)
+			} else {
+				kit.PlainFace(gtx, size, false, false)
+			}
+			return layout.Dimensions{Size: size}
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			in := kit.ButtonInset(kit.ButtonRegular)
+			line := ink
+			line.A = 0x24
+			switch {
+			case s.Primary:
+				line.A = 0x46
+			case theme.Current() == theme.Light:
+				line.A = 0x3c
+			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(half(main, id, true, func(gtx layout.Context) layout.Dimensions {
-					return in.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						if lead == nil {
-							lead = func(layout.Context) layout.Dimensions { return layout.Dimensions{} }
-						}
-						space := kit.Hspace(theme.Pad)
-						if leadless {
-							space = kit.Hspace(0)
-						}
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(lead),
-							space,
-							layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, label).Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								if hint == "" {
-									return layout.Dimensions{}
-								}
-								return layout.Inset{Left: uiview.ButtonHintGap}.Layout(gtx, u.Label(theme.FontUI, theme.TextSize, theme.TextDim, hint).Layout)
-							}),
-						)
-					})
-				})),
-				layout.Rigid(uiview.Vrule(theme.BorderLight, 26)),
+				layout.Rigid(main),
+				layout.Rigid(uiview.Vrule(line, 18)),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return m.Layout(u.MenusOf(), gtx, half(arrow, id+"-menu", false, func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: theme.PadSmall, Right: theme.PadSmall, Top: in.Top, Bottom: in.Bottom}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return uiview.SmallIcon(gtx, u.Icons().Dropdown, theme.IconInline)
+					return s.Menu.Layout(u.MenusOf(), gtx, half(s.Arrow, s.ID+"-menu", false, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: 6, Right: 6, Top: in.Top, Bottom: in.Bottom}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							arrow := theme.TextDim
+							if s.Primary {
+								arrow = ink
+							}
+							return kit.SmallIconColour(gtx, u.Icons().Dropdown, theme.IconInline, arrow)
 						})
-					}), items)
+					}), s.Items)
 				}),
 			)
 		},
@@ -937,13 +966,8 @@ func (u *CodeView) threadStatus(wt core.Worktree, t core.Thread, now time.Time) 
 	case t.InBatch():
 		return "", theme.Batch
 	case t.State == core.ThreadOutbox:
-		switch {
-		case hasAgent && !ag.Ready:
-			return fmt.Sprintf("Waiting for %s to start", name), theme.TextDim
-		case hasAgent && ag.Held():
-			return "Waiting · " + u.ActivityText(ag, now) + " · nothing is typed over a prompt", theme.StatusColor(core.Working)
-		case hasAgent && ag.Status == core.Working:
-			return fmt.Sprintf("In outbox for %s · sends when its turn ends", name), theme.TextDim
+		if i := slices.IndexFunc(ag.Outbox, func(it core.OutboxItem) bool { return slices.Contains(it.ThreadIDs, t.ID) }); hasAgent && i >= 0 {
+			return fmt.Sprintf("In outbox for %s · %s", name, u.outboxReason(ag, ag.Outbox[i], now)), theme.TextDim
 		}
 		return fmt.Sprintf("In outbox for %s", name), theme.TextDim
 	case t.State == core.ThreadSent:
@@ -1472,21 +1496,44 @@ func (u *CodeView) LayoutOutboxPopup(gtx layout.Context) {
 			entries = append(entries, entry{ag, it})
 		}
 	}
+	listed := make([]core.OutboxItem, len(entries))
+	for i, e := range entries {
+		listed[i] = e.item
+	}
 	for len(p.Clicks) < 2*len(entries)+1 {
 		p.Clicks = append(p.Clicks, widget.Clickable{})
 	}
-	if p.Clicks[0].Clicked(gtx) {
+	waits, all, kept := map[core.ID]string{}, "", 0
+	for _, e := range entries {
+		if _, seen := waits[e.ag.ID]; !seen {
+			waits[e.ag.ID] = u.SendNowWhy(e.ag, "")
+		}
+		if e.item.Kept() {
+			kept++
+		}
+	}
+	count := kit.Plural(len(entries), "message", "messages") + " queued"
+	switch {
+	case kept == len(entries) && kept > 0:
+		count = kit.Plural(kept, "message", "messages") + " kept"
+	case kept > 0:
+		count = fmt.Sprintf("%d kept · %d queued", kept, len(entries)-kept)
+	}
+	if len(entries) > 0 && !slices.ContainsFunc(entries, func(e entry) bool { return waits[e.ag.ID] == "" }) {
+		all = waits[entries[0].ag.ID]
+	}
+	if p.Clicks[0].Clicked(gtx) && all == "" {
 		for _, ag := range u.State().Agents {
-			if len(ag.Outbox) > 0 {
-				u.Sink().Push(core.SendOutboxNow{AgentID: ag.ID})
+			if why, has := waits[ag.ID]; has && why == "" {
+				u.Sink().Push(core.SendOutboxNow{AgentID: ag.ID, All: true})
 			}
 		}
 		u.ClosePopup()
 		return
 	}
 	for i, e := range entries {
-		if p.Clicks[1+2*i].Clicked(gtx) {
-			u.Sink().Push(core.SendOutboxNow{AgentID: e.ag.ID})
+		if p.Clicks[1+2*i].Clicked(gtx) && u.SendNowWhy(e.ag, e.item.ID) == "" {
+			u.Sink().Push(core.SendOutboxNow{AgentID: e.ag.ID, Item: e.item.ID})
 		}
 		if p.Clicks[2+2*i].Clicked(gtx) {
 			u.Sink().Push(core.RemoveOutboxItem{AgentID: e.ag.ID, ItemID: e.item.ID})
@@ -1498,12 +1545,12 @@ func (u *CodeView) LayoutOutboxPopup(gtx layout.Context) {
 		event.Op(gtx.Ops, &p.Tag)
 		rows := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return kit.Hbar(gtx, 34, theme.SurfaceRaised, func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return kit.Hbar(gtx, 40, theme.Popup, func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: kit.ListSide, Right: kit.ListSide}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, theme.Text, "Outbox").Layout),
+							layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "Outbox").Layout),
 							layout.Flexed(1, layout.Spacer{}.Layout),
-							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, kit.Plural(len(entries), "message", "messages")+" queued").Layout),
+							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, count).Layout),
 						)
 					})
 				})
@@ -1511,7 +1558,7 @@ func (u *CodeView) LayoutOutboxPopup(gtx layout.Context) {
 		}
 		if len(entries) == 0 {
 			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.UniformInset(12).Layout(gtx, u.Dim("Outbox is empty. Comments sent while an agent works queue here.").Layout)
+				return u.ListEmpty(gtx, "outbox-empty", "Outbox is empty. Comments sent while an agent works queue here.", "")
 			}))
 		}
 		var last core.ID
@@ -1520,40 +1567,47 @@ func (u *CodeView) LayoutOutboxPopup(gtx layout.Context) {
 			if e.ag.ID != last {
 				last = e.ag.ID
 				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return kit.Hbar(gtx, 28, theme.Surface, func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							reason := "sends when its turn ends"
-							switch {
-							case !e.ag.Ready:
-								reason = "sends when it has started"
-							case e.ag.Held():
-								reason = "held · " + u.ActivityText(e.ag, gtx.Now)
-							}
+					return kit.Hbar(gtx, 28, theme.Popup, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: kit.ListSide, Right: kit.ListSide}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 								layout.Rigid(u.DotWidget(u.State().AgentStatus(&e.ag), false)),
 								kit.Hspace(theme.PadSmall),
 								layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, theme.Text, uiview.Truncate(u.AgentLabel(e.ag), 36)).Layout),
 								layout.Flexed(1, layout.Spacer{}.Layout),
-								layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, reason).Layout),
+								layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, u.outboxReason(e.ag, e.item, gtx.Now)).Layout),
 							)
 						})
 					})
 				}))
+				if u.State().SilentStart(&e.ag, gtx.Now) {
+					rows = append(rows, u.silentRow(e.ag))
+				}
 			}
 			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return kit.Hbar(gtx, 26, theme.Surface, func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: 28, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return kit.Hbar(gtx, theme.MenuRowHeight, theme.Popup, func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: kit.ListSide + 16, Right: kit.ListSide}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						title := outboxItemTitle(u.State(), e.item)
+						ago := uiview.Ago(gtx.Now, e.item.Created)
+						if why := u.outboxReason(e.ag, e.item, gtx.Now); why != u.outboxReason(e.ag, e.ag.Outbox[0], gtx.Now) {
+							if ago != "" {
+								ago += " · "
+							}
+							ago += why
+						}
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, title).Layout),
 							kit.Hspace(theme.Pad),
-							layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, uiview.Ago(gtx.Now, e.item.Created)).Layout),
+							layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, ago).Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								if u.SendNowWhy(e.ag, e.item.ID) != "" {
+									l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, "Send Now")
+									return kit.LabelledBox("outbox-send-now:"+string(e.item.ID)+":disabled", l.Layout)(gtx)
+								}
 								return u.Link(gtx, &p.Clicks[1+2*i], "outbox-send-now:"+string(e.item.ID), "Send Now")
 							}),
 							kit.Hspace(theme.Pad),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return u.TextButton(gtx, &p.Clicks[2+2*i], "outbox-remove:"+string(e.item.ID), "×")
+								return u.Link(gtx, &p.Clicks[2+2*i], "outbox-remove:"+string(e.item.ID), e.item.RemoveLabel())
 							}),
 						)
 					})
@@ -1562,12 +1616,15 @@ func (u *CodeView) LayoutOutboxPopup(gtx layout.Context) {
 		}
 		if len(entries) > 0 {
 			rows = append(rows, layout.Rigid(kit.Hline(theme.BorderLight)), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return kit.Hbar(gtx, 34, theme.Surface, func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return kit.Hbar(gtx, 48, theme.Popup, func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: kit.ListSide, Right: kit.ListSide}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Click × to move a message back to the worktree's batch.").Layout),
+							layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, core.OutboxRemoveSays(listed)).Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return u.Button(gtx, &p.Clicks[0], "btn:outbox-send-all", "Send all now", false)
+								if all != "" {
+									return u.DisabledButton(gtx, "btn:outbox-send-all", "Send All Now", all)
+								}
+								return u.Button(gtx, &p.Clicks[0], "btn:outbox-send-all", "Send All Now", false)
 							}),
 						)
 					})
@@ -1594,6 +1651,69 @@ func outboxItemTitle(s *core.State, item core.OutboxItem) string {
 		}
 	}
 	return fmt.Sprintf("Batch · %d comments", len(item.ThreadIDs))
+}
+
+const SilentDocs = "/docs/start/first-agent/"
+
+func (u *CodeView) silentRow(ag core.Agent) layout.FlexChild {
+	p := u.PopupList()
+	if p.Why == nil {
+		p.Why = map[core.ID]*[2]widget.Clickable{}
+	}
+	if p.Why[ag.ID] == nil {
+		p.Why[ag.ID] = &[2]widget.Clickable{}
+	}
+	clicks := p.Why[ag.ID]
+	off := u.hookCheckOff(ag)
+	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		if clicks[0].Clicked(gtx) && off == "" {
+			u.Sink().Push(core.CheckHooks{AgentID: ag.ID})
+		}
+		if clicks[1].Clicked(gtx) {
+			u.Sink().Push(core.OpenDocs{Path: SilentDocs})
+		}
+		text := u.silentText(ag, core.AgentKindOfName(ag.Name))
+		if why := ag.HookCheck.Err; ag.HookCheck.Done && why != "" {
+			text += ": " + why
+		}
+		return layout.Inset{Left: kit.ListSide + 16, Right: kit.ListSide, Top: 4, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, text)
+					l.MaxLines = 0
+					return kit.LabelledBox("outbox-why:"+string(ag.ID), l.Layout)(gtx)
+				}),
+				layout.Rigid(layout.Spacer{Height: 4}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if off != "" {
+								l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, "Check · "+off)
+								l.MaxLines = 1
+								return kit.LabelledBox("outbox-check:off:"+string(ag.ID), l.Layout)(gtx)
+							}
+							return u.Link(gtx, &clicks[0], "outbox-check:"+string(ag.ID), "Check")
+						}),
+						kit.Hspace(theme.Pad),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return u.Link(gtx, &clicks[1], "outbox-docs:"+string(ag.ID), "When an agent needs you ›")
+						}),
+					)
+				}),
+			)
+		})
+	})
+}
+
+func (u *CodeView) hookCheckOff(ag core.Agent) string {
+	pl, _ := u.State().PlaceOfPane(ag.PaneID)
+	switch {
+	case core.AgentKindOfName(ag.Name) == core.AgentOpencode:
+		return "OpenCode reports through bento's controller, with no hook to check"
+	case ag.HookCheck.Running:
+		return "A check is under way"
+	}
+	return pl.HookCheckWhy()
 }
 
 func (u *CodeView) silentText(ag core.Agent, kind core.AgentKind) string {
@@ -1632,41 +1752,34 @@ func (u *CodeView) silentText(ag core.Agent, kind core.AgentKind) string {
 	return who + "'s hooks reach bento, yet it " + ran + " none: " + why
 }
 
-func (u *CodeView) OutboxNote(ag core.Agent, now time.Time) string {
-	if !ag.Silent(now) || !ag.HookCheck.Done {
-		return ""
+func (u *CodeView) SendNowWhy(ag core.Agent, item core.ID) string {
+	if !uiview.TakesPrompts(u.Pulls(), ag.PaneID) {
+		return core.TakesNoPromptWords(ag.Name)
 	}
-	return ag.HookCheck.Err
+	if at, clock := u.State().SendNowAgain(&ag, item, u.Now()); clock {
+		u.WakeAt(at)
+	}
+	return u.State().SendNowWaits(&ag, item, u.Now())
 }
 
-func (u *CodeView) OutboxText(ag core.Agent, now time.Time) string {
-	n := len(ag.Outbox)
-	one, many := core.OutboxNoun(ag.Outbox)
-	text := fmt.Sprintf("%d %s wait for this turn to end", n, many)
-	if n == 1 {
-		text = "1 " + one + " waits for this turn to end"
-	}
-	kind := core.AgentKindOfName(ag.Name)
-	ready := ag.Ready && ag.Status != core.Interrupted
-	switch {
-	case ag.StartAsks != "":
-		text = fmt.Sprintf("%s for your answer: %s asks %s · it goes in after", kit.Plural(n, one+" waits", many+" wait"), kind.Display(), ag.StartAsks)
-	case ag.Silent(now):
-		text = u.silentText(ag, kind)
-	case !ready:
-		them := "them"
-		if n == 1 {
-			them = "it"
-		}
-		text = fmt.Sprintf("%s for %s to report in · Send Now types %s if its prompt is showing", kit.Plural(n, one+" waits", many+" wait"), kind.Display(), them)
-	case ag.Held():
-		text = fmt.Sprintf("%s held · %s", kit.Plural(n, one, many), u.ActivityText(ag, now))
-	case ag.Unsent:
-		text = fmt.Sprintf("%s held while you type in its input · Send Now types it into your line", kit.Plural(n, one, many))
-	case ag.OutboxHeld:
-		text = fmt.Sprintf("%s held: you stopped its turn · after your next prompt's turn, or Send Now", kit.Plural(n, one, many))
-	}
-	return text
+func (u *CodeView) OutboxSays(ag core.Agent, now time.Time) core.OutboxSaid {
+	return u.State().OutboxSays(&ag, u.outboxAt(ag, now))
+}
+
+func (u *CodeView) AskSays(ag core.Agent) string {
+	return u.State().AskSays(&ag, u.outboxAt(ag, u.Now()))
+}
+
+func (u *CodeView) AskSentence(ag core.Agent) string {
+	return u.State().AskSentence(&ag, u.outboxAt(ag, u.Now()))
+}
+
+func (u *CodeView) outboxReason(ag core.Agent, it core.OutboxItem, now time.Time) string {
+	return u.State().OutboxItemSays(&ag, it, u.outboxAt(ag, now))
+}
+
+func (u *CodeView) outboxAt(ag core.Agent, now time.Time) core.OutboxAt {
+	return core.OutboxAt{Now: now, NoWay: !uiview.TakesPrompts(u.Pulls(), ag.PaneID), Ended: u.AgentExited(ag)}
 }
 
 func commentMarkdownID(c core.Comment) string {

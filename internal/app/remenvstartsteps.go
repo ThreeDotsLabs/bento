@@ -33,7 +33,7 @@ func (a *App) remEnvBuildLines(paneID core.ID, log io.Writer, what string) func(
 
 func (a *App) beginRemEnvStart(now time.Time, paneID core.ID, kind core.AgentKind, sp *core.Space, resume bool) {
 	a.clearRemEnvStop(now, paneID)
-	a.beginStartWith(now, paneID, resume, a.remEnvPlan(paneID, kind, sp, sandbox.KindAgent, resume))
+	a.beginStartWith(now, paneID, resume, false, a.remEnvPlan(paneID, kind, sp, sandbox.KindAgent, resume))
 }
 
 func (a *App) clearRemEnvStop(now time.Time, paneID core.ID) {
@@ -199,7 +199,7 @@ func (a *App) remEnvStartStopped(now time.Time, paneID core.ID, err error) {
 		output = failed.Said()
 	}
 	if cancelled {
-		problem = "You cancelled the start."
+		problem = core.StartCancelledWords
 	}
 	var on failedOn
 	only := errors.As(err, &on) && slices.ContainsFunc(st.Steps, func(s core.StartStep) bool {
@@ -275,15 +275,22 @@ func stoppedLog(log string, err error) string {
 	return log
 }
 
-func (a *App) startGateThere(ctx context.Context, paneID core.ID) error {
+func (a *App) startGateThere(ctx context.Context, paneID core.ID, in core.StartedIn) (asks bool, err error) {
 	why := ""
-	if err := a.onLoop(ctx, func() { why = a.State.StartRefused(paneID) }); err != nil {
-		return err
+	if err := a.onLoop(ctx, func() {
+		if why = a.State.StartRefused(paneID); why == "" {
+			if asks = a.asksByNow(paneID, in.StartPlace, in.NoAsking); asks {
+				in.NoAsking = false
+			}
+			a.recordStart(paneID, in.StartPlace, in.NoAsking)
+		}
+	}); err != nil {
+		return false, err
 	}
 	if why != "" {
-		return &remenv.Failed{Sentence: why}
+		return false, &remenv.Failed{Sentence: why}
 	}
-	return nil
+	return asks, nil
 }
 
 func (a *App) replaceRemEnvSession(paneID core.ID) (replaced bool, before <-chan struct{}) {

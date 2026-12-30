@@ -40,15 +40,15 @@ func HostStateHead(st forge.HostState) string {
 	case forge.KindOther:
 		return st.Host + " isn't GitHub or GitLab"
 	}
-	return "Bento can't tell what " + st.Host + " is"
+	return "bento can't tell what " + st.Host + " is"
 }
 
 func hostStateBody(st forge.HostState) string {
 	switch st.Kind {
 	case forge.KindGitHubEnterprise:
-		return "Bento doesn't support GitHub Enterprise yet. Git commits and pushes still work."
+		return "bento doesn't support GitHub Enterprise yet. Git commits and pushes still work."
 	case forge.KindOther:
-		return "Bento reads pull requests on GitHub and GitLab. Git commits and pushes still work."
+		return "bento reads pull requests on GitHub and GitLab. Git commits and pushes still work."
 	}
 	if st.ProbeErr != "" {
 		return "Couldn't reach " + st.Host + " to check whether it's GitLab or GitHub."
@@ -102,7 +102,7 @@ func (v *HostStateView) Layout(u *ShipView, gtx layout.Context, place string, st
 			face = was
 		} else {
 			return u.Area("host-state-checking:"+place, func(gtx layout.Context) layout.Dimensions {
-				return u.LoadingHint(gtx, "Checking "+st.Host+"…", kit.Load{What: "Bento is asking " + st.Host + " what it is", Op: "load/host-kind", Since: st.ProbingSince})
+				return u.LoadingHint(gtx, "Checking "+st.Host+"…", kit.Load{What: "bento is asking " + st.Host + " what it is", Op: "load/host-kind", Since: st.ProbingSince})
 			})(gtx)
 		}
 	} else {
@@ -117,6 +117,14 @@ func (v *HostStateView) Layout(u *ShipView, gtx layout.Context, place string, st
 	}
 	if v.notSupported.Clicked(gtx) {
 		u.setHostKind(host, core.ForgeOther)
+	}
+	said := func(s string) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if s == "" {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Top: theme.Pad}.Layout(gtx, u.SaidTerm("host-state-error:"+place, s, 0))
+		})
 	}
 	sentence := func(id, s string, ink color.NRGBA) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -143,7 +151,7 @@ func (v *HostStateView) Layout(u *ShipView, gtx layout.Context, place string, st
 						return u.Area("host-state-head:"+place, l.Layout)(gtx)
 					}),
 					sentence("host-state-body", hostStateBody(face), theme.TextDim),
-					sentence("host-state-error", errLine, theme.TextDim),
+					said(errLine),
 					kit.Vspace(theme.Pad),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.buttons(u, gtx, place, face) }),
 				)
@@ -165,9 +173,10 @@ func (v *HostStateView) buttons(u *ShipView, gtx layout.Context, place string, s
 	case forge.KindOther:
 		ws = append(ws, button(&v.useGitLab, "btn:host-use-gitlab:", "Use as GitLab", false))
 	default:
+		unreached := st.ProbeErr != ""
 		ws = append(ws,
-			button(&v.useGitLab, "btn:host-use-gitlab:", "Use as GitLab", true),
-			button(&v.tryAgain, "btn:host-try-again:", "Try Again", false),
+			button(&v.useGitLab, "btn:host-use-gitlab:", "Use as GitLab", !unreached),
+			button(&v.tryAgain, "btn:host-try-again:", "Try Again", unreached),
 			button(&v.notSupported, "btn:host-not-supported:", "Not Supported", false),
 		)
 	}

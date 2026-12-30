@@ -1002,7 +1002,7 @@ func (a *applier) applyRemEnvs(cmd Command) error {
 			p.RemEnvEnded = true
 			if pc := p.ContinueNext; pc != nil && pc.Moves && !pc.Starting {
 				if ag := a.s.agentByPane(p.ID); ag != nil && ag.InTurn() {
-					a.setStatus(ag, Idle)
+					a.stopsForRestart(ag)
 				}
 				if p.ContinueNext != nil && !p.ContinueNext.Starting {
 					a.startContinue(p)
@@ -1051,6 +1051,9 @@ func (a *applier) applyRemEnvs(cmd Command) error {
 		p := a.s.pane(c.PaneID)
 		if p == nil {
 			return NotFoundError{"pane", c.PaneID}
+		}
+		if ag := a.s.agentByPane(p.ID); ag != nil && c.Term != "" && c.Term != p.RemEnvTerm {
+			a.shipAskLost(ag)
 		}
 		p.RemEnvTerm = c.Term
 		if c.Term != "" {
@@ -1201,11 +1204,11 @@ func RemEnvUpdateSaid(h RemEnv, u RemEnvUpdate) (said, ends string) {
 	}
 	sentence := u.EffectSentence("Update Now", "there")
 	if !u.Effect.AtOnce {
-		return said + " " + sentence, ""
+		return sentence + " " + said, ""
 	}
 	agents := max(u.Effect.Agents(), u.Agents)
 	if agents+u.Effect.Shells() == 0 {
-		return said + " " + sentence, ""
+		return sentence + " " + said, ""
 	}
 	var amber []string
 	if u.CantHandOver {
@@ -1341,9 +1344,9 @@ func RemoveRemEnvAgentsLine(remEnv string, agents int) string {
 func RemoveRemEnvTick(remEnv string, names []string) (tick, line string) {
 	n := len(names)
 	if n == 1 {
-		tick = "Also remove its worktree from Bento"
+		tick = "Also remove its worktree from bento"
 	} else {
-		tick = fmt.Sprintf("Also remove its %d worktrees from Bento", n)
+		tick = fmt.Sprintf("Also remove its %d worktrees from bento", n)
 	}
 	shown := names
 	more := 0
@@ -1377,4 +1380,14 @@ func (s *State) WorktreesOnRemEnv(id ID) []string {
 		}
 	}
 	return out
+}
+
+func (s *State) ReadyRemEnvNames() []string {
+	var names []string
+	for _, h := range s.Settings.RemEnvs {
+		if h.NotYet() == "" {
+			names = append(names, h.Name)
+		}
+	}
+	return names
 }

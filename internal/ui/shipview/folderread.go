@@ -35,7 +35,7 @@ func (u *ShipView) folderReadCard(gtx layout.Context, card core.ApprovalCard, h 
 	shown := uiview.TildeUI(u.Home(), uiview.ExpandHomeUI(u.Home(), typed))
 	if w.Approve.Clicked(gtx) && it.Problem == "" && !u.Guarded(h, now) {
 		u.countReadFrom(w, it, ed.Text())
-		u.Sink().Push(core.ApproveCard{CardID: card.ID, At: now})
+		u.ApproveCard(core.ApproveCard{CardID: card.ID, At: now})
 	}
 	why := it.Problem
 	if why == core.FolderReadLooking {
@@ -77,7 +77,7 @@ func (u *ShipView) folderReadsCard(gtx layout.Context, card core.ApprovalCard, h
 	waits := card.FolderReadWaits()
 	if w.Approve.Clicked(gtx) && waits == "" && !u.Guarded(h, now) {
 		u.CountUse(func(c *reportpb.Usage) { c.Concierge.FolderReadFrom.Guessed++ })
-		u.Sink().Push(core.ApproveCard{CardID: card.ID, At: now})
+		u.ApproveCard(core.ApproveCard{CardID: card.ID, At: now})
 	}
 	var asks []layout.FlexChild
 	for i, it := range card.Items {

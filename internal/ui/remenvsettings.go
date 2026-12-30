@@ -50,6 +50,10 @@ type remEnvSettings struct {
 	rollingNow                                          widget.Clickable
 	netAgain                                            widget.Clickable
 	showProblem                                         widget.Clickable
+	showLacks                                           widget.Clickable
+	lacksOpen                                           bool
+	showPaths                                           widget.Clickable
+	pathsOpen                                           bool
 	problemOpen                                         bool
 	noKeys                                              widget.Bool
 	problemOut                                          uiview.OutputState
@@ -86,11 +90,11 @@ func (u *UI) remEnvStanding(s *remEnvSettings, st remenv.Standing) layout.Widget
 	const markW unit.Dp = 20
 	id := st.Job + ":" + st.Subject
 	c := s.closer(st.Job, st.Subject)
-	return u.Area("remenv-standing:"+id, func(gtx layout.Context) layout.Dimensions {
+	row := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Dp(markW)
-				return u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.Danger, "✕").Layout(gtx)
+				return kit.LabelledBox("step:remenv-standing:"+id+":failed", u.StepMarkOn(theme.TextSizeNote, kit.StepFailed))(gtx)
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				rows := []layout.FlexChild{layout.Rigid(kit.LabelledBox("remenv-standing:"+id+":words", u.NoteColour(st.Words, theme.Text)))}
@@ -107,6 +111,9 @@ func (u *UI) remEnvStanding(s *remEnvSettings, st remenv.Standing) layout.Widget
 				})
 			}),
 		)
+	}
+	return u.Area("remenv-standing:"+id, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: 9, Bottom: 9, Left: 16, Right: 12}.Layout(gtx, row)
 	})
 }
 
@@ -125,7 +132,22 @@ func (s *remEnvSettings) row(id core.ID) *remEnvRowBtns {
 	return s.rows[id]
 }
 
-const remEnvsIntro = "A computer you reach with ssh. Agents run there in Docker and keep working when this Mac sleeps."
+func (u *UI) RemEnvsLead() (string, kit.Colour) {
+	if u.remEnvSet.shown != "" {
+		return "", theme.TextDim
+	}
+	bad, waits := 0, 0
+	hs := u.state.Settings.RemEnvs
+	for _, h := range hs {
+		switch st := u.remEnvState(h); {
+		case st.NotAnswering || st.Ink == core.RemEnvInkRed:
+			bad++
+		case st.Ink == core.RemEnvInkAmber:
+			waits++
+		}
+	}
+	return settingsview.NeedYouLead(bad, waits, len(hs), "remote environment", "remote environments")
+}
 
 func (u *UI) RemEnvsCrumbs() []settingsview.CrumbPart {
 	s := &u.remEnvSet
@@ -173,10 +195,10 @@ func (u *UI) RemEnvsPage(gtx layout.Context) layout.Dimensions {
 func (u *UI) RemEnvsRows(b *settingsview.PageRows) {
 	s := &u.remEnvSet
 	b.Group("hosts", "", nil)
-	b.Widget(0, u.Area("remenvs-intro", u.NoteColour(remEnvsIntro, theme.TextDim)))
-	b.Found("remenvs-intro", "Remote environments", remEnvsIntro)
 	hs := u.state.Settings.RemEnvs
 	if len(hs) == 0 {
+		b.Widget(0, u.Area("remenvs-intro", u.NoteColour(settingsview.RemEnvsIntro, theme.TextDim)))
+		b.Found("remenvs-intro", "Remote environments", settingsview.RemEnvsIntro)
 		b.OnPage(14, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = 0
 			return u.Button(gtx, &s.add, "btn:add-remenv", "Add a Remote Environment…", true)
@@ -184,18 +206,16 @@ func (u *UI) RemEnvsRows(b *settingsview.PageRows) {
 		b.Found("btn:add-remenv", "Add a Remote Environment", remEnvsAddHelp)
 		return
 	}
-	top := unit.Dp(12)
+	top := unit.Dp(0)
 	if due := u.remEnvsDue(); len(due) > 1 {
-		words := remEnvNames(due) + " have an update of bento's server"
-		b.OnPage(12, func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSize, theme.Text, words)
-			l.MaxLines = 0
-			return kit.WordsThen(gtx, 10, u.Area("remenv-update-all-words", l.Layout), func(gtx layout.Context) layout.Dimensions {
+		b.Notice(kit.Notice{ID: "remenvs-updates", Kind: kit.NoticeWaits,
+			Title: "An update for bento's server waits on " + plural(len(due), "remote environment", "remote environments"),
+			Text:  remEnvNames(due) + ".",
+			Actions: func(gtx layout.Context) layout.Dimensions {
 				return u.RowButton(gtx, &s.updateAll, "btn:remenv-update-all", core.UpdateServersLabel(core.GroupOffersKeep, len(due))+"…")
-			})
-		})
-		b.Found("btn:remenv-update-all", words, "Update bento's server in every remote environment that has an update: one balloon, a ticked row each.")
-		top = 10
+			}})
+		b.Found("btn:remenv-update-all", remEnvNames(due)+" have an update of bento's server", "Update bento's server in every remote environment that has an update: one balloon, a ticked row each.")
+		top = 12
 	}
 	b.Group("remenvs-list", "", nil)
 	b.Gap(top)
@@ -220,7 +240,7 @@ func remEnvInk(i core.RemEnvInk) kit.Colour {
 	case core.RemEnvInkDim:
 		return theme.TextDim
 	case core.RemEnvInkAmber:
-		return theme.Batch
+		return settingsview.StateWaits()
 	case core.RemEnvInkRed:
 		return theme.Danger
 	}
@@ -245,8 +265,23 @@ func (u *UI) setupWhy() string {
 func (u *UI) remEnvPressRow(h core.RemEnv) settingsview.PressRow {
 	btn := u.remEnvSet.row(h.ID)
 	st := u.remEnvState(h)
-	r := settingsview.PressRow{ID: "remenv:" + string(h.ID), Name: h.Name, Mono: true, Named: "Remote environment " + h.Name,
-		Words: st.Words, Ink: remEnvInk(st.Ink), Tail: u.remEnvTail(h), Click: &btn.row, Menu: &btn.menu,
+	words, more, cut := strings.Cut(st.Words, " · ")
+	if !cut {
+		words, more, _ = strings.Cut(st.Words, ": ")
+	}
+	if words == "Ready" && len(u.remEnvsDue()) > 1 {
+		more = ""
+	}
+	ink := remEnvInk(st.Ink)
+	if words == "Ready" {
+		ink = theme.TextDim
+	}
+	tail := u.remEnvTail(h)
+	if more != "" {
+		tail = slices.Insert(tail, 1, uiview.UpperFirst(more))
+	}
+	r := settingsview.PressRow{ID: "remenv:" + string(h.ID), Name: h.Name, Named: "Remote environment " + h.Name, Tile: u.IconMark("hard-drives"),
+		Words: words, Ink: ink, Tail: tail, Click: &btn.row, Menu: &btn.menu,
 		Items: func() []menus.MenuItem { return u.remEnvRowItems(h) }}
 	switch {
 	case st.Button == core.RemoveServerAgainLabel:
@@ -500,7 +535,7 @@ func (u *UI) askRemoveRemEnv(h core.RemEnv) {
 		line = core.RemoveRemEnvAgentsLine(h.Name, n)
 		tick, tickLine = core.RemoveRemEnvTick(h.Name, names)
 	}
-	ask := remEnvAsk{Title: "Remove " + h.Name + " from Bento?",
+	ask := remEnvAsk{Title: "Remove " + h.Name + " from bento?",
 		Message: line + " What bento put on " + h.Name + " stays there, the sign-ins of Claude plans included.",
 		Tick:    tick, TickLine: tickLine,
 		Action: action, Do: func() {
@@ -596,7 +631,7 @@ func takeBackOfAsk(h core.RemEnv, name string, do func()) remEnvAsk {
 			{Head: "What it removes", Text: "The keys and ChatGPT sign-ins it handed to bento's server on " + h.Name + ". Its agents there that run on them are refused their next request, and nothing of " + name + " is taken there again until a Mac of this account allows it again."},
 			{Head: "At OpenAI", Text: "Its ChatGPT sign-ins for " + h.Name + " are signed out. If OpenAI doesn't confirm a sign-out, this page says so."},
 			{Head: "What it keeps", Text: "A Claude plan signed in on " + h.Name + " stays signed in there: sign it out with Sign Out on its " + h.Name + " row in Settings › Accounts."},
-			{Head: "What it doesn't stop", Text: name + " still reaches " + h.Name + " as this account over ssh, and can allow itself again. To stop that, remove its key from ~/.ssh/authorized_keys there: Who can reach what, on this page, lists the keys. bento never edits authorized_keys."},
+			{Head: "What it doesn't stop", Text: name + " still reaches " + h.Name + " as this account over ssh, and can allow itself again. To stop that, remove its key from ~/.ssh/authorized_keys there: Who can reach it, on this page, lists the keys. bento never edits authorized_keys."},
 		},
 		Action: "Remove " + name, Do: do}
 }
@@ -615,20 +650,33 @@ func plural(n int, one, many string) string {
 	return strconv.Itoa(n) + " " + many
 }
 
-func (u *UI) doingButton(gtx layout.Context, live remenv.Live, c *widget.Clickable, id, label string, control ...string) layout.Dimensions {
-	if live.Doing != "" {
-		return u.DisabledRowButton(gtx, id, label, live.Doing)
-	}
-	if away := u.remEnvSet.away; away != "" {
-		return u.DisabledRowButton(gtx, id, label, away)
+func (u *UI) doingWhy(live remenv.Live, control ...string) string {
+	if why := cmp.Or(live.Doing, u.remEnvSet.away); why != "" {
+		return why
 	}
 	for _, k := range control {
 		if why := live.Greyed[k]; why != "" {
-			return u.DisabledRowButton(gtx, id, label, why)
+			return why
 		}
+	}
+	return ""
+}
+
+func (u *UI) doingButton(gtx layout.Context, live remenv.Live, c *widget.Clickable, id, label string, control ...string) layout.Dimensions {
+	if why := u.doingWhy(live, control...); why != "" {
+		return u.DisabledRowButton(gtx, id, label, why)
 	}
 	return u.RowButton(gtx, c, id, label)
 }
+
+func (u *UI) removingButton(gtx layout.Context, live remenv.Live, c *widget.Clickable, id, label string, control ...string) layout.Dimensions {
+	if why := u.doingWhy(live, control...); why != "" {
+		return u.DisabledRowButton(gtx, id, label, why)
+	}
+	return u.RowRemoveButton(gtx, c, id, label)
+}
+
+const OlderServerLine = "Some of what bento does here doesn't work there until its server is updated."
 
 func (u *UI) remEnvPage(gtx layout.Context, h core.RemEnv) layout.Dimensions {
 	s := &u.remEnvSet
@@ -648,59 +696,21 @@ func (u *UI) remEnvPage(gtx layout.Context, h core.RemEnv) layout.Dimensions {
 func (u *UI) remEnvPageRows(gtx layout.Context, b *settingsview.PageRows, h core.RemEnv, live remenv.Live, c remenv.Carried) {
 	s := &u.remEnvSet
 	st := u.remEnvState(h)
-	b.Widget(0, u.remEnvPageHead(h, st))
-	b.Found(remEnvHeadKey, h.Name, strings.Join(append([]string{st.Words}, u.remEnvHeadTail(h, st)...), " · "))
-	b.Widget(8, u.remEnvPageSetup(h, st))
+	p, problem := u.remEnvProblemOf(h, st, live)
+	up := u.remEnvUpdateOf(h, live, c)
+	b.Hero(u.remEnvHero(h, st, live))
+	b.Found(remEnvHeadKey, h.Name, strings.Join(append([]string{st.Words}, u.remEnvHeadFacts(h)...), " · "))
 	b.Found("btn:remenv-page-setup", st.Setup, "Opens the setup's tab of "+h.Name+".")
-	if live.Doing != "" {
-		b.Note(core.ChoreLine(live.Doing, live.Chore, u.now))
-		if !live.Chore.Since.IsZero() {
-			if !s.finding {
-				u.WakeAt(u.now.Add(time.Second))
-			}
-		}
+	if live.Doing != "" && !live.Chore.Since.IsZero() && !s.finding {
+		u.WakeAt(u.now.Add(time.Second))
 	}
 	if q, ok := u.serverAskOf(h.ID); ok && s.conv.left == q.ID {
 		l, _ := u.remEnvSrc.RemEnvConversations(h.ID)
-		b.Widget(8, u.serverAskStrip(h, q, l.Again))
+		b.Notice(u.serverAskStrip(h, q, l.Again))
 	}
-	if live.Said != "" {
-		b.Note(live.Said)
-	}
-	if live.Problem != "" {
-		b.Note(live.Problem)
-	}
-	if live.Problem != "" && live.ProblemOutput != "" {
-		if u.remEnvPressed(gtx, &s.showProblem) {
-			s.problemOpen = !s.problemOpen
-		}
-		out := live.ProblemOutput
-		b.Widget(4, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.disclosure(gtx, &s.showProblem, "remenv-page:show-problem", "Show the Whole Log", s.problemOpen)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if !s.problemOpen {
-						return layout.Dimensions{}
-					}
-					return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.OutputBox(gtx, "remenv-page:problem", uiview.Output{Text: out, Failed: true, Ended: true,
-							Open: &core.OpenOutputTab{Name: "The look at " + h.Name, Text: out}}, &s.problemOut)
-					})
-				}),
-			)
-		})
-	}
-	if w := u.LocalNetwork("remenv-page", h.Target, live.Problem+"\n"+live.UpdateNot, &s.netAgain); w != nil {
-		b.Widget(0, w)
-	}
+	u.remEnvNotices(gtx, b, h, st, live, up, p, problem)
 
-	for _, st := range live.Shown() {
-		b.Widget(6, u.remEnvStanding(s, st))
-	}
-
-	u.remEnvFolderRows(b, h, s)
+	u.remEnvFolderRows(gtx, b, h, s)
 	u.pagePermissionRows(gtx, b, h, live)
 	plansHere := u.state.PlaceIn(h.ID).PlansSignInHere()
 	if plansHere {
@@ -710,8 +720,7 @@ func (u *UI) remEnvPageRows(gtx layout.Context, b *settingsview.PageRows, h core
 	u.remEnvFilesRows(b, h, s)
 
 	b.Group("remenv-reaches", "How this Mac reaches it", nil)
-	b.Row(settingsview.LookRow{ID: "remenv-page:ssh", Label: "Through your ssh", Control: u.words("remenv-page:ssh-words", strings.Join(append([]string{h.Account()}, reachWords(h)...), " · ")),
-		Line: "bento's server there listens on no network address: only a socket file " + h.Account() + " alone can open."},
+	b.Row(settingsview.LookRow{ID: "remenv-page:ssh", Fact: true, Label: "Through your ssh", Control: u.words("remenv-page:ssh-words", strings.Join(append([]string{h.Account()}, reachWords(h)...), ", "))},
 		"How bento reaches "+h.Name+": the system ssh, one shared connection, agent forwarding off; no network port of bento's there.")
 
 	if d := h.Facts.Docker; d.Account.Installed || d.Machine.Path != "" {
@@ -721,20 +730,21 @@ func (u *UI) remEnvPageRows(gtx layout.Context, b *settingsview.PageRows, h core
 			if d.Account.Running {
 				state = "running"
 			}
-			control := u.words("remenv-page:docker-account", "Docker "+shortVersion(d.Account.Version)+" · "+state)
-			if d.Account.BentoPut && h.Revision != 0 {
+			control := u.words("remenv-page:docker-account", "Docker "+shortVersion(d.Account.Version)+", "+state)
+			fact := !d.Account.BentoPut || h.Revision == 0
+			if !fact {
 				control = besides(control, func(gtx layout.Context) layout.Dimensions {
-					return u.doingButton(gtx, live, &s.removeDocker, "btn:remenv-remove-docker", "Remove Docker…", remenv.ControlRemoveDocker)
+					return u.removingButton(gtx, live, &s.removeDocker, "btn:remenv-remove-docker", "Remove Docker…", remenv.ControlRemoveDocker)
 				})
 			}
-			b.Row(settingsview.LookRow{ID: "remenv-page:docker-in-account", Label: "In this account", Control: control}, "Docker in the account bento uses there.")
+			b.Row(settingsview.LookRow{ID: "remenv-page:docker-in-account", Fact: fact, Label: "In this account", Control: control}, "Docker in the account bento uses there.")
 		}
 		if d.Machine.Path != "" {
 			words := "Docker " + shortVersion(d.Machine.Version) + " at " + d.Machine.Path
 			if !d.Machine.Running {
-				words += " · not running"
+				words += ", not running"
 			}
-			b.Row(settingsview.LookRow{ID: "remenv-page:docker-machine", Label: "The machine's", Control: u.words("remenv-page:docker-machine-words", words), Caution: h.Docker == remenv.AnswerMachine,
+			b.Row(settingsview.LookRow{ID: "remenv-page:docker-machine", Fact: true, Label: "The machine's", Control: u.words("remenv-page:docker-machine-words", words), Caution: h.Docker == remenv.AnswerMachine,
 				Line: "Each member of its docker group can act as root on " + h.Name + "."}, "The machine's own Docker.")
 		}
 		if dk := live.Disk; dk.Images > 0 || dk.Free > 0 {
@@ -745,7 +755,7 @@ func (u *UI) remEnvPageRows(gtx layout.Context, b *settingsview.PageRows, h core
 					return u.doingButton(gtx, live, &s.freeSpace, "btn:remenv-free-space", "Free Up Space…", remenv.ControlDisk)
 				})
 			}
-			b.Row(settingsview.LookRow{ID: "remenv-page:space", Label: "Space", Control: control}, "What Docker's images and build cache take on "+h.Name+", and what is free.")
+			b.Row(settingsview.LookRow{ID: "remenv-page:space", Fact: dk.Reclaimable == 0, Label: "Space", Control: control}, "What Docker's images and build cache take on "+h.Name+", and what is free.")
 		}
 	}
 
@@ -761,7 +771,9 @@ func (u *UI) remEnvPageRows(gtx layout.Context, b *settingsview.PageRows, h core
 			version = live.Hello.VersionOf()
 		}
 		control := u.words("remenv-page:revision", version.String()+" · "+remenv.ServerWords(c, live.Hello, h.Facts.Server, h.Sent, u.now))
+		fact := true
 		if rolling, ok := u.RollingRowWords(h.ID); ok {
+			fact = false
 			if u.remEnvPressed(gtx, &s.rollingNow) {
 				u.AskForceRolling(h.ID, "")
 			}
@@ -775,44 +787,7 @@ func (u *UI) remEnvPageRows(gtx layout.Context, b *settingsview.PageRows, h core
 				return u.RowButton(gtx, &s.rollingNow, "btn:remenv-rolling-now", "Restart Now…")
 			})
 		}
-		otherSum := live.Hello.Revision == c.Revision && live.Hello.SHA256 != "" && !c.Checks(live.Hello) && c.Missing == ""
-		if otherSum {
-			revLine = fmt.Sprintf("Does not match this Mac's revision %d: the binary differs.", c.Revision)
-			control = besides(control, func(gtx layout.Context) layout.Dimensions {
-				return u.doingButton(gtx, live, &s.update, "btn:remenv-update", "Replace It…")
-			})
-		} else if c.Revision > rev && c.Missing == "" {
-			to := c.VersionOf().Words()
-			revLine = uiview.UpperFirst(core.VersionNamed(c.VersionOf())) + " is bundled with this bento."
-			if c.Version != "" {
-				revLine = uiview.UpperFirst(core.VersionNamed(c.VersionOf())) + " is bundled with bento " + c.Version + "."
-			}
-			label := "Update to " + to + "…"
-			if h.UpdateWhenIdle {
-				label = "Update Now…"
-				ver, waits := u.words("remenv-page:revision", version.String()+" · "), u.Area("remenv-page:update-waits",
-					u.Label(theme.FontUI, theme.TextSize, theme.Batch, "update to "+to+" waits until no agent works").Layout)
-				control = func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, layout.Rigid(ver), layout.Rigid(waits))
-				}
-			} else if when := u.remindsWords(core.RemindRemEnvUpdate, h.ID); when != "" {
-				ver, waits := u.words("remenv-page:revision", version.String()+" · "), u.Area("remenv-page:update-waits",
-					u.Label(theme.FontUI, theme.TextSize, theme.Batch, "update to "+to+" waits · "+when).Layout)
-				control = func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, layout.Rigid(ver), layout.Rigid(waits))
-				}
-			}
-			control = besides(control, func(gtx layout.Context) layout.Dimensions {
-				if live.UpdateWaits {
-					return u.RowButton(gtx, &s.stopWait, "btn:remenv-update-stop-wait", "Stop Waiting")
-				}
-				if u.now.Before(live.UpdateAgain) {
-					return u.DisabledRowButton(gtx, "btn:remenv-update", label, live.UpdateNot)
-				}
-				return u.doingButton(gtx, live, &s.update, "btn:remenv-update", label)
-			})
-		}
-		if revLine == "" && live.Hello.Revision != 0 && !c.Checks(live.Hello) {
+		if live.Hello.Revision != 0 && !c.Checks(live.Hello) {
 			switch {
 			case c.Missing != "":
 				revLine = uiview.UpperFirst(c.Missing) + ", so this Mac can't check it."
@@ -820,16 +795,21 @@ func (u *UI) remEnvPageRows(gtx layout.Context, b *settingsview.PageRows, h core
 				revLine = fmt.Sprintf("Newer than revision %d, which this bento carries: another bento put it there, so this Mac can't check it.", c.Revision)
 			}
 		}
-		if lacks := remenvapi.OlderLacks(rev); lacks != "" {
-			revLine = strings.TrimSpace(lacks + " " + revLine)
+		lacks := remenvapi.OlderLacks(rev)
+		versionRow := settingsview.LookRow{ID: "remenv-page:revision-row", Fact: fact, Label: "Version", Control: control, Line: revLine}
+		if up.offered() && problem {
+			versionRow.Fact, versionRow.Line = false, up.text
+			versionRow.Control = besides(control, u.remEnvUpdateNoticeOf(gtx, h, live, up).Actions)
 		}
-		if live.UpdateNot != "" && (live.UpdateAgain.IsZero() || u.now.Before(live.UpdateAgain)) {
-			revLine = live.UpdateNot
+		if lacks != "" && (!up.offered() || problem) {
+			versionRow.Fact = false
+			versionRow.Line = strings.TrimSpace(OlderServerLine + " " + revLine)
+			versionRow.More = u.remEnvLacks(gtx, lacks)
 		}
-		b.Row(settingsview.LookRow{ID: "remenv-page:revision-row", Label: "Version", Control: control, Line: revLine}, "The server's own version, apart from bento's.")
+		b.Row(versionRow, "The server's own version, apart from bento's. "+lacks)
 		if !live.Hello.Started.IsZero() {
-			b.Row(settingsview.LookRow{ID: "remenv-page:running", Label: "Running", Control: u.words("remenv-page:running-words",
-				"since "+live.Hello.Started.Local().Format("Jan 2, 15:04")+" · "+plural(live.Stats.Agents, "agent there now", "agents there now"))}, "Since when bento's server runs, and its agents.")
+			b.Row(settingsview.LookRow{ID: "remenv-page:running", Fact: true, Label: "Running", Control: u.words("remenv-page:running-words",
+				"Since "+live.Hello.Started.Local().Format("Jan 2, 15:04"))}, "Since when bento's server runs.")
 		}
 		if macs := remenv.MacsOf(live.Agents, h.Device); len(macs) > 0 || len(live.TakenBack) > 0 {
 			taken := map[string]string{}
@@ -906,7 +886,7 @@ func (u *UI) remEnvPageRows(gtx layout.Context, b *settingsview.PageRows, h core
 				}
 				lines = append(lines, macLine{u.words("remenv-page:mac:"+m.Device, m.Name+" · removed"), letBack(m.Device)})
 			}
-			macsRow := settingsview.LookRow{ID: "remenv-page:macs", Label: "Macs", Control: func(gtx layout.Context) layout.Dimensions {
+			macsRow := settingsview.LookRow{ID: "remenv-page:macs", Fact: true, Label: "Macs", Control: func(gtx layout.Context) layout.Dimensions {
 				return macLines(gtx, lines)
 			}}
 			if olderOthers {
@@ -914,12 +894,14 @@ func (u *UI) remEnvPageRows(gtx layout.Context, b *settingsview.PageRows, h core
 			}
 			b.Row(macsRow, "The Macs whose agents run on "+h.Name+", and how many of them work.")
 		}
-		if live.Stats.ServerMemory > 0 {
-			b.Row(settingsview.LookRow{ID: "remenv-page:memory", Label: "Memory", Control: u.words("remenv-page:memory-words", remenv.MB(live.Stats.ServerMemory))}, "What bento's server takes of "+h.Name+"'s memory.")
+		if len(live.Agents) == 0 && live.Stats.Agents > 0 {
+			b.Row(settingsview.LookRow{ID: "remenv-page:agents", Fact: true, Label: "Agents", Control: u.words("remenv-page:agents-words", core.Thousands(live.Stats.Agents)+" in all, from every Mac that uses it")}, "How many agents bento's server runs there.")
 		}
-		b.Row(settingsview.LookRow{ID: "remenv-page:lives", Label: "Lives in", Control: u.monoWords("remenv-page:lives-words", remenv.Tilde(remenv.RevisionDir(rev))),
-			Line: "its journal and socket in " + remenv.Tilde(remenv.StateDir) + " · the service bento-server of this account"}, "Where bento's server is on "+h.Name+".")
+		if live.Stats.ServerMemory > 0 {
+			b.Row(settingsview.LookRow{ID: "remenv-page:memory", Fact: true, Label: "Memory", Control: u.words("remenv-page:memory-words", remenv.MB(live.Stats.ServerMemory))}, "What bento's server takes of "+h.Name+"'s memory.")
+		}
 		u.remEnvConversationsRow(b, h)
+		u.remEnvPathRows(gtx, b, h, rev)
 	}
 
 	reach := remenv.PageReachOf(h.Facts, h.Name, h.Docker)
@@ -935,27 +917,23 @@ func (u *UI) remEnvPageRows(gtx layout.Context, b *settingsview.PageRows, h core
 		}
 	}
 
-	b.Group("remenv-who", "Who can reach "+h.Name, nil)
-	b.Row(settingsview.LookRow{ID: "remenv-page:as-account", Label: "As this account", Control: u.words("remenv-page:as-account-words", reach.Account)}, "Who can sign in as the account, by its ssh keys.")
-	b.Row(settingsview.LookRow{ID: "remenv-page:as-root", Label: "As root", Control: u.words("remenv-page:as-root-words", reach.Root), Line: reach.RootNote}, "Who is root there, at least.")
+	b.Group("remenv-who", "Who can reach it", nil)
+	b.Row(settingsview.LookRow{ID: "remenv-page:as-account", Fact: true, Label: "As this account", Control: u.words("remenv-page:as-account-words", reach.Account)}, "Who can sign in as the account, by its ssh keys.")
+	b.Row(settingsview.LookRow{ID: "remenv-page:as-root", Fact: true, Label: "As root", Control: u.words("remenv-page:as-root-words", reach.Root), Line: reach.RootNote}, "Who is root there, at least.")
 
 	if live.At.IsZero() && h.Revision != 0 {
-		b.Group("remenv-listening", "Listening on every address of "+h.Name, nil)
+		b.Group("remenv-listening", "Listening on the network", nil)
 		b.Note("Reading what listens…")
 	} else if !live.At.IsZero() {
-		b.Group("remenv-listening", "Listening on every address of "+h.Name, nil)
+		b.Group("remenv-listening", "Listening on the network", nil)
 		switch {
 		case live.Greyed[remenv.ControlListening] != "":
 			b.Note("bento can't read what listens there: it " + live.Greyed[remenv.ControlListening] + ".")
 		case len(live.Listening) == 0:
 			b.Note("Nothing listens on an address other machines reach.")
 		}
-		for _, l := range listenRows(live.Listening, h.Name) {
-			l := l
-			what := l.Sub
-			l.Sub = ""
-			l.Control = u.words(l.ID+":what", what)
-			b.Row(l, "What listens on "+h.Name+"'s addresses.")
+		if rows := listenRows(live.Listening, h.Name); len(rows) > 0 {
+			b.Table(listenCols, rows, "What listens on "+h.Name+"'s addresses.")
 		}
 		b.Note("Only checks " + h.Name + " itself; external firewalls may still block these.")
 		if started, own := u.remEnvAgentPortRows(gtx, h); len(started)+len(own) > 0 {
@@ -985,26 +963,43 @@ func (u *UI) remEnvPageRows(gtx layout.Context, b *settingsview.PageRows, h core
 
 	b.Group("remenv-remove", "Remove", nil)
 	if h.Revision != 0 {
-		remove := settingsview.LookRow{ID: "remenv-page:remove-server", Label: "bento's server", Control: func(gtx layout.Context) layout.Dimensions {
-			return u.doingButton(gtx, live, &s.removeServer, "btn:remenv-remove-server", "Remove bento's Server…")
-		}, Line: "Deletes bento's server files listed above and stops its running agents."}
 		facts := h.Facts
 		if facts.Server.InstallID == "" {
 			facts.Server.InstallID = h.InstallID
 		}
+		remove := settingsview.Thing{ID: "remenv-page:remove-server", Name: "bento's server", Actions: func(gtx layout.Context) layout.Dimensions {
+			return u.removingButton(gtx, live, &s.removeServer, "btn:remenv-remove-server", "Remove bento's Server…")
+		}, Line: "Ends its agents and deletes its files on " + h.Name + "."}
 		if stays := remenv.RemoveStaysWords(facts); stays != "" {
-			remove.LineW = func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(u.Area("setting-line:remenv-page:remove-server", u.NoteColour(remove.Line, theme.TextDim))),
-					layout.Rigid(u.Area("remenv-page:remove-stays", u.NoteColour(stays, theme.TextDim))),
-				)
-			}
+			remove.After = u.Area("remenv-page:remove-stays", u.NoteColour(stays, theme.TextDim))
 		}
-		b.Row(remove, "Remove bento's server from "+h.Name+".")
+		b.Thing(remove, "", "Remove bento's server from "+h.Name+".")
 	}
-	b.Row(settingsview.LookRow{ID: "remenv-page:remove-remenv", Label: "From Bento", Control: func(gtx layout.Context) layout.Dimensions {
-		return u.RowButton(gtx, &s.removeRemEnv, "btn:remenv-remove", RemoveRemEnvLabel)
-	}, Line: "Works offline; everything bento installed on " + h.Name + " remains there."}, "Remove "+h.Name+" from bento.")
+	b.Thing(settingsview.Thing{ID: "remenv-page:remove-remenv", Name: h.Name + " in bento", Actions: func(gtx layout.Context) layout.Dimensions {
+		return u.RowRemoveButton(gtx, &s.removeRemEnv, "btn:remenv-remove", RemoveRemEnvLabel)
+	}, Line: "bento forgets it. Everything bento installed there stays. Works while it doesn't answer too."}, "From bento", "Remove "+h.Name+" from bento.")
+}
+
+func (u *UI) remEnvPathRows(gtx layout.Context, b *settingsview.PageRows, h core.RemEnv, rev uint64) {
+	s := &u.remEnvSet
+	if u.remEnvPressed(gtx, &s.showPaths) {
+		s.pathsOpen = !s.pathsOpen
+	}
+	b.Fold(&s.showPaths, s.pathsOpen, "remenv-page:paths", "Files and paths", "", "Where bento's server is on "+h.Name+".")
+	for _, r := range []settingsview.LookRow{
+		{ID: "remenv-page:lives", Label: "Lives in", Control: u.monoWords("remenv-page:lives-words", remenv.Tilde(remenv.RevisionDir(rev)))},
+		{ID: "remenv-page:journal", Label: "Journal and socket", Control: u.monoWords("remenv-page:journal-words", remenv.Tilde(remenv.StateDir)),
+			Line: "Only " + h.Account() + " can open the socket. bento's server listens on no network address."},
+		{ID: "remenv-page:service", Label: "Runs as", Control: u.words("remenv-page:service-words", "this account's bento-server service")},
+	} {
+		r.Fact = true
+		if s.pathsOpen {
+			b.Row(r, "Where bento's server is on "+h.Name+".")
+			continue
+		}
+		b.Found(r.ID, r.Label, r.Line)
+		b.Entries[len(b.Entries)-1].InFold(func() { s.pathsOpen = true })
+	}
 }
 
 func (u *UI) RemEnvsFound(b *settingsview.PageRows) {
@@ -1060,42 +1055,6 @@ func (u *UI) remEnvPressed(gtx layout.Context, c *widget.Clickable) bool {
 
 const remEnvHeadKey = "remenv-page:head"
 
-func (u *UI) remEnvHeadTail(h core.RemEnv, st core.RemEnvState) []string {
-	tail := []string{h.Account()}
-	if m := h.Facts.Machine(); m != "" {
-		tail = append(tail, m)
-	}
-	if n := u.state.AgentsOnRemEnv(h.ID); n > 0 && st.NotAnswering {
-		tail = append(tail, plural(n, "agent", "agents"))
-	} else if n > 0 {
-		tail = append(tail, plural(n, "agent there now", "agents there now"))
-	}
-	return tail
-}
-
-func (u *UI) remEnvPageHead(h core.RemEnv, st core.RemEnvState) layout.Widget {
-	state := say(st.Words)
-	state.Color = remEnvInk(st.Ink)
-	tail := say(" · " + strings.Join(u.remEnvHeadTail(h, st), " · "))
-	tail.Color = theme.TextDim
-	words := u.Area("remenv-page:state", u.Area(state.Text+tail.Text, u.flow(state, tail)))
-	if !st.NotAnswering {
-		return u.Area("remenv-page:head", words)
-	}
-	away := u.Area("remenv-page:away", u.NoteColour(RemEnvAwayLine(h), theme.TextDim))
-	return u.Area("remenv-page:head", func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return kit.WordsThen(gtx, 10, words, func(gtx layout.Context) layout.Dimensions {
-					return u.RowButton(gtx, &u.remEnvSet.tryAgain, "btn:remenv-try-again", "Try Again")
-				})
-			}),
-			kit.Vspace(4),
-			layout.Rigid(away),
-		)
-	})
-}
-
 func RemEnvAwayLine(h core.RemEnv) string {
 	return "What needs " + h.Name + " is greyed until it answers."
 }
@@ -1107,13 +1066,7 @@ func (u *UI) remEnvPageSetup(h core.RemEnv, st core.RemEnvState) layout.Widget {
 		if why == "" {
 			return u.RowButton(gtx, &u.remEnvSet.setup, "btn:remenv-page-setup", st.Setup)
 		}
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.DisabledRowButton(gtx, "btn:remenv-page-setup", st.Setup, why)
-			}),
-			kit.Hspace(10),
-			layout.Flexed(1, u.Area("remenv-page:setup-why", u.NoteColour(why, theme.TextDim))),
-		)
+		return u.DisabledRowButton(gtx, "btn:remenv-page-setup", st.Setup, why)
 	}
 }
 
@@ -1150,20 +1103,25 @@ var knownDangers = map[uint32]struct{ what, why string }{
 	9200:  {"Elasticsearch", "Often answers anyone who reaches it."},
 }
 
-func listenRows(ls []remenv.Listener, remEnv string) []settingsview.LookRow {
-	var out []settingsview.LookRow
-	seen := map[string]bool{}
+const anotherAccounts = "Another account's program"
+
+var listenCols = []settingsview.Col{{Head: "Port", W: 60, Mono: true}, {Head: "Protocol", W: 64, Dim: true}, {Head: "Program", Flex: 1}, {Head: "Address", W: 240, Mono: true, Dim: true}}
+
+func listenRows(ls []remenv.Listener, remEnv string) []settingsview.TableRow {
+	var out []settingsview.TableRow
+	at := map[string]int{}
+	ls = slices.Clone(ls)
+	slices.SortStableFunc(ls, func(a, b remenv.Listener) int { return int(a.Port) - int(b.Port) })
 	for _, l := range ls {
 		key := l.Protocol + strconv.Itoa(int(l.Port))
-		if seen[key] {
+		if i, ok := at[key]; ok {
+			if cells := out[i].Cells; !strings.Contains(cells[3], l.Address) {
+				cells[3] += ", " + l.Address
+			}
 			continue
 		}
-		seen[key] = true
-		label := strconv.Itoa(int(l.Port))
-		if l.Protocol == "udp" {
-			label += " udp"
-		}
-		row := settingsview.LookRow{ID: "remenv-listen:" + key, Label: label, Mono: true}
+		at[key] = len(out)
+		row := settingsview.TableRow{ID: "remenv-listen:" + key}
 		what := l.Program
 		if l.Port == 22 && what == "" {
 			what = "ssh"
@@ -1177,9 +1135,10 @@ func listenRows(ls []remenv.Listener, remEnv string) []settingsview.LookRow {
 			}
 		}
 		if what == "" {
-			what = "another account's program"
+			what = anotherAccounts
+			row.Inks = map[int]kit.Colour{2: theme.TextDim}
 		}
-		row.Sub = what + " · " + l.Address
+		row.Cells = []string{strconv.Itoa(int(l.Port)), kit.CmpOr(l.Protocol, "tcp"), what, l.Address}
 		out = append(out, row)
 	}
 	return out
@@ -1266,12 +1225,7 @@ func macLines(gtx layout.Context, lines []macLine) layout.Dimensions {
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
-func besides(a, b layout.Widget) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(a), kit.Hspace(10), layout.Rigid(b))
-	}
-}
+func besides(a, b layout.Widget) layout.Widget { return settingsview.Apart(a, b) }
 
 func remEnvSpaceWords(d remenv.DiskUse) string {
 	words := "Docker's images " + remenv.GB(d.Images+d.BuildCache)
@@ -1611,11 +1565,14 @@ func (u *UI) remEnvFolderEvents(gtx layout.Context, h core.RemEnv, s *remEnvSett
 	}
 }
 
-func (u *UI) remEnvFolderRows(b *settingsview.PageRows, h core.RemEnv, s *remEnvSettings) {
+func (u *UI) remEnvFolderRows(gtx layout.Context, b *settingsview.PageRows, h core.RemEnv, s *remEnvSettings) {
 	dir := h.Choice.DirOf()
 	b.Group("remenv-folder", "Source code", nil)
 	free := u.folderStand(h, dir).Free
-	line := strings.TrimPrefix(free+" · new clones and their worktrees go here", " · ")
+	line := "New clones and their worktrees go here."
+	if free != "" {
+		line += " " + uiview.Sentence(free)
+	}
 	change, changing := u.remEnvSrc.RemEnvFolderChange(h.ID)
 	control := u.monoWords("remenv-page:folder-words", dir)
 	row := settingsview.LookRow{ID: "remenv-page:folder", Label: "Folder", Line: line}
@@ -1658,7 +1615,9 @@ func (u *UI) remEnvFolderRows(b *settingsview.PageRows, h core.RemEnv, s *remEnv
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		}
 	case grey != "":
-		row.Line = grey
+		if grey != u.remEnvAwayWhy(h) {
+			row.Line = grey
+		}
 		control = besides(control, func(gtx layout.Context) layout.Dimensions {
 			return u.DisabledRowButton(gtx, "btn:remenv-folder-change", "Change…", grey)
 		})
@@ -1682,9 +1641,9 @@ func (u *UI) remEnvFolderRows(b *settingsview.PageRows, h core.RemEnv, s *remEnv
 		if n == 1 {
 			words = "1 worktree"
 		}
-		line := "They stay and work on there until you remove them"
+		line := "They stay and work on there until you remove them."
 		if n == 1 {
-			line = "It stays and works on there until you remove it"
+			line = "It stays and works on there until you remove it."
 		}
 		if remenv.SandboxDirProblem(old) == "" {
 			if c, ok := u.remEnvSrc.RemEnvFolderCheck(h.ID, old); !ok {
@@ -1692,16 +1651,16 @@ func (u *UI) remEnvFolderRows(b *settingsview.PageRows, h core.RemEnv, s *remEnv
 					u.remEnvSrc.CheckRemEnvFolder(h.ID, old)
 				}
 			} else if f := remenv.StandOf(old, h.Facts.Account, h.Name, 0, c).Free; f != "" {
-				line += " · " + f
+				line += " " + uiview.Sentence(f)
 			}
 		}
 		b.Row(settingsview.LookRow{ID: "remenv-page:still-in:" + old, Label: "Still in " + old, Control: u.words("remenv-page:still-in-words:"+old, words), Line: line},
 			"Worktrees made before the folder changed.")
 	}
-	u.startLeftRows(b, h, s)
+	u.startLeftRows(gtx, b, h, s)
 }
 
-func (u *UI) startLeftRows(b *settingsview.PageRows, h core.RemEnv, s *remEnvSettings) {
+func (u *UI) startLeftRows(gtx layout.Context, b *settingsview.PageRows, h core.RemEnv, s *remEnvSettings) {
 	for _, wt := range u.state.StartLeftOn(h.ID) {
 		id := string(wt.ID)
 		if s.startLeftRetry == nil {
@@ -1712,24 +1671,17 @@ func (u *UI) startLeftRows(b *settingsview.PageRows, h core.RemEnv, s *remEnvSet
 			c = new(widget.Clickable)
 			s.startLeftRetry[wt.ID] = c
 		}
-		words, line := "goes when "+h.Name+" answers", "Start was cancelled or moved; nothing was committed"
+		words, line := "Goes when "+h.Name+" answers", "Its start was cancelled or moved. Nothing was committed."
 		control := u.words("remenv-page:start-left-words:"+id, words)
 		if f := wt.StartLeft.Failed; f != "" {
-			words, line = "not removed", f
+			words, line = "Not removed", f
 			wtID := wt.ID
-			control = func(gtx layout.Context) layout.Dimensions {
-				if c.Clicked(gtx) {
-					u.sink.Push(core.RetryStartLeft{WorktreeID: wtID})
-				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(u.words("remenv-page:start-left-words:"+id, words)),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return u.RowButton(gtx, c, "btn:remenv-start-left-retry:"+id, "Retry")
-						})
-					}),
-				)
+			if u.remEnvPressed(gtx, c) {
+				u.sink.Push(core.RetryStartLeft{WorktreeID: wtID})
 			}
+			control = besides(u.words("remenv-page:start-left-words:"+id, words), func(gtx layout.Context) layout.Dimensions {
+				return u.RowButton(gtx, c, "btn:remenv-start-left-retry:"+id, "Retry")
+			})
 		}
 		b.Row(settingsview.LookRow{ID: "remenv-page:start-left:" + id, Label: "Still in " + wt.DisplayName(), Control: control, Line: line},
 			"A worktree a start left there.")

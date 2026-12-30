@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/paste"
@@ -28,18 +29,24 @@ func (a *App) typeOnRemEnv(s *session, ag core.Agent, item core.OutboxItem, msg 
 		return
 	}
 	s.remEnvTyping = item.ID
+	a.apply(a.now(), core.OutboxDelivering{AgentID: ag.ID, ItemID: item.ID})
+	early := earlyWords(ag, msg)
+	id := string(item.ID)
+	if item.Sends > 0 {
+		id += "-" + strconv.Itoa(item.Sends)
+	}
 	term := p.RemEnvTerm
 	parts := [][]byte{[]byte(paste.Bracketed(msg)), []byte("\r")}
 	a.background(func() {
 		err := func() error {
-			api, release, err := a.remEnvAPI(h)
+			api, release, err := a.remEnvAPIAsked(h)
 			if err != nil {
 				return err
 			}
 			defer release()
 			ctx, cancel := context.WithTimeout(context.Background(), remEnvTypeWait)
 			defer cancel()
-			_, err = api.TypeItem(ctx, term, string(item.ID), parts)
+			_, err = api.TypeItem(ctx, term, id, parts)
 			return err
 		}()
 		a.post(func() {
@@ -53,8 +60,12 @@ func (a *App) typeOnRemEnv(s *session, ag core.Agent, item core.OutboxItem, msg 
 				a.remEnvsState().noType[h.ID] = true
 				a.deliverOutbox(now, ag.ID)
 			case err != nil:
+				if item.Forced {
+					a.apply(now, core.OutboxNotSent{AgentID: ag.ID})
+					a.apply(now, core.AddNotice{Notice: sendFailedNotice("Could not send to "+agentName(ag), ag, err, sendFailedThen(item))})
+				}
 			default:
-				a.apply(now, core.OutboxDelivered{AgentID: ag.ID, ItemIDs: []core.ID{item.ID}})
+				a.apply(now, core.OutboxDelivered{AgentID: ag.ID, ItemIDs: []core.ID{item.ID}, Early: early})
 				a.Notify.Hurry(now, ag.ID)
 			}
 		})

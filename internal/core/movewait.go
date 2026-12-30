@@ -705,7 +705,7 @@ func (s *State) StopLeftWords(paneID ID) (string, bool) {
 	if !p.StopLeft.Cancelled {
 		asked = "a move that didn't happen"
 	}
-	return "Waiting for " + place + " to end " + agent + "'s program (asked for " + asked + "). Start It Again comes here once it ended.", false
+	return "Waiting for " + place + " to end " + agent + " for " + asked + ". You can start it again once it ended.", false
 }
 
 func (s *State) StoppedWordsWait(paneID ID) bool {
@@ -724,7 +724,7 @@ func StoppedForLeftMoveWords(agent string, cancelled bool) string {
 	if !cancelled {
 		asked = "a move that didn't happen"
 	}
-	return agent + " was stopped for " + asked + ". Start It Again starts it here with this conversation."
+	return agent + " was stopped for " + asked + ". Its conversation is kept."
 }
 
 func (s *State) agentNameOfPaneOr(paneID ID) string {
@@ -791,7 +791,7 @@ func (s *State) MoveMayStillRunWords(paneID ID, to, worktree string) string {
 	if !s.MoveMayStillRun(paneID) {
 		return ""
 	}
-	return s.agentNameOfPaneOr(paneID) + " may still run " + RunsOn(s.MoveStopPlace(paneID)) + ". The move ends its program there first, then it goes on on " + to + " with this conversation and its worktree, " + worktree + "."
+	return s.agentNameOfPaneOr(paneID) + " may still run " + RunsOn(s.MoveStopPlace(paneID)) + ". The move ends its program there first, then it continues on " + to + " with this conversation and its worktree, " + worktree + "."
 }
 
 func (s *State) MoveStopPlace(paneID ID) string {

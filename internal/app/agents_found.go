@@ -16,6 +16,7 @@ type agentsFound struct {
 	looking  bool
 	again    bool
 	versions map[string]string
+	then     []func()
 }
 
 func (a *App) InstalledAgents() ([]core.FoundAgent, bool) {
@@ -58,8 +59,10 @@ func (a *App) RefreshInstalledAgents() {
 				a.agents.versions = map[string]string{}
 			}
 			maps.Copy(a.agents.versions, asked)
+			knew, hadNone := a.agents.known, a.noAgentFound()
 			a.agents.list, a.agents.known, a.agents.looking = candidates, true, false
 			a.apply(a.now(), core.SetAgentsFound{Found: candidates})
+			a.giveSpacesTheirAgent(knew, hadNone)
 			a.settleAgentInstalls(began)
 			if a.conc.startAfterAgents {
 				a.conc.startAfterAgents = false
@@ -69,8 +72,37 @@ func (a *App) RefreshInstalledAgents() {
 				a.agents.again = false
 				a.RefreshInstalledAgents()
 			}
+			then := a.agents.then
+			a.agents.then = nil
+			for _, f := range then {
+				f()
+			}
 		})
 	})
+}
+
+func (a *App) giveSpacesTheirAgent(knew, hadNone bool) {
+	if a.noAgentFound() || !hadNone && (knew || a.State.ProjectAgent("").Why != core.AgentPickLone) {
+		return
+	}
+	var paths []string
+	for i := range a.State.Spaces {
+		sp := &a.State.Spaces[i]
+		if sp.Starters && len(sp.Worktrees) > 0 && a.State.WorktreePlace(sp.Worktrees[0]).FoldersOnThisMac() {
+			paths = append(paths, sp.Path)
+		}
+	}
+	for _, path := range paths {
+		a.giveProjectAgent(expandPath(a.Files, path), func() {})
+	}
+}
+
+func (a *App) whenAgentsFound(then func()) {
+	if _, known := a.InstalledAgents(); known {
+		then()
+		return
+	}
+	a.agents.then = append(a.agents.then, then)
 }
 
 func (a *App) findProgram(word string) string {

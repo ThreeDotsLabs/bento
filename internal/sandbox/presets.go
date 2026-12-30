@@ -34,6 +34,9 @@ func Loosenings(sb core.Sandbox, image string) []Loosening {
 		return nil
 	}
 	var out []Loosening
+	if EditsAllowed(sb) {
+		out = append(out, Loosening{Line: "Edits and commands: agents don't ask before them in this sandbox", Short: "Edits and commands without asking", Opt: OptEdits})
+	}
 	switch {
 	case sb.Docker == core.DockerSocket && sb.Type == core.SandboxVM:
 		out = append(out, Loosening{Line: "VM's Docker: sees everything in the VM, bypassing git and .bento rules", Short: "VM's Docker", Opt: OptDocker, Grant: core.GrantSocket, Value: "vm"})

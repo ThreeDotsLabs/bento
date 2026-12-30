@@ -22,8 +22,10 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
 	"github.com/ThreeDotsLabs/bento/internal/term"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
@@ -49,6 +51,7 @@ func (u *UI) LayoutLinkPick(gtx layout.Context, pane core.ID, size image.Point, 
 	}
 	total := len(c.found.Targets)
 	more := total > linkPickRows
+	p.Rows.Most = linkPickRows
 	rows := func() int {
 		if more {
 			return len(c.shown) + 1
@@ -114,7 +117,8 @@ func (u *UI) LayoutLinkPick(gtx layout.Context, pane core.ID, size image.Point, 
 		switch ev.(type) {
 		case widget.ChangeEvent:
 			c.filter(p.Query.Text())
-			p.Selected, p.Scroll = 0, 0
+			p.Selected = 0
+			p.Rows.Restart()
 		case widget.SubmitEvent:
 			pick()
 			return
@@ -135,8 +139,6 @@ func (u *UI) LayoutLinkPick(gtx layout.Context, pane core.ID, size image.Point, 
 		pick()
 		return
 	}
-	p.Scroll = kit.ScrollToShow(p.Scroll, min(p.Selected, max(len(c.shown)-1, 0)), linkPickRows, len(c.shown))
-
 	pad := gtx.Dp(theme.PadSmall)
 	width := min(gtx.Dp(560), size.X-2*pad)
 	g := gtx
@@ -178,36 +180,25 @@ func (u *UI) linkPickPanel(gtx layout.Context, c *linkPick, more bool) layout.Di
 	}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(kit.LabelledBox("link-pick:title", u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, c.found.Text).Layout)),
-					kit.Hspace(theme.Pad),
-					layout.Rigid(kit.LabelledBox("link-pick:count:"+countIDOf(count, len(c.shown) != total), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, count).Layout)),
-					kit.Hspace(theme.Pad),
-					layout.Flexed(1, u.Area("field:link-pick", func(gtx layout.Context) layout.Dimensions {
-						return u.Editor(&p.Query, "type to filter").Layout(gtx)
-					})),
-				)
-			})
+			return u.ListField(gtx, u.icons.Search, u.Area("field:link-pick", kit.ListEditor(u.Editor(&p.Query, "Filter "+what))),
+				kit.LabelledBox("link-pick:title", u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, c.found.Text).Layout),
+				kit.LabelledBox("link-pick:count:"+countIDOf(count, len(c.shown) != total), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, count).Layout))
 		}),
 		layout.Rigid(kit.Hline(theme.BorderLight)),
-		kit.Vspace(4),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if len(c.shown) == 0 {
+				return u.ListEmpty(gtx, "link-pick:empty", noneMatches(strings.TrimSuffix(what, "s"), p.Query.Text()), "")
+			}
+			return u.ListRows(gtx, &p.Rows, len(c.shown), min(p.Selected, len(c.shown)-1), 0, func(gtx layout.Context, k int) layout.Dimensions {
+				return u.linkPickRow(c, k)(gtx)
+			})
+		}),
 	}
-	if len(c.shown) == 0 {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Top: 6, Bottom: 6}.Layout(gtx,
-				kit.Labelled("link-pick:empty", u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "nothing matches").Layout))
-		}))
-	}
-	for k := p.Scroll; k < min(p.Scroll+linkPickRows, len(c.shown)); k++ {
-		children = append(children, layout.Rigid(u.linkPickRow(c, k)))
-	}
-	children = append(children, kit.Vspace(4))
 	if more {
 		children = append(children,
 			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.ClickRow(gtx, &c.more, "link-pick:more", p.Selected == len(c.shown), theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
+				return u.ClickRowKeyed(gtx, &c.more, "link-pick:more", p.Selected == len(c.shown), theme.Popup, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Accent, fmt.Sprintf("All %d in Go to File…", total)).Layout),
@@ -238,7 +229,7 @@ func (u *UI) linkPickRow(c *linkPick, k int) layout.Widget {
 		mark = "open in a tab"
 	}
 	return func(gtx layout.Context) layout.Dimensions {
-		return u.ClickRow(gtx, &p.Clicks[k], "link-pick:"+id, k == p.Selected, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
+		return u.ClickRowKeyed(gtx, &p.Clicks[k], "link-pick:"+id, k == p.Selected, theme.Popup, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
 			semantic.SelectedOp(k == p.Selected).Add(gtx.Ops)
 			return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -250,19 +241,16 @@ func (u *UI) linkPickRow(c *linkPick, k int) layout.Widget {
 						return u.FileIcon("link-pick:"+id, name, theme.IconInline)(gtx)
 					}),
 					kit.Hspace(theme.Pad),
-					layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, name).Layout),
-					kit.Hspace(theme.Pad),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, in)
-						l.MaxLines, l.Truncator = 1, "…"
-						return l.Layout(gtx)
+						return kit.ListWords(gtx, u.Label(theme.FontUI, theme.TextSize, theme.Text, name).Layout,
+							u.Label(theme.FontMono, theme.TextSizeSmall, kit.RowInk(gtx, theme.TextDim), in).Layout)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if mark == "" {
 							return layout.Dimensions{}
 						}
 						return layout.Inset{Left: unit.Dp(8)}.Layout(gtx,
-							kit.LabelledBox("link-pick:mark:"+id+":"+mark, u.Label(theme.FontUI, theme.TextSizeSmall, markColour, mark).Layout))
+							kit.LabelledBox("link-pick:mark:"+id+":"+mark, u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, markColour), mark).Layout))
 					}),
 				)
 			})
@@ -386,7 +374,8 @@ func (u *UI) layoutOverviewNew(gtx layout.Context) {
 		switch ev.(type) {
 		case widget.ChangeEvent:
 			p.Entries = u.OverviewNewEntries(p.Query.Text())
-			p.Selected, p.Scroll = 0, 0
+			p.Selected = 0
+			p.Rows.Restart()
 			n = len(p.Entries)
 		case widget.SubmitEvent:
 			u.activateOverviewNew()
@@ -403,36 +392,22 @@ func (u *UI) layoutOverviewNew(gtx layout.Context) {
 			return
 		}
 	}
-	p.Scroll = kit.ScrollToShow(p.Scroll, p.Selected, recentVisibleRows, n)
-	u.Overlay(gtx, layout.N, 120, 560, "popup:ovnew", func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.Tag)
-		var idx []int
-		for i := p.Scroll; i < min(p.Scroll+recentVisibleRows, n); i++ {
-			idx = append(idx, i)
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 6}.Layout(gtx, u.Area("field:ovnew", func(gtx layout.Context) layout.Dimensions {
-					return u.Editor(&p.Query, "New tab in… (type a space, a worktree, or paste an issue link)").Layout(gtx)
-				}))
-			}),
-			layout.Rigid(kit.Hline(theme.BorderLight)),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if n == 0 {
-					return layout.Inset{Left: 12, Top: 10, Bottom: 10}.Layout(gtx,
-						kit.Labelled("ovnew:empty", u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "no worktree matches").Layout))
-				}
-				return u.PopupColumn(gtx, "ovnew:", "New tab in…", idx)
-			}),
-			layout.Rigid(kit.Hline(theme.BorderLight)),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx,
-					func(gtx layout.Context) layout.Dimensions {
-						return u.FootKeysOf(gtx, "overview-new", []kit.FootKey{{ID: "digits", Keys: p.recentNumberHint(), Word: "Pick"}})
-					})
-			}),
-		)
+	u.ListPopup(gtx, kit.ListPopup{
+		ID:  "popup:ovnew",
+		Tag: &p.Tag,
+		Head: func(gtx layout.Context) layout.Dimensions {
+			return u.ListField(gtx, u.icons.Search,
+				u.Area("field:ovnew", kit.ListEditor(u.Editor(&p.Query, "New tab in a space or a worktree, or paste an issue link"))))
+		},
+		Rows: func(gtx layout.Context) layout.Dimensions {
+			if n == 0 {
+				return u.ListEmpty(gtx, "ovnew:empty", noneMatches("worktree", p.Query.Text()), "")
+			}
+			return u.entryRows(gtx, "ovnew:")
+		},
+		Foot: func(gtx layout.Context) layout.Dimensions {
+			return u.ListFoot(gtx, "overview-new", []kit.FootKey{{ID: "digits", Keys: p.recentNumberHint(), Word: "Open"}})
+		},
 	})
 }
 
@@ -451,7 +426,7 @@ func (u *UI) OverviewRecentOpen() bool { return u.popup.Kind == uiview.PopupRece
 
 func (u *UI) OpenAskedWorktree(card core.ApprovalCard, it core.ApprovalItem) {
 	sp, ok := u.state.Space(windowview.AskedSpace(card, it))
-	if !ok {
+	if !ok || sp.NoGit {
 		return
 	}
 	u.openNewWorktree(sp.ID)
@@ -718,8 +693,8 @@ func (u *UI) SpacesCursor(rows []uiview.TreeRow) int { return u.spacesCursor(row
 
 func (u *UI) HasSandboxSource() bool { return u.sandbox != nil }
 
-func (u *UI) SandboxPaste(pane core.ID, text string, ctrlV bool, ask func(core.PictureAsk, func(int)), typeText func()) {
-	u.sandbox.PasteInTab(pane, text, ctrlV, ask, typeText)
+func (u *UI) SandboxPaste(pane core.ID, text string, ctrlV bool, ask func(core.PictureAsk, func(int)), typeText, nothing func()) {
+	u.sandbox.PasteInTab(pane, text, ctrlV, ask, typeText, nothing)
 }
 
 func (u *UI) HasFreshnessSource() bool { return u.fresh != nil }
@@ -860,7 +835,7 @@ func (u *UI) ApprovalAskView(gtx layout.Context, card core.ApprovalCard, where s
 			v.Note = words
 		default:
 			if it, ok := uiview.FirstUndone(card); ok {
-				v.Note = uiview.JoinNonEmpty(" · ", it.Title+": "+it.Error, u.ToldOfFailure(card))
+				v.Note, v.Rows = u.failedAskWords(card, it)
 			}
 		}
 		w := u.CardWidgets(card.ID)
@@ -878,6 +853,25 @@ func (u *UI) ApprovalAskView(gtx layout.Context, card core.ApprovalCard, where s
 		}
 	}
 	return v
+}
+
+func (u *UI) failedAskWords(card core.ApprovalCard, it core.ApprovalItem) (string, []asksheet.Row) {
+	why, output := it.Error, strings.TrimSpace(it.Output)
+	if bentos, programs := said.Split(why); output != "" && bentos != "" && programs != "" {
+		why = strings.TrimSuffix(bentos, ".")
+	}
+	if len(card.Items) > 1 {
+		why = it.Title + ": " + why
+	}
+	note := uiview.JoinNonEmpty(" · ", uiview.UpperFirst(why), u.ToldOfFailure(card))
+	if output == "" {
+		return note, nil
+	}
+	r := u.RowOf(card, it, false)
+	id := "card:" + string(card.Caller) + ":ask:output"
+	return note, []asksheet.Row{{ID: "output", Field: func(gtx layout.Context) layout.Dimensions {
+		return u.OutputBox(gtx, id, uiview.Output{Text: output, Failed: true, Ended: true}, &r.Out)
+	}}}
 }
 
 func (u *UI) AskHeldProposal(card core.ID) int {
@@ -1012,7 +1006,7 @@ func (u *UI) cardEnd(card core.ApprovalCard, now time.Time) (string, []cardEndAn
 	if stop, ok := u.StopOf(card, num); ok {
 		words := stop.Words
 		if stop.Why != "" {
-			words += ". " + stop.Why
+			words += " " + stop.Why
 		}
 		out := []cardEndAnswer{dismiss}
 		if stop.Skip {
@@ -1021,6 +1015,11 @@ func (u *UI) cardEnd(card core.ApprovalCard, now time.Time) (string, []cardEndAn
 					u.sink.Push(core.SkipAndGoOn{CardID: card.ID, ItemID: f.Item.ID, At: now})
 				}
 			}})
+		}
+		if stop.WayLabel != "" {
+			retry.primary = false
+			out = append(out, cardEndAnswer{name: stop.WayName, label: stop.WayLabel, primary: true,
+				click: func(w *shipview.CardWidgets) *widget.Clickable { return &w.StopWay }, do: func(time.Time) { stop.Do() }})
 		}
 		if stop.Retry {
 			out = append(out, retry)

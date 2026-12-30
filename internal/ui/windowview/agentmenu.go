@@ -51,11 +51,14 @@ func (u *WindowView) AgentGroup(ag core.Agent, at AgentAt) []menus.MenuItem {
 	starting := pane.StartUnderway()
 	one := []core.ID{pane.ID}
 	items := []menus.MenuItem{
-		{Id: "mark-agent-unread", Label: "Mark as Unread", Hint: u.Hint(keymap.MarkAgentUnread), Of: keymap.MarkAgentUnread, Disabled: ag.Status != core.Idle, Action: func() { u.MarkUnread([]core.Agent{ag}) }},
+		{Id: "mark-agent-unread", Label: "Mark as Unread", Hint: u.Hint(keymap.MarkAgentUnread), Of: keymap.MarkAgentUnread, Action: func() { u.MarkUnread([]core.Agent{ag}) }},
+	}
+	if ag.Status != core.Idle {
+		items[0].Disabled, items[0].Line = true, u.AgentTitle(&ag)+uiview.NotIdleWhy
 	}
 	if uiview.Resumable(u.State(), ag) {
 		items = append(items,
-			menus.MenuItem{Id: "resume-agent", Label: "Resume", Action: func() { u.Sink().Push(core.ResumeInterrupted{AgentID: ag.ID}) }},
+			menus.MenuItem{Id: "resume-agent", Label: "Resume", Action: func() { u.Sink().Push(core.ResumeInterrupted{AgentID: ag.ID}) }}.Unless(u.State().ResumeOff(&ag)),
 			menus.MenuItem{Id: "mark-agent-idle", Label: "Mark as Idle", Action: func() { u.Sink().Push(core.DismissInterrupted{AgentID: ag.ID}) }},
 		)
 	} else if u.State().MayBeDone(&ag) {
@@ -65,20 +68,21 @@ func (u *WindowView) AgentGroup(ag core.Agent, at AgentAt) []menus.MenuItem {
 	fresh := menus.MenuItem{Id: "agent-restart-fresh", Label: "Restart in a New Conversation", Hint: u.Hint(keymap.AgentRestartFresh), Of: keymap.AgentRestartFresh, Action: func() {
 		u.Restart(one, core.PendingRestart{Fresh: true})
 	}}
+	why := ""
 	if starting {
-		restart.Disabled, restart.Hint = true, "starting"
-		fresh.Disabled, fresh.Hint = true, "starting"
+		why = "starting"
 	}
+	restart, fresh = restart.Unless(why), fresh.Unless(why)
 	items = append(items, menus.Separator(), restart, fresh, u.ContinueMenuItem(pane.ID), u.ForkMenuItem(pane.ID))
 	items = append(items, u.MoveItems(pane.ID)...)
 	items = append(items, u.MoveToAccountItem(ag))
 	if u.State().CanRestartWithoutSandbox(pane.ID) {
-		items = append(items, menus.MenuItem{Id: "agent-restart-unsandboxed", Label: "Restart Without a Sandbox…", Disabled: starting, Action: func() { u.AskRestartUnsandboxed(pane.ID) }})
+		items = append(items, menus.MenuItem{Id: "agent-restart-unsandboxed", Label: "Restart Without a Sandbox…", Action: func() { u.AskRestartUnsandboxed(pane.ID) }}.Unless(why))
 	}
 	if u.State().RunsUnsandboxed(pane.ID) {
-		items = append(items, menus.MenuItem{Id: "agent-restart-sandboxed", Label: "Restart in Its Sandbox", Disabled: starting, Action: func() {
+		items = append(items, menus.MenuItem{Id: "agent-restart-sandboxed", Label: "Restart in Its Sandbox", Action: func() {
 			u.Restart(one, core.PendingRestart{Sandbox: core.RestartInItsSandbox})
-		}})
+		}}.Unless(why))
 	}
 	if ag.Status == core.Working {
 		items = append(items, menus.MenuItem{Id: "agent-interrupt", Label: "Interrupt", Hint: "Esc", Action: func() { u.interruptAgent(ag) }})
@@ -153,45 +157,54 @@ func (u *WindowView) Restart(panes []core.ID, how core.PendingRestart) {
 	later.Later = true
 	spec := uiview.ConfirmSpec{Plain: true, Wide: true, Cmd: cmd, Action: "Restart Now",
 		Other: RestartLaterLabel(len(panes)), OtherDo: func() { u.Sink().Push(later) }, OtherBeside: true}
-	result := "the conversation resumes."
+	result := "The conversation resumes."
 	if how.Fresh {
-		result = "a new conversation starts; Undo brings the old one back."
+		result = "A new conversation starts, and Undo brings the old one back."
 	}
 	if len(panes) == 1 {
 		ag := busy[0]
-		spec.Title = u.busyLine(ag)
-		spec.Message = "Restarting now stops this turn; " + result
+		spec.Title = "Restart " + ag.Name + " now?"
+		spec.Message = u.busyLine(ag) + " Restarting now stops this turn. " + result
 		if ag.Status == core.Blocked {
-			spec.Message = "Restarting now drops the prompt; " + result
+			spec.Message = u.busyLine(ag) + " Restarting now drops the prompt. " + result
 		}
 		spec.Rows = []uiview.ConfirmRow{{Id: string(ag.ID), Kind: ag.Name, Name: u.agentWhere(ag), Prose: true, What: u.busyFor(ag)}}
 		u.OpenConfirm(spec)
 		return
 	}
-	spec.Title = fmt.Sprintf("%d of the %d agents are busy.", len(busy), len(panes))
-	spec.Message = "Restarting now stops their turns; " + strings.Replace(result, "the conversation resumes", "the conversations resume", 1)
+	spec.Title = fmt.Sprintf("Restart %d agents now?", len(panes))
+	spec.Message = fmt.Sprintf("%d of them", len(busy))
+	switch {
+	case len(busy) == len(panes):
+		spec.Message = "All of them are"
+	case len(busy) == 1:
+		spec.Message += " is"
+	default:
+		spec.Message += " are"
+	}
+	spec.Message += " busy. Restarting now stops their turns. " + strings.Replace(result, "The conversation resumes", "The conversations resume", 1)
 	for _, p := range panes {
 		ag, ok := u.State().AgentForPane(p)
 		if !ok {
 			continue
 		}
-		what := "is idle and restarts at once"
+		what := "Idle. It restarts at once."
 		switch ag.Status {
 		case core.Working:
-			what = "is working on “" + u.AgentTitle(&ag) + "”"
+			what = "Working on “" + u.AgentTitle(&ag) + "”."
 		case core.Blocked:
-			what = "waits on a prompt: the prompt is dropped"
+			what = "Waits on a prompt, which is dropped."
 		}
-		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: string(ag.ID), Kind: ag.Name, Name: u.AgentWorktree(ag), What: what, Stays: !ag.InTurn()})
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: string(ag.ID), Kind: ag.Name, Name: u.AgentWorktree(ag), What: what, Stays: !ag.InTurn(), Prose: true})
 	}
 	u.OpenConfirm(spec)
 }
 
 func RestartLaterLabel(n int) string {
 	if n == 1 {
-		return "Restart When Its Turn Ends"
+		return "Restart After This Turn"
 	}
-	return "Restart When Their Turns End"
+	return "Restart After These Turns"
 }
 
 func (u *WindowView) AskRestartUnsandboxed(paneID core.ID) {
@@ -203,9 +216,9 @@ func (u *WindowView) AskRestartUnsandboxed(paneID core.ID) {
 	cmd := core.RestartAgents{PaneIDs: []core.ID{paneID}, Sandbox: core.RestartWithoutSandbox, From: core.RestartFromAgentMenu}
 	name := ag.Name
 	where := kit.CmpOr(sp.Sandbox.Type.Name(), "its sandbox")
-	asks := "Claude Code's own permission prompts still ask before it acts"
+	asks := "Claude Code's own permission prompts still ask before it acts."
 	if agent.SkipsPermissions(u.SpaceConfigOf(sp, u.Now()).Agent.Command) {
-		asks = "nothing: its command skips Claude Code's permission prompts"
+		asks = "Nothing: its command skips Claude Code's permission prompts."
 	}
 	verb := "Restart"
 	if _, _, p, ok := u.State().Pane(paneID); ok && p.Sandbox.Phase == core.PhaseBlocked {
@@ -216,8 +229,8 @@ func (u *WindowView) AskRestartUnsandboxed(paneID core.ID) {
 		Title:   verb + " " + name + " without a sandbox?",
 		Message: fmt.Sprintf("%s in %s then runs as you on this Mac.", name, wt.DisplayName()),
 		Rows: []uiview.ConfirmRow{
-			{Id: "reaches", Kind: "Reaches", Prose: true, Name: "every file you can, as you; your network without the sandbox's rules; your credentials (SSH keys, tokens, the tools you are signed in to)"},
-			{Id: "until", Kind: "Until", Prose: true, Name: fmt.Sprintf("you restart it in its sandbox; this tab only. The other agents of %s stay in %s.", sp.Name, where)},
+			{Id: "reaches", Kind: "Reaches", Prose: true, Name: "Every file you can, as you. Your network, without the sandbox's rules. Your credentials: SSH keys, tokens and the tools you are signed in to."},
+			{Id: "until", Kind: "Until", Prose: true, Name: fmt.Sprintf("You restart it in its sandbox. This tab only: the other agents of %s stay in %s.", sp.Name, where)},
 			{Id: "asks", Kind: "Asks", Prose: true, Name: asks},
 		},
 		Action: verb + " Without a Sandbox",
@@ -229,10 +242,10 @@ func (u *WindowView) AskRestartUnsandboxed(paneID core.ID) {
 	switch sb.Conversations(kind) {
 	case core.ConversationsCarried:
 		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "keeps", Kind: "Keeps", Prose: true,
-			Name: "its conversation: bento copies it from " + sp.Name + "'s " + sb.ConversationsKeptIn(kind) + " to your Mac's, and back when it returns to its sandbox"})
+			Name: "Its conversation. bento copies it from " + sp.Name + "'s " + sb.ConversationsKeptIn(kind) + " to your Mac's, and back when it returns to its sandbox."})
 	case core.ConversationsApart:
 		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "starts", Kind: "Starts", Prose: true,
-			Name: "a new conversation. This one stays in the sandbox (" + sp.Name + "'s sandbox " + sb.ConversationsApartWhy() + "); Undo or Restart in Its Sandbox brings it back."})
+			Name: "A new conversation. This one stays in the sandbox (" + sp.Name + "'s sandbox " + sb.ConversationsApartWhy() + "). Undo or Restart in Its Sandbox brings it back."})
 		spec.Action = verb + " Without a Sandbox in a New Conversation"
 		cmd.Fresh = true
 		spec.Cmd = cmd

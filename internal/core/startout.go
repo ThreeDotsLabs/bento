@@ -116,11 +116,15 @@ func (s *State) CancelStartRefused(paneID ID) string {
 
 func (s *State) StartSandbox(paneID ID) SandboxType {
 	sp, wt, p, _ := s.Pane(paneID)
+	return s.StartSandboxIn(sp, wt, p.SandboxPick)
+}
+
+func (s *State) StartSandboxIn(sp Space, wt Worktree, pick *SandboxType) SandboxType {
 	switch {
 	case s.WorktreePlace(wt).SandboxIsAContainer():
 		return SandboxDocker
-	case p.SandboxPick != nil:
-		return *p.SandboxPick
+	case pick != nil:
+		return *pick
 	}
 	return sp.Sandbox.Type
 }
@@ -144,6 +148,9 @@ func (s *State) MoveStartRefused(paneID, remEnv ID, sandbox *SandboxType, now ti
 		h, ok := s.RemEnv(remEnv)
 		if !ok {
 			return "no remote environment " + string(remEnv)
+		}
+		if sp.NoGit {
+			return NoGitWhy(sp.Name)
 		}
 		if why := s.RemEnvPlaceWhy(h, sp.ID, now); why != "" {
 			return h.Name + " " + why
@@ -252,7 +259,10 @@ func (a *applier) endStart(paneID ID, by string, moving bool) (*NewWorktree, err
 	var req *NewWorktree
 	if p.StartedFrom != nil {
 		r := *p.StartedFrom
-		r.RemEnv, r.Branch = wt.RemEnv, wt.Branch
+		r.RemEnv = wt.RemEnv
+		if !r.InFolder {
+			r.Branch = wt.Branch
+		}
 		if p.SandboxPick != nil {
 			pick := *p.SandboxPick
 			r.Sandbox = &pick

@@ -34,7 +34,7 @@ func problemOf(n int) (Problem, bool) {
 var Journey = []Keyframe{
 	{
 		Name: "j-first-window", Shows: "The first window: bento's icon, Watch with Sound and Watch Muted.",
-		Spec:  Spec{Read: []Read{{Target: scene.Label("btn:watch-with-sound"), Px: 40}, {Target: scene.Label("btn:skip-demo"), Px: 24}}, Empty: 0.98},
+		Spec:  Spec{Read: []Read{{Target: scene.Label("btn:watch-with-sound"), Px: 40}, {Target: scene.Label("btn:start-in-my-project"), Px: 24}}, Empty: 0.98},
 		First: true,
 	},
 	{

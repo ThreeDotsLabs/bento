@@ -116,13 +116,13 @@ func (u *SettingsView) sandboxingRows(b *PageRows) {
 	b.Row(u.macRow("sandboxing.new_spaces_run_in", LookRow{ID: "settings:sandbox-default", Label: "New spaces run in", Control: runIn,
 		LineW: u.typeMeans("settings:sandbox-default-means", s.def), Problem: s.err}),
 		"New spaces start with: no sandbox, the macOS sandbox, Docker or a Private VM. A space's own choice is kept in the space; this only seeds New Space.")
-	var ids, words []string
+	nets := make([]popItem, 0, len(usualChoices))
 	for _, m := range usualChoices {
 		name := sandbox.NetworkName(m)
 		if m == core.NetUnset {
 			name = appsettings.PresetNetworkLabel
 		}
-		ids, words = append(ids, string(m)), append(words, name)
+		nets = append(nets, popItem{id: string(m), words: name})
 	}
 	usual := func(gtx layout.Context) layout.Dimensions {
 		on := -1
@@ -131,9 +131,9 @@ func (u *SettingsView) sandboxingRows(b *PageRows) {
 				on = i
 			}
 		}
-		return u.LookTrackOrPopUp(gtx, "settings:sandbox-network", ids, words, nil, on, kit.ArrowChooses, func(i int) { s.usual = usualChoices[i] })
+		return u.choicePopUp("settings:sandbox-network", nets, on, func(i int) { s.usual = usualChoices[i] })(gtx)
 	}
-	b.Row(u.macRow("sandboxing.usual_network", LookRow{ID: "settings:sandbox-network", Label: "Usual network", Named: "My usual network choice", Control: usual,
+	b.Row(u.macRow("sandboxing.usual_network", LookRow{ID: "settings:sandbox-network", Label: "Usual network", Control: usual,
 		Line: "Preselected when you pick a sandbox for a new space."}),
 		"With "+appsettings.PresetNetworkLabel+", a new space takes its kind's: Internet and your Mac's ports in the Mac sandbox, Internet in Docker and a Private VM.")
 
@@ -290,21 +290,23 @@ func (u *SettingsView) spacesRows(b *PageRows) {
 	if h := u.Hint(keymap.SpaceSettings); h != "" {
 		open += ", or " + h + " for the active space"
 	}
-	follows := "Default: agent " + core.NewSpaceAgentLabel + ", none picked yet (Settings › Accounts)"
+	defAccount, defAgent := "The default of the space's agent", "None picked yet, in Settings › Accounts"
 	if pick := u.State().NewSpaceAgentNow(); pick.Known() {
 		def, _ := u.State().DefaultAccount(u.State().AgentWordKind(pick.Word))
-		follows = "Default: account " + kit.CmpOr(def.Name, "this Mac's sign-in") + " (Settings › Accounts) · agent command " + pick.Word + ", the " + core.NewSpaceAgentLabel
+		defAccount, defAgent = uiview.UpperFirst(kit.CmpOr(def.Name, "this Mac's sign-in")), pick.Word+", the "+core.NewSpaceAgentLabel+" in Settings › Accounts"
 	}
-	follows += " · MCP: bento holds sign-ins, writes wait for a card"
+	const defMCP = "bento holds the sign-ins, and writes wait for a card"
 	newType := u.State().Sandboxing.DefaultType
 	starts := "No sandbox"
 	if newType != core.SandboxNone {
 		starts = newType.Name() + " · Balanced"
 	}
-	help := "What a space has of its own. Everything else follows the defaults on each page. A space's settings are its own pages: " + open + ". " + follows + ". Sandboxes are copied, never followed: new spaces start with " + starts + " (Settings › Sandboxing); existing spaces keep theirs."
+	help := "What a space has of its own. Everything else follows the defaults on each page. A space's settings are its own pages: " + open + ". Default is account " + defAccount + ", agent command " + defAgent + ", MCP: " + defMCP + ". Sandboxes are copied, never followed: new spaces start with " + starts + " (Settings › Sandboxing); existing spaces keep theirs."
 	var edit layout.Widget
 	if len(u.State().Spaces) > 0 {
-		edit = u.smallButton(&s.edit, "btn:settings-space-edit", "Edit…")
+		edit = func(gtx layout.Context) layout.Dimensions {
+			return u.SmallButton(gtx, &s.edit, "btn:settings-space-edit", "Edit…", false)
+		}
 	}
 	b.Group("spaces-list", "What each space has of its own", edit)
 	if len(u.State().Spaces) == 0 {
@@ -342,7 +344,7 @@ func (u *SettingsView) spacesRows(b *PageRows) {
 	}
 	b.InGroup(func(gtx layout.Context) layout.Dimensions {
 		head := func(text string) layout.Widget {
-			return u.Label(theme.FontUIBold, theme.TextSizeNote, theme.TextDim, text).Layout
+			return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text).Layout
 		}
 		cells := make([]layout.Widget, len(heads))
 		for i, h := range heads {
@@ -387,9 +389,9 @@ func (u *SettingsView) spacesRows(b *PageRows) {
 			}
 			name := func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, sp.Name).Layout),
+					layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, sp.Name).Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, sp.Path)
+						l := u.Label(theme.FontMono, theme.TextSizeNote, theme.TextDim, sp.Path)
 						l.MaxLines = 1
 						return l.Layout(gtx)
 					}),
@@ -401,9 +403,9 @@ func (u *SettingsView) spacesRows(b *PageRows) {
 						func(gtx layout.Context) layout.Dimensions {
 							switch held := u.Held(c, "settings-space-row:"+sp.Name); {
 							case sp.ID == s.selected:
-								kit.FillRect(gtx, gtx.Constraints.Min, kit.ChosenFill(theme.Bg, true))
+								kit.GroupRowFace(gtx, gtx.Constraints.Min, kit.GroupChosenFill(true))
 							case held || c.Hovered():
-								kit.FillRect(gtx, gtx.Constraints.Min, kit.StateFill(theme.Hover, theme.Hover, theme.Pressed, held, true))
+								kit.GroupRowFace(gtx, gtx.Constraints.Min, kit.GroupRowOver(held))
 							}
 							return layout.Dimensions{Size: gtx.Constraints.Min}
 						},
@@ -419,7 +421,10 @@ func (u *SettingsView) spacesRows(b *PageRows) {
 		})
 		b.found("settings-space-row:"+sp.Name, sp.Name+" Settings", sp.Path)
 	}
-	b.OnPage(8, u.Area("settings:spaces-defaults", u.NoteColour(follows+".", theme.TextDim)))
+	b.Group("spaces-defaults", "What Default is", nil)
+	for _, f := range []struct{ id, name, says string }{{"account", "Account", defAccount}, {"agent", "Agent command", defAgent}, {"mcp", "MCP", defMCP}} {
+		b.Row(LookRow{ID: "settings:spaces-defaults:" + f.id, Label: f.name, Named: "Default: " + f.name, Fact: true, Says: f.says}, "")
+	}
 }
 
 func cleanUpQuestion(r sandbox.DiskReport) string {

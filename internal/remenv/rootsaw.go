@@ -22,7 +22,7 @@ var rootErrors = []struct {
 	{[]string{"group 'docker' does not exist"},
 		"the docker group wasn't there yet", "Docker's package makes it, and the block makes it where one doesn't: run the whole block, not a line of it."},
 	{[]string{"Invalid operation", "command not found", ": not found"},
-		"a line wasn't the one bento wrote", "A command was typed with a slip, or this system lacks a program it uses. Copy the block with Copy and paste it whole."},
+		"a line wasn't the one bento wrote", "A command had a typo, or this system is missing a program it needs. Copy the block with Copy and paste it whole."},
 	{[]string{"apparmor_parser", "AppArmor parser error"},
 		"AppArmor refused the profile", "This system's AppArmor may be older than the profile's format. Docker's rootless guide has the steps for it."},
 }

@@ -61,6 +61,13 @@ func (a *App) readStanding(ctx context.Context, spID core.ID, wt core.Worktree, 
 	if err == nil {
 		g, err = gitdiff.ReadFreshness(ctx, r, h.Oid, branch, base, pushTarget(wt, branch))
 	}
+	if errors.Is(err, git.ErrNoCommits) {
+		ref := git.Ref(gitdiff.Origin(base).Ref())
+		if got, rerr := r.Resolve(ctx, ref); rerr == nil && got[ref] == "" {
+			f.NoCommits = true
+			return standing{f: f, branch: branch, err: err}
+		}
+	}
 	if err != nil {
 		f.Err = upperFirst(gitWhy("", err))
 		return standing{f: f, branch: branch, err: err}
@@ -168,7 +175,7 @@ func checkVerdict(onto string, conflicts []string, err error) *core.PullCheck {
 }
 
 func (a *App) freshStanding(ctx context.Context, spID core.ID, wt core.Worktree, at core.Place, dir string) standing {
-	st := a.readStanding(ctx, spID, wt, at, dir, wt.PR.Branch.Base, nil, time.Time{}, "")
+	st := a.readStanding(ctx, spID, wt, at, dir, wt.PR.Branch.BaseBranch(), nil, time.Time{}, "")
 	a.readUncommitted(ctx, dir, &st)
 	if st.err == nil && checkDue(st.f) {
 		st.f.Check = a.checkUpdate(ctx, dir, st)

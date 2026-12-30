@@ -68,6 +68,8 @@ func UpdateRowOf(in UpdateRowIn) UpdateRow {
 		r.Greyed, r.Line = true, "bento is still reading how "+in.Branch+" stands"
 	case f.Err != "":
 		r.Greyed, r.Line = true, "bento could not read how "+in.Branch+" stands: "+f.Err
+	case f.NoCommits:
+		r.Greyed, r.Line = true, in.Branch+" has no commits yet"
 	case f.Open != "":
 		r.Greyed, r.Line = true, lowerFirst(strings.TrimSuffix(f.OpenWhy, "."))
 	case due == "":

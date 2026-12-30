@@ -1,6 +1,7 @@
 package shipview
 
 import (
+	"fmt"
 	"image"
 	"strings"
 
@@ -98,13 +99,17 @@ func (v *CommitView) viewOptions(u *ShipView, gtx layout.Context, ft *FileTools,
 			return u.IconButton(gtx, &ft.more, at.id+":more", u.Icons().More, ft.moreMenu.Area.Active(), 22)
 		})
 	}, func() []menus.MenuItem {
+		noWorktree := ""
+		if !at.ok {
+			noWorktree = "no worktree open"
+		}
 		items := []menus.MenuItem{
 			{Id: "commit-view-list", Label: "Show Changes", Radio: true, Ticked: !staged, Action: func() { u.Sink().Push(core.SetChangesView{Staged: false}) }},
 			{Id: "commit-view-staged", Label: "Show Staged / Unstaged", Radio: true, Ticked: staged, Action: func() { u.Sink().Push(core.SetChangesView{Staged: true}) }},
 			menus.Separator(),
 			{Id: "commit-preview", Label: "Open the Diff on a Click", Ticked: preview, Action: func() { u.Sink().Push(core.SetChangesPreview{On: !preview}) }},
 			menus.Separator(),
-			{Id: "commit-locate", Label: "Select Opened File", Of: keymap.SelectOpenedFile, Local: true, Disabled: !at.ok, Action: func() { v.selectOpened(u, gtx, at.wt) }},
+			menus.MenuItem{Id: "commit-locate", Label: "Select Opened File", Of: keymap.SelectOpenedFile, Local: true, Action: func() { v.selectOpened(u, gtx, at.wt) }}.Unless(noWorktree),
 		}
 		if at.step {
 			why := []string{"A step commits its own files, never the index", "A step commits its own files, never the index", "",
@@ -317,6 +322,8 @@ func (v *CommitView) stepFilesHead(u *ShipView, gtx layout.Context, wt core.Work
 		}),
 	)
 }
+
+func (v *CommitView) FoldedForTest() string { return fmt.Sprint(v.folded) }
 
 func (v *CommitView) foldAllUnder(wt core.ID, prefix string, fold bool) {
 	if !fold {

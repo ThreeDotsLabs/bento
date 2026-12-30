@@ -3,9 +3,10 @@ package ui
 import (
 	"fmt"
 	"image"
-	"strings"
-
 	"image/color"
+	"slices"
+	"strings"
+	"time"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -34,9 +35,18 @@ func (u *UI) OpenWhatsNewFromHelp() {
 	u.sink.Push(core.OpenWhatsNew{})
 }
 
-const whatsNewFoldAfter = 10
+func (u *UI) OpenDocsFromHelp() {
+	u.CountAction(keymap.BentoDocs, analytics.Menu)
+	u.sink.Push(core.OpenDocs{Path: core.DocsHome})
+}
 
-const whatsNewThumb unit.Dp = 220
+const (
+	whatsNewFoldAfter         = 10
+	whatsNewPerRow            = 3
+	whatsNewThumb     unit.Dp = 220
+	whatsNewColumn    unit.Dp = 110
+	whatsNewMost      unit.Dp = 900
+)
 
 type whatsNewView struct {
 	list      widget.List
@@ -149,8 +159,10 @@ func (u *UI) layoutWhatsNewTab(gtx layout.Context) layout.Dimensions {
 	if v.list.Axis != layout.Vertical {
 		v.list.Axis = layout.Vertical
 	}
-	return layout.Inset{Left: theme.Pad * 3, Right: theme.Pad * 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.PageList(gtx, &v.list, len(blocks), func(gtx layout.Context, i int) layout.Dimensions {
+	return u.PageList(kit.OnPane(gtx), &v.list, len(blocks), func(gtx layout.Context, i int) layout.Dimensions {
+		return layout.Inset{Left: kit.TabEdge, Right: kit.TabEdge}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(whatsNewMost))
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return blocks[i](gtx)
 		})
 	})
@@ -191,48 +203,40 @@ func (u *UI) whatsNewBlocks(gtx layout.Context, mode whatsNewMode, s selfupdate.
 	if v.update.Clicked(gtx) {
 		u.pressUpdate(s)
 	}
-	pad := layout.Spacer{Height: theme.Pad * 2}.Layout
-	blocks := []layout.Widget{pad, func(gtx layout.Context) layout.Dimensions { return u.whatsNewHeader(gtx, mode, s) }, pad}
+	blocks := []layout.Widget{func(gtx layout.Context) layout.Dimensions { return u.whatsNewHeader(gtx, mode, s, f) }}
 	switch mode {
 	case whatsNewCheckout:
 		r := s.Pending
-		blocks = append(blocks, u.whatsNewGroups(gtx, "", r.New, r.Changed, r.Fixed, false)...)
 		lines := len(r.New) + len(r.Changed) + len(r.Fixed)
 		if lines == 0 {
 			blocks = append(blocks, u.whatsNewFoot(fmt.Sprintf("None of the %s has a Changelog line: nothing a user notices.", nounCount(s.Commits, "commit", "commits"))))
-		} else {
-			blocks = append(blocks, u.whatsNewFoot(fmt.Sprintf("%s from %s; a commit without one changes nothing a user notices.", nounCount(lines, "Changelog line", "Changelog lines"), nounCount(s.Commits, "commit", "commits"))))
+			break
 		}
+		blocks = append(blocks, u.whatsNewList(gtx, whatsNewLines{new: r.New, changed: r.Changed, fixed: r.Fixed}),
+			u.whatsNewFoot(fmt.Sprintf("%s from %s; a commit without one changes nothing a user notices.", nounCount(lines, "Changelog line", "Changelog lines"), nounCount(s.Commits, "commit", "commits"))))
 	case whatsNewMissing:
 		g := u.whatsNewGap(f.Feed, u.appVersion, s.Latest)
-		blocks = append(blocks, func(gtx layout.Context) layout.Dimensions { return u.whatsNewIndex(gtx, g.Index, g.NotOut, "", "") })
-		hl := g.Highlights
 		if v.moreHL.Clicked(gtx) {
 			v.showAllHL = true
 		}
+		list := whatsNewLines{highlights: g.Highlights, moreHighlights: len(g.MoreHighlights), new: g.New, changed: g.Changed, fixed: g.Fixed, versions: true}
 		if v.showAllHL {
-			hl = append(append([]changelog.Line{}, g.Highlights...), g.MoreHighlights...)
+			list.highlights, list.moreHighlights = append(slices.Clone(g.Highlights), g.MoreHighlights...), 0
 		}
-		blocks = append(blocks, u.whatsNewHighlights(hl, true)...)
-		if !v.showAllHL && len(g.MoreHighlights) > 0 {
-			blocks = append(blocks, func(gtx layout.Context) layout.Dimensions {
-				return u.Link(gtx, &v.moreHL, "btn:whats-new-more-highlights", fmt.Sprintf("%s ↓", nounCount(len(g.MoreHighlights), "more highlight", "more highlights")))
-			})
-		}
-		blocks = append(blocks, u.whatsNewGroups(gtx, "", g.New, g.Changed, g.Fixed, true)...)
-		foot := u.appVersion + ", yours"
+		foot := "Before these comes " + u.appVersion + ", yours."
 		if g.BeforeChangelog && g.Before != "" {
-			foot += fmt.Sprintf(" · 0.1.0 to %s came before the changelog", g.Before)
+			foot += fmt.Sprintf(" 0.1.0 to %s came out before the changelog.", g.Before)
 		}
-		blocks = append(blocks, u.whatsNewFoot(foot))
+		blocks = append(blocks, func(gtx layout.Context) layout.Dimensions { return u.whatsNewIndex(gtx, g.Index, g.NotOut, "", "") },
+			u.whatsNewList(gtx, list), u.whatsNewFoot(foot))
 	default:
 		f.Feed.Sort()
 		blocks = append(blocks, func(gtx layout.Context) layout.Dimensions {
 			return u.whatsNewIndex(gtx, f.Feed.Releases, nil, u.appVersion, f.Feed.Before)
 		})
 		yours := -1
-		for _, r := range f.Feed.Releases {
-			if r.Version == u.appVersion {
+		for i, r := range f.Feed.Releases {
+			if r.Version == u.appVersion && i > 0 {
 				yours = len(blocks)
 			}
 			blocks = append(blocks, u.whatsNewRelease(gtx, r)...)
@@ -242,49 +246,44 @@ func (u *UI) whatsNewBlocks(gtx layout.Context, mode whatsNewMode, s selfupdate.
 			v.list.Position.First, v.list.Position.Offset = yours, 0
 		}
 	}
-	return append(blocks, layout.Spacer{Height: theme.Pad * 4}.Layout)
+	return append(blocks, layout.Spacer{Height: kit.TabFoot}.Layout)
 }
 
-func (u *UI) whatsNewHeader(gtx layout.Context, mode whatsNewMode, s selfupdate.Status) layout.Dimensions {
+func (u *UI) whatsNewHeader(gtx layout.Context, mode whatsNewMode, s selfupdate.Status, f changelog.Fetched) layout.Dimensions {
 	v := &u.whatsNew
 	var words string
 	switch mode {
 	case whatsNewMissing:
-		words = fmt.Sprintf("You have %s · %s is out", u.appVersion, s.Latest)
+		words = fmt.Sprintf("You have %s. %s is out.", u.appVersion, s.Latest)
+		if g := u.whatsNewGap(f.Feed, u.appVersion, s.Latest); len(g.Index)+len(g.NotOut) > 1 {
+			words = fmt.Sprintf("You have %s. %d versions are out since.", u.appVersion, len(g.Index)+len(g.NotOut))
+		}
 	case whatsNewCheckout:
-		words = fmt.Sprintf("Next release, not out yet · %s on origin/main", nounCount(s.Commits, "new commit", "new commits"))
+		words = fmt.Sprintf("The next release, not out yet: %s on origin/main.", nounCount(s.Commits, "new commit", "new commits"))
 	default:
+		words = "Every version of bento."
 		if u.appVersion != "" {
-			words = fmt.Sprintf("You have %s, the newest", u.appVersion)
-		} else {
-			words = "Every version of bento"
+			words = "You have " + u.appVersion + ", the newest."
 		}
 	}
-	return layout.Background{}.Layout(gtx,
-		func(gtx layout.Context) layout.Dimensions {
-			kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Selected, gtx.Dp(4))
-			return layout.Dimensions{Size: gtx.Constraints.Min}
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.UniformInset(theme.Pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, words).Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if mode == whatsNewCheckout {
-							return layout.Dimensions{}
-						}
-						return u.Link(gtx, &v.browser, "btn:whats-new-browser", "Open in Browser")
-					}),
-					kit.Hspace(theme.Pad),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if mode == whatsNewAll {
-							return layout.Dimensions{}
-						}
-						return u.whatsNewUpdateButton(gtx, s)
-					}),
-				)
-			})
-		})
+	return layout.Inset{Top: kit.TabTop}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return u.TabHeadView(gtx, kit.TabHead{ID: "whats-new", Title: "What's new", Lead: words, Actions: func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if mode == whatsNewCheckout {
+						return layout.Dimensions{}
+					}
+					return u.Link(gtx, &v.browser, "btn:whats-new-browser", "Open in Browser")
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if mode == whatsNewAll {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Left: theme.Pad * 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.whatsNewUpdateButton(gtx, s) })
+				}),
+			)
+		}})
+	})
 }
 
 func (u *UI) whatsNewUpdateButton(gtx layout.Context, s selfupdate.Status) layout.Dimensions {
@@ -303,7 +302,7 @@ func (u *UI) whatsNewUpdateButton(gtx layout.Context, s selfupdate.Status) layou
 		if s.Error != "" {
 			label = "Retry Update"
 		}
-		return u.Button(gtx, &v.update, "btn:whats-new-update", label, false)
+		return u.Button(gtx, &v.update, "btn:whats-new-update", label, true)
 	}
 	return layout.Dimensions{}
 }
@@ -318,81 +317,57 @@ func (u *UI) whatsNewIndex(gtx layout.Context, rs []changelog.Release, notOut []
 		rows = append(rows, row{v: n, what: n + "'s notes aren't out yet", faint: true})
 	}
 	for _, r := range rs {
-		rows = append(rows, row{v: r.Version, date: r.Date, what: r.TLDR, mine: r.Version == yours})
+		rows = append(rows, row{v: r.Version, date: whatsNewDay(r.Date, u.now), what: r.TLDR, mine: r.Version == yours})
 	}
 	if before != "" {
-		rows = append(rows, row{v: "0.1.0 – " + before, what: "Released before the changelog", faint: true})
+		rows = append(rows, row{v: "0.1.0 to " + before, what: "Released before the changelog", faint: true})
 	}
-	col := func(gtx layout.Context, w unit.Dp, f layout.Widget) layout.FlexChild {
+	line := func(top, bottom unit.Dp, v, date, what, end layout.Widget) layout.FlexChild {
+		col := func(f layout.Widget) layout.FlexChild {
+			return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(whatsNewColumn), gtx.Dp(whatsNewColumn)
+				return f(gtx)
+			})
+		}
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(w), gtx.Dp(w)
-			return f(gtx)
+			return layout.Inset{Left: theme.Pad * 2, Right: theme.Pad * 2, Top: top, Bottom: bottom}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Alignment: layout.Baseline}.Layout(gtx, col(v), col(date), layout.Flexed(1, what), layout.Rigid(end))
+			})
 		})
 	}
-	children := []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{}.Layout(gtx,
-				col(gtx, 110, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "Version").Layout),
-				col(gtx, 110, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "Released").Layout),
-				layout.Flexed(1, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "What you get").Layout),
-			)
-		}),
-		kit.Vspace(theme.PadSmall),
-		layout.Rigid(kit.Hline(theme.Border)),
+	nothing := func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }
+	head := func(s string) layout.Widget {
+		return u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, s).Layout
 	}
+	children := []layout.FlexChild{line(10, 6, head("Version"), head("Released"), head("What you get"), nothing)}
 	for _, r := range rows {
-		r := r
-		ink := theme.Text
+		ink, end := theme.Text, nothing
 		if r.faint {
 			ink = theme.TextDim
 		}
-		children = append(children,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: theme.PadSmall + 2, Bottom: theme.PadSmall + 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{}.Layout(gtx,
-						col(gtx, 110, u.Label(theme.FontMono, theme.TextSizeMono, ink, r.v).Layout),
-						col(gtx, 110, u.Label(theme.FontUI, theme.TextSize, theme.TextDim, r.date).Layout),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							if !r.mine {
-								return u.whatsNewText(theme.FontUI, theme.TextSize, ink, r.what)(gtx)
-							}
-							return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
-								layout.Flexed(1, u.whatsNewText(theme.FontUI, theme.TextSize, ink, r.what)),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.whatsNewChip(gtx, "yours") }),
-							)
-						}),
-					)
-				})
-			}),
-			layout.Rigid(kit.Hline(theme.Border)),
-		)
+		if r.mine {
+			end = u.whatsNewEnd("yours")
+		}
+		children = append(children, layout.Rigid(whatsNewHair),
+			line(9, 9, u.whatsNewText(theme.FontUI, theme.TextSize, ink, r.v), u.whatsNewText(theme.FontUI, theme.TextSize, theme.TextDim, r.date),
+				u.whatsNewText(theme.FontUI, theme.TextSize, ink, r.what), end))
 	}
-	return layout.Inset{Bottom: theme.Pad * 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-	})
+	return layout.Inset{Top: kit.TabHeadGap}.Layout(gtx, u.Area("whats-new:index", func(gtx layout.Context) layout.Dimensions {
+		return kit.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		})
+	}))
+}
+
+func whatsNewHair(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: theme.Pad * 2, Right: theme.Pad * 2}.Layout(gtx, kit.Hline(kit.PaneRowHair()))
 }
 
 func (u *UI) whatsNewRelease(gtx layout.Context, r changelog.Release) []layout.Widget {
-	head := func(gtx layout.Context) layout.Dimensions {
-		date := r.Date
-		if r.Version == u.appVersion {
-			date += " · yours"
-		}
-		return layout.Inset{Top: theme.Pad * 2, Bottom: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
-				layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, r.Version).Layout),
-				kit.Hspace(theme.Pad),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, date).Layout),
-			)
-		})
+	out := []layout.Widget{func(gtx layout.Context) layout.Dimensions { return u.whatsNewVersion(gtx, r) }}
+	if r.Empty() {
+		return append(out, u.whatsNewFoot("Nothing you'll notice."))
 	}
-	out := []layout.Widget{head}
-	hl := make([]changelog.Line, len(r.Highlights))
-	for i, l := range r.Highlights {
-		l.Version = r.Version
-		hl[i] = l
-	}
-	out = append(out, u.whatsNewHighlights(hl, false)...)
 	tag := func(ls []changelog.Line) []changelog.Line {
 		out := make([]changelog.Line, len(ls))
 		for i, l := range ls {
@@ -401,88 +376,103 @@ func (u *UI) whatsNewRelease(gtx layout.Context, r changelog.Release) []layout.W
 		}
 		return out
 	}
-	out = append(out, u.whatsNewGroups(gtx, r.Version, tag(r.New), tag(r.Changed), tag(r.Fixed), false)...)
-	if r.Empty() {
-		out = append(out, u.whatsNewFoot("Nothing you'll notice."))
-	}
-	return out
+	return append(out, u.whatsNewList(gtx, whatsNewLines{key: r.Version, highlights: tag(r.Highlights), new: tag(r.New), changed: tag(r.Changed), fixed: tag(r.Fixed)}))
 }
 
-func (u *UI) whatsNewHighlights(hl []changelog.Line, chips bool) []layout.Widget {
-	var out []layout.Widget
-	for start := 0; start < len(hl); start += 3 {
-		row := hl[start:min(start+3, len(hl))]
-		out = append(out, func(gtx layout.Context) layout.Dimensions {
+type whatsNewLines struct {
+	key                 string
+	highlights          []changelog.Line
+	moreHighlights      int
+	new, changed, fixed []changelog.Line
+	versions            bool
+}
+
+func (u *UI) whatsNewHighlights(ls whatsNewLines) layout.Widget {
+	figure := func(l changelog.Line) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			w := gtx.Constraints.Max.X
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if l.Shot == nil || l.Version == "" {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Bottom: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.whatsNewPicture(gtx, l, image.Pt(w, w*10/16)) })
+				}),
+				layout.Rigid(u.whatsNewText(theme.FontUIBold, theme.TextSize, theme.Text, l.Headline)),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if l.Detail == "" {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Top: 2}.Layout(gtx, u.NoteColour(l.Detail, theme.TextDim))
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if !ls.versions || l.Version == "" {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Top: theme.PadSmall}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, l.Version).Layout)
+				}),
+			)
+		}
+	}
+	var rows []layout.FlexChild
+	for start := 0; start < len(ls.highlights); start += whatsNewPerRow {
+		row := ls.highlights[start:min(start+whatsNewPerRow, len(ls.highlights))]
+		if start > 0 {
+			rows = append(rows, kit.Vspace(20))
+		}
+		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gap := gtx.Dp(theme.Pad * 2)
-			w := (gtx.Constraints.Max.X - 2*gap) / 3
-			children := make([]layout.FlexChild, 0, 6)
+			w := (gtx.Constraints.Max.X - (whatsNewPerRow-1)*gap) / whatsNewPerRow
+			children := make([]layout.FlexChild, 0, 2*len(row))
 			for i, l := range row {
-				l := l
 				if i > 0 {
-					children = append(children, layout.Rigid(layout.Spacer{Width: unit.Dp(float32(gap) / gtx.Metric.PxPerDp)}.Layout))
+					children = append(children, kit.Hspace(theme.Pad*2))
 				}
 				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-					return u.whatsNewFigure(gtx, l, chips)
+					return figure(l)(gtx)
 				}))
 			}
-			return layout.Inset{Bottom: theme.Pad * 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{}.Layout(gtx, children...)
+			return layout.Flex{}.Layout(gtx, children...)
+		}))
+	}
+	if ls.moreHighlights > 0 {
+		rows = append(rows, kit.Vspace(14), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = 0
+			return u.Link(gtx, &u.whatsNew.moreHL, "btn:whats-new-more-highlights", nounCount(ls.moreHighlights, "more highlight", "more highlights"))
+		}))
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		return kit.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.UniformInset(theme.Pad*2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 			})
 		})
 	}
-	return out
 }
 
-func (u *UI) whatsNewFigure(gtx layout.Context, l changelog.Line, chip bool) layout.Dimensions {
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if l.Shot == nil || l.Version == "" {
-				return layout.Dimensions{}
-			}
-			w := gtx.Constraints.Max.X
-			return u.whatsNewPicture(gtx, l, image.Pt(w, w*10/16))
-		}),
-		kit.Vspace(theme.PadSmall+2),
-		layout.Rigid(u.whatsNewText(theme.FontUIBold, theme.TextSize, theme.Text, l.Headline)),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if l.Detail == "" {
-				return layout.Dimensions{}
-			}
-			return u.whatsNewText(theme.FontUI, theme.TextSizeNote, theme.TextDim, l.Detail)(gtx)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !chip || l.Version == "" {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Top: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.whatsNewChip(gtx, l.Version) })
-		}),
-	)
-}
-
-func (u *UI) whatsNewGroups(gtx layout.Context, key string, groups ...any) []layout.Widget {
-	lists := [3][]changelog.Line{}
-	chips := false
-	for i, g := range groups {
-		switch x := g.(type) {
-		case []changelog.Line:
-			lists[i] = x
-		case bool:
-			chips = x
+func (u *UI) whatsNewList(gtx layout.Context, ls whatsNewLines) layout.Widget {
+	var rows []layout.FlexChild
+	add := func(w layout.Widget) {
+		if len(rows) > 0 {
+			rows = append(rows, layout.Rigid(whatsNewHair))
 		}
+		rows = append(rows, layout.Rigid(w))
 	}
-	var out []layout.Widget
-	for k, kind := range changelog.Kinds {
-		lines := lists[k]
+	link := func(c *widget.Clickable, id, words string) {
+		add(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: theme.Pad * 2, Right: theme.Pad * 2, Top: 10, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = 0
+				return u.Link(gtx, c, id, words)
+			})
+		})
+	}
+	for i, lines := range [][]changelog.Line{ls.new, ls.changed, ls.fixed} {
 		if len(lines) == 0 {
 			continue
 		}
-		id := key + "/" + kind
-		shown := lines
-		folded := len(lines) > whatsNewFoldAfter && !u.whatsNew.unfolded[id]
-		if folded {
-			shown = lines[:whatsNewFoldAfter]
-		}
+		kind := changelog.Kinds[i]
+		id := ls.key + "/" + kind
 		more := u.whatsNewMore(id)
 		if more.Clicked(gtx) {
 			if u.whatsNew.unfolded == nil {
@@ -490,38 +480,69 @@ func (u *UI) whatsNewGroups(gtx layout.Context, key string, groups ...any) []lay
 			}
 			u.whatsNew.unfolded[id] = true
 		}
-		kind, shown, rest := kind, shown, len(lines)-len(shown)
-		out = append(out, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(kit.Hline(theme.Border)),
-				kit.Vspace(theme.PadSmall+2),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(90), gtx.Dp(90)
-							return u.Label(theme.FontUIMedium, theme.TextSize, theme.TextDim, kind).Layout(gtx)
-						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							children := make([]layout.FlexChild, 0, len(shown)+1)
-							for _, l := range shown {
-								l := l
-								children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.whatsNewLine(gtx, l, chips) }))
-							}
-							if rest > 0 {
-								children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return layout.Inset{Bottom: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return u.Link(gtx, more, "btn:whats-new-more:"+id, fmt.Sprintf("%d more %s ↓", rest, strings.ToLower(kind)))
-									})
-								}))
-							}
-							return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-						}),
-					)
-				}),
-			)
+		shown := lines
+		if len(lines) > whatsNewFoldAfter && !u.whatsNew.unfolded[id] {
+			shown = lines[:whatsNewFoldAfter]
+		}
+		for k, l := range shown {
+			said := ""
+			if k == 0 {
+				said = kind
+			}
+			add(func(gtx layout.Context) layout.Dimensions { return u.whatsNewLine(gtx, l, said, ls.versions) })
+		}
+		if rest := len(lines) - len(shown); rest > 0 {
+			link(more, "btn:whats-new-more:"+id, fmt.Sprintf("%d more %s", rest, strings.ToLower(kind)))
+		}
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		top := kit.TabSectionGap
+		if ls.key != "" {
+			top = 0
+		}
+		return layout.Inset{Top: top}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			var parts []layout.FlexChild
+			if len(ls.highlights) > 0 {
+				parts = append(parts, layout.Rigid(u.whatsNewHighlights(ls)))
+			}
+			if len(rows) > 0 {
+				if len(parts) > 0 {
+					parts = append(parts, kit.Vspace(theme.Pad*2))
+				}
+				parts = append(parts, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return kit.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+					})
+				}))
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, parts...)
 		})
 	}
-	return out
+}
+
+func (u *UI) whatsNewVersion(gtx layout.Context, r changelog.Release) layout.Dimensions {
+	day := whatsNewDay(r.Date, u.now)
+	if r.Version == u.appVersion {
+		day += ", yours"
+	}
+	return layout.Inset{Top: kit.TabSectionGap, Bottom: kit.TabSectionFoot}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
+			layout.Rigid(u.Area("whats-new:"+r.Version, u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, r.Version).Layout)),
+			kit.Hspace(theme.Pad),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, day).Layout),
+		)
+	})
+}
+
+func whatsNewDay(date string, now time.Time) string {
+	d, err := time.Parse(time.DateOnly, date)
+	switch {
+	case err != nil:
+		return date
+	case d.Year() != now.Year():
+		return d.Format("Jan 2, 2006")
+	}
+	return d.Format("Jan 2")
 }
 
 func (u *UI) whatsNewMore(id string) *widget.Clickable {
@@ -537,35 +558,37 @@ func (u *UI) whatsNewMore(id string) *widget.Clickable {
 	return c
 }
 
-func (u *UI) whatsNewLine(gtx layout.Context, l changelog.Line, chip bool) layout.Dimensions {
-	return layout.Inset{Bottom: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if !chip || l.Version == "" {
-					return u.whatsNewText(theme.FontUI, theme.TextSize, theme.Text, l.Headline)(gtx)
-				}
-				return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
-					layout.Flexed(1, u.whatsNewText(theme.FontUI, theme.TextSize, theme.Text, l.Headline)),
-					kit.Hspace(theme.Pad),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.whatsNewChip(gtx, l.Version) }),
-				)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if l.Detail == "" {
-					return layout.Dimensions{}
-				}
-				return u.whatsNewText(theme.FontUI, theme.TextSizeNote, theme.TextDim, l.Detail)(gtx)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if l.Shot == nil || l.Version == "" {
-					return layout.Dimensions{}
-				}
-				w := min(gtx.Dp(whatsNewThumb), gtx.Constraints.Max.X)
-				return layout.Inset{Top: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.whatsNewPicture(gtx, l, image.Pt(w, w*10/16))
-				})
-			}),
-		)
+func (u *UI) whatsNewLine(gtx layout.Context, l changelog.Line, kind string, version bool) layout.Dimensions {
+	return layout.Inset{Left: theme.Pad * 2, Right: theme.Pad * 2, Top: 12, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		words := func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if kind == "" {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Bottom: 3}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, kind).Layout)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					headline := u.whatsNewText(theme.FontUI, theme.TextSize, theme.Text, l.Headline)
+					if !version || l.Version == "" {
+						return headline(gtx)
+					}
+					return layout.Flex{Alignment: layout.Baseline}.Layout(gtx, layout.Flexed(1, headline), layout.Rigid(u.whatsNewEnd(l.Version)))
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if l.Detail == "" {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Top: 2}.Layout(gtx, u.NoteColour(l.Detail, theme.TextDim))
+				}),
+			)
+		}
+		if l.Shot == nil || l.Version == "" {
+			return words(gtx)
+		}
+		w := min(gtx.Dp(whatsNewThumb), gtx.Constraints.Max.X)
+		picture := func(gtx layout.Context) layout.Dimensions { return u.whatsNewPicture(gtx, l, image.Pt(w, w*10/16)) }
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(words), kit.Vspace(theme.PadSmall+2), layout.Rigid(picture))
 	})
 }
 
@@ -575,20 +598,16 @@ func (u *UI) whatsNewText(f font.Font, size unit.Sp, c color.NRGBA, s string) la
 	return l.Layout
 }
 
-func (u *UI) whatsNewChip(gtx layout.Context, text string) layout.Dimensions {
-	gtx.Constraints.Min = image.Point{}
-	return widget.Border{Color: theme.BorderLight, CornerRadius: 3, Width: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: 4, Right: 4}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, text).Layout)
-	})
+func (u *UI) whatsNewEnd(word string) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min = image.Point{}
+		return layout.Inset{Left: theme.Pad * 2}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, word).Layout)
+	}
 }
 
 func (u *UI) whatsNewFoot(words string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(kit.Hline(theme.Border)),
-			kit.Vspace(theme.PadSmall+2),
-			layout.Rigid(u.whatsNewText(theme.FontUI, theme.TextSizeNote, theme.TextDim, words)),
-		)
+		return layout.Inset{Top: 14}.Layout(gtx, u.NoteColour(words, theme.TextDim))
 	}
 }
 

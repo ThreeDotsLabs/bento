@@ -123,11 +123,15 @@ func (a *App) loadSpaceFileFrom(now time.Time, spaceID core.ID, ahead *spaceAhea
 		return typo
 	}
 	next := sandbox.WithNetwork(f.Sandbox, a.State.Sandboxing.UsualNetwork)
+	allowEnds := a.judgeAllow(now, sp, &next, f)
 	if sandbox.Key(next) == sandbox.Key(sp.Sandbox) {
 		return nil
 	}
 	changes := sandbox.Changes(sp.Sandbox, next)
 	a.apply(now, core.SetSpaceSandbox{SpaceID: sp.ID, Sandbox: next, FromFile: true})
+	if allowEnds {
+		a.apply(now, core.RemoveSpaceSetting{SpaceID: sp.ID, Key: editsKey})
+	}
 	if known && seen != f.Hash {
 		a.noteTeamMoved(sp, tools.TeamMoved(sp.Sandbox.Frozen, next.Frozen, next.Toolchains))
 	}
@@ -141,6 +145,16 @@ func (a *App) loadSpaceFileFrom(now time.Time, spaceID core.ID, ahead *spaceAhea
 		})
 	}
 	return nil
+}
+
+func (a *App) judgeAllow(now time.Time, sp core.Space, next *core.Sandbox, f spacefile.File) (ends bool) {
+	loc, asked := spacefile.LocalOf(expandPath(a.Files, sp.Path))
+	unread := f.MineText == nil && asked && loc.Verdict != spacefile.LocalMine
+	edits, given := sp.AllowRead(*next, unread)
+	ends = given != nil && given.Ended && (sp.AllowGiven == nil || !sp.AllowGiven.Ended)
+	next.Edits = edits
+	a.apply(now, core.SetAllowGiven{SpaceID: sp.ID, Given: given})
+	return ends
 }
 
 func keptSandboxOwn(own, last map[string]string) map[string]string {
@@ -330,9 +344,17 @@ func (a *App) saveSpaceSandbox(now time.Time, ev core.SpaceSandboxChanged) {
 	if ev.Project {
 		layer = spacefile.Project
 	}
-	err := spacefile.SetSandbox(a.Files, root, layer, sp.Sandbox, spacefile.ChangedKeys(ev.Was, sp.Sandbox))
+	keys := spacefile.ChangedKeys(ev.Was, sp.Sandbox)
+	err := spacefile.SetSandbox(a.Files, root, layer, sp.Sandbox, keys)
+	if ev.AllowInFile && len(keys) == 1 && "sandbox."+keys[0] == editsKey {
+		err = nil
+	}
 	if err != nil {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't write " + layer.Rel(), Body: spaceWriteWords(a.State.PlaceNameOfPath(root), root, err) + ".\nThe space keeps the change until bento quits.", SpacePath: sp.Path}})
+		n := core.Notice{Title: "Couldn't write " + layer.Rel(), Body: spaceWriteWords(a.State.PlaceNameOfPath(root), root, err) + ".\nThe space keeps the change until bento quits.", SpacePath: sp.Path}
+		if len(keys) == 1 && "sandbox."+keys[0] == editsKey && !ev.Project && allowEnded(sp) {
+			n = a.stillSaysAllow(sp, root, err)
+		}
+		a.apply(now, core.AddNotice{Notice: n})
 		return
 	}
 	if !sp.SandboxFiled {

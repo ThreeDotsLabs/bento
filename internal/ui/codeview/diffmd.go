@@ -19,6 +19,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/diffimage"
@@ -49,8 +50,11 @@ type MdRow struct {
 	hasLine     bool
 	Depth       int
 	First, last bool
+	cols        int32
 	from, to    int
 }
+
+type mdSpot struct{ top, mid, bottom int }
 
 type mdHover struct {
 	line int
@@ -80,6 +84,7 @@ type mdDiff struct {
 	heights    []int
 	splits     []int
 	lefts      []int
+	spots      []mdSpot
 	width      int
 	tables     map[mdBlockKey]*MdTableLaid
 	tablesOf   string
@@ -177,6 +182,9 @@ func MdRowsOf(doc []markdown.Block) []MdRow {
 				lines := strings.Split(b.Text, "\n")
 				for i := range lines {
 					no := b.TextLine + i
+					if b.Text == "" && no > b.To {
+						no = max(b.To, b.From)
+					}
 					rows = append(rows, MdRow{Kind: MdRowCode, Block: b, index: i, line: lines[i], hasLine: true, Depth: depth, First: i == 0, last: i == len(lines)-1, from: no, to: no})
 				}
 			default:
@@ -210,6 +218,9 @@ func (p MdPair) rowOn(s core.ThreadSide) int {
 }
 
 func (v *DiffPane) buildRendered(sel string) {
+	if v.doc != nil && v.doc.live != nil {
+		return
+	}
 	text := v.Text
 	if deletedFile(v.Diff) {
 		text = nil
@@ -257,6 +268,7 @@ func (v *DiffPane) layMDLines(keep map[int]bool) {
 	v.Md.heights = make([]int, len(v.Md.lines))
 	v.Md.splits = make([]int, len(v.Md.lines))
 	v.Md.lefts = make([]int, len(v.Md.lines))
+	v.Md.spots = make([]mdSpot, len(v.Md.lines))
 	v.Md.hover = mdHover{line: -1}
 	v.Md.sel = lineSelection{}
 }
@@ -327,7 +339,9 @@ func (v *DiffPane) layoutRendered(u *CodeView, gtx layout.Context, wt core.Workt
 		return threads[p]
 	}
 	var ours []core.Thread
-	if v.doc == nil || !v.doc.split {
+	if v.doc != nil && v.doc.live != nil {
+		ours = v.doc.live.liveThreads()
+	} else if v.doc == nil || !v.doc.split {
 		v.syncPlaces(u, wt.ID, sel, v.Diff, true)
 		for i, pl := range v.places.at {
 			if pl.side != "" {
@@ -533,6 +547,7 @@ type mdLaid struct {
 	call         op.CallOp
 	h            int
 	lineY, lineH int
+	top, bottom  int
 	extra        int
 }
 
@@ -715,6 +730,9 @@ func (v *DiffPane) recordMDCell(u *CodeView, gtx layout.Context, wt core.Worktre
 	textW := max(col.text-indent, 0)
 	wide := v.mdRowWidth(u, gtx, st, c, r, textW, min(int(float32(textW)*st.Table.Max), textW+col.free))
 	above := v.mdAbove(gtx, st, rows, c.row)
+	if v.doc != nil && v.doc.live != nil && c.row == 0 {
+		above += v.doc.live.slackTop
+	}
 	m := op.Record(gtx.Ops)
 	cgtx := gtx
 	cgtx.Constraints = layout.Constraints{Max: image.Pt(max(textW, wide), gtx.Constraints.Max.Y)}
@@ -726,6 +744,15 @@ func (v *DiffPane) recordMDCell(u *CodeView, gtx layout.Context, wt core.Worktre
 	sink := &proseSink{side: c.side, row: c.row, origin: image.Pt(left, above),
 		register: func(k mdPartKey, g mdPartGeom) { v.Md.geoms[k] = g },
 		selected: v.mdSelectedRange}
+	if v.doc != nil && v.doc.live != nil {
+		l := v.doc.live
+		delete(l.boxes, c.row)
+		delete(l.controls, c.row)
+		l.hang = liveHang{line: -1}
+		if r.Kind == MdRowBlock && r.Block.Kind != markdown.Quote {
+			l.hang = liveHang{line: r.from - 1, room: indent}
+		}
+	}
 	prev, prevStyle := u.MdRef().sink, u.MdRef().style
 	u.MdRef().sink, u.MdRef().style = sink, st
 	if u.MdRef().currentIn != nil && c.side == core.SideNew {
@@ -741,10 +768,13 @@ func (v *DiffPane) recordMDCell(u *CodeView, gtx layout.Context, wt core.Worktre
 		delete(v.Md.geoms, mdPartKey{c.side, c.row, k})
 	}
 	off.Pop()
-	laid := mdLaid{call: m.Stop(), h: above + dims.Size.Y, extra: max(wide-textW, 0)}
+	laid := mdLaid{call: m.Stop(), h: above + dims.Size.Y, top: above, bottom: above + dims.Size.Y, extra: max(wide-textW, 0)}
 	switch {
 	case c.row == len(rows)-1:
 		laid.h += v.mdAbove(gtx, st, rows, 0)
+		if v.doc != nil && v.doc.live != nil {
+			laid.h += v.doc.live.slackBottom
+		}
 	case v.doc == nil && (r.last || r.Kind != MdRowTable && r.Kind != MdRowCode):
 		laid.h += gtx.Dp(theme.PadSmall)
 	}
@@ -772,7 +802,9 @@ func (st *MdStyle) RowGap(prev, cur MdRow) float32 {
 	}
 	rule := func(r MdRow) bool { return r.Kind == MdRowBlock && r.Block.Kind == markdown.Rule }
 	switch {
-	case (cur.Kind == MdRowTable || cur.Kind == MdRowCode) && !cur.First:
+	case (cur.Kind == MdRowTable || cur.Kind == MdRowCode) && !cur.First, writtenOn(prev, cur):
+		return 0
+	case prev.isBlank() && cur.isBlank():
 		return 0
 	case heading(prev) > 0:
 		return st.HeadStyle(heading(prev)).Below
@@ -812,6 +844,9 @@ func (v *DiffPane) mdRowWidth(u *CodeView, gtx layout.Context, st *MdStyle, c md
 		u.MdTableFit(gtx, t, st, r.Block, textW, limit)
 		return t.shown()
 	case MdRowCode:
+		if r.isOpen() {
+			return max(textW, min(u.codeWidth(gtx, st, st.OpenSize(), st.Open, int(r.cols)), limit))
+		}
 		cols, ok := v.Md.codes[key]
 		if !ok {
 			for line := range strings.SplitSeq(r.Block.Text, "\n") {
@@ -822,12 +857,14 @@ func (v *DiffPane) mdRowWidth(u *CodeView, gtx layout.Context, st *MdStyle, c md
 			}
 			v.Md.codes[key] = cols
 		}
-		size := st.PreSize()
-		advance := fixed.I(u.strut(gtx, st.Mono, size).advance.Ceil())
-		need := (advance * fixed.Int26_6(cols)).Ceil() + 2*EmPx(gtx, size, st.Pre.PadX) + 2
-		return max(textW, min(need, limit))
+		return max(textW, min(u.codeWidth(gtx, st, st.PreSize(), st.Pre, cols), limit))
 	}
 	return textW
+}
+
+func (u *CodeView) codeWidth(gtx layout.Context, st *MdStyle, size unit.Sp, box MdPreStyle, cols int) int {
+	advance := fixed.I(u.strut(gtx, st.Mono, size).advance.Ceil())
+	return (advance * fixed.Int26_6(cols)).Ceil() + 2*EmPx(gtx, size, box.PadX) + 2
 }
 
 func (v *DiffPane) mdTable(key mdBlockKey) *MdTableLaid {
@@ -866,19 +903,21 @@ func (v *DiffPane) paintMDCell(u *CodeView, gtx layout.Context, i int, c mdCell,
 		kit.FillRectAt(gtx, image.Rect(0, 0, gtx.Dp(3), h), theme.Accent)
 	}
 	margin := v.mdMargin(gtx)
-	numColour := theme.TextFaint
-	if v.doc != nil && (v.Md.hover.line != i || u.Modal() != "") {
-		numColour = color.NRGBA{}
+	if v.doc == nil || v.doc.live == nil {
+		numColour := theme.TextFaint
+		if v.doc != nil && (v.Md.hover.line != i || u.Modal() != "") {
+			numColour = color.NRGBA{}
+		}
+		no := u.Label(theme.FontMono, theme.TextSizeSmall, numColour, strconv.Itoa(r.from))
+		m := op.Record(gtx.Ops)
+		ngtx := gtx
+		ngtx.Constraints.Min = image.Point{}
+		nd := no.Layout(ngtx)
+		ncall := m.Stop()
+		st := op.Offset(image.Pt(margin-gtx.Dp(11)-nd.Size.X, laid.lineY+(laid.lineH-nd.Size.Y)/2)).Push(gtx.Ops)
+		ncall.Add(gtx.Ops)
+		st.Pop()
 	}
-	no := u.Label(theme.FontMono, theme.TextSizeSmall, numColour, strconv.Itoa(r.from))
-	m := op.Record(gtx.Ops)
-	ngtx := gtx
-	ngtx.Constraints.Min = image.Point{}
-	nd := no.Layout(ngtx)
-	ncall := m.Stop()
-	st := op.Offset(image.Pt(margin-gtx.Dp(11)-nd.Size.X, laid.lineY+(laid.lineH-nd.Size.Y)/2)).Push(gtx.Ops)
-	ncall.Add(gtx.Ops)
-	st.Pop()
 	bar := image.Rect(margin-gtx.Dp(7), 0, margin-gtx.Dp(4), h)
 	switch c.state {
 	case cellDel:
@@ -903,7 +942,7 @@ func (v *DiffPane) paintMDCell(u *CodeView, gtx layout.Context, i int, c mdCell,
 	}
 	laid.call.Add(gtx.Ops)
 	hv := v.Md.hover
-	if hv.line == i && hv.side == c.side && u.Modal() == "" {
+	if hv.line == i && hv.side == c.side && u.Modal() == "" && (v.doc == nil || v.doc.live == nil) {
 		px, py := gtx.Dp(20), gtx.Dp(18)
 		ps := op.Offset(image.Pt(gtx.Dp(2), laid.lineY+(laid.lineH-py)/2)).Push(gtx.Ops)
 		pc := clip.Rect{Max: image.Pt(px, py)}.Push(gtx.Ops)
@@ -1005,6 +1044,11 @@ func (v *DiffPane) mdRowContent(u *CodeView, gtx layout.Context, wt core.Worktre
 			return u.mdTableCells(gtx, id, st, v.mdTable(mdBlockKey{c.side, i - r.index}), r.Block, r.index, c.marks.parts, open)
 		})(gtx)
 	case MdRowCode:
+		if r.isOpen() {
+			l := v.doc.live
+			t, _ := liveTextOf(l.st.Buf, r.Block)
+			return u.liveOpen(gtx, id, l, t, wide, r.First, r.last)
+		}
 		return v.mdCodeRow(u, gtx, id, st, r, c, wide)
 	}
 	body := func(gtx layout.Context) layout.Dimensions {
@@ -1031,7 +1075,7 @@ func (v *DiffPane) mdRowContent(u *CodeView, gtx layout.Context, wt core.Worktre
 func (v *DiffPane) mdItemRow(u *CodeView, gtx layout.Context, id string, st *MdStyle, r MdRow, marked []MarkedInline, open func(string)) layout.Dimensions {
 	run := u.BodyRun(gtx, st, theme.Text)
 	base := u.proseOrigin()
-	column := max(u.mdMarker(gtx, id, st, r, run), st.Em(gtx, st.MarkerWidth))
+	column := u.liveMarker(gtx, id, st, r, run)
 	off := op.Offset(image.Pt(column, 0)).Push(gtx.Ops)
 	gtx.Constraints = layout.Constraints{Max: image.Pt(max(gtx.Constraints.Max.X-column, 0), gtx.Constraints.Max.Y)}
 	u.setProseOrigin(base.Add(image.Pt(column, 0)))
@@ -1149,12 +1193,12 @@ func (u *CodeView) mdMarker(gtx layout.Context, id string, st *MdStyle, r MdRow,
 			click = u.StripButton("md-task", fmt.Sprintf("%s/%d", id, i))
 		}
 		box := kit.LabelledBox(fmt.Sprintf("md-task:%s/%d:%t", id, i, *it.Task), func(gtx layout.Context) layout.Dimensions {
-			defer op.Offset(image.Pt(x, max(run.Lead.Px-side, 0)/2)).Push(gtx.Ops).Pop()
 			return layout.UniformInset(1).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return u.CheckFace(gtx, u.Icons().Tick, *it.Task, click != nil && click.Hovered(), false)
 			})
 		})
 		gtx.Constraints.Min = image.Point{}
+		defer op.Offset(image.Pt(x, max(run.Lead.Px-side, 0)/2)).Push(gtx.Ops).Pop()
 		if tick == nil {
 			box(gtx)
 			return 0
@@ -1234,6 +1278,10 @@ func (v *DiffPane) mdSideAt(i int, p f32.Point) (core.ThreadSide, int, bool) {
 }
 
 func (v *DiffPane) mdPointer(u *CodeView, gtx layout.Context, wt core.Worktree, sel string, i int) {
+	if v.doc != nil && v.doc.live != nil {
+		v.livePointer(u, gtx, i)
+		return
+	}
 	tag := &v.Md.tags[i]
 	margin := v.mdMargin(gtx)
 	for {

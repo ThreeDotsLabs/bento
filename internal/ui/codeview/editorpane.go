@@ -74,6 +74,7 @@ type EditorState struct {
 	problems   map[int][]lang.Diagnostic
 	problemsOf []lang.Diagnostic
 	probe      problemPointer
+	hand       kit.Pointed
 	vbar, hbar widget.Scrollbar
 	Primary    int
 
@@ -147,6 +148,7 @@ type EditorState struct {
 	Find                                     findview.FindBar
 	Matches                                  []editorMatch
 	matchVer                                 uint64
+	seek                                     bool
 	replace                                  bool
 	replaceWith                              widget.Editor
 	wantPaste                                bool
@@ -215,14 +217,19 @@ type EditorState struct {
 	conflictOf  *EditorState
 	wantFocus   int
 
-	Doc        *DiffPane
-	docVer     uint64
-	Rendered   bool
-	docFocused bool
-	lastSource string
-	nudged     bool
-	toolbar    mdToolbar
-	split      splitState
+	Doc         *DiffPane
+	docVer      uint64
+	Rendered    bool
+	Live        bool
+	docFocused  bool
+	lastEditing string
+	nudged      bool
+	toolbar     mdToolbar
+	split       splitState
+	shownMD     string
+	live        *mdLive
+
+	boxEnd mdBoxEnd
 
 	Words wordCount
 
@@ -372,6 +379,10 @@ func (v *EditorPane) sync(u *CodeView, st *EditorState, gtx layout.Context) {
 		v.raiseConflict(u, st, text, version, false)
 		return
 	}
+	if st.wasShown && st.liveOn() && st.live.holdsRows(gtx) {
+		u.WakeAt(gtx.Now.Add(livePoll))
+		return
+	}
 	v.reload(u, st, gtx, text, version)
 }
 
@@ -383,6 +394,7 @@ func (v *EditorPane) reload(u *CodeView, st *EditorState, gtx layout.Context, te
 	st.Buf.MarkSaved()
 	st.savedVersion = st.Buf.Version()
 	st.Sels = mapSelections(st.Sels, edits, st.Buf)
+	st.keepLiveTop(edits)
 	if r, ok := insertedLines(edits); ok {
 		st.Flash, st.FlashUntil = r, gtx.Now.Add(reloadFlash)
 		u.WakeAt(st.FlashUntil)
@@ -871,6 +883,7 @@ func (v *EditorPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, p
 		}
 	}
 	if pane.Goto != st.gotoSeen {
+		opened := st.gotoSeen < 0 && pane.Goto == 0
 		st.gotoSeen = pane.Goto
 		line := pane.Line
 		if line <= 0 && st.Sels == nil {
@@ -889,6 +902,11 @@ func (v *EditorPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, p
 			}
 			st.revealCaret(v, gtx, jump)
 			st.reported = st.Caret()
+			if !opened && mdOn(st) && (jump || !pane.Returned) {
+				st.liveState().jump(jump)
+			} else if opened && pane.Line > 0 && mdOn(st) {
+				st.liveState().placed = true
+			}
 		}
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -902,8 +920,23 @@ func (v *EditorPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, p
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			size := gtx.Constraints.Max
 			gtx.Constraints = layout.Exact(size)
-			switch u.mdView(st) {
-			case core.MDRendered:
+			view := u.mdView(st)
+			st.Live = view == core.MDLive
+			if before := st.shownMD; view != before {
+				st.shownMD = view
+				if st.Live {
+					st.arriveLive(before)
+				} else {
+					st.leftLive(before, view)
+				}
+			} else if st.live != nil {
+				st.live.jumped = false
+			}
+			if view != core.MDRendered {
+				st.lastEditing = view
+			}
+			switch view {
+			case core.MDRendered, core.MDLive:
 				return v.layoutRenderedView(u, gtx, st, wt)
 			case core.MDSplit:
 				return v.layoutSplitView(u, gtx, st, wt)
@@ -963,6 +996,9 @@ func (v *EditorPane) layoutSource(u *CodeView, gtx layout.Context, st *EditorSta
 }
 
 func (v *EditorPane) MenuItems(u *CodeView, st *EditorState, wt core.Worktree) []menus.MenuItem {
+	if st.liveOn() {
+		return v.liveMenuItems(u, st, wt)
+	}
 	items := v.baseMenuItems(u, st, wt)
 	if mdOn(st) && st.rev == "" {
 		task := menus.MenuItem{Id: "editor-md-task", Label: "Toggle Task", Hint: u.Hint(keymap.MarkdownTask), Of: keymap.MarkdownTask, Action: func() { v.markdownTask(u, st, time.Now()) }}
@@ -973,10 +1009,7 @@ func (v *EditorPane) MenuItems(u *CodeView, st *EditorState, wt core.Worktree) [
 
 func (v *EditorPane) baseMenuItems(u *CodeView, st *EditorState, wt core.Worktree) []menus.MenuItem {
 	annotate := menus.MenuItem{Id: "editor-annotate", Label: "Annotate with Git Blame", Hint: u.Hint(keymap.EditorAnnotate), Of: keymap.EditorAnnotate,
-		Ticked: st.blame.on, Disabled: !v.canBlame(u, st), Action: func() { v.toggleBlame(u, st) }}
-	if annotate.Disabled {
-		annotate.Line = v.blameWhy(u, st)
-	}
+		Ticked: st.blame.on, Disabled: !v.canBlame(u, st), Line: v.blameWhy(u, st), Action: func() { v.toggleBlame(u, st) }}
 	annotate = u.NeedsGitAt(wt.ID, annotate)
 	wrap := menus.MenuItem{Id: "editor-soft-wrap", Label: "Soft-Wrap Lines", Hint: u.Hint(keymap.EditorSoftWrap), Of: keymap.EditorSoftWrap, Ticked: u.editorWraps(st), TickSlot: true, Action: func() { u.toggleEditorWrap(st) }}
 	if st.rev != "" {
@@ -1018,6 +1051,20 @@ func (v *EditorPane) baseMenuItems(u *CodeView, st *EditorState, wt core.Worktre
 		menus.MenuItem{Id: "editor-goto-line", Label: "Go to Line…", Hint: u.Hint(keymap.EditorGotoLine), Of: keymap.EditorGotoLine, Action: func() { u.OpenGotoLine() }},
 		onMac(menus.MenuItem{Id: "editor-jump", Label: "Open in System Editor", Action: func() { u.Sink().Push(core.OpenInSystemEditor{Path: path.Join(wt.Path, st.Path)}) }}, u.State().OnRemEnvWhy(wt.Path)),
 	)
+}
+
+func (v *EditorPane) liveMenuItems(u *CodeView, st *EditorState, wt core.Worktree) []menus.MenuItem {
+	return []menus.MenuItem{
+		{Id: "editor-cut", Label: "Cut", Hint: keymap.Spell("⌘X"), Action: func() { v.liveCut(u, st, time.Now()) }},
+		{Id: "editor-copy", Label: "Copy", Hint: u.Hint(keymap.EditCopy), Of: keymap.EditCopy, Action: func() { v.Copy(u, st) }},
+		{Id: "editor-copy-plain", Label: "Copy as Plain Text", Hint: u.Hint(keymap.MarkdownCopyPlain), Of: keymap.MarkdownCopyPlain, Action: func() { v.copyPlain(u, st) }},
+		{Id: "editor-paste", Label: "Paste", Hint: keymap.Spell("⌘V"), Action: func() { st.wantPaste = true }},
+		{Id: "editor-md-task", Label: "Toggle Task", Hint: u.Hint(keymap.MarkdownTask), Of: keymap.MarkdownTask, Action: func() { v.liveStyle(u, st, keymap.MarkdownTask, time.Now()) }},
+		{Id: "editor-select-all", Label: "Select All", Hint: u.Hint(keymap.EditSelectAll), Of: keymap.EditSelectAll, Action: func() { st.SelectAll() }},
+		menus.Separator(),
+		{Id: "editor-goto-line", Label: "Go to Line…", Hint: u.Hint(keymap.EditorGotoLine), Of: keymap.EditorGotoLine, Action: func() { u.OpenGotoLine() }},
+		onMac(menus.MenuItem{Id: "editor-jump", Label: "Open in System Editor", Action: func() { u.Sink().Push(core.OpenInSystemEditor{Path: path.Join(wt.Path, st.Path)}) }}, u.State().OnRemEnvWhy(wt.Path)),
+	}
 }
 
 func onMac(it menus.MenuItem, why string) menus.MenuItem {

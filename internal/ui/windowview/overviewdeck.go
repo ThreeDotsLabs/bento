@@ -739,7 +739,7 @@ func (d *ovDeckView) veilTiles(gtx layout.Context, v *OverviewView, area image.R
 	b := &v.Board
 	defer clip.Rect(b.GridR.Add(area.Min).Intersect(area)).Push(gtx.Ops).Pop()
 	rad := gtx.Dp(ovTileR)
-	veil := ovVeil()
+	veil := OvVeil()
 	for i := range b.Cells {
 		r := b.Shown[i].Rect.Sub(b.scroll).Add(area.Min)
 		if !r.Overlaps(area) {
@@ -749,7 +749,7 @@ func (d *ovDeckView) veilTiles(gtx layout.Context, v *OverviewView, area image.R
 	}
 }
 
-func ovVeil() kit.Colour {
+func OvVeil() kit.Colour {
 	c := OvGround()
 	c.A = 0xcc
 	if theme.Current() == theme.Light {
@@ -875,7 +875,7 @@ func (d *ovDeckView) headRow(u *WindowView, gtx layout.Context, s *OvShown, ink 
 				if s.wt == nil {
 					return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
 				}
-				l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextFaint, s.wt.DisplayName())
+				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, s.wt.DisplayName())
 				l.MaxLines = 1
 				return l.Layout(gtx)
 			}),
@@ -1550,6 +1550,9 @@ func OvStatusWords(s *OvShown, now time.Time) string {
 			return "asks how to start"
 		case core.WaitHold:
 			return "is held: its budget or a rule stopped it"
+		}
+		if s.stuck != "" {
+			return s.stuck
 		}
 		return "waits on a permission"
 	case core.Done:

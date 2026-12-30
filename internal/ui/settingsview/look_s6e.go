@@ -93,7 +93,12 @@ func problemLine(id, why string, u *SettingsView) layout.Widget {
 }
 
 func (u *SettingsView) packageChip(gtx layout.Context, c *widget.Clickable, id, name string) layout.Dimensions {
-	return u.Chip(gtx, c, id, name+"  ×", false)
+	m := op.Record(gtx.Ops)
+	d := u.Chip(gtx, c, id, name+"  ×", false)
+	call := m.Stop()
+	kit.ThingChipFace(gtx, d.Size, name == u.Settings.Win.Sp.image.notFound)
+	call.Add(gtx.Ops)
+	return d
 }
 
 func (u *SettingsView) toolControlToday(gtx layout.Context, name, id string, ed *widget.Editor, today, newer string, update *widget.Clickable, own bool, ownSpec string) layout.Dimensions {
@@ -145,6 +150,7 @@ func (u *SettingsView) packageChips(gtx layout.Context, cs []pkgControls) layout
 			x, y, rowH = 0, y+rowH+gap, 0
 		}
 		st := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+		kit.ThingChipFace(gtx, d.Size, c.name == u.Settings.Win.Sp.image.notFound)
 		call.Add(gtx.Ops)
 		st.Pop()
 		rowH, width = max(rowH, d.Size.Y), max(width, x+d.Size.X)

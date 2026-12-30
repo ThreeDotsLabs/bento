@@ -1,6 +1,8 @@
 package shipview
 
 import (
+	"image"
+
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -46,10 +48,10 @@ func (v *PullsView) Layout(u *ShipView) layout.Widget {
 		wt, hasWT := u.DockWorktree()
 		if v.refresh.Clicked(gtx) && hasWT {
 			u.ShareClick(keymap.RefreshPulls)
-			u.Sink().Push(core.RefreshPRs{WorktreeID: wt.ID})
-			if u.Pulls() != nil {
-				u.Pulls().RefreshIssues(wt.ID)
-			}
+			u.refreshLists(wt.ID)
+		}
+		if v.retry.Clicked(gtx) && hasWT {
+			u.refreshLists(wt.ID)
 		}
 		if v.loginBtn.Clicked(gtx) {
 			if hasWT {
@@ -170,7 +172,7 @@ func (v *PullsView) Layout(u *ShipView) layout.Widget {
 			}
 			content := func(gtx layout.Context) layout.Dimensions {
 				if tab == core.TabIssues {
-					return v.layoutIssues(u, gtx, wt, auth, list.Repo, list.Viewer)
+					return v.layoutIssues(u, gtx, wt, auth, list)
 				}
 				return v.layoutListTab(u, gtx, wt, auth, list, listOK, branchPR, hasBranchPR)
 			}
@@ -180,6 +182,33 @@ func (v *PullsView) Layout(u *ShipView) layout.Widget {
 				}),
 				layout.Flexed(1, content),
 			)
+		})
+	}
+}
+
+func (u *ShipView) refreshLists(wt core.ID) {
+	u.Sink().Push(core.RefreshPRs{WorktreeID: wt})
+	if u.Pulls() != nil {
+		u.Pulls().RefreshIssues(wt)
+	}
+}
+
+const listErrorLines = 6
+
+func (u *ShipView) listError(id, msg string) layout.Widget {
+	return u.Area(id, u.Said(theme.TextSizeSmall, theme.Danger, msg, id+"-said", listErrorLines))
+}
+
+func (v *PullsView) retryButton(u *ShipView, reading bool, load kit.Load) layout.Widget {
+	if !reading {
+		load = kit.Load{}
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return u.UnderLoad(gtx, "pulls:retry-wait", load, layout.Inset{}, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min = image.Point{}
+				return u.BusyButton(gtx, &v.retry, "pulls:retry", "Retry", true, reading)
+			})
 		})
 	}
 }
@@ -232,7 +261,7 @@ func (v *PullsView) backRow(u *ShipView, gtx layout.Context, wt core.Worktree, w
 
 func (v *PullsView) listsSwitch(u *ShipView, gtx layout.Context, wt core.Worktree, w forge.Words, tab core.PRWindowTab, list forge.PRList, listOK bool) layout.Dimensions {
 	prs := kit.Segment{Click: &v.tabList, ID: "pulls:tab-list", On: tab == core.TabList, Name: uiview.UpperFirst(w.PRs)}
-	if listOK {
+	if listOK && !list.Unread() {
 		n := len(list.PRs)
 		prs.Count = uiview.Itoa(n)
 		prs.CountSays = kit.Plural(n, w.PR, w.PRs) + " open in " + list.Repo.Owner + "/" + list.Repo.Name

@@ -181,7 +181,7 @@ func (a *App) startRetrying(paneID core.ID, h core.RemEnv, create func(ctx conte
 				case <-time.After(wait):
 					wait = min(wait*2, startWaitMost)
 				}
-				next, release, cerr := a.remEnvAPI(h)
+				next, release, cerr := a.remEnvAPIAsked(h)
 				if cerr != nil {
 					continue
 				}

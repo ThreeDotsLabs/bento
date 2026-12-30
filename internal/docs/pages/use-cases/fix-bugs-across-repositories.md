@@ -1,6 +1,6 @@
 # Fix bugs across an organisation's repositories
 
-> Two prompts to the Concierge clone every repository of an organisation, start an agent in each to find and fix bugs, and bring every fix back as a pull request you approve. We ran it on Watermill, our Go library for messaging, and its 12 Pub/Sub repositories.
+> Use two prompts to the Concierge to clone every repository in an organisation, run a bug-hunting agent in each, and bring every fix back as a pull request for you to approve. Based on our run across Watermill and its 12 Pub/Sub repositories.
 
 Page: https://bento.threedots.tech/docs/use-cases/fix-bugs-across-repositories/
 
@@ -12,7 +12,7 @@ Our run on Watermill at its busiest: 13 spaces with up to 14 `fix/…` worktrees
 
 ## Prompt to paste {#prompt-to-paste}
 
-Type it to the Concierge, the assistant in Bento that works the app for you (`Opt+Cmd+C`, Ctrl+Alt+C on Linux).
+Send this to the Concierge, Bento’s built-in assistant (`Opt+Cmd+C`, Ctrl+Alt+C on Linux):
 
 Prompt · the ConciergeCopy
 
@@ -34,38 +34,38 @@ Find every repository in {ORG} whose name starts with {PREFIX}, add each as a sp
 
 ## What happens {#what-happens}
 
-Every step waits on a card, a list of changes you approve. On Watermill the whole run took four kinds of card.
+Every step waits on an approval card (a list of actions you review before they run). On Watermill, the run used four types of cards:
 
-1. The Concierge finds the repositories and lists them on one card: a row for each folder to add as a space (a repository open in Bento) and a row for each repository to clone.
+1. The Concierge finds the repositories and lists them on one card: one row for each local folder to add as a space (a repository open in Bento) and one row for each repository to clone.
 
-2. A second card starts one agent per Pub/Sub repository, each in a worktree (a checkout on its own branch) named `bug-hunt`. The agent researches its repository, then fixes on `fix/…` branches.
+2. A second card starts one agent per Pub/Sub repository, each in its own worktree (a separate checkout on its own branch) named `bug-hunt`. Each agent researches its repository and writes fixes on `fix/…` branches.
 
-3. Each of those agents, when you ask it, puts one agent per fix branch on its own card. That agent writes the pull request.
+3. When you ask, each bug-hunt agent puts one agent per fix branch on its own card to write the pull request.
 
-4. Each pull request agent puts a push and a pull request on its card.
+4. Each pull request agent puts its push and pull request on an approval card.
 
 ![The Concierge wants to work in 12 spaces: Add rows for folders in \~/src and Clone rows for ThreeDotsLabs repositories.](/assets/docs/shots/use-cases/fix-bugs-across-repositories/add-spaces-card.webp)
 
-One card added 12 spaces: 8 folders already on the Mac and 4 cloned first.
+One card added 12 spaces: 8 existing local folders and 4 freshly cloned repositories.
 
 ## Cards you approve {#cards-you-approve}
 
-Bento skips any row you untick on a card.
+Bento skips any row you uncheck on a card.
 
-* Adding or cloning a space and moving agents to another account always wait on a card.
-* New worktrees and prompts to agents wait on a card until you allow them. The arrow beside the card’s main button offers **Approve, and Allow Until You Quit bento**: the Concierge then makes that kind of change in every space without asking.
-* Pushes and pull requests from the Concierge always wait for you. An agent’s wait too, unless its space’s settings allow them.
+* Adding or cloning a space and moving agents to another account always require approval.
+* Creating worktrees and sending prompts require approval until you allow them. The dropdown beside the card’s primary button offers **Approve, and Allow Until You Quit bento**, letting the Concierge perform that action across all spaces without asking.
+* Pushes and pull requests from the Concierge always require approval. Agents’ pushes and pull requests do too, unless allowed in the space’s settings.
 
-![The Concierge wants to send 13 prompts: each row goes to claude in bug-hunt with the same text.](/assets/docs/shots/use-cases/fix-bugs-across-repositories/prompts-card.webp)
+![The Concierge wants to send 13 prompts: the prompt once, and under To a ticked row for each agent, such as claude in watermill-sql / bug-hunt.](/assets/docs/shots/use-cases/fix-bugs-across-repositories/prompts-card.webp)
 
-One card with 13 rows, a prompt for each bug-hunt agent, which you can edit before you approve.
+One card sends the same prompt to 13 bug-hunt agents. Edit the prompt or uncheck an agent before approving.
 
 ## What to watch for {#what-to-watch-for}
 
-* A plan’s limit stops every agent at once. Ours all stopped at “The plan’s limit is reached · resets 16:00”. One card can move every agent to another account.
-* Put your rules in the first prompt. A rule you add later is one more prompt to every agent.
-* Count a card’s rows before you approve. A prompt we meant for 69 agents reached 10: the Concierge put only three repositories’ rows up for approval.
+* Hitting a plan limit stops every agent on that plan at once (ours stopped with “The plan’s limit is reached · resets 16:00”). You can move all agents to another account on one card.
+* Put your rules in the first prompt. Adding a rule later means sending another prompt to every agent.
+* Check the row count on a card before approving. A prompt we meant for 69 agents only reached 10 because the Concierge only included three repositories on the card.
 
 ## Try it on three repositories {#try-it-on-three-repositories}
 
-Name three repositories in place of `{ORG}` and `{PREFIX}`, and ask for research only. Each card then holds 3 rows at most, and you read three reports before any agent writes a fix.
+List three specific repositories instead of `{ORG}` and `{PREFIX}`, and ask for research only. Each card will have at most 3 rows, and you can read three reports before any agent writes a fix.

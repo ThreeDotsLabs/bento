@@ -20,16 +20,29 @@ import (
 const problemRest = 350 * time.Millisecond
 
 type problemPointer struct {
-	on    bool
-	at    image.Point
-	since time.Time
+	on       bool
+	at       image.Point
+	since    time.Time
+	scrolled image.Point
+	version  uint64
+}
+
+func (st *EditorState) under() (scrolled image.Point, version uint64) {
+	if st.Buf != nil {
+		version = st.Buf.Version()
+	}
+	return image.Pt(st.ScrollX, st.ScrollY), version
+}
+
+func (st *EditorState) probeStands() {
+	if scrolled, version := st.under(); !st.hand.On || scrolled != st.probe.scrolled || version != st.probe.version {
+		st.probe.on = false
+	}
 }
 
 func (st *EditorState) pointerMoved(pt image.Point, now time.Time) {
-	if st.probe.on && st.probe.at == pt {
-		return
-	}
-	st.probe = problemPointer{on: true, at: pt, since: now}
+	scrolled, version := st.under()
+	st.probe = problemPointer{on: true, at: pt, since: now, scrolled: scrolled, version: version}
 }
 
 func ProblemColour(s lang.Severity) color.NRGBA {
@@ -181,10 +194,10 @@ func (u *CodeView) ShowCodeProblems(st *EditorState) {
 	list := u.LangSrc.WorktreeDiagnostics(st.Wt, st.Path)
 	if len(list) == 0 {
 		if s.Server == "" {
-			u.editorSaid("No problems to show", "bento runs no language server for this file.")
+			u.editorSaid("No problems to show", noServerHere+".")
 			return
 		}
-		u.editorSaid("No problems in the code", s.Server+" says no error or warning in what it has checked.")
+		u.editorSaid("No problems in the code", s.Server+noProblemsSaid+".")
 		return
 	}
 	name := ""

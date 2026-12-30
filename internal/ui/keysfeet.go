@@ -65,11 +65,12 @@ func footReturn(word string) footEntry {
 }
 
 const (
-	footNoFoot    = "a list or a field and nothing under it: there is no foot to say them in, and a line of keys would be a row the sheet grows by"
-	footEnds      = "it shows what is being stopped and ends by itself: no key does anything in it"
-	footInPlace   = "a field in place of the name it renames: no foot; Return and Esc are the field's, as in any field"
-	footTaken     = "its foot's one line is taken by what the foot has to say, and its buttons carry their keys"
-	footOnButtons = "its buttons carry their keys (the main button's, the platform's chord and Esc): a line would say Cancel twice"
+	footNoFoot      = "a list or a field and nothing under it: there is no foot to say them in, and a line of keys would be a row the sheet grows by"
+	footEnds        = "it shows what is being stopped and ends by itself: no key does anything in it"
+	footInPlace     = "a field in place of the name it renames: no foot; Return and Esc are the field's, as in any field"
+	footAnyoneTries = "the arrows scroll it and Esc closes it, which anyone tries; its buttons are drawn"
+	footTaken       = "its foot's one line is taken by what the foot has to say, and its buttons carry their keys"
+	footOnButtons   = "its buttons carry their keys (the main button's, the platform's chord and Esc): a line would say Cancel twice"
 )
 
 var footPlaces = map[string]footSpec{
@@ -78,6 +79,11 @@ var footPlaces = map[string]footSpec{
 	}},
 	"new-space": {dialogs: []uiview.DialogKind{uiview.DialogNewSpace}, entries: []footEntry{
 		footTab, footSpace,
+		{id: "return", keys: []key.Name{key.NameReturn}, word: "Create", lit: func(u *UI) bool { return u.dialog != nil && !u.dialog.off }},
+		footEsc("Cancel"),
+	}},
+	"new-space-folders": {dialogs: []uiview.DialogKind{uiview.DialogNewSpace}, entries: []footEntry{
+		footTab, footPick,
 		{id: "return", keys: []key.Name{key.NameReturn}, word: "Create", lit: func(u *UI) bool { return u.dialog != nil && !u.dialog.off }},
 		footEsc("Cancel"),
 	}},
@@ -97,7 +103,7 @@ var footPlaces = map[string]footSpec{
 	"add-remote":   {dialogs: []uiview.DialogKind{uiview.DialogAddRemote}, entries: []footEntry{footTab, footReturn("Add Remote"), footEsc("Cancel")}},
 	"run-workflow": {dialogs: []uiview.DialogKind{uiview.DialogRunWorkflow}, entries: []footEntry{footTab, footSpace, footReturn("Run Workflow"), footEsc("Cancel")}},
 	"new-issue": {dialogs: []uiview.DialogKind{uiview.DialogNewIssue}, entries: []footEntry{
-		footTab, {id: "cmd-return", cmdRet: true, word: "Open Issue"}, footEsc("Cancel"),
+		footTab, footEsc("Cancel"),
 	}},
 	"picker": {dialogs: []uiview.DialogKind{uiview.DialogPicker}, entries: []footEntry{footTab, footSpace, footEsc("Cancel")}},
 
@@ -117,8 +123,8 @@ var footPlaces = map[string]footSpec{
 	"quit-wait":    {modal: "quit-wait", entries: []footEntry{{id: "esc", keys: []key.Name{key.NameEscape}, wordOf: dontQuitLabel, press: (*UI).Escape}}},
 	"rename":       {modal: "rename", none: footInPlace},
 
-	"info":          {popups: []uiview.PopupKind{uiview.PopupInfo}, entries: []footEntry{footScroll, footTab, footEscOrClose("Close")}},
-	"budget":        {popups: []uiview.PopupKind{uiview.PopupBudget}, entries: []footEntry{footTab, footReturn("Done"), footEsc("Close")}},
+	"info":          {popups: []uiview.PopupKind{uiview.PopupInfo}, none: footAnyoneTries},
+	"budget":        {popups: []uiview.PopupKind{uiview.PopupBudget}, entries: []footEntry{footTab, footReturn("Set Budget"), footEsc("Cancel")}},
 	"submit-review": {popups: []uiview.PopupKind{uiview.PopupSubmitReview}, entries: []footEntry{footTab, footEsc("Cancel")}},
 
 	"switcher":      {popups: []uiview.PopupKind{uiview.PopupSwitcher}, own: "layoutSwitcher"},
@@ -169,15 +175,8 @@ func (u *UI) footOf(place string) []kit.FootKey {
 		}
 		out = append(out, k)
 	}
-	if place == "settings" && u.remEnvRowKeyed() {
-		for i := range out {
-			switch out[i].ID {
-			case "choose":
-				out[i].Keys, out[i].Word = kit.FootKeyOf("", "", key.NameUpArrow, key.NameDownArrow).Keys, "Move"
-			case "open":
-				out[i].Keys = kit.FootKeyOf("", "", key.NameRightArrow).Keys
-			}
-		}
+	if place == "settings" {
+		out = u.settingsFootKeys(out)
 	}
 	escFixed := false
 	for _, e := range spec.entries {
@@ -186,6 +185,37 @@ func (u *UI) footOf(place string) []kit.FootKey {
 		}
 	}
 	return slices.DeleteFunc(u.footInGroup(out), func(k kit.FootKey) bool { return footGuessable(k, escFixed) })
+}
+
+func (u *UI) settingsFootKeys(keys []kit.FootKey) []kit.FootKey {
+	arrows := func(names ...key.Name) string { return kit.FootKeyOf("", "", names...).Keys }
+	choose, open := kit.FootKey{ID: "choose"}, kit.FootKey{ID: "open"}
+	switch {
+	case u.remEnvRowKeyed():
+		choose.Keys, choose.Word = arrows(key.NameUpArrow, key.NameDownArrow), "Move"
+		open.Keys, open.Word = arrows(key.NameRightArrow), "Open"
+	case u.keysOnSearch && u.Settings.Find.HasHits():
+		choose.Keys, choose.Word = arrows(key.NameUpArrow, key.NameDownArrow), "Choose"
+	case u.keysOnSearch:
+		open.Keys, open.Word = arrows(key.NameDownArrow), "Pages"
+	case u.keysOnMenu:
+		open.Keys, open.Word = arrows(key.NameDownArrow), "Open"
+	case u.RingGroup().In:
+		choose.Keys, choose.Word = arrows(key.NameLeftArrow, key.NameRightArrow), "Choose"
+	}
+	out := make([]kit.FootKey, 0, len(keys))
+	for _, k := range keys {
+		switch k.ID {
+		case "choose":
+			k = choose
+		case "open":
+			k = open
+		}
+		if k.Word != "" {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 func footGuessable(k kit.FootKey, escFixed bool) bool {
@@ -254,6 +284,9 @@ func (u *UI) footPress(place, id string) {
 func (d *dialogState) footPlace() string {
 	switch d.kind {
 	case uiview.DialogNewSpace:
+		if len(d.project.shown) > 0 {
+			return "new-space-folders"
+		}
 		return "new-space"
 	case uiview.DialogConfirm:
 		return "confirm-native"

@@ -16,6 +16,7 @@ type ProposalWin struct {
 	ReadAgain, Discard, Approve widget.Clickable
 	PageBtns                    []widget.Clickable
 	links                       map[string]*widget.Clickable
+	Changes                     widget.List
 	Loaded                      string
 	Refused, RefusedAsk         string
 	AskRefused                  widget.Clickable

@@ -1,6 +1,7 @@
 package shipview
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -20,7 +21,9 @@ func (u *ShipView) DraftItem(wt core.Worktree, pr forge.PR) (menus.MenuItem, boo
 		act.Kind = core.PRReady
 		item = menus.MenuItem{Id: "pr-ready", Label: "Ready for Review", Hint: u.Hint(keymap.PRReady), Of: keymap.PRReady}
 	}
-	item.Disabled = u.CommandBusy(act)
+	if u.CommandBusy(act) {
+		item = item.Unless("under way")
+	}
 	item.Action = func() { u.Sink().Push(act) }
 	return item, true
 }
@@ -147,7 +150,9 @@ func (u *ShipView) CloseItem(wt core.Worktree, pr forge.PR) (menus.MenuItem, boo
 		item.Disabled, item.Line = true, why
 		return item, true
 	}
-	item.Disabled = u.CommandBusy(act)
+	if u.CommandBusy(act) {
+		item = item.Unless("under way")
+	}
 	item.Action = func() { u.Sink().Push(act) }
 	return item, true
 }
@@ -168,7 +173,14 @@ func (u *ShipView) EditItem(wt core.Worktree, pr forge.PR) (menus.MenuItem, bool
 	return item, true
 }
 
-func (u *ShipView) CloseKey(reopen bool) {
+func pressItem(item menus.MenuItem, name string) (run func(), no core.Notice) {
+	if !item.Disabled && item.Action != nil {
+		return item.Action, core.Notice{}
+	}
+	return nil, core.Notice{Title: name, Body: cmp.Or(item.Line, "It is on its way")}
+}
+
+func (u *ShipView) CloseKey(reopen bool) (run func(), no core.Notice) {
 	wt, pr, ok := u.PRInFront()
 	w := u.WordsOf(wt.ID)
 	name := "Close " + w.PRTitle
@@ -186,53 +198,39 @@ func (u *ShipView) CloseKey(reopen bool) {
 	case !reopen && !pr.Open():
 		why = w.Ref(pr.Number) + " is closed already"
 	}
-	if why == "" {
-		item, _ := u.CloseItem(wt, pr)
-		if !item.Disabled {
-			item.Action()
-			return
-		}
-		why = item.Line
-	}
 	if why != "" {
-		u.Sink().Push(core.AddNotice{Notice: core.Notice{Title: name, Body: why}})
+		return nil, core.Notice{Title: name, Body: why}
 	}
+	item, _ := u.CloseItem(wt, pr)
+	return pressItem(item, name)
 }
 
-func (u *ShipView) EditKey() {
+func (u *ShipView) EditKey() (run func(), no core.Notice) {
 	wt, pr, ok := u.PRInFront()
 	w := u.WordsOf(wt.ID)
-	why := "No " + w.PR + " in front: open one, or a worktree with one"
-	if ok {
-		item, open := u.EditItem(wt, pr)
-		switch {
-		case !open:
-			why = w.Ref(pr.Number) + " is " + PrStateWord(pr)
-		case !item.Disabled:
-			item.Action()
-			return
-		default:
-			why = item.Line
-		}
+	name := "Edit " + w.PRTitle
+	if !ok {
+		return nil, core.Notice{Title: name, Body: "No " + w.PR + " in front: open one, or a worktree with one"}
 	}
-	u.Sink().Push(core.AddNotice{Notice: core.Notice{Title: "Edit " + w.PRTitle, Body: why}})
+	item, open := u.EditItem(wt, pr)
+	if !open {
+		return nil, core.Notice{Title: name, Body: w.Ref(pr.Number) + " is " + PrStateWord(pr)}
+	}
+	return pressItem(item, name)
 }
 
-func (u *ShipView) ReRequestKey() {
+const noPRInFront = "No pull request in front: open one, or a worktree with one"
+
+func (u *ShipView) ReRequestKey() (run func(), no core.Notice) {
+	const name = "Re-request Review"
 	wt, pr, ok := u.PRInFront()
-	why := "No pull request in front: open one, or a worktree with one"
-	if ok {
-		item := u.ReRequestItem(wt, pr.Number)
-		if !item.Disabled {
-			item.Action()
-			return
-		}
-		why = item.Line
+	if !ok {
+		return nil, core.Notice{Title: name, Body: noPRInFront}
 	}
-	u.Sink().Push(core.AddNotice{Notice: core.Notice{Title: "Re-request Review", Body: why}})
+	return pressItem(u.ReRequestItem(wt, pr.Number), name)
 }
 
-func (u *ShipView) DraftKey(ready bool) {
+func (u *ShipView) DraftKey(ready bool) (run func(), no core.Notice) {
 	wt, pr, ok := u.PRInFront()
 	name := "Convert to Draft"
 	if ready {
@@ -241,7 +239,7 @@ func (u *ShipView) DraftKey(ready bool) {
 	why := ""
 	switch {
 	case !ok:
-		why = "No pull request in front: open one, or a worktree with one"
+		why = noPRInFront
 	case !pr.Open():
 		why = fmt.Sprintf("#%d is %s", pr.Number, PrStateWord(pr))
 	case pr.Draft && !ready:
@@ -250,10 +248,8 @@ func (u *ShipView) DraftKey(ready bool) {
 		why = fmt.Sprintf("#%d is ready for review already", pr.Number)
 	}
 	if why != "" {
-		u.Sink().Push(core.AddNotice{Notice: core.Notice{Title: name, Body: why}})
-		return
+		return nil, core.Notice{Title: name, Body: why}
 	}
-	if item, ok := u.DraftItem(wt, pr); ok && !item.Disabled {
-		item.Action()
-	}
+	item, _ := u.DraftItem(wt, pr)
+	return pressItem(item, name)
 }

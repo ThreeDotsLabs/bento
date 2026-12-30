@@ -85,9 +85,11 @@ func (u *ShipView) pinnedPart(gtx layout.Context, card core.ApprovalCard, pins c
 			return layout.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						lb := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Batch, u.pinText(gtx, l))
-						lb.MaxLines = 2
-						return u.Area(id+":pin:"+string(l.Item), lb.Layout)(gtx)
+						return u.CautionBefore(gtx, id+":pin:"+string(l.Item), func(gtx layout.Context) layout.Dimensions {
+							lb := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Batch, u.pinText(gtx, l))
+							lb.MaxLines = 2
+							return u.Area(id+":pin:"+string(l.Item), lb.Layout)(gtx)
+						})
 					}),
 					kit.Hspace(6),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -125,7 +127,7 @@ func (u *ShipView) pinText(gtx layout.Context, l core.PinLine) string {
 }
 
 func PinWords(l core.PinLine, fits func(string) bool) string {
-	text := "⚠ " + l.Where + ": " + l.What
+	text := l.Where + ": " + l.What
 	if l.Why != "" && fits(text+" · "+l.Why) {
 		return text + " · " + l.Why
 	}
@@ -334,7 +336,13 @@ func (u *ShipView) proposedSpaceOnCard(gtx layout.Context, card core.ApprovalCar
 						gtx.Constraints.Min.X = gtx.Dp(64)
 						return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, key).Layout(gtx)
 					}),
-					layout.Flexed(1, u.Area(id+":"+lid, u.NoteColour(text, c))),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						words := u.Area(id+":"+lid, u.NoteColour(text, c))
+						if lid == "loosens" {
+							return u.CautionBefore(gtx, id+":"+lid, words)
+						}
+						return words(gtx)
+					}),
 				)
 			})
 		})
@@ -353,7 +361,7 @@ func (u *ShipView) proposedSpaceOnCard(gtx layout.Context, card core.ApprovalCar
 	runLines := []layout.FlexChild{line("runs", "Runs", preset.Name()+" · "+preset.What, theme.Text)}
 	switch {
 	case runs == core.SandboxNone:
-		runLines = append(runLines, line("loosens", "", "⚠ loosens · agents in "+name+" run as you: they can read your whole home folder, your keys included", theme.Batch))
+		runLines = append(runLines, line("loosens", "", uiview.LoosensWord+"agents in "+name+" run as you: they can read your whole home folder, your keys included", theme.Batch))
 	case len(preset.Blocks) > 0:
 		runLines = append(runLines, line("blocks", "", "blocks "+strings.Join(preset.Blocks, ", "), theme.TextDim))
 	}
@@ -389,7 +397,9 @@ func (u *ShipView) proposedSpaceOnCard(gtx layout.Context, card core.ApprovalCar
 					}),
 				}
 				if ch.WidensNewSpace() {
-					lines = append(lines, layout.Rigid(u.NoteColour(uiview.LoosensLine(ch), theme.Batch)))
+					lines = append(lines, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.CautionBefore(gtx, id+":setting:"+ch.Key, u.NoteColour(uiview.LoosensLine(ch), theme.Batch))
+					}))
 				}
 				if ch.Why != "" {
 					lines = append(lines, layout.Rigid(u.NoteColour("why: "+ch.Why, theme.TextDim)))

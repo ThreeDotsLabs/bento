@@ -120,7 +120,7 @@ func (u *UI) busyFace(gtx layout.Context, c *widget.Clickable, id, label string,
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(spin),
 						kit.Hspace(6),
-						layout.Rigid(u.Label(theme.FontUIMedium, kit.ButtonText(size), colour, label).Layout),
+						layout.Rigid(u.Label(theme.Digits(theme.FontUIMedium), kit.ButtonText(size), colour, label).Layout),
 					)
 				})
 			},

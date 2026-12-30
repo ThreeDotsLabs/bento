@@ -28,12 +28,12 @@ func (u *UI) ForkMenuItem(pane core.ID) menus.MenuItem {
 	return item
 }
 
-func (u *UI) forkKey() {
+func (u *UI) forkKey() (run func(), no core.Notice) {
+	const name = "Fork Conversation"
 	ag, _, ok := u.ActiveAgent()
 	if !ok {
-		u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "Fork Conversation", Body: NoAgentInView}})
-		return
+		return nil, core.Notice{Title: name, Body: NoAgentInView}
 	}
 	item := u.ForkMenuItem(ag.PaneID)
-	u.pressEntry([]menus.MenuItem{item}, item.Id, "Fork Conversation", item.Line)
+	return pressEntry([]menus.MenuItem{item}, item.Id, name, item.Line)
 }

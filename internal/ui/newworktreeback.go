@@ -96,7 +96,7 @@ func (u *UI) taskFailedBox(f *taskField) layout.Widget {
 		return layout.Inset{Top: asksheet.Gap}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return u.BoxPadded(gtx, theme.Danger, theme.BlockedTint, theme.PadSmall+2, u.Area("task-failed", func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-					layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, theme.Danger, "✕").Layout),
+					layout.Rigid(u.StepMarkOn(theme.TextSize, kit.StepFailed)),
 					kit.Hspace(theme.PadSmall),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -109,9 +109,7 @@ func (u *UI) taskFailedBox(f *taskField) layout.Widget {
 								if fail.Said == "" {
 									return layout.Dimensions{}
 								}
-								l := u.Label(theme.FontMono, theme.TextSizeNote, theme.TextDim, fail.Said)
-								l.MaxLines = 2
-								return layout.Inset{Top: 2}.Layout(gtx, kit.LabelledBox("task-failed-said", l.Layout))
+								return layout.Inset{Top: 6}.Layout(gtx, u.SaidTerm("task-failed-said", fail.Said, 2))
 							}),
 						)
 					}),
@@ -147,8 +145,8 @@ func (u *UI) taskKnownStopLine(f *taskField) layout.Widget {
 				gtx.Constraints.Min.X = 0
 				dims := kit.WordsThen(gtx, theme.Pad, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Caution, "▲").Layout),
-						kit.Hspace(theme.PadSmall),
+						layout.Rigid(u.OnLine(theme.TextSizeSmall, theme.Dot, kit.WaitsDot)),
+						kit.Hspace(theme.PadSmall+2),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, stop.Words)
 							l.MaxLines = 3
@@ -180,11 +178,18 @@ func (u *UI) taskKnownStopWay(gtx layout.Context, f *taskField, stop core.KnownS
 	}
 }
 
-func (u *UI) startLabel(f *taskField) string {
-	if u.startBackFailure(f) != nil {
+func (u *UI) startLabel(f *taskField, word string) string {
+	switch {
+	case u.startBackFailure(f) != nil:
 		return "Try Again"
+	case u.taskOpensInFront(f):
+		return "Start " + word
 	}
 	return "Start in Background"
+}
+
+func (u *UI) taskOpensInFront(f *taskField) bool {
+	return f.cont == nil && f.proposal == nil && u.state.OpensInFront(f.space, f.agent)
 }
 
 func (u *UI) sheetBackDue() {

@@ -962,5 +962,5 @@ func (a *applier) resumeTypedAttached(p *Pane, ag *Agent) {
 	}
 	p.ResumeTyped = false
 	a.interrupt(ag, "a restart for its place's update was forced mid-turn (Restart Now)")
-	a.resumeInterrupted(ag.ID)
+	a.resumeInterrupted(ag.ID, false)
 }

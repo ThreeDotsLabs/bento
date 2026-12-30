@@ -219,6 +219,14 @@ func (v *OverviewView) FrontAsks(u *WindowView) bool {
 	return v.frontDecides(u) && (v.Cur.kind == ovKindPR || v.Cur.kind == ovKindMCP || v.Cur.Card.Open() || v.shipPRShows(u))
 }
 
+func (v *OverviewView) Decides(u *WindowView, send bool) bool {
+	return v.FrontAsks(u) || send && u.OverviewInside() && u.askIsItsTerminal(v.Cur) && v.Cur.Card.Open()
+}
+
+func (v *OverviewView) HasViews(u *WindowView) bool {
+	return u.OverviewInside() && len(u.viewsOf(v.Cur)) > 1
+}
+
 func (v *OverviewView) CycleView(u *WindowView) {
 	views := u.viewsOf(v.Cur)
 	if !u.OverviewInside() || len(views) < 2 {
@@ -406,11 +414,7 @@ func (u *WindowView) cardDecide(card core.ApprovalCard, send bool, now time.Time
 		return
 	}
 	if card.Blocked() == "" {
-		if p := u.ShipEditWaits(card); p != "" {
-			u.SayEditWaits(p)
-			return
-		}
-		u.Sink().Push(core.ApproveCard{CardID: card.ID, At: now})
+		u.ApproveCard(core.ApproveCard{CardID: card.ID, At: now})
 	}
 }
 
@@ -773,7 +777,7 @@ func shipTrailRunning(c core.ApprovalCard, at time.Time) string {
 		}
 		switch it.Result {
 		case core.ResultDone:
-			done = "✓ " + strings.ToLower(uiview.ShipDone(it)[:1]) + uiview.ShipDone(it)[1:]
+			done = strings.ToLower(uiview.ShipDone(it)[:1]) + uiview.ShipDone(it)[1:]
 		case core.ResultRunning:
 			now = strings.ToLower(strings.TrimSuffix(uiview.ShipRunning(it), "…"))
 			if it.Progress != nil {
@@ -994,6 +998,8 @@ func shipStepNow(c core.ApprovalCard, now time.Time) string {
 			}
 		}
 		switch it.Kind {
+		case core.KindNewBranch:
+			return "making the branch"
 		case core.KindCommit:
 			return "committing"
 		case core.KindPush:

@@ -71,7 +71,10 @@ type NewSpaceFacts struct {
 	Create     bool    `json:"create,omitempty"`
 	Waits      int     `json:"waits,omitempty"`
 	Inside     string  `json:"inside,omitempty"`
+	Real       string  `json:"real,omitempty"`
 }
+
+func (f NewSpaceFacts) At() FolderAt { return FolderAt{Path: f.Root, Real: f.Real, Git: f.Git} }
 
 func (f NewSpaceFacts) WaitsWords() string {
 	if f.Waits == 0 {

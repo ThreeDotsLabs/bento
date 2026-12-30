@@ -63,18 +63,49 @@ func (u *ShipView) shipPROf(c *ShipCtx) shipPRNow {
 func (u *ShipView) shipOutcome(gtx layout.Context, c *ShipCtx) []layout.Widget {
 	p := u.shipPROf(c)
 	var rows []layout.Widget
+	if stop := u.shipStopNotice(gtx, c); stop != nil {
+		rows = append(rows, stop)
+	}
 	for _, st := range shipListSteps(c.Card) {
 		num, it := st.n, shipOutcomeItem(st)
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions { return u.shipOutcomeRow(gtx, c, p, num, it) })
 	}
-	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, u.shipTakeBackWords(c, p))
-			l.MaxLines = 3
-			return u.Area("ship:take-back", l.Layout)(gtx)
+	if words := u.shipTakeBackWords(c, p); words != "" {
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: theme.Pad}.Layout(gtx, u.Area("ship:take-back", u.NoteColour(words, theme.TextDim)))
 		})
-	})
+	}
 	return rows
+}
+
+func (u *ShipView) shipStopNotice(gtx layout.Context, c *ShipCtx) layout.Widget {
+	f, ok := c.Card.Failed()
+	if !ok || c.Card.State != core.CardDone || f.Item.Error == "" {
+		return nil
+	}
+	it := f.Item
+	title, text, _ := strings.Cut(strings.TrimSpace(it.Error), ". ")
+	if text != "" {
+		text = strings.TrimSuffix(text, ".") + "."
+	}
+	n := kit.Notice{ID: "ship:stopped", Kind: kit.NoticeBad, Title: strings.TrimSuffix(title, "."), Text: text}
+	var under layout.Widget
+	if it.Kind == core.KindPush && it.Out["refused_commit"] != "" {
+		n.Actions, under = u.shipRefusedPush(gtx, c, it, "ship:outcome:"+it.RefOf())
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: 8, Bottom: shipNoticeGap}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.NoticeView(gtx, n) }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if under == nil {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Top: theme.Pad}.Layout(gtx, under)
+				}),
+			)
+		})
+	}
 }
 
 func shipOutcomeItem(st shipStepRef) core.ApprovalItem {
@@ -88,7 +119,7 @@ func shipOutcomeItem(st shipStepRef) core.ApprovalItem {
 
 func (u *ShipView) shipTakeBackWords(c *ShipCtx, p shipPRNow) string {
 	if c.Card.Running() {
-		return "The steps run one after another; each says how it went as it ends."
+		return ""
 	}
 	if p.merged {
 		return "Everything in " + c.Wt.Branch + " is on " + kit.CmpOr(p.detail.PR.BaseRef, "the base") + " now."
@@ -126,6 +157,10 @@ func (u *ShipView) shipOutcomeRow(gtx layout.Context, c *ShipCtx, p shipPRNow, n
 	glyph, ink := u.Icons().CheckOK, theme.PROpen
 	mark := kit.CmpOr(string(it.Result), "pending")
 	text, target, after := shipOutcomeWords(c, p, it)
+	afterFace := theme.FontUI
+	if it.Result == core.ResultFailed && c.Card.State == core.CardDone {
+		after = ""
+	}
 	var live core.RowProgress
 	running := false
 	if it.Result == core.ResultRunning {
@@ -133,6 +168,7 @@ func (u *ShipView) shipOutcomeRow(gtx layout.Context, c *ShipCtx, p shipPRNow, n
 			after = LiveWords(live)
 			if !live.Started.IsZero() {
 				after = strings.TrimPrefix(after+" · "+uiview.StepTime(max(gtx.Now.Sub(live.Started), 0)), " · ")
+				afterFace = theme.Digits(afterFace)
 			}
 		}
 	}
@@ -153,13 +189,9 @@ func (u *ShipView) shipOutcomeRow(gtx layout.Context, c *ShipCtx, p shipPRNow, n
 	case core.ResultRejected:
 		glyph, ink, textInk = u.Icons().Close, theme.TextFaint, theme.TextDim
 	case core.ResultPending:
-		glyph, ink, textInk = u.Icons().CheckPending, theme.TextFaint, theme.TextDim
+		glyph, ink, textInk = u.Icons().Todo, theme.TextFaint, theme.TextDim
 	}
 	switch it.Kind {
-	case core.KindPush:
-		if it.Result == core.ResultFailed && it.Out["refused_commit"] != "" {
-			right, under = u.shipRefusedPush(gtx, c, it, id)
-		}
 	case core.KindCommit:
 		if run := c.Wt.Changes.Run; it.Result == core.ResultFailed && run != nil && !run.Running {
 			k := uiview.HomeShip
@@ -183,7 +215,7 @@ func (u *ShipView) shipOutcomeRow(gtx layout.Context, c *ShipCtx, p shipPRNow, n
 			}
 			right = func(gtx layout.Context) layout.Dimensions {
 				tab := func(gtx layout.Context) layout.Dimensions {
-					return u.LinkSized(gtx, &st.prTab, id+":pr-tab", "PR Tab", theme.TextSizeNote)
+					return u.LinkSized(gtx, &st.prTab, id+":pr-tab", u.WordsOf(c.Wt.ID).Short+" Tab", theme.TextSizeNote)
 				}
 				if made.url == "" {
 					return tab(gtx)
@@ -242,7 +274,7 @@ func (u *ShipView) shipOutcomeRow(gtx layout.Context, c *ShipCtx, p shipPRNow, n
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X = gtx.Dp(22)
-						return layout.Inset{Top: 1}.Layout(gtx, u.Area(id+":n", u.Label(theme.FontMono, theme.TextSizeNote, theme.TextDim, fmt.Sprint(num)).Layout))
+						return layout.Inset{Top: 1}.Layout(gtx, u.Area(id+":n", u.Label(theme.Digits(theme.FontUI), theme.TextSizeNote, theme.TextDim, fmt.Sprint(num)).Layout))
 					}),
 					kit.Hspace(10),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -266,7 +298,7 @@ func (u *ShipView) shipOutcomeRow(gtx layout.Context, c *ShipCtx, p shipPRNow, n
 							}
 							if after != "" {
 								children = append(children, kit.Hspace(theme.PadSmall), layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-									l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, after)
+									l := u.Label(afterFace, theme.TextSizeNote, theme.TextDim, after)
 									l.MaxLines = 1
 									if it.Result == core.ResultFailed {
 										l.MaxLines = 3
@@ -311,18 +343,21 @@ func shipOutcomeWords(c *ShipCtx, p shipPRNow, it core.ApprovalItem) (text, targ
 	case core.ResultInterrupted:
 		return uiview.ShipStepName(it) + " was running when bento quit", "", ""
 	case core.ResultRejected:
-		return uiview.ShipStepName(it) + ": unticked, not run", "", ""
+		why, _ := c.Card.ReasonHere(it)
+		return uiview.ShipStepName(it), "", why
 	case core.ResultPending:
+		if it.LeavesOpen() {
+			return "Then the " + it.PRWords().PR() + " stays open", "", ""
+		}
 		return uiview.ShipStepName(it) + ": waits for the steps before it", "", ""
 	}
 	s := it.Step
 	switch it.Kind {
+	case core.KindNewBranch:
+		return "Made", it.Param(core.ParamNewBranch), ""
 	case core.KindCommit:
 		if sha := it.Out["commit"]; sha != "" {
-			subject := ""
-			if s != nil {
-				subject = uiview.FirstLineOf(s.Message)
-			}
+			subject := uiview.FirstLineOf(it.CommitMessage())
 			if it.Note == "committed in the Commit window" {
 				subject = it.Note
 			}
@@ -358,7 +393,7 @@ func shipOutcomeWords(c *ShipCtx, p shipPRNow, it core.ApprovalItem) (text, targ
 			return p.words().Ref(p.n) + " was closed without merging", "", ""
 		case core.MergeWhen(it.Param("when")) == core.MergeNow || it.Out["merge"] == "merged":
 			return "Merged into", base, ""
-		case core.MergeWhen(it.Param("when")) == core.MergeLeave:
+		case it.LeavesOpen():
 			return p.words().Ref(p.n) + " left open", "", checks
 		case p.auto:
 			how := strings.ToLower(methodLabel(it.Param("method"))) + " into " + base

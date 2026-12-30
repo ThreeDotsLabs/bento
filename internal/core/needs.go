@@ -3,6 +3,7 @@ package core
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -37,6 +38,8 @@ func (s *State) ownWaitKindIn(ag *Agent, cards cardCallers) WaitKind {
 	case s.waitsForSignIn(ag.PaneID):
 		return WaitSignIn
 	case s.startWaitsForSignIn(ag.PaneID):
+		return WaitSignIn
+	case s.refusedSignIn(ag):
 		return WaitSignIn
 	case s.waitsForRead(ag.PaneID):
 		return WaitRead
@@ -119,8 +122,11 @@ func (s *State) waitingFor(ag *Agent) Waiting {
 		if w, ok := s.signInOf(ag.PaneID); ok {
 			return Waiting{Kind: WaitSignIn, Detail: w.Server}
 		}
+		if v, ok := s.RefusedTurn(ag); ok {
+			return Waiting{Kind: WaitSignIn, Detail: strings.TrimSuffix(v.Says, ".")}
+		}
 		w, _ := s.SignInWaitOf(ag.PaneID)
-		return Waiting{Kind: WaitSignIn, Detail: s.signInAccountName(w.Account) + " " + s.SignInPlaceWords(w.Place)}
+		return Waiting{Kind: WaitSignIn, Detail: s.SignInWho(w.Account) + " " + s.SignInPlaceWords(w.Place)}
 	case WaitRead:
 		r, _ := s.readOf(ag.PaneID)
 		return Waiting{Kind: WaitRead, Detail: r.Object()}
@@ -222,12 +228,24 @@ func (s *State) AgentStatus(ag *Agent) Status {
 	if s.Waits(ag) {
 		return Blocked
 	}
+	if _, _, ok := s.TaskStopped(ag); ok || s.TaskHeld(ag) {
+		return Blocked
+	}
+	if _, ok := s.KeptNeedsUser(ag); ok {
+		return Blocked
+	}
+	if _, ok := s.RefusedTurn(ag); ok {
+		return Blocked
+	}
 	return ag.Status
 }
 
 func (s *State) waitingSince(ag *Agent) time.Time {
 	if ag.Status == Blocked {
 		return ag.LastEventAt
+	}
+	if s.refusedSignIn(ag) {
+		return ag.Refused.At
 	}
 	if w, ok := s.signInOf(ag.PaneID); ok && !w.At.IsZero() {
 		return w.At
@@ -273,6 +291,18 @@ func (s *State) needsIn(ag *Agent, cards cardCallers) (since time.Time, kind Wai
 			return time.Time{}, WaitNone, false, false
 		}
 		return s.waitingSince(ag), kind, true, true
+	}
+	if _, since, ok := s.TaskStopped(ag); ok {
+		return since, WaitNone, true, true
+	}
+	if s.TaskHeld(ag) {
+		return ag.HeldFrom(), WaitNone, true, true
+	}
+	if since, ok := s.KeptNeedsUser(ag); ok {
+		return since, WaitNone, true, true
+	}
+	if _, ok := s.RefusedTurn(ag); ok {
+		return ag.Refused.At, WaitNone, true, true
 	}
 	switch {
 	case ag.Status == Interrupted && (s.paneEngineWaits(ag.PaneID) || ag.CutByEngine != "" && ag.Resuming):

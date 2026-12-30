@@ -1,6 +1,8 @@
 package kit
 
 import (
+	"slices"
+
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -39,6 +41,8 @@ func (u *Kit) NextTabFrame() []string {
 	u.drawnListRows, u.listRows = u.listRows, u.drawnListRows[:0]
 	u.drawnListChosen, u.listChosen = u.listChosen, u.drawnListChosen[:0]
 	u.DrawnNotChosen, u.notChosen = u.notChosen, u.DrawnNotChosen[:0]
+	u.drawnTabTyped, u.tabTyped = u.tabTyped, u.drawnTabTyped[:0]
+	u.drawnFollow, u.follow = u.follow, tabFollow{}
 	u.drawnToolRegions, u.toolRegions = u.toolRegions, u.drawnToolRegions[:0]
 	u.drawnRegionChosen, u.regionChosen = u.regionChosen, u.drawnRegionChosen[:0]
 	u.drawnGrouped, u.grouped = u.grouped, u.drawnGrouped[:0]
@@ -54,6 +58,11 @@ func (u *Kit) NextTabFrame() []string {
 	return scopes
 }
 
+func (u *Kit) FocusPressed(gtx layout.Context, tag event.Tag) {
+	gtx.Execute(key.FocusCmd{Tag: tag})
+	u.lastFocus = tag
+}
+
 func (u *Kit) KeepTab(gtx layout.Context) {
 	scopes := u.NextTabFrame()
 	if c := u.clickLater; c != nil {
@@ -62,6 +71,8 @@ func (u *Kit) KeepTab(gtx layout.Context) {
 	}
 	was := u.lastFocus
 	u.lastFocus = nil
+	comes := u.comesLater
+	u.comesLater = nil
 	if u.focusWeak && len(scopes) > 0 {
 		u.focusLater = nil
 	}
@@ -102,11 +113,14 @@ func (u *Kit) KeepTab(gtx layout.Context) {
 		return
 	}
 	u.tabFrom = nil
+	if u.giveKeyboard(gtx, comes, len(scopes) > 0) {
+		return
+	}
 	if u.keepPageEdges(gtx, scopes, was) {
 		return
 	}
 	if len(scopes) == 0 {
-		if !u.passRegionMark(gtx) {
+		if !u.passFollow(gtx, was) && !u.passRegionMark(gtx, was) && !u.passTabTyped(gtx, was) {
 			u.keepWindowStops(gtx, was)
 		}
 		return
@@ -276,4 +290,30 @@ func (u *Kit) FocusInTopScope(gtx layout.Context) bool {
 
 func (u *Kit) NoTabStop(tag event.Tag) {
 	u.notChosen = append(u.notChosen, tag)
+}
+
+func (u *Kit) TabTypes(tag event.Tag) {
+	u.tabTyped = append(u.tabTyped, tag)
+}
+
+func (u *Kit) passTabTyped(gtx layout.Context, was event.Tag) bool {
+	if len(u.drawnTabTyped) == 0 {
+		return false
+	}
+	u.tabOrder = gtx.Source.FocusOrder(u.tabOrder[:0])
+	now := focusedOf(gtx, u.tabOrder)
+	u.lastFocus = now
+	if was == nil || now == was || !slices.Contains(u.drawnTabTyped, now) {
+		return false
+	}
+	at, from, n := indexOfTag(u.tabOrder, now), indexOfTag(u.tabOrder, was), len(u.tabOrder)
+	switch {
+	case from < 0:
+		return false
+	case at == (from+1)%n:
+		return u.passOnMark(gtx, u.tabOrder, nil, now, false)
+	case at == (from-1+n)%n:
+		return u.passOnMark(gtx, u.tabOrder, nil, now, true)
+	}
+	return false
 }

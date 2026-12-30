@@ -40,6 +40,10 @@ type helperRun struct {
 	terms            map[core.ID]string
 	relayMu          sync.Mutex
 	quitting         func(first bool) error
+	lid              func(held bool) error
+	guardsLid        bool
+	awakeHandOver    func(restarting, lid bool) error
+	bridgesAwake     bool
 	relay            string
 	detach           func()
 	attaching        chan struct{}
@@ -62,6 +66,7 @@ type helperRun struct {
 	servers          map[core.ID]string
 	sendMu           sync.Mutex
 	byHand           map[string]bool
+	updated          map[core.ID]bool
 	gone             map[core.ID]bool
 	updateAsked      bool
 	whenIdle         bool
@@ -124,6 +129,20 @@ func (h *helperRun) takeEndedThere(paneID core.ID) bool {
 	defer h.mu.Unlock()
 	was := h.endedThere[paneID]
 	delete(h.endedThere, paneID)
+	return was
+}
+
+func (h *helperRun) endsByUpdate(paneID core.ID) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.updated[paneID]
+}
+
+func (h *helperRun) takeUpdated(paneID core.ID) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	was := h.updated[paneID]
+	delete(h.updated, paneID)
 	return was
 }
 
@@ -273,6 +292,8 @@ func (h *helperRun) dropRelayLocked() {
 	}
 	h.relay, h.detach, h.tell, h.told = "", nil, nil, nil
 	h.quitting = nil
+	h.lid, h.guardsLid = nil, false
+	h.awakeHandOver, h.bridgesAwake = nil, false
 	h.keys, h.keysSig = nil, ""
 	h.allow, h.allowSent, h.counts = nil, nil, false
 	h.services = nil
@@ -311,10 +332,11 @@ func (a *App) attachRelay(ctx context.Context, api remenv.API) (string, error) {
 		rel.Detach()
 		return "", errors.New("Bento's link to its daemon ended while it attached")
 	}
-	counts, renewsAlways := false, false
+	counts, renewsAlways, lid, bridges := false, false, false, false
 	if hello, err := api.Hello(ctx); err == nil {
 		counts = slices.Contains(hello.Capabilities, remenvapi.HelperUsage)
 		renewsAlways = slices.Contains(hello.Capabilities, remenvapi.HelperRenewsAlways)
+		lid, bridges = guardsLid(hello.Capabilities), bridgesAwake(hello.Capabilities)
 	}
 	h.relayMu.Lock()
 	h.attachGen++
@@ -322,6 +344,8 @@ func (a *App) attachRelay(ctx context.Context, api remenv.API) (string, error) {
 	h.counts, h.renewsAlways = counts, renewsAlways
 	h.relay, h.detach, h.tell, h.told = rel.Addr, rel.Detach, rel.Tell, nil
 	h.quitting = rel.Quitting
+	h.lid, h.guardsLid = rel.Lid, lid
+	h.awakeHandOver, h.bridgesAwake = rel.AwakeHandOver, bridges
 	h.keys, h.keysSig = rel.Keys, ""
 	h.allow, h.allowSent = rel.Allow, nil
 	h.services = rel.Services
@@ -409,15 +433,13 @@ func (h *helperRun) endedByHand(id string) bool {
 	return was
 }
 
-const helperRelayEvery = time.Second
-
 func (a *App) tickHelperRelay(now time.Time) {
 	h := &a.helperRun
 	if now.Before(h.relayNext) {
 		h.relayOwed = true
 		return
 	}
-	h.relayNext, h.relayOwed = now.Add(helperRelayEvery), false
+	h.relayNext, h.relayOwed = a.looks.next(now), false
 	a.tickHelperTell()
 	a.tickHelperAllowances()
 	a.tickHelperKeys()
@@ -516,6 +538,7 @@ func (a *App) adoptKept(o helper.Opened) error {
 			continue
 		}
 		a.hooks.Adopt(w.Pane, agent.Tokens{Hook: w.Hook, Tools: w.Tools})
+		a.post(func() { a.adoptStart(w) })
 		if w.Server != "" {
 			a.helperRun.setServer(w.Pane, w.Server)
 			pane := w.Pane
@@ -595,7 +618,10 @@ func (a *App) startHelperShell(paneID core.ID, p core.Pane, opts term.Options, k
 }
 
 func (a *App) startHelperTerm(paneID core.ID, had string, opts term.Options, appKept []byte, rebase string) *term.Session {
-	s, _ := a.startHelperTermOr(paneID, had, opts, appKept, rebase)
+	s, err := a.startHelperTermOr(paneID, had, opts, appKept, rebase)
+	if err != nil {
+		a.lookDidntStart(paneID, err)
+	}
 	return s
 }
 

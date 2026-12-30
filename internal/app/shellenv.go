@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -88,13 +89,29 @@ func (a *App) rereadShellEnv(then func()) {
 
 const shellLookEvery = time.Minute
 
+const noAgentLookEvery = 2 * time.Second
+
 func (a *App) lookAgainForPrograms(now time.Time) {
-	if !a.programMissingShown() {
+	every := shellLookEvery
+	switch {
+	case a.noAgentFound():
+		every = noAgentLookEvery
+	case !a.programMissingShown():
 		return
 	}
+	a.lookPastTheShell(now, every)
+}
+
+func (a *App) LookForInstalledAgent() {
+	if !a.lookPastTheShell(a.now(), shellLookEvery) {
+		a.RefreshInstalledAgents()
+	}
+}
+
+func (a *App) lookPastTheShell(now time.Time, every time.Duration) bool {
 	s := &a.shellEnv
 	s.mu.Lock()
-	due := s.looked.IsZero() || now.Sub(s.looked) >= shellLookEvery
+	due := s.looked.IsZero() || now.Sub(s.looked) >= every
 	if due {
 		s.looked = now
 	}
@@ -102,6 +119,11 @@ func (a *App) lookAgainForPrograms(now time.Time) {
 	if due {
 		a.rereadShellEnv(a.RefreshInstalledAgents)
 	}
+	return due
+}
+
+func (a *App) noAgentFound() bool {
+	return a.agents.known && !slices.ContainsFunc(a.agents.list, core.FoundAgent.Installed)
 }
 
 func (a *App) programMissingShown() bool {

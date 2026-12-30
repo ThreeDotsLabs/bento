@@ -21,6 +21,7 @@ type SandboxTab struct {
 	Anyway                     widget.Clickable
 	AnywayKeep                 widget.Clickable
 	Retry                      widget.Clickable
+	Feedback                   widget.Clickable
 	OpenOnce, OpenSpace        widget.Clickable
 	VMRestart, VMAsIs          widget.Clickable
 	EndHelper                  widget.Clickable
@@ -35,6 +36,8 @@ type SandboxTab struct {
 	RemEnvUpdate               widget.Clickable
 	LogOpen                    bool
 	LogList                    widget.List
+	LogCopy                    widget.Clickable
+	LogCopied                  time.Time
 	ports                      []widget.Clickable
 	Disk                       DiskFix
 	Fixes                      []widget.Clickable

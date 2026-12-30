@@ -28,4 +28,6 @@ const (
 	NotifyAllowed  = settingsview.NotifyAllowed
 	NotifyDenied   = settingsview.NotifyDenied
 	NotifyPending  = settingsview.NotifyPending
+	NotifyRefused  = settingsview.NotifyRefused
+	NotifyNoBundle = settingsview.NotifyNoBundle
 )

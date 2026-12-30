@@ -129,11 +129,11 @@ func (u *SettingsView) githubRows(b *PageRows) {
 	var link layout.Widget
 	if ok {
 		link = func(gtx layout.Context) layout.Dimensions {
-			return u.dimLink(gtx, &s.reads, "link:github-space-reads", sp.Name+" › Tools and Permissions ›")
+			return u.dimLink(gtx, &s.reads, "link:github-space-reads", sp.Name+" › "+uiview.SpaceTabName(uiview.SpaceTabMCP)+" › github")
 		}
 	}
 	b.Row(LookRow{ID: "link:github-space-reads", Label: "A space's agents", Control: link,
-		LineW: u.Area("settings:github-reads-elsewhere", u.NoteColour("Configured per space under MCP and permissions › github.", theme.TextDim))},
+		LineW: u.Area("settings:github-reads-elsewhere", u.NoteColour("Each space has its own, on its page.", theme.TextDim))},
 		"Configured per space under MCP and permissions › github, including read grants for individual tasks.")
 	if len(u.State().MCP.Concierge) == 0 {
 		return
@@ -218,7 +218,7 @@ func (u *SettingsView) githubCloneRows(b *PageRows, own string) {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		u.TextField(&s.cloneFolder, uiview.AreaPane)
 		return u.PathAround("field:github-clone-folder", &s.cloneFolder, uiview.PathOpts{Kind: filepick.Folder, Title: "Where new clones go", Button: "Choose Folder", Row: true}, func(gtx layout.Context) layout.Dimensions {
-			return u.lookEditor(gtx, "field:github-clone-folder", &s.cloneFolder, core.DefaultCloneFolder, true)
+			return u.lookEditor(gtx, "field:github-clone-folder", &s.cloneFolder, core.DefaultCloneFolder, kit.FieldCode)
 		})(gtx)
 	}
 	b.Row(u.macRow("github.clone_folder", LookRow{ID: "field:github-clone-folder", Label: "Folder", Named: "Where new clones go", Control: folderField}),
@@ -252,13 +252,13 @@ func (u *SettingsView) githubCheck(gtx layout.Context, i int, f core.RowFact) la
 	case f.Warn:
 		ic, c = u.Icons().CheckFail, theme.Batch
 	case f.No:
-		ic, c, ink = nil, theme.TextFaint, theme.TextDim
+		ic, ink = nil, theme.TextDim
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Dp(16)
 			if ic == nil {
-				return u.Label(theme.FontUI, theme.TextSizeNote, c, "–").Layout(gtx)
+				return u.StepMarkOn(theme.TextSizeNote, kit.StepSkipped)(gtx)
 			}
 			return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return kit.SmallIconColour(gtx, ic, 14, c) })
 		}),
@@ -270,7 +270,7 @@ func (u *SettingsView) githubCheck(gtx layout.Context, i int, f core.RowFact) la
 func (u *SettingsView) githubViewedRows(b *PageRows) {
 	s := &u.Settings.github
 	b.Group("github-viewed", "Pull requests you review", nil)
-	b.Row(u.macRow("github.viewed_sync", LookRow{ID: "check:github-viewed", Label: "Tick GitHub's Viewed box with your ✓", Control: u.boolSwitch("check:github-viewed", &s.viewed), Line: viewedSyncLine}),
+	b.Row(u.macRow("github.viewed_sync", LookRow{ID: "check:github-viewed", Label: "Tick Viewed with your ✓", Named: "Tick GitHub's Viewed box with your ✓", Control: u.boolSwitch("check:github-viewed", &s.viewed), Line: viewedSyncLine}),
 		viewedSyncWords)
 }
 

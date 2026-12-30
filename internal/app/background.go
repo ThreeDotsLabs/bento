@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
 
@@ -17,6 +20,7 @@ const (
 	BackgroundSettle   = 1500 * time.Millisecond
 	BackgroundQuiet    = 1500 * time.Millisecond
 	ShellScan          = 3 * time.Second
+	ShellRetry         = 10 * time.Second
 	BackgroundActivity = core.BackgroundActivity
 )
 
@@ -25,7 +29,11 @@ func (a *App) followBackground(now time.Time, ev agent.Event, st core.Status) bo
 	if s == nil || !s.live() {
 		return true
 	}
+	if st == core.Working || st == core.Blocked {
+		s.turning = true
+	}
 	switch {
+	case ev.StopRefused:
 	case ev.Hook == agent.HookStop:
 		s.shellsDue = now
 		if s.run != nil && s.run.Busy() || len(s.subagents) > 0 {
@@ -75,9 +83,18 @@ func (a *App) tickBackground(now time.Time) {
 				a.apply(now, core.AgentSetActivity{AgentID: ag.ID, Activity: BackgroundActivity})
 			}
 		}
+		a.countAsItRests(now, s, &ag)
 		if !s.shellsDue.IsZero() && !now.Before(s.shellsDue) && !s.shellsBusy {
 			a.countShells(id, s)
 		}
+	}
+}
+
+func (a *App) countAsItRests(now time.Time, s *session, ag *core.Agent) {
+	was := s.turning
+	s.turning = a.State.Settings.ComputerAwake.On && !a.State.AgentRests(ag)
+	if was && !s.turning && a.State.Settings.ComputerAwake.On && s.shellsDue.IsZero() && !s.shellsBusy {
+		s.shellsDue = now
 	}
 }
 
@@ -103,7 +120,7 @@ func (a *App) countShells(id core.ID, s *session) {
 					} else if err == nil {
 						s.codexShellProblem = false
 					}
-					a.shellsCounted(a.now(), id, cmds, err == nil)
+					a.shellsCounted(a.now(), id, cmds, err)
 				}
 			})
 		})
@@ -118,12 +135,12 @@ func (a *App) countShells(id core.ID, s *session) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			procs, err := inContainer(ctx)
-			argv := make([][]string, 0, len(procs))
+			under := make([]agent.ShellProc, 0, len(procs))
 			for _, p := range procs {
-				argv = append(argv, containerArgv(p.Args))
+				under = append(under, agent.ShellProc{Pid: p.Pid, Parent: p.Parent, Argv: containerArgv(p.Args)})
 			}
-			cmds := append(agent.BackgroundShellCommands(argv), left(procs)...)
-			a.post(func() { a.shellsCounted(a.now(), id, cmds, err == nil) })
+			cmds := append(agent.BackgroundShellCommands(under), left(procs)...)
+			a.post(func() { a.shellsCounted(a.now(), id, cmds, err) })
 		})
 		return
 	}
@@ -131,7 +148,7 @@ func (a *App) countShells(id core.ID, s *session) {
 	a.background(func() {
 		procs, err := list()
 		cmds := agent.BackgroundShellCommands(procs)
-		a.post(func() { a.shellsCounted(a.now(), id, cmds, err == nil) })
+		a.post(func() { a.shellsCounted(a.now(), id, cmds, err) })
 	})
 }
 
@@ -181,22 +198,27 @@ func leftRunning(procs []sandbox.RunningProc) []string {
 	return out
 }
 
-func (a *App) shellProcs(s *session) func() ([][]string, error) {
+func (a *App) shellProcs(s *session) func() ([]agent.ShellProc, error) {
 	if s.run != nil {
 		run := s.run
-		return func() ([][]string, error) {
+		return func() ([]agent.ShellProc, error) {
 			procs, err := run.Processes(context.Background())
-			var out [][]string
-			for i, p := range procs {
-				if i > 0 && len(p.Argv) > 0 {
-					out = append(out, p.Argv)
-				}
+			var out []agent.ShellProc
+			for _, p := range procs[min(1, len(procs)):] {
+				out = append(out, agent.ShellProc{Pid: p.Pid, Parent: p.Parent, Argv: p.Argv})
 			}
 			return out, err
 		}
 	}
 	term := s.term
-	return func() ([][]string, error) { return term.Descendants(), nil }
+	return func() ([]agent.ShellProc, error) {
+		procs := term.Running()
+		var out []agent.ShellProc
+		for _, p := range procs[min(1, len(procs)):] {
+			out = append(out, agent.ShellProc{Pid: p.Pid, Parent: p.Parent, Argv: p.Argv})
+		}
+		return out, nil
+	}
 }
 
 func containerArgv(args string) []string {
@@ -207,7 +229,7 @@ func containerArgv(args string) []string {
 	return strings.Fields(args)
 }
 
-func (a *App) shellsCounted(now time.Time, id core.ID, cmds []string, ok bool) {
+func (a *App) shellsCounted(now time.Time, id core.ID, cmds []string, err error) {
 	s := a.sessions.get(id)
 	if s == nil {
 		return
@@ -218,13 +240,20 @@ func (a *App) shellsCounted(now time.Time, id core.ID, cmds []string, ok bool) {
 		return
 	}
 	n := len(cmds)
-	if !ok {
+	if err != nil {
 		n = ag.Shells
 	} else if n != ag.Shells || !slices.Equal(cmds, ag.ShellCommands) {
 		a.apply(now, core.AgentSetShells{AgentID: ag.ID, Shells: n, Commands: cmds})
 	}
-	if n > 0 && s.shellsDue.IsZero() {
+	if !s.shellsDue.IsZero() {
+		return
+	}
+	switch {
+	case n > 0:
 		s.shellsDue = now.Add(ShellScan)
+	case err != nil && !errors.Is(err, remenv.ErrNoProcesses):
+		slog.Info("counting an agent's background shells failed: asked again", "pane", id, "err", err)
+		s.shellsDue = now.Add(ShellRetry)
 	}
 }
 

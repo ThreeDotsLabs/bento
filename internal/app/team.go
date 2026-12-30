@@ -91,7 +91,8 @@ func (a *App) settleTeam(now time.Time, sp core.Space, read teamFiles) (told boo
 	if read.text == nil {
 		values = map[string]string{}
 	}
-	if team.Applied != nil && len(allow) == 0 && maps.Equal(values, team.Applied) && len(team.Waiting) == 0 && a.teamStillAllowed(judge, team.Applied) {
+	stored := sp.Team.Applied != nil && maps.Equal(sp.Team.Applied, team.Applied)
+	if stored && len(allow) == 0 && maps.Equal(values, team.Applied) && len(team.Waiting) == 0 && a.teamStillAllowed(judge, team.Applied) {
 		a.holdTeam(sp)
 		return false
 	}
@@ -142,11 +143,12 @@ func (a *App) settleTeam(now time.Time, sp core.Space, read teamFiles) (told boo
 	a.background(func() {
 		from := a.teamCommit(root, rel)
 		a.post(func() {
-			if _, ok := a.State.Space(sp.ID); !ok {
+			cur, ok := a.State.Space(sp.ID)
+			if !ok {
 				return
 			}
 			a.apply(a.now(), core.SetTeamChangesFrom{SpaceID: sp.ID, At: now, From: from})
-			if told && !quiet {
+			if told && !quiet && !a.State.Sandboxing.RepoTrusted(cur.Repo()) {
 				a.teamNotice(a.now(), sp, from, n, asking, rec, why)
 			}
 		})

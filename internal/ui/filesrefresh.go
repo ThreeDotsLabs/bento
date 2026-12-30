@@ -112,23 +112,15 @@ func (u *UI) layoutReadFailed(gtx layout.Context, wt core.Worktree, failed strin
 	m := op.Record(gtx.Ops)
 	dims := layout.UniformInset(theme.PadSmall).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		out := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, failed)
-		out.MaxLines = 4
+		out := kit.Term{ID: "files:read-failed-said", Copy: &u.files.copyErr, CopyID: "btn:files-copy-error", Lines: u.SaidLine(failed, 4).Layout}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.Danger, "Couldn't read the files of "+wt.DisplayName()).Layout),
-			kit.Vspace(2),
-			layout.Rigid(out.Layout),
+			kit.Vspace(theme.PadSmall),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.TermBlock(gtx, out) }),
 			kit.Vspace(theme.PadSmall),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.SmallButton(gtx, &u.files.retry, "btn:files-try-again", "Try Again", false)
-					}),
-					kit.Hspace(theme.PadSmall),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.SmallButton(gtx, &u.files.copyErr, "btn:files-copy-error", "Copy", false)
-					}),
-				)
+				gtx.Constraints.Min.X = 0
+				return u.SmallButton(gtx, &u.files.retry, "btn:files-try-again", "Try Again", false)
 			}),
 		)
 	})

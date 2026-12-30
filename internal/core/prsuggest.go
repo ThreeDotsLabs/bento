@@ -55,6 +55,8 @@ type MarkPRSuggested struct {
 	Key        string
 }
 
+type SawPR struct{ WorktreeID ID }
+
 type ClearPRSuggestOff struct{}
 
 type OpenCreatePR struct {
@@ -63,6 +65,7 @@ type OpenCreatePR struct {
 
 func (SetPRSuggestOff) isCommand()   {}
 func (MarkPRSuggested) isCommand()   {}
+func (SawPR) isCommand()             {}
 func (ClearPRSuggestOff) isCommand() {}
 func (OpenCreatePR) isCommand()      {}
 
@@ -83,6 +86,16 @@ func (a *applier) applyPRSuggest(cmd Command) error {
 		}
 		wt.PR.Suggested = c.Key
 		a.emit(PRChanged{wt.ID})
+		return nil
+	case SawPR:
+		_, wt := a.s.worktree(c.WorktreeID)
+		if wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		if wt.PR.Had != wt.Branch {
+			wt.PR.Had = wt.Branch
+			a.emit(PRChanged{wt.ID})
+		}
 		return nil
 	case ClearPRSuggestOff:
 		for i := range a.s.Spaces {

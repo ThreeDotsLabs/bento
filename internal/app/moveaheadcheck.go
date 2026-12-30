@@ -44,7 +44,7 @@ func (t *toolsSaid) outcome() string {
 	if t.there {
 		return "same: every tool is there, by its SHA-256"
 	}
-	return "installed again: what its volume there lacked"
+	return "installed again: what was missing from its volume there"
 }
 
 func (a *App) moveCheckedBy(pane core.ID, session string) func(step, outcome string) {
@@ -95,7 +95,7 @@ func (a *App) conversationFromAgain(ctx context.Context, h core.RemEnv, c remEnv
 }
 
 func (a *App) rewrittenThere(ctx context.Context, h core.RemEnv, c remEnvCopy, mac string, ours []byte) error {
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		return err
 	}
@@ -137,7 +137,7 @@ func (a *App) memoryFromAgain(ctx context.Context, h core.RemEnv, c remEnvCopy, 
 	if err != nil {
 		return "", err
 	}
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		return "", err
 	}

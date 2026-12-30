@@ -12,7 +12,7 @@ import (
 
 var rowOptions = map[string]sandbox.Option{
 	"sandbox.network": sandbox.OptNetwork, "sandbox.except": sandbox.OptNetwork, "sandbox.ports": sandbox.OptPorts, core.ForwardRulesKey: sandbox.OptPorts,
-	"sandbox.docker": sandbox.OptDocker, "sandbox.allow-sudo": sandbox.OptSudo, "sandbox.git": sandbox.OptGit,
+	"sandbox.docker": sandbox.OptDocker, "sandbox.allow-sudo": sandbox.OptSudo, "sandbox.edits-and-commands": sandbox.OptEdits, "sandbox.git": sandbox.OptGit,
 	"sandbox.worktrees": sandbox.OptWorktrees, "sandbox.home": sandbox.OptHome, "sandbox.skills": sandbox.OptSkills,
 	"sandbox.image.dockerfile": sandbox.OptImage, "sandbox.image.context": sandbox.OptImage, "sandbox.image.tag": sandbox.OptImage,
 	"sandbox.image.user": sandbox.OptImage, "sandbox.image.own-claude": sandbox.OptImage, "sandbox.image.args.*": sandbox.OptImage,

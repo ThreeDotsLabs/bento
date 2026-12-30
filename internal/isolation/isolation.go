@@ -250,10 +250,8 @@ func (v View) Title() string {
 		return fmt.Sprintf("Stopped after %s", ofChecks(shown, n))
 	case v.Live:
 		return "Checking the isolation of " + r.Where()
-	case bad > 0 && v.Limited() > 0:
-		return ofChecks(bad, n) + " got through · " + cantStop(v.Limited())
 	case bad > 0:
-		return ofChecks(bad, n) + " got through"
+		return ofChecks(bad, n) + " failed"
 	case v.Limited() > 0:
 		return cantStop(v.Limited())
 	}
@@ -290,7 +288,7 @@ func (v View) Line(now time.Time) string {
 		return fmt.Sprintf("%s's server (revision %d) reports when all the checks are done.", r.On, r.ServerRevision)
 	case v.Live && v.Now >= 0:
 		c := r.Checks[v.Now]
-		return fmt.Sprintf("Check %d of %d · trying to %s", shown+1, len(r.Checks), lowerFirst(c.Try))
+		return fmt.Sprintf("Check %d of %d: trying to %s", shown+1, len(r.Checks), lowerFirst(c.Try))
 	case v.Live:
 		return "Finishing…"
 	}
@@ -298,8 +296,7 @@ func (v View) Line(now time.Time) string {
 }
 
 func (r Run) found() string {
-	var blocked, works, allowed, limit, bad int
-	var first Check
+	var blocked, works, allowed, bad int
 	for _, c := range r.Checks {
 		switch {
 		case c.Outcome == Blocked:
@@ -308,46 +305,27 @@ func (r Run) found() string {
 			works++
 		case c.Outcome == Allowed:
 			allowed++
-		case c.Outcome == Limit:
-			limit++
 		case c.Outcome.Bad():
-			if bad == 0 {
-				first = c
-			}
 			bad++
 		}
 	}
-	head := r.Where() + " · " + r.At.Format("15:04") + " · "
 	var s string
-	switch {
-	case bad == 1 && first.Outcome == Through:
-		s = "the sandbox let it " + lowerFirst(first.Try) + "."
-	case bad == 1:
-		s = "it could not " + lowerFirst(first.Try) + "."
-	case bad > 1:
-		s = "each is below, with what it means."
-	default:
+	if bad > 0 {
+		s = ofChecks(blocked+works, len(r.Checks)) + " held."
+	} else {
 		s = plural(blocked, "attempt") + " to get out " + wasWere(blocked) + " blocked"
 		if works > 0 {
 			s += ", its own worktree is writable"
 		}
 		s += "."
-		if allowed > 0 {
-			s += " " + plural(allowed, "more") + " " + wasWere(allowed) + " allowed by this space's settings."
-		}
 	}
-	if limit > 0 && bad <= 1 {
-		s += " The Mac sandbox can't stop " + plural(limit, "more") + ": "
-		if limit == 1 {
-			s += "it is below, with what it means."
-		} else {
-			s += "each is below, with what it means."
-		}
+	if allowed > 0 {
+		s += " " + plural(allowed, "more") + " " + wasWere(allowed) + " allowed by this space's settings."
 	}
 	if r.Note != "" {
 		s += " " + r.Note
 	}
-	return head + s
+	return r.Where() + " at " + r.At.Format("15:04") + ": " + s
 }
 
 func wasWere(n int) string {
@@ -389,7 +367,7 @@ func (c Check) OutcomeWords() string {
 	case Works:
 		w = "works"
 	case Through:
-		w = "got through"
+		w = "failed"
 	case Broken:
 		w = "doesn't work"
 	case Allowed:
@@ -404,7 +382,7 @@ func (c Check) OutcomeWords() string {
 	if c.Why == "" {
 		return w
 	}
-	return w + " · " + c.Why
+	return w + " (" + c.Why + ")"
 }
 
 type Tile struct {
@@ -464,9 +442,9 @@ func (v View) Tiles() []Tile {
 		tried := n - skipped
 		switch {
 		case bad > 0:
-			t.Mark, t.Line = Through, ofChecks(bad, n)+" got through"
+			t.Mark, t.Line = Through, ofChecks(bad, n)+" failed"
 			if limit > 0 {
-				t.Line += fmt.Sprintf(" · %d it can't stop", limit)
+				t.Line += fmt.Sprintf(", %d it can't stop", limit)
 			}
 		case t.Trying:
 		case shown == 0:
@@ -491,7 +469,7 @@ func (v View) Tiles() []Tile {
 			}
 			if limit > 0 {
 				t.Mark = Limit
-				t.Line += fmt.Sprintf(" · %d it can't stop", limit)
+				t.Line += fmt.Sprintf(", %d it can't stop", limit)
 			}
 			if allowed > 0 {
 				t.Line += fmt.Sprintf(", %d allowed by this space's settings", allowed)
@@ -536,7 +514,14 @@ func (r Run) WhatToDo(c Check) string {
 	if r.On != "" {
 		where += " on " + r.On
 	}
-	return "Don't start agents in " + where + " until this check holds. Bento has no fix of its own for it."
+	return "Don't start agents in " + where + " until this check holds."
+}
+
+func (r Run) WhatToDoAll(c Check, n int) string {
+	if n < 2 {
+		return r.WhatToDo(c)
+	}
+	return strings.Replace(r.WhatToDo(c), "this check holds", "these checks hold", 1)
 }
 
 func (r *Run) Got(id, words string, o Outcome, why, place string, at time.Time) {

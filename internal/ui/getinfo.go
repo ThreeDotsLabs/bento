@@ -13,6 +13,7 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -53,8 +54,6 @@ type infoPanel struct {
 	focused                   bool
 	fold                      [infoSections]widget.Clickable
 	change                    [infoSections]widget.Clickable
-	showAll                   widget.Clickable
-	showingAll                bool
 	calls                     widget.Clickable
 	actions                   map[string]*widget.Clickable
 	checked                   map[string]bool
@@ -97,27 +96,25 @@ func (u *UI) InfoShownFor(pane core.ID) bool {
 	return u.popup.Kind == uiview.PopupInfo && u.popup.info != nil && u.popup.info.pane == pane
 }
 
-func (u *UI) agentInfoAction(worktree bool) {
+func (u *UI) agentToInform(worktree bool) (pane, focus core.ID, ok bool) {
 	tab, ok := u.state.ActiveTab()
 	if !ok {
-		return
+		return "", "", false
 	}
 	if ag, ok := u.state.AgentForPane(tab.Active().ID); ok {
-		u.OpenAgentInfo(ag.PaneID)
-		return
+		return ag.PaneID, "", true
 	}
 	if !worktree {
-		return
+		return "", "", false
 	}
 	for _, p := range tab.Panes {
 		if p.Kind == core.PaneAgent {
-			u.OpenAgentInfo(p.ID)
-			return
+			return p.ID, "", true
 		}
 	}
 	wt, ok := u.state.ActiveWorktree()
 	if !ok {
-		return
+		return "", "", false
 	}
 	var best *core.Agent
 	for i := range u.state.Agents {
@@ -127,17 +124,20 @@ func (u *UI) agentInfoAction(worktree bool) {
 		}
 	}
 	if best == nil {
-		return
+		return "", "", false
 	}
-	u.sink.Push(core.FocusAgent{ID: best.ID})
-	u.OpenAgentInfo(best.PaneID)
+	return best.PaneID, best.ID, true
 }
 
-func (u *UI) infoOpen(s infoSection, needs bool) bool {
-	if open, ok := u.infoFolds[s]; ok {
-		return open
+func (u *UI) agentInfoAction(worktree bool) {
+	pane, focus, ok := u.agentToInform(worktree)
+	if !ok {
+		return
 	}
-	return needs
+	if focus != "" {
+		u.sink.Push(core.FocusAgent{ID: focus})
+	}
+	u.OpenAgentInfo(pane)
 }
 
 func (u *UI) layoutInfo(gtx layout.Context, c *infoPanel, size image.Point, top int) {
@@ -160,7 +160,7 @@ func (u *UI) layoutInfo(gtx layout.Context, c *infoPanel, size image.Point, top 
 	}
 	pad := gtx.Dp(theme.PadSmall + 4)
 	width := min(gtx.Dp(560), size.X-2*pad)
-	height := max((size.Y-top)*7/10, gtx.Dp(160))
+	height := max((size.Y-top)*17/20, gtx.Dp(160))
 	g := gtx
 	g.Constraints = layout.Constraints{Min: image.Pt(width, 0), Max: image.Pt(width, height)}
 	macro := op.Record(gtx.Ops)
@@ -221,47 +221,148 @@ func (u *UI) infoBody(gtx layout.Context, c *infoPanel, sp core.Space, wt core.W
 	if u.popup.Kind != uiview.PopupInfo {
 		return layout.Dimensions{}
 	}
-	needs := [infoSections]bool{infoMCP: len(mcpView.needs) > 0}
-	hline := func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: 16, Right: 7}.Layout(gtx, kit.Hline(theme.BorderLight))
-	}
-	bodyLeft := unit.Dp(34)
-	children := []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.infoHead(gtx, c, sp, wt, pane, ag) }),
-		layout.Rigid(hline),
-	}
-	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: 16, Right: 12, Top: 6, Bottom: 6}.Layout(gtx, u.Area("info-metrics", u.NoteColour(uiview.AgentMetricsWords(ag), theme.TextDim)))
-	}))
-	if running := u.infoRunningNow(gtx, ag); len(running) > 0 {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.infoRunningBlock(gtx, running)
+	var groups []layout.FlexChild
+	group := func(name string, rows []layout.Widget) {
+		if len(rows) == 0 {
+			return
+		}
+		top := unit.Dp(16)
+		if len(groups) > 0 {
+			top = 18
+		}
+		groups = append(groups, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: top, Left: infoWall, Right: infoWall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(u.Area("info-group:"+name, u.Label(theme.FontUIBold, theme.TextSize, theme.Text, name).Layout)),
+					kit.Vspace(8),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return kit.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								children := make([]layout.FlexChild, len(rows))
+								for i, w := range rows {
+									children[i] = layout.Rigid(w)
+								}
+								return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+							})
+						})
+					}),
+				)
+			})
 		}))
+	}
+	var needs []layout.Widget
+	if text, ok := u.infoWouldGet(sp, pane, ag); ok {
+		needs = append(needs, func(gtx layout.Context) layout.Dimensions { return u.infoRestartLine(gtx, c, text) })
+	}
+	for _, row := range mcpView.needs {
+		needs = append(needs, func(gtx layout.Context) layout.Dimensions { return u.infoMCPNeeds(gtx, c, row) })
+	}
+	group("Needs you", needs)
+	var now []layout.Widget
+	if running := u.infoRunningNow(gtx, ag); len(running) > 0 {
+		now = append(now, func(gtx layout.Context) layout.Dimensions { return u.infoRunningBlock(gtx, running) })
 	}
 	if marks := u.infoMarksNow(ag); len(marks) > 0 {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.infoMarksBlock(gtx, marks)
-		}))
+		now = append(now, func(gtx layout.Context) layout.Dimensions { return u.infoMarksBlock(gtx, marks) })
 	}
+	group("Now", now)
+	runs := []layout.Widget{func(gtx layout.Context) layout.Dimensions { return u.infoFacts(gtx, wt, pane, ag) }}
 	for s := infoSection(0); s < infoSections; s++ {
-		open := u.infoOpen(s, needs[s])
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		if u.infoUnknown(s, pane, gtx.Now) {
+			continue
+		}
+		open := u.infoFolds[s]
+		runs = append(runs, func(gtx layout.Context) layout.Dimensions {
 			return u.infoSectionRow(gtx, c, s, open, sp, pane, r, mcpView)
-		}))
+		})
 		if open {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: bodyLeft, Right: 14, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			runs = append(runs, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: infoIn, Right: infoIn, Top: 2, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return u.infoSectionBody(gtx, c, s, sp, wt, pane, r, mcpView)
 				})
-			}))
+			})
 		}
-		children = append(children, layout.Rigid(hline))
 	}
-	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.infoFooter(gtx, c, sp, wt, pane) }))
+	group("How it runs", runs)
+	groups = append(groups, kit.Vspace(16))
 	c.read.Laid(gtx, 1)
-	return u.MaterialList(gtx, &c.list, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.infoHead(gtx, c, sp, wt, pane, ag) }),
+		layout.Rigid(kit.Hline(theme.BorderLight)),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = 0
+			return u.MaterialList(gtx, &c.list, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, groups...)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.infoFooter(gtx, c, sp, wt, pane) }),
+	)
+}
+
+const (
+	infoWall    unit.Dp = 16
+	infoIn      unit.Dp = 14
+	infoNameW   unit.Dp = 124
+	infoRowPad  unit.Dp = 8
+	infoChevron unit.Dp = 14
+)
+
+func (u *UI) infoUnknown(s infoSection, pane core.Pane, now time.Time) bool {
+	switch s {
+	case infoMCP:
+		return pane.MCP == nil
+	case infoCommand:
+		return pane.Started == nil
+	case infoStarted:
+		return !pane.Starting.Active() && len(pane.LastStart.Steps) == 0 && pane.Sandbox.Started.IsZero()
+	}
+	return false
+}
+
+func (u *UI) infoFacts(gtx layout.Context, wt core.Worktree, pane core.Pane, ag core.Agent) layout.Dimensions {
+	facts := uiview.AgentMetricsFacts(ag)
+	facts = append(facts, uiview.Fact{Name: "When bento quits", Value: strings.ReplaceAll(u.state.WhenBentoQuits(pane, wt), "Bento", "bento"), ID: "info-when-quits"})
+	children := make([]layout.FlexChild, 0, len(facts))
+	for _, f := range facts {
+		children = append(children, layout.Rigid(u.Area("info-fact:"+f.Name, func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.Digits(theme.FontUI), theme.TextSize, theme.TextDim, f.Value)
+			l.Alignment, l.LineHeightScale, l.MaxLines = text.End, theme.Leading, 3
+			value := layout.Widget(l.Layout)
+			if f.ID != "" {
+				value = u.Area(f.ID, value)
+			}
+			return layout.Inset{Left: infoIn, Right: infoIn, Top: infoRowPad, Bottom: infoRowPad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return u.infoLine(gtx, f.Name, value, nil)
+			})
+		})))
+	}
+	return u.Area("info-metrics", func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-	})
+	})(gtx)
+}
+
+func (u *UI) infoLine(gtx layout.Context, name string, value layout.Widget, arrow *widget.Icon) layout.Dimensions {
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, name)
+			l.MaxLines, l.LineHeightScale = 1, theme.Leading
+			return l.Layout(gtx)
+		}),
+		kit.Hspace(24),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return value(gtx)
+		}),
+		kit.Hspace(8),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if arrow == nil {
+				return layout.Dimensions{Size: image.Pt(gtx.Dp(infoChevron), 0)}
+			}
+			return layout.Inset{Top: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return kit.SmallIconColour(gtx, arrow, infoChevron, theme.TextFaint)
+			})
+		}),
+	)
 }
 
 func (u *UI) infoClicks(gtx layout.Context, c *infoPanel, sp core.Space, wt core.Worktree, pane core.Pane, mv infoMCPView) {
@@ -270,7 +371,7 @@ func (u *UI) infoClicks(gtx layout.Context, c *infoPanel, sp core.Space, wt core
 			if u.infoFolds == nil {
 				u.infoFolds = map[infoSection]bool{}
 			}
-			u.infoFolds[s] = !u.infoOpen(s, s == infoMCP && len(mv.needs) > 0)
+			u.infoFolds[s] = !u.infoFolds[s]
 			u.WakeAt(gtx.Now)
 		}
 	}
@@ -305,9 +406,6 @@ func (u *UI) infoClicks(gtx layout.Context, c *infoPanel, sp core.Space, wt core
 	if c.change[infoCommand].Clicked(gtx) {
 		u.infoLeave(func() { u.OpenSpaceSettingsOn(sp, uiview.SpaceTabAgent) })
 		return
-	}
-	if c.showAll.Clicked(gtx) {
-		c.showingAll = !c.showingAll
 	}
 	if c.calls.Clicked(gtx) {
 		u.infoLeave(func() { u.OpenMCPCalls(wt.ID, pane.ID) })
@@ -368,45 +466,57 @@ func (u *UI) infoForwards(pane core.ID) []forward.Row {
 
 func (u *UI) infoHead(gtx layout.Context, c *infoPanel, sp core.Space, wt core.Worktree, pane core.Pane, ag core.Agent) layout.Dimensions {
 	name := kit.CmpOr(ag.Name, "agent")
-	title := name + " · " + wt.DisplayName() + " Info"
-	where := sp.Name + " › " + wt.DisplayName() + " · " + u.state.AgentStatus(&ag).String()
+	title := func(gtx layout.Context) layout.Dimensions {
+		text, id := name, "info-name"
+		if whole := u.infoWholeTitle(ag); whole != "" {
+			text, id = whole, "info-task"
+		}
+		l := u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, text)
+		l.MaxLines, l.LineHeightScale = 2, 1.3
+		return u.Area(id, l.Layout)(gtx)
+	}
+	status := u.state.AgentStatus(&ag)
+	where := func(gtx layout.Context) layout.Dimensions {
+		words := func(ink kit.Colour, s string) layout.FlexChild {
+			return layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, ink, s).Layout)
+		}
+		ink := theme.TextDim
+		if status == core.Blocked {
+			ink = theme.StatusColor(status)
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+			words(ink, infoStateWords(status)),
+			words(theme.TextDim, ", "+name+" in "+sp.Name+" › "+wt.DisplayName()))
+	}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, title)
-					l.MaxLines = 1
-					return u.Area("info-title", l.Layout)(gtx)
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.programTile(gtx, "", uiview.TabTile{Agent: u.tabAgentKind(pane)}, theme.Popup, u.DotWidget(status, false))
 				}),
+				kit.Hspace(12),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(u.Area("info-title", title)),
+						kit.Vspace(2),
+						layout.Rigid(u.Area("info-where", where)),
+					)
+				}),
+				kit.Hspace(theme.Pad),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.infoAccountChip(gtx, c, ag) }),
 			)
 		}),
-		kit.Vspace(2),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, where)
-			l.MaxLines = 1
-			return u.Area("info-where", l.Layout)(gtx)
-		}),
 	}
-	quits := u.state.WhenBentoQuits(pane, wt)
-	children = append(children, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "When Bento quits").Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layout.Spacer{Width: 8}.Layout(gtx) }),
-			layout.Flexed(1, u.Area("info-when-quits", u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, quits).Layout)),
-		)
-	}))
-	if whole := u.infoWholeTitle(ag); whole != "" {
-		children = append(children, kit.Vspace(4), layout.Rigid(u.Area("info-task", u.NoteColour(whole, theme.Text))))
-	}
-	if text, ok := u.infoWouldGet(sp, pane, ag); ok {
-		children = append(children, kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.infoRestartLine(gtx, c, text)
-		}))
-	}
-	return layout.Inset{Left: 16, Right: 12, Top: 12, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: infoWall, Right: 12, Top: 14, Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
+}
+
+func infoStateWords(s core.Status) string {
+	if s == core.Blocked {
+		return "Waits for you"
+	}
+	return uiview.UpperFirst(s.String())
 }
 
 func (u *UI) infoAccountChip(gtx layout.Context, c *infoPanel, ag core.Agent) layout.Dimensions {
@@ -440,7 +550,7 @@ func (u *UI) infoWouldGet(sp core.Space, pane core.Pane, ag core.Agent) (string,
 	if len(parts) == 0 {
 		return "", false
 	}
-	return "A new agent would get " + strings.Join(parts, ", "), true
+	return strings.Join(parts, ", "), true
 }
 
 func (u *UI) RestartChanges(sp core.Space, pane core.Pane, ag core.Agent) []string {
@@ -464,20 +574,40 @@ func (u *UI) RestartChanges(sp core.Space, pane core.Pane, ag core.Agent) []stri
 
 func (u *UI) infoRestartLine(gtx layout.Context, c *infoPanel, text string) layout.Dimensions {
 	return u.Area("info-restart", func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-			layout.Rigid(u.amberMark),
-			kit.Hspace(6),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, text)
-				l.MaxLines = 2
-				return u.Area("info-restart:words", l.Layout)(gtx)
-			}),
-			kit.Hspace(theme.Pad),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.Link(gtx, &c.restart, "btn:info-restart", "Restart")
-			}),
-		)
+		return u.infoNeedsRow(gtx, "Its settings changed since it started", func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, text)
+			l.MaxLines, l.LineHeightScale = 2, theme.Leading
+			return u.Area("info-restart:words", func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "A new agent would get").Layout),
+					kit.Hspace(6),
+					layout.Flexed(1, l.Layout),
+				)
+			})(gtx)
+		}, func(gtx layout.Context) layout.Dimensions {
+			return u.SmallButton(gtx, &c.restart, "btn:info-restart", "Restart", false)
+		})
 	})(gtx)
+}
+
+func (u *UI) infoNeedsRow(gtx layout.Context, what string, why, act layout.Widget) layout.Dimensions {
+	return layout.Inset{Left: infoIn, Right: infoIn, Top: 7, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, what)
+						l.MaxLines = 1
+						return l.Layout(gtx)
+					}),
+					kit.Vspace(1),
+					layout.Rigid(why),
+				)
+			}),
+			kit.Hspace(16),
+			layout.Rigid(act),
+		)
+	})
 }
 
 func (u *UI) amberMark(gtx layout.Context) layout.Dimensions {
@@ -501,125 +631,121 @@ func (u *UI) infoSectionRow(gtx layout.Context, c *infoPanel, s infoSection, ope
 	case infoAllowed:
 		segs = u.infoAllowedSummary(c, sp, pane)
 	case infoCommand:
-		segs = []infoSeg{{text: settingsview.CommandSummary(pane)}}
+		segs = []infoSeg{{text: settingsview.CommandWords(pane)}}
 	case infoStarted:
 		segs = []infoSeg{{text: startedSummary(pane, gtx.Now)}}
 	}
 	id := "info-section:" + infoSectionKeys[s]
-	state := "folded"
+	state, arrow := "folded", u.icons.Collapsed
 	if open {
-		state = "open"
+		state, arrow = "open", u.icons.Expanded
 	}
 	row := func(gtx layout.Context) layout.Dimensions {
-		return u.ClickRow(gtx, &c.fold[s], id+":"+state, false, 34, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				arrow := u.icons.Collapsed
-				if open {
-					arrow = u.icons.Expanded
-				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return kit.SmallIconColour(gtx, arrow, 14, theme.TextDim)
-					}),
-					kit.Hspace(4),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X = min(gtx.Dp(86), gtx.Constraints.Max.X)
-						return u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, infoSectionNames[s]).Layout(gtx)
-					}),
-					kit.Hspace(theme.Pad),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return u.Area(id+":summary", func(gtx layout.Context) layout.Dimensions { return u.infoSegs(gtx, segs) })(gtx)
-					}),
-				)
-			})
-		})
+		return u.Area(id+":summary", func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := u.Label(theme.Digits(theme.FontUI), theme.TextSize, theme.TextDim, infoPlain(segs))
+					l.Alignment, l.LineHeightScale, l.MaxLines = text.End, theme.Leading, 2
+					return u.infoLine(gtx, infoSectionNames[s], l.Layout, arrow)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.infoMarked(gtx, segs) }),
+			)
+		})(gtx)
 	}
-	var side layout.Widget
-	switch {
-	case s == infoCommand && pane.Started != nil:
-		side = func(gtx layout.Context) layout.Dimensions {
+	mgtx := gtx.Disabled()
+	mgtx.Constraints.Max.X = max(gtx.Constraints.Max.X-gtx.Dp(2*infoIn), 0)
+	m := op.Record(gtx.Ops)
+	dims := row(mgtx)
+	m.Stop()
+	height := unit.Dp(float32(dims.Size.Y)/gtx.Metric.PxPerDp) + 2*infoRowPad
+	return u.ClickRow(gtx, &c.fold[s], id+":"+state, false, height, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: infoIn - 4, Right: infoIn - 4}.Layout(gtx, row)
+	})
+}
+
+func (u *UI) infoActions(gtx layout.Context, c *infoPanel, s infoSection, pane core.Pane) layout.Dimensions {
+	var row []layout.FlexChild
+	if s == infoCommand && pane.Started != nil {
+		row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			label := "Copy"
 			if !c.copied.IsZero() && gtx.Now.Sub(c.copied) < 2*time.Second {
 				label = "Copied"
 				u.WakeAt(c.copied.Add(2 * time.Second))
 			}
-			return u.Link(gtx, &c.copy, "btn:info-copy", label)
-		}
-	case open && s == infoRunsIn, open && s == infoMCP, open && s == infoCommand:
-		side = func(gtx layout.Context) layout.Dimensions {
-			return u.Link(gtx, &c.change[s], "btn:info-change:"+infoSectionKeys[s], "Change in Space Settings…")
-		}
+			return u.SmallButton(gtx, &c.copy, "btn:info-copy", label, false)
+		}), kit.Hspace(theme.Pad))
 	}
-	if s == infoCommand && open && pane.Started != nil {
-		copySide := side
-		side = func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-				layout.Rigid(copySide),
-				kit.Hspace(theme.Pad),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.Link(gtx, &c.change[s], "btn:info-change:"+infoSectionKeys[s], "Change in Space Settings…")
-				}),
-			)
-		}
-	}
-	if side == nil {
-		return row(gtx)
-	}
-	g := gtx
-	g.Constraints.Min = image.Point{}
-	m := op.Record(gtx.Ops)
-	sd := side(g)
-	call := m.Stop()
-	reserve := sd.Size.X + gtx.Dp(14) + gtx.Dp(theme.Pad)
-	dims := layout.Inset{Right: pxDp(gtx, reserve)}.Layout(gtx, row)
-	at := op.Offset(image.Pt(dims.Size.X-sd.Size.X-gtx.Dp(14), (dims.Size.Y-sd.Size.Y)/2)).Push(gtx.Ops)
-	call.Add(gtx.Ops)
-	at.Pop()
-	return dims
-}
-
-func (u *UI) infoSegs(gtx layout.Context, segs []infoSeg) layout.Dimensions {
-	children := make([]layout.FlexChild, 0, 3*len(segs))
-	for i, sg := range segs {
-		if i > 0 {
-			children = append(children, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, " · ").Layout))
-		}
-		switch {
-		case sg.wider:
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Right: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.Caution(gtx, "info-wider", kit.CautionSizeSmall)
-				})
-			}))
-		case sg.amber:
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Right: 4, Bottom: 1}.Layout(gtx, u.amberMark)
-			}))
-		}
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, sg.text)
-			l.MaxLines = 1
-			return l.Layout(gtx)
+	if s == infoRunsIn || s == infoMCP || s == infoCommand {
+		row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.SmallButton(gtx, &c.change[s], "btn:info-change:"+infoSectionKeys[s], "Change in Space Settings…", false)
 		}))
 	}
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+	if len(row) == 0 {
+		return layout.Dimensions{}
+	}
+	return layout.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, row...)
+	})
+}
+
+func infoPlain(segs []infoSeg) string {
+	var plain []string
+	for _, sg := range segs {
+		if !sg.wider && !sg.amber {
+			plain = append(plain, sg.text)
+		}
+	}
+	return strings.Join(plain, ", ")
+}
+
+func (u *UI) infoMarked(gtx layout.Context, segs []infoSeg) layout.Dimensions {
+	gtx.Constraints.Min = image.Point{}
+	var rows []layout.FlexChild
+	for _, sg := range segs {
+		if !sg.wider && !sg.amber {
+			continue
+		}
+		rows = append(rows, kit.Vspace(2), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if sg.wider {
+						return layout.Inset{Right: 5, Top: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return u.Caution(gtx, "info-wider", kit.CautionSizeSmall)
+						})
+					}
+					return layout.Inset{Right: 6, Top: 6}.Layout(gtx, u.amberMark)
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, sg.text)
+					l.MaxLines, l.LineHeightScale = 3, theme.Leading
+					return l.Layout(gtx)
+				}),
+			)
+		}))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 }
 
 func (u *UI) infoSectionBody(gtx layout.Context, c *infoPanel, s infoSection, sp core.Space, wt core.Worktree, pane core.Pane, r uiview.PaneRun, mv infoMCPView) layout.Dimensions {
-	switch s {
-	case infoRunsIn:
-		return u.infoRunsInBody(gtx, c, pane, r)
-	case infoMCP:
-		return u.infoMCPBody(gtx, c, pane, mv)
-	case infoAllowed:
-		return u.infoAllowedBody(gtx, c, sp, pane)
-	case infoCommand:
-		if pane.Started == nil {
-			return u.NoteColour(settingsview.CommandSummary(pane), theme.TextDim)(gtx)
-		}
-		return u.infoCommandLines(gtx, sp, pane)
-	}
-	return u.infoStartedBody(gtx, pane)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			switch s {
+			case infoRunsIn:
+				return u.infoRunsInBody(gtx, c, pane, r)
+			case infoMCP:
+				return u.infoMCPBody(gtx, c, pane, mv)
+			case infoAllowed:
+				return u.infoAllowedBody(gtx, c, sp, pane)
+			case infoCommand:
+				if pane.Started == nil {
+					return u.NoteColour(settingsview.CommandSummary(pane), theme.TextDim)(gtx)
+				}
+				return u.infoCommandLines(gtx, sp, pane)
+			}
+			return u.infoStartedBody(gtx, pane)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.infoActions(gtx, c, s, pane) }),
+	)
 }
 
 type infoRow struct {
@@ -640,7 +766,7 @@ func (u *UI) infoRunsInSummary(pane core.Pane, r uiview.PaneRun, now time.Time) 
 		if pane.Sandbox.Unsandboxed {
 			what = "No sandbox this once"
 		}
-		return []infoSeg{{text: what}, {text: "runs as you on your Mac", amber: true}}
+		return []infoSeg{{text: what}, {text: "Runs as you on your Mac", wider: true}}
 	}
 	sb := uiview.InfoStartedIn(pane, r)
 	name := sb.Type.Name()
@@ -667,7 +793,7 @@ func (u *UI) infoRunsInSummary(pane core.Pane, r uiview.PaneRun, now time.Time) 
 		}
 	}
 	if len(lacks) > 0 {
-		segs = append(segs, infoSeg{text: "lacks " + u.lackWords(lacks) + ": a restart gives it", amber: true})
+		segs = append(segs, infoSeg{text: "a restart gives it " + u.lackWords(lacks), amber: true})
 	}
 	return segs
 }
@@ -688,12 +814,16 @@ func upText(d time.Duration) string {
 
 func (u *UI) infoRunsInRows(pane core.Pane, r uiview.PaneRun) []infoRow {
 	if h, ok := u.paneRemEnv(pane); ok {
-		return []infoRow{
+		rows := []infoRow{
 			{name: "Where", value: "a container in Docker on " + h.Name + ", in the account " + h.Account()},
 			{name: "Files", value: "its worktree there, git as the space's Git row says"},
 			{name: "Network", value: "as the space's Network row says for " + h.Name},
 			{name: "Credentials", value: "none of this Mac's: no token, key or secret of it reaches the container"},
 		}
+		if in := pane.StartedIn; in != nil && in.NoAsking {
+			rows = append(rows, infoRow{name: sandbox.OptEdits.Name(), value: "Allow: this agent doesn't ask before them", amber: true})
+		}
+		return rows
 	}
 	if !infoSandboxed(pane, r) {
 		perm := "claude asks before each tool, as in your terminal"
@@ -744,7 +874,7 @@ func (u *UI) infoRunsInRows(pane core.Pane, r uiview.PaneRun) []infoRow {
 		rows = append(rows, row(sandbox.OptHome, kind.BoxHomeWords(sb.Home)), row(sandbox.OptSkills, skillsInfoWords(kind, sb.Skills)))
 	}
 	rows = append(rows, row(sandbox.OptSecrets, secretsWords(sb, ps.Missing)))
-	for _, o := range []sandbox.Option{sandbox.OptCaches, sandbox.OptSetup, sandbox.OptSudo, sandbox.OptTools, sandbox.OptGPU, sandbox.OptExtras} {
+	for _, o := range []sandbox.Option{sandbox.OptEdits, sandbox.OptCaches, sandbox.OptSetup, sandbox.OptSudo, sandbox.OptTools, sandbox.OptGPU, sandbox.OptExtras} {
 		if _, ok := looser[o]; ok {
 			rows = append(rows, row(o, sandbox.PartValue(sb, o)))
 		}
@@ -819,15 +949,15 @@ func (u *UI) infoRunsInBody(gtx layout.Context, c *infoPanel, pane core.Pane, r 
 			return u.infoValueRow(gtx, "info-runs:"+row.name, row.name, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, row.value)
-						l.MaxLines = 2
-						return l.Layout(gtx)
+						return u.NoteColour(row.value, theme.Text)(gtx)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if !row.amber {
 							return layout.Dimensions{}
 						}
-						return layout.Inset{Left: 6}.Layout(gtx, u.amberMark)
+						return layout.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return u.Caution(gtx, "info-runs:"+row.name, kit.CautionSizeSmall)
+						})
 					}),
 				)
 			})
@@ -844,9 +974,11 @@ func (u *UI) infoRunsInBody(gtx layout.Context, c *infoPanel, pane core.Pane, r 
 			return u.infoValueRow(gtx, "info-runs:port", "Forwarded", func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Caution(gtx, id, kit.CautionSizeSmall)
+						if !forwardReachesOthers(r) {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.openMark(gtx, id, theme.TextDim) })
 					}),
-					kit.Hspace(6),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if r.Dormant() {
 							return u.Area(id, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextFaint, label).Layout)(gtx)
@@ -864,7 +996,7 @@ func (u *UI) infoRunsInBody(gtx layout.Context, c *infoPanel, pane core.Pane, r 
 				words = "not held by a sandbox"
 			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(u.amberMark), kit.Hspace(6),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Caution(gtx, "info-runs", kit.CautionSizeSmall) }), kit.Hspace(6),
 				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, words).Layout),
 			)
 		}))
@@ -877,9 +1009,11 @@ func (u *UI) infoValueRow(gtx layout.Context, id, name string, value layout.Widg
 		return layout.Inset{Top: 3, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					w := min(gtx.Dp(120), gtx.Constraints.Max.X)
+					w := min(gtx.Dp(infoNameW), gtx.Constraints.Max.X)
 					gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-					return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, name).Layout(gtx)
+					l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, name)
+					l.MaxLines, l.LineHeightScale = 2, theme.Leading
+					return l.Layout(gtx)
 				}),
 				kit.Hspace(theme.Pad),
 				layout.Flexed(1, value),
@@ -944,51 +1078,27 @@ func infoMCPSummary(pane core.Pane, v infoMCPView) []infoSeg {
 	if n[settingsview.McpGroupOn] > 0 {
 		segs = append(segs, infoSeg{text: kit.Plural(n[settingsview.McpGroupOn], "server", "servers") + " ready"})
 	}
-	if n[settingsview.McpGroupNeedsYou] > 0 {
-		segs = append(segs, infoSeg{text: uiview.Itoa(n[settingsview.McpGroupNeedsYou]) + " need you", amber: true})
-	}
 	if n[settingsview.McpGroupOff] > 0 {
 		segs = append(segs, infoSeg{text: uiview.Itoa(n[settingsview.McpGroupOff]) + " off"})
 	}
 	if n[settingsview.McpGroupNotHeld] > 0 {
 		segs = append(segs, infoSeg{text: uiview.Itoa(n[settingsview.McpGroupNotHeld]) + " not held by bento"})
 	}
+	if n := n[settingsview.McpGroupNeedsYou]; n > 0 && len(segs) == 0 {
+		segs = append(segs, infoSeg{text: uiview.Itoa(n) + " need you"})
+	}
 	return segs
 }
 
 func (u *UI) infoMCPBody(gtx layout.Context, c *infoPanel, pane core.Pane, v infoMCPView) layout.Dimensions {
-	rows := v.needs
-	all := c.showingAll || len(v.needs) == 0
-	if all {
-		rows = v.rows
-	}
-	children := make([]layout.FlexChild, 0, len(rows)+3)
-	for _, row := range rows {
+	children := make([]layout.FlexChild, 0, len(v.rest)+2)
+	for _, row := range v.rest {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.infoMCPServer(gtx, c, row)
 		}))
 	}
-	foot := []layout.FlexChild{}
-	if len(v.needs) > 0 && len(v.rest) > 0 {
-		words := "Show Fewer"
-		if !all {
-			words = "Show All"
-			sum := infoMCPSummary(pane, infoMCPView{rows: v.rest})
-			parts := make([]string, 0, len(sum))
-			for _, s := range sum {
-				parts = append(parts, s.text)
-			}
-			foot = append(foot, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, strings.Join(parts, " · ")).Layout), kit.Hspace(theme.Pad))
-		}
-		foot = append(foot, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.Link(gtx, &c.showAll, "btn:info-mcp-all", words)
-		}))
-	}
 	if u.McpSrc != nil {
-		if len(foot) > 0 {
-			foot = append(foot, kit.Hspace(theme.Pad))
-		}
-		foot = append(foot, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		children = append(children, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			_, wt, _, _ := u.state.Pane(pane.ID)
 			mine := 0
 			for _, e := range u.CallsOf(wt.ID, gtx.Now).Entries {
@@ -996,15 +1106,55 @@ func (u *UI) infoMCPBody(gtx layout.Context, c *infoPanel, pane core.Pane, v inf
 					mine++
 				}
 			}
+			gtx.Constraints.Min.X = 0
 			return u.Link(gtx, &c.calls, "btn:mcp-calls:"+string(pane.ID), fmt.Sprintf("Calls · %d", mine))
 		}))
 	}
-	if len(foot) > 0 {
-		children = append(children, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, foot...)
-		}))
-	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+func (u *UI) infoMCPNeeds(gtx layout.Context, c *infoPanel, row infoMCPRow) layout.Dimensions {
+	x, s := row.use, row.status
+	id := "info-mcp:" + x.Name
+	return u.Area(id, func(gtx layout.Context) layout.Dimensions {
+		return u.infoNeedsRow(gtx, x.Name, func(gtx layout.Context) layout.Dimensions { return u.infoMCPStatus(gtx, id, x, s, theme.TextDim) },
+			func(gtx layout.Context) layout.Dimensions { return u.infoMCPAction(gtx, c, x, s) })
+	})(gtx)
+}
+
+func (u *UI) infoMCPStatus(gtx layout.Context, id string, x core.MCPServerUse, s uiview.McpStatus, ink kit.Colour) layout.Dimensions {
+	if run := s.SignIn; run != nil && run.Over() {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.SignInState(gtx, id+":status", *run) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.SignInLinks(gtx, u.SignInControlsOf("info:"+x.URL), "info-mcp-", x.Name, *run, false)
+			}),
+		)
+	}
+	if s.Ink != uiview.SbAmber() && s.Ink != theme.Text {
+		ink = s.Ink
+	}
+	lines := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		l := u.Label(theme.FontUI, theme.TextSizeNote, ink, s.Words)
+		l.MaxLines = 2
+		return u.Area(id+":status", l.Layout)(gtx)
+	})}
+	if s.Detail != "" {
+		lines = append(lines, layout.Rigid(u.NoteColour(s.Detail, theme.TextDim)))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
+}
+
+func (u *UI) infoMCPAction(gtx layout.Context, c *infoPanel, x core.MCPServerUse, s uiview.McpStatus) layout.Dimensions {
+	switch {
+	case s.Action == "":
+		return layout.Dimensions{}
+	case s.SignIn != nil:
+		return u.SignInMain(gtx, c.actions[x.Name], u.SignInControlsOf("info:"+x.URL), "btn:info-mcp-action:"+x.Name, *s.SignIn, uiview.SignInSmall)
+	case s.Checking:
+		return u.SmallBusyButton(gtx, c.actions[x.Name], "btn:info-mcp-action:"+x.Name, s.Action)
+	}
+	return u.SmallButton(gtx, c.actions[x.Name], "btn:info-mcp-action:"+x.Name, s.Action, false)
 }
 
 func (u *UI) infoMCPServer(gtx layout.Context, c *infoPanel, row infoMCPRow) layout.Dimensions {
@@ -1014,48 +1164,16 @@ func (u *UI) infoMCPServer(gtx layout.Context, c *infoPanel, row infoMCPRow) lay
 		return layout.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					w := min(gtx.Dp(120), gtx.Constraints.Max.X)
+					w := min(gtx.Dp(infoNameW), gtx.Constraints.Max.X)
 					gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
 					l := u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, x.Name)
 					l.MaxLines = 1
 					return l.Layout(gtx)
 				}),
 				kit.Hspace(theme.Pad),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					if run := s.SignIn; run != nil && run.Over() {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.SignInState(gtx, id+":status", *run) }),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return u.SignInLinks(gtx, u.SignInControlsOf("info:"+x.URL), "info-mcp-", x.Name, *run, false)
-							}),
-						)
-					}
-					lines := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						ink := s.Ink
-						if ink == uiview.SbAmber() {
-							ink = theme.Text
-						}
-						l := u.Label(theme.FontUI, theme.TextSizeNote, ink, s.Words)
-						l.MaxLines = 2
-						return u.Area(id+":status", l.Layout)(gtx)
-					})}
-					if s.Detail != "" {
-						lines = append(lines, layout.Rigid(u.NoteColour(s.Detail, theme.TextDim)))
-					}
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
-				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return u.infoMCPStatus(gtx, id, x, s, theme.Text) }),
 				kit.Hspace(theme.Pad),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					switch {
-					case s.Action == "":
-						return layout.Dimensions{}
-					case s.SignIn != nil:
-						return u.SignInMain(gtx, c.actions[x.Name], u.SignInControlsOf("info:"+x.URL), "btn:info-mcp-action:"+x.Name, *s.SignIn, uiview.SignInSmall)
-					case s.Checking:
-						return u.SmallBusyButton(gtx, c.actions[x.Name], "btn:info-mcp-action:"+x.Name, s.Action)
-					}
-					return u.SmallButton(gtx, c.actions[x.Name], "btn:info-mcp-action:"+x.Name, s.Action, false)
-				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.infoMCPAction(gtx, c, x, s) }),
 			)
 		})
 	})(gtx)
@@ -1131,31 +1249,37 @@ func (u *UI) infoStartedBody(gtx layout.Context, pane core.Pane) layout.Dimensio
 func (u *UI) infoFooter(gtx layout.Context, c *infoPanel, sp core.Space, wt core.Worktree, pane core.Pane) layout.Dimensions {
 	sandboxed := infoSandboxed(pane, u.PaneRuns(pane))
 	_, onRemEnv := u.paneRemEnv(pane)
-	return layout.Inset{Left: 14, Right: 12, Top: 10, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if !sandboxed && !onRemEnv {
-					return layout.Dimensions{}
-				}
-				return layout.Inset{Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.Button(gtx, &c.shell, "newtab:sandbox-shell", "Shell in This Sandbox", false)
-				})
-			}),
-			layout.Flexed(1, u.FootRoom("info")),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				c.moreMenu.Leftward = true
-				return c.moreMenu.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.IconButton(gtx, &c.more, "btn:info-more", u.icons.More, c.moreMenu.Area.Active(), 24)
-				}, func() []menus.MenuItem { return u.infoMoreItems(gtx, sp, wt, pane, sandboxed) })
-			}),
-		)
-	})
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(kit.Hline(theme.BorderLight)),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return c.moreMenu.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
+							return u.IconButton(gtx, &c.more, "btn:info-more", u.icons.More, c.moreMenu.Area.Active(), 28)
+						}, func() []menus.MenuItem { return u.infoMoreItems(gtx, sp, wt, pane, sandboxed) })
+					}),
+					layout.Flexed(1, layout.Spacer{}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if !sandboxed && !onRemEnv {
+							return layout.Dimensions{}
+						}
+						return u.Button(gtx, &c.shell, "newtab:sandbox-shell", "Shell in This Sandbox", false)
+					}),
+				)
+			})
+		}),
+	)
 }
 
 func (u *UI) infoMoreItems(gtx layout.Context, sp core.Space, wt core.Worktree, pane core.Pane, sandboxed bool) []menus.MenuItem {
+	notStarted := ""
+	if pane.Started == nil {
+		notStarted = "not started yet"
+	}
 	items := []menus.MenuItem{
 		{Id: "info-space-settings", Label: "Space Settings…", Hint: u.Hint(keymap.SpaceSettings), Of: keymap.SpaceSettings, Action: func() { u.infoLeave(func() { u.OpenSpaceSettings(sp) }) }},
-		{Id: "info-copy-command", Label: "Copy Command", Disabled: pane.Started == nil, Action: func() { uiview.CopyText(gtx, core.CommandText(pane.Started)) }},
+		menus.MenuItem{Id: "info-copy-command", Label: "Copy Command", Action: func() { uiview.CopyText(gtx, core.CommandText(pane.Started)) }}.Unless(notStarted),
 	}
 	if sandboxed {
 		items = append(items, menus.Separator(),

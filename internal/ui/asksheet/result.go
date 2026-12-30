@@ -61,6 +61,8 @@ const (
 	ResultWaiting
 )
 
+const resultMarkSize = theme.IconInline
+
 type Action struct {
 	ID, Label string
 	Primary   bool
@@ -109,7 +111,7 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 	}
 	gtx.Constraints.Min.Y = 0
 	words := func(gtx layout.Context) layout.Dimensions {
-		what := para(m, theme.FontUI, theme.TextSize, theme.Text, r.What)
+		what := sentences(m, theme.FontUI, theme.TextSize, theme.Text, r.What)
 		if r.Took != nil {
 			title := what
 			what = func(gtx layout.Context) layout.Dimensions {
@@ -124,7 +126,7 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 		}
 		rows := []layout.FlexChild{layout.Rigid(m.Area(r.ID+":what", what))}
 		if r.Line != "" {
-			line := m.Area(r.ID+":line", para(m, theme.FontUI, theme.TextSizeNote, theme.TextDim, r.Line))
+			line := m.Area(r.ID+":line", sentences(m, theme.FontUI, theme.TextSizeNote, theme.TextDim, r.Line))
 			if r.LineWords != nil {
 				line = r.LineWords
 			}
@@ -209,22 +211,26 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 	}
 	mark := func(gtx layout.Context) layout.Dimensions {
-		text, ink := "✓", theme.StatusColor(core.Done)
+		box := func(name string, w layout.Widget) layout.Dimensions {
+			return layout.Inset{Right: 10}.Layout(gtx, kit.LabelledBox(r.ID+":"+name, m.OnLine(theme.TextSize, resultMarkSize, w)))
+		}
 		switch r.Mark {
 		case ResultNo:
-			text, ink = "–", theme.TextDim
+			return box("mark", func(gtx layout.Context) layout.Dimensions {
+				return kit.DrawStepMark(gtx, kit.StepSkipped, resultMarkSize)
+			})
 		case ResultFailed:
-			text, ink = "✕", theme.Text
+			return box("mark", func(gtx layout.Context) layout.Dimensions { return kit.FailMark(gtx, gtx.Dp(resultMarkSize)) })
 		case ResultNone:
 			return layout.Dimensions{}
 		case ResultWaiting:
 			return layout.Inset{Right: 10}.Layout(gtx, kit.LabelledBox(r.ID+":mark-waiting", m.Loader(theme.StatusColor(core.Working), kit.LoaderSize{Box: 14, Text: theme.TextSize})))
 		case ResultWarn:
-			return layout.Inset{Right: 10, Top: 2}.Layout(gtx, kit.LabelledBox(r.ID+":mark-warn", func(gtx layout.Context) layout.Dimensions {
-				return kit.WarningTriangle(gtx, gtx.Dp(14))
-			}))
+			return box("mark-warn", func(gtx layout.Context) layout.Dimensions { return kit.FailMark(gtx, gtx.Dp(resultMarkSize)) })
 		}
-		return layout.Inset{Right: 10}.Layout(gtx, kit.LabelledBox(r.ID+":mark", m.Label(theme.FontUIBold, theme.TextSize, ink, text).Layout))
+		return box("mark", func(gtx layout.Context) layout.Dimensions {
+			return kit.SmallIconColour(gtx, m.Icons().CheckOK, resultMarkSize, theme.StatusColor(core.Done))
+		})
 	}
 	rec := op.Record(gtx.Ops)
 	ga := gtx
@@ -234,12 +240,15 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 	if len(r.Rows) > 0 {
 		return listed(m, gtx, r, mark, func(gtx layout.Context) layout.Dimensions { acall.Add(gtx.Ops); return ad }), press
 	}
+	marked := func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx, layout.Rigid(mark), layout.Flexed(1, words))
+	}
 	least := gtx.Dp(220)
 	if gtx.Constraints.Max.X-ad.Size.X < least {
 		return layout.Flex{Axis: layout.Vertical, Alignment: layout.End}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx, layout.Rigid(mark), layout.Flexed(1, words))
+				return marked(gtx)
 			}),
 			kit.Vspace(6),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { acall.Add(gtx.Ops); return ad }),
@@ -254,8 +263,7 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 		), press
 	}
 	dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Rigid(mark),
-		layout.Flexed(1, words),
+		layout.Flexed(1, marked),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { acall.Add(gtx.Ops); return ad }),
 	)
 	return dims, press
@@ -279,7 +287,7 @@ func listed(m *menus.Menus, gtx layout.Context, r *Result, mark, actions layout.
 		what := func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Max.X = max(gtx.Constraints.Max.X-cd.Size.X, 0)
 			gtx.Constraints.Min.X = min(gtx.Constraints.Min.X, gtx.Constraints.Max.X)
-			return m.Area(r.ID+":what", para(m, theme.FontUI, theme.TextSize, theme.Text, r.What))(gtx)
+			return m.Area(r.ID+":what", sentences(m, theme.FontUI, theme.TextSize, theme.Text, r.What))(gtx)
 		}
 		children := []layout.FlexChild{layout.Rigid(what), kit.Vspace(1)}
 		for i, row := range r.Rows {
@@ -290,7 +298,7 @@ func listed(m *menus.Menus, gtx layout.Context, r *Result, mark, actions layout.
 			}))
 		}
 		if r.Line != "" {
-			line := m.Area(r.ID+":line", para(m, theme.FontUI, theme.TextSizeNote, theme.TextDim, r.Line))
+			line := m.Area(r.ID+":line", sentences(m, theme.FontUI, theme.TextSizeNote, theme.TextDim, r.Line))
 			if r.LineWords != nil {
 				line = r.LineWords
 			}

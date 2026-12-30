@@ -23,19 +23,21 @@ const insideCost = "As its own space, agents here share this folder: no worktree
 
 func UseRootLabel(root string) string { return "Use " + root }
 
-func KeepFolderLabel(name string) string { return "Keep " + name + " as a Folder Space" }
-
 func UnreadSubFileLine(sub, root string) string {
 	return sub + "/.bento/space.yml isn't read: this space reads " + root + "/.bento/"
 }
 
-func FolderMissing(path string) string { return path + " doesn't exist" }
+func FolderMissing(path string) string { return path + " isn't there" }
 
 func FolderToCreate(path string) string {
-	return path + " doesn't exist yet: Create makes it, empty"
+	return FolderMissing(path) + " yet. bento makes it, as an empty folder."
 }
 
-const FolderCreatedLine = "doesn't exist yet: created, empty, on Approve, not before"
+func FolderToCreateInside(path, root string) string {
+	return FolderMissing(path) + " yet. bento makes it, as an empty folder inside " + root + ": no worktrees, commits or pull requests."
+}
+
+const FolderCreatedLine = "isn't there yet: created, empty, on Approve, not before"
 
 func FolderIsFile(path string) string {
 	return filepath.Base(strings.TrimRight(path, "/")) + " is a file, not a folder"
@@ -45,7 +47,7 @@ func (s *State) SpaceAtFolder(dir string, home func(string) string) (Space, bool
 	dir = filepath.Clean(dir)
 	for i := range s.Spaces {
 		sp := &s.Spaces[i]
-		if sp.Path != "" && filepath.Clean(home(sp.Path)) == dir {
+		if sp.Path != "" && (filepath.Clean(home(sp.Path)) == dir || sp.RepoPath == dir) {
 			return *sp, true
 		}
 	}
@@ -70,6 +72,18 @@ func (a *applier) setSpaceGit(c SetSpaceGit) error {
 
 func folderName(path string) string { return filepath.Base(strings.TrimRight(path, "/")) }
 
+func NoCommitsYet(name string) string {
+	return name + " has no commits yet, so this task works in the folder itself."
+}
+
+func NoGitHere(name string) string {
+	return name + " has no git, so this task works in the folder itself."
+}
+
+func NoCommitsToSend(name, place string) string {
+	return name + " has no commits yet, so there is nothing to start a task from on " + place + ". Make the first commit on this Mac, then start the task."
+}
+
 func (sp *Space) HasGit() bool { return !sp.NoGit }
 
 func (s *State) GitOf(worktreeID ID) bool {
@@ -81,6 +95,8 @@ func (s *State) gitOnly(cmd Command) *Space {
 	var wtID, spID ID
 	switch c := cmd.(type) {
 	case RequestCommit:
+		wtID = c.WorktreeID
+	case CommitTyped:
 		wtID = c.WorktreeID
 	case RequestPush:
 		wtID = c.WorktreeID
@@ -111,6 +127,9 @@ func (s *State) gitOnly(cmd Command) *Space {
 	case RemoveWorktree:
 		wtID = c.ID
 	case NewWorktree:
+		if c.InFolder {
+			return nil
+		}
 		spID = c.SpaceID
 	case RefreshWorktrees:
 		spID = c.SpaceID
@@ -132,3 +151,21 @@ func (s *State) refuseGitless(cmd Command) error {
 	}
 	return nil
 }
+
+func NoBranchToGoInto(pr, remote string) string {
+	return "The first push to " + remote + " makes the branch that a " + pr + " goes into. The next ship can open one."
+}
+
+func CommitsOnlyThere(name, remote string) string {
+	return remote + " has commits already, and " + name + " has none. Pull them into " + name + " first."
+}
+
+func BranchesUnknown(pr, remote string) string {
+	return "A " + pr + " needs a branch to go into, and " + remote + " didn't answer whether it has one."
+}
+
+const (
+	NeedsNetwork     = "needs the network"
+	NeedsWriteAccess = "needs write access"
+	NeedsRemote      = "needs a remote"
+)

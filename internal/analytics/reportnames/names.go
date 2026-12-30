@@ -142,6 +142,7 @@ var NotCounted = map[string]string{
 	"keys.prefix":         "the prefix key is half of another action",
 	"term.sendPrefix":     "it types the prefix key into the terminal",
 	"page.copy":           "copying is typing",
+	"markdown.copyPlain":  "copying is typing",
 	"page.selectAll":      "selecting is typing",
 	"term.copy":           "copying is typing",
 	"term.paste":          "pasting is typing",

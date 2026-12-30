@@ -58,6 +58,8 @@ func (u *UI) noticeButtons(id core.ID) *shipview.NoticeButtons {
 		b = &shipview.NoticeButtons{}
 		if i := slices.IndexFunc(u.state.Notices, func(n core.Notice) bool { return n.ID == id }); i >= 0 {
 			b.AboutSettings = u.answersSettings(u.state.Notices[i])
+			_, up := u.shipCardInFront()
+			b.AnswersCard = up && u.answers(u.state.Notices[i], u.HandsAt())
 		}
 		u.notices[id] = b
 	}
@@ -65,18 +67,7 @@ func (u *UI) noticeButtons(id core.ID) *shipview.NoticeButtons {
 }
 
 func (u *UI) answersSettings(n core.Notice) bool {
-	hands := u.Settings.Win.HandsAt
-	if !u.SettingsOpen() || hands.IsZero() {
-		return false
-	}
-	since := u.now.Sub(hands)
-	switch {
-	case since <= settingsAnswerFor:
-		return true
-	case since <= settingsFailFor && !n.Info && (n.Line == core.NoticeLineByInfo || n.Line == core.NoticeLineFailed) && !slices.Contains(elsewhereKinds, n.Kind):
-		return true
-	}
-	return false
+	return u.SettingsOpen() && u.answers(n, u.Settings.Win.HandsAt)
 }
 
 const (
@@ -91,8 +82,21 @@ var elsewhereKinds = []string{
 	core.HelperUpdateKind, core.RemEnvMainLeftKind, core.RemEnvChoreKind, core.LauncherWarningKind,
 }
 
-func (u *UI) waitsForSettings(gtx layout.Context, b *shipview.NoticeButtons, members []core.Notice) bool {
-	if !u.SettingsOpen() || b.AboutSettings {
+func (u *UI) waitsBehind(gtx layout.Context, b *shipview.NoticeButtons, members []core.Notice) bool {
+	ship, shipping := u.shipCardInFront()
+	switch {
+	case u.SettingsOpen():
+		if b.AboutSettings {
+			return false
+		}
+	case shipping:
+		if slices.ContainsFunc(members, func(n core.Notice) bool { return n.Kind == core.SuggestionKind || !u.cardHolds(ship, b, n) }) {
+			return false
+		}
+	case members[0].Suggestion != "" && u.suggestionYields():
+	case u.dialog.kind == uiview.DialogNone && u.popup.task == nil:
+		return false
+	case slices.ContainsFunc(members, func(n core.Notice) bool { return !n.Info || n.Progress != nil }):
 		return false
 	}
 	if !b.Hovered {
@@ -118,6 +122,16 @@ func (u *UI) noticeSpace(n core.Notice) (core.Space, bool) {
 	return core.Space{}, false
 }
 
+func (u *UI) overBalloon(gtx layout.Context, b *shipview.NoticeButtons, w layout.Widget) layout.Dimensions {
+	dims := b.Over.Layout(gtx, w)
+	for _, p := range b.Over.History() {
+		if p.Start.After(u.handsAt) {
+			u.handsAt = p.Start
+		}
+	}
+	return dims
+}
+
 func (u *UI) layoutNotices(gtx layout.Context) {
 	for id := range u.notices {
 		if !u.hasNotice(id) {
@@ -125,12 +139,13 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 		}
 	}
 	u.noticesHeight = 0
+	u.TipsOff = u.TipsOff[:0]
 	u.remEnvGroups.now = core.RemEnvUpdateGroups(u.state.Notices)
 	u.remEnvGroups.forget(u.hasNotice)
 	waiting := 0
 	defer func() {
-		if waiting != u.settingsWaiting {
-			u.settingsWaiting = waiting
+		if waiting != u.balloonsWaiting {
+			u.balloonsWaiting = waiting
 			gtx.Execute(op.InvalidateCmd{})
 		}
 	}()
@@ -177,7 +192,10 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 				}
 			}
 		}
-		if b.Open.Clicked(gtx) && n.Open != nil {
+		opened := b.Open.Clicked(gtx)
+		if opened && n.Kind == core.SuggestionKind {
+			u.RunCommand(n.Open)
+		} else if opened && n.Open != nil {
 			u.sink.Push(core.DismissNotice{ID: n.ID})
 			if rt, ok := n.Open.(core.RevealThread); ok {
 				if wt, t, ok := u.state.Thread(rt.ThreadID); ok {
@@ -269,8 +287,10 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 		if grouped {
 			members = group.Notices
 		}
-		if u.waitsForSettings(gtx, b, members) {
-			waiting++
+		if u.waitsBehind(gtx, b, members) {
+			if n.Suggestion == "" || u.SettingsOpen() {
+				waiting++
+			}
 			continue
 		}
 		if card, _, ok := u.state.NoticeRow(n); ok && u.cardOnScreen(card.ID) {
@@ -283,6 +303,35 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 		if n.Kind == core.AccountKeyNotice {
 			u.pingsDrawn = append(u.pingsDrawn, n.ID)
 		}
+		suggestion := n.Kind == core.SuggestionKind
+		if suggestion {
+			up, placeUnknown := u.AskCardsUp()
+			b.Cornered = b.Cornered || up || u.topBar
+			if placeUnknown {
+				continue
+			}
+			if u.bubbleGivesWay(b) {
+				continue
+			}
+			if u.ConciergeOpen() {
+				if !b.Dropped {
+					b.Dropped = true
+					u.UnfoldSuggestions()
+					u.sink.Push(core.DismissNotice{ID: n.ID})
+				}
+				continue
+			}
+			if u.suggestionAway(n) {
+				continue
+			}
+			if u.bubbleWaits(n, gtx.Now) {
+				continue
+			}
+		}
+		if anchor, right, ok := u.bubbleAnchor(gtx, n); ok && !b.Cornered {
+			u.conciergeBubble(gtx, n, b, anchor, right, top, base)
+			continue
+		}
 		isKeyed := keyed == noticeStopID(n.ID)
 		if stacked == pingsShown || stacked == pingsShown-1 && keyed != "" && !keyedShown && !isKeyed {
 			folded++
@@ -290,28 +339,18 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 		}
 		stacked++
 		keyedShown = keyedShown || isKeyed
-		w := gtx.Dp(windowview.NoticeWidth)
-		if n.Progress != nil && b.OutputShown(n) || len(n.Actions) > 1 {
-			w = gtx.Dp(windowview.NoticeWideWidth)
-		}
-		if showsSteps(n) {
-			w = max(w, gtx.Dp(noticeStepsWidth))
-		}
-		if len(n.Actions) > 2 || n.ActionsFirst && len(n.Actions) > 1 || besideAndPrimary(n) {
-			w = gtx.Dp(windowview.NoticeWidestWidth)
-		}
-		w = noticeLookWidth(gtx, n, w)
+		w := noticeLookWidth(gtx, n, u.noticeWidth(gtx, n, b))
 		if grouped {
-			w = max(w, gtx.Dp(windowview.NoticeUpdateWidth))
+			w = max(w, gtx.Dp(windowview.NoticeGroupWidth))
 		}
 		w = min(w, max(size.X-2*gtx.Dp(windowview.NoticeEdge), 0))
 		cgtx := gtx
 		cgtx.Constraints = layout.Constraints{Min: image.Pt(w, 0), Max: image.Pt(w, noticeRoom(gtx, bottom, top))}
 		draw := func() (layout.Dimensions, op.CallOp) {
 			m := op.Record(gtx.Ops)
-			dims := b.Over.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+			dims := u.overBalloon(cgtx, b, func(gtx layout.Context) layout.Dimensions {
 				if grouped {
-					return asksheet.Frame(&u.Kit, gtx, u.Area("notice:"+string(n.ID), func(gtx layout.Context) layout.Dimensions {
+					return asksheet.Frame(&u.Kit, gtx, u.sheetArea("notice:"+string(n.ID), func(gtx layout.Context) layout.Dimensions {
 						return u.remEnvGroupSheet(gtx, group, n, b)
 					}))
 				}
@@ -337,30 +376,46 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 				}
 			}
 		}
-		bottom -= dims.Size.Y
+		under := bottom
+		if n.Progress != nil && n.Progress.Running {
+			b.RunH = dims.Size.Y
+		}
+		height := max(dims.Size.Y, b.RunH)
+		bottom -= height
 		x := size.X - w - gtx.Dp(windowview.NoticeEdge)
+		keepOff := keepOff
+		if suggestion {
+			keepOff = append(keepOff[:len(keepOff):len(keepOff)], u.askCards...)
+		}
 		for range keepOff {
 			lifted := false
 			for _, a := range keepOff {
-				if image.Rect(x, bottom, x+w, bottom+dims.Size.Y).Overlaps(a) {
-					bottom, lifted = a.Min.Y-gtx.Dp(windowview.NoticeGap)-dims.Size.Y, true
+				if image.Rect(x, bottom, x+w, bottom+height).Overlaps(a) {
+					bottom, lifted = a.Min.Y-gtx.Dp(windowview.NoticeGap)-height, true
 				}
 			}
 			if !lifted {
 				break
 			}
 		}
+		if suggestion && bottom < top {
+			bottom = under
+			stacked--
+			u.balloonKeys.cur, u.balloonKeys.look = balloonStop{}, balloonLook{}
+			continue
+		}
 		if bottom < top {
-			foot := bottom + dims.Size.Y
+			foot := bottom + height
 			cgtx.Constraints.Max.Y = noticeRoom(gtx, foot, top)
 			dims, call = draw()
-			bottom = foot - dims.Size.Y
+			bottom = foot - max(dims.Size.Y, min(b.RunH, foot-top))
 		}
 		p, _ := u.Progress(gtx, &b.Arr)
 		slide := 0
 		if !u.reduceMotion {
 			slide = int((1 - p) * float32(gtx.Dp(windowview.NoticeSlide)))
 		}
+		u.TipsOff = append(u.TipsOff, image.Rect(x, bottom, x+w, bottom+dims.Size.Y))
 		st := op.Offset(image.Pt(x+slide, bottom)).Push(gtx.Ops)
 		fade := paint.PushOpacity(gtx.Ops, p)
 		call.Add(gtx.Ops)
@@ -410,8 +465,29 @@ func (u *UI) creationInFront(n core.Notice) bool {
 	if f, _, ok := u.state.CreationInFront(); ok && f.Notice == n.ID {
 		return !u.OverviewOpen()
 	}
-	open, ok := n.Open.(core.OpenWorktree)
-	return n.Creating() && ok && open.ID == u.state.ActiveWorktreeID
+	var made core.ID
+	switch open := n.Open.(type) {
+	case core.OpenWorktree:
+		made = open.ID
+	case core.FocusAgent:
+		ag, _ := u.state.Agent(open.ID)
+		made = ag.WorktreeID
+	}
+	if !n.Creating() || made == "" || made != u.state.ActiveWorktreeID {
+		return false
+	}
+	starts, shown := false, u.state.ShownTab()
+	for i := range u.state.Agents {
+		ag := &u.state.Agents[i]
+		if ag.WorktreeID != made || n.Progress.Agent != "" && ag.ID != n.Progress.Agent {
+			continue
+		}
+		starts = true
+		if ag.TabID == shown {
+			return true
+		}
+	}
+	return !starts
 }
 
 func (u *UI) hasNotice(id core.ID) bool {
@@ -423,6 +499,10 @@ func (u *UI) hasNotice(id core.ID) bool {
 	return false
 }
 
+var noticePad = layout.Inset{Top: 12, Bottom: 12, Left: 14, Right: 8}
+
+const noticeXSize unit.Dp = 22
+
 func (u *UI) notice(gtx layout.Context, n core.Notice) layout.Dimensions {
 	b := u.noticeButtons(n.ID)
 	u.noticeBalloonKeys(gtx, n, b)
@@ -430,14 +510,14 @@ func (u *UI) notice(gtx layout.Context, n core.Notice) layout.Dimensions {
 	indent := unit.Dp(22)
 	running := n.Progress != nil && n.Progress.Running
 	steps := showsSteps(n)
-	return layout.Inset{Top: 12, Bottom: 12, Left: 14, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return noticePad.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				head := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						switch {
 						case running:
-							return kit.LabelledBox("notice-spinner:"+string(n.ID), u.Loader(theme.StatusColor(core.Working), uiview.LoaderRegular))(gtx)
+							return kit.LabelledBox("notice-spinner:"+string(n.ID), u.operationMark(n, uiview.LoaderRegular))(gtx)
 						case n.Kind == core.InterruptedNoticeKind:
 							return u.DotSized(gtx, core.Interrupted, false, theme.Dot)
 						case n.Kind == core.TypedNoticeKind && len(n.Actions) > 0:
@@ -445,7 +525,7 @@ func (u *UI) notice(gtx layout.Context, n core.Notice) layout.Dimensions {
 						case n.Info:
 							return u.DotSized(gtx, core.Done, false, theme.Dot)
 						}
-						return u.WarningTriangle(gtx, gtx.Dp(14))
+						return u.FailMark(gtx, gtx.Dp(14))
 					}),
 					kit.Hspace(8),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -460,9 +540,13 @@ func (u *UI) notice(gtx layout.Context, n core.Notice) layout.Dimensions {
 						return u.noticeTotal(gtx, n, b)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.IconButton(gtx, &b.Close, "notice-close:"+string(n.ID), u.icons.Close, false, 22)
+						return u.IconButton(gtx, &b.Close, "notice-close:"+string(n.ID), u.icons.Close, false, noticeXSize)
 					}),
 				)
+				if running {
+					b.RunCloseY = gtx.Dp(noticePad.Top) + (head.Size.Y-gtx.Dp(noticeXSize))/2
+				}
+				return head
 			}),
 			kit.Vspace(2),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -506,7 +590,7 @@ func (u *UI) notice(gtx layout.Context, n core.Notice) layout.Dimensions {
 					if !running || n.Progress.BodyWhileRunning {
 						return u.noticeWords(n, "notice-body:"+string(n.ID), body, cmp.Or(n.Body, body), theme.FontUI, theme.TextSizeNote)(gtx)
 					}
-					l := u.Label(theme.FontMono, theme.TextSizeNote, theme.TextDim, body)
+					l := u.Label(theme.Digits(theme.FontUI), theme.TextSizeNote, theme.TextDim, body)
 					l.MaxLines = 1
 					return kit.LabelledBox("notice-body:"+string(n.ID), l.Layout)(gtx)
 				})
@@ -540,6 +624,18 @@ func (u *UI) notice(gtx layout.Context, n core.Notice) layout.Dimensions {
 						gtx.Constraints.Min.X = min(gtx.Constraints.Min.X, gtx.Constraints.Max.X)
 					}
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if !steps {
+								return layout.Dimensions{}
+							}
+							return roomOf(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "▸ Show output").Layout)(gtx)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if !running || n.Kind != core.CreateKind {
+								return layout.Dimensions{}
+							}
+							return layout.Dimensions{Size: image.Pt(0, gtx.Dp(theme.ControlSheetH))}
+						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							w := u.noticeFeedbackAbout(n)
 							if w == nil {
@@ -745,66 +841,50 @@ func (u *UI) OutputBox(gtx layout.Context, label string, o uiview.Output, st *ui
 	if st.Open.Clicked(gtx) && o.Ended && o.Open != nil {
 		u.sink.Push(*o.Open)
 	}
-	box := u.outputRing(gtx, st, func(gtx layout.Context) layout.Dimensions {
-		return layout.Background{}.Layout(gtx,
-			func(gtx layout.Context) layout.Dimensions {
-				fill := theme.Surface
-				if o.Well {
-					fill = theme.Bg
-				}
-				kit.FillRect(gtx, gtx.Constraints.Min, fill)
-				return layout.Dimensions{Size: gtx.Constraints.Min}
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 6, Bottom: 6, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if why == "" {
-								return layout.Dimensions{}
-							}
-							l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, why)
-							l.MaxLines = 0
-							return layout.Inset{Bottom: 2}.Layout(gtx, kit.LabelledBox(label+":why", l.Layout))
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if text == "" {
-								return layout.Dimensions{}
-							}
-							u.TextField(&st.Sel, u.focusArea)
-							if st.Sel.Text() != text {
-								st.Sel.SetText(text)
-							}
-							return kit.LabelledBox(label, func(gtx layout.Context) layout.Dimensions {
-								return st.Sel.Layout(gtx, u.Th.Shaper, theme.FontMono, theme.TextSizeSmall, codeview.ColourMaterial(gtx, theme.TextDim), codeview.ColourMaterial(gtx, theme.TextSelection))
-							})(gtx)
-						}),
-					)
-				})
-			})
-	})
-	if !o.Ended {
-		return box
-	}
-	copyWords := "Copy"
-	if !st.CopiedAt.IsZero() && gtx.Now.Sub(st.CopiedAt) < copiedFor {
-		copyWords = "Copied"
+	copied := !st.CopiedAt.IsZero() && gtx.Now.Sub(st.CopiedAt) < copiedFor
+	if copied {
 		u.WakeAt(st.CopiedAt.Add(copiedFor))
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(layout.Context) layout.Dimensions { return box }),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = 0
-				links := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.LinkSized(gtx, &st.Copy, label+":copy", copyWords, theme.TextSizeSmall)
-				})}
-				if o.Open != nil {
-					links = append(links, kit.Hspace(theme.Pad), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.LinkSized(gtx, &st.Open, label+":open-output", "Open Output in a Tab", theme.TextSizeSmall)
-					}))
+	term := kit.Term{ID: label + ":block", Cmd: o.Cmd, CopyID: label + ":copy", Copied: copied, Lines: func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if why == "" {
+					return layout.Dimensions{}
 				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, links...)
+				l := u.TermLabel(why)
+				l.Color = theme.Danger
+				return kit.LabelledBox(label+":why", l.Layout)(gtx)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if text == "" {
+					return layout.Dimensions{}
+				}
+				u.TextField(&st.Sel, u.focusArea)
+				if st.Sel.Text() != text {
+					st.Sel.SetText(text)
+				}
+				st.Sel.LineHeightScale = theme.Leading
+				return kit.LabelledBox(label, func(gtx layout.Context) layout.Dimensions {
+					return st.Sel.Layout(gtx, u.Th.Shaper, theme.FontMono, theme.TextSizeNote, codeview.ColourMaterial(gtx, theme.TextDim), codeview.ColourMaterial(gtx, theme.TextSelection))
+				})(gtx)
+			}),
+		)
+	}}
+	if o.Ended {
+		term.Copy = &st.Copy
+	}
+	box := func(gtx layout.Context) layout.Dimensions {
+		return u.outputRing(gtx, st, func(gtx layout.Context) layout.Dimensions { return u.TermBlock(gtx, term) })
+	}
+	if !o.Ended || o.Open == nil {
+		return box(gtx)
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(box),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = 0
+				return u.LinkSized(gtx, &st.Open, label+":open-output", "Open Output in a Tab", theme.TextSizeSmall)
 			})
 		}),
 	)
@@ -830,7 +910,7 @@ func (u *UI) outputRing(gtx layout.Context, st *uiview.OutputState, box layout.W
 	pass.Pop()
 	area.Pop()
 	if focused && !st.Pressed {
-		u.Ring(gtx, &st.Sel, image.Rectangle{Max: dims.Size}, 0)
+		u.Ring(gtx, &st.Sel, image.Rectangle{Max: dims.Size}, gtx.Dp(theme.AreaCorner))
 	}
 	return dims
 }

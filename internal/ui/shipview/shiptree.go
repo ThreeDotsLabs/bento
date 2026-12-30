@@ -67,22 +67,25 @@ type shipPlace struct {
 }
 
 type shipTreeIn struct {
-	wt      core.Worktree
-	site    string
-	card    core.ApprovalCard
-	callee  string
-	agent   []string
-	changes gitdiff.Changes
-	loaded  bool
-	scopes  map[string]gitdiff.Changes
-	ranges  map[string]core.CommitScope
-	scores  map[string]review.Score
-	hashes  map[string]string
-	commits []core.ShipCommit
-	spaces  []core.Space
-	reply   core.AgentReply
-	asks    bool
-	chosen  string
+	wt         core.Worktree
+	site       string
+	card       core.ApprovalCard
+	callee     string
+	agent      []string
+	changes    gitdiff.Changes
+	loaded     bool
+	scopes     map[string]gitdiff.Changes
+	ranges     map[string]core.CommitScope
+	scores     map[string]review.Score
+	hashes     map[string]string
+	commits    []core.ShipCommit
+	signIn     core.ID
+	signInTag  string
+	signInRoom core.ID
+	spaces     []core.Space
+	reply      core.AgentReply
+	asks       bool
+	chosen     string
 }
 
 type shipTreeKey struct {
@@ -106,6 +109,7 @@ type shipTreeKey struct {
 	replyRead, asks              bool
 	said                         uint64
 	chosen                       string
+	signIn, signInRoom           core.ID
 	tools                        uint64
 }
 
@@ -153,6 +157,7 @@ func (in shipTreeIn) key(foldsGen int) shipTreeKey {
 		}
 		x ^= uint64(len(it.Was))<<3 ^ uint64(len(it.PRNow))<<40 ^ StrHash(it.Params[core.ParamMessage])<<1
 		x ^= uint64(len(it.Result)) << 8
+		x ^= StrHash(it.Title)<<2 ^ StrHash(it.OffWhy)<<4
 		if it.Step != nil {
 			x ^= uint64(uintptr(SliceAt(it.Step.Pins))) ^ uint64(len(it.Step.Unticked))<<16 ^ uint64(it.Step.Arrived)<<24 ^ uint64(len(it.Step.Commits))<<32
 			x ^= uint64(uintptr(SliceAt(it.Step.Commits))) << 5
@@ -160,7 +165,7 @@ func (in shipTreeIn) key(foldsGen int) shipTreeKey {
 				x ^= StrHash(fmt.Sprint(p.Verdict, p.InTab, p.Told, p.ByBento)) << 6
 			}
 		}
-		steps += x
+		steps = steps*1_000_033 + x
 	}
 	return shipTreeKey{newer: newer, secrets: secrets, card: in.card.ID, proposal: in.card.Proposal, files: len(in.changes.Files), filesAt: SliceAt(in.changes.Files),
 		unticked: len(ch.Unticked), leftOut: len(ch.LeftOut), included: len(ch.Included),
@@ -169,7 +174,7 @@ func (in shipTreeIn) key(foldsGen int) shipTreeKey {
 		scores: mapAt(in.scores), agent: len(in.agent), userEdited: len(in.wt.UserEdited), foldsGen: foldsGen,
 		changesLoaded: loaded, leftOutOfCard: len(in.card.ShipLeftOut()), open: in.card.Open(), steps: steps,
 		reply: in.reply.At.UnixNano(), replyRead: in.reply.Read, asks: in.asks,
-		said: StrHash(in.card.CallerSaid) ^ uint64(in.card.WaitingSince.UnixNano()), chosen: in.chosen}
+		said: StrHash(in.card.CallerSaid) ^ uint64(in.card.WaitingSince.UnixNano()), chosen: in.chosen, signIn: in.signIn, signInRoom: in.signInRoom}
 }
 
 func shipCommitScope(oid string) core.CommitScope {
@@ -298,8 +303,10 @@ func (v *CommitView) buildShipRows(u *ShipView, in shipTreeIn) []changeRow {
 	inSome := map[string]bool{}
 	leaves := false
 	for _, st := range steps {
-		label := core.StepMark(st.n) + " "
-		row := stepListRow{key: st.key, n: st.n, ref: st}
+		row, label := stepListRow{key: st.key, n: st.n, ref: st}, stepMarkBefore(st.n)
+		if st.n == 0 {
+			row.disc = discContext
+		}
 		if st.row && !leaves && leavesTheMac(st.it.Kind) {
 			row.leaves, leaves = true, true
 		}
@@ -342,6 +349,14 @@ func (v *CommitView) buildShipRows(u *ShipView, in shipTreeIn) []changeRow {
 			r := v.shipLeafStep(in, st)
 			row.id, row.name, row.dim = r.Id, strings.TrimPrefix(r.label, label), st.it.Off
 			row.tip, row.word, row.warn = stepLeafTip(v, &r)
+			if in.signInRoom == st.it.ID {
+				row.room = u.signInTag(*st.it)
+			}
+			if why, short := in.card.ReasonHere(*st.it); short {
+				row.word = why
+			} else {
+				row.why = why
+			}
 		default:
 			c := *st.commit
 			gid := "ship:commit:" + c.OID

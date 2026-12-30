@@ -247,6 +247,10 @@ type AnswerRemoveAsk struct {
 
 type EndRemoveAsk struct{ ID ID }
 
+type RemoveAskEnded struct{ ID, WorktreeID ID }
+
+func (RemoveAskEnded) isEvent() {}
+
 func (UndoRemove) isCommand()        {}
 func (RestoreWorktree) isCommand()   {}
 func (ForgetRemoved) isCommand()     {}
@@ -435,8 +439,21 @@ func (a *applier) applyRemoveUndo(cmd Command) error {
 }
 
 func (a *applier) endRemoveAsk(id ID) {
+	ask, ok := a.s.removeAsked[id]
 	delete(a.s.removeAsked, id)
 	delete(a.s.removeAskShown, id)
+	if ok {
+		a.emit(RemoveAskEnded{ID: id, WorktreeID: ask.WorktreeID})
+	}
+}
+
+func (s *State) RemoveAskOpen(worktreeID ID) bool {
+	for _, ask := range s.removeAsked {
+		if ask.WorktreeID == worktreeID {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *applier) keepRemoved(sp *Space, wt *Worktree, by string) {

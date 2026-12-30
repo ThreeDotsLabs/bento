@@ -104,6 +104,11 @@ var presetParts = func() []presetPart {
 			means: func(t core.SandboxType, _ core.Sandbox) bool { return t != core.SandboxNone }})
 	}
 	{
+		eq, cp := field(func(s *core.Sandbox) *core.EditsMode { return &s.Edits })
+		add(presetPart{opt: OptEdits, label: OptEdits.Name(), keys: []string{"sandbox.edits-and-commands"}, equal: eq, copy: cp,
+			words: func(sb core.Sandbox) string { return EditsName(sb.Edits) }})
+	}
+	{
 		eq, cp := field(func(s *core.Sandbox) *core.GitLevel { return &s.Git })
 		add(presetPart{opt: OptGit, label: "Git", keys: []string{"sandbox.git"}, equal: eq, copy: cp,
 			words: func(sb core.Sandbox) string { return GitName(sb.Git) }})
@@ -281,10 +286,11 @@ func PresetChanges(sb core.Sandbox) []Change {
 type Switch struct {
 	From, To         core.SandboxType
 	Carried, Dropped []Change
+	AsksAgain        bool
 }
 
 func SwitchPreset(sb core.Sandbox, to core.SandboxType) (core.Sandbox, Switch) {
-	sw := Switch{From: sb.Type, To: to}
+	sw := Switch{From: sb.Type, To: to, AsksAgain: sb.AllowEndsIn(to)}
 	if sb.Type == to {
 		return sb, sw
 	}
@@ -303,7 +309,7 @@ func SwitchPreset(sb core.Sandbox, to core.SandboxType) (core.Sandbox, Switch) {
 	}
 	from := PresetOf(sb.Type).Sandbox
 	for _, p := range presetParts {
-		if p.equal(sb, from) || !p.meansIn(sb.Type, sb) {
+		if p.equal(sb, from) || !p.meansIn(sb.Type, sb) || p.opt == OptEdits {
 			continue
 		}
 		c := Change{Opt: p.opt, Label: p.label, Keys: p.keys, Before: p.words(from), After: p.words(sb)}
@@ -344,6 +350,13 @@ func dropWhy(p presetPart, to core.SandboxType) string {
 }
 
 func NetworkShort(m core.NetworkMode) string { return NetworkName(m) }
+
+func EditsName(m core.EditsMode) string {
+	if m == core.EditsAllow {
+		return "Allow"
+	}
+	return "Ask"
+}
 
 func GitName(g core.GitLevel) string {
 	switch g {

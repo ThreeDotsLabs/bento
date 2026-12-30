@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
@@ -315,6 +316,9 @@ func (a *App) handleHelperUpdate(e core.Event) {
 		return
 	}
 	a.Analytics.CountBy(analytics.You, func(u *reportpb.Usage) { u.KeepRunning.UpdateAnswered.EndAgentsAndUpdate++ })
+	a.helperRun.mu.Lock()
+	a.helperRun.whenIdle = false
+	a.helperRun.mu.Unlock()
 	a.replaceHelper()
 }
 
@@ -380,12 +384,16 @@ func (a *App) handOverHelperNow() {
 
 func (a *App) replaceHelper() {
 	h := &a.helperRun
+	var shells []core.ID
 	h.mu.Lock()
-	if h.byHand == nil {
-		h.byHand = map[string]bool{}
+	if h.updated == nil {
+		h.updated = map[core.ID]bool{}
 	}
 	for _, p := range a.State.KeptPanes() {
-		h.byHand[p.HelperTerm] = true
+		h.updated[p.ID] = true
+		if p.Kind == core.PaneShell {
+			shells = append(shells, p.ID)
+		}
 	}
 	h.mu.Unlock()
 	a.background(func() {
@@ -394,8 +402,47 @@ func (a *App) replaceHelper() {
 		h.dialMu.Lock()
 		defer h.dialMu.Unlock()
 		a.closeHelper()
-		if err := a.Helper.Replace(ctx); err != nil {
-			a.post(func() { a.helperReplaceFailed(err) })
-		}
+		err := a.Helper.Replace(ctx)
+		a.post(func() { a.helperReplaced(shells, err) })
 	})
+}
+
+func (a *App) helperReplaced(shells []core.ID, err error) {
+	if err != nil {
+		a.helperReplaceFailed(err)
+	} else {
+		a.helperWaitsDone()
+	}
+	var again []core.ID
+	for _, id := range shells {
+		a.helperRun.takeUpdated(id)
+		if s, ok := a.sessions.lookup(id); err != nil && (!ok || !s.exited) {
+			continue
+		}
+		a.helperRun.forget(id)
+		again = append(again, id)
+	}
+	if len(again) > 0 {
+		a.apply(a.now(), core.RestartUpdatedShells{PaneIDs: again})
+	}
+}
+
+func (a *App) helperUpdateDue() bool {
+	return a.helperRun.cant != nil || a.helperRun.otherWire || a.State.HelperWaits != ""
+}
+
+func (a *App) helperUpdateRow(sc toolScope, row core.ApprovalItem, p map[string]string) (core.ApprovalItem, error) {
+	if !a.helperUpdateDue() {
+		return row, errors.New("Bento's daemon has no update that waits")
+	}
+	p["agent"] = ""
+	if ag, ok := a.State.AgentForPane(sc.pane); ok {
+		p["agent"] = string(ag.ID)
+	}
+	row.Title, row.Verb = strings.TrimSuffix(core.UpdateHelperTitle, " now?"), "Update Now"
+	row.Detail = core.UpdateHelperMessage
+	for _, r := range a.State.UpdateHelperSheet() {
+		row.Detail += " " + r.Title + ": " + strings.ToLower(r.Line[:1]) + r.Line[1:]
+	}
+	return row, nil
 }

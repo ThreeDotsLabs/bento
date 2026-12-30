@@ -156,6 +156,7 @@ func (a *applier) closeRevision(card *ApprovalCard, l landingOf) error {
 	default:
 		picked = defaultRows(card)
 	}
+	picked = carryNewBranch(card, picked)
 	bump := l.bump
 	byID := map[ID]int{}
 	for j, o := range old {
@@ -429,6 +430,8 @@ func carry(o, raw ApprovalItem, keepSuggestion bool) ApprovalItem {
 	if raw.TickWhy != "" && o.TickWhy == "" {
 		it.Off, it.OffWhy = true, raw.TickWhy
 	}
+	it.Cannot, it.CannotNow, it.CannotShort, it.Way = o.Cannot, raw.CannotNow, raw.CannotShort, raw.Way
+	setCannot(&it, raw.Cannot)
 	it.Result, it.Error, it.Note, it.Out, it.Suggestion = ResultPending, "", "", nil, ""
 	if keepSuggestion {
 		it.Suggestion = o.Suggestion

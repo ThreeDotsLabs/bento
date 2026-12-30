@@ -91,7 +91,7 @@ func editorRows() []Row {
 	wordCount.AgentHelp = "Shown in the status bar for the file and selection."
 
 	mdOpensIn := editorChoice("markdown.opens_in", "Opens in", "",
-		choices(core.MDRendered, "Rendered", core.MDSplit, "Split", core.MDSource, "Source"),
+		choices(core.MDRendered, "Rendered", core.MDLive, "Live", core.MDSplit, "Split", core.MDSource, "Source"),
 		func(e core.EditorSettings) string { return e.MarkdownOpensIn() },
 		func(e *core.EditorSettings, v string) {
 			if v == core.MDRendered {
@@ -99,7 +99,7 @@ func editorRows() []Row {
 			}
 			e.MarkdownView = v
 		})
-	mdOpensIn.AgentHelp = "Default layout for Markdown files: rendered, split, or source."
+	mdOpensIn.AgentHelp = "Default layout for Markdown files: rendered (read-only), live (edited as rendered), split, or source."
 
 	mdFace := editorChoice("markdown.face", "Rendered text", "Typeface for rendered Markdown: Quiet (UI font), Book (Literata serif), or Writer (IBM Plex).",
 		choices(core.MDFaceQuiet, "Quiet", core.MDFaceBook, "Book", core.MDFaceWriter, "Writer"),
@@ -484,8 +484,8 @@ var behindWords = map[core.BehindMode]string{core.BehindNever: "never", core.Beh
 var mergedWords = map[core.MergedMode]string{core.MergedDim: "dim", core.MergedLeave: "leave"}
 
 const (
-	GroupFixConflictsPushed    = "Fix Conflicts: a branch on origin"
-	GroupFixConflictsNotPushed = "Fix Conflicts: a branch never pushed"
+	FixConflictsPushed    = "Fix Conflicts' prompt, a branch on origin"
+	FixConflictsNotPushed = "Fix Conflicts' prompt, a branch never pushed"
 )
 
 func worktreeRows() []Row {
@@ -536,7 +536,7 @@ func worktreeRows() []Row {
 		lastPlace,
 		freshSwitch("worktrees.fetch_main", pageWorktrees, "Fetch the default branch in the background", "Every 10 minutes while focused; one branch, no tags, never prompts for passwords.",
 			func(f core.FreshnessSettings) bool { return !f.FetchOff }, func(f *core.FreshnessSettings, b bool) { f.FetchOff = !b }),
-		grouped(GroupFixConflictsPushed, Row{Key: "worktrees.merge_prompt", Page: pageWorktrees, Label: "Prompt", Help: "Prompt for Fix Conflicts when the branch is already on origin (merges).", AgentHelp: "Shown before starting; {ref} and {branch} are substituted.", Type: Text, Effect: AtOnce, change: neutral,
+		Row{Key: "worktrees.merge_prompt", Page: pageWorktrees, Label: FixConflictsPushed, Help: "Prompt for Fix Conflicts when the branch is already on origin (merges).", AgentHelp: "Shown before starting; {ref} and {branch} are substituted.", Type: Text, Effect: AtOnce, change: neutral,
 			get: func(s *core.State, _ string) string { return s.Settings.Freshness.MergeAgentPromptText() },
 			set: func(s *core.State, _, v string) (core.Command, error) {
 				f := s.Settings.Freshness
@@ -545,8 +545,8 @@ func worktreeRows() []Row {
 					f.MergeAgentPrompt = ""
 				}
 				return core.SetFreshnessSettings{Settings: f}, nil
-			}}),
-		grouped(GroupFixConflictsNotPushed, Row{Key: "worktrees.rebase_prompt", Page: pageWorktrees, Label: "Prompt", Help: "Prompt for Fix Conflicts when the branch was never pushed (rebases).", AgentHelp: "Shown before starting; {ref} and {branch} are substituted.", Type: Text, Effect: AtOnce, change: neutral,
+			}},
+		Row{Key: "worktrees.rebase_prompt", Page: pageWorktrees, Label: FixConflictsNotPushed, Help: "Prompt for Fix Conflicts when the branch was never pushed (rebases).", AgentHelp: "Shown before starting; {ref} and {branch} are substituted.", Type: Text, Effect: AtOnce, change: neutral,
 			get: func(s *core.State, _ string) string { return s.Settings.Freshness.RebaseAgentPromptText() },
 			set: func(s *core.State, _, v string) (core.Command, error) {
 				f := s.Settings.Freshness
@@ -555,7 +555,7 @@ func worktreeRows() []Row {
 					f.RebaseAgentPrompt = ""
 				}
 				return core.SetFreshnessSettings{Settings: f}, nil
-			}}),
+			}},
 		freshSwitch("worktrees.uncommitted_count", pageWorktrees, "Show the number of uncommitted files", "",
 			func(f core.FreshnessSettings) bool { return !f.DirtyOff }, func(f *core.FreshnessSettings, b bool) { f.DirtyOff = !b }),
 		freshSwitch("worktrees.uncommitted_hide_working", pageWorktrees, "Hide it while an agent is working", "",
@@ -616,7 +616,7 @@ func sandboxingRows() []Row {
 	newSpaces.AgentHelp = "Default sandbox for new spaces."
 	return []Row{
 		newSpaces,
-		choiceRow("sandboxing.usual_network", pageSandboxing, "My usual network choice", "Preselected network when adding a sandbox to a new space; "+PresetNetworkLabel+": the kind's own, Internet and your Mac's ports in the Mac sandbox, Internet in Docker and a Private VM.", NewSpaces, ranked("listed", "ask", "no-local", "open", "host"),
+		choiceRow("sandboxing.usual_network", pageSandboxing, "Usual network", "Preselected network when adding a sandbox to a new space; "+PresetNetworkLabel+": the kind's own, Internet and your Mac's ports in the Mac sandbox, Internet in Docker and a Private VM.", NewSpaces, ranked("listed", "ask", "no-local", "open", "host"),
 			nets,
 			func(s *core.State) string {
 				return word(networkWords, s.Sandboxing.UsualNetwork, string(s.Sandboxing.UsualNetwork))
@@ -630,6 +630,14 @@ func sandboxingRows() []Row {
 }
 
 var cloneWords = map[core.CloneName]string{core.CloneRepo: "repo", core.CloneOwnerRepo: "owner-repo", core.CloneOwnerFolder: "owner/repo"}
+
+func conciergeRows() []Row {
+	r := switchRow("concierge.suggestions", pageConcierge, "Suggestions", core.SuggestionsHelp, AtOnce, switchNeutral,
+		func(st core.Settings) bool { return !st.Suggestions.Off },
+		func(_ *core.State, b bool) core.Command { return core.SetSuggestionsOff{Off: !b} })
+	r.AgentHelp = "Everything bento brings up by itself: the Concierge's suggestions (its bubble beside its button), key tips, the keys intro, the star question and the pull request suggestion's balloon. Off turns off the switches of those that have their own (keymap.key_tips, github.star_ask, pull_requests.suggest), so one can be turned on again alone; on turns on again what off had turned off."
+	return []Row{r}
+}
 
 func githubRows() []Row {
 	var names []Choice
@@ -668,7 +676,7 @@ func githubRows() []Row {
 
 func searchRows() []Row {
 	return []Row{
-		switchRow("search.read_sentences", pageSearch, "Read a typed sentence as a command", "Uses a local model in bento to interpret Search queries as commands; nothing leaves this Mac.", AtOnce, switchNeutral,
+		switchRow("search.read_sentences", pageSearch, "Read a typed sentence as a command", "Reads Search queries as commands with a local model in bento. The text isn't sent anywhere; a pull request or issue number is looked up on the space's code host.", AtOnce, switchNeutral,
 			func(st core.Settings) bool { return !st.NoLocalCommands },
 			func(s *core.State, b bool) core.Command {
 				return core.SetLocalCommands{Off: !b, NoLog: s.Settings.NoCommandLog}
@@ -742,13 +750,13 @@ func usageRows() []Row {
 			p.Compact = v == "true"
 			return err
 		})
-	pace := usageSwitch("usage.pace", "When a window will likely be full before it resets", "",
+	pace := usageSwitch("usage.pace", "Alert when it will run out early", "",
 		func(s core.Settings) bool { return !s.UsagePaceOff }, func(p *core.SetUsagePrefs, b bool) { p.Pace = b })
 	pace.AgentHelp = "Alert when a window will likely fill before it resets: a week by its forecast, the 5-hour session by its current pace."
-	alerts := usageSwitch("usage.alerts", "When a threshold is crossed, and when a limit is reached", "",
+	alerts := usageSwitch("usage.alerts", "Alert when a limit fills up", "",
 		func(s core.Settings) bool { return !s.UsageAlertsOff }, func(p *core.SetUsagePrefs, b bool) { p.Thresholds = b })
 	alerts.AgentHelp = "Alert when crossing Warn or Alert thresholds, or reaching a limit."
-	reset := usageSwitch("usage.reset", "When a window resets after a warning", "",
+	reset := usageSwitch("usage.reset", "Alert when it resets", "",
 		func(s core.Settings) bool { return !s.UsageResetOff }, func(p *core.SetUsagePrefs, b bool) { p.Reset = b })
 	reset.AgentHelp = "Alert when a window resets after a warning."
 	return []Row{

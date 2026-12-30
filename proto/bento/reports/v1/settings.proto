@@ -41,6 +41,11 @@ message AgentsSettings {
   AgentsSleepAfterSetting agents_sleep_after = 1; // Idle agents sleep after
   RestartWorkingAgentSetting restart_working_agent = 2; // A working agent
   optional bool tabs_stop_working_agent = 3; // Stop a working agent when its tab closes
+  optional bool computer_keep_awake = 4; // Keep this Mac awake while agents work
+  optional bool computer_awake_on_battery = 5; // On battery too
+  optional bool computer_awake_lid_closed = 6; // Also with the lid closed
+  optional bool computer_awake_while_waiting = 7; // Also while an agent waits for you
+  optional bool computer_keep_display_on = 8; // Keep the display on too
 }
 
 message NotificationsSettings {
@@ -148,7 +153,7 @@ message RemoteEnvironmentsSettings {
 
 message SandboxingSettings {
   SandboxingNewSpacesRunInSetting sandboxing_new_spaces_run_in = 1; // New spaces run in
-  SandboxingUsualNetworkSetting sandboxing_usual_network = 2; // My usual network choice
+  SandboxingUsualNetworkSetting sandboxing_usual_network = 2; // Usual network
 }
 
 message GitHubSettings {
@@ -163,9 +168,9 @@ message UsageSettings {
   UsageRulesBurstActionSetting usage_rules_burst_action = 1; // Then
   UsageRulesDayActionSetting usage_rules_day_action = 2; // Then
   optional bool usage_show = 3; // Show usage in the status bar
-  optional bool usage_alerts = 4; // When a threshold is crossed, and when a limit is reached
-  optional bool usage_pace = 5; // When a window will likely be full before it resets
-  optional bool usage_reset = 6; // When a window resets after a warning
+  optional bool usage_alerts = 4; // Alert when a limit fills up
+  optional bool usage_pace = 5; // Alert when it will run out early
+  optional bool usage_reset = 6; // Alert when it resets
   optional bool usage_shares = 7; // Show each agent's share of the week
 }
 
@@ -237,6 +242,7 @@ enum EditorAutosaveSetting {
 enum MarkdownOpensInSetting {
   MARKDOWN_OPENS_IN_SETTING_UNSPECIFIED = 0;
   MARKDOWN_OPENS_IN_SETTING_RENDERED = 1; // Rendered
+  MARKDOWN_OPENS_IN_SETTING_LIVE = 4; // Live
   MARKDOWN_OPENS_IN_SETTING_SPLIT = 2; // Split
   MARKDOWN_OPENS_IN_SETTING_SOURCE = 3; // Source
 }
@@ -363,7 +369,7 @@ enum SandboxingNewSpacesRunInSetting {
   SANDBOXING_NEW_SPACES_RUN_IN_SETTING_PRIVATE_VM = 4; // Private VM
 }
 
-// My usual network choice: Preselected network when adding a sandbox to a new space; Each kind's preset: the kind's own, Internet and your Mac's ports in the Mac sandbox, Internet in Docker and a Private VM.
+// Usual network: Preselected network when adding a sandbox to a new space; Each kind's preset: the kind's own, Internet and your Mac's ports in the Mac sandbox, Internet in Docker and a Private VM.
 enum SandboxingUsualNetworkSetting {
   SANDBOXING_USUAL_NETWORK_SETTING_UNSPECIFIED = 0;
   SANDBOXING_USUAL_NETWORK_SETTING_ASK = 1; // Each kind's preset

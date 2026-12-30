@@ -2,6 +2,7 @@ package ui
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"gioui.org/op/paint"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -37,20 +39,20 @@ func (u *UI) AskQuitAndStop(stop func(everywhere, afterMoves bool)) {
 	var rows []uiview.ConfirmRow
 	working := 0
 	add := func(ag core.Agent, where string) {
-		what := "idle"
+		what := stopIdle
 		switch ag.Status {
 		case core.Working:
-			what, working = "working", working+1
+			what, working = stopWorking, working+1
 		case core.Blocked:
-			what, working = "waiting for you", working+1
+			what, working = stopWaiting, working+1
 		case core.Done:
-			what = "done"
+			what = stopDone
 		}
 		name := u.state.AgentTitle(ag.ID)
 		if wt, ok := u.state.Worktree(ag.WorktreeID); ok {
 			name += " in " + wt.DisplayName()
 		}
-		rows = append(rows, uiview.ConfirmRow{Id: string(ag.ID), Name: name + where, What: what})
+		rows = append(rows, uiview.ConfirmRow{Id: string(ag.ID), Name: name + where, What: what, Prose: true})
 	}
 	for _, ag := range agents {
 		add(ag, "")
@@ -80,12 +82,15 @@ func (u *UI) AskQuitAndStop(stop func(everywhere, afterMoves bool)) {
 			title = "Stop " + kit.Plural(shells, "shell tab", "shell tabs") + " and quit bento?"
 			action = "Stop " + kit.Plural(shells, "Shell Tab", "Shell Tabs") + " and Quit"
 		}
+		cols, list := stopRows(quitStopHoldRows(rows, agents, run), len(agents), shells)
 		u.OpenConfirm(uiview.ConfirmSpec{
-			Title:   title,
-			Message: "They'd go on after a quit." + lostLine(working, busy) + shellsToo(len(agents), shells) + quitStopHoldsLines(run, waits),
-			List:    quitStopHoldRows(rows, agents, run),
-			Action:  action,
-			Do:      holdsFirst(false),
+			Title:    title,
+			Message:  strings.TrimSpace(lostLine(working, busy)+" Quit alone leaves them running.") + quitStopHoldsLines(run, waits),
+			Cols:     cols,
+			Rows:     list,
+			Action:   action,
+			Do:       holdsFirst(false),
+			Restores: lostLine(working, busy) == "",
 		})
 		return
 	}
@@ -102,21 +107,24 @@ func (u *UI) AskQuitAndStop(stop func(everywhere, afterMoves bool)) {
 		}
 		add(ag, " on "+where)
 	}
-	msg := "Every quit leaves them running." + lostLine(working, busy)
+	msg := strings.TrimSpace(lostLine(working, busy) + " Quit alone leaves them running.")
 	action := "Stop on This Mac"
 	if len(agents) == 0 && shells == 0 {
 		action = "Quit"
 	}
+	cols, list := stopRows(quitStopHoldRows(rows, append(agents, remote...), run), len(agents)+len(remote), shells)
 	u.OpenConfirm(uiview.ConfirmSpec{
 		Title:       "Stop agents and quit bento?",
-		Message:     msg + shellsToo(len(agents)+len(remote), shells) + quitStopHoldsLines(run, waits),
-		List:        quitStopHoldRows(rows, append(agents, remote...), run),
+		Message:     msg + quitStopHoldsLines(run, waits),
+		Cols:        cols,
+		Rows:        list,
 		Action:      action,
 		Do:          holdsFirst(false),
 		Other:       "Stop Everywhere",
 		OtherLine:   "Stop Everywhere stops " + kit.Plural(len(remote), "agent", "agents") + " on " + strings.Join(places, ", ") + " too.",
 		OtherDo:     holdsFirst(true),
 		OtherBeside: true,
+		Restores:    lostLine(working, busy) == "",
 	})
 }
 
@@ -127,14 +135,14 @@ func quitStopHoldRows(rows []uiview.ConfirmRow, listed []core.Agent, run []core.
 			i = slices.IndexFunc(listed, func(l core.Agent) bool { return l.ID == h.Agent })
 		}
 		if i >= 0 && i < len(rows) {
-			rows[i].What = h.What
+			rows[i].What = uiview.UpperFirst(h.What)
 			continue
 		}
 		id := string(h.Agent)
 		if id == "" {
 			id = string(h.ID)
 		}
-		rows = append(rows, uiview.ConfirmRow{Id: id, Name: h.Name, What: h.What})
+		rows = append(rows, uiview.ConfirmRow{Id: id, Name: h.Name, What: uiview.UpperFirst(h.What), Prose: true})
 	}
 	return rows
 }
@@ -169,23 +177,38 @@ func holdsFirstLine(run []core.QuitHold) string {
 func lostLine(working, busy int) string {
 	switch {
 	case working > 0 && busy > 0:
-		return " A turn in progress and a running command stop with them and can't be brought back."
+		return "A turn in progress and a running command are lost for good."
 	case working > 0:
-		return " A turn in progress stops with its agent and can't be brought back."
+		return "A turn in progress is lost for good."
 	case busy > 0:
-		return " A running command stops with its shell tab and can't be brought back."
+		return "A running command is lost for good."
 	}
 	return ""
 }
 
-func shellsToo(agents, shells int) string {
-	switch {
-	case shells == 0 || agents == 0:
-		return ""
-	case shells == 1:
-		return " 1 shell tab on this Mac and what runs in it stop too."
+const (
+	stopWorking = "Working"
+	stopWaiting = "Waiting for you"
+	stopDone    = "Done"
+	stopIdle    = "Idle"
+)
+
+func stopRows(rows []uiview.ConfirmRow, agents, shells int) ([]asksheet.Col, []uiview.ConfirmRow) {
+	rows, folded := byKind(rows, stopWorking, stopWaiting)
+	if shells > 0 && agents > 0 {
+		row := uiview.ConfirmRow{Id: "shells", Name: kit.Plural(shells, "shell tab", "shell tabs") + " on this Mac", What: "What runs in them stops too", Prose: true}
+		if shells == 1 {
+			row.What = "What runs in it stops too"
+		}
+		if folded {
+			row.Name, row.Count, row.Cells = "Shell tabs on this Mac", strconv.Itoa(shells), []asksheet.Cell{}
+		}
+		rows = append(rows, row)
 	}
-	return " " + kit.Plural(shells, "shell tab", "shell tabs") + " on this Mac and what runs in them stop too."
+	if !folded {
+		return nil, rows
+	}
+	return []asksheet.Col{{}}, rows
 }
 
 func (u *UI) layoutStoppingAll(gtx layout.Context) {

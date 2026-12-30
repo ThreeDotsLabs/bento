@@ -35,7 +35,7 @@ func (s *State) PanesAskingAlike(pane ID) []ID {
 	}
 	key := PendingKey(p.Sandbox.Pending)
 	out := []ID{pane}
-	eachPane(sp, func(q *Pane) {
+	s.eachPaneOrTry(sp, func(q *Pane) {
 		if q.ID != pane && q.Sandbox.Phase == PhaseNeedsGrant && len(q.Sandbox.Pending) > 0 && PendingKey(q.Sandbox.Pending) == key {
 			out = append(out, q.ID)
 		}
@@ -51,6 +51,13 @@ func eachPane(sp *Space, f func(*Pane)) {
 				f(&t.Panes[k])
 			}
 		}
+	}
+}
+
+func (s *State) eachPaneOrTry(sp *Space, f func(*Pane)) {
+	eachPane(sp, f)
+	if t, ok := s.SandboxTryOf(sp.ID); ok && t.Going() {
+		f(t.Pane())
 	}
 }
 
@@ -112,7 +119,7 @@ func (a *applier) settleWaitingStarts(skip []ID) {
 	var settled []ID
 	for i := range a.s.Spaces {
 		sp := &a.s.Spaces[i]
-		eachPane(sp, func(p *Pane) {
+		a.s.eachPaneOrTry(sp, func(p *Pane) {
 			if p.Sandbox.Phase != PhaseNeedsGrant || len(p.Sandbox.Pending) == 0 || slices.Contains(skip, p.ID) {
 				return
 			}

@@ -423,6 +423,9 @@ func (d *desk) show() {
 
 func (d *desk) markLocked(k keeps) helper.Mark {
 	m := helper.Mark{Head: d.headLocked(k), Open: d.port.OpenBento}
+	if line := core.AgentsStopWords(k.working, d.system); line != "" {
+		m.Rows = append(m.Rows, helper.MarkRow{Text: line})
+	}
 	byRow := func(a, b helper.KeptState) int { return cmp.Or(cmp.Compare(a.Row, b.Row), cmp.Compare(a.Term, b.Term)) }
 	slices.SortFunc(k.failedAgents, byRow)
 	for _, st := range k.failedAgents {

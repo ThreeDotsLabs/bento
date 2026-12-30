@@ -78,7 +78,7 @@ func (u *Kit) QuietControl(gtx layout.Context, c *widget.Clickable, id string, c
 	m := op.Record(gtx.Ops)
 	dims := c.Layout(gtx, Labelled(id, content))
 	call := m.Stop()
-	x, y := gtx.Dp(theme.PadSmall), gtx.Dp(2)
+	x, y := QuietRoom(gtx)
 	around := image.Rect(-x, -y, dims.Size.X+x, dims.Size.Y+y)
 	if held, over := u.Held(c, id), c.Hovered(); held || over {
 		FillRoundRectAt(gtx, around, ToolFill(false, held), ButtonRadius(gtx))
@@ -88,6 +88,30 @@ func (u *Kit) QuietControl(gtx layout.Context, c *widget.Clickable, id string, c
 	}
 	call.Add(gtx.Ops)
 	return dims
+}
+
+func QuietRoom(gtx layout.Context) (x, y int) {
+	return gtx.Dp(theme.PadSmall), gtx.Dp(2)
+}
+
+func (u *Kit) QuietButton(gtx layout.Context, c *widget.Clickable, id string, content layout.Widget) layout.Dimensions {
+	return u.Ringed(gtx, c, ButtonRadius(gtx), func(gtx layout.Context) layout.Dimensions {
+		return c.Layout(gtx, Labelled(id, func(gtx layout.Context) layout.Dimensions {
+			x, y := QuietRoom(gtx)
+			m := op.Record(gtx.Ops)
+			off := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+			dims := content(gtx)
+			off.Pop()
+			call := m.Stop()
+			dims.Size = dims.Size.Add(image.Pt(2*x, 2*y))
+			dims.Baseline += y
+			if held, over := u.Held(c, id), c.Hovered(); held || over {
+				FillRoundRect(gtx, dims.Size, ToolFill(false, held), ButtonRadius(gtx))
+			}
+			call.Add(gtx.Ops)
+			return dims
+		}))
+	})
 }
 
 func (u *Kit) InputBox(gtx layout.Context, border Colour, content layout.Widget) layout.Dimensions {
@@ -146,9 +170,15 @@ func (u *Kit) TextTip(gtx layout.Context, id, text string, w layout.Widget) layo
 	t := u.Tip(id)
 	dims := u.HoverArea(gtx, t, w)
 	if t.Showing(gtx.Now) && u.modalOf() == "" {
-		u.TooltipBox(gtx, "tooltip:"+id, dims.Size, TipAbove, 320, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, text).Layout)
+		u.TooltipBox(gtx, "tooltip:"+id, dims.Size, TipAbove, 320, u.TipText(text))
 	}
 	return dims
+}
+
+func (u *Kit) TipText(text string) layout.Widget {
+	l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, text)
+	l.MaxLines, l.LineHeightScale = 0, theme.Leading
+	return l.Layout
 }
 
 func (u *Kit) ClickRow(gtx layout.Context, c *widget.Clickable, id string, selected bool, height unit.Dp, content layout.Widget) layout.Dimensions {

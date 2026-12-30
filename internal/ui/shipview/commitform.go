@@ -50,6 +50,12 @@ func tickedNew(wt core.Worktree, ch gitdiff.Changes) int {
 	return n
 }
 
+const (
+	NothingToCommit   = "Nothing to commit"
+	WriteMessageFirst = "Write a message first"
+	CommitRunning     = "A commit is running in this worktree"
+)
+
 func openHere(u *ShipView, ch gitdiff.Changes) gitdiff.Unfinished {
 	if u.State().Settings.ChangesStaged {
 		return ""
@@ -58,13 +64,25 @@ func openHere(u *ShipView, ch gitdiff.Changes) gitdiff.Unfinished {
 }
 
 func (v *CommitView) blocked(u *ShipView, wt core.Worktree, ch gitdiff.Changes) string {
+	_, why := u.CommitTakes(wt, ch, v.Message.Text())
+	return why
+}
+
+func (u *ShipView) CommitTakes(wt core.Worktree, ch gitdiff.Changes, message string) (files int, why string) {
+	if files = tickedCount(wt, ch); u.State().Settings.ChangesStaged && wt.Changes.Pinned == nil {
+		files = stagedFiles(ch)
+	}
+	return files, commitBlocked(u, wt, ch, message)
+}
+
+func commitBlocked(u *ShipView, wt core.Worktree, ch gitdiff.Changes, message string) string {
 	switch {
 	case openHere(u, ch) != "":
 		return fmt.Sprintf("A %s is open here", ch.Open)
 	case len(ch.Files) == 0:
-		return "Nothing to commit"
-	case strings.TrimSpace(v.Message.Text()) == "":
-		return "Write a message first"
+		return NothingToCommit
+	case strings.TrimSpace(message) == "":
+		return WriteMessageFirst
 	case u.State().Settings.ChangesStaged:
 		if stagedFiles(ch) == 0 {
 			return "Nothing is staged"
@@ -113,13 +131,27 @@ func (v *CommitView) request(u *ShipView, wt core.Worktree, ch gitdiff.Changes, 
 		u.Sink().Push(core.SetCommitFormHidden{Hidden: false})
 	}
 	if why := v.blocked(u, wt, ch); why != "" {
-		if strings.TrimSpace(v.Message.Text()) == "" {
+		if why == WriteMessageFirst {
 			v.FocusMessage = true
 		}
 		return
 	}
 	v.pushMessage(u, wt)
 	u.Sink().Push(core.RequestCommit{WorktreeID: wt.ID, Push: push})
+}
+
+func (u *ShipView) CommitFormWhy(wt core.Worktree) string {
+	if wt.Changes.Committing() {
+		return CommitRunning
+	}
+	var ch gitdiff.Changes
+	if u.Changes() != nil {
+		read := false
+		if ch, read = u.Changes().Changes(wt.ID); !read {
+			return "bento hasn't read the changes of " + wt.DisplayName() + " yet"
+		}
+	}
+	return u.Commit.blocked(u, wt, ch)
 }
 
 func (u *ShipView) CommitFromForm(wt core.Worktree, push bool) {
@@ -184,9 +216,9 @@ func (v *CommitView) runRows(u *ShipView, gtx layout.Context, wt core.Worktree) 
 					if run.Output == "" {
 						return layout.Dimensions{}
 					}
-					label := "▸ Show output"
+					label := "Show the Whole Log"
 					if v.runOutputShown(run) {
-						label = "▾ Hide output"
+						label = "Hide the Log"
 					}
 					return u.Link(gtx, &v.Run.output, "commit:output", label)
 				}),
@@ -368,6 +400,10 @@ func (u *ShipView) chordButtonKind(gtx layout.Context, c *widget.Clickable, id, 
 }
 
 func (u *ShipView) ChordContent(label, hint string, kind kit.ButtonKind, size kit.ButtonSize) func(ink color.NRGBA) layout.Widget {
+	return u.wideChordContent(label, hint, kind, size, 0)
+}
+
+func (u *ShipView) wideChordContent(label, hint string, kind kit.ButtonKind, size kit.ButtonSize, spare int) func(ink color.NRGBA) layout.Widget {
 	text := kit.ButtonText(size)
 	return func(ink color.NRGBA) layout.Widget {
 		chord := theme.TextDim
@@ -379,7 +415,9 @@ func (u *ShipView) ChordContent(label, hint string, kind kit.ButtonKind, size ki
 		}
 		return func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+				spareRoom(spare/2),
 				layout.Rigid(u.Label(theme.FontUIMedium, text, ink, label).Layout),
+				spareRoom(spare-spare/2),
 				kit.Hspace(uiview.ButtonHintGap),
 				layout.Rigid(u.Label(theme.FontUI, text, chord, hint).Layout),
 			)

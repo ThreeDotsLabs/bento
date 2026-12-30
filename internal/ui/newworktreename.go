@@ -6,6 +6,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/worktreename"
 )
 
@@ -84,7 +85,13 @@ func (u *UI) followName(gtx *layout.Context, f *taskField) {
 	if f.cont != nil && f.cont.sub && f.cont.from.Branch != "" {
 		prefix = f.cont.from.Branch + "-"
 	}
-	name := prefix + u.nameTask(text, func(b string) bool { return f.taken[prefix+b] })
+	taken := func(b string) bool { return f.taken[prefix+b] }
+	var name string
+	if f.first.branch != "" && text == f.first.filled {
+		name = prefix + core.BranchFromWords([]string{f.first.branch}, taken)
+	} else {
+		name = prefix + u.nameTask(text, taken)
+	}
 	f.named, f.namedFrom = name, text
 	if f.branch.Text() != name {
 		f.branch.SetText(name)

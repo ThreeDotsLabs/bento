@@ -23,20 +23,17 @@ func (u *SettingsView) opencodeGroup(gtx layout.Context) []layout.FlexChild {
 		p.sel, p.adding, p.types, p.testAllShown, p.sheet = own, false, false, false, ""
 	}
 	ownSel := p.sel == own && !p.adding && !p.testAllShown
-	children := []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return accountListCell(gtx, layout.Inset{Top: 9, Bottom: 5, Left: 12, Right: 12}, u.Area("account-group:"+core.AgentOpencode.Name(), u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, core.AgentOpencode.Display()).Layout))
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	rows := []layout.Widget{
+		func(gtx layout.Context) layout.Dimensions {
 			note := u.detailNote("For providers without a bento account; bento doesn't count spending here.")
 			if names := ownSignInNames(u.OwnSignIns(own)); names != "" {
 				note = u.Area("opencode-own:connected", u.detailNote(names))
 			}
 			if u.SignInProblem(own) != "" {
-				note = u.Area("opencode-own:not-signed-in", u.detailNoteInk(OpencodeNotSignedIn, uiview.SbAmber()))
+				note = u.Area("opencode-own:not-signed-in", u.detailNoteInk(uiview.UpperFirst(OpencodeNotSignedIn), StateWaits()))
 			}
 			return u.opencodeRow(gtx, &p.ocOwn, own, core.OpencodeOwnSignInName, "", "", ownSel, note)
-		}),
+		},
 	}
 	for _, prov := range core.Providers {
 		def, hasDef := u.State().DefaultProviderAccount(prov)
@@ -53,21 +50,21 @@ func (u *SettingsView) opencodeGroup(gtx layout.Context) []layout.FlexChild {
 			if hasDef && def.ID == a.ID {
 				right = "default for " + prov.Display()
 			}
-			also := "also " + a.Agent.Display() + "'s · "
-			meter := u.accountMeterLine(a)
+			also := "Also " + a.Agent.Display() + "'s. "
+			meter := u.accountStandLine(a)
 			selected := p.sel == a.ID && !p.adding && !p.testAllShown
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 				line := func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, also).Layout),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, also).Layout),
 						layout.Flexed(1, meter),
 					)
 				}
 				return u.opencodeRow(gtx, c, a.ID, a.Name, u.AccountKindTag(a), right, selected, line)
-			}))
+			})
 		}
 	}
-	return children
+	return u.accountListGroup("account-group:"+core.AgentOpencode.Name(), core.AgentOpencode.Display(), false, rows)
 }
 
 func (u *SettingsView) opencodeRow(gtx layout.Context, c *widget.Clickable, id core.ID, name, tag, right string, selected bool, meter layout.Widget) layout.Dimensions {
@@ -77,13 +74,13 @@ func (u *SettingsView) opencodeRow(gtx layout.Context, c *widget.Clickable, id c
 				return layout.Background{}.Layout(gtx,
 					func(gtx layout.Context) layout.Dimensions { return u.accountRowGround(gtx, c, selected) },
 					func(gtx layout.Context) layout.Dimensions {
-						return accountListCell(gtx, layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 8}, func(gtx layout.Context) layout.Dimensions {
+						return accountRowCell(gtx, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 										layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, name).Layout),
 										kit.Hspace(8),
-										layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, tag).Layout),
+										layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, tag).Layout),
 										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 											if right == "" {
 												return layout.Dimensions{}

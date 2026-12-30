@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"gioui.org/io/key"
-	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -33,7 +32,7 @@ const partFeedback = "Share Feedback"
 const feedbackID = "feedback"
 
 const (
-	feedbackPad        unit.Dp = 22
+	feedbackPad        unit.Dp = kit.TabEdge
 	feedbackMost       unit.Dp = 1180
 	feedbackTwoColumns unit.Dp = 720
 	feedbackRail       unit.Dp = 290
@@ -76,13 +75,15 @@ func (u *UI) drawFeedback(gtx layout.Context) layout.Dimensions {
 		v.focus = true
 	}
 	v.signedIn = signedIn
+	kit.Fill(gtx, theme.Bg)
+	gtx = kit.OnPane(gtx)
 	form := signedIn && !posted
 	u.focusFeedback(gtx, form)
 	switch {
 	case posted:
-		return u.feedbackMiddle(gtx, u.feedbackThanks)
+		return u.feedbackPage(gtx, u.feedbackThanks)
 	case !signedIn:
-		return u.feedbackMiddle(gtx, u.feedbackSignedOut)
+		return u.feedbackPage(gtx, u.feedbackSignedOut)
 	}
 	u.feedbackTick(gtx)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -91,13 +92,10 @@ func (u *UI) drawFeedback(gtx layout.Context) layout.Dimensions {
 	)
 }
 
-func (u *UI) feedbackMiddle(gtx layout.Context, w layout.Widget) layout.Dimensions {
-	return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min = image.Point{}
+func (u *UI) feedbackPage(gtx layout.Context, w layout.Widget) layout.Dimensions {
+	return u.MaterialList(gtx, &u.fb.body, 1, func(gtx layout.Context, _ int) layout.Dimensions {
 		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(feedbackNarrow)+2*gtx.Dp(feedbackPad))
-		return u.MaterialList(gtx, &u.fb.body, 1, func(gtx layout.Context, _ int) layout.Dimensions {
-			return layout.UniformInset(feedbackPad).Layout(gtx, w)
-		})
+		return layout.Inset{Left: feedbackPad, Right: feedbackPad, Top: kit.TabTop, Bottom: kit.TabFoot}.Layout(gtx, w)
 	})
 }
 
@@ -105,20 +103,19 @@ func (u *UI) feedbackForm(gtx layout.Context) layout.Dimensions {
 	v := &u.fb
 	room := gtx.Constraints.Max
 	return u.MaterialList(gtx, &v.body, 1, func(gtx layout.Context, _ int) layout.Dimensions {
-		side := max((room.X-gtx.Dp(feedbackMost))/2, 0)
 		m := op.Record(gtx.Ops)
 		g := gtx
 		pad := gtx.Dp(feedbackPad)
-		w := max(room.X-2*side-2*pad, 1)
+		w := max(min(room.X, gtx.Dp(feedbackMost))-2*pad, 1)
 		g.Constraints = layout.Constraints{Min: image.Pt(w, 0), Max: image.Pt(w, 1<<20)}
 		two := w >= gtx.Dp(feedbackTwoColumns)
 		text := max(room.Y-v.rest, gtx.Dp(feedbackTextMin))
 		var left int
 		dims := layout.Flex{Axis: layout.Vertical}.Layout(g,
 			layout.Rigid(u.feedbackHead),
-			kit.Vspace(10),
+			kit.Vspace(12),
 			layout.Rigid(u.feedbackPublic),
-			kit.Vspace(14),
+			kit.Vspace(16),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				write := func(gtx layout.Context) layout.Dimensions {
 					d := u.feedbackWriting(gtx, text)
@@ -145,13 +142,13 @@ func (u *UI) feedbackForm(gtx layout.Context) layout.Dimensions {
 			}),
 		)
 		call := m.Stop()
-		top := gtx.Dp(12)
-		rest := gtx.Dp(12+10+14+14) + v.headH + left - text
+		top := gtx.Dp(kit.TabTop)
+		rest := gtx.Dp(kit.TabTop+12+16+14) + v.headH + left - text
 		if rest != v.rest {
 			v.rest = rest
 			u.WakeAt(gtx.Now)
 		}
-		defer op.Offset(image.Pt(side+pad, top)).Push(gtx.Ops).Pop()
+		defer op.Offset(image.Pt(pad, top)).Push(gtx.Ops).Pop()
 		call.Add(gtx.Ops)
 		return layout.Dimensions{Size: image.Pt(room.X, dims.Size.Y+top+gtx.Dp(14))}
 	})
@@ -164,17 +161,67 @@ func (v *feedbackView) linesOpen() bool {
 
 func (u *UI) feedbackPublic(gtx layout.Context) layout.Dimensions {
 	bold, rest := core.FeedbackPublicWords(u.feedbackLogin())
-	d := u.BoxPadded(gtx, theme.BorderLight, theme.Surface, 10, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Flexed(1, u.feedbackLine("public", u.icons.Page, theme.TextDim, bold, rest)),
-			kit.Hspace(12),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.LinkSized(gtx, &u.fb.btn.write, feedbackID+":write-on-github", "Write It on GitHub ↗", theme.TextSizeNote)
-			}),
-		)
+	d := kit.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: 11, Bottom: 11, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return kit.SmallIconColour(gtx, kit.NamedIcon("globe"), 18, theme.TextDim)
+					})
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(u.feedbackSentence("public", bold, rest)),
+						kit.Vspace(2),
+						layout.Rigid(u.Area(feedbackID+":never", u.NoteColour(u.feedbackNever(), theme.TextDim))),
+					)
+				}),
+				kit.Hspace(16),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.LinkSized(gtx, &u.fb.btn.write, feedbackID+":write-on-github", "Write It on GitHub ↗", theme.TextSizeNote)
+				}),
+			)
+		})
 	})
 	u.fb.headH += d.Size.Y
 	return d
+}
+
+func (u *UI) feedbackNever() string {
+	if draft := u.feedbackNow(); u.feedbackSignedIn() && len(draft.Files()) > 0 {
+		return "bento adds no names, prompts, terminals or code. A picture shows whatever is in it."
+	}
+	return "Never sent: space, repo, branch or file names, prompts, terminals, or code."
+}
+
+func (u *UI) feedbackSentence(id, bold, rest string) layout.Widget {
+	title, text := feedbackTitled(bold, rest)
+	return kit.LabelledBox(feedbackID+":line-"+id, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				l := u.Label(theme.FontUIBold, theme.TextSize, theme.Text, title)
+				l.MaxLines, l.LineHeightScale = 0, theme.Leading
+				return l.Layout(gtx)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if text == "" {
+					return layout.Dimensions{}
+				}
+				return layout.Inset{Top: 1}.Layout(gtx, u.NoteColour(text, theme.Text))
+			}),
+		)
+	})
+}
+
+func feedbackTitled(bold, rest string) (title, text string) {
+	if strings.HasPrefix(rest, ",") {
+		return bold + rest, ""
+	}
+	rest = strings.TrimSpace(rest)
+	if word, _, _ := strings.Cut(rest, " "); strings.ContainsAny(word, "-0123456789…") {
+		return strings.TrimSuffix(bold, ":"), rest
+	}
+	return strings.TrimSuffix(bold, ":"), uiview.UpperFirst(rest)
 }
 
 func (u *UI) feedbackPresses(gtx layout.Context) (ended bool) {
@@ -327,27 +374,20 @@ func feedbackSearchURL(title string) string {
 
 func (u *UI) feedbackHead(gtx layout.Context) layout.Dimensions {
 	v := &u.fb
-	sub := core.FeedbackRepo
+	sub := "An issue on " + core.FeedbackRepo + "."
 	if d := u.state.Feedback; d != nil && (v.waited || d.By != "") {
-		sub = d.FromWhen(gtx.Now)
+		sub = uiview.UpperFirst(d.FromWhen(gtx.Now)) + "."
 	}
-	d := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Rigid(kit.LabelledBox(feedbackID+":title", u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, core.FeedbackTabTitle).Layout)),
-		kit.Hspace(8),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, sub)
-			l.MaxLines, l.Truncator = 1, "…"
-			return kit.LabelledBox(feedbackID+":from", l.Layout)(gtx)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			v.more.Area.Activation = pointer.ButtonPrimary
-			v.more.Area.AbsolutePosition = true
-			return v.more.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.IconButton(gtx, &v.btn.more, feedbackID+":more", u.icons.More, false, 24)
-			}, u.feedbackMoreMenu)
-		}),
-		layout.Rigid(u.feedbackClose),
-	)
+	d := kit.LabelledBox(feedbackID+":from", func(gtx layout.Context) layout.Dimensions {
+		return u.TabHeadView(gtx, kit.TabHead{ID: feedbackID, Title: core.FeedbackTabTitle, Lead: sub, Actions: func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return v.more.MoreButton(&u.Menus, gtx, &v.btn.more, feedbackID+":more", kit.ButtonRegular, u.feedbackMoreMenu)
+				}),
+				layout.Rigid(u.feedbackClose),
+			)
+		}})
+	})(gtx)
 	v.headH = d.Size.Y
 	return d
 }
@@ -376,9 +416,13 @@ func (u *UI) feedbackMoreMenu() []menus.MenuItem {
 
 func (u *UI) feedbackIssuesItem() menus.MenuItem {
 	login := u.feedbackLogin()
-	return menus.MenuItem{Id: "feedback-issues", Label: core.FeedbackIssuesLabel(login), Disabled: login == "", Action: func() {
+	why := ""
+	if login == "" {
+		why = "not signed in to GitHub"
+	}
+	return menus.MenuItem{Id: "feedback-issues", Label: core.FeedbackIssuesLabel(login), Action: func() {
 		u.sink.Push(core.OpenURL{URL: core.FeedbackIssuesURL(login)})
-	}}
+	}}.Unless(why)
 }
 
 func (u *UI) feedbackWriting(gtx layout.Context, text int) layout.Dimensions {
@@ -446,7 +490,7 @@ func (u *UI) feedbackPictures(gtx layout.Context) layout.Dimensions {
 		rows = append(rows, kit.Vspace(6), layout.Rigid(u.Area(feedbackID+":picture-problem", u.Label(theme.FontUI, theme.TextSizeNote, theme.Danger, v.problem).Layout)))
 	}
 	if !u.feedbackNowWaits() {
-		rows = append(rows, kit.Vspace(8), layout.Rigid(u.Area(feedbackID+":agents", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Or ask an agent to draft it. Only you can post.").Layout)))
+		rows = append(rows, kit.Vspace(8), layout.Rigid(u.Area(feedbackID+":agents", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "An agent can draft it for you. Only you can post.").Layout)))
 	}
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 	if remove != "" {
@@ -501,38 +545,25 @@ func (u *UI) feedbackWriteOrPreview(gtx layout.Context, text string, height int)
 	if wp.Tabs[1].Clicked(gtx) {
 		wp.Preview = true
 	}
-	u.ChoicesIn(gtx, wp.Tabs[:], kit.ChosenOf(!wp.Preview, wp.Preview), kit.ArrowChooses)
 	id := feedbackID + ":text"
-	tab := func(i int, label string, on bool) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return wp.Tabs[i].Layout(gtx, kit.Labelled(id+":"+strings.ToLower(label), func(gtx layout.Context) layout.Dimensions {
-				c, f := theme.TextDim, theme.FontUI
-				if on {
-					c, f = theme.Text, theme.FontUIMedium
-				}
-				dims := layout.Inset{Right: theme.Pad + theme.PadSmall, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.RingedLine(gtx, &wp.Tabs[i], u.Label(f, theme.TextSizeSmall, c, label).Layout)
-				})
-				if on {
-					kit.FillRectAt(gtx, image.Rect(0, dims.Size.Y-2, dims.Size.X-gtx.Dp(theme.Pad+theme.PadSmall), dims.Size.Y), theme.Accent)
-				}
-				return dims
-			}))
-		})
-	}
 	tabs, tabsH := record(gtx, func(gtx layout.Context) layout.Dimensions {
+		on := 0
+		if wp.Preview {
+			on = 1
+		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			tab(0, "Write", !wp.Preview),
-			tab(1, "Preview", wp.Preview),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.SegmentedBar(gtx, id, []*widget.Clickable{&wp.Tabs[0], &wp.Tabs[1]}, []string{"Write", "Preview"}, []string{"write", "preview"}, on)
+			}),
 			layout.Flexed(1, layout.Spacer{}.Layout),
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Markdown").Layout),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Markdown works here.").Layout),
 		)
 	})
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, tabsH)}
 		}),
-		kit.Vspace(theme.PadSmall),
+		kit.Vspace(theme.Pad),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if !wp.Preview {
 				return u.feedbackFields(gtx, height)
@@ -540,7 +571,7 @@ func (u *UI) feedbackWriteOrPreview(gtx layout.Context, text string, height int)
 			gtx.Constraints.Min.Y = height
 			return u.Box(gtx, theme.BorderLight, theme.Bg, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return layout.UniformInset(theme.Pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					if strings.TrimSpace(text) == "" {
 						return u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "Nothing to preview").Layout(gtx)
 					}
@@ -559,7 +590,7 @@ func (u *UI) feedbackFields(gtx layout.Context, height int) layout.Dimensions {
 	u.TextField(&v.text, uiview.AreaPane)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.Box(gtx, u.fieldBorder(gtx, &v.title), color.NRGBA{}, func(gtx layout.Context) layout.Dimensions {
+			return u.Box(gtx, u.fieldBorder(gtx, &v.title), kit.WellFill(gtx), func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						es := u.Editor(&v.title, "Title")
@@ -573,7 +604,7 @@ func (u *UI) feedbackFields(gtx layout.Context, height int) layout.Dimensions {
 						}
 						c := theme.TextDim
 						if n >= core.FeedbackTitleMax {
-							c = theme.CautionInk
+							c = uiview.SbAmber()
 						}
 						return layout.Inset{Left: 8}.Layout(gtx, kit.LabelledBox(feedbackID+":title-count", u.Label(theme.FontUI, theme.TextSizeSmall, c, fmt.Sprintf("%d/%d", n, core.FeedbackTitleMax)).Layout))
 					}),
@@ -584,7 +615,7 @@ func (u *UI) feedbackFields(gtx layout.Context, height int) layout.Dimensions {
 		kit.Vspace(8),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = height, height
-			return u.Box(gtx, u.fieldBorder(gtx, &v.text), color.NRGBA{}, func(gtx layout.Context) layout.Dimensions {
+			return u.Box(gtx, u.fieldBorder(gtx, &v.text), kit.WellFill(gtx), func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 				es := u.Editor(&v.text, "What went wrong, what's confusing, or what you wish bento did")
 				es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontUI, theme.TextSize, theme.Text, theme.TextFaint, theme.TextSelection
@@ -636,12 +667,16 @@ func (u *UI) feedbackSimilar(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 4}.Layout(gtx, kit.LabelledBox(feedbackID+":similar-none", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Nothing similar now.").Layout))
 		}))
 	}
+	number := 0
+	for _, is := range found.Issues {
+		number = max(number, u.TextWidth(gtx, theme.FontUI, theme.TextSizeNote, fmt.Sprintf("#%d", is.Number)))
+	}
 	for i, is := range found.Issues {
 		if i >= len(v.similar) {
 			break
 		}
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.feedbackSimilarRow(gtx, &v.similar[i], i, is, gtx.Now)
+			return u.feedbackSimilarRow(gtx, &v.similar[i], number, is, gtx.Now)
 		}))
 	}
 	dims := layout.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -652,7 +687,7 @@ func (u *UI) feedbackSimilar(gtx layout.Context) layout.Dimensions {
 	return dims
 }
 
-func (u *UI) feedbackSimilarRow(gtx layout.Context, c *widget.Clickable, i int, is forge.IssueSummary, now time.Time) layout.Dimensions {
+func (u *UI) feedbackSimilarRow(gtx layout.Context, c *widget.Clickable, number int, is forge.IssueSummary, now time.Time) layout.Dimensions {
 	id := fmt.Sprintf("%s:similar:%d", feedbackID, is.Number)
 	return c.Layout(gtx, kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: 3, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -667,7 +702,10 @@ func (u *UI) feedbackSimilarRow(gtx layout.Context, c *widget.Clickable, i int, 
 					return layout.Dimensions{Size: image.Pt(d, d)}
 				}),
 				kit.Hspace(8),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, fmt.Sprintf("#%d", is.Number)).Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = number
+					return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, fmt.Sprintf("#%d", is.Number)).Layout(gtx)
+				}),
 				kit.Hspace(6),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					l := u.Label(theme.FontUI, theme.TextSizeNote, title, is.Title)
@@ -693,7 +731,7 @@ func similarFacts(is forge.IssueSummary, now time.Time) string {
 	if at.IsZero() {
 		return comments
 	}
-	return comments + " · " + agoWords(now.Sub(at), at)
+	return comments + ", " + agoWords(now.Sub(at), at)
 }
 
 func agoWords(d time.Duration, at time.Time) string {
@@ -713,16 +751,17 @@ func (u *UI) feedbackRows(gtx layout.Context) layout.Dimensions {
 	if !u.feedbackSignedIn() {
 		head = "Included in the new issue"
 	}
-	children := append([]layout.FlexChild{
-		layout.Rigid(kit.LabelledBox(feedbackID+":sent", u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.TextDim, head).Layout)),
-		kit.Vspace(4),
-	}, u.feedbackRowList()...)
-	never := "Never sent: space, repo, branch or file names, prompts, terminals, or code."
-	if draft := u.feedbackNow(); u.feedbackSignedIn() && len(draft.Files()) > 0 {
-		never = "bento adds no names, prompts, terminals or code. A picture shows whatever is in it."
-	}
-	children = append(children, kit.Vspace(10), layout.Rigid(u.feedbackWords(feedbackID+":never", theme.TextSizeSmall, never)))
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(kit.LabelledBox(feedbackID+":sent", u.Label(theme.FontUIBold, theme.TextSize, theme.Text, head).Layout)),
+		kit.Vspace(kit.TabSectionFoot),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return kit.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: 8, Bottom: 8, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, u.feedbackRowList()...)
+				})
+			})
+		}),
+	)
 }
 
 func (u *UI) feedbackRowList() []layout.FlexChild {
@@ -751,7 +790,7 @@ func (u *UI) feedbackRowList() []layout.FlexChild {
 	children = append(children, kit.Vspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return uiview.FlowRow(gtx, 4, 0,
 			kit.LabelledBox(feedbackID+":offered", u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.TextDim, "From where you are now").Layout),
-			u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "· not added until you tick it").Layout,
+			u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "(not added until you tick it)").Layout,
 		)
 	}))
 	for i := range v.offered {
@@ -770,13 +809,13 @@ const feedbackRowIn unit.Dp = 24
 
 func (u *UI) feedbackWords(id string, size unit.Sp, words string) layout.Widget {
 	l := u.Label(theme.FontUI, size, theme.TextDim, words)
-	l.MaxLines = 0
+	l.MaxLines, l.LineHeightScale = 0, theme.Leading
 	return kit.LabelledBox(id, l.Layout)
 }
 
 func (u *UI) feedbackTicked(gtx layout.Context, c *widget.Clickable, id, name string, on bool, under ...layout.Widget) layout.Dimensions {
 	children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return u.TickBox(c, id+":tick", on, kit.Words(kit.LabelledBox(id, u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, name).Layout))).Layout(gtx)
+		return u.TickBox(c, id+":tick", on, kit.Words(kit.LabelledBox(id, u.Label(theme.FontUI, theme.TextSize, theme.Text, name).Layout))).Layout(gtx)
 	})}
 	for _, w := range under {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -823,10 +862,11 @@ func (u *UI) feedbackRow(gtx layout.Context, id string, r core.FeedbackRow, ui *
 			u.TextField(&ui.box, uiview.AreaPane)
 			gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, gtx.Dp(feedbackBoxMost))
 			return layout.Inset{Top: 2, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.Box(gtx, u.fieldBorder(gtx, &ui.box), theme.CodeBox, func(gtx layout.Context) layout.Dimensions {
+				return u.Box(gtx, u.fieldBorder(gtx, &ui.box), theme.Bg, func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					es := u.Editor(&ui.box, "")
-					es.Font, es.TextSize, es.Color, es.SelectionColor = theme.FontMono, theme.TextSizeSmall, theme.Text, theme.TextSelection
+					es.Font, es.TextSize, es.Color, es.SelectionColor = theme.FontMono, theme.TextSizeNote, theme.Text, theme.TextSelection
+					es.LineHeightScale = theme.Leading
 					return u.Area(id+":box", es.Layout)(gtx)
 				})
 			})
@@ -852,7 +892,7 @@ func (u *UI) feedbackFoot(gtx layout.Context) layout.Dimensions {
 	}
 	if why := u.feedbackSrc; why != nil && u.state.FeedbackWaits() {
 		if unsaved := why.StateUnsaved(); unsaved != "" {
-			line(u.feedbackLine("unsaved", u.icons.Info, theme.CautionInk, "This draft isn't saved:", " bento couldn't write its state ("+unsaved+"). Copy Report, in ⋯, takes it."))
+			line(u.feedbackNotice("unsaved", "This draft isn't saved:", " bento couldn't write its state ("+unsaved+"). Copy Report, in ⋯, takes it.", "", nil))
 		}
 	}
 	if main := u.feedbackMainLine(); main != nil {
@@ -863,7 +903,16 @@ func (u *UI) feedbackFoot(gtx layout.Context) layout.Dimensions {
 	}
 	return layout.Inset{Left: feedbackPad, Right: feedbackPad, Top: 10, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		kit.FillRectAt(gtx, image.Rect(-gtx.Dp(feedbackPad), -gtx.Dp(10), gtx.Constraints.Max.X+gtx.Dp(feedbackPad), -gtx.Dp(10)+1), theme.BorderLight)
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(feedbackMost-2*feedbackPad))
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, append(lines, layout.Rigid(u.feedbackButtons))...)
+	})
+}
+
+func (u *UI) feedbackNotice(id, bold, rest, said string, actions layout.Widget) layout.Widget {
+	title, text := feedbackTitled(bold, rest)
+	return kit.LabelledBox(feedbackID+":line-"+id, func(gtx layout.Context) layout.Dimensions {
+		return u.NoticeView(gtx, kit.Notice{ID: feedbackID + ":notice-" + id, Kind: kit.NoticeBad, Title: title, Text: text, Raw: said, Actions: actions})
 	})
 }
 
@@ -887,26 +936,20 @@ func (u *UI) feedbackMainLine() layout.Widget {
 	run := u.state.FeedbackRun
 	switch {
 	case run.Failed != nil:
-		w := u.feedbackLine("failed", u.icons.Close, theme.Danger, run.Failed.Bold, run.Failed.Rest)
-		if run.Failed.Said == "" {
-			return w
+		said := ""
+		if run.Failed.Said != "" {
+			said = "GitHub said: " + run.Failed.Said
 		}
-		return func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(w),
-				kit.Vspace(4),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: 22}.Layout(gtx, kit.LabelledBox(feedbackID+":said", u.SaidBy("GitHub", u.SaidLine(run.Failed.Said, 4).Layout)))
-				}),
-			)
-		}
+		return u.feedbackNotice("failed", run.Failed.Bold, run.Failed.Rest, said, nil)
 	case run.Secret != nil:
 		bold, rest := run.Secret.Words()
-		return u.feedbackLine("secret", u.icons.Info, theme.CautionInk, bold, rest)
+		return u.feedbackNotice("secret", bold, rest, "", func(gtx layout.Context) layout.Dimensions {
+			return u.Button(gtx, &u.fb.btn.notSecret, feedbackID+":not-secret", "Not a Secret", false)
+		})
 	}
 	title, body, files := u.feedbackPosted()
 	if bold, rest := core.FeedbackTooLong(title, body); bold != "" {
-		return u.feedbackLine("too-long", u.icons.Close, theme.Danger, bold, rest)
+		return u.feedbackNotice("too-long", bold, rest, "", nil)
 	}
 	if !u.feedbackInBrowser() {
 		return nil
@@ -919,32 +962,14 @@ func (u *UI) feedbackMainLine() layout.Widget {
 
 func (u *UI) feedbackLine(id string, ic *widget.Icon, ink color.NRGBA, bold, rest string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		return kit.LabelledBox(feedbackID+":line-"+id, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Top: 1, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return kit.SmallIconColour(gtx, ic, 16, ink)
-					})
-				}),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					var ws []layout.Widget
-					for _, w := range strings.Fields(bold) {
-						ws = append(ws, u.Label(theme.FontUIBold, theme.TextSizeNote, theme.Text, w).Layout)
-					}
-					for _, w := range strings.Fields(rest) {
-						ws = append(ws, u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, w).Layout)
-					}
-					if strings.HasPrefix(rest, ",") && len(ws) > 0 {
-						n := len(strings.Fields(bold))
-						last, comma := ws[n-1], ws[n]
-						ws = append(append(ws[:n-1:n-1], func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, layout.Rigid(last), layout.Rigid(comma))
-						}), ws[n+1:]...)
-					}
-					return uiview.FlowRow(gtx, 3.5, 2, ws...)
-				}),
-			)
-		})(gtx)
+		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: 1, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return kit.SmallIconColour(gtx, ic, 16, ink)
+				})
+			}),
+			layout.Flexed(1, u.feedbackSentence(id, bold, rest)),
+		)
 	}
 }
 
@@ -1013,9 +1038,6 @@ func (u *UI) feedbackButtons(gtx layout.Context) layout.Dimensions {
 			right = append(right, keyed(&b.cont, "continue", "Continue on GitHub ↗"))
 		}
 	default:
-		if run.Secret != nil {
-			right = append(right, btn(&b.notSecret, "not-secret", "Not a Secret", false), gap)
-		}
 		if why := u.feedbackPostWhy(); why != "" {
 			right = append(right, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.DisabledButton(gtx, feedbackID+":post", feedbackPostLabel, why)
@@ -1051,71 +1073,43 @@ func (u *UI) feedbackPosting(gtx layout.Context) layout.Dimensions {
 }
 
 func (u *UI) feedbackThanks(gtx layout.Context) layout.Dimensions {
-	v := &u.fb
-	b := &v.btn
+	b := &u.fb.btn
 	p := u.state.FeedbackRun.Posted
-	return layout.Inset{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return kit.SmallIconColour(gtx, u.icons.Tick, 20, theme.PROpen)
-					}),
-					kit.Hspace(8),
-					layout.Rigid(kit.LabelledBox(feedbackID+":thanks", u.Label(theme.FontUIBold, theme.TextSizeStopLine, theme.Text, "Thank you.").Layout)),
-				)
-			}),
-			kit.Vspace(6),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 28}.Layout(gtx, u.feedbackLineWords("posted", fmt.Sprintf("#%d on %s:", p.Number, core.FeedbackRepo), "“"+p.Title+"”"))
-			}),
-			kit.Vspace(6),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 28}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.LinkSized(gtx, &b.openGitHub, feedbackID+":open", "Open on GitHub ↗", theme.TextSizeNote)
-						}),
-						kit.Hspace(8),
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextFaint, "·").Layout),
-						kit.Hspace(8),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.LinkSized(gtx, &b.copyLink, feedbackID+":copy-link", "Copy Link", theme.TextSizeNote)
-						}),
-					)
-				})
-			}),
-			kit.Vspace(16),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Button(gtx, &b.another, feedbackID+":another", "Write Another", false)
-					}),
-					layout.Flexed(1, layout.Spacer{}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Button(gtx, &b.openBento, feedbackID+":open-bento", fmt.Sprintf("Open #%d in bento", p.Number), false)
-					}),
-					kit.Hspace(theme.Pad),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Button(gtx, &b.done, feedbackID+":done", "Done", true)
-					}),
-				)
-			}),
-		)
-	})
-}
-
-func (u *UI) feedbackLineWords(id, lead, rest string) layout.Widget {
-	return kit.LabelledBox(feedbackID+":line-"+id, func(gtx layout.Context) layout.Dimensions {
-		var ws []layout.Widget
-		for _, w := range strings.Fields(lead) {
-			ws = append(ws, u.Label(theme.FontUI, theme.TextSize, theme.Text, w).Layout)
-		}
-		for _, w := range strings.Fields(rest) {
-			ws = append(ws, u.Label(theme.FontUI, theme.TextSize, theme.Text, w).Layout)
-		}
-		return uiview.FlowRow(gtx, 4, 2, ws...)
-	})
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(kit.LabelledBox(feedbackID+":thanks", func(gtx layout.Context) layout.Dimensions {
+			return kit.LabelBox(gtx, feedbackID+":line-posted", func(gtx layout.Context) layout.Dimensions {
+				return u.TabHeadView(gtx, kit.TabHead{ID: feedbackID, Title: "Thank you.", Lead: fmt.Sprintf("Posted as #%d on %s: “%s”.", p.Number, core.FeedbackRepo, p.Title)})
+			})
+		})),
+		kit.Vspace(10),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.LinkSized(gtx, &b.openGitHub, feedbackID+":open", "Open on GitHub ↗", theme.TextSize)
+				}),
+				kit.Hspace(16),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.SmallButton(gtx, &b.copyLink, feedbackID+":copy-link", "Copy Link", false)
+				}),
+			)
+		}),
+		kit.Vspace(18),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.Button(gtx, &b.openBento, feedbackID+":open-bento", fmt.Sprintf("Open #%d in bento", p.Number), false)
+				}),
+				kit.Hspace(theme.Pad),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.Button(gtx, &b.another, feedbackID+":another", "Write Another", false)
+				}),
+				kit.Hspace(theme.Pad),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.Button(gtx, &b.done, feedbackID+":done", "Done", false)
+				}),
+			)
+		}),
+	)
 }
 
 func record(gtx layout.Context, w layout.Widget) (op.CallOp, int) {

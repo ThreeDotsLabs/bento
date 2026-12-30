@@ -309,10 +309,10 @@ func (a *App) endOwner(ctx context.Context, o stopOwner) error {
 		return errStopTermUnknown{place: place}
 	}
 	if o.remTerm != "" {
-		if a.reachKnownDown(o.remEnv.ID) {
+		if a.reachTold(o.remEnv.ID) {
 			return errors.New(o.remEnv.Name + " isn't reached")
 		}
-		api, release, err := a.remEnvAPI(o.remEnv)
+		api, release, err := a.remEnvAPIAsked(o.remEnv)
 		if err != nil {
 			return err
 		}

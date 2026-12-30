@@ -1,6 +1,9 @@
 package settingsview
 
 import (
+	"image"
+	"slices"
+	"strings"
 	"time"
 
 	"gioui.org/io/pointer"
@@ -44,51 +47,78 @@ func (u *SettingsView) codeHostRows(b *PageRows, s *gitlabSettings, hosts []forg
 	b.Group("code-hosts", "Self-hosted servers", nil)
 	for _, ch := range hosts {
 		row := u.codeHostRow(s, ch)
+		help := "A self-hosted server: its kind (GitLab, GitHub Enterprise, or not GitLab or GitHub) and where bento learned it, from glab's or gh's config or by asking the server. Its ⋯ sets the kind, asks the server again or removes it."
 		if ch.Kind == forge.KindGitLab {
-			b.Row(row, "A self-hosted server Bento reads as a GitLab: its kind, where Bento learned it, and the sign-in Bento reads its merge requests with, kept in the Keychain and never seen by agents.")
-			continue
+			help = "A self-hosted server bento reads as a GitLab: its kind, where bento learned it, and the sign-in bento reads its merge requests with, kept in the Keychain and never seen by agents."
 		}
-		b.Row(row, "A self-hosted server: its kind (GitLab, GitHub Enterprise, or not GitLab or GitHub) and where Bento learned it, from glab's or gh's config or by asking the server. Its ⋯ sets the kind, asks the server again or removes it.")
+		b.Thing(row, ch.Host+", a self-hosted server", codeHostKindWords(ch, u.Now())+" "+help)
 	}
 }
 
-func (u *SettingsView) codeHostRow(s *gitlabSettings, ch forge.CodeHost) LookRow {
+func codeHostUnread(ch forge.CodeHost) bool {
+	return ch.Kind == forge.KindUnknown && !ch.Probing && ch.ProbeErr != ""
+}
+
+func probeWords(err string) (reached bool, words string) {
+	has := func(parts ...string) bool {
+		return slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(strings.ToLower(err), p) })
+	}
+	switch {
+	case has("timeout", "timed out", "deadline exceeded"):
+		return false, "It didn't answer in time."
+	case has("no such host"):
+		return false, "This Mac can't find its address."
+	case has("connection refused"):
+		return false, "Nothing answers at its address."
+	case has("no route to host", "network is unreachable"):
+		return false, "This Mac has no route to it."
+	case has("x509", "certificate"):
+		return false, "This Mac doesn't trust its certificate."
+	}
+	return true, "It answered, and bento couldn't tell what it is."
+}
+
+func (u *SettingsView) codeHostRow(s *gitlabSettings, ch forge.CodeHost) Thing {
 	host := ch.Host
-	var row LookRow
+	row := Thing{ID: "code-host:" + host, Tile: u.Monogram(host), Name: host}
 	if ch.Kind == forge.KindGitLab {
 		in := ch.SignIn
-		if in.Host == "" {
-			in.Host = host
-		}
+		in.Host = host
 		row = u.gitlabHostRow(s, in)
-	} else {
-		row = LookRow{ID: "code-host:" + host, Label: host, Mono: true, Named: host + ", a self-hosted server"}
 	}
-	row.Sub = codeHostKindWords(ch, u.Now())
+	row.Beside = codeHostKindWords(ch, u.Now())
 	if ch.Probing {
 		u.WakeAt(ch.ProbingSince.Add(codeHostCheckingAfter))
 	}
-	if ch.Kind == forge.KindUnknown && !ch.Probing && ch.ProbeErr != "" {
-		row.LineW = u.Area("settings:code-host-why:"+host, u.NoteColour(ch.ProbeErr, theme.TextDim))
+	if codeHostUnread(ch) {
+		reached, words := probeWords(ch.ProbeErr)
+		row.State = "Can't be reached"
+		if reached {
+			row.State = "Not known"
+		}
+		row.StateW = func(gtx layout.Context) layout.Dimensions {
+			return u.winTip(gtx, "settings:code-host-raw:"+host, ch.ProbeErr, u.Area("settings:code-host-why:"+host, func(gtx layout.Context) layout.Dimensions {
+				return u.StateWords(gtx, row.ID+":words", row.State, words, StateBad())
+			}))
+		}
+		row.Actions = u.smallButton(u.Settings.Win.Sp.Click("btn:code-host-again:"+host), "btn:code-host-again:"+host, "Try Again")
 	}
 	if ch.Kind == forge.KindGitLab && ch.Source == forge.HostSourceUser {
 		lets := u.Area("setting-line:code-host-lets:"+host, u.NoteColour(uiview.GitLabLets(host), theme.TextDim))
 		row.Caution = true
 		if way := row.LineW; way != nil {
-			row.LineW = func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(lets), kit.Vspace(2), layout.Rigid(way))
-			}
+			row.LineW = stacked(2, lets, way)
 		} else {
 			row.LineW = lets
 		}
 	}
-	row.Word = func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.codeHostSource(gtx, ch) }),
-			kit.Hspace(4),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.codeHostMore(gtx, s, ch) }),
-		)
+	if ch.Source == forge.HostSourceUser || ch.Source == forge.HostSourceDetected || ch.Source == forge.HostSourceCLI && ch.CLI != "" {
+		row.After = func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min = image.Point{}
+			return u.codeHostSource(gtx, ch)
+		}
 	}
+	row.Actions = Actions(row.Actions, func(gtx layout.Context) layout.Dimensions { return u.codeHostMore(gtx, s, ch) })
 	return row
 }
 
@@ -104,7 +134,7 @@ func (u *SettingsView) codeHostSource(gtx layout.Context, ch forge.CodeHost) lay
 				head.Line = HistoryNoteWords(last, u.Now())
 			}
 			items := []menus.MenuItem{head,
-				{Id: "btn:reset-default:" + key, Label: "Reset to Default", Line: "bento's: Detected by Bento", Action: func() { u.setCodeHostKind(host, core.ForgeUnknown) }},
+				{Id: "btn:reset-default:" + key, Label: "Reset to Default", Line: "bento's: detected by bento", Action: func() { u.setCodeHostKind(host, core.ForgeUnknown) }},
 			}
 			if known {
 				items = append(items, menus.Separator(), menus.MenuItem{Id: "btn:history-note:" + key, Label: "Show in History", Action: func() { u.OpenSettingsHistory("mac", last.ID) }})
@@ -114,7 +144,7 @@ func (u *SettingsView) codeHostSource(gtx layout.Context, ch forge.CodeHost) lay
 	case forge.HostSourceDetected:
 		return u.sourceWord(gtx, "word:"+key, "setting-tag:"+key+":detected", "Detected", func() []menus.MenuItem {
 			return []menus.MenuItem{
-				menuHead("word-head:"+key, "Bento asked "+host+" what it is"),
+				menuHead("word-head:"+key, "bento asked "+host+" what it is"),
 				{Id: "code-host-detect-word:" + host, Label: "Detect Again", Action: func() { u.detectCodeHost(host) }},
 			}
 		})
@@ -147,6 +177,10 @@ func (u *SettingsView) codeHostMore(gtx layout.Context, s *gitlabSettings, ch fo
 		if u.State().Settings.HostKinds[host] != core.ForgeGitLab {
 			gitlab.Caution, gitlab.Line = true, uiview.GitLabLets(host)
 		}
+		detect := menus.MenuItem{Id: "code-host-detect:" + host, Label: "Detect Again", Action: func() { u.detectCodeHost(host) }}
+		if codeHostUnread(ch) {
+			detect.Line = ch.ProbeErr
+		}
 		remove := menus.MenuItem{Id: "code-host-remove:" + host, Label: "Remove", Action: func() { u.removeCodeHost(host) }}
 		if ch.Source == forge.HostSourceCLI && ch.CLI != "" {
 			remove.Disabled, remove.Action, remove.Line = true, nil, cliForgets(ch.CLI, host)
@@ -155,7 +189,7 @@ func (u *SettingsView) codeHostMore(gtx layout.Context, s *gitlabSettings, ch fo
 			gitlab,
 			{Id: "code-host-kind-other:" + host, Label: "Not GitLab or GitHub", Radio: true, Ticked: ch.Kind == forge.KindOther,
 				Action: func() { u.setCodeHostKind(host, core.ForgeOther) }},
-			{Id: "code-host-detect:" + host, Label: "Detect Again", Action: func() { u.detectCodeHost(host) }},
+			detect,
 			menus.Separator(),
 			remove,
 		}
@@ -227,15 +261,5 @@ func (u *SettingsView) gitlabAddWatch(s *gitlabSettings, add forge.GitLabAdd, ho
 		if s.tokenFor == "" {
 			s.tokenFor, s.focus = gitlabAdd, true
 		}
-	}
-}
-
-func (u *SettingsView) gitlabAddLine(row *LookRow, add forge.GitLabAdd) {
-	switch {
-	case add.Host == "":
-	case add.Checking:
-		row.LineW = u.Area("settings:gitlab-add-checking", u.NoteColour("Checking "+add.Host+"…", theme.TextDim))
-	case add.Err != "":
-		row.Problem = add.Err
 	}
 }

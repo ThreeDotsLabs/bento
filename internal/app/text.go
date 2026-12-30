@@ -19,6 +19,7 @@ type textEntry struct {
 	lines   []string
 	ok      bool
 	reading bool
+	failed  *failedRead
 }
 
 const textLimit = 64
@@ -45,7 +46,8 @@ func (a *App) DiffText(wt core.ID, pr int, branch bool, scope core.CommitScope, 
 		a.texts.mu.Unlock()
 		return lines, true
 	}
-	start := !e.reading
+	last := e.failed
+	start := !e.reading && (last == nil || !a.stillFailed(last, version, a.viewDir(wt, pr)))
 	if start {
 		e.reading = true
 	}
@@ -58,13 +60,15 @@ func (a *App) DiffText(wt core.ID, pr int, branch bool, scope core.CommitScope, 
 			a.texts.mu.Unlock()
 			return nil, false
 		}
+		read := a.startViewRead(version, dir, last)
 		a.background(func() {
 			lines, err := gitdiff.ShowFile(a.Files, context.Background(), a.gitAt(dir), dir, rev, path)
 			a.post(func() {
+				failed := a.viewReadFailed(read, err)
 				a.texts.mu.Lock()
 				defer a.texts.mu.Unlock()
 				e.reading = false
-				e.version, e.lines, e.ok = version, lines, err == nil
+				e.version, e.lines, e.ok, e.failed = version, lines, err == nil, failed
 			})
 		})
 	}

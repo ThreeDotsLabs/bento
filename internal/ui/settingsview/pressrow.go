@@ -20,6 +20,7 @@ type PressRow struct {
 	Name   string
 	Mono   bool
 	Named  string
+	Tile   layout.Widget
 	Words  string
 	Ink    kit.Colour
 	Tail   []string
@@ -46,7 +47,12 @@ func (u *SettingsView) pressRow(gtx layout.Context, r PressRow) layout.Dimension
 	width := gtx.Constraints.Max.X
 	padX, padY := gtx.Dp(lookRowPadX), gtx.Dp(lookRowPadY)
 	inner := width - 2*padX
-	narrow := width < gtx.Dp(pressRowNarrow)
+	line := LookLine
+	if r.Tile != nil {
+		inner -= gtx.Dp(thingTile + thingGap)
+		line = 18
+	}
+	narrow := width < gtx.Dp(pressRowNarrow) || r.Tile != nil
 
 	var btn layout.Dimensions
 	var btnCall op.CallOp
@@ -68,17 +74,21 @@ func (u *SettingsView) pressRow(gtx layout.Context, r PressRow) layout.Dimension
 		return w
 	}()
 	gap := gtx.Dp(10)
+	rightLine := line
+	if r.Tile != nil {
+		rightLine = thingTile
+	}
 	right := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if r.Button == nil {
 					return layout.Dimensions{}
 				}
-				return layout.Dimensions{Size: image.Pt(gap+btn.Size.X, max(btn.Size.Y, gtx.Dp(LookLine)))}
+				return layout.Dimensions{Size: image.Pt(gap+btn.Size.X, max(btn.Size.Y, gtx.Dp(rightLine)))}
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: unit.Dp(float32(gap) / gtx.Metric.PxPerDp)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return inMiddle(gtx, gtx.Dp(LookLine), u.Area("press-row-chevron:"+r.ID, chevron.Layout))
+					return inMiddle(gtx, gtx.Dp(rightLine), u.Area("press-row-chevron:"+r.ID, chevron.Layout))
 				})
 			}),
 		)
@@ -88,11 +98,19 @@ func (u *SettingsView) pressRow(gtx layout.Context, r PressRow) layout.Dimension
 		rightW += gap + btn.Size.X
 	}
 	nameFont, nameSize := theme.FontUI, theme.TextSize
-	if r.Mono {
+	if r.Tile != nil {
+		nameFont = theme.FontUIMedium
+	}
+	if r.Mono && r.Tile == nil {
 		nameFont, nameSize = theme.FontMono, theme.TextSizeMono
 	}
 	nameMax := inner / 2
-	if narrow {
+	columns := r.Tile != nil && width >= gtx.Dp(thingColumns)
+	switch {
+	case columns:
+		x, _ := stateColumn(gtx, width-2*padX, rightW)
+		nameMax = x - gtx.Dp(thingTile+thingGap) - gtx.Dp(16)
+	case narrow:
 		nameMax = inner - rightW
 	}
 	nameW, cut := u.nameWidth(gtx, nameFont, nameSize, r.Name, nameMax)
@@ -104,25 +122,50 @@ func (u *SettingsView) pressRow(gtx layout.Context, r PressRow) layout.Dimension
 		l := u.Label(nameFont, nameSize, theme.Text, r.Name)
 		l.MaxLines, l.Truncator = 1, "…"
 		w := func(gtx layout.Context) layout.Dimensions {
-			return inMiddle(gtx, gtx.Dp(LookLine), u.Area("press-row-name:"+r.ID, l.Layout))
+			return inMiddle(gtx, gtx.Dp(line), u.Area("press-row-name:"+r.ID, l.Layout))
 		}
 		if !cut {
 			return w(gtx)
 		}
 		return u.winTip(gtx, "press-row-name:"+r.ID, r.Name, w)
 	}
+	tail := func(i int, text string) layout.Widget {
+		return u.Area("press-row-tail:"+r.ID+":"+string(rune('0'+i)), func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, text)
+			l.MaxLines = 1
+			return l.Layout(gtx)
+		})
+	}
 	state := func(gtx layout.Context) layout.Dimensions {
+		size := theme.TextSize
 		words := u.Area("press-row-words:"+r.ID, func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSize, r.Ink, r.Words)
+			f := theme.FontUI
+			if r.Tile != nil {
+				f = theme.FontUIMedium
+			}
+			l := u.Label(f, theme.TextSize, r.Ink, r.Words)
 			l.MaxLines = 0
 			return l.Layout(gtx)
 		})
+		if columns {
+			col := []layout.FlexChild{layout.Rigid(words)}
+			for i := 1; i < len(r.Tail); i++ {
+				col = append(col, layout.Rigid(tail(i, r.Tail[i])))
+			}
+			if r.Under != "" {
+				col = append(col, layout.Rigid(u.Area("press-row-under:"+r.ID, u.NoteColour(r.Under, theme.TextDim))))
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, col...)
+		}
+		if r.Tile != nil {
+			size = theme.TextSizeNote
+		}
 		var after, starts []layout.Widget
 		for i, t := range r.Tail {
 			id := "press-row-tail:" + r.ID + ":" + string(rune('0'+i))
 			for _, text := range []string{"· " + t, t} {
 				w := u.Area(id, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUI, theme.TextSize, theme.TextDim, text)
+					l := u.Label(theme.FontUI, size, theme.TextDim, text)
 					l.MaxLines = 0
 					return l.Layout(gtx)
 				})
@@ -134,7 +177,7 @@ func (u *SettingsView) pressRow(gtx layout.Context, r PressRow) layout.Dimension
 			}
 		}
 		col := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return flowFacts(gtx, gtx.Dp(5), gtx.Dp(LookLine), words, after, starts)
+			return flowFacts(gtx, gtx.Dp(5), gtx.Dp(line), words, after, starts)
 		})}
 		if r.Under != "" {
 			col = append(col, kit.Vspace(2), layout.Rigid(u.Area("press-row-under:"+r.ID, u.NoteColour(r.Under, theme.TextDim))))
@@ -146,6 +189,52 @@ func (u *SettingsView) pressRow(gtx layout.Context, r PressRow) layout.Dimension
 		return layout.Inset{Top: unit.Dp(float32(padY) / gtx.Metric.PxPerDp), Bottom: unit.Dp(float32(padY) / gtx.Metric.PxPerDp),
 			Left: unit.Dp(float32(padX) / gtx.Metric.PxPerDp), Right: unit.Dp(float32(padX) / gtx.Metric.PxPerDp)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			if columns {
+				stateX, stateW := stateColumn(gtx, gtx.Constraints.Max.X, rightW)
+				lead := gtx.Dp(thingTile + thingGap)
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(thingTile), gtx.Dp(thingTile)))
+						return r.Tile(gtx)
+					}),
+					kit.Hspace(thingGap),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						col := []layout.FlexChild{layout.Rigid(name)}
+						if len(r.Tail) > 0 {
+							col = append(col, layout.Rigid(tail(0, r.Tail[0])))
+						}
+						w := stateX - lead - gtx.Dp(16)
+						gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
+						dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx, col...)
+						dims.Size.X = w
+						return dims
+					}),
+					kit.Hspace(16),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints = layout.Constraints{Max: image.Pt(stateW, gtx.Constraints.Max.Y)}
+						dims := state(gtx)
+						dims.Size.X = stateW
+						return dims
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.X = gtx.Constraints.Max.X
+						return layout.E.Layout(gtx, right)
+					}),
+				)
+			}
+			if r.Tile != nil {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(thingTile), gtx.Dp(thingTile)))
+						return r.Tile(gtx)
+					}),
+					kit.Hspace(thingGap),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(name), kit.Vspace(1), layout.Rigid(state))
+					}),
+					layout.Rigid(right),
+				)
+			}
 			if narrow {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -172,7 +261,10 @@ func (u *SettingsView) pressRow(gtx layout.Context, r PressRow) layout.Dimension
 	m := op.Record(gtx.Ops)
 	dims := content(gtx)
 	contentCall := m.Stop()
-	at := image.Pt(width-padX-chevronW-gap-btn.Size.X, padY+max(gtx.Dp(LookLine)-btn.Size.Y, 0)/2)
+	at := image.Pt(width-padX-chevronW-gap-btn.Size.X, padY+max(gtx.Dp(rightLine)-btn.Size.Y, 0)/2)
+	if columns {
+		at.Y = (dims.Size.Y - btn.Size.Y) / 2
+	}
 
 	c := r.Click
 	ringed := func(gtx layout.Context, w layout.Widget) layout.Dimensions { return w(gtx) }
@@ -289,4 +381,19 @@ func (u *SettingsView) FoldRowView(gtx layout.Context, c *widget.Clickable, open
 	dims := u.LookRowView(gtx, r)
 	call := m.Stop()
 	return u.ringedPressRow(gtx, r.ID, c, dims, call)
+}
+
+func (u *SettingsView) spaceLinkRow(gtx layout.Context, id, link, space, state, words, line string, c *widget.Clickable) layout.Dimensions {
+	m := op.Record(gtx.Ops)
+	t := Thing{ID: id, Name: space, Line: line,
+		Tile: func(gtx layout.Context) layout.Dimensions { return u.SpaceTileAt(gtx, space, thingTile) },
+		Actions: func(gtx layout.Context) layout.Dimensions {
+			return kit.SmallIconColour(gtx, u.Icons().Collapsed, 14, theme.TextDim)
+		}}
+	if state != "" {
+		t.After = u.Area(words, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, state).Layout)
+	}
+	dims := u.ThingView(gtx, t)
+	call := m.Stop()
+	return u.Area(link, func(gtx layout.Context) layout.Dimensions { return u.ringedPressRow(gtx, id, c, dims, call) })(gtx)
 }

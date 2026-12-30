@@ -71,3 +71,35 @@ func TriesWords(n int) string {
 	}
 	return "tried " + strconv.Itoa(n) + " times"
 }
+
+func (a *applier) agentStarts(ag *Agent, c SetPaneStart) {
+	if c.Attach {
+		if ag.StartedAt.IsZero() {
+			ag.StartedAt = c.At
+		}
+		a.writtenUnsure(ag)
+		return
+	}
+	if c.Error == "" {
+		a.shipAskLost(ag)
+		ag.TurnWords, ag.Sent = nil, nil
+		if ag.Refused != nil {
+			r := *ag.Refused
+			r.Restarted = true
+			ag.Refused = &r
+		}
+	}
+	a.taskTyped(ag, OfferedMissed)
+	ready := ag.Ready
+	ag.Ready, ag.Exited, ag.StartedAt, ag.HookCheck = false, false, c.At, HookCheck{}
+	if ag.StartAsks != "" {
+		ag.StartAsks, ag.Prompting, ag.Activity = "", false, ""
+	}
+	for i := range ag.Outbox {
+		it := &ag.Outbox[i]
+		if ready && it.WaitsForWord() {
+			it.Offered = OfferedMissed
+		}
+		it.untyped()
+	}
+}

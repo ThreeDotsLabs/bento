@@ -11,6 +11,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 func (u *ShipView) MergeWaitMark(gtx layout.Context, space string, wt core.Worktree) layout.Dimensions {
@@ -46,7 +47,7 @@ func (u *ShipView) RemoveWhenMergedItem(sp core.Space, wt core.Worktree) menus.M
 	}
 	switch {
 	case len(sp.Worktrees) > 0 && sp.Worktrees[0].ID == wt.ID:
-		item.Disabled, item.Line = true, "The main checkout stays"
+		item.Disabled, item.Line = true, uiview.UpperFirst(core.MainCheckoutStays)
 	case !ok:
 		item.Disabled, item.Line = true, "No open pull request for "+wt.DisplayName()
 	case !pr.Open():

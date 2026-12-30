@@ -36,5 +36,5 @@ func handInstanceOver(env []string, line string) []string {
 }
 
 func refuseStart(silent app.InstanceSilent) {
-	_ = notify.NewSystemToaster(macFiles).ToastNow(notify.Toast{Title: "bento didn't start", Body: silent.Error() + "."})
+	lastWord(notify.Toast{ID: "start-refused", Title: "bento didn't start", Body: silent.Error() + "."})
 }

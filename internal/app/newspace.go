@@ -30,25 +30,38 @@ type spaceClone struct {
 	line    string
 	output  strings.Builder
 	posted  bool
+	spoke   time.Time
+	name    string
+	body    string
+	silent  bool
+}
+
+func (a *App) tickSpaceClones(now time.Time) {
+	for _, run := range a.spaceClones {
+		if !run.silent && !now.Before(run.spoke.Add(core.SilentAfter)) {
+			run.silent = true
+			a.cloneSays(now, run, "git has printed nothing for 30 s. Check the network, or press Cancel: "+run.name+" isn't added then.")
+		}
+	}
+}
+
+func (a *App) spaceCloneWake() (next time.Time, ok bool) {
+	for _, run := range a.spaceClones {
+		if at := run.spoke.Add(core.SilentAfter); !run.silent && (!ok || at.Before(next)) {
+			next, ok = at, true
+		}
+	}
+	return next, ok
+}
+
+func (a *App) cloneSays(now time.Time, run *spaceClone, body string) {
+	if n, ok := a.notice(run.notice); ok && n.Progress != nil && n.Progress.Running {
+		n.Body = body
+		a.apply(now, core.UpdateNotice{Notice: n})
+	}
 }
 
 func (a *App) createSpace(now time.Time, c core.CreateSpace) {
-	if c.MakeFolder {
-		dir := expandPath(a.Files, c.Space.Path)
-		actor := cmp.Or(a.actor, analytics.Bento)
-		a.background(func() {
-			err := a.Files.MkdirAll(dir, 0o755)
-			a.post(func() {
-				defer a.acting(actor)()
-				if err != nil {
-					a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Couldn't add " + c.Space.Name, Body: "Couldn't create " + c.Space.Path + ". " + errWords(pathless(err))}})
-					return
-				}
-				a.addCreatedSpace(a.now(), c, "")
-			})
-		})
-		return
-	}
 	if strings.TrimSpace(c.Clone) == "" {
 		a.addCreatedSpace(now, c, "")
 		return
@@ -65,8 +78,8 @@ func (a *App) cloneNewSpace(now time.Time, c core.CreateSpace) {
 	if a.spaceClones[dir] != nil {
 		return
 	}
-	run := &spaceClone{started: now}
-	a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Cloning " + c.Clone, Body: "into " + path + " · " + c.Space.Name + " is added once it is there", Info: true,
+	run := &spaceClone{started: now, spoke: now, name: c.Space.Name, body: "into " + path + " · " + c.Space.Name + " is added once it is there"}
+	a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Cloning " + c.Clone, Body: run.body, Info: true,
 		Progress: &core.NoticeProgress{Running: true, Started: now, Line: "Connecting", Cancel: core.CancelSpaceClone{Path: dir}}}})
 	run.notice = a.State.Notices[len(a.State.Notices)-1].ID
 	ctx, cancel := context.WithCancel(context.Background())
@@ -81,15 +94,17 @@ func (a *App) cloneNewSpace(now time.Time, c core.CreateSpace) {
 	actor := cmp.Or(a.actor, analytics.Bento)
 	a.background(func() {
 		var res gitdiff.CloneResult
-		if _, err := a.Files.Lstat(dir); err == nil {
+		if err := a.cloneRoom(path, dir); err != nil {
+			res.Err = err
+		} else if _, err := a.Files.Lstat(dir); err == nil {
 			res.Err = analytics.NewFailure(path+" is there already: nothing was cloned over it", func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.FolderExists++ })
 		} else if err := a.Files.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 			res.Err = err
 		} else {
 			w := &linesOf{line: func(line string, rewrite bool) { a.spaceCloneTold(run, line, rewrite) }}
-			res = gitdiff.RunClone(a.Files, ctx, gitdiff.CloneRun{URL: c.Clone, Dir: dir, Out: w, Lenders: a.cloneLenders(c.Clone, mains)})
+			res = a.runClone(ctx, gitdiff.CloneRun{URL: c.Clone, Dir: dir, Out: w, Lenders: a.cloneLenders(c.Clone, mains)})
 			if res.Err != nil && !res.Cancelled && len(res.Lent) > 0 && ctx.Err() == nil && !res.Left && nothingAt(a.Files, dir) {
-				res = gitdiff.RunClone(a.Files, ctx, gitdiff.CloneRun{URL: c.Clone, Dir: dir, Out: w})
+				res = a.runClone(ctx, gitdiff.CloneRun{URL: c.Clone, Dir: dir, Out: w})
 			}
 		}
 		a.post(func() {
@@ -111,7 +126,7 @@ func (a *App) cloneNewSpace(now time.Time, c core.CreateSpace) {
 				} else {
 					reason, _, why := cloneReason(out, res.Err)
 					if reason != "" {
-						body = reason + ". " + body
+						body = fullStop(reason) + " " + body
 					}
 					a.Analytics.Error(a.actorCtx(), analytics.WrapFailure(res.Err, why))
 				}
@@ -129,6 +144,27 @@ func (a *App) cloneNewSpace(now time.Time, c core.CreateSpace) {
 			a.addCreatedSpace(now, c, "Cloned "+c.Clone+" · "+strings.TrimPrefix(clonedNote(a.Files, path, now.Sub(run.started), res), "Cloned "))
 		})
 	})
+}
+
+func (a *App) runClone(ctx context.Context, run gitdiff.CloneRun) gitdiff.CloneResult {
+	if a.RunClone != nil {
+		return a.RunClone(ctx, run)
+	}
+	return gitdiff.RunClone(a.Files, ctx, run)
+}
+
+func (a *App) cloneRoom(path, dir string) error {
+	err, ok := answersIn("looking at where a clone goes", folderLookFor, func() error {
+		_, err := a.Files.Lstat(dir)
+		return err
+	})
+	switch {
+	case !ok:
+		return folderSilent(path)
+	case err == nil || errors.Is(err, os.ErrNotExist):
+		return nil
+	}
+	return fmt.Errorf("reading %s: %w", path, pathless(err))
 }
 
 func (a *App) cloneLenders(link string, mains []string) []string {
@@ -166,10 +202,12 @@ func (a *App) spaceCloneTold(run *spaceClone, line string, rewrite bool) {
 		return
 	}
 	a.post(func() {
+		run.spoke, run.silent = a.now(), false
 		n, ok := a.notice(run.notice)
 		if !ok || n.Progress == nil || !n.Progress.Running {
 			return
 		}
+		n.Body = run.body
 		run.mu.Lock()
 		run.posted = false
 		p := *n.Progress
@@ -187,35 +225,126 @@ func (a *App) cancelSpaceClone(path string) {
 }
 
 func (a *App) addCreatedSpace(now time.Time, c core.CreateSpace, note string) {
-	root := expandPath(a.Files, c.Space.Path)
-	var said []string
-	if note != "" {
-		said = append(said, note)
-	}
-	said = append(said, writeStartLike(a.Files, root, c.Files)...)
-	if err := a.Dispatch(now, c.Space); err != nil {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't add " + c.Space.Name, Body: strings.Join(append(said, errSentence(err)), "\n")}})
-		a.Analytics.Error(a.actorCtx(), analytics.WrapFailure(err, func(u *reportpb.Usage) { u.NewSpace.AddFailed.Other++ }))
+	root := filepath.Clean(expandPath(a.Files, c.Space.Path))
+	if _, adding := a.State.FolderAdding(root); adding {
 		return
 	}
-	sp, ok := a.State.SpaceByName(c.Space.Name)
-	if !ok {
+	a.apply(now, core.SetAddingFolder{Path: root, On: true})
+	actor := cmp.Or(a.actor, analytics.Bento)
+	balloon := a.sayAdding(c, root)
+	ended := func() {
+		a.apply(a.now(), core.SetAddingFolder{Path: root})
+		balloon()
+	}
+	typed := tildePath(a.Files, root)
+	a.background(func() {
+		at, err := a.folderForSpace(typed, root, c.MakeFolder)
+		a.post(func() {
+			defer a.acting(actor)()
+			if err != nil {
+				if err.Error() == core.FolderSilent(typed) {
+					a.spaceSettingsSilent(root)
+				}
+				ended()
+				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Couldn't add " + c.Space.Name, Body: errSentence(err), Retry: c}})
+				a.Analytics.Error(a.actorCtx(), analytics.WrapFailure(err, func(u *reportpb.Usage) { u.NewSpace.AddFailed.Other++ }))
+				return
+			}
+			c.Space.NoGit, c.Space.Branch = !at.Git, at.Branch
+			add := folderAdd{at: at.FolderAt, cmd: c.Space, second: c.Second, cloned: strings.TrimSpace(c.Clone) != ""}
+			if _, wt, held := a.folderHeld(add); held {
+				ended()
+				a.apply(a.now(), core.OpenWorktree{ID: wt.ID})
+				return
+			}
+			a.fillCreatedFolder(root, c, note, func(said []string) {
+				defer a.acting(actor)()
+				ended()
+				a.addSpaceAsked(a.now(), c, add, said)
+			})
+		})
+	})
+}
+
+func (a *App) fillCreatedFolder(root string, c core.CreateSpace, note string, then func(said []string)) {
+	a.background(func() {
+		var said []string
+		if note != "" {
+			said = append(said, note)
+		}
+		said = append(said, writeStartLike(a.Files, root, c.Files)...)
+		local := a.askGitLocal(root)
+		a.post(func() {
+			if local.there {
+				spacefile.SetLocal(root, spacefile.Local{Verdict: local.verdict, Store: a.localStore(root)})
+			}
+			if c.Space.FirstSheet == "" {
+				then(said)
+				return
+			}
+			a.giveProjectAgent(root, func() { then(said) })
+		})
+	})
+}
+
+func (a *App) sayAdding(c core.CreateSpace, root string) (ended func()) {
+	if c.InPlace {
+		return func() {}
+	}
+	var shown core.ID
+	over := false
+	began := a.now()
+	a.onLoopIn(core.AddingSaid, func() {
+		if over {
+			return
+		}
+		a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Adding " + c.Space.Name, Body: "Reading " + tildePath(a.Files, root) + "…", Info: true,
+			Progress: &core.NoticeProgress{Running: true, Started: began}}})
+		shown = a.State.Notices[len(a.State.Notices)-1].ID
+	})
+	return func() {
+		over = true
+		if shown != "" {
+			_ = a.Dispatch(a.now(), core.DismissNotice{ID: shown})
+		}
+	}
+}
+
+func (a *App) addSpaceAsked(now time.Time, c core.CreateSpace, add folderAdd, said []string) {
+	opens := c.Space.FirstSheet == "" && !c.Space.NoTab
+	add.cmd.NoTab = true
+	placed, err := a.addFolder(now, add)
+	if err != nil {
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't add " + c.Space.Name, Body: strings.Join(append(said, errSentence(err)), "\n"), Retry: c}})
+		a.Analytics.Error(a.actorCtx(), err)
 		return
 	}
+	if placed.there {
+		return
+	}
+	sp := placed.space
+	a.beingAdded = sp.ID
 	for _, cmd := range c.Then {
 		if err := a.Dispatch(now, core.ForSpace(cmd, sp.ID)); err != nil {
 			said = append(said, "Not set: "+errSentence(err))
 		}
 	}
+	a.beingAdded = ""
 	if c.Trusted {
 		if err := a.Dispatch(now, core.SetRepoTrust{SpaceID: sp.ID, Trusted: true, Asker: core.TrustByHand, Via: core.TrustViaNewSpace}); err != nil {
 			said = append(said, "Not set: "+errSentence(err))
 		}
 	}
-	if sp, ok := a.State.Space(sp.ID); ok {
-		said = append([]string{runsInWords(sp.Sandbox)}, said...)
-		a.countSpaceAdded(sp, strings.TrimSpace(c.Clone) != "")
+	if cur, ok := a.State.Space(sp.ID); ok {
+		sp = cur
 	}
+	if opens && len(sp.Worktrees) > 0 {
+		a.apply(now, core.NewTab{WorktreeID: sp.Worktrees[0].ID, Kind: core.PaneAgent})
+	}
+	if c.Space.FirstSheet != "" && len(said) == 0 {
+		return
+	}
+	said = append([]string{runsInWords(sp.Sandbox)}, said...)
 	a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Added " + sp.Name, Body: strings.Join(said, "\n"), Info: true, SpacePath: sp.Path, Until: now.Add(DoneCreateFor)}})
 }
 

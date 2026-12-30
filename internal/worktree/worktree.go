@@ -23,11 +23,13 @@ type Repo struct {
 	Branch string
 	Git    bool
 	Inside string
+	Real   string
 }
 
 var (
-	ErrMissing   = errors.New("doesn't exist")
+	ErrMissing   = errors.New("isn't there")
 	ErrNotFolder = errors.New("is a file, not a folder")
+	ErrHome      = errors.New("is the home folder")
 )
 
 type Tool struct {
@@ -62,21 +64,38 @@ func (t Tool) Inspect(path string) (Repo, error) {
 		return Repo{}, ErrNotFolder
 	}
 	folder := filepath.Clean(path)
+	real, err := t.Files.EvalSymlinks(folder)
+	if err != nil {
+		real = ""
+	}
 	if !GitAt(t.Files, folder) {
 		inside, _ := RepoAbove(t.Files, folder)
-		return Repo{Root: folder, Inside: inside}, nil
+		return Repo{Root: folder, Inside: inside, Real: real}, nil
 	}
 	r := t.repo(folder)
 	top, ok := topOf(t.Files, r, folder)
 	if !ok {
 		inside, _ := RepoAbove(t.Files, folder)
-		return Repo{Root: folder, Inside: inside}, nil
+		return Repo{Root: folder, Inside: inside, Real: real}, nil
 	}
 	branch := "HEAD"
 	if h, err := r.Head(context.Background()); err == nil && h.Branch != "" {
 		branch = h.Branch
 	}
-	return Repo{Root: top, Branch: branch, Git: true}, nil
+	return Repo{Root: top, Branch: branch, Git: true, Real: real}, nil
+}
+
+func IsHome(fsys files.FS, dir, real string) bool {
+	home, err := fsys.UserHomeDir()
+	if err != nil || home == "" {
+		return false
+	}
+	home = filepath.Clean(home)
+	if filepath.Clean(dir) == home || real == home {
+		return true
+	}
+	realHome, err := fsys.EvalSymlinks(home)
+	return err == nil && real != "" && real == realHome
 }
 
 func RepoAbove(fsys files.FS, dir string) (string, bool) {
@@ -166,6 +185,18 @@ func CurrentBranch(r git.Facts) (branch string, ok bool) {
 	}
 	return h.Branch, true
 }
+
+func NoCommits(r git.Facts) bool {
+	ctx := git.Urgent(context.Background())
+	h, err := r.Head(ctx)
+	if err != nil || h.Oid != "" {
+		return false
+	}
+	refs, err := r.Refs(ctx, "refs/heads/", "refs/remotes/")
+	return err == nil && len(refs) == 0
+}
+
+func (t Tool) NoCommits(dir string) bool { return NoCommits(t.repo(dir)) }
 
 func (t Tool) DefaultBranch(dir string) string {
 	return defaultBranch(git.Urgent(context.Background()), t.repo(dir))

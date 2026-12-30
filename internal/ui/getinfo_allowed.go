@@ -87,7 +87,7 @@ func (u *UI) infoAllowedSummary(c *infoPanel, sp core.Space, pane core.Pane) []i
 		segs = append(segs, infoSeg{text: "from every space: " + w})
 	}
 	if len(segs) == 0 {
-		segs = []infoSeg{{text: "only what bento lets every agent do"}}
+		segs = []infoSeg{{text: "Only what bento lets every agent do"}}
 	}
 	return segs
 }

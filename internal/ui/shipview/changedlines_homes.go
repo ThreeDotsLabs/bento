@@ -7,7 +7,6 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -122,11 +121,14 @@ func (u *ShipView) showPRFilesUnder(gtx layout.Context, wtID core.ID, number int
 	u.filterTreeTo(wt, uiview.FileSource{Number: number}, dir)
 }
 
-func (v *PullsView) changedLines(u *ShipView, gtx layout.Context, wt core.Worktree, info gitdiff.BranchInfo) layout.Dimensions {
-	ch, read := u.Branches().BranchChanges(wt.ID)
-	ins, _ := u.Branches().BranchInsights(wt.ID)
+func (v *PullsView) changedLines(u *ShipView, gtx layout.Context, wt core.Worktree, list core.BranchList) layout.Dimensions {
+	ch, read := u.Branches().BranchChanges(wt.ID, list)
+	if !read && v.info.Err != "" {
+		return layout.Dimensions{}
+	}
+	ins, _ := u.Branches().BranchInsights(wt.ID, list)
 	in := LinesIn{ID: "branch-lines", Figures: true, Bare: true, Still: u.MorphHost().ReduceMotion(), Order: u.SpaceLanguages(wt.ID)}
-	in.Files, in.Scores, in.Read, in.Count = ch.Files, ins.Scores, read, info.Files
+	in.Files, in.Scores, in.Read, in.Count = ch.Files, ins.Scores, read, len(ch.Files)
 	in.Of = LinesOf{Worktree: wt.ID}
 	if !read {
 		in.Load = u.readLoad(wt.ID, "git is reading", "the branch", "load/branch")

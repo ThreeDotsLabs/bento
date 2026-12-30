@@ -108,30 +108,20 @@ func (v *TermPane) ScrollActive(u *WindowView, a keymap.Action) {
 	}
 }
 
-func (v *TermPane) RunActive(u *WindowView, gtx layout.Context, a keymap.Action) bool {
-	tab, ok := u.State().ActiveTab()
-	if !ok {
-		return false
-	}
-	pane := tab.Active()
-	t := u.Shells()(pane.ID)
-	if t == nil {
-		return false
-	}
-	v.runAction(u, gtx, v.State(pane.ID), t, a)
-	return true
-}
-
 func (v *TermPane) scrollMenu(u *WindowView, st *TermTag, t uiview.Terminal) menus.MenuItem {
 	item := func(id, label string, a keymap.Action) menus.MenuItem {
 		return menus.MenuItem{Id: id, Label: label, Hint: u.Hint(a), Of: a, Action: func() { v.scrollAction(st, t, a) }}
 	}
-	return menus.MenuItem{Id: "term-scroll", Label: "Scroll", Disabled: st.Scroll.Lines == 0, Sub: []menus.MenuItem{
+	why := ""
+	if st.Scroll.Lines == 0 {
+		why = "nothing to scroll back to"
+	}
+	return menus.MenuItem{Id: "term-scroll", Label: "Scroll", Sub: []menus.MenuItem{
 		item("term-scroll-page-up", "Page Up", keymap.TerminalPageUp),
 		item("term-scroll-page-down", "Page Down", keymap.TerminalPageDown),
 		item("term-scroll-top", "To Top", keymap.TerminalToTop),
 		item("term-scroll-bottom", "To Bottom", keymap.TerminalToBottom),
-	}}
+	}}.Unless(why)
 }
 
 func (v *TermPane) drawScroll(u *WindowView, gtx layout.Context, st *TermTag, pane core.Pane, snap term.Snapshot, size image.Point, inset int) {

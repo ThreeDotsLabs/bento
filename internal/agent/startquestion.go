@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
 )
 
 var startQuestions = []struct{ words, what string }{
@@ -17,7 +19,7 @@ var startQuestions = []struct{ words, what string }{
 }
 
 const (
-	AskTrustFolder     = "whether you trust this folder"
+	AskTrustFolder     = core.AskTrustFolder
 	AskClaudeMDImports = "whether to allow CLAUDE.md's imports from outside the folder"
 	AskChromeBrowser   = "whether to use your Chrome browser"
 	AskOnScreen        = "a question on its screen"

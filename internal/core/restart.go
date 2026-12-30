@@ -80,6 +80,7 @@ func (s *State) HelperKeepsStopping(now time.Time) bool {
 type HelperStopped struct {
 	PaneIDs []ID
 	ByHand  bool
+	Updated bool
 }
 
 func (HelperStopped) isCommand() {}
@@ -117,7 +118,7 @@ func (a *applier) cutTurnEnded(ag *Agent) {
 	a.interrupt(ag, "Bento's daemon cut its model answer and its turn ended with an API error")
 	ag.CutReply = true
 	if mode == AfterRestartResume {
-		a.resumeInterrupted(ag.ID)
+		a.resumeInterrupted(ag.ID, false)
 	}
 	if !a.s.agentsWindowOpen() {
 		a.interruptedNotice(mode == AfterRestartResume)
@@ -138,6 +139,66 @@ func (HelperWaitsDone) isCommand() {}
 type HelperUpdateAsked struct{ WhenIdle bool }
 
 func (HelperUpdateAsked) isEvent() {}
+
+type AskUpdateHelperNow struct{}
+
+func (AskUpdateHelperNow) isCommand() {}
+
+type RestartUpdatedShells struct{ PaneIDs []ID }
+
+func (RestartUpdatedShells) isCommand() {}
+
+type UpdateHelperRow struct{ Key, Title, Line string }
+
+func (s *State) UpdateHelperSheet() []UpdateHelperRow {
+	var turns, asks, idle, shells int
+	kept := s.KeptPanes()
+	for i := range kept {
+		ag, ok := s.AgentForPane(kept[i].ID)
+		switch {
+		case !ok:
+			shells++
+		case ag.Status == Working:
+			turns++
+		case ag.Status == Blocked:
+			asks++
+		default:
+			idle++
+		}
+	}
+	var rows []UpdateHelperRow
+	add := func(n int, key, one, many, oneLine, manyLine string) {
+		switch {
+		case n == 1:
+			rows = append(rows, UpdateHelperRow{key, "1 " + one, oneLine})
+		case n > 1:
+			rows = append(rows, UpdateHelperRow{key, fmt.Sprintf("%d %s", n, many), manyLine})
+		}
+	}
+	add(turns, "turns", "agent in a turn", "agents in a turn",
+		"It stops, starts again with its conversation and gets the Resume prompt.",
+		"They stop, start again with their conversations and get the Resume prompt.")
+	add(asks, "asks", "agent waiting for your answer", "agents waiting for your answer",
+		"Its question is dropped. It starts again with its conversation and gets the Resume prompt.",
+		"Their questions are dropped. They start again with their conversations and get the Resume prompt.")
+	add(idle, "idle", "idle agent", "idle agents",
+		"It keeps its conversation. It may start again only when you open its tab.",
+		"They keep their conversations. Some start again only when you open their tab.")
+	ends := ""
+	if e := s.UpdateEffectOf("", MacVersion, MacVersion, nil, false).Ends(); len(e) == 1 {
+		ends = " " + e[0] + " ends."
+	} else if len(e) > 1 {
+		ends = " " + joinWords(e) + " end."
+	}
+	add(shells, "shells", "shell tab", "shell tabs",
+		"It opens again in its folder."+ends, "They open again in their folders."+ends)
+	return rows
+}
+
+const (
+	UpdateHelperTitle   = "Update Bento's daemon now?"
+	UpdateHelperMessage = "Everything that runs in the background restarts at once."
+)
 
 type QuitBento struct {
 	EndAgents  bool
@@ -161,31 +222,26 @@ func HelperUpdateNotice(to, from string, agents, shells int, ends []string) Noti
 	}
 	if agents == 0 {
 		what := fmt.Sprintf("%d shell tabs", shells)
-		end := fmt.Sprintf("End %d Shell Tabs and Update", shells)
 		if shells == 1 {
-			what, end = "1 shell tab", "End 1 Shell Tab and Update"
+			what = "1 shell tab"
 		}
 		return Notice{
 			Kind:    HelperUpdateKind,
 			Title:   to + " can't take over from the daemon that runs",
 			Body:    "What runs in " + what + " is in " + from + "'s daemon.",
-			Ends:    "Replacing it ends that.",
-			Actions: []NoticeAction{{Label: end, Cmd: UpdateHelper{}, Danger: true}},
+			Ends:    RestartAllWords("that runs in the background", agents, shells, ends),
+			Actions: []NoticeAction{{Label: "Update Now", Cmd: AskUpdateHelperNow{}}},
 			Remind:  &Reminder{Kind: RemindHelperUpdate, To: build},
 		}
-	}
-	end := fmt.Sprintf("End %d Agents and Update", agents)
-	if agents == 1 {
-		end = "End 1 Agent and Update"
 	}
 	return Notice{
 		Kind:  HelperUpdateKind,
 		Title: to + " can't take over from the daemon that runs",
-		Body:  "Tabs running in " + from + "'s daemon can't be handed over to this version. When Idle waits until no agent is active.",
+		Body:  "Tabs running in " + from + "'s daemon can't be handed over to this version. Update Now stops the agents, then resumes them. When Idle waits until no agent is active.",
 		Ends:  RestartAllWords("that runs in the background", agents, shells, ends),
 		Actions: []NoticeAction{
-			{Label: "When Idle", Cmd: UpdateHelper{WhenIdle: true, To: build}},
-			{Label: end, Cmd: UpdateHelper{}, Danger: true},
+			{Label: "Update Now", Cmd: AskUpdateHelperNow{}},
+			{Label: "When Idle", Cmd: UpdateHelper{WhenIdle: true, To: build}, Plain: true, Beside: true},
 		},
 		Remind: &Reminder{Kind: RemindHelperUpdate, To: build},
 	}
@@ -287,6 +343,7 @@ func (a *applier) applyRestart(cmd Command) error {
 		mode := a.s.Settings.AfterRestart
 		for i := range a.s.Agents {
 			ag := &a.s.Agents[i]
+			a.writtenUnsure(ag)
 			if a.s.goesOnThroughRestart(ag) {
 				continue
 			}
@@ -296,7 +353,7 @@ func (a *applier) applyRestart(cmd Command) error {
 			switch {
 			case ag.Status == Working || ag.Status == Blocked:
 				if mode == AfterRestartIdle {
-					a.setStatus(ag, Idle)
+					a.stopsForRestart(ag)
 					continue
 				}
 				a.interrupt(ag, "bento started again while it worked, its process gone")
@@ -309,7 +366,7 @@ func (a *applier) applyRestart(cmd Command) error {
 			return nil
 		}
 		if mode == AfterRestartResume {
-			a.resumeInterrupted("")
+			a.resumeInterrupted("", false)
 		}
 		if !a.s.agentsWindowOpen() {
 			a.interruptedNotice(mode == AfterRestartResume)
@@ -345,6 +402,20 @@ func (a *applier) applyRestart(cmd Command) error {
 		a.dropReminder(Reminder{Kind: RemindHelperUpdate}.KeyOf())
 		a.emit(HelperUpdateAsked{WhenIdle: c.WhenIdle})
 		return nil
+	case AskUpdateHelperNow:
+		return ValidationError{"an update that restarts everything is confirmed in the view"}
+	case RestartUpdatedShells:
+		for _, id := range c.PaneIDs {
+			p := a.s.pane(id)
+			if p == nil || p.Kind != PaneShell {
+				continue
+			}
+			p.HelperTerm = ""
+			ag := a.s.agentByPane(id)
+			cut := ag != nil && (ag.Status == Working || ag.Status == Blocked)
+			a.rollPane(p, RollingPane{PaneID: id, Agent: ag != nil, Typed: ag != nil}, cut)
+		}
+		return nil
 	case HelperWaitsDone:
 		if a.s.HelperWaits != "" {
 			a.s.HelperWaits = ""
@@ -363,11 +434,13 @@ func (a *applier) applyRestart(cmd Command) error {
 		if ag == nil {
 			return NotFoundError{"pane", c.PaneID}
 		}
+		ag.Exited = true
 		cut := c.Code > 0 && (ag.Status == Working || ag.Status == Blocked)
 		to := Idle
 		if cut {
 			to = Interrupted
 		}
+		ag.Running, ag.Shells, ag.ShellCommands = nil, 0, nil
 		if err := a.apply(AgentSetStatus{AgentID: ag.ID, Status: to}); err != nil {
 			return err
 		}
@@ -378,10 +451,14 @@ func (a *applier) applyRestart(cmd Command) error {
 		return nil
 	case HelperStopped:
 		mode := a.s.Settings.AfterRestart
-		if len(c.PaneIDs) > 0 && !c.ByHand {
+		if c.Updated {
+			mode = AfterRestartResume
+		}
+		if len(c.PaneIDs) > 0 && !c.ByHand && !c.Updated {
 			a.s.HelperStops = append(recentTimes(a.s.HelperStops, a.now), a.now)
 		}
 		var slept []ID
+		waits := false
 		for i := range a.s.Agents {
 			ag := &a.s.Agents[i]
 			if !slices.Contains(c.PaneIDs, ag.PaneID) {
@@ -404,25 +481,38 @@ func (a *applier) applyRestart(cmd Command) error {
 				continue
 			}
 			if mode == AfterRestartIdle {
-				a.setStatus(ag, Idle)
+				a.stopsForRestart(ag)
 				continue
 			}
 			why := "Bento's daemon stopped while it worked"
-			if c.ByHand {
+			switch {
+			case c.ByHand:
 				why = "its agents were ended by hand while bento was closed"
+			case c.Updated:
+				why = "the user's update replaced Bento's daemon while it worked"
 			}
 			a.interrupt(ag, why)
-			ag.CutByHelper = !c.ByHand
+			ag.CutByHelper = !c.ByHand && !c.Updated
+			if c.Updated {
+				a.resumeInterrupted(ag.ID, false)
+				waits = waits || !ag.Resuming
+			}
 		}
 		if len(slept) > 0 {
 			a.emit(AgentsSlept{PaneIDs: slept})
 		}
-		if a.s.Interrupted() == 0 {
+		if a.s.Interrupted() == 0 || c.Updated && !waits {
+			return nil
+		}
+		if c.Updated {
+			if !a.s.agentsWindowOpen() {
+				a.interruptedNotice(true)
+			}
 			return nil
 		}
 		resume := mode == AfterRestartResume && len(a.s.HelperStops) <= HelperStopsResumed
 		if resume {
-			a.resumeInterrupted("")
+			a.resumeInterrupted("", false)
 		}
 		if !a.s.agentsWindowOpen() {
 			a.interruptedNotice(resume)
@@ -432,7 +522,12 @@ func (a *applier) applyRestart(cmd Command) error {
 		if c.AgentID != "" && a.s.agent(c.AgentID) == nil {
 			return NotFoundError{"agent", c.AgentID}
 		}
-		a.resumeInterrupted(c.AgentID)
+		if ag := a.s.agent(c.AgentID); ag != nil && ag.Status == Interrupted {
+			if why := a.s.ResumeOff(ag); why != "" {
+				return ValidationError{why}
+			}
+		}
+		a.resumeInterrupted(c.AgentID, true)
 		if c.AgentID == "" {
 			a.dropInterruptedNotice()
 		}
@@ -467,10 +562,13 @@ func (a *applier) applyRestart(cmd Command) error {
 	return ErrUnknownCommand
 }
 
-func (a *applier) resumeInterrupted(id ID) {
+func (a *applier) resumeInterrupted(id ID, byHand bool) {
 	for i := range a.s.Agents {
 		ag := &a.s.Agents[i]
 		if ag.Status != Interrupted || ag.Resuming || (id != "" && ag.ID != id) {
+			continue
+		}
+		if a.s.ResumeOff(ag) != "" {
 			continue
 		}
 		if id == "" && a.s.paneEngineWaits(ag.PaneID) {
@@ -480,6 +578,20 @@ func (a *applier) resumeInterrupted(id ID) {
 			continue
 		}
 		if p := a.s.pane(ag.PaneID); p != nil && p.DidntStart() {
+			continue
+		}
+		if a.s.resumeOnlyStarts(ag) {
+			if byHand {
+				a.dropResumePrompts(ag)
+				_ = a.apply(RestartPane{PaneID: ag.PaneID})
+			}
+			continue
+		}
+		if _, gone := a.s.AgentGone(ag); gone {
+			if byHand && a.apply(RestartPane{PaneID: ag.PaneID}) == nil {
+				a.dropResumePrompts(ag)
+				a.rewakeAgent(ag, a.s.paneKind(ag.PaneID), a.s.Settings.ResumePromptText())
+			}
 			continue
 		}
 		a.resumeAgent(ag, a.s.startsBeforeResume(ag))
@@ -540,9 +652,18 @@ func (a *applier) endResume(ag *Agent) {
 	a.emit(PaneChanged{ag.PaneID})
 }
 
+func nameLines(names []string) string {
+	const shown = 5
+	if len(names) > shown+1 {
+		names = append(slices.Clone(names[:shown]), fmt.Sprintf("and %d more", len(names)-shown))
+	}
+	return strings.Join(names, "\n")
+}
+
 func (a *applier) interruptedNotice(resumed bool) {
 	a.dropInterruptedNotice()
-	var names []string
+	var names, waits []string
+	var resumes []*Agent
 	var first ID
 	by := ": Bento's daemon stopped"
 	for i := range a.s.Agents {
@@ -558,31 +679,47 @@ func (a *applier) interruptedNotice(resumed bool) {
 		if first == "" {
 			first = ag.ID
 		}
-		names = append(names, a.s.agentTitle(ag))
+		why := a.s.ResumeOff(ag)
+		if resumed && a.s.resumeOnlyStarts(ag) {
+			why = a.s.RefusedWhy(ag)
+		}
+		if why != "" {
+			waits = append(waits, a.s.agentTitle(ag)+": "+why)
+			continue
+		}
+		names, resumes = append(names, a.s.agentTitle(ag)), append(resumes, ag)
 	}
-	if len(names) == 0 {
+	if first == "" {
 		return
 	}
 	n := Notice{Kind: InterruptedNoticeKind, Info: true}
-	prompt := fmt.Sprintf("%q", a.s.Settings.ResumePromptText())
 	show := NoticeAction{Label: "Show Tab", Plain: true, Cmd: FocusAgent{ID: first}}
-	if len(names) == 1 {
-		n.Title = names[0] + " was interrupted" + by
-		n.Body = "Resume sends " + prompt + " to its session."
-		n.Actions = []NoticeAction{{Label: "Resume", Cmd: ResumeInterrupted{}}, show}
-	} else {
-		n.Title = fmt.Sprintf("%d agents were interrupted", len(names)) + by
-		n.Body = strings.Join(names, "\n") + "\nResume All sends " + prompt + " to each session."
-		n.Actions = []NoticeAction{{Label: "Resume All", Cmd: ResumeInterrupted{}}, show}
-	}
-	if resumed {
-		n.Title += " and resumed"
+	prompt := fmt.Sprintf("%q", a.s.Settings.ResumePromptText())
+	count, resumed := len(names)+len(waits), resumed && len(names) > 0
+	switch {
+	case len(names) == 0:
+	case resumed && len(names) == 1:
 		n.Body = "Bento sent " + prompt + " to its session."
-		if len(names) > 1 {
-			n.Body = strings.Join(names, "\n") + "\nBento sent " + prompt + " to each session."
-		}
-		n.Actions = []NoticeAction{show}
+	case resumed:
+		n.Body = "Bento sent " + prompt + " to each session."
+	case len(names) == 1:
+		n.Body = "Resume " + a.s.ResumeSays(resumes[0], " to its session") + "."
+		n.Actions = []NoticeAction{{Label: "Resume", Cmd: ResumeInterrupted{}}}
+	default:
+		n.Body = "Resume All " + a.s.ResumeAllSays(resumes)
+		n.Actions = []NoticeAction{{Label: "Resume All", Cmd: ResumeInterrupted{}}}
 	}
+	n.Actions = append(n.Actions, show)
+	if count == 1 && len(names) == 1 {
+		n.Title = names[0] + " was interrupted" + by
+	} else {
+		n.Title = pluralWord(count, "agent was", "agents were") + " interrupted" + by
+		n.Body = nameLines(names) + "\n" + n.Body
+	}
+	if resumed && len(waits) == 0 {
+		n.Title += " and resumed"
+	}
+	n.Body = strings.TrimSpace(n.Body + "\n" + strings.Join(waits, "\n"))
 	n.ID = a.s.newID("notice")
 	a.s.Notices = append(a.s.Notices, n)
 	a.emit(NoticesChanged{})

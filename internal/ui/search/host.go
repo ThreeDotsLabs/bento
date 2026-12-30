@@ -9,6 +9,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/localcmd"
 	"github.com/ThreeDotsLabs/bento/internal/settingsreader"
@@ -35,12 +36,14 @@ type Host interface {
 	AgentTitle(ag *core.Agent) string
 	Beta(f core.BetaFeature) bool
 	Changes() uiview.ChangesSource
+	ChecksWords(pr forge.PR) string
 	CloseAgents(sel []core.Agent)
 	ClosePopup()
 	CloseTab(tab core.Tab)
 	CommandTitle(c localcmd.Call) string
 	ConfirmRemoveWorktrees(title string, sel []uiview.Selected)
 	DiffFontSize() unit.Sp
+	DockWorktree() (core.Worktree, bool)
 	Dot(gtx layout.Context, s core.Status, none bool) layout.Dimensions
 	Editor(ed *widget.Editor, hint string) material.EditorStyle
 	EditorFontSize() unit.Sp
@@ -55,10 +58,13 @@ type Host interface {
 	NewAgentTabLabel(sp core.Space) string
 	Now() time.Time
 	OpenSettings()
+	OpenTypedPR(wt core.Worktree, c localcmd.Call)
+	OpenTypedIssue(wt core.Worktree, title string)
 	Pill(gtx layout.Context, bg color.NRGBA, fg color.NRGBA, s string) layout.Dimensions
 	Pulls() uiview.PullSource
 	PushCmd(cmd core.Command)
 	RemoveWorktree(sp core.Space, wt core.Worktree)
+	Restart(panes []core.ID, how core.PendingRestart)
 	SearchRef() SearchRef
 	SetFocusArea(a uiview.FocusArea)
 	Shells() uiview.ShellLookup
@@ -72,6 +78,10 @@ type Host interface {
 	Struck(text string, c kit.Colour) layout.Widget
 	TerminalFontSize() unit.Sp
 	Uncommitted(wt core.ID) int
+	TypedCommit(wt core.Worktree, message string) CommitReady
+	TypedPort(wt core.Worktree, port int) PortReady
+	TypedStart(sp core.Space, wt core.Worktree, c localcmd.Call) Start
+	TypedWork(sp core.Space, c localcmd.Call, w Work) Start
 	UsageAccountRows() []usage.AccountRow
 	UsageAgent() (core.Agent, bool)
 	MovePlaceRows(pane core.ID) []MovePlace

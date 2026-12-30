@@ -101,6 +101,7 @@ type Live struct {
 	Greyed        map[string]string
 	UpdateNot     string
 	UpdateAgain   time.Time
+	UpdateSaid    string
 	UpdateWaits   bool
 	Agents        []RemEnvAgent
 	TakenBack     []TakenMac

@@ -69,9 +69,6 @@ func (u *Kit) windowStop(order []event.Tag, was, now, stoppedOn event.Tag) (to e
 	default:
 		return nil, "", false
 	}
-	if u.rowSet == nil {
-		u.rowSet = map[event.Tag]bool{}
-	}
 	for _, id := range u.drawnToolRegions {
 		span, found := u.listOf(id, order)
 		if !found || gn < span.first || gn > span.last || !u.isMember(order[gn]) {
@@ -106,6 +103,9 @@ func (u *Kit) listOf(id string, order []event.Tag) (span listSpan, found bool) {
 	s, e := indexOfTag(order, start), indexOfTag(order, end)
 	if s < 0 || e < s {
 		return span, false
+	}
+	if u.rowSet == nil {
+		u.rowSet = map[event.Tag]bool{}
 	}
 	clear(u.rowSet)
 	for _, r := range u.drawnRows {
@@ -144,6 +144,17 @@ func (u *Kit) listOf(id string, order []event.Tag) (span listSpan, found bool) {
 
 func (u *Kit) isMember(t event.Tag) bool {
 	return u.rowSet[t] || u.notChosenSet[t]
+}
+
+func (u *Kit) intoWindowList(order []event.Tag, to event.Tag) event.Tag {
+	at := indexOfTag(order, to)
+	for _, id := range u.drawnToolRegions {
+		if span, found := u.listOf(id, order); found && u.isMember(to) && at >= span.first && at <= span.last {
+			u.stopTag, u.stopRegion = span.stop, id
+			return span.stop
+		}
+	}
+	return to
 }
 
 func indexOfTag(order []event.Tag, t event.Tag) int {

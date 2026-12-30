@@ -335,6 +335,54 @@ func whatsNewChosen() {
 	}
 }
 
+const InstallCommandTitle = "Install the bento Command…"
+
+var installCommand struct {
+	sync.Mutex
+	fn func()
+}
+
+func AddInstallCommand(fn func()) {
+	installCommand.Lock()
+	installCommand.fn = fn
+	installCommand.Unlock()
+	addInstallCommand()
+}
+
+func ShowInstallCommand(shown bool) { showInstallCommand(shown) }
+
+func installCommandChosen() {
+	installCommand.Lock()
+	fn := installCommand.fn
+	installCommand.Unlock()
+	if fn != nil {
+		crash.Go("running a menu action", fn)
+	}
+}
+
+const DocsTitle = "bento Docs"
+
+var docs struct {
+	sync.Mutex
+	fn func()
+}
+
+func AddDocs(fn func()) {
+	docs.Lock()
+	docs.fn = fn
+	docs.Unlock()
+	addDocs()
+}
+
+func docsChosen() {
+	docs.Lock()
+	fn := docs.fn
+	docs.Unlock()
+	if fn != nil {
+		crash.Go("running a menu action", fn)
+	}
+}
+
 const (
 	ShareFeedbackTitle      = "Share Feedback…"
 	ShareFeedbackDraftTitle = "Share Feedback… (Draft)"
@@ -396,6 +444,29 @@ func secureChosen(off bool) {
 		fn = secure.off
 	}
 	secure.Unlock()
+	if fn != nil {
+		crash.Go("running a menu action", fn)
+	}
+}
+
+var awake struct {
+	sync.Mutex
+	toggle func()
+}
+
+func AddKeepAwake(title string, toggle func()) {
+	awake.Lock()
+	awake.toggle = toggle
+	awake.Unlock()
+	addAwake(title)
+}
+
+func SetKeepAwake(ticked bool) { setAwake(ticked) }
+
+func awakeChosen() {
+	awake.Lock()
+	fn := awake.toggle
+	awake.Unlock()
 	if fn != nil {
 		crash.Go("running a menu action", fn)
 	}

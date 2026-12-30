@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -524,7 +525,7 @@ func (sh UsageShare) Account() ID {
 func (u *Usage) addShare(sh UsageShare) {
 	for i := range u.Shares {
 		x := &u.Shares[i]
-		if x.Account() == sh.Account() && x.Limit == sh.Limit && x.AgentID == sh.AgentID && x.Source == sh.Source && x.Program == sh.Program && sameCycle(x.ResetsAt, sh.ResetsAt) {
+		if x.Account() == sh.Account() && x.Limit == sh.Limit && x.AgentID == sh.AgentID && x.Source == sh.Source && x.Program == sh.Program && x.RemEnv == sh.RemEnv && sameCycle(x.ResetsAt, sh.ResetsAt) {
 			x.Percent += sh.Percent
 			if sh.Title != "" {
 				x.Title = sh.Title
@@ -598,7 +599,7 @@ func (u *Usage) addSpend(s *State, add UsageSpend, model string) {
 func (u *Usage) addSpendTo(add UsageSpend) {
 	for i := range u.Pending {
 		sp := &u.Pending[i]
-		if sp.AccountID == add.AccountID && sp.Limit == add.Limit && sp.Model == add.Model && sp.AgentID == add.AgentID && sp.Source == add.Source && sp.Program == add.Program {
+		if sp.AccountID == add.AccountID && sp.Limit == add.Limit && sp.Model == add.Model && sp.AgentID == add.AgentID && sp.Source == add.Source && sp.Program == add.Program && sp.RemEnv == add.RemEnv {
 			sp.Weight += add.Weight
 			sp.Title = add.Title
 			return
@@ -841,6 +842,13 @@ func (u Usage) SharesOf(account ID, lim UsageLimit) []UsageShare {
 	var out []UsageShare
 	for _, sh := range u.Shares {
 		if sh.Limit == key && sh.Percent > 0 && sh.Account() == account && sameCycle(sh.ResetsAt, lim.ResetsAt) {
+			if i := slices.IndexFunc(out, func(x UsageShare) bool {
+				return sh.AgentID != "" && x.AgentID == sh.AgentID && x.WorktreeID == sh.WorktreeID
+			}); i >= 0 {
+				out[i].Percent += sh.Percent
+				out[i].RemEnv = cmp.Or(out[i].RemEnv, sh.RemEnv)
+				continue
+			}
 			out = append(out, sh)
 		}
 	}

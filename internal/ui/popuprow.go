@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/paint"
@@ -22,6 +23,7 @@ type popupRowLook struct {
 	key         string
 	iconColumn  bool
 	spaceColumn bool
+	off         bool
 }
 
 func (u *UI) popupRow(gtx layout.Context, click *widget.Clickable, id string, selected bool, look popupRowLook, e uiview.SwitcherEntry) layout.Dimensions {
@@ -48,9 +50,8 @@ func (u *UI) popupRow(gtx layout.Context, click *widget.Clickable, id string, se
 			return u.popupRow(gtx, click, id, selected, look, plain)
 		}, e.Menu)
 	}
-	return u.ClickRowKeyed(gtx, click, id, selected, theme.Popup, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			row := gtx.Constraints.Max.X
+	return u.popupRowFace(gtx, click, id, selected, !look.off, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: kit.ListRowSide, Right: kit.ListRowSide}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if look.keyWidth == 0 {
@@ -60,10 +61,10 @@ func (u *UI) popupRow(gtx layout.Context, click *widget.Clickable, id string, se
 					if look.keyWidth == search.SearchKeyColumn {
 						gtx.Constraints.Min.X = u.keyColumn(gtx)
 					}
-					return kit.LabelledBox("number:"+id, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, look.key).Layout)(gtx)
+					return kit.LabelledBox("number:"+id, u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, theme.TextDim), look.key).Layout)(gtx)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.popupRowIcon(gtx, id, look, e, popupRowGround(click, selected))
+					return u.popupRowIcon(gtx, id, look, e, popupRowGround(click, selected, !look.off))
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if e.File == "" || look.spaceColumn && !e.Dot {
@@ -72,16 +73,14 @@ func (u *UI) popupRow(gtx layout.Context, click *widget.Clickable, id string, se
 					return layout.Inset{Right: theme.PadSmall}.Layout(gtx, u.FileIcon(id, e.File, theme.IconInline))
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return u.popupRowName(gtx, id, e, labelColor)
+					return u.popupRowWords(gtx, id, e, kit.RowInk(gtx, labelColor), kit.RowInk(gtx, detailColor))
 				}),
-				kit.Hspace(theme.Pad),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if look.spaceColumn {
-						gtx.Constraints.Max.X -= gtx.Dp(kit.SpaceTileSide + theme.Pad)
+					if e.End == "" {
+						return layout.Dimensions{}
 					}
-					gtx.Constraints.Max.X = max(0, min(gtx.Constraints.Max.X, row*detailShare/100))
-					gtx.Constraints.Min.X = 0
-					return kit.LabelledBox("detail:"+id, uiview.MarkedLabel(u.Label(theme.FontUI, theme.TextSizeSmall, detailColor, e.Detail), e.DetailMarks))(gtx)
+					return layout.Inset{Left: theme.Pad}.Layout(gtx,
+						kit.LabelledBox("end:"+id, u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, theme.TextDim), e.End).Layout))
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if !look.spaceColumn {
@@ -99,7 +98,24 @@ func (u *UI) popupRow(gtx layout.Context, click *widget.Clickable, id string, se
 	})
 }
 
-const detailShare = 60
+func (u *UI) popupRowFace(gtx layout.Context, click *widget.Clickable, id string, selected, runs bool, height unit.Dp, content layout.Widget) layout.Dimensions {
+	row := func(gtx layout.Context) layout.Dimensions {
+		semantic.SelectedOp(selected).Add(gtx.Ops)
+		return content(gtx)
+	}
+	if runs {
+		return u.ClickRowKeyed(gtx, click, id, selected, theme.Popup, height, row)
+	}
+	return u.ClickRowFill(gtx, click, id, selected, kit.ChosenFill(theme.Popup, false), height, row)
+}
+
+func (u *UI) popupRowWords(gtx layout.Context, id string, e uiview.SwitcherEntry, ink, detailInk kit.Colour) layout.Dimensions {
+	var detail layout.Widget
+	if e.Detail != "" {
+		detail = kit.LabelledBox("detail:"+id, uiview.MarkedLabel(u.Label(theme.FontUI, theme.TextSizeSmall, detailInk, e.Detail), e.DetailMarks))
+	}
+	return kit.ListWords(gtx, func(gtx layout.Context) layout.Dimensions { return u.popupRowName(gtx, id, e, ink) }, detail)
+}
 
 func (u *UI) popupRowIcon(gtx layout.Context, id string, look popupRowLook, e uiview.SwitcherEntry, ground color.NRGBA) layout.Dimensions {
 	if !e.Dot && e.Tile == nil && e.Glyph == nil && e.Strip == nil && e.Path == "" && !look.iconColumn && !look.spaceColumn {
@@ -141,7 +157,7 @@ func (u *UI) popupRowName(gtx layout.Context, id string, e uiview.SwitcherEntry,
 	gtx.Constraints.Min = image.Point{}
 	m := op.Record(gtx.Ops)
 	mark := layout.Dimensions{}
-	if _, _, _, ok := shellMarkGlyph(e.Shell); ok {
+	if _, ok := shellMarkWord(e.Shell); ok {
 		mark = layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.shellMarkWidget("recent-shell", e.Id, e.Shell))
 	}
 	markCall := m.Stop()
@@ -161,7 +177,7 @@ func (u *UI) popupRowName(gtx layout.Context, id string, e uiview.SwitcherEntry,
 	}
 	place(nameCall, (h-name.Size.Y)/2, 0)
 	place(markCall, (h-mark.Size.Y)/2, name.Size.X)
-	return layout.Dimensions{Size: image.Pt(width, h), Baseline: name.Baseline + h - name.Size.Y - (h-name.Size.Y)/2}
+	return layout.Dimensions{Size: image.Pt(name.Size.X+mark.Size.X, h), Baseline: name.Baseline + h - name.Size.Y - (h-name.Size.Y)/2}
 }
 
 func (u *UI) popupRowTile(gtx layout.Context, id string, e uiview.SwitcherEntry, ground color.NRGBA) layout.Dimensions {
@@ -181,10 +197,10 @@ func (u *UI) popupRowTile(gtx layout.Context, id string, e uiview.SwitcherEntry,
 
 const closedTileOpacity = 0.45
 
-func popupRowGround(click *widget.Clickable, selected bool) color.NRGBA {
+func popupRowGround(click *widget.Clickable, selected, keyed bool) color.NRGBA {
 	switch {
 	case selected:
-		return kit.ChosenFill(theme.Popup, true)
+		return kit.ChosenFill(theme.Popup, keyed)
 	case click.Hovered():
 		return theme.Hover
 	}

@@ -40,21 +40,32 @@ type Invocation struct {
 	Transport []string
 	From      Provenance
 	Wrapped   bool
+	HookURL   string
+	Aliases   map[string]string
 	AsTyped   string
 }
 
 type Provenance struct {
-	Command string
-	Words   string
-	Sandbox string
-	Asked   map[string]string
-	Effort  string
-	Model   string
+	Command  string
+	Words    string
+	Sandbox  string
+	Asked    map[string]string
+	Effort   string
+	Model    string
+	NoAsking bool
 }
 
 const Masked = "••••"
 
 func Explain(inv Invocation) []core.CommandLine {
+	if !inv.From.NoAsking {
+		return explain(inv)
+	}
+	inv.From.Words = withoutNoAsking(inv.Kind, inv.From.Words)
+	return explainNoAsking(inv.Kind, explain(inv))
+}
+
+func explain(inv Invocation) []core.CommandLine {
 	var out []core.CommandLine
 	add := func(l core.CommandLine) { out = append(out, l) }
 	cmdFrom := inv.From.Command
@@ -68,7 +79,11 @@ func Explain(inv Invocation) []core.CommandLine {
 	if inv.From.Sandbox != "" {
 		why += ", in " + inv.From.Sandbox
 	}
-	add(core.CommandLine{Text: inv.Program, Why: why, Setting: cmdFrom})
+	program := core.CommandLine{Text: inv.Program, Why: why, Setting: cmdFrom}
+	if words := strings.Fields(inv.From.Words); len(words) > 0 && words[0] == inv.Kind.Name() {
+		program.CompareText = words[0]
+	}
+	add(program)
 	if inv.AsTyped != "" {
 		add(core.CommandLine{Text: "as typed", Why: inv.AsTyped, Setting: cmdFrom})
 	}
@@ -104,7 +119,8 @@ func Explain(inv Invocation) []core.CommandLine {
 	for _, name := range inv.Transport {
 		add(core.CommandLine{Text: name + "=" + Masked, Why: "bento sets it for this start", Setting: core.CommandFromSandboxing, Env: true, Ephemeral: true})
 	}
-	keyWithoutBento(out, inv.Env)
+	keyWithoutBento(out, append(slices.Clone(inv.Env), "BENTO_HOOK_URL="+inv.HookURL))
+	keyWithoutAliases(out, inv.Aliases)
 	return out
 }
 
@@ -114,7 +130,7 @@ func keyWithoutBento(lines []core.CommandLine, env []string) {
 	var host string
 	for _, kv := range env {
 		if v, ok := strings.CutPrefix(kv, "BENTO_HOOK_URL="); ok {
-			if u, err := url.Parse(v); err == nil {
+			if u, err := url.Parse(v); err == nil && u.Host != "" {
 				host = u.Host
 			}
 		}
@@ -125,6 +141,26 @@ func keyWithoutBento(lines []core.CommandLine, env []string) {
 	for i := range lines {
 		if k, ok := withoutAddress(core.CommandLineKey(lines[i]), host); ok {
 			lines[i].CompareText = k
+		}
+	}
+}
+
+func (inv Invocation) WithServers(mcpConfig, toolsURL string) Invocation {
+	if inv.Kind == core.AgentCodex {
+		inv.Aliases = CodexMCPAliases(mcpConfig, toolsURL)
+	}
+	return inv
+}
+
+func keyWithoutAliases(lines []core.CommandLine, aliases map[string]string) {
+	for i := range lines {
+		was := core.CommandLineKey(lines[i])
+		key := was
+		for alias, name := range aliases {
+			key = strings.ReplaceAll(key, alias, "<MCP:"+name+">")
+		}
+		if key != was {
+			lines[i].CompareText = key
 		}
 	}
 }
@@ -291,10 +327,13 @@ func explainSettings(raw string, from Provenance) []core.CommandLine {
 	if _, ok := s["apiKeyHelper"]; ok {
 		out = append(out, core.CommandLine{Text: "apiKeyHelper", Why: "the account's key, asked of bento", Setting: core.CommandFromAccounts, Depth: 1})
 	}
+	if _, ok := s[noWarningKey]; ok {
+		out = append(out, core.CommandLine{Text: noWarningKey, Why: "no warning about it at the start: you allowed it for the space", Setting: core.CommandFromSandboxing, Depth: 1})
+	}
 	if _, ok := s["theme"]; ok {
 		out = append(out, core.CommandLine{Text: "theme", Why: "auto: follows bento's light or dark", Depth: 1})
 	}
-	known := []string{"hooks", "statusLine", "permissions", "enabledMcpjsonServers", "disabledMcpjsonServers", "enabledPlugins", "apiKeyHelper", "theme"}
+	known := []string{"hooks", "statusLine", "permissions", "enabledMcpjsonServers", "disabledMcpjsonServers", "enabledPlugins", "apiKeyHelper", noWarningKey, "theme"}
 	var rest []string
 	for k := range s {
 		if !slices.Contains(known, k) {
@@ -417,6 +456,8 @@ func envWhy(name string) (string, string) {
 		return "this tab's conversation", ""
 	case "BENTO_AGENT":
 		return "which agent", ""
+	case CodexSignInEnv:
+		return "what this tab says when codex would sign in or out", ""
 	case "BENTO_HOOKS":
 		return "hooks come over --settings: installed ones stay quiet", ""
 	case "BENTO_CLAUDE_SETTINGS":

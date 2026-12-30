@@ -55,7 +55,7 @@ func (c ApprovalCard) TeamAllowSpaces() []string {
 
 func (c ApprovalCard) RowsTick() bool {
 	if len(c.Items) < 2 {
-		return false
+		return c.OnlyAllowsEdits()
 	}
 	for _, it := range c.Items {
 		if !TeamAllows(it) {

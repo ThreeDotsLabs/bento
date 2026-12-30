@@ -1,5 +1,7 @@
 package core
 
+import "strings"
+
 const (
 	AgentClaude   AgentKind = "claude"
 	AgentCodex    AgentKind = "codex"
@@ -12,12 +14,17 @@ type AgentFacts struct {
 	Kind                                  AgentKind
 	Display                               string
 	SignInName                            string
+	Needs                                 string
+	OwnSignInStep                         string
+	SaysSignedIn                          bool
 	InstallLine                           string
+	NotesFile                             string
 	OneShotArgs                           []string
 	PictureTypes                          []string
 	Efforts                               []string
 	TakesModel                            bool
 	Models                                []Model
+	ConversationHoldsModel                bool
 	RunsConcierge                         bool
 	ConciergeDropsTools                   bool
 	ConciergeReadsThroughBento            bool
@@ -27,6 +34,7 @@ type AgentFacts struct {
 	CarriedByExport                       bool
 	NotesThroughOutbox                    bool
 	WakesByHook                           bool
+	TrustPicksNo                          bool
 	SessionControls                       bool
 	SandboxSetup                          *SandboxSetup
 	TypedMovesAlong                       bool
@@ -43,7 +51,11 @@ var agentRows = [...]AgentFacts{
 		Kind:                AgentClaude,
 		Display:             "Claude Code",
 		SignInName:          "Claude",
+		Needs:               "Needs a Claude plan or an Anthropic API key.",
+		OwnSignInStep:       "Type /login here.",
+		SaysSignedIn:        true,
 		InstallLine:         "curl -fsSL https://claude.ai/install.sh | bash",
+		NotesFile:           "CLAUDE.md",
 		OneShotArgs:         []string{"-p", "--print"},
 		PictureTypes:        []string{".png", ".jpg", ".jpeg", ".gif", ".webp"},
 		Efforts:             EffortLevels,
@@ -53,6 +65,7 @@ var agentRows = [...]AgentFacts{
 		ResumeArgs:          "--resume",
 		ConversationsKeptIn: "sandbox home",
 		WakesByHook:         true,
+		TrustPicksNo:        true,
 		TypedMovesAlong:     true,
 		BoxHome:             [3]string{"~/.claude's CLAUDE.md and plugins, read-only", "a copy of ~/.claude, made once", "nothing of ~/.claude"},
 		BoxSkills:           "~/.claude/skills",
@@ -62,7 +75,10 @@ var agentRows = [...]AgentFacts{
 		Kind:                       AgentCodex,
 		Display:                    "Codex",
 		SignInName:                 "ChatGPT",
+		Needs:                      "Needs a ChatGPT plan or an OpenAI API key.",
+		OwnSignInStep:              "Run codex login {place}.",
 		InstallLine:                "npm install -g @openai/codex",
+		NotesFile:                  "AGENTS.md",
 		OneShotArgs:                []string{"exec", "e", "review"},
 		PictureTypes:               []string{".png", ".jpg", ".jpeg", ".gif", ".webp"},
 		Efforts:                    EffortLevels[:len(EffortLevels)-1],
@@ -83,12 +99,16 @@ var agentRows = [...]AgentFacts{
 		Kind:                       AgentOpencode,
 		Display:                    "OpenCode",
 		SignInName:                 "OpenCode",
+		Needs:                      "Works with the provider you pick, on its key.",
+		OwnSignInStep:              "Run opencode auth login {place}.",
 		InstallLine:                "npm install -g @opencode/cli",
+		NotesFile:                  "AGENTS.md",
 		OneShotArgs:                []string{"run"},
 		PictureTypes:               []string{".png", ".jpg", ".jpeg", ".gif", ".webp"},
 		Efforts:                    EffortLevels,
 		TakesModel:                 true,
 		Models:                     nil,
+		ConversationHoldsModel:     true,
 		RunsConcierge:              true,
 		ConciergeDropsTools:        true,
 		ConciergeReadsThroughBento: true,
@@ -112,6 +132,7 @@ var agentRows = [...]AgentFacts{
 var ownTypeRow = AgentFacts{
 	Display:             "Claude Code",
 	SignInName:          "Claude",
+	NotesFile:           "CLAUDE.md",
 	PictureTypes:        []string{".png", ".jpg", ".jpeg", ".gif", ".webp"},
 	Efforts:             EffortLevels,
 	ResumeArgs:          "--resume",
@@ -158,6 +179,16 @@ func (k AgentKind) Display() string {
 func (k AgentKind) signInName() string {
 	f, _ := FactsOf(k)
 	return f.SignInName
+}
+
+func (k AgentKind) OwnSignInStep(place string) string {
+	f, _ := FactsOf(k)
+	return strings.ReplaceAll(f.OwnSignInStep, "{place}", place)
+}
+
+func (k AgentKind) saysSignedIn() bool {
+	f, _ := FactsOf(k)
+	return f.SaysSignedIn
 }
 
 func OwnProviderSignIn(kind AgentKind) (ID, bool) {

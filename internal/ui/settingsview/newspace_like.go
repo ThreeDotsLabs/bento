@@ -1,9 +1,11 @@
 package settingsview
 
 import (
+	"image"
 	"path/filepath"
 	"strings"
 
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/widget"
@@ -160,7 +162,7 @@ func likeDockerfile(root string, team, mine []byte) string {
 	return filepath.Join(root, f.Sandbox.Image.Dockerfile)
 }
 
-func withoutKeys(rel string, b []byte, image, account bool) []byte {
+func withoutKeys(rel string, b []byte, image, mine bool) []byte {
 	if b == nil {
 		return nil
 	}
@@ -169,9 +171,11 @@ func withoutKeys(rel string, b []byte, image, account bool) []byte {
 			b = out
 		}
 	}
-	if account {
-		if out, err := spacefile.SetValueText(rel, b, "account", ""); err == nil {
-			b = out
+	if mine {
+		for _, key := range []string{"account", core.EditsAndCommandsKey} {
+			if out, err := spacefile.SetValueText(rel, b, key, ""); err == nil {
+				b = out
+			}
 		}
 	}
 	return b
@@ -238,7 +242,7 @@ func (u *SettingsView) likeNote(gtx layout.Context, d SettingsDialog) layout.Dim
 			case l.team == nil:
 				return u.CheckboxGreyed("new-space-like:team", false, "The team's: "+l.from+" has no "+spacefile.SharedName)(gtx)
 			}
-			return u.Checkbox("new-space-like:team", &l.useTeam, "The team's · "+spacefile.SharedName)(gtx)
+			return u.Checkbox("new-space-like:team", &l.useTeam, "The team's, "+spacefile.SharedName)(gtx)
 		}
 		mineBox := func(gtx layout.Context) layout.Dimensions {
 			if l.mine == nil {
@@ -254,58 +258,59 @@ func (u *SettingsView) likeNote(gtx layout.Context, d SettingsDialog) layout.Dim
 	if l.file {
 		notCopied = "A file has no sign-ins, permissions or allowed scripts to copy: " + name + " asks for its own."
 	}
+	head := func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if l.file {
+					gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(thingTile), gtx.Dp(thingTile)))
+					return u.IconMark("folder")(gtx)
+				}
+				return u.SpaceTileAt(gtx, l.from, thingTile)
+			}),
+			kit.Hspace(thingGap),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(u.Area("new-space-like:from", u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, "Start like "+l.from).Layout)),
+					kit.Vspace(1),
+					layout.Rigid(u.Area("new-space-like:what", u.NoteColour(what, theme.TextDim))),
+				)
+			}),
+			kit.Hspace(12),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.likeMenuLink(gtx, d, "Change…") }),
+			kit.Hspace(8),
+			layout.Rigid(u.smallButton(&l.remove, "btn:new-space-like-remove", "Remove")),
+		)
+	}
+	under := func(w layout.Widget) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: thingTile + thingGap}.Layout(gtx, w)
+		}
+	}
 	children := []layout.FlexChild{
+		layout.Rigid(head),
+		kit.Vspace(4),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-				layout.Rigid(u.Area("new-space-like:from", u.Label(theme.FontUIBold, theme.TextSize, theme.Text, "Start like "+l.from).Layout)),
-				kit.Hspace(10),
-				layout.Flexed(1, u.Area("new-space-like:what", func(gtx layout.Context) layout.Dimensions {
-					lb := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, what)
-					lb.MaxLines = 2
-					return lb.Layout(gtx)
-				})),
-				kit.Hspace(10),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.likeMenuLink(gtx, d, "Change…")
-				}),
-				kit.Hspace(10),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.QuietLink(gtx, &l.remove, "btn:new-space-like-remove", "Remove")
-				}),
-			)
+			return layout.Inset{Left: thingTile + thingGap}.Layout(gtx, halves)
 		}),
-		kit.Vspace(6),
-		layout.Rigid(halves),
-		kit.Vspace(6),
-		layout.Rigid(u.Area("new-space-like:not-copied", u.NoteColour(notCopied, theme.TextDim))),
+		kit.Vspace(2),
+		layout.Rigid(under(u.Area("new-space-like:not-copied", u.NoteColour(notCopied, theme.TextDim)))),
 	}
 	if l.dockerfile != "" {
-		children = append(children, kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-				layout.Flexed(1, u.Area("new-space-like:dockerfile", u.NoteColour("Dockerfile: "+l.from+"'s own ("+uiview.TildeUI(u.Home(), l.dockerfile)+") isn't in this repository, so it wasn't copied: "+name+" starts on bento's image.", uiview.SbAmber()))),
-				kit.Hspace(10),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.Link(gtx, &l.image, "btn:new-space-like-image", "Change")
-				}),
+		children = append(children, kit.Vspace(6), layout.Rigid(under(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, u.Area("new-space-like:dockerfile", u.NoteColour("Dockerfile: "+l.from+"'s own ("+uiview.TildeUI(u.Home(), l.dockerfile)+") isn't in this repository, so it wasn't copied: "+name+" starts on bento's image.", theme.Text))),
+				kit.Hspace(12),
+				layout.Rigid(u.smallButton(&l.image, "btn:new-space-like-image", "Change Image…")),
 			)
-		}))
+		})))
 	}
 	if l.problem != "" {
-		children = append(children, kit.Vspace(6), layout.Rigid(u.Area("new-space-like:problem", u.NoteColour(l.problem, theme.Danger))))
+		children = append(children, kit.Vspace(6), layout.Rigid(under(u.Area("new-space-like:problem", u.NoteColour(l.problem, theme.Danger)))))
 	}
 	return u.Area("new-space-like", func(gtx layout.Context) layout.Dimensions {
-		return layout.Background{}.Layout(gtx,
-			func(gtx layout.Context) layout.Dimensions {
-				kit.NoticeFace(gtx, gtx.Constraints.Min, theme.Accent)
-				return layout.Dimensions{Size: gtx.Constraints.Min}
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return layout.UniformInset(10).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-				})
-			},
-		)
+		return InWell(gtx, wellAlone, inGroupRow(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		}))
 	})(gtx)
 }
 
@@ -314,19 +319,22 @@ func (u *SettingsView) likeWhat(d SettingsDialog) string {
 	var halves []string
 	team, mine := l.copied()
 	if team != nil {
-		halves = append(halves, "the team's")
+		halves = append(halves, "the team's file")
 	}
 	if mine != nil {
-		halves = append(halves, "yours")
+		halves = append(halves, "your own")
 	}
 	if len(halves) == 0 {
-		return "nothing copied: tick a half"
+		if (l.team == nil || l.own != nil) && l.mine == nil {
+			return "Nothing is copied: there is no file of it to copy here."
+		}
+		return "Nothing is copied: tick a file below."
 	}
-	s := strings.Join(halves, " and ") + " · " + uiview.PresetName(l.sandbox.Type)
+	s := uiview.PresetName(l.sandbox.Type)
 	if n := len(sandbox.PresetChanges(l.sandbox)); n > 0 {
-		s += " · " + kit.Plural(n, "change", "changes")
+		s += " with " + kit.Plural(n, "change", "changes")
 	}
-	return s
+	return s + ", from " + strings.Join(halves, " and ") + "."
 }
 
 func (u *SettingsView) likeMenuLink(gtx layout.Context, d SettingsDialog, text string) layout.Dimensions {
@@ -341,7 +349,7 @@ func (u *SettingsView) likeMenuLink(gtx layout.Context, d SettingsDialog, text s
 		if text == "Start like…" {
 			return u.ButtonWith(gtx, &d.Draft().likeBtn, id, kit.ButtonPlain, kit.ButtonRegular, u.ButtonLabel(kit.ButtonRegular, "Start Like…"))
 		}
-		return kit.LabelledBox(id, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text+" ›").Layout)(gtx)
+		return u.Button(gtx, &d.Draft().likeChangeBtn, id, text, false)
 	}, func() []menus.MenuItem { return u.likeItems(d) })
 }
 
@@ -351,35 +359,67 @@ func (u *SettingsView) likeItems(d SettingsDialog) []menus.MenuItem {
 		if sp.ID == core.DraftSpaceID {
 			continue
 		}
-		items = append(items, menus.MenuItem{Id: "like:" + sp.Name, Label: sp.Name, Hint: uiview.PresetName(sp.Sandbox.Type), Action: func() { u.startDraftLike(d, sp) }})
+		items = append(items, menus.MenuItem{Id: "like:" + sp.Name, Label: sp.Name, Hint: uiview.PresetName(sp.Sandbox.Type), Action: func() {
+			u.moreOptions(d)
+			u.startDraftLike(d, sp)
+		}})
 	}
 	if len(items) == 0 {
 		items = append(items, menus.MenuItem{Id: "like:none", Label: "No space to start like yet", Disabled: true})
 	}
 	if _, ok := u.SpaceSettings().(spaceFileSource); ok {
-		items = append(items, menus.MenuItem{Id: "like:file", Label: "A space.yml File…", Action: func() { d.Draft().likeFileAsk = true }})
+		items = append(items, menus.MenuItem{Id: "like:file", Label: "A space.yml File…", Action: func() {
+			u.moreOptions(d)
+			d.Draft().likeFileAsk = true
+		}})
 	}
 	return items
 }
 
 func (u *SettingsView) NewSpaceLinks(gtx layout.Context, d SettingsDialog) bool {
-	if d.Draft().customize.Clicked(gtx) {
+	dr := d.Draft()
+	if dr.moreBtn.Clicked(gtx) {
+		if dr.more {
+			dr.more = false
+		} else {
+			u.moreOptions(d)
+		}
+		gtx.Execute(key.FocusCmd{Tag: d.PathField()})
+	}
+	if dr.allPages.Clicked(gtx) {
+		dr.pagesOnRead = true
+		u.ReadDraft(d)
+	}
+	if dr.pagesOnRead && !DraftReading(d) {
+		dr.pagesOnRead = false
 		u.customizeDraft(d, uiview.SpaceTabOverview)
 		return true
 	}
 	return false
 }
 
+func (u *SettingsView) moreOptions(d SettingsDialog) {
+	d.Draft().more = true
+	u.ReadDraft(d)
+}
+
 func (u *SettingsView) NewSpaceFootLinks(gtx layout.Context, d SettingsDialog) layout.Dimensions {
+	dr := d.Draft()
 	return layout.Inset{Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.Button(gtx, &d.Draft().customize, "btn:new-space-customize", "Customize…", false)
-			}),
-			kit.Hspace(8),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.likeMenuLink(gtx, d, "Start like…")
-			}),
-		)
+		button := func(c *widget.Clickable, id, label string) layout.FlexChild {
+			return layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Button(gtx, c, id, label, false) })
+		}
+		label := "More Options"
+		if dr.more {
+			label = "Fewer Options"
+		}
+		kids := []layout.FlexChild{button(&dr.moreBtn, "btn:new-space-more", label), kit.Hspace(8)}
+		if dr.more {
+			kids = append(kids, button(&dr.allPages, "btn:new-space-all-settings", "All Settings…"), kit.Hspace(8))
+		}
+		kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.likeMenuLink(gtx, d, "Start like…")
+		}))
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, kids...)
 	})
 }

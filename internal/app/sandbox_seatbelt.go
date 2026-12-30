@@ -156,6 +156,10 @@ func (a *App) startSeatbelt(now time.Time, paneID core.ID, kind string, resume b
 		l.Command = s.command
 	}
 	l.AgentKind = s.agentKind()
+	if kind == sandbox.KindAgent {
+		l = l.StartingWith(agentWords(sp.Sandbox, sandbox.PlaceOf(s.sb), l.AgentKind, l.Command, s.mode))
+		s.noAsking = l.NoAsking
+	}
 	port := 0
 	if a.hooks != nil {
 		tools := kind == sandbox.KindAgent && a.agentsGetTools(s.sb)
@@ -280,6 +284,11 @@ func (a *App) finishSeatbelt(s *sandboxStart, opts term.Options, ps core.PaneSan
 	if a.agentRunner() == nil || a.sandboxStartGated(s) {
 		return
 	}
+	if a.asksByNow(s.paneID, sandbox.PlaceOf(s.sb), s.noAsking) {
+		a.startAgainAsking(now, s)
+		return
+	}
+	a.recordStart(s.paneID, sandbox.PlaceOf(s.sb), s.noAsking)
 	if s.ocProfile != "" {
 		a.finishOpencodeSandbox(s, ps)
 		return
@@ -687,10 +696,7 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 			}
 			m.reads, m.writes, m.leftOut = append(m.reads, reads...), append(m.writes, writes...), append(m.leftOut, left...)
 			m.writes = append(m.writes, state)
-			l.Key.Env = codexEnvWithoutHome(l.Key.Env)
-			l.Key.Env = append(l.Key.Env, "CODEX_HOME="+state)
-			l.PrivateCodexHome = state
-			l.CodexMCP = append(l.CodexMCP, `sandbox_mode="danger-full-access"`)
+			l = l.InMacSandbox(state)
 			l.ControlDir, err = a.macCodexControlDir(s)
 			if err != nil {
 				return term.Options{}, core.PaneSandbox{}, err

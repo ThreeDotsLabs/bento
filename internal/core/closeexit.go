@@ -6,7 +6,9 @@ import (
 )
 
 type exited struct {
-	prog string
+	prog   string
+	waited []OutboxItem
+	went   func()
 }
 
 func (a *applier) exitedOf(c ClosePane) *exited {
@@ -24,8 +26,22 @@ func (a *applier) exitedOf(c ClosePane) *exited {
 const exitTogether = time.Second
 
 func (a *applier) exitBalloon(h TabHome, tabID ID, e *exited) {
-	if e == nil || a.s.recentIndex(tabID) < 0 {
+	a.exit = nil
+	if e == nil {
 		return
+	}
+	if a.s.recentIndex(tabID) < 0 {
+		if e.went != nil {
+			e.went()
+		}
+		return
+	}
+	went, gone := "", "are gone"
+	if _, _, rest := closeParts(e.waited); len(rest) == 1 {
+		gone = "is gone"
+	}
+	for _, w := range closedSays(e.waited, gone) {
+		went += " · " + w
 	}
 	until := a.now.Add(DefaultCloseGrace)
 	for i := range a.s.Notices {
@@ -36,6 +52,8 @@ func (a *applier) exitBalloon(h TabHome, tabID ID, e *exited) {
 		n.TabIDs = append(n.TabIDs, tabID)
 		n.Title = fmt.Sprintf("Closed %d tabs", len(n.TabIDs))
 		n.Body = fmt.Sprintf("%d agents exited · %s", len(n.TabIDs), h.DisplayName())
+		n.Went += went
+		n.Body += n.Went
 		n.Actions = []NoticeAction{{Label: "Undo all", Cmd: UndoClose{TabIDs: n.TabIDs, Exited: true}}}
 		n.Until = until
 		a.emit(NoticesChanged{})
@@ -50,7 +68,8 @@ func (a *applier) exitBalloon(h TabHome, tabID ID, e *exited) {
 		Until:      until,
 		Info:       true,
 		Title:      "Closed " + a.s.Recent[i].Title,
-		Body:       h.DisplayName() + " · " + e.prog + " exited",
+		Body:       h.DisplayName() + " · " + e.prog + " exited" + went,
+		Went:       went,
 		Actions:    []NoticeAction{{Label: "Undo", Cmd: UndoClose{TabIDs: []ID{tabID}, Exited: true}}},
 	})
 	a.emit(NoticesChanged{})

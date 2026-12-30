@@ -13,21 +13,22 @@ const SummaryRows = 8
 const summaryColours = 5
 
 type Summary struct {
-	Files                 int
-	Code                  int
-	Tests                 int
-	Generated             int
-	GeneratedFiles        int
-	Added, Deleted        int
-	NoLines               int
-	Binary, Images, Moved int
-	Start                 string
-	Rows                  []SummaryRow
-	Rest                  []SummaryRow
-	Languages             []SummaryLanguage
-	Other                 SummaryLanguage
-	OtherNames            []string
-	OtherEndings          []string
+	Files                                       int
+	Code                                        int
+	Tests                                       int
+	Generated                                   int
+	GeneratedFiles                              int
+	CodeDeleted, TestsDeleted, GeneratedDeleted int
+	Added, Deleted                              int
+	NoLines                                     int
+	Binary, Images, Moved                       int
+	Start                                       string
+	Rows                                        []SummaryRow
+	Rest                                        []SummaryRow
+	Languages                                   []SummaryLanguage
+	Other                                       SummaryLanguage
+	OtherNames                                  []string
+	OtherEndings                                []string
 }
 
 func (s Summary) Lines() int { return s.Code + s.Tests + s.Generated }
@@ -220,13 +221,16 @@ func Summarize(files []gitdiff.File, scores map[string]Score, language func(path
 		switch {
 		case f.generated:
 			s.Generated += f.lines()
+			s.GeneratedDeleted += f.deleted
 			s.GeneratedFiles++
 			lc.generated += f.lines()
 		case f.test:
 			s.Tests += f.lines()
+			s.TestsDeleted += f.deleted
 			lc.written += f.lines()
 		default:
 			s.Code += f.lines()
+			s.CodeDeleted += f.deleted
 			lc.written += f.lines()
 		}
 		if f.language == "" && !f.generated {

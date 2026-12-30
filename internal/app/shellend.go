@@ -318,6 +318,7 @@ func (a *App) commandEnded(now time.Time, id core.ID, s *session, e commandEnd) 
 		return
 	}
 	a.commandEnd(now, id, s, p, e)
+	a.readIdentities()
 }
 
 func (a *App) commandEnd(now time.Time, id core.ID, s *session, p core.Pane, e commandEnd) {

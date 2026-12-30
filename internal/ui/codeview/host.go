@@ -63,6 +63,8 @@ type Host interface {
 	BranchDiffActive(wt core.Worktree) bool
 	BranchFilesDeletable() bool
 	Branches() uiview.BranchSource
+	BranchList(wt core.Worktree) core.BranchList
+	BranchMarkKey(wt core.ID, list core.BranchList, p string) string
 	BusyButton(gtx layout.Context, c *widget.Clickable, id string, label string, primary bool, busy bool) layout.Dimensions
 	Byline(gtx layout.Context, login string, want unit.Dp, name layout.Widget) layout.Dimensions
 	CardCallee(card core.ApprovalCard) string
@@ -153,10 +155,12 @@ type Host interface {
 	OpenPR(active core.Worktree, pr forge.PR)
 	OpenSettingsOn(p uiview.SettingsPage, section string)
 	OpenSpaceToolSearch(spaceID core.ID, query string)
+	OpensWith(target string) string
 	OverviewOpen() bool
 	PaneMatch(e key.Event, scopes ...keymap.Scope) (keymap.Action, bool)
 	PasteDir(wt core.ID, p string) string
 	PasteFiles(wt core.ID, dir string)
+	Spinner(c kit.Colour) layout.Widget
 	TreePaths(host string, wt core.ID) []string
 	FileDragRow(host string, wt core.ID, p string) (held, ring, under bool)
 	SelectForMenu(host string, wt core.ID, p string)

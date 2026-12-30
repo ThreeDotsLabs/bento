@@ -34,9 +34,16 @@ func (u *ShipView) prSendable(wt core.Worktree) (uiview.PrSendFrom, string) {
 		number = w.Number
 	}
 	if number == 0 {
-		return uiview.PrSendFrom{}, "No pull request for " + wt.DisplayName()
+		return uiview.PrSendFrom{}, NoPRFor(wt)
 	}
 	return uiview.PrSendFrom{Number: number}, fmt.Sprintf("#%d's checks pass and nobody wrote since you looked", number)
+}
+
+func NoPRFor(wt core.Worktree) string { return "No pull request for " + wt.DisplayName() }
+
+func (u *ShipView) SendPRWhy(wt core.Worktree) string {
+	_, why := u.prSendable(wt)
+	return why
 }
 
 func (u *ShipView) PrSendWords(wt core.ID, from uiview.PrSendFrom, numbered bool) string {

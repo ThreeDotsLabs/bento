@@ -28,8 +28,14 @@ func (u *UI) GitItems(wt core.Worktree, prefix string, files []gitdiff.File) []m
 	push := func(action core.ChangesActionKind, paths []string) func() {
 		return func() { u.sink.Push(core.ChangesAction{WorktreeID: wt.ID, Action: action, Paths: paths}) }
 	}
-	add := menus.MenuItem{Id: id("add-to-git"), Label: "Add to Git", Hint: u.Hint(keymap.AddToGit), Of: keymap.AddToGit, Disabled: len(unversioned) == 0, Action: push(core.ActionTrack, unversioned)}
-	keep := menus.MenuItem{Id: id("keep-on-disk"), Label: "Keep on Disk", Hint: u.Hint(keymap.KeepOnDisk), Of: keymap.KeepOnDisk, Disabled: len(added) == 0, Action: push(core.ActionUntrack, added)}
+	add := menus.MenuItem{Id: id("add-to-git"), Label: "Add to Git", Hint: u.Hint(keymap.AddToGit), Of: keymap.AddToGit, Action: push(core.ActionTrack, unversioned)}
+	keep := menus.MenuItem{Id: id("keep-on-disk"), Label: "Keep on Disk", Hint: u.Hint(keymap.KeepOnDisk), Of: keymap.KeepOnDisk, Action: push(core.ActionUntrack, added)}
+	if len(unversioned) == 0 {
+		add = add.Unless("no unversioned file")
+	}
+	if len(added) == 0 {
+		keep = keep.Unless("no file added to Git")
+	}
 	if len(files) > 1 {
 		if len(unversioned) > 0 {
 			add.Hint = kit.Plural(len(unversioned), "file", "files")

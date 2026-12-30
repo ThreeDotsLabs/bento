@@ -32,6 +32,7 @@ import (
 type CardWidgets struct {
 	RunSteps                                    NoticeButtons
 	AskReview                                   widget.Clickable
+	StopWay                                     widget.Clickable
 	Under                                       bool
 	Order                                       []string
 	Lit                                         string
@@ -43,6 +44,8 @@ type CardWidgets struct {
 	LookTicks                                   bool
 	LookKindW                                   int
 	Col                                         asksheet.Column
+	Shared                                      string
+	SharedLead, SharedEdit                      core.ID
 	SpaceKindW                                  int
 	spaceCol                                    asksheet.Column
 	Result                                      asksheet.ResultLine
@@ -78,7 +81,7 @@ func (u *ShipView) CardShown(card core.ApprovalCard, now time.Time) bool {
 
 func (u *ShipView) KindIcon(k core.ApprovalKind) *widget.Icon {
 	switch k {
-	case core.KindCreateWorktree:
+	case core.KindCreateWorktree, core.KindNewBranch:
 		return u.Icons().Branch
 	case core.KindSendPrompt:
 		return u.Icons().Send
@@ -154,6 +157,9 @@ func (u *ShipView) CardTitle(card core.ApprovalCard) string {
 			if it.Result == core.ResultDone {
 				last = it.Title
 			}
+			if it.Kind == core.KindNewBranch && it.Result == core.ResultInterrupted {
+				return "Interrupted during " + it.Title
+			}
 		}
 		if last == "" {
 			return "Interrupted by the quit before anything ran"
@@ -168,15 +174,7 @@ func (u *ShipView) CardTitle(card core.ApprovalCard) string {
 		if n, of, ok := card.StoppedAt(); ok {
 			return fmt.Sprintf("Stopped at step %d of %d", n, of)
 		}
-		d, f, r := card.Counts()
-		parts := []string{fmt.Sprintf("%d done", d)}
-		if f > 0 {
-			parts = append(parts, fmt.Sprintf("%d did not happen", f))
-		}
-		if r > 0 {
-			parts = append(parts, fmt.Sprintf("%d rejected", r))
-		}
-		return fmt.Sprintf("%s: %s", uiview.Changes(n), strings.Join(parts, ", "))
+		return doneTitle(card)
 	case core.CardRejected:
 		if card.RejectUndoable(u.Now()) {
 			return u.RejectedWords(card)
@@ -208,6 +206,26 @@ func (u *ShipView) CardTitle(card core.ApprovalCard) string {
 	}
 	title, _ := u.State().CardSentence(card, u.cardWho(card), u.cardLogin(card))
 	return title
+}
+
+func doneTitle(card core.ApprovalCard) string {
+	done, failed, rejected := card.Counts()
+	if len(card.Items) == 1 {
+		if done == 1 {
+			return "Done: " + card.Items[0].Title
+		}
+		return "Not done: " + card.Items[0].Title
+	}
+	var parts []string
+	for _, p := range []struct {
+		n    int
+		word string
+	}{{done, "done"}, {failed, "not done"}, {rejected, "rejected"}} {
+		if p.n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", p.n, p.word))
+		}
+	}
+	return uiview.Changes(len(card.Items)) + ": " + strings.Join(parts, ", ")
 }
 
 func (u *ShipView) ApprovalCard(gtx layout.Context, card core.ApprovalCard, large bool) layout.Dimensions {
@@ -255,12 +273,7 @@ func (u *ShipView) ApprovalCardIn(gtx layout.Context, card core.ApprovalCard, la
 			return
 		}
 		if card.Open() && card.Blocked() == "" && !behind && !u.Guarded(h, now) {
-			if p := u.ShipEditWaits(card); p != "" {
-				u.SayEditWaits(p)
-				return
-			}
-			u.Sink().Push(core.ApproveCard{CardID: card.ID, At: now})
-			if ask {
+			if u.ApproveCard(core.ApproveCard{CardID: card.ID, At: now}) && ask {
 				u.ApprovedOnAsk(card.ID)
 			}
 		}
@@ -370,10 +383,12 @@ func (u *ShipView) ApprovalCardIn(gtx layout.Context, card core.ApprovalCard, la
 	}
 	look := card.Open()
 	if look {
+		card.Items = u.State().RemovesFirst(card)
 		w.Look, w.LookTicks = true, card.RowsTick()
+		w.sharePrompt(card)
 		w.lookKinds = w.lookKinds[:0]
 		for _, it := range card.Items {
-			w.lookKinds = append(w.lookKinds, asksheet.Row{Kind: core.ItemWord(it)})
+			w.lookKinds = append(w.lookKinds, asksheet.Row{Kind: w.kindWord(it)})
 		}
 		w.LookKindW = w.Col.Width(u.MenusOf(), gtx, w.lookKinds)
 		w.lookKinds = w.lookKinds[:0]
@@ -533,6 +548,9 @@ func (u *ShipView) ApprovalCardIn(gtx layout.Context, card core.ApprovalCard, la
 		}
 		row := func(gtx layout.Context, c core.ApprovalCard, it core.ApprovalItem) layout.Dimensions {
 			if look {
+				if head := removesHead(c, it); head != "" {
+					return u.HeadedRow(gtx, id, head, c.Items[0].ID != it.ID, func(gtx layout.Context) layout.Dimensions { return u.RowByKind(gtx, c, it, large) })
+				}
 				if len(c.Items) > 0 && c.Items[0].ID == it.ID {
 					return u.RowByKind(gtx, c, it, large)
 				}
@@ -636,6 +654,76 @@ func (u *ShipView) ApprovalCardIn(gtx layout.Context, card core.ApprovalCard, la
 	})
 }
 
+func (w *CardWidgets) sharePrompt(card core.ApprovalCard) {
+	text, edit := core.SharedPrompt(card.Items, func(id core.ID) bool {
+		r := w.Rows[id]
+		return r != nil && r.Editing
+	})
+	w.Shared, w.SharedLead, w.SharedEdit = text, "", edit
+	if text == "" {
+		return
+	}
+	for _, it := range card.Items {
+		if w.Shares(it) {
+			w.SharedLead = it.ID
+			return
+		}
+	}
+}
+
+func (w *CardWidgets) Shares(it core.ApprovalItem) bool {
+	if w.Shared == "" || it.Kind != core.KindSendPrompt || it.Param("text") != w.Shared || core.IsPRSend(it) || len(core.PromptNotes(it)) > 0 {
+		return false
+	}
+	if _, newer := it.Newer["text"]; newer {
+		return false
+	}
+	r := w.Rows[it.ID]
+	return r == nil || !r.Editing
+}
+
+func (w *CardWidgets) kindWord(it core.ApprovalItem) string {
+	if w.Shares(it) {
+		return SharedPromptKind
+	}
+	return core.ItemWord(it)
+}
+
+const SharedPromptKind = "Prompt"
+
+func removesHead(c core.ApprovalCard, it core.ApprovalItem) string {
+	n := len(c.Items)
+	if n < 2 || !c.Items[0].Kind.Removes() || c.Items[n-1].Kind.Removes() {
+		return ""
+	}
+	if c.Items[0].ID == it.ID {
+		return "Removes or stops"
+	}
+	for i := 1; i < n; i++ {
+		if !c.Items[i].Kind.Removes() {
+			if c.Items[i].ID == it.ID {
+				return "Changes"
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+func (u *ShipView) HeadedRow(gtx layout.Context, id, head string, line bool, row layout.Widget) layout.Dimensions {
+	children := make([]layout.FlexChild, 0, 3)
+	if line {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return asksheet.Hair(gtx, false) }))
+	}
+	children = append(children,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 10, Left: asksheet.RowPadX(), Right: asksheet.RowPadX()}.Layout(gtx,
+				u.Area(id+":head:"+head, u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.TextDim, head).Layout))
+		}),
+		layout.Rigid(row))
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
 func (u *ShipView) CardFrame(gtx layout.Context, content layout.Widget) layout.Dimensions {
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
@@ -684,9 +772,9 @@ func (u *ShipView) CardFooter(gtx layout.Context, card core.ApprovalCard, w *Car
 		}
 		words := cancelWords(row, p, len(card.Items) == 1)
 		if pc, waits := u.State().ContinueWaitsOn(card); waits {
-			words = "Cancel: nothing moves and nothing starts; " + pc.Name + " stays as it is, and " + u.CardCallee(card) + " hears you cancelled."
+			words = "If you cancel, nothing moves or starts. " + pc.Name + " stays as it is, and " + u.CardCallee(card) + " hears that you cancelled."
 			if pc.Fork {
-				words = "Cancel: no fork starts, and " + u.CardCallee(card) + " hears you cancelled."
+				words = "If you cancel, no fork starts, and " + u.CardCallee(card) + " hears that you cancelled."
 			}
 		}
 		if !card.WroteWhileApplying.IsZero() {
@@ -780,7 +868,7 @@ func (u *ShipView) CheckboxSmall(id string, b *widget.Bool, label string) layout
 		cb.Color = theme.TextDim
 		cb.IconColor = theme.Accent
 		cb.TextSize = theme.TextSizeSmall
-		cb.Size = 16
+		cb.Size = 20
 		cb.Font = theme.FontUI
 		return cb.Layout(gtx)
 	})
@@ -803,14 +891,14 @@ func (u *ShipView) RowOf(card core.ApprovalCard, it core.ApprovalItem, large boo
 func (u *ShipView) FieldOf(card core.ApprovalCard, it core.ApprovalItem, r *uiview.ApprovalRow, key string, multi bool) (ed *widget.Editor, editable bool) {
 	ed, ok := r.Editors[key]
 	if !ok {
-		ed = &widget.Editor{SingleLine: !multi, Submit: false}
+		ed = &widget.Editor{SingleLine: !multi, Submit: !multi}
 		ed.SetText(it.Param(key))
 		r.Editors[key] = ed
 		r.Seen[key] = it.Param(key)
 	}
 	if v := it.Param(key); v != r.Seen[key] {
 		r.Seen[key] = v
-		if ed.Text() != v {
+		if ed.Text() != v && v != r.Sent[key] {
 			ed.SetText(v)
 			r.Sent[key] = v
 		}
@@ -821,8 +909,14 @@ func (u *ShipView) FieldOf(card core.ApprovalCard, it core.ApprovalItem, r *uivi
 	if editable && text != it.Param(key) && text != r.Sent[key] {
 		r.Sent[key] = text
 		u.Sink().Push(core.EditApprovalItem{CardID: card.ID, ItemID: it.ID, Key: key, Value: text})
+		for _, also := range r.Also {
+			u.Sink().Push(core.EditApprovalItem{CardID: card.ID, ItemID: also, Key: key, Value: text})
+		}
 	}
 	u.NoteDrawn(card.ID, it.ID, key, text)
+	for _, also := range r.Also {
+		u.NoteDrawn(card.ID, also, key, text)
+	}
 	return ed, editable
 }
 
@@ -920,8 +1014,10 @@ func (u *ShipView) ApprovalRow(gtx layout.Context, card core.ApprovalCard, it co
 		detail = it.Problem
 	case card.Open() && it.Off && core.ByHand(it):
 		detail = it.OffWhy
+	case card.Open() && it.OffReason() != "" && it.CannotShort != "":
+		detail, _ = card.ReasonHere(it)
 	case card.Open() && it.Off && it.OffWhy != "":
-		detail = it.OffWhy + " · ticking this ticks it again"
+		detail = it.OffLine()
 	}
 	titleColour, iconInk := theme.Text, theme.TextDim
 	switch {
@@ -930,7 +1026,7 @@ func (u *ShipView) ApprovalRow(gtx layout.Context, card core.ApprovalCard, it co
 	case card.Revising():
 		titleColour, iconInk = theme.TextDim, theme.TextFaint
 	}
-	ticks := card.Open()
+	ticks := card.Open() && it.Cannot == ""
 	switch it.Result {
 	case core.ResultRunning, core.ResultDone, core.ResultFailed, core.ResultNotRun, core.ResultInterrupted:
 		ticks = false
@@ -939,11 +1035,13 @@ func (u *ShipView) ApprovalRow(gtx layout.Context, card core.ApprovalCard, it co
 		size := unit.Dp(16)
 		switch it.Result {
 		case core.ResultRunning:
-			return kit.SmallIconColour(gtx, u.Icons().CheckPending, size, theme.Accent)
+			return u.Loader(theme.Accent, kit.LoaderSize{Box: size, Text: theme.TextSize})(gtx)
 		case core.ResultDone:
 			return kit.SmallIconColour(gtx, u.Icons().CheckOK, size, theme.PROpen)
-		case core.ResultFailed, core.ResultNotRun:
+		case core.ResultFailed:
 			return kit.SmallIconColour(gtx, u.Icons().CheckFail, size, theme.Danger)
+		case core.ResultNotRun, core.ResultCancelled:
+			return kit.SmallIconColour(gtx, u.Icons().Hide, size, theme.TextDim)
 		case core.ResultInterrupted:
 			return kit.SmallIconColour(gtx, u.Icons().Info, size, theme.Batch)
 		case core.ResultRejected:
@@ -953,6 +1051,9 @@ func (u *ShipView) ApprovalRow(gtx layout.Context, card core.ApprovalCard, it co
 		}
 		if !card.Open() {
 			return layout.Dimensions{Size: image.Pt(gtx.Dp(size), gtx.Dp(size))}
+		}
+		if it.Cannot != "" {
+			return u.CheckboxGreyed(id+":tick", false, "")(gtx)
 		}
 		tick := u.TickBox(&r.Tick, id+":tick", !it.Off, kit.WordsElsewhere())
 		tick.Room = size
@@ -996,6 +1097,9 @@ func (u *ShipView) ApprovalRow(gtx layout.Context, card core.ApprovalCard, it co
 							}
 							l := u.Label(theme.FontUI, theme.TextSizeSmall, c, detail)
 							l.MaxLines = 1
+							if it.OffReason() != "" {
+								l.MaxLines = 4
+							}
 							return u.Area(id+":detail", l.Layout)(gtx)
 						}),
 					)
@@ -1010,7 +1114,7 @@ func (u *ShipView) ApprovalRow(gtx layout.Context, card core.ApprovalCard, it co
 					switch {
 					case card.State == core.CardDone && it.Result == core.ResultFailed && !it.NoRetry:
 						return layout.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return u.Link(gtx, &r.Retry, id+":retry", "Retry From Here")
+							return u.SmallButton(gtx, &r.Retry, id+":retry", "Retry From Here", false)
 						})
 					case large && u.SuggestShown(card, it):
 						return layout.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -1313,6 +1417,9 @@ func (u *ShipView) paramRowSized(gtx layout.Context, id string, f uiview.ParamFi
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					es := material.Editor(u.Th.Theme, ed, "")
 					es.Font, es.TextSize, es.Color, es.SelectionColor = theme.FontMono, theme.TextSizeNote, theme.Text, theme.TextSelection
+					if f.Words {
+						es.Font = theme.FontUI
+					}
 					return u.Area(id, es.Layout)(gtx)
 				})
 			}
@@ -1460,7 +1567,6 @@ func (u *ShipView) ApprovalBar(card core.ApprovalCard) uiview.SlotView {
 		if card.Posts() {
 			v.Text, v.Bold, v.Note = kit.CmpOr(card.CallerName, "The Concierge")+" wants to post on "+u.cardSites(card), true, card.PostsSummary()
 		}
-		preparing := u.State().CardPreparing(card)
 		switch {
 		case card.Revising():
 			v.Loading, v.Text, v.Bold = true, u.RevisingTitle(card), false
@@ -1468,16 +1574,10 @@ func (u *ShipView) ApprovalBar(card core.ApprovalCard) uiview.SlotView {
 			u.WakeAt(uiview.RevisingWake(card, u.Now()))
 		case uiview.WroteShows(card):
 			v.Note = kit.LowerFirst(u.WroteWords(card, "card"))
-		case card.Proposal > 1 && preparing:
-			v.Accent, v.Icon, v.Loading = theme.BorderLight, nil, true
-			v.Note = fmt.Sprintf("proposal %d · %s", card.Proposal, preparingWords(card))
 		case card.Proposal > 1:
 			v.Note = fmt.Sprintf("proposal %d", card.Proposal)
-		case preparing:
-			v.Accent, v.Icon, v.Loading = theme.BorderLight, nil, true
-			v.Note = preparingWords(card)
 		}
-		v.Actions = []uiview.StripAction{{Id: id + ":large", Label: "Review", Primary: !preparing, Do: func() {
+		v.Actions = []uiview.StripAction{{Id: id + ":large", Label: "Review", Primary: true, Do: func() {
 			u.Sink().Push(core.SetCardLarge{CardID: card.ID, Large: true})
 		}}}
 	case card.Running():
@@ -1502,7 +1602,7 @@ func (u *ShipView) ApprovalBar(card core.ApprovalCard) uiview.SlotView {
 		}}}
 	case card.State == core.CardRejected && !card.HeldCall():
 		v.Accent, v.Text = theme.BorderLight, "Discarded."
-		v.Mark, v.MarkInk = "–", theme.TextDim
+		v.Icon, v.IconInk = u.Icons().Hide, theme.TextDim
 		v.Note = DiscardedWords(card, u.CardCallee(card))
 		if card.RejectUndoable(u.Now()) {
 			u.UndoWake(card, u.Now())

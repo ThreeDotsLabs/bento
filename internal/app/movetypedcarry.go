@@ -266,7 +266,7 @@ func (a *App) bringCarried(ctx context.Context, pane core.ID, c core.TypedCarry,
 	if err != nil {
 		return false, err
 	}
-	api, release, err := a.remEnvAPIWithin(ctx, h)
+	api, release, err := a.remEnvAPIWithin(ctx, h, a.remEnvAPIAsked)
 	if err != nil {
 		return false, err
 	}

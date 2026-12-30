@@ -223,7 +223,7 @@ func (u *UI) LayoutTreeFilter(gtx layout.Context, f *uiview.TreeFilter, id strin
 					u.TextField(&f.Ed, area)
 					es := u.Editor(&f.Ed, cmp.Or(f.Hint, "Filter files"))
 					es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontMono, theme.TextSizeSmall, theme.Text, theme.TextFaint, theme.TextSelection
-					return u.Area("field:tree-filter:"+id, es.Layout)(gtx)
+					return u.Area("field:tree-filter:"+id, u.FieldEditor(es, kit.FieldCodeAsked))(gtx)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if count == "" {

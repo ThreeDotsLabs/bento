@@ -13,6 +13,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -40,7 +41,9 @@ type stepListRow struct {
 	commits, nfiles          int
 	word                     string
 	who                      string
+	why                      string
 	files, leaves, dim, warn bool
+	room                     string
 }
 
 type stepRowMark struct{ reviewed, unread bool }
@@ -150,7 +153,7 @@ func (sc *ShipChanges) stepMarks(c *ShipCtx) []stepRowMark {
 		switch {
 		case r.disc == discReply:
 			m.unread = !t.reply.Read
-		case r.n > 0:
+		case r.n > 0 && r.ref.runs():
 			m.reviewed = shipStepReviewed(r.ref, t.read)
 			if t.read != nil && r.files {
 				m.unread = t.read.groups[r.id] > 0
@@ -163,7 +166,7 @@ func (sc *ShipChanges) stepMarks(c *ShipCtx) []stepRowMark {
 
 func stepsReviewed(steps []stepListRow, marks []stepRowMark) (reviewed, total int) {
 	for i, r := range steps {
-		if r.n == 0 {
+		if r.n == 0 || !r.ref.runs() {
 			continue
 		}
 		total++
@@ -230,6 +233,9 @@ func (sc *ShipChanges) stepListInput(u *ShipView, gtx layout.Context) {
 		click := &sc.stepClicks[i]
 		clicked := click.Clicked(gtx)
 		if _, pressed := u.PressedNow(gtx, click); pressed || clicked && !uiview.EndedPress(gtx, click) {
+			if pressed {
+				u.FocusPressed(gtx, click)
+			}
 			sc.chooseStep(t.steps[i])
 		}
 	}
@@ -254,6 +260,11 @@ func (sc *ShipChanges) layoutStepList(u *ShipView, gtx layout.Context, c *ShipCt
 		listH += rowH
 		if r.leaves {
 			listH += edgeH
+		}
+		if r.why != "" {
+			m := op.Record(gtx.Ops)
+			listH += u.stepWhy(gtx, r).Size.Y
+			m.Stop()
 		}
 	}
 	listH = min(listH+gtx.Dp(4), gtx.Constraints.Max.Y/2)
@@ -301,12 +312,26 @@ func (sc *ShipChanges) stepRows(u *ShipView, gtx layout.Context, c *ShipCtx, mar
 				if !r.leaves {
 					return layout.Dimensions{}
 				}
-				return u.leavesTheMacLine(gtx)
+				return u.leavesTheMacLine(gtx, c)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return sc.stepRow(u, gtx, c, i, marks[i])
 			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.stepWhy(gtx, r) }),
 		)
+	})
+}
+
+func (u *ShipView) stepWhy(gtx layout.Context, r stepListRow) layout.Dimensions {
+	if r.why == "" {
+		return layout.Dimensions{}
+	}
+	gtx.Constraints.Min.Y = 0
+	left := theme.PadSmall + gtx.Metric.PxToDp(kit.RowContentInset(gtx)) + 12 + StepNumberSide + theme.PadSmall + 2
+	return layout.Inset{Left: left, Right: theme.Pad, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, r.why)
+		l.MaxLines = 6
+		return u.Area("step-why:"+r.id, l.Layout)(gtx)
 	})
 }
 
@@ -330,7 +355,15 @@ func (sc *ShipChanges) stepListHead(u *ShipView, gtx layout.Context, reviewed, t
 	})
 }
 
-func (u *ShipView) leavesTheMacLine(gtx layout.Context) layout.Dimensions {
+func (u *ShipView) leavesWords(c *ShipCtx) string {
+	place := u.State().PlaceName(c.Wt.RemEnv)
+	if place == core.ThisMac {
+		place = "the Mac"
+	}
+	return oswords.Say("leaves " + place)
+}
+
+func (u *ShipView) leavesTheMacLine(gtx layout.Context, c *ShipCtx) layout.Dimensions {
 	h := gtx.Dp(stepEdgeH)
 	w := gtx.Constraints.Max.X
 	return u.Area("steps-leave-mac", func(gtx layout.Context) layout.Dimensions {
@@ -343,7 +376,7 @@ func (u *ShipView) leavesTheMacLine(gtx layout.Context) layout.Dimensions {
 		m := op.Record(gtx.Ops)
 		lgtx := gtx
 		lgtx.Constraints.Min = image.Point{}
-		d := u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "leaves the Mac").Layout(lgtx)
+		d := u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, u.leavesWords(c)).Layout(lgtx)
 		call := m.Stop()
 		st = op.Offset(image.Pt(x, (h-d.Size.Y)/2)).Push(gtx.Ops)
 		call.Add(gtx.Ops)
@@ -407,15 +440,7 @@ func (u *ShipView) stepDiscOf(gtx layout.Context, r stepListRow, m stepRowMark) 
 	case r.disc == discReply:
 		return u.ReplyMark(gtx, StepNumberSide)
 	case r.disc == discContext:
-		dot := max(gtx.Dp(2), 2)
-		rad := float64(px-dot) / 2
-		for k := 0; k < 12; k++ {
-			a := float64(k) * math.Pi / 6
-			x := int(math.Round(rad + rad*math.Cos(a)))
-			y := int(math.Round(rad + rad*math.Sin(a)))
-			kit.FillEllipse(gtx, image.Rect(x, y, x+dot, y+dot), theme.TextFaint)
-		}
-		return u.Area("step-disc:context", func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: size} })(gtx)
+		return u.contextRing(gtx)
 	case m.reviewed:
 		kit.FillEllipse(gtx, image.Rectangle{Max: size}, theme.StatusColor(core.Done))
 		ic := gtx.Dp(11)
@@ -429,6 +454,21 @@ func (u *ShipView) stepDiscOf(gtx layout.Context, r stepListRow, m stepRowMark) 
 		ink = theme.Batch
 	}
 	return u.StepNumber(gtx, r.n, ink)
+}
+
+func (u *ShipView) contextRing(gtx layout.Context) layout.Dimensions {
+	px := gtx.Dp(StepNumberSide)
+	dot := max(gtx.Dp(2), 2)
+	rad := float64(px-dot) / 2
+	for k := 0; k < 12; k++ {
+		a := float64(k) * math.Pi / 6
+		x := int(math.Round(rad + rad*math.Cos(a)))
+		y := int(math.Round(rad + rad*math.Sin(a)))
+		kit.FillEllipse(gtx, image.Rect(x, y, x+dot, y+dot), theme.TextFaint)
+	}
+	return u.Area("step-disc:context", func(gtx layout.Context) layout.Dimensions {
+		return layout.Dimensions{Size: image.Pt(px, px), Baseline: px / 4}
+	})(gtx)
 }
 
 func (u *ShipView) stepNameThenEnd(gtx layout.Context, r stepListRow, t *ShipTree, selected bool) layout.Dimensions {
@@ -492,11 +532,18 @@ func (u *ShipView) stepNameThenEnd(gtx layout.Context, r stepListRow, t *ShipTre
 	m = op.Record(gtx.Ops)
 	nd := name(cgtx)
 	m.Stop()
-	showEnd := end.Size.X > 0 && nd.Size.X+gap+end.Size.X <= w
+	showEnd := end.Size.X > 0 && (nd.Size.X+gap+end.Size.X <= w || r.warn && w-gap-end.Size.X >= gtx.Dp(stepNameMin))
 	ngtx := cgtx
 	ngtx.Constraints.Max.X = w
 	if showEnd {
 		ngtx.Constraints.Max.X = w - gap - end.Size.X
+	} else if r.room != "" && end.Size.X == 0 {
+		m := op.Record(gtx.Ops)
+		room := w - gap - u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, r.room).Layout(cgtx).Size.X
+		m.Stop()
+		if room >= gtx.Dp(stepNameMin) {
+			ngtx.Constraints.Max.X = room
+		}
 	}
 	tip := r.name
 	if r.tip != "" {
@@ -518,6 +565,8 @@ func (u *ShipView) stepNameThenEnd(gtx layout.Context, r stepListRow, t *ShipTre
 	}
 	return layout.Dimensions{Size: image.Pt(w, h), Baseline: nd.Baseline}
 }
+
+const stepNameMin unit.Dp = 60
 
 func (u *ShipView) nameThenWords(gtx layout.Context, id, name, words string) layout.Dimensions {
 	w := gtx.Constraints.Max.X
@@ -554,46 +603,24 @@ func (u *ShipView) nameThenWords(gtx layout.Context, id, name, words string) lay
 	return layout.Dimensions{Size: image.Pt(nd.Size.X+gap+wd.Size.X, h), Baseline: nd.Baseline}
 }
 
-func stepNoFilesWords(r *stepListRow, steps []stepListRow, callee, site string) string {
+func stepNoFilesWords(r *stepListRow, callee string) string {
 	switch {
 	case r == nil:
 		return ""
 	case r.disc == discReply:
 		return callee + "'s terminal is on the right. Choose a commit to see its files here."
-	case r.disc == discContext:
+	case r.key == shipOriginStep:
 		return kit.Plural(r.commits, "commit is", "commits are") + " already on " + strings.TrimPrefix(r.name, "Already on ") + ", not in this approval."
 	case r.files:
 		return "Reading its files…"
-	case r.ref.it == nil:
-		return "This step has no files."
 	}
-	switch r.ref.it.Kind {
-	case core.KindPush:
-		var sent []string
-		for _, s := range steps {
-			if s.n > 0 && s.n < r.n && s.files {
-				sent = append(sent, core.StepMark(s.n))
-			}
-		}
-		to := "the remote"
-		if st := r.ref.it.Step; st != nil && st.Target.Remote != "" {
-			to = st.Target.Remote
-		}
-		if len(sent) == 0 {
-			return "This step has no files: it pushes to " + to + "."
-		}
-		return "This step has no files: it sends " + strings.Join(sent, " ") + " to " + to + "."
-	case core.KindOpenPR:
-		return "This step has no files: it opens the pull request."
-	case core.KindMergeOn:
-		return "This step has no files: it sets the pull request's merge."
-	case core.KindShipReply, core.KindComment, core.KindReply, core.KindReview:
-		return "This step has no files: it posts to " + site + "."
-	}
-	return "This step has no files: its view is on the right."
+	return ""
 }
 
 func (u *ShipView) layoutNoFiles(gtx layout.Context, words string) layout.Dimensions {
+	if words == "" {
+		return layout.Dimensions{Size: gtx.Constraints.Min}
+	}
 	return layout.Inset{Left: theme.Pad, Right: theme.Pad, Top: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, words)

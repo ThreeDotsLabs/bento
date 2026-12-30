@@ -15,6 +15,7 @@ type NewSpace struct {
 	Grants            []GrantSandbox
 	SandboxForProject bool
 	NoTab             bool
+	FirstSheet        FirstSheet
 }
 
 type SaveSpaceWorktree struct {
@@ -96,6 +97,7 @@ type NewWorktree struct {
 	RemEnv         ID
 	Sandbox        *SandboxType
 	Account        ID
+	InFolder       bool        `json:",omitempty"`
 	Sheet          bool        `json:",omitempty"`
 	MovedFrom      *StartMoved `json:",omitempty"`
 }
@@ -141,6 +143,7 @@ const (
 
 type OpenFirstTab struct {
 	WorktreeID ID
+	Branch     string
 	Background bool
 }
 
@@ -404,6 +407,7 @@ type AgentSetStatus struct {
 	AgentID ID
 	Status  Status
 	Failed  bool
+	Refused *RefusedOn
 }
 
 type AgentSetWaiting struct {

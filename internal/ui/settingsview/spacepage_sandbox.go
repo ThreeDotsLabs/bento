@@ -2,7 +2,6 @@ package settingsview
 
 import (
 	"fmt"
-	"gioui.org/unit"
 	"image"
 	"math"
 	"runtime"
@@ -14,6 +13,7 @@ import (
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -45,16 +45,27 @@ func blocksOf(sb core.Sandbox) []string {
 		out = append(out, "macOS builds")
 	}
 	if sb.Type == core.SandboxDocker {
-		out = append(out, memoryWords(sb.Limits, 0))
+		out = append(out, "more than "+memoryWords(sb.Limits, 0))
 	}
 	return out
 }
 
-type PresetTag struct {
-	Words   string
-	Ink     kit.Colour
-	Changes bool
+func blocksWords(blocks []string) string {
+	return "Blocks " + strings.ReplaceAll(joinAnd(blocks), " GB", "\u00a0GB") + "."
 }
+
+type PresetTag struct {
+	Words     string
+	Ink       kit.Colour
+	Changes   bool
+	Under     func(gtx layout.Context, above int) layout.Dimensions
+	Line, End layout.Widget
+}
+
+const (
+	presetDot unit.Dp = 16
+	presetGap unit.Dp = 9
+)
 
 func (u *SettingsView) PresetCardsRow(gtx layout.Context, f *SandboxForm, pick func(t core.SandboxType), tag PresetTag) layout.Dimensions {
 	w := &u.Settings.Win.Sp
@@ -97,14 +108,14 @@ func (u *SettingsView) PresetCardsRow(gtx layout.Context, f *SandboxForm, pick f
 		if c.click.Clicked(gtx) && c.selectable {
 			keyed := gtx.Focused(c.click) && w.pressedPreset != c.click
 			choose(c.p.Type)
-			gtx.Execute(key.FocusCmd{Tag: c.click})
+			u.FocusPressed(gtx, c.click)
 			if !keyed {
 				w.pressedPreset = c.click
 			}
 		}
 	}
-	rows := make([]layout.FlexChild, 0, len(choices))
-	for _, c := range choices {
+	rows, above := make([]layout.FlexChild, 0, len(choices)), 0
+	for i, c := range choices {
 		on := f.Sb.Type == c.p.Type
 		blocks, changes := c.p.Blocks, []string(nil)
 		if on {
@@ -113,7 +124,7 @@ func (u *SettingsView) PresetCardsRow(gtx layout.Context, f *SandboxForm, pick f
 				changes = append(changes, ch.Label)
 			}
 		}
-		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		drawn := func(gtx layout.Context) layout.Dimensions {
 			label := c.id
 			if !c.selectable && !on {
 				label += ":disabled"
@@ -125,7 +136,13 @@ func (u *SettingsView) PresetCardsRow(gtx layout.Context, f *SandboxForm, pick f
 			}
 			row := func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return u.presetRow(gtx, c.p, blocks, changes, on, ring, hint, c.selectable, c.status, tag)
+				bottom := lookRowPadY
+				if on && tag.Line != nil {
+					bottom = 2
+				}
+				return layout.Inset{Top: lookRowPadY, Bottom: bottom, Left: lookRowPadX, Right: lookRowPadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.presetRow(gtx, c.p, blocks, changes, on, ring, hint, c.selectable, c.status, tag, f.room(c.p.Type))
+				})
 			}
 			if !c.selectable && !on {
 				return u.TipWith(gtx, c.id, presetWhy(c.status), "", kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
@@ -136,9 +153,53 @@ func (u *SettingsView) PresetCardsRow(gtx layout.Context, f *SandboxForm, pick f
 				return u.GreyedMember(gtx, c.click, u.Area(label, row))
 			}
 			return c.click.Layout(gtx, kit.LabelledBox(label, row))
+		}
+		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			dims := u.presetInGroup(gtx, i > 0, drawn, on, tag)
+			above += dims.Size.Y
+			return dims
 		}))
+		if on && tag.Under != nil {
+			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: lookRowPadX + presetDot + presetGap, Right: lookRowPadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return tag.Under(gtx, above) })
+			}))
+		}
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+	return InWell(gtx, wellAlone, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+	})
+}
+
+func (u *SettingsView) presetInGroup(gtx layout.Context, haired bool, row layout.Widget, on bool, tag PresetTag) layout.Dimensions {
+	if !on || tag.Line == nil && tag.End == nil {
+		return hairedRow(gtx, haired, row)
+	}
+	return hairedRow(gtx, haired, func(gtx layout.Context) layout.Dimensions {
+		return u.presetPicked(gtx, row, tag)
+	})
+}
+
+func (u *SettingsView) presetPicked(gtx layout.Context, row layout.Widget, tag PresetTag) layout.Dimensions {
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+				layout.Flexed(1, row),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if tag.End == nil {
+						return layout.Dimensions{}
+					}
+					gtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Constraints.Max.X/3, gtx.Constraints.Max.Y)}
+					return layout.Inset{Top: lookRowPadY, Right: lookRowPadX}.Layout(gtx, tag.End)
+				}),
+			)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if tag.Line == nil {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Left: lookRowPadX + presetDot + presetGap, Right: lookRowPadX, Bottom: lookRowPadY}.Layout(gtx, tag.Line)
+		}),
+	)
 }
 
 func presetWhy(status string) string { return "Not here: " + status }
@@ -149,10 +210,18 @@ func switchHint(sb core.Sandbox, to core.SandboxType) string {
 	if n := len(sw.Dropped); n > 0 {
 		hint += " · drops " + kit.Plural(n, uiview.PresetName(sb.Type)+" change", uiview.PresetName(sb.Type)+" changes")
 	}
+	if sw.AsksAgain && to != core.SandboxNone {
+		hint += " · agents ask again"
+	}
 	return hint
 }
 
-func (u *SettingsView) runPresetLink(gtx layout.Context, t core.SandboxType) layout.Widget {
+type presetWay struct {
+	c         *widget.Clickable
+	id, label string
+}
+
+func (u *SettingsView) presetWayOf(gtx layout.Context, t core.SandboxType) (presetWay, bool) {
 	w := &u.Settings.Win.Sp
 	switch {
 	case t == core.SandboxVM && !u.Beta(core.BetaPrivateVM) && !u.ShownDialog().IsDraft():
@@ -160,23 +229,59 @@ func (u *SettingsView) runPresetLink(gtx layout.Context, t core.SandboxType) lay
 		if c.Clicked(gtx) {
 			u.GoToAppPage(uiview.PageBeta)
 		}
-		return func(gtx layout.Context) layout.Dimensions {
-			return u.Link(gtx, c, "btn:preset-beta", "Settings › Beta")
-		}
+		return presetWay{c, "btn:preset-beta", "Settings › Beta"}, true
 	case t == core.SandboxDocker:
 		engine := u.engineToStart()
 		if engine == "" {
-			return nil
+			return u.installDockerWay(gtx)
 		}
 		c := w.Click("btn:preset-start-engine")
 		if c.Clicked(gtx) && u.Sandbox() != nil {
 			u.Sandbox().OpenEngine(engine)
 		}
-		return func(gtx layout.Context) layout.Dimensions {
-			return u.Link(gtx, c, "btn:preset-start-engine", "Start "+detect.App(engine))
-		}
+		return presetWay{c, "btn:preset-start-engine", "Start " + detect.App(engine)}, true
 	}
-	return nil
+	return presetWay{}, false
+}
+
+func (u *SettingsView) runPresetLink(gtx layout.Context, t core.SandboxType) layout.Widget {
+	way, ok := u.presetWayOf(gtx, t)
+	if !ok {
+		return nil
+	}
+	return func(gtx layout.Context) layout.Dimensions { return u.Link(gtx, way.c, way.id, way.label) }
+}
+
+func (u *SettingsView) runPresetButton(gtx layout.Context, t core.SandboxType) layout.Widget {
+	way, ok := u.presetWayOf(gtx, t)
+	if !ok {
+		return nil
+	}
+	return func(gtx layout.Context) layout.Dimensions { return u.Button(gtx, way.c, way.id, way.label, true) }
+}
+
+func (u *SettingsView) sandboxesLooking() bool {
+	if u.Sandbox() == nil {
+		return false
+	}
+	_, known := u.Sandbox().SandboxDetection()
+	return !known
+}
+
+const installDockerURL = "https://docs.docker.com/engine/install/"
+
+func (u *SettingsView) installDockerWay(gtx layout.Context) (presetWay, bool) {
+	if u.Sandbox() == nil {
+		return presetWay{}, false
+	}
+	if det, ok := u.Sandbox().SandboxDetection(); !ok || len(det.Engines) > 0 {
+		return presetWay{}, false
+	}
+	c := u.Settings.Win.Sp.Click("btn:preset-install-docker")
+	if c.Clicked(gtx) {
+		u.Sink().Push(core.OpenURL{URL: installDockerURL})
+	}
+	return presetWay{c, "btn:preset-install-docker", "Install Docker ↗"}, true
 }
 
 func (u *SettingsView) engineToStart() string {
@@ -188,25 +293,23 @@ func (u *SettingsView) engineToStart() string {
 		return ""
 	}
 	for _, e := range det.Engines {
-		if !e.Running && detect.App(e.Name) != "" {
+		if !e.Running && !e.Silent && detect.App(e.Name) != "" {
 			return e.Name
 		}
 	}
 	return ""
 }
 
-func (u *SettingsView) presetRow(gtx layout.Context, p sandbox.Preset, blocks, changes []string, on, ring bool, hint string, selectable bool, status string, tag PresetTag) layout.Dimensions {
-	t := p.Type
-	nameInk, whatInk := theme.TextDim, theme.TextDim
-	if on {
-		nameInk = theme.Text
-	}
+func (u *SettingsView) presetRow(gtx layout.Context, p sandbox.Preset, blocks, changes []string, on, ring bool, hint string, selectable bool, status string, tag PresetTag, room *lateRoom) layout.Dimensions {
+	t, looking := p.Type, u.sandboxesLooking()
+	nameInk, whatInk := theme.Text, theme.TextDim
 	if !selectable && !on {
 		nameInk, whatInk = theme.TextFaint, theme.TextFaint
 	}
-	return layout.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = gtx.Dp(presetDot)
 				return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					dims := u.RadioDot(gtx, on)
 					if ring {
@@ -215,7 +318,7 @@ func (u *SettingsView) presetRow(gtx layout.Context, p sandbox.Preset, blocks, c
 					return dims
 				})
 			}),
-			kit.Hspace(9),
+			kit.Hspace(presetGap),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				children := []layout.FlexChild{
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -246,42 +349,42 @@ func (u *SettingsView) presetRow(gtx layout.Context, p sandbox.Preset, blocks, c
 					}),
 					kit.Vspace(2),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontUI, theme.TextSizeNote, whatInk, p.What)
-						l.MaxLines = 2
-						return l.Layout(gtx)
+						return u.NoteColour(p.What, whatInk)(gtx)
 					}),
 				}
 				switch {
 				case !p.Sandbox.On():
 					children = append(children, kit.Vspace(3), layout.Rigid(u.Area("preset-blocks:"+t.Key(), func(gtx layout.Context) layout.Dimensions {
-						return u.CautionBefore(gtx, "preset:"+t.Key(), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Blocks nothing").Layout)
+						return u.CautionBefore(gtx, "preset:"+t.Key(), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Blocks nothing.").Layout)
 					})))
 				case on:
-					words := "✕ " + strings.ReplaceAll(strings.Join(blocks, " · "), " GB", "\u00a0GB")
-					children = append(children, kit.Vspace(3), layout.Rigid(u.Area("preset-blocks:"+t.Key(), func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, words)
-						l.MaxLines = 3
-						return l.Layout(gtx)
-					})))
+					children = append(children, kit.Vspace(1), layout.Rigid(u.Area("preset-blocks:"+t.Key(), u.NoteColour(blocksWords(blocks), theme.TextDim))))
 				}
 				if on && len(changes) > 0 && tag.Changes {
-					words := kit.Plural(len(changes), "change", "changes") + ": " + strings.Join(changes, ", ")
+					words := kit.Plural(len(changes), "change", "changes") + ": " + strings.Join(changes, ", ") + "."
 					children = append(children, kit.Vspace(2), layout.Rigid(u.Area("preset-changes:"+t.Key(), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, words).Layout)))
 				}
-				if !selectable && !on {
-					children = append(children, kit.Vspace(3), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-							layout.Rigid(u.Area("preset-why:"+t.Key(), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, presetWhy(status)).Layout)),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return room.layout(gtx, looking && !on, 0, func(gtx layout.Context) layout.Dimensions {
+						if selectable || on {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							return u.Area("preset-why:"+t.Key(), func(gtx layout.Context) layout.Dimensions {
+								why := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, presetWhy(status)).Layout
 								way := u.runPresetLink(gtx, t)
 								if way == nil {
-									return layout.Dimensions{}
+									return why(gtx)
 								}
-								return layout.Inset{Left: 8}.Layout(gtx, way)
-							}),
-						)
-					}))
-				}
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+									layout.Rigid(why),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layout.Inset{Left: 8}.Layout(gtx, way) }),
+								)
+							})(gtx)
+						})
+					})
+				}))
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 			}),
 		)
@@ -313,13 +416,11 @@ func (u *SettingsView) SandboxPage(gtx layout.Context, p *SpacePage) {
 	compare := w.Toggle(gtx, "btn:compare")
 	changes := presetChangesOf(p)
 	runsIn, _ := p.S.Value("sandbox.runs-in")
-	p.Add(4, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.PresetCardsRow(gtx, f, func(t core.SandboxType) { u.switchPreset(p, t) }, PresetTag{})
-			}),
-			kit.Vspace(8),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	p.Add(0, func(gtx layout.Context) layout.Dimensions {
+		return u.PresetCardsRow(gtx, f, func(t core.SandboxType) { u.switchPreset(p, t) }, PresetTag{
+			Under: u.sandboxTryUnder(f.spaceID, &w.List(p.D.SpaceTab()).Position),
+			End:   func(gtx layout.Context) layout.Dimensions { return u.sandboxTryButton(gtx, f.spaceID) },
+			Line: func(gtx layout.Context) layout.Dimensions {
 				return flowMiddle(gtx, 10, 4,
 					u.Area("sandbox:preset-line", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, presetChangesLine(f.Sb, changes)).Layout),
 					func(gtx layout.Context) layout.Dimensions {
@@ -336,11 +437,13 @@ func (u *SettingsView) SandboxPage(gtx layout.Context, p *SpacePage) {
 						return u.LinkWith(gtx, w.Click("btn:compare"), "btn:compare", words, theme.TextSizeNote, theme.TextDim, theme.Text, theme.Text)
 					},
 				)
-			}),
-		)
+			},
+		})
 	}, "sandbox.runs-in")
 	if compare {
-		p.Add(8, u.rowBox(func(gtx layout.Context) layout.Dimensions { return u.compareSheet(gtx, f) }))
+		p.Add(12, func(gtx layout.Context) layout.Dimensions {
+			return InWell(gtx, wellAlone, inGroupRow(func(gtx layout.Context) layout.Dimensions { return u.compareSheet(gtx, f) }))
+		})
 	}
 	u.RepoCheckSection(gtx, p)
 	if line := u.pickedTabsLine(p.D.Target()); line != "" {
@@ -357,14 +460,23 @@ func (u *SettingsView) SandboxPage(gtx layout.Context, p *SpacePage) {
 		u.sandboxFoot(p)
 		return
 	}
-	p.Heading("choices", "In "+f.Sb.Type.Name(), "")
 	if f.Sb.Type == core.SandboxVM {
-		p.InGroup(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 9, Bottom: 9, Left: lookRowPadX, Right: lookRowPadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.vmPanel(gtx, f) })
-		}, "sandbox.vm.cpus", "sandbox.vm.memory-gb", "sandbox.vm.disk-gb", "sandbox.vm.stop-after-min")
+		p.Heading("vm", "This space's VM", "")
+		u.vmRows(gtx, p)
 	}
-	for _, o := range sandboxPageOrder {
-		u.sandboxOptionRow(gtx, p, o)
+	for i, part := range sandboxPageParts {
+		if i == 0 {
+			p.Heading("choices", part.title, "")
+		} else {
+			p.Heading(part.id, part.title, "")
+		}
+		at := len(p.Items)
+		for _, o := range part.options {
+			u.sandboxOptionRow(gtx, p, o)
+		}
+		if len(p.Items) == at {
+			p.Items = p.Items[:at-1]
+		}
 	}
 	p.Heading("setup", "Setup", "")
 	for _, o := range sandboxSetupOrder {
@@ -390,6 +502,9 @@ func switchWords(space, who string, sw sandbox.Switch) string {
 	s := space + " runs in " + uiview.PresetName(sw.To) + " now, for " + who
 	if sw.To == core.SandboxNone {
 		s = space + "'s agents run on your Mac now, for " + who
+	}
+	if sw.AsksAgain {
+		s += " · Edits and commands is back to Ask"
 	}
 	names := func(cs []sandbox.Change) string {
 		var a []string
@@ -432,7 +547,7 @@ func (u *SettingsView) sandboxOptionRow(gtx layout.Context, p *SpacePage, o sand
 	if cell.Avail == sandbox.NotAvailable {
 		grey = "Not available · " + cell.Text
 	}
-	effect, sub, _ := u.optionEffect(f, o)
+	effect, sub, amber := u.optionEffect(f, o)
 	if grey != "" && !(o == sandbox.OptSudo && f.Sb.Type == core.SandboxVM) {
 		switch o {
 		case sandbox.OptLimits, sandbox.OptExtras, sandbox.OptAgent:
@@ -446,6 +561,8 @@ func (u *SettingsView) sandboxOptionRow(gtx layout.Context, p *SpacePage, o sand
 		return
 	}
 	switch o {
+	case sandbox.OptEdits:
+		u.editsRow(p, f)
 	case sandbox.OptGit:
 		ids := []string{"hidden", "read-only", "commit"}
 		on := gitRank[f.Sb.Git]
@@ -522,7 +639,7 @@ func (u *SettingsView) sandboxOptionRow(gtx layout.Context, p *SpacePage, o sand
 	case sandbox.OptHome:
 		modes := []core.HomeMode{core.HomeNone, core.HomeShared, core.HomeLive}
 		on := map[core.HomeMode]int{core.HomeNone: 0, core.HomeShared: 1, core.HomeLive: 2}[f.Sb.Home]
-		p.Row(uiview.SetRow{Key: "sandbox.home", Label: "Home config", Grey: grey, Help: u.homeHelp(f), Control: func(gtx layout.Context) layout.Dimensions {
+		p.Row(uiview.SetRow{Key: "sandbox.home", Label: "Home config", Grey: grey, LineW: u.foldedLine("sandbox.home", u.homeHelp(f)), Control: func(gtx layout.Context) layout.Dimensions {
 			return u.sbTrack(gtx, "sandbox-home", u.homeLabels(f), []string{"none", "shared", "live"}, on, grey != "", func(i int) { f.Sb.Home = modes[i] })
 		}})
 	case sandbox.OptSkills:
@@ -618,14 +735,39 @@ func (u *SettingsView) sandboxOptionRow(gtx layout.Context, p *SpacePage, o sand
 	case sandbox.OptImage:
 		u.imageLinkRow(gtx, p)
 	case sandbox.OptSecrets, sandbox.OptCaches, sandbox.OptSetup:
-		u.sandboxListRow(gtx, p, o, effect, sub, grey)
+		u.sandboxListRow(gtx, p, o, effect, sub, grey, amber)
 	}
 }
 
+func (u *SettingsView) editsRow(p *SpacePage, f *SandboxForm) {
+	space, remEnvs, on := u.spaceWords(f), u.State().ReadyRemEnvNames(), 0
+	help, grey := "", sandbox.AllowWhy(f.Sb)
+	if f.Sb.Edits == core.EditsAllow {
+		on, help = 1, sandbox.EditsAllowWords(space, f.Sb, remEnvs)
+		if grey != "" {
+			grey = sandbox.AllowPausedWords(f.Sb)
+		}
+	} else {
+		help = sandbox.EditsAskWords(space, f.Sb, remEnvs)
+		if sp, ok := u.State().Space(f.spaceID); ok && grey == "" && sp.AllowGiven != nil && sp.AllowGiven.Ended {
+			help = sandbox.AllowLeftWords(*sp.AllowGiven, f.Sb.Type) + " " + help
+		}
+	}
+	p.Row(uiview.SetRow{Key: spacesettings.EditsKey, Label: sandbox.OptEdits.Name(), Help: help + " " + sandbox.EditsAppliesWords, Grey: grey, Caution: on == 1 && grey == "", Control: func(gtx layout.Context) layout.Dimensions {
+		return u.sbTrackOrPopUp(gtx, "sandbox-edits", []string{"Ask", "Allow"}, []string{"ask", "allow"}, []string{grey, grey}, []bool{false, true}, on, grey != "", func(i int) {
+			f.Sb.Edits = []core.EditsMode{core.EditsAsk, core.EditsAllow}[i]
+		})
+	}})
+}
+
 var (
-	sandboxPageOrder = []sandbox.Option{
-		sandbox.OptGit, sandbox.OptNetwork, sandbox.OptLimits, sandbox.OptSudo, sandbox.OptDocker,
-		sandbox.OptWorktrees, sandbox.OptTools, sandbox.OptGPU, sandbox.OptExtras,
+	sandboxPageParts = []struct {
+		id, title string
+		options   []sandbox.Option
+	}{
+		{"reaches", "What agents reach and do", []sandbox.Option{sandbox.OptGit, sandbox.OptNetwork, sandbox.OptEdits}},
+		{"limits", "Limits", []sandbox.Option{sandbox.OptLimits}},
+		{"inside", "Inside the sandbox", []sandbox.Option{sandbox.OptSudo, sandbox.OptDocker, sandbox.OptWorktrees, sandbox.OptTools, sandbox.OptGPU, sandbox.OptExtras}},
 	}
 	sandboxSetupOrder = []sandbox.Option{sandbox.OptSecrets, sandbox.OptSetup, sandbox.OptCaches, sandbox.OptHome, sandbox.OptSkills, sandbox.OptImage}
 )
@@ -666,6 +808,8 @@ func (u *SettingsView) imageLinkRow(gtx layout.Context, p *SpacePage) {
 
 func optionKey(o sandbox.Option) string {
 	switch o {
+	case sandbox.OptEdits:
+		return "sandbox.edits-and-commands"
 	case sandbox.OptSudo:
 		return "sandbox.allow-sudo"
 	case sandbox.OptGPU, sandbox.OptExtras:
@@ -731,22 +875,28 @@ var listRowNames = map[sandbox.Option]string{
 	sandbox.OptSetup:   "Setup, services and folders",
 }
 
-func (u *SettingsView) sandboxListRow(gtx layout.Context, p *SpacePage, o sandbox.Option, effect, sub, grey string) {
+func (u *SettingsView) sandboxListRow(gtx layout.Context, p *SpacePage, o sandbox.Option, effect, sub, grey string, amber bool) {
 	f := p.D.Sandbox()
 	w := &u.Settings.Win.Sp
 	id := "sandbox-option:" + string(o)
 	open := w.Toggle(gtx, id) && grey == ""
 	keys := listRowKeys[o]
-	var more layout.Widget
-	if open {
-		more = u.rowBox(func(gtx layout.Context) layout.Dimensions { return u.inlineList(gtx, f, o) })
-	}
 	btn := "Change…"
 	if open {
 		btn = "Done"
 	}
-	p.Row(uiview.SetRow{Key: keys[0], Keys: keys[1:], Id: "sandbox." + string(o), Label: listRowNames[o], Grey: grey, Help: sub, More: more,
+	p.Row(uiview.SetRow{Key: keys[0], Keys: keys[1:], Id: "sandbox." + string(o), Label: listRowNames[o], Grey: grey, Help: sub, Caution: amber && grey == "",
 		Control: u.valueWithButton("sandbox-effect:"+string(o), effect, id, btn, grey != "")})
+	if !open {
+		return
+	}
+	p.InGroup(func(gtx layout.Context) layout.Dimensions {
+		switch o {
+		case sandbox.OptCaches, sandbox.OptSetup:
+			return u.inlineList(gtx, f, o)
+		}
+		return inGroupRow(func(gtx layout.Context) layout.Dimensions { return u.inlineList(gtx, f, o) })(gtx)
+	})
 }
 
 func (u *SettingsView) inlineList(gtx layout.Context, f *SandboxForm, o sandbox.Option) layout.Dimensions {
@@ -815,19 +965,17 @@ func (u *SettingsView) networkRow(gtx layout.Context, p *SpacePage, grey string)
 	run := sandbox.NetworkRun(f.Sb.Type, f.Sb.Net())
 	help := run.Line + remEnvNetworkWords(u.State(), p.Sp, f.Sb)
 	hostHelp := sandbox.HostBoxHelp + remEnvHostWords(u.State(), p.Sp, f.Sb)
-	p.Row(uiview.SetRow{Key: "sandbox.network", Keys: []string{"sandbox.except"}, Label: "Network", Grey: grey, Caution: sandbox.NetworkWider(f.Sb),
-		Control: func(gtx layout.Context) layout.Dimensions {
-			return u.networkParts(gtx, f, run, help, hostHelp, grey != "")
+	parts := u.networkPartsOf(f, run, grey != "")
+	p.Row(uiview.SetRow{Key: "sandbox.network", Label: "Network", Grey: grey, Caution: sandbox.NetworkWider(f.Sb), KeepLine: true,
+		Control: parts.level,
+		LineW: func(gtx layout.Context) layout.Dimensions {
+			return u.networkLines(gtx, f, parts, help, hostHelp)
 		}})
 	if grey != "" {
 		return
 	}
 	open := w.Toggle(gtx, "sandbox-option:network")
-	var more layout.Widget
-	if open {
-		more = u.rowBox(func(gtx layout.Context) layout.Dimensions { return u.networkLists(gtx, f) })
-	}
-	what := "no addresses, no ports"
+	what := "Nothing"
 	if len(f.Sb.Except) > 0 {
 		what = strings.TrimPrefix(addressesWords(f.Sb), "Let through: ")
 	}
@@ -838,7 +986,7 @@ func (u *SettingsView) networkRow(gtx layout.Context, p *SpacePage, grey string)
 	case len(f.Sb.Except) > 0:
 		btn = "Change…"
 	}
-	row := LookRow{ID: "sandbox.let-through", Label: "Let through", Indent: true, More: more,
+	row := uiview.SetRow{Key: "sandbox.except", Id: "sandbox.let-through", Label: "Let through", Indent: true,
 		Control: u.valueWithButton("sandbox-network-through", what, "sandbox-option:network", btn, false)}
 	var lines []string
 	if idle := sandbox.IdleWildcards(f.Sb); len(idle) > 0 {
@@ -850,8 +998,11 @@ func (u *SettingsView) networkRow(gtx layout.Context, p *SpacePage, grey string)
 	if idle := sandbox.IdleMacPorts(f.Sb); len(idle) > 0 {
 		lines = append(lines, strings.Join(idle, ", ")+": "+sandbox.MacPortIdleLine)
 	}
-	row.Line = strings.Join(lines, " ")
-	p.InGroup(func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, row) })
+	row.Help = strings.Join(lines, " ")
+	p.Row(row)
+	if open {
+		p.InGroup(func(gtx layout.Context) layout.Dimensions { return u.networkLists(gtx, f) })
+	}
 	if u.alwaysForwardShown(f) {
 		u.alwaysForwardRow(p, f)
 	}
@@ -1303,7 +1454,7 @@ func (u *SettingsView) scriptsLine(gtx layout.Context, d SettingsDialog) layout.
 			return flowOnLine(gtx, 10, 4,
 				u.Area("space-scripts:what", u.Label(theme.FontUI, theme.TextSize, theme.Text, text).Layout),
 				func(gtx layout.Context) layout.Dimensions {
-					return u.moreLink(gtx, c, "btn:runs-on-mac", "Runs on Your Mac")
+					return u.moreLink(gtx, c, "btn:runs-on-mac", uiview.SpaceTabName(uiview.SpaceTabScripts))
 				},
 			)
 		}}
@@ -1420,7 +1571,7 @@ func (u *SettingsView) skillLinksRow(gtx layout.Context, p *SpacePage, f *Sandbo
 	}
 	help := SkillLinksWords(links, chosen, cfg.Home)
 	if !chosen && !f.takeLinks && u.State().Sandboxing.SkillLinksFromAStart(f.spaceID) {
-		help = "None out of the skills folders: the ones an earlier Bento took at a start aren't kept. Choose them again."
+		help = "None out of the skills folders: the ones an earlier bento took at a start aren't kept. Choose them again."
 	}
 	p.Row(uiview.SetRow{Id: "sandbox.skill-links", Label: "Links", Indent: true, NoTag: true,
 		Help: help, Caution: !chosen,
@@ -1443,21 +1594,31 @@ func SkillLinksWords(links []core.SkillLink, chosen bool, home string) string {
 
 var netLevels = []core.NetInternet{core.InternetEveryPort, core.InternetHTTPS, core.InternetListed}
 
-func (u *SettingsView) networkParts(gtx layout.Context, f *SandboxForm, run sandbox.NetRun, help, hostHelp string, grey bool) layout.Dimensions {
-	asked := run.Asked.Normal()
-	if f.Sb.Type == core.SandboxMac && asked.Host {
-		asked = run.Parts
+type networkParts struct {
+	run    sandbox.NetRun
+	asked  core.NetParts
+	set    func(core.NetParts)
+	grey   bool
+	hostOn bool
+	report sandbox.NetFilterReport
+	fault  *core.NetFault
+	works  bool
+	level  layout.Widget
+}
+
+func (u *SettingsView) networkPartsOf(f *SandboxForm, run sandbox.NetRun, grey bool) networkParts {
+	n := networkParts{run: run, asked: run.Asked.Normal(), grey: grey, hostOn: run.Parts.Host}
+	if f.Sb.Type == core.SandboxMac && n.asked.Host {
+		n.asked = run.Parts
 	}
-	set := func(p core.NetParts) { u.chooseNetwork(f, p.Mode()) }
-	hostOn := run.Parts.Host
-	report := u.netFilter(f)
-	fault := report.Fault
+	n.set = func(p core.NetParts) { u.chooseNetwork(f, p.Mode()) }
+	n.report = u.netFilter(f)
+	n.fault = n.report.Fault
 	if grey {
-		fault = nil
+		n.fault = nil
 	}
-	works := fault == nil || !sandbox.NeedsNetFilter(f.Sb)
-	var whys []string
-	var labels, ids []string
+	n.works = n.fault == nil || !sandbox.NeedsNetFilter(f.Sb)
+	var whys, labels, ids []string
 	on := -1
 	for i, l := range netLevels {
 		labels = append(labels, sandbox.LevelName(l))
@@ -1466,53 +1627,46 @@ func (u *SettingsView) networkParts(gtx layout.Context, f *SandboxForm, run sand
 			on = i
 		}
 		why := ""
-		if fault != nil && l != core.InternetEveryPort {
+		if n.fault != nil && l != core.InternetEveryPort {
 			why = netLevelsOff
 		}
 		whys = append(whys, why)
 	}
-	children := []layout.FlexChild{
-		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Internet").Layout), kit.Vspace(4),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.sbTrackOrPopUp(gtx, "sandbox-network", labels, ids, whys, on, grey || hostOn, func(i int) {
-				next := asked
-				next.Internet = netLevels[i]
-				set(next)
-			})
-		}), kit.Vspace(4),
+	n.level = func(gtx layout.Context) layout.Dimensions {
+		return u.sbTrackOrPopUp(gtx, "sandbox-network", labels, ids, whys, nil, on, grey || n.hostOn, func(i int) {
+			next := n.asked
+			next.Internet = netLevels[i]
+			n.set(next)
+		})
 	}
-	if works {
-		children = append(children, layout.Rigid(u.Area("setting-line:sandbox.network", u.NoteColour(help, theme.TextDim))), kit.Vspace(8))
+	return n
+}
+
+func (u *SettingsView) networkLines(gtx layout.Context, f *SandboxForm, n networkParts, help, hostHelp string) layout.Dimensions {
+	run, asked, set, hostOn, fault := n.run, n.asked, n.set, n.hostOn, n.fault
+	var children []layout.FlexChild
+	if n.works {
+		children = append(children, layout.Rigid(u.Area("setting-line:sandbox.network", u.NoteColour(help, theme.TextDim))))
 	}
 	if fault != nil {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.netFaultInRow(gtx, f, report, works, run.Parts)
-		}), kit.Vspace(8))
-	}
-	box := func(id, words string, ticked, greyed bool, flip func(bool)) {
-		id = "sandbox-network-box:" + id
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if grey || greyed {
-				return u.CheckboxGreyed(id, ticked, words)(gtx)
-			}
-			state := ":off"
-			if ticked {
-				state = ":on"
-			}
-			return kit.LabelledBox(id+state, func(gtx layout.Context) layout.Dimensions {
-				return u.checkRow(gtx, id, ticked, words, false, flip)
-			})(gtx)
+			return u.netFaultInRow(gtx, f, n.report, n.works, run.Parts)
 		}))
 	}
+	children = append(children, kit.Vspace(4))
 	note := func(id, words string, caution bool) {
 		ink := theme.TextDim
 		if caution {
 			ink = theme.Caution
 		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			left := float32(gtx.Dp(26)*4/3+gtx.Dp(2)) / gtx.Metric.PxPerDp
-			return layout.Inset{Left: unit.Dp(left)}.Layout(gtx, u.Area(id, u.NoteColour(words, ink)))
-		}), kit.Vspace(4))
+			return layout.Inset{Left: netSwitchIn}.Layout(gtx, u.Area(id, u.NoteColour(words, ink)))
+		}), kit.Vspace(2))
+	}
+	part := func(id, words string, on, greyed bool, flip func(bool)) {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.netSwitch(gtx, "sandbox-network-box:"+id, words, on, n.grey || greyed, flip)
+		}))
 	}
 	together := func(v bool) {
 		next := asked
@@ -1522,7 +1676,7 @@ func (u *SettingsView) networkParts(gtx layout.Context, f *SandboxForm, run sand
 		}
 		set(next)
 	}
-	box("mac-ports", sandbox.MacPortsBox, run.Parts.MacPorts, hostOn, func(v bool) {
+	part("mac-ports", sandbox.MacPortsBox, run.Parts.MacPorts, hostOn, func(v bool) {
 		if fault != nil {
 			together(v)
 			return
@@ -1531,7 +1685,7 @@ func (u *SettingsView) networkParts(gtx layout.Context, f *SandboxForm, run sand
 		next.MacPorts = v
 		set(next)
 	})
-	box("local-network", sandbox.LocalBox, run.Parts.Local, hostOn || run.LocalFixed != "", func(v bool) {
+	part("local-network", sandbox.LocalBox, run.Parts.Local, hostOn || run.LocalFixed != "", func(v bool) {
 		if fault != nil {
 			together(v)
 			return
@@ -1547,22 +1701,73 @@ func (u *SettingsView) networkParts(gtx layout.Context, f *SandboxForm, run sand
 		note("sandbox-network-local-why", run.LocalFixed, true)
 	}
 	if run.HostBox {
-		box("host", sandbox.HostBox, hostOn, false, func(v bool) {
+		part("host", sandbox.HostBox, hostOn, false, func(v bool) {
 			next := asked
 			next.Host = v
 			set(next)
 		})
 		note("sandbox-network-host-help", hostHelp, false)
 	}
-	if run.Warn != "" && !grey {
+	if run.Warn != "" && !n.grey {
 		children = append(children, kit.Vspace(4), layout.Rigid(u.Area("sandbox-network-warn", u.NoteColour(run.Warn, theme.Caution))))
 	}
-	if run.OlderBento && !grey {
+	if run.OlderBento && !n.grey {
 		children = append(children, kit.Vspace(4), layout.Rigid(u.Area("sandbox-network-older", u.NoteColour(sandbox.OlderBentoLine, theme.TextDim))))
 	}
 	if run.Parts.Internet != core.InternetListed || hostOn {
 		children = append(children, kit.Vspace(4), layout.Rigid(u.Area("sandbox-network-always", u.NoteColour(sandbox.AlwaysLine, theme.TextDim))))
 	}
-	gtx.Constraints.Min.X = gtx.Constraints.Max.X
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+const netSwitchIn unit.Dp = 40
+
+func (u *SettingsView) netSwitch(gtx layout.Context, id, words string, on, greyed bool, flip func(bool)) layout.Dimensions {
+	state, ink := ":off", theme.Text
+	if on {
+		state = ":on"
+	}
+	sw := func(gtx layout.Context) layout.Dimensions { return u.switchOf(gtx, id, on, flip) }
+	if greyed {
+		ink = theme.TextFaint
+		sw = u.Area(id, func(gtx layout.Context) layout.Dimensions {
+			return u.GreyedStop(gtx, id, func(gtx layout.Context) layout.Dimensions {
+				return u.switchOf(gtx.Disabled(), id+":greyed", on, func(bool) {})
+			})
+		})
+	}
+	return kit.LabelledBox(id+state, func(gtx layout.Context) layout.Dimensions {
+		return inMiddle(gtx, gtx.Dp(LookLine), func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					d := sw(gtx)
+					d.Size.X = max(d.Size.X, gtx.Dp(netSwitchIn))
+					return d
+				}),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSize, ink, words).Layout),
+			)
+		})
+	})(gtx)
+}
+
+func (u *SettingsView) foldedLine(id, text string) layout.Widget {
+	first, _, more := strings.Cut(text, ". ")
+	if !more || len(text) < 200 {
+		return u.Area("setting-line:"+id, u.NoteColour(text, theme.TextDim))
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		btn := "btn:line-more:" + id
+		open := u.Settings.Win.Sp.Toggle(gtx, btn)
+		said, word := first+".", "More"
+		if open {
+			said, word = text, "Less"
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(u.Area("setting-line:"+id, u.NoteColour(said, theme.TextDim))),
+			kit.Vspace(2),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.LinkWith(gtx, u.Settings.Win.Sp.Click(btn), btn, word, theme.TextSizeNote, theme.TextDim, theme.Text, theme.Text)
+			}),
+		)
+	}
 }

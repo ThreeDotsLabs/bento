@@ -192,7 +192,7 @@ func (u *ShipView) prPageWhy(c *ShipCtx) string {
 	case c.Behind && c.newer.ID != "":
 		return uiview.ShowFirst(c.newer)
 	case c.Behind:
-		return "A newer proposal is available — show it first"
+		return "A newer proposal is here: show it first"
 	case c.Card.State == core.CardRevising:
 		return "Waiting for " + u.CardCallee(c.Card) + "'s next proposal: this one can't be changed"
 	}

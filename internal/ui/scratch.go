@@ -1,14 +1,11 @@
 package ui
 
 import (
-	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
-	"gioui.org/op/clip"
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -35,9 +32,9 @@ func (u *UI) newScratchFile() {
 	entries := make([]uiview.SwitcherEntry, 0, len(scratchKinds))
 	selected := 0
 	for i, k := range scratchKinds {
-		e := uiview.SwitcherEntry{Id: "scratch:" + k.ext, Label: k.name, Detail: "scratch_N" + k.ext}
+		e := uiview.SwitcherEntry{Id: "scratch:" + k.ext, Label: k.name, Detail: k.ext, File: "scratch" + k.ext}
 		if k.ext == u.lastScratchExt {
-			e.Detail = "last used"
+			e.End = "last used"
 			selected = i
 		}
 		entries = append(entries, e)
@@ -101,23 +98,16 @@ func (u *UI) layoutScratchPicker(gtx layout.Context) {
 			return
 		}
 	}
-	u.Overlay(gtx, layout.N, 120, 320, "popup:scratch", func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.Tag)
-		idx := make([]int, n)
-		for i := range idx {
-			idx[i] = i
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.PopupColumn(gtx, "scratch:", "New scratch file · language", idx)
-			}),
-			layout.Rigid(kit.Hline(theme.BorderLight)),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx,
-					u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("saved in bento's scratches folder, shared by every space")).Layout)
-			}),
-		)
+	u.ListPopup(gtx, kit.ListPopup{
+		ID:  "popup:scratch",
+		Tag: &p.Tag,
+		Head: func(gtx layout.Context) layout.Dimensions {
+			return u.ListTitle(gtx, u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, "New scratch file").Layout)
+		},
+		Rows: func(gtx layout.Context) layout.Dimensions { return u.entryRows(gtx, "scratch:") },
+		Foot: func(gtx layout.Context) layout.Dimensions {
+			return u.ListFoot(gtx, "scratch", []kit.FootKey{kit.FootSays("bento keeps scratch files for every space, outside your repositories.")})
+		},
 	})
 }
 

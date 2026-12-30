@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"image"
+	"image/color"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -106,6 +107,7 @@ func (u *UI) SetRemEnvSource(s RemEnvSource) { u.remEnvSrc = s }
 type remEnvTabState struct {
 	serverMore, dockerMore, goes                  bool
 	foldServer, foldDocker, foldGoes              widget.Clickable
+	rootCopy                                      widget.Clickable
 	planWhyOpen                                   bool
 	foldPlanWhy                                   widget.Clickable
 	sentMore                                      bool
@@ -197,7 +199,7 @@ func (u *UI) remEnvTab(id core.ID) *remEnvTabState {
 	return s
 }
 
-const remEnvColumn unit.Dp = 640
+const remEnvColumn unit.Dp = 680
 
 func (u *UI) layoutRemEnvTab(gtx layout.Context, pane core.Pane) layout.Dimensions {
 	h, ok := u.state.RemEnv(pane.ShowsRemEnv)
@@ -208,6 +210,8 @@ func (u *UI) layoutRemEnvTab(gtx layout.Context, pane core.Pane) layout.Dimensio
 	notePagePresses(gtx, s)
 	u.remEnvTabEvents(gtx, h, s)
 	return kit.Labelled("remenv-tab:"+string(h.ID), func(gtx layout.Context) layout.Dimensions {
+		kit.Fill(gtx, theme.Bg)
+		gtx = kit.OnPane(gtx)
 		paneH := gtx.Constraints.Max.Y
 		sticky := s.footSticky
 		var bodyH, footH int
@@ -216,8 +220,8 @@ func (u *UI) layoutRemEnvTab(gtx layout.Context, pane core.Pane) layout.Dimensio
 				s.pageView = gtx.Constraints.Max.Y
 				return u.OverlayList(gtx, &s.list, 1, func(gtx layout.Context, _ int) layout.Dimensions {
 					return remEnvPagePresses(gtx, s, func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Top: 24, Bottom: 24}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return centred(gtx, remEnvColumn, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Top: kit.TabTop, Bottom: kit.TabFoot}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return tabColumn(gtx, remEnvColumn, func(gtx layout.Context) layout.Dimensions {
 								body := func(gtx layout.Context) layout.Dimensions {
 									var d layout.Dimensions
 									if planShown(h) {
@@ -225,7 +229,7 @@ func (u *UI) layoutRemEnvTab(gtx layout.Context, pane core.Pane) layout.Dimensio
 									} else {
 										d = u.remEnvRun(gtx, h, s)
 									}
-									bodyH = d.Size.Y + gtx.Dp(48)
+									bodyH = d.Size.Y + gtx.Dp(kit.TabTop+kit.TabFoot)
 									return d
 								}
 								if sticky {
@@ -310,19 +314,12 @@ func hostNames(h core.RemEnv) []string {
 	return out
 }
 
-func centred(gtx layout.Context, width unit.Dp, w layout.Widget) layout.Dimensions {
-	max := gtx.Dp(width)
-	if gtx.Constraints.Max.X <= max+gtx.Dp(32) {
-		return layout.Inset{Left: 16, Right: 16}.Layout(gtx, w)
-	}
-	left := (gtx.Constraints.Max.X - max) / 2
-	g := gtx
-	g.Constraints.Max.X, g.Constraints.Min.X = max, max
-	moved := op.Offset(image.Pt(left, 0)).Push(gtx.Ops)
-	dims := w(g)
-	moved.Pop()
-	dims.Size.X += left
-	return dims
+func tabColumn(gtx layout.Context, width unit.Dp, w layout.Widget) layout.Dimensions {
+	return layout.Inset{Left: kit.TabEdge, Right: kit.TabEdge}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(width))
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return w(gtx)
+	})
 }
 
 func (u *UI) remEnvPlanOf(h core.RemEnv) remenv.Plan {
@@ -551,14 +548,17 @@ func (u *UI) remEnvWell(rows ...layout.Widget) layout.Widget {
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
+				gtx = kit.OnSurface(gtx)
 				var children []layout.FlexChild
 				for i, row := range rows {
 					if i > 0 {
-						children = append(children, layout.Rigid(kit.Hline(theme.Hair)))
+						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Left: 16, Right: 16}.Layout(gtx, kit.Hline(kit.PaneRowHair()))
+						}))
 					}
 					row := row
 					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: 14, Right: 14, Top: 11, Bottom: 11}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: 16, Right: 16, Top: 11, Bottom: 11}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min.X = gtx.Constraints.Max.X
 							return row(gtx)
 						})
@@ -570,6 +570,13 @@ func (u *UI) remEnvWell(rows ...layout.Widget) layout.Widget {
 	}
 }
 
+func remEnvInset() color.NRGBA {
+	if kit.LookDark() {
+		return theme.Mix(theme.Surface, theme.Text, 0.055)
+	}
+	return theme.Popup
+}
+
 func (u *UI) remEnvInsetGroup(rows ...layout.Widget) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		if len(rows) == 0 {
@@ -578,7 +585,7 @@ func (u *UI) remEnvInsetGroup(rows ...layout.Widget) layout.Widget {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
 				r := min(gtx.Dp(theme.RadiusTip), gtx.Constraints.Min.Y/2)
-				kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Bg, r)
+				kit.FillRoundRect(gtx, gtx.Constraints.Min, remEnvInset(), r)
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
@@ -586,7 +593,9 @@ func (u *UI) remEnvInsetGroup(rows ...layout.Widget) layout.Widget {
 				var children []layout.FlexChild
 				for i, row := range rows {
 					if i > 0 {
-						children = append(children, layout.Rigid(kit.Hline(theme.Hair)))
+						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Left: 12, Right: 12}.Layout(gtx, kit.Hline(theme.Mix(remEnvInset(), theme.Text, 0.10)))
+						}))
 					}
 					children = append(children, layout.Rigid(row))
 				}
@@ -603,48 +612,53 @@ func (u *UI) remEnvInsetGroup(rows ...layout.Widget) layout.Widget {
 
 func (u *UI) remEnvPlan(gtx layout.Context, h core.RemEnv, s *remEnvTabState) layout.Dimensions {
 	p := u.remEnvPlanOf(h)
-	title := u.wrapText(theme.FontUIBold, theme.TextSizeDisplay, theme.Text, "Set up "+h.Name)
-	looked := "Nothing changed yet"
+	title, looked := "Set up "+h.Name, "Nothing has changed there yet."
+	if p.Server.Failed {
+		title = h.Name + " can't run bento's server"
+	}
 	for _, st := range h.Setup.Steps {
 		if st.State == core.StepDone {
 			looked = "Completed steps stay done; setup resumes at the next step."
 			break
 		}
 	}
-	sub := p.Machine
-	if sub != "" {
-		sub += " · " + looked
-	} else {
-		sub = looked
+	lead := looked
+	if p.Machine != "" {
+		lead = strings.ReplaceAll(p.Machine, " · ", ", ") + ". " + looked
 	}
 	children := []layout.FlexChild{
-		layout.Rigid(u.Area("remenv:title", title)),
-		kit.Vspace(4),
-		layout.Rigid(u.Area("remenv:machine", u.Area("remenv:only-looked", u.wrapText(theme.FontUI, theme.TextSizeNote, theme.TextDim, sub)))),
+		layout.Rigid(u.Area("remenv:title", u.Area("remenv:machine", u.Area("remenv:only-looked", func(gtx layout.Context) layout.Dimensions {
+			return u.TabHeadView(gtx, kit.TabHead{ID: "remenv", Title: title, Lead: lead})
+		})))),
 	}
 	if h.Setup.State == core.SetupNotNow {
-		children = append(children, kit.Vspace(4), layout.Rigid(u.para("remenv:not-yet", "Added · "+h.NotYet(), theme.Caution)))
+		children = append(children, kit.Vspace(4), layout.Rigid(u.para("remenv:not-yet", "Added. "+uiview.UpperFirst(h.NotYet())+".", uiview.SbAmber())))
 	}
 	if len(p.Unread) > 0 {
-		children = append(children, kit.Vspace(10), layout.Rigid(u.remEnvUnread(p, s)))
+		children = append(children, kit.Vspace(12), layout.Rigid(u.remEnvUnread(p, s)))
 	}
 	if len(p.Already) > 0 {
 		children = append(children,
-			kit.Vspace(12),
+			kit.Vspace(10),
 			layout.Rigid(u.Area("remenv:already", u.alreadyThere(p.Already))),
 		)
 	}
+	steps := []layout.Widget{
+		u.planServer(h, p, s),
+		u.planDocker(h, p, s),
+		u.planSandbox(h, p, false),
+		u.planSignIn(h, p, s),
+		u.planImage(h),
+	}
+	if p.Server.Failed {
+		off := func(n int, name string) layout.Widget {
+			return u.numbered(n, true, u.stepTitle(fmt.Sprintf("remenv-step:off:%d", n), name, "", "", false, true))
+		}
+		steps = []layout.Widget{steps[0], off(2, remenv.DockerStepName), off(3, remenv.FolderTitle), off(4, p.SignIn.Title), off(5, remenv.ImageStepName)}
+	}
 	children = append(children,
-		kit.Vspace(16),
-		layout.Rigid(u.groupHead("remenv:will-do", "Setup steps (in order)")),
-		kit.Vspace(8),
-		layout.Rigid(u.remEnvWell(
-			u.planServer(h, p, s),
-			u.planDocker(h, p, s),
-			u.planSandbox(h, p, false),
-			u.planSignIn(h, p, s),
-			u.planImage(h),
-		)),
+		kit.Vspace(kit.TabHeadGap),
+		layout.Rigid(u.Area("remenv:will-do", u.remEnvWell(steps...))),
 	)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
@@ -653,28 +667,14 @@ func (u *UI) planImage(h core.RemEnv) layout.Widget {
 	if st, ok := doneBefore(h, core.RemEnvStepImage); ok {
 		return u.doneRow("remenv-step:image", st.Name, st.Detail)
 	}
-	return u.numbered(5, false, u.stepTitle("remenv-step:image", remenv.ImageStepName, "agents start in it · a minute or two", "", false, false))
+	return u.numbered(5, false, u.stepTitle("remenv-step:image", remenv.ImageStepName, "built there; agents start in it. A minute or two.", "", false, false))
 }
 
 func (u *UI) remEnvUnread(p remenv.Plan, s *remEnvTabState) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		return layout.Background{}.Layout(gtx,
-			func(gtx layout.Context) layout.Dimensions {
-				kit.NoticeFace(gtx, gtx.Constraints.Min, theme.Caution)
-				return layout.Dimensions{Size: gtx.Constraints.Min}
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 9, Bottom: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, u.Area("remenv:unread", u.wrapText(theme.FontUI, theme.TextSizeNote, uiview.SbAmber(), unreadWords(p.Unread)))),
-						kit.Hspace(10),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.Button(gtx, &s.relook, "btn:remenv-look-again", "Try Again", false)
-						}),
-					)
-				})
-			},
-		)
+		return u.NoticeView(gtx, kit.Notice{ID: "remenv:unread", Kind: kit.NoticeWaits, Title: "bento couldn't read all of it", Text: unreadWords(p.Unread), Actions: func(gtx layout.Context) layout.Dimensions {
+			return u.Button(gtx, &s.relook, "btn:remenv-look-again", "Try Again", false)
+		}})
 	}
 }
 
@@ -701,6 +701,11 @@ func (u *UI) para(id, text string, ink kit.Colour) layout.Widget {
 	return u.Area(id, u.wrapText(theme.FontUI, theme.TextSize, ink, text))
 }
 
+func (u *UI) failedPara(id, text string) layout.Widget {
+	words := u.para(id, text, settingsview.SbRed())
+	return func(gtx layout.Context) layout.Dimensions { return u.StepBefore(gtx, id, kit.StepFailed, words) }
+}
+
 func (u *UI) dimPara(id, text string) layout.Widget {
 	return u.Area(id, u.wrapText(theme.FontUI, theme.TextSizeNote, theme.TextDim, text))
 }
@@ -708,36 +713,24 @@ func (u *UI) dimPara(id, text string) layout.Widget {
 func (u *UI) wrapText(f font.Font, size unit.Sp, ink kit.Colour, text string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		l := u.Label(f, size, ink, text)
-		l.MaxLines, l.LineHeightScale = 0, 1.3
+		l.MaxLines, l.LineHeightScale = 0, theme.Leading
 		return l.Layout(gtx)
 	}
 }
 
 func (u *UI) alreadyThere(facts []string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		chips := make([]layout.Widget, 0, len(facts))
+		items := make([]layout.Widget, 0, len(facts))
 		for _, f := range facts {
-			f := f
-			chips = append(chips, u.Area("remenv:there:"+f, func(gtx layout.Context) layout.Dimensions {
-				return layout.Background{}.Layout(gtx,
-					func(gtx layout.Context) layout.Dimensions {
-						r := min(gtx.Dp(6), gtx.Constraints.Min.Y/2)
-						kit.FillRoundRect(gtx, gtx.Constraints.Min, kit.GroupFill(), r)
-						return layout.Dimensions{Size: gtx.Constraints.Min}
-					},
-					func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: 9, Right: 9, Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(uiview.SbIcon(u.SbIcons().Check, uiview.SbGreen(), 12)),
-								kit.Hspace(6),
-								layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, f).Layout),
-							)
-						})
-					},
+			items = append(items, u.Area("remenv:there:"+f, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(uiview.SbIcon(u.SbIcons().Check, theme.TextDim, 12)),
+					kit.Hspace(5),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, f).Layout),
 				)
 			}))
 		}
-		return uiview.FlowRowMiddle(gtx, 6, 6, chips...)
+		return uiview.FlowRowMiddle(gtx, 14, 4, items...)
 	}
 }
 
@@ -774,7 +767,7 @@ func (u *UI) stepTitle(id, title, meta, sudo string, amber bool, faint bool) lay
 			ink = theme.TextDim
 		}
 		parts := []layout.Widget{
-			u.wrapText(theme.FontUIBold, theme.TextSizeTitle, ink, title),
+			u.wrapText(theme.FontUIBold, theme.TextSize, ink, title),
 		}
 		if amber {
 			parts = append(parts, func(gtx layout.Context) layout.Dimensions {
@@ -782,10 +775,10 @@ func (u *UI) stepTitle(id, title, meta, sudo string, amber bool, faint bool) lay
 			})
 		}
 		if meta != "" {
-			parts = append(parts, u.wrapText(theme.FontUI, theme.TextSizeNote, theme.TextDim, meta))
+			parts = append(parts, u.wrapText(theme.FontUI, theme.TextSizeNote, theme.TextDim, strings.ReplaceAll(meta, " · ", ", ")))
 		}
 		if sudo != "" {
-			parts = append(parts, u.Label(theme.FontUIBold, theme.TextSizeNote, sudoInk(sudo), sudo).Layout)
+			parts = append(parts, u.Label(theme.FontUI, theme.TextSizeNote, sudoInk(sudo), sudo).Layout)
 		}
 		return uiview.FlowRowMiddle(gtx, 8, 2, parts...)
 	})
@@ -793,23 +786,29 @@ func (u *UI) stepTitle(id, title, meta, sudo string, amber bool, faint bool) lay
 
 func sudoInk(word string) kit.Colour {
 	if word == remenv.NoSudo {
-		return uiview.SbGreen()
+		return theme.TextDim
 	}
-	return theme.Caution
+	return uiview.SbAmber()
 }
 
 func (u *UI) disclosure(gtx layout.Context, c *widget.Clickable, id, text string, open bool) layout.Dimensions {
-	arrow := "›"
-	if open {
-		arrow = "⌄"
-	}
 	return u.QuietControl(gtx, c, id, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, arrow).Layout),
-			kit.Hspace(8),
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, text).Layout),
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.foldMark(gtx, open) }),
+			kit.Hspace(6),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, text).Layout),
 		)
 	})
+}
+
+func lowerSudo(word string) string { return strings.ToLower(word[:1]) + word[1:] }
+
+func (u *UI) foldMark(gtx layout.Context, open bool) layout.Dimensions {
+	name := "caret-right"
+	if open {
+		name = "caret-down"
+	}
+	return kit.SmallIconColour(gtx, kit.NamedIcon(name), theme.IconChevron, theme.TextDim)
 }
 
 type detailRow struct {
@@ -830,7 +829,7 @@ func (u *UI) detailRows(id string, rows []detailRow) layout.Widget {
 					var children []layout.FlexChild
 					for i, r := range rows {
 						if i > 0 {
-							children = append(children, layout.Rigid(kit.Hline(theme.Hair)))
+							children = append(children, layout.Rigid(kit.Hline(theme.Mix(theme.SurfaceRaised, theme.Text, 0.10))))
 						}
 						r := r
 						children = append(children, layout.Rigid(u.Area(id+":"+r.name, func(gtx layout.Context) layout.Dimensions {
@@ -1014,10 +1013,10 @@ func (u *UI) planServer(h core.RemEnv, p remenv.Plan, s *remEnvTabState) layout.
 			}
 			title := u.stepTitle("remenv-step:server", sv.Title, sv.Meta, sudo, false, false)
 			if sv.Failed {
-				title = u.Area("remenv-step:server", u.Label(theme.FontUIBold, theme.TextSizeTitle, settingsview.SbRed(), sv.Title).Layout)
+				title = u.Area("remenv-step:server", u.Label(theme.FontUIBold, theme.TextSize, settingsview.SbRed(), sv.Title).Layout)
 			}
 			if sv.Ticked {
-				title = u.Area("remenv-step:server", u.Label(theme.FontUI, theme.TextSizeTitle, theme.Text, sv.Title).Layout)
+				title = u.Area("remenv-step:server", u.Label(theme.FontUI, theme.TextSize, theme.Text, sv.Title).Layout)
 			}
 			children := []layout.FlexChild{layout.Rigid(title)}
 			if sv.Note != "" {
@@ -1026,14 +1025,12 @@ func (u *UI) planServer(h core.RemEnv, p remenv.Plan, s *remEnvTabState) layout.
 				case sv.Failed:
 					ink = theme.Text
 				case sv.Case == remenv.ServerNoLinger:
-					ink = theme.Caution
+					ink = uiview.SbAmber()
 				}
 				note := noted(say(sv.Note))
 				note[0].Color = ink
 				if sv.Case == remenv.ServerOlder && sv.NoSudo {
-					sudo := noted(sayBold(" · " + remenv.NoSudo))[0]
-					sudo.Color = uiview.SbGreen()
-					note = append(note, sudo)
+					note = append(note, noted(say(", "+lowerSudo(remenv.NoSudo)))...)
 				}
 				children = append(children, kit.Vspace(4), layout.Rigid(u.Area("remenv-step:server:note", u.flow(note...))))
 			}
@@ -1078,7 +1075,7 @@ func (u *UI) doneRow(id, name, note string) layout.Widget {
 				})
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				children := []layout.FlexChild{layout.Rigid(u.Label(theme.FontUI, theme.TextSizeTitle, theme.Text, name).Layout)}
+				children := []layout.FlexChild{layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, name).Layout)}
 				if note != "" {
 					children = append(children, kit.Vspace(4), layout.Rigid(u.flow(noted(say(note))...)))
 				}
@@ -1105,7 +1102,7 @@ func (u *UI) planDocker(h core.RemEnv, p remenv.Plan, s *remEnvTabState) layout.
 		if d.Unused != "" {
 			children = append(children, kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(u.Area("remenv:docker-unused", u.Label(theme.FontUI, theme.TextSizeNote, theme.Caution, d.Unused).Layout)),
+					layout.Rigid(u.Area("remenv:docker-unused", u.Label(theme.FontUI, theme.TextSizeNote, uiview.SbAmber(), d.Unused).Layout)),
 					kit.Hspace(10),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if h.Revision == 0 {
@@ -1180,10 +1177,8 @@ func (u *UI) answerCard(c *widget.Clickable, a remenv.Answer, picked bool, names
 		content := func(gtx layout.Context) layout.Dimensions {
 			return layout.Background{}.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {
-					if picked {
-						kit.FillRect(gtx, gtx.Constraints.Min, theme.Selected)
-					} else if a.Grey == "" && c.Hovered() {
-						kit.FillRect(gtx, gtx.Constraints.Min, theme.Hover)
+					if a.Grey == "" && c.Hovered() {
+						kit.FillRect(gtx, gtx.Constraints.Min, theme.Mix(remEnvInset(), theme.Text, 0.05))
 					}
 					return layout.Dimensions{Size: gtx.Constraints.Min}
 				},
@@ -1200,16 +1195,16 @@ func (u *UI) answerCard(c *widget.Clickable, a remenv.Answer, picked bool, names
 									ink = theme.TextFaint
 								}
 								headParts := []layout.Widget{
-									u.wrapText(theme.FontUIBold, theme.TextSize, ink, a.Title),
+									u.wrapText(theme.FontUIMedium, theme.TextSize, ink, a.Title),
 								}
 								if a.Amber {
 									headParts = append(headParts, func(gtx layout.Context) layout.Dimensions { return u.Caution(gtx, id+":caution", 14) })
 								}
 								sudoText := a.Sudo
 								if a.Detail != "" {
-									sudoText += " · " + a.Detail
+									sudoText += ", " + strings.ReplaceAll(a.Detail, " · ", ", ")
 								}
-								headParts = append(headParts, u.wrapText(theme.FontUIBold, theme.TextSizeNote, sudoInk(a.Sudo), sudoText))
+								headParts = append(headParts, u.wrapText(theme.FontUI, theme.TextSizeNote, sudoInk(a.Sudo), sudoText))
 								body := a.Body
 								if a.Grey != "" {
 									body = a.Grey
@@ -1262,8 +1257,7 @@ func (u *UI) rootLinesTableAt(id string, l remenv.RootLines, marks []remenv.Line
 								if i == runs {
 									return u.Area(id+":"+fmt.Sprint(i+1)+":runs", u.spinnerSmall(theme.Accent))(gtx)
 								}
-								glyph, ink := markGlyph(*mark)
-								return u.Area(id+":"+fmt.Sprint(i+1)+":mark", u.Label(theme.FontUI, theme.TextSizeNote, ink, glyph).Layout)(gtx)
+								return u.Area(id+":"+fmt.Sprint(i+1)+":mark", u.lineMark(*mark))(gtx)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(64), gtx.Dp(64)
@@ -1312,10 +1306,10 @@ func (u *UI) planSandbox(h core.RemEnv, p remenv.Plan, faint bool) layout.Widget
 		if faint {
 			ink = theme.TextDim
 		}
-		title := u.Label(theme.FontUIBold, theme.TextSizeTitle, ink, remenv.FolderTitle).Layout
+		title := u.Label(theme.FontUIBold, theme.TextSize, ink, remenv.FolderTitle).Layout
 		if faint || u.remEnvSrc == nil {
 			dir := sayPath(p.Sandbox.Dir)
-			dir.Size, dir.Color, dir.Font = theme.TextSizeTitle, ink, theme.FontMonoBold
+			dir.Size, dir.Color, dir.Font = theme.TextSizeMono, ink, theme.FontMono
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, layout.Rigid(title), kit.Hspace(6), layout.Rigid(u.flow(dir)))
 		}
 		s := u.remEnvTab(h.ID)
@@ -1373,7 +1367,7 @@ func (u *UI) folderField(h core.RemEnv, ed *widget.Editor, recheck *widget.Click
 			case stand.Checking != "":
 				return u.Area("remenv:folder-checking", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, stand.Checking).Layout)(gtx)
 			case stand.Free != "" && stand.Low:
-				return u.Area("remenv:folder-free:low", u.Label(theme.FontUI, theme.TextSizeNote, theme.Caution, stand.Free).Layout)(gtx)
+				return u.Area("remenv:folder-free:low", u.Label(theme.FontUI, theme.TextSizeNote, uiview.SbAmber(), stand.Free).Layout)(gtx)
 			case stand.Free != "":
 				return u.Area("remenv:folder-free", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, stand.Free).Layout)(gtx)
 			}
@@ -1397,8 +1391,9 @@ func (u *UI) folderField(h core.RemEnv, ed *widget.Editor, recheck *widget.Click
 		case stand.Problem != "":
 			children = append(children, kit.Vspace(4), layout.Rigid(u.Area("remenv:folder-why", u.wrapText(theme.FontUI, theme.TextSizeNote, theme.Danger, stand.Problem))))
 			if u.remEnvSrc != nil {
-				children = append(children, kit.Vspace(2), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.LinkSized(gtx, recheck, "remenv:folder-check-again", "Check Again", theme.TextSizeNote)
+				children = append(children, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = 0
+					return u.SmallButton(gtx, recheck, "remenv:folder-check-again", "Check Again", false)
 				}))
 			}
 		default:
@@ -1453,7 +1448,11 @@ func (u *UI) planSignIn(h core.RemEnv, p remenv.Plan, s *remEnvTabState) layout.
 			goes := []detailRow{{"Also goes", seedLines(u)}}
 			for _, r := range u.stepGrantRows(h) {
 				if r.More != "" {
-					goes = append(goes, detailRow{r.Label, []layout.Widget{u.para("remenv:goes-more:"+r.ID, r.More, theme.Text)}})
+					more := r.More
+					if r.Own != "" {
+						more += " Without it, " + r.Without
+					}
+					goes = append(goes, detailRow{r.Label, []layout.Widget{u.para("remenv:goes-more:"+r.ID, more, theme.Text)}})
 				}
 			}
 			children = append(children, kit.Vspace(6), layout.Rigid(u.detailRows("remenv:goes", goes)))
@@ -1485,7 +1484,7 @@ func (u *UI) remEnvTabFoot(gtx layout.Context, h core.RemEnv, s *remEnvTabState)
 				},
 				func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Top: 11, Bottom: 11}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						d := centred(gtx, remEnvColumn, func(gtx layout.Context) layout.Dimensions {
+						d := tabColumn(gtx, remEnvColumn, func(gtx layout.Context) layout.Dimensions {
 							return u.remEnvInlineFoot(gtx, h, s)
 						})
 						d.Size.X = fullW
@@ -1509,7 +1508,7 @@ func (u *UI) remEnvPlanFootBody(gtx layout.Context, h core.RemEnv, s *remEnvTabS
 	case p.Waits != "":
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return uiview.FlowRowMiddle(gtx, 6, 2,
-				u.Area("remenv:foot-head", u.Label(theme.FontUIBold, theme.TextSizeNote, theme.Caution, "Blocked:").Layout),
+				u.Area("remenv:foot-head", u.Label(theme.FontUIBold, theme.TextSizeNote, uiview.SbAmber(), "Blocked:").Layout),
 				u.Area("remenv:foot-line", u.wrapText(theme.FontUI, theme.TextSizeNote, theme.Text, p.Waits)),
 			)
 		}), kit.Vspace(8))
@@ -1560,7 +1559,6 @@ func (u *UI) remEnvRunFootBody(gtx layout.Context, h core.RemEnv, s *remEnvTabSt
 		return func(gtx layout.Context) layout.Dimensions { return u.Button(gtx, c, id, label, primary) }
 	}
 	var status string
-	statusInk := theme.TextDim
 	var btns []layout.Widget
 	switch h.Setup.State {
 	case core.SetupRunning:
@@ -1570,17 +1568,11 @@ func (u *UI) remEnvRunFootBody(gtx layout.Context, h core.RemEnv, s *remEnvTabSt
 		}
 		btns = append(btns, btn(&s.stop, "btn:remenv-stop", "Stop", false))
 	case core.SetupWaits:
-		if ws := waitingStep(h.Setup); ws > 0 {
-			status, statusInk = fmt.Sprintf("Paused at step %d", ws), theme.Caution
-		}
 		if l := waitingLines(h, u.remEnvPlanOf(h), u.liveOf(h)); waitingStep(h.Setup) < 2 || l == nil || !l.ForAdmin {
 			btns = append(btns, btn(&s.notNow, "btn:remenv-not-now", "Back to Plan", false))
 		}
 	case core.SetupFailed:
-		goOn := "Go On"
-		if failedStep(h.Setup) == core.RemEnvStepImage {
-			goOn = "Try Again"
-		}
+		const goOn = "Try Again"
 		plan := u.remEnvPlanOf(h)
 		account, said := "", ""
 		if failedStep(h.Setup) == core.RemEnvStepSandbox {
@@ -1596,7 +1588,7 @@ func (u *UI) remEnvRunFootBody(gtx layout.Context, h core.RemEnv, s *remEnvTabSt
 			return u.FeedbackAbout(gtx, "remenv:"+string(h.ID), remEnvSetupFailure(h))
 		})
 		if failedOlder(h.Setup) != "" {
-			btns = append(btns, btn(&s.update, "btn:remenv-setup-update", core.UpdateRemEnvLabel(h.Name), false))
+			btns = append(btns, btn(&s.update, "btn:remenv-setup-update", core.UpdateRemEnvLabel(h.Name), true))
 		}
 		if failedStep(h.Setup) == core.RemEnvStepSandbox {
 			btns = append(btns, btn(&s.otherFolder, "btn:remenv-other-folder", "Try Another Folder…", false))
@@ -1612,17 +1604,14 @@ func (u *UI) remEnvRunFootBody(gtx layout.Context, h core.RemEnv, s *remEnvTabSt
 			btns = append(btns, btn(&s.goOn, "btn:remenv-go-on", goOn, false))
 			btns = append(btns, btn(&s.useAccount, "btn:remenv-use-account", account, true))
 		} else {
-			btns = append(btns, btn(&s.goOn, "btn:remenv-go-on", goOn, true))
+			btns = append(btns, btn(&s.goOn, "btn:remenv-go-on", goOn, failedOlder(h.Setup) == ""))
 		}
 	case core.SetupDone:
-		status = "Ready for agents"
-		btns = append(btns, func(gtx layout.Context) layout.Dimensions {
-			if u.remEnvVerifying(h.ID) {
-				return s.verify.Layout(&u.Kit, gtx, "btn:remenv-verify", "Verify Sandbox Isolation…", false, true)
-			}
-			return s.verify.Layout(&u.Kit, gtx, "btn:remenv-verify", "Verify Sandbox Isolation…", false, false)
+		title, _ := u.remEnvVerdict(h)
+		again := title != h.Name+" is ready"
+		btns = append(btns, btn(&s.close, "btn:remenv-close", "Close", false), func(gtx layout.Context) layout.Dimensions {
+			return s.verify.Layout(&u.Kit, gtx, "btn:remenv-verify", "Verify Sandbox Isolation…", again, u.remEnvVerifying(h.ID))
 		})
-		btns = append(btns, btn(&s.close, "btn:remenv-close", "Close", true))
 	}
 	if status == "" {
 		return layout.Flex{Axis: layout.Horizontal, Spacing: layout.SpaceStart, Alignment: layout.Middle}.Layout(gtx,
@@ -1632,7 +1621,7 @@ func (u *UI) remEnvRunFootBody(gtx layout.Context, h core.RemEnv, s *remEnvTabSt
 		)
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(1, u.wrapText(theme.FontUI, theme.TextSizeNote, statusInk, status)),
+		layout.Flexed(1, u.wrapText(theme.FontUI, theme.TextSizeNote, theme.TextDim, status)),
 		kit.Hspace(10),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return uiview.FlowRowMiddle(gtx, 8, 6, btns...)
@@ -1659,6 +1648,11 @@ func (u *UI) remEnvRun(gtx layout.Context, h core.RemEnv, s *remEnvTabState) lay
 	if words := u.state.RemEnvUnverifiedWords(h); words != "" && h.Setup.State == core.SetupDone {
 		children = append(children, kit.Vspace(3), layout.Rigid(u.remEnvUnverifiedLine(words, s)))
 	}
+	if h.Setup.State == core.SetupDone && u.remEnvSrc != nil {
+		if run, ok := u.remEnvSrc.RemEnvIsolationRun(h.ID); ok {
+			children = append(children, kit.Vspace(kit.TabHeadGap), layout.Rigid(u.remEnvIsolationRun(h, run, &s.iso, "remenv-verify", true)))
+		}
+	}
 	stepWidgets := make([]layout.Widget, 0, len(h.Setup.Steps))
 	for i, st := range h.Setup.Steps {
 		stepWidgets = append(stepWidgets, u.remEnvRunStep(h, p, s, i+1, st, live))
@@ -1674,49 +1668,77 @@ func (u *UI) remEnvRun(gtx layout.Context, h core.RemEnv, s *remEnvTabState) lay
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
+func (u *UI) remEnvVerdict(h core.RemEnv) (title, line string) {
+	took := "Set up in " + stepTook(h.Setup.Ended.Sub(h.Setup.Began))
+	if d := u.readyLine(h); d != "" {
+		took += ", with " + d
+	}
+	took += "."
+	var run isolation.Run
+	if u.remEnvSrc != nil {
+		run, _ = u.remEnvSrc.RemEnvIsolationRun(h.ID)
+	}
+	_, bad := run.ViewAt(u.now).Counted()
+	switch {
+	case bad > 0:
+		return h.Name + " isn't safe yet", took
+	case run.State == isolation.Failed, h.Unverified != nil:
+		return h.Name + " is set up, not verified", took
+	}
+	return h.Name + " is ready", took
+}
+
 func (u *UI) remEnvRunHead(gtx layout.Context, h core.RemEnv) layout.Widget {
 	st := h.Setup
-	title, line := "Setting up "+h.Name, h.Account()+" · safe to close this tab; setup continues in the background"
-	var mark layout.Widget = u.Spinner(theme.Accent)
+	title, line := "Setting up "+h.Name, h.Account()+". You can close this tab; the setup goes on."
+	ink := kit.Colour(theme.TextDim)
+	runs := false
 	clock := settingsview.ClockText(u.now.Sub(st.Began))
+	stepName := func(state core.StepState) string {
+		for _, x := range st.Steps {
+			if x.State == state {
+				return x.Name
+			}
+		}
+		return ""
+	}
 	switch st.State {
 	case core.SetupWaits:
-		mark = amberDot
-		line = h.Account() + " · waits for you at step " + fmt.Sprint(waitingStep(st))
+		title, ink = h.Name+" waits for you", uiview.SbAmber()
+		line = fmt.Sprintf("Step %d of %d: %s.", waitingStep(st), len(st.Steps), stepName(core.StepWaits))
 	case core.SetupFailed:
-		mark = uiview.SbIcon(u.SbIcons().Cross, settingsview.SbRed(), 16)
-		line = h.Account() + " · a step failed; what was done stays"
+		title, ink = h.Name+" isn't set up yet", settingsview.SbRed()
+		line = stepName(core.StepFailed) + " failed. What was done stays."
 		clock = settingsview.ClockText(st.Ended.Sub(st.Began))
 	case core.SetupDone:
-		mark = uiview.SbIcon(u.SbIcons().Check, uiview.SbGreen(), 16)
-		title, line = h.Name+" is ready", u.readyLine(h)
-		clock = settingsview.ClockText(st.Ended.Sub(st.Began))
+		title, line = u.remEnvVerdict(h)
+		clock = ""
 	default:
+		runs = true
 		u.WakeAt(gtx.Now.Add(time.Second))
 	}
-	return u.Area("remenv-run:head", func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Right: 12, Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min = image.Pt(gtx.Dp(20), gtx.Dp(20))
-					return layout.Center.Layout(gtx, mark)
-				})
-			}),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(u.Area("remenv-run:title", u.wrapText(theme.FontUIBold, theme.TextSizeTitle, theme.Text, title))),
-					kit.Vspace(3),
-					layout.Rigid(u.dimPara("remenv-run:line", line)),
+	return u.Area("remenv-run:head", u.Area("remenv-run:title", u.Area("remenv-run:line", func(gtx layout.Context) layout.Dimensions {
+		head := kit.TabHead{ID: "remenv", Title: title, Lead: line, LeadInk: ink}
+		if clock != "" {
+			head.Actions = func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if !runs {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Right: 8}.Layout(gtx, u.Spinner(theme.Accent))
+					}),
+					layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSize, theme.TextDim, clock).Layout),
 				)
-			}),
-			layout.Rigid(u.Label(theme.FontMono, theme.TextSize, theme.Text, clock).Layout),
-		)
-	})
+			}
+		}
+		return u.TabHeadView(gtx, head)
+	})))
 }
 
 func (u *UI) remEnvUnverifiedLine(words string, s *remEnvTabState) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: 32}.Layout(gtx, u.Area("remenv-run:unverified", func(gtx layout.Context) layout.Dimensions {
+		return u.Area("remenv-run:unverified", func(gtx layout.Context) layout.Dimensions {
 			return uiview.FlowRow(gtx, 6, 2,
 				func(gtx layout.Context) layout.Dimensions {
 					l := u.Label(theme.FontUI, theme.TextSize, theme.Text, words)
@@ -1726,7 +1748,7 @@ func (u *UI) remEnvUnverifiedLine(words string, s *remEnvTabState) layout.Widget
 				func(gtx layout.Context) layout.Dimensions {
 					return u.LinkSized(gtx, &s.verifyAgain, "btn:remenv-verify-again", "Verify Sandbox Isolation…", theme.TextSize)
 				})
-		}))
+		})(gtx)
 	}
 }
 
@@ -1740,9 +1762,9 @@ func (u *UI) readyLine(h core.RemEnv) string {
 		}
 		parts = append(parts, "Docker "+shortVersion(v)+" in this account")
 	case remenv.AnswerMachine:
-		parts = append(parts, "Docker "+shortVersion(h.Facts.Docker.Machine.Server)+", the machine's")
+		parts = append(parts, "the machine's Docker "+shortVersion(h.Facts.Docker.Machine.Server))
 	}
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, ", ")
 }
 
 func shortVersion(v string) string {
@@ -1775,18 +1797,6 @@ func waitingLines(h core.RemEnv, p remenv.Plan, live remenv.SetupLive) *remenv.R
 	return p.Docker.Lines
 }
 
-func amberDot(gtx layout.Context) layout.Dimensions {
-	d := gtx.Dp(10)
-	kit.FillRoundRectAt(gtx, image.Rect(0, 0, d, d), theme.Caution, d/2)
-	return layout.Dimensions{Size: image.Pt(d, d)}
-}
-
-func (u *UI) hollowRing(gtx layout.Context) layout.Dimensions {
-	d := gtx.Dp(12)
-	u.Strokes.Ellipse(gtx, image.Pt(d, d), float32(gtx.Dp(1.5)), theme.TextFaint)
-	return layout.Dimensions{Size: image.Pt(d, d)}
-}
-
 func (u *UI) remEnvRunStep(h core.RemEnv, p remenv.Plan, s *remEnvTabState, n int, st core.RemEnvStep, live remenv.SetupLive) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		state := string(st.State)
@@ -1814,7 +1824,7 @@ func (u *UI) remEnvRunStep(h core.RemEnv, p remenv.Plan, s *remEnvTabState, n in
 			clock = runningClock(st, gtx.Now)
 			detail, frac = liveDetail(h, st, live, u.remEnvChatGPTTicked(h))
 		case core.StepWaits:
-			mark, font, detailInk = amberDot, theme.FontUIBold, theme.Caution
+			mark, font, detailInk = kit.WaitsDot, theme.FontUIBold, uiview.SbAmber()
 			if n, of, ok := u.runningLines(h, live); ok {
 				detail = fmt.Sprintf("running line %d of %d", n, of)
 			}
@@ -1836,7 +1846,7 @@ func (u *UI) remEnvRunStep(h core.RemEnv, p remenv.Plan, s *remEnvTabState, n in
 						return layout.Center.Layout(gtx, mark)
 					})
 				}),
-				layout.Rigid(u.named(st.Name, font, theme.TextSizeTitle, nameInk)),
+				layout.Rigid(u.named(st.Name, font, theme.TextSize, nameInk)),
 				kit.Hspace(10),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -1856,7 +1866,7 @@ func (u *UI) remEnvRunStep(h core.RemEnv, p remenv.Plan, s *remEnvTabState, n in
 					return u.flow(ws...)(gtx)
 				}),
 				kit.Hspace(10),
-				layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, clock).Layout),
+				layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, clock).Layout),
 			)
 		})}
 		if sent && s.sentMore {
@@ -1899,9 +1909,12 @@ func (u *UI) remEnvRunStep(h core.RemEnv, p remenv.Plan, s *remEnvTabState, n in
 			}))
 		}
 		if st.State == core.StepFailed && st.Output != "" {
-			show := "Show What Ran"
+			show, hide := "Show What Ran", "Hide What Ran"
 			if st.ID == core.RemEnvStepImage {
-				show = "Show the Whole Log"
+				show, hide = "Show the Whole Log", "Hide the Log"
+			}
+			if s.ran {
+				show = hide
 			}
 			rows = append(rows, kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 32}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -2117,7 +2130,7 @@ func (u *UI) waitingBody(h core.RemEnv, p remenv.Plan, s *remEnvTabState, st cor
 		if l.ForAdmin {
 			children = append(children,
 				layout.Rigid(u.adminLinesBox(h, *l, marks, live.Waiting, docker, s)),
-				layout.Rigid(u.rootRan(h, live.Waiting)),
+				layout.Rigid(u.rootRan(h, live.Waiting, s)),
 			)
 		} else {
 			children = append(children, layout.Rigid(u.sudoLinesBox(h, *l, marks, s)))
@@ -2226,11 +2239,6 @@ func (u *UI) lingerBody(gtx layout.Context, h core.RemEnv, s *remEnvTabState) la
 func (u *UI) remEnvRunExtras(h core.RemEnv, s *remEnvTabState) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		var children []layout.FlexChild
-		if h.Setup.State == core.SetupDone && u.remEnvSrc != nil {
-			if run, ok := u.remEnvSrc.RemEnvIsolationRun(h.ID); ok {
-				children = append(children, kit.Vspace(14), layout.Rigid(u.remEnvIsolationRun(h, run, &s.iso, "remenv-verify", true)))
-			}
-		}
 		if h.Setup.State == core.SetupFailed && s.folderOpen {
 			children = append(children, kit.Vspace(12), layout.Rigid(u.folderTryField(h, s, "Try It")))
 		}

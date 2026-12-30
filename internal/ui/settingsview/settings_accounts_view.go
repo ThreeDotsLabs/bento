@@ -24,14 +24,12 @@ func (u *SettingsView) accountList(gtx layout.Context) layout.Dimensions {
 	p := &u.Settings.acc
 	var children []layout.FlexChild
 	for _, kind := range u.AccountGroups() {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			name := u.State().AgentTypeName(kind)
-			if kind.Name() != string(core.AgentClaude) && kind.Name() != string(core.AgentCodex) {
-				name += " · an agent you added"
-			}
-			return accountListCell(gtx, layout.Inset{Top: 9, Bottom: 5, Left: 12, Right: 12}, u.Area("account-group:"+kind.Name(), u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, name).Layout))
-		}))
+		name := u.State().AgentTypeName(kind)
+		if kind.Name() != string(core.AgentClaude) && kind.Name() != string(core.AgentCodex) {
+			name += ", an agent you added"
+		}
 		def, _ := u.State().DefaultAccount(kind)
+		var rows []layout.Widget
 		for _, a := range u.accountsOf(kind) {
 			c := p.rows[a.ID]
 			if c == nil {
@@ -42,25 +40,19 @@ func (u *SettingsView) accountList(gtx layout.Context) layout.Dimensions {
 				p.sel, p.adding, p.types, p.testAllShown, p.sheet = a.ID, false, false, false, ""
 			}
 			selected := p.sel == a.ID && !p.adding && !p.testAllShown
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 				return u.accountRow(gtx, c, a, a.ID == def.ID && !a.Project(), selected)
-			}))
+			})
 		}
+		children = append(children, u.accountListGroup("account-group:"+kind.Name(), name, len(children) == 0, rows)...)
 		if kind.Name() == string(core.AgentCodex) {
 			children = append(children, u.opencodeGroup(gtx)...)
 		}
 	}
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: 10, Left: 12, Right: 12, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.SmallButton(gtx, &p.add, "btn:account-add", "Add Account…", false)
-				}),
-				kit.Hspace(8),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.SmallButton(gtx, &p.testAll, "btn:account-test-all", "Test All", false)
-				}),
-			)
+		return layout.Inset{Top: 12, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = 0
+			return Actions(u.smallButton(&p.add, "btn:account-add", "Add Account…"), u.smallButton(&p.testAll, "btn:account-test-all", "Test All"))(gtx)
 		})
 	}))
 	p.list.Axis = layout.Vertical
@@ -69,12 +61,36 @@ func (u *SettingsView) accountList(gtx layout.Context) layout.Dimensions {
 	if !p.groupTop {
 		n = 2
 	}
+	defer u.goesOn(gtx, "accounts-list:goes-on", &p.list.List, gtx.Constraints.Max, theme.Popup)
 	return u.OverlayPageList(gtx, &p.list, n, func(gtx layout.Context, i int) layout.Dimensions {
+		gtx.Constraints.Max.X -= gtx.Dp(pageGutter)
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		if i == newAgentsGroupInList {
-			return layout.Inset{Top: 8, Left: 12, Right: 12, Bottom: 12}.Layout(gtx, u.newAgentsGroup)
+			return layout.Inset{Top: 8, Bottom: 12}.Layout(gtx, u.newAgentsGroup)
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
+}
+
+func (u *SettingsView) accountListGroup(id, name string, first bool, rows []layout.Widget) []layout.FlexChild {
+	top := unit.Dp(14)
+	if first {
+		top = 0
+	}
+	children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: top, Bottom: 6, Left: 2}.Layout(gtx, u.Area(id, u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.TextDim, name).Layout))
+	})}
+	wells := make([]int, len(rows))
+	for i := range wells {
+		wells[i] = 1
+	}
+	for i, w := range rows {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return InWellAt(gtx, wells, i, w)
+		}))
+	}
+	return children
 }
 
 func accountListCell(gtx layout.Context, in layout.Inset, w layout.Widget) layout.Dimensions {
@@ -90,17 +106,11 @@ func accountListCell(gtx layout.Context, in layout.Inset, w layout.Widget) layou
 
 func (u *SettingsView) accountRowGround(gtx layout.Context, c *widget.Clickable, selected bool) layout.Dimensions {
 	size := gtx.Constraints.Min
-	var fill color.NRGBA
 	switch {
 	case selected:
-		fill = kit.ChosenFill(theme.Bg, gtx.Source.Focused(c))
+		kit.GroupRowFace(gtx, size, kit.GroupChosenFill(gtx.Source.Focused(c)))
 	case c.Hovered():
-		fill = theme.Hover
-	}
-	if fill.A > 0 {
-		in := gtx.Dp(theme.PadSmall)
-		r := image.Rect(in, 0, size.X-in, size.Y-max(gtx.Dp(1), 1))
-		kit.FillRoundRectAt(gtx, r, fill, gtx.Dp(6))
+		kit.GroupRowFace(gtx, size, kit.GroupRowOver(false))
 	}
 	return layout.Dimensions{Size: size}
 }
@@ -145,13 +155,13 @@ func (u *SettingsView) accountRow(gtx layout.Context, c *widget.Clickable, a cor
 				return layout.Background{}.Layout(gtx,
 					func(gtx layout.Context) layout.Dimensions { return u.accountRowGround(gtx, c, selected) },
 					func(gtx layout.Context) layout.Dimensions {
-						return accountListCell(gtx, layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 8}, func(gtx layout.Context) layout.Dimensions {
+						return accountRowCell(gtx, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 										layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, a.Name).Layout),
 										kit.Hspace(8),
-										layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, u.AccountKindTag(a)).Layout),
+										layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, u.AccountKindTag(a)).Layout),
 										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 											if !isDefault {
 												return layout.Dimensions{}
@@ -160,14 +170,30 @@ func (u *SettingsView) accountRow(gtx layout.Context, c *widget.Clickable, a cor
 										}),
 									)
 								}),
-								kit.Vspace(4),
-								layout.Rigid(u.Area("account-meter:"+string(a.ID), u.accountMeterLine(a))),
+								kit.Vspace(3),
+								layout.Rigid(u.accountStandLine(a)),
 							)
 						})
 					})
 			})
 		})(gtx)
 	})
+}
+
+func accountRowCell(gtx layout.Context, w layout.Widget) layout.Dimensions {
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	return layout.Inset{Left: 14, Right: 14, Top: 8, Bottom: 8}.Layout(gtx, w)
+}
+
+func (u *SettingsView) accountStandLine(a core.Account) layout.Widget {
+	if s := u.accountStandOf(a); s.words != "" {
+		return u.Area("account-state:"+string(a.ID), func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUIMedium, theme.TextSizeNote, s.ink(), s.words)
+			l.MaxLines = 1
+			return l.Layout(gtx)
+		})
+	}
+	return u.Area("account-meter:"+string(a.ID), u.accountMeterLine(a))
 }
 
 func (u *SettingsView) accountMeterLine(a core.Account) layout.Widget {
@@ -327,15 +353,16 @@ func (u *SettingsView) accountDetail(gtx layout.Context) layout.Dimensions {
 	}
 	p.useNew.Value = def.ID == a.ID
 
-	gtx.Constraints.Min.X = 0
-	children := []layout.FlexChild{
-		layout.Rigid(u.accountHeader(a)),
-		u.detailLabel("Signed in"),
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	children := []layout.FlexChild{layout.Rigid(u.accountHeader(a))}
+	if n := u.accountNotice(a); n != nil {
+		children = append(children, kit.Vspace(noticeGap), layout.Rigid(n))
 	}
+	children = append(children, u.detailLabel("Signed in"))
 	if a.SignsInItself() {
 		children = append(children,
 			layout.Rigid(u.planSignedInBox(a)),
-			kit.Vspace(6),
+			kit.Vspace(8),
 			layout.Rigid(u.Area("account-plan-note", u.detailNote(PlanSignInNote))),
 		)
 		if w := a.TokenWayIgnored(); w != "" {
@@ -352,6 +379,8 @@ func (u *SettingsView) accountDetail(gtx layout.Context) layout.Dimensions {
 	}
 	children = append(children,
 		u.detailLabel(u.usageTitle(a)),
+		layout.Rigid(u.detailNote(u.usageFrom(a))),
+		kit.Vspace(6),
 		layout.Rigid(u.accountUsage(a)),
 		u.detailLabel("Used by"),
 	)
@@ -382,14 +411,14 @@ func (u *SettingsView) updateAccount(was, next core.Account) {
 
 func (u *SettingsView) detailLabel(text string) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: 18, Bottom: 8}.Layout(gtx, u.Label(theme.FontUIBold, theme.TextSizeNote, theme.TextDim, text).Layout)
+		return layout.Inset{Top: 22, Bottom: 8}.Layout(gtx, u.Label(theme.FontUIBold, theme.TextSize, theme.Text, text).Layout)
 	})
 }
 
 func (u *SettingsView) detailNote(text string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text)
-		l.MaxLines = 0
+		l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, text)
+		l.MaxLines, l.LineHeightScale = 0, theme.Leading
 		return l.Layout(gtx)
 	}
 }
@@ -401,7 +430,7 @@ func (u *SettingsView) accountHeader(a core.Account) layout.Widget {
 			p.renaming = false
 		}
 		title := func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUIMedium, theme.TextSizeTitle, theme.Text, a.Name)
+			l := u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, a.Name)
 			l.MaxLines = 2
 			return u.Area("account-title", l.Layout)(gtx)
 		}
@@ -430,25 +459,26 @@ func (u *SettingsView) accountHeader(a core.Account) layout.Widget {
 				}, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} })
 			}
 		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if p.renaming {
-					return title(gtx)
-				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Max.X = max(gtx.Constraints.Max.X-gtx.Dp(32), 0)
-						return title(gtx)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: 6}.Layout(gtx, u.accountMore(a))
-					}),
-				)
-			}),
-			kit.Vspace(4),
-			layout.Rigid(u.Area("account-what", u.detailNote(u.accountWhat(a)))),
-		)
+		more := u.accountMore(a)
+		if p.renaming {
+			more = nil
+		}
+		return InWell(gtx, wellAlone, func(gtx layout.Context) layout.Dimensions {
+			return u.HeroView(gtx, Hero{ID: "account-hero", Tile: u.HeroIcon(accountIcon(a)), TitleW: title,
+				Under:  u.Area("account-what", u.detailNote(u.accountWhat(a))),
+				Action: more})
+		})
 	}
+}
+
+func accountIcon(a core.Account) string {
+	switch a.Kind {
+	case core.AccountAPIKey:
+		return "key"
+	case core.AccountGateway:
+		return "cloud"
+	}
+	return "user-circle"
 }
 
 func AccountMoreItems(a core.Account, rename, edit, remove func()) []menus.MenuItem {
@@ -526,16 +556,17 @@ func (u *SettingsView) signedInBox(a core.Account) layout.Widget {
 		p := &u.Settings.acc
 		title, about, code := u.wayTitle(a)
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		rows := []layout.FlexChild{
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		way := func(gtx layout.Context) layout.Dimensions {
+			return InWell(gtx, wellAlone, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return layout.Inset{Left: 12, Right: 12, Top: 9, Bottom: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: lookRowPadX, Right: lookRowPadX, Top: 12, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					parts := []layout.FlexChild{
 						layout.Rigid(u.Area("account-way", u.Label(theme.FontUI, theme.TextSize, theme.Text, title).Layout)),
-						kit.Vspace(3),
-						layout.Rigid(u.accountState(a)),
-						layout.Rigid(u.editKindButton(a)),
 					}
+					if !u.accountStandOf(a).test {
+						parts = append(parts, kit.Vspace(3), layout.Rigid(u.accountState(a)))
+					}
+					parts = append(parts, layout.Rigid(u.editKindButton(a)))
 					if code != "" {
 						parts = append(parts, kit.Vspace(4), layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, code).Layout))
 					}
@@ -561,47 +592,34 @@ func (u *SettingsView) signedInBox(a core.Account) layout.Widget {
 					}
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, parts...)
 				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12}.Layout(gtx, kit.Hline(theme.Hair))
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return layout.Inset{Left: 12, Right: 10, Top: 8, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					row := []layout.Widget{func(gtx layout.Context) layout.Dimensions {
-						return u.SmallButton(gtx, &p.whatGets, "btn:account-gets", "What the Agent Gets…", false)
-					}}
-					off := ""
-					if a.BrowserSignIn() {
-						off = u.State().ProgramMissing(a.Agent)
-						row = append(row, func(gtx layout.Context) layout.Dimensions {
-							if off != "" {
-								return u.DisabledRowButton(gtx, "btn:account-sign-in-again", "Sign In Again", off)
-							}
-							return u.SmallButton(gtx, &p.signInAgain, "btn:account-sign-in-again", "Sign In Again", false)
-						})
-					}
-					if claudePastedKey(a) {
-						row = append(row, func(gtx layout.Context) layout.Dimensions {
-							return u.SmallButton(gtx, &p.replace, "btn:account-replace-token", "Paste a New Key", false)
-						})
-					}
-					buttons := func(gtx layout.Context) layout.Dimensions {
-						return buttonsThenEnd(gtx, 8, row, func(gtx layout.Context) layout.Dimensions {
-							return u.SmallButton(gtx, &p.test, "btn:account-test", "Test", false)
-						})
-					}
-					if off == "" {
-						return buttons(gtx)
-					}
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(buttons), kit.Vspace(6),
-						layout.Rigid(u.Area("account-sign-in-again:off", u.detailNote(off))))
-				})
-			}),
+			})
 		}
-		return u.FramedBox(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
-		})
+		off := ""
+		buttons := []layout.Widget{u.smallButton(&p.whatGets, "btn:account-gets", "What the Agent Gets…")}
+		if a.BrowserSignIn() {
+			off = u.State().ProgramMissing(a.Agent)
+			buttons = append(buttons, func(gtx layout.Context) layout.Dimensions {
+				if off != "" {
+					return u.DisabledRowButton(gtx, "btn:account-sign-in-again", "Sign In Again", off)
+				}
+				return u.rowButton(gtx, &p.signInAgain, "btn:account-sign-in-again", "Sign In Again")
+			})
+		}
+		if claudePastedKey(a) {
+			buttons = append(buttons, u.smallButton(&p.replace, "btn:account-replace-token", "Paste a New Key"))
+		}
+		buttons = append(buttons, u.smallButton(&p.test, "btn:account-test", "Test"))
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(way),
+			kit.Vspace(10),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return flowMiddle(gtx, 8, 8, buttons...) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if off == "" {
+					return layout.Dimensions{}
+				}
+				return layout.Inset{Top: 6}.Layout(gtx, u.Area("account-sign-in-again:off", u.detailNote(off)))
+			}),
+		)
 	}
 }
 
@@ -666,12 +684,7 @@ func (u *SettingsView) accountStateOf(a core.Account, output bool) layout.Widget
 				case t.Running:
 					text, r = "Testing…", testNone
 				case t.OK && !t.Limited:
-					if r == testDone {
-						text += " · " + t.Line
-					} else {
-						text = t.Line
-					}
-					r = testDone
+					text, r = u.testedWords(t), testDone
 				default:
 					text, r = t.Line, testFailed
 				}
@@ -734,17 +747,22 @@ const (
 func dotLineLead(gtx layout.Context) int { return gtx.Dp(dotLineDot) + gtx.Dp(dotLineGap) }
 
 func (u *SettingsView) usageTitle(a core.Account) string {
-	switch {
-	case a.ID == core.TerminalAccountID(core.AgentClaude):
-		return "Usage · as its agents report it"
-	case a.Agent.Name() == string(core.AgentCodex) && a.Kind == core.AccountPlan:
-		return "Usage · asked from Codex every 5 minutes"
-	case a.Kind == core.AccountPlan:
-		return "Usage · as its agents report it"
-	case u.State().AccountMeter(a.ID).Billed:
-		return "Spent · as its gateway billed it"
+	if a.Kind == core.AccountPlan || a.ID == core.TerminalAccountID(core.AgentClaude) {
+		return "Usage"
 	}
-	return "Spent · at list price"
+	return "Spent"
+}
+
+func (u *SettingsView) usageFrom(a core.Account) string {
+	switch {
+	case a.Agent.Name() == string(core.AgentCodex) && a.Kind == core.AccountPlan:
+		return "Asked from Codex every 5 minutes."
+	case u.usageTitle(a) == "Usage":
+		return "As its agents report it."
+	case u.State().AccountMeter(a.ID).Billed:
+		return "As its gateway billed it."
+	}
+	return "At list price."
 }
 
 func (u *SettingsView) accountUsage(a core.Account) layout.Widget {
@@ -885,11 +903,7 @@ func (u *SettingsView) accountTestAll(gtx layout.Context) layout.Dimensions {
 						)
 					})}
 					if ok && !t.Running && !t.OK && t.Line != "" {
-						parts = append(parts, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, t.Line)
-							l.MaxLines = 3
-							return l.Layout(gtx)
-						}))
+						parts = append(parts, kit.Vspace(6), layout.Rigid(u.SaidTerm("account-test-said:"+string(a.ID), t.Line, 3)))
 					}
 					if ok {
 						parts = append(parts, layout.Rigid(func(gtx layout.Context) layout.Dimensions {

@@ -31,7 +31,7 @@ func (a *App) homeFolder() string {
 }
 
 func (a *App) terminalWindowShell(paneID core.ID, p core.Pane) agents.Terminal {
-	if a.StartTerminal == nil || p.Kind != core.PaneShell {
+	if a.StartTerminal == nil || p.Kind != core.PaneShell || waitsForRetry(p) {
 		return nil
 	}
 	env := append(core.NoTrackEnv(a.State.Settings.AskNotToTrack), a.ExtraEnv...)
@@ -70,6 +70,7 @@ func (a *App) terminalWindowShell(paneID core.ID, p core.Pane) agents.Terminal {
 	}
 	s, err := a.StartTerminal(opts)
 	if err != nil {
+		a.lookDidntStart(paneID, err)
 		return nil
 	}
 	a.noteStartedLater(paneID)

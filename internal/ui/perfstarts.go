@@ -87,9 +87,10 @@ func (u *UI) perfStartRow(gtx layout.Context, v *settingsview.PerfView, st perf.
 	}
 	head := u.ClickRow(gtx, click, "perf:"+id, v.Expanded[id], theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, st.Start.Format("15:04:05")).Layout),
+			kit.Hspace(6),
+			layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, st.Start.Format("15:04:05")).Layout),
 			kit.Hspace(10),
-			layout.Rigid(u.Label(theme.FontMonoBold, theme.TextSizeSmall, totalColour, perfSeconds(total)).Layout),
+			layout.Rigid(u.Label(theme.Digits(theme.FontUIBold), theme.TextSizeSmall, totalColour, perfSeconds(total)).Layout),
 			kit.Hspace(10),
 			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, where+" · "+st.Kind).Layout),
 			kit.Hspace(10),

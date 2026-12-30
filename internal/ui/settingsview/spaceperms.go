@@ -54,6 +54,8 @@ var (
 
 const permFilterFrom = 40
 
+const permFoldFrom = 13
+
 var (
 	permRules    = [3]core.MCPRule{core.MCPRuleOff, core.MCPRuleAsks, core.MCPRuleRuns}
 	permSegWords = LevelWords
@@ -115,6 +117,7 @@ const (
 	elemLead
 	elemChangesRow
 	elemChangesMore
+	elemToolsMore
 	elemChangesLink
 	elemAlwaysHead
 	elemAlways
@@ -227,7 +230,7 @@ func (u *SettingsView) permsBuild(f *SpaceMCPForm, sp *core.Space, plan mcp.Spac
 	for _, s := range v.Servers {
 		v.TotalRuns, v.TotalAsks, v.TotalOffs = v.TotalRuns+s.Runs, v.TotalAsks+s.Asks, v.TotalOffs+s.Offs
 	}
-	v.TotalWords = kit.CmpOr(mcp.CountWords(v.TotalRuns, v.TotalAsks, v.TotalOffs), "the space's defaults")
+	v.TotalWords = kit.CmpOr(strings.ReplaceAll(mcp.CountWords(v.TotalRuns, v.TotalAsks, v.TotalOffs), " · ", ", "), "the space's defaults")
 	v.Elems = v.Elems[:0]
 	switch p.Chosen {
 	case PermChosenAll:
@@ -405,19 +408,19 @@ func (u *SettingsView) permsToolElems(f *SpaceMCPForm, s *uiview.PermServer) {
 			summary = kit.Plural(n, "tool", "tools") + " " + who + " asked about"
 		}
 		if s.Counted != "" {
-			summary += " · " + s.Counted
+			summary += ", " + strings.ReplaceAll(s.Counted, " · ", ", ")
 		}
 		gone := n - s.Runs - s.Asks - s.Offs
 		if gone > 0 {
-			summary += " · " + uiview.Itoa(gone) + " not listed now"
+			summary += ", " + uiview.Itoa(gone) + " not listed now"
 		}
-		if n >= permFilterFrom || !held || gone > 0 {
+		if n < permFoldFrom && (!held || gone > 0) {
 			add(uiview.PermElem{Kind: elemSummary, Id: "perms-summary:" + s.Key, Text: summary, Top: 6})
 		}
 		add(uiview.PermElem{Kind: ElemAll, Id: "perms-all:" + s.Key, Text: "All " + kit.Plural(n, "tool", "tools"), State: s.All, Top: 4})
 	}
 	filtering := p.Filtering()
-	for g := range core.MCPGroups {
+	group := func(g int) {
 		st := s.Groups[g]
 		shown := 0
 		for _, t := range s.Tools {
@@ -429,26 +432,128 @@ func (u *SettingsView) permsToolElems(f *SpaceMCPForm, s *uiview.PermServer) {
 		switch {
 		case n == 0:
 		case filtering:
-			label += " · " + uiview.Itoa(shown) + " of " + kit.Plural(st.N, "tool", "tools")
+			label += ": " + uiview.Itoa(shown) + " of " + kit.Plural(st.N, "tool", "tools")
 		default:
-			label += " · " + kit.Plural(st.N, "tool", "tools")
+			label += ": " + kit.Plural(st.N, "tool", "tools")
 		}
 		if n > 0 && st.N == 0 {
-			label = core.MCPGroups[g].Label() + " · none yet"
+			label = core.MCPGroups[g].Label() + ": none yet"
 		}
 		add(uiview.PermElem{Kind: ElemGroup, Id: "perms-group:" + s.Key + ":" + string(core.MCPGroups[g]), Text: label, Group: g, State: st, Top: 6})
-		for i, t := range s.Tools {
-			if t.Group != g || !p.Matches(t) {
-				continue
-			}
-			st := uiview.PermState{On: segOf(t.P.Rule), P: t.P, Notes: t.Notes}
-			st.Tag, st.Tagged = ruleTag(t.P, core.LevelTool)
-			add(uiview.PermElem{Kind: ElemTool, Id: t.Id, Text: t.Row.Tool.Name, Tool: i, Group: g, State: st})
+	}
+	tool := func(i int) {
+		t := s.Tools[i]
+		st := uiview.PermState{On: segOf(t.P.Rule), P: t.P, Notes: t.Notes}
+		st.Tag, st.Tagged = ruleTag(t.P, core.LevelTool)
+		add(uiview.PermElem{Kind: ElemTool, Id: t.Id, Text: t.Row.Tool.Name, Tool: i, Group: t.Group, State: st})
+	}
+	note := func() {
+		if filtering {
+			add(uiview.PermElem{Kind: elemNote, Id: "perms-note:" + s.Key + ":filter", Text: "A group's control, and All, set only the tools that match.", Top: 6})
 		}
 	}
-	if filtering {
-		add(uiview.PermElem{Kind: elemNote, Id: "perms-note:" + s.Key + ":filter", Text: "A group's control, and All, set only the tools that match.", Top: 6})
+	if n < permFoldFrom {
+		for g := range core.MCPGroups {
+			group(g)
+			for i, t := range s.Tools {
+				if t.Group == g && p.Matches(t) {
+					tool(i)
+				}
+			}
+		}
+		note()
+		return
 	}
+	for g := range core.MCPGroups {
+		group(g)
+	}
+	open := p.AllTools[s.Key]
+	apart := func(t uiview.PermTool) bool {
+		return t.P.Level == core.LevelTool || t.Row.NotListed || t.Row.Tightened || t.Row.New
+	}
+	alone := 0
+	for i, t := range s.Tools {
+		if !apart(t) {
+			continue
+		}
+		if alone == 0 {
+			add(uiview.PermElem{Kind: elemHeading, Id: "perms-title:apart:" + s.Key, Text: "Set apart"})
+		}
+		alone++
+		if p.Matches(t) {
+			tool(i)
+		}
+	}
+	if rest := n - alone; rest > 0 {
+		text := "The other " + kit.Plural(rest, "tool", "tools")
+		if alone == 0 {
+			text = "The " + kit.Plural(rest, "tool", "tools")
+			add(uiview.PermElem{Kind: elemHeading, Id: "perms-title:apart:" + s.Key, Text: "Tool by tool"})
+		}
+		add(uiview.PermElem{Kind: elemToolsMore, Id: permsToolsMore(s.Key), Server: s.Key, Text: text, Sub: "They follow the rows above. Set one apart here."})
+	}
+	if !open {
+		return
+	}
+	if n >= permFilterFrom {
+		add(uiview.PermElem{Kind: elemSummary, Id: "perms-summary:" + s.Key, Text: "Every tool", Top: 6})
+	}
+	for g := range core.MCPGroups {
+		first := true
+		for i, t := range s.Tools {
+			if t.Group != g || apart(t) || !p.Matches(t) {
+				continue
+			}
+			if first {
+				add(uiview.PermElem{Kind: elemHeading, Id: "perms-title:tools:" + s.Key + ":" + string(core.MCPGroups[g]), Text: core.MCPGroups[g].Label()})
+				first = false
+			}
+			tool(i)
+		}
+	}
+	note()
+}
+
+func permsToolsMore(server string) string { return "perms-tools-more:" + server }
+
+func (f *SpaceMCPForm) permsFoldTools(server string) {
+	p := &f.Perms
+	if p.AllTools == nil {
+		p.AllTools = map[string]bool{}
+	}
+	p.AllTools[server] = !p.AllTools[server]
+	if !p.AllTools[server] {
+		p.Filter.SetText("")
+		p.Chip = uiview.ChipAll
+	}
+	f.edited++
+}
+
+func (u *SettingsView) permsToolsMore(gtx layout.Context, f *SpaceMCPForm, e *uiview.PermElem, part wellPart, cursor bool) layout.Dimensions {
+	w := f.Perms.Widget(e.Id)
+	if w.Act.Clicked(gtx) {
+		f.permsFoldTools(e.Server)
+		u.WakeAt(gtx.Now)
+	}
+	chevron := u.Icons().Collapsed
+	if f.Perms.AllTools[e.Server] {
+		chevron = u.Icons().Expanded
+	}
+	return u.permInWell(gtx, part, cursor, func(gtx layout.Context) layout.Dimensions {
+		return w.Act.Layout(gtx, kit.LabelledBox("btn:"+e.Id, func(gtx layout.Context) layout.Dimensions {
+			return permRowPad(gtx, 0, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return kit.SmallIconColour(gtx, chevron, 14, theme.TextDim)
+					}),
+					kit.Hspace(8),
+					layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, e.Text).Layout),
+					kit.Hspace(12),
+					layout.Flexed(1, u.NoteColour(e.Sub, theme.TextDim)),
+				)
+			})
+		}))
+	})
 }
 
 type permTarget struct {
@@ -550,8 +655,8 @@ func (u *SettingsView) spaceMCPTab(gtx layout.Context, d SettingsDialog) layout.
 	statuses = u.permsStatuses(f, sp, v)
 	u.permsKeys(gtx, d, f, sp, v, statuses)
 	children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return u.permsIntro(gtx, f, sp, plan, planned)
-	}), kit.Vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return u.permsIntro(gtx, sp, plan, planned)
+	}), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		h := min(gtx.Dp(560), max(gtx.Constraints.Max.Y, gtx.Dp(240)))
 		gtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, h))
 		return u.permsPanes(gtx, d, f, sp, plan, v, statuses)
@@ -597,10 +702,13 @@ func permSectionOf(s uiview.PermServer, st uiview.McpStatus) permSection {
 
 func (u *SettingsView) permsPick(f *SpaceMCPForm, sp core.Space, plan mcp.SpacePlan, v *uiview.PermsView, statuses []uiview.McpStatus) {
 	p := &f.Perms
-	if p.Picked || u.McpSrc == nil {
+	if u.McpSrc == nil {
 		return
 	}
-	if _, ok := u.McpPlan(sp.ID); !ok {
+	if p.Picked && !p.Land.Pending && v.Built && len(v.Servers) > 0 && p.Chosen != PermChosenAll && p.Chosen != PermChosenGitHub && p.Chosen != PermChosenBento &&
+		!slices.ContainsFunc(v.Servers, func(s uiview.PermServer) bool { return s.Key == p.Chosen }) {
+		p.Picked = false
+	} else if _, ok := u.McpPlan(sp.ID); p.Picked || !ok {
 		return
 	}
 	p.Picked = true
@@ -663,12 +771,15 @@ func (u *SettingsView) permsLand(gtx layout.Context, f *SpaceMCPForm, v *uiview.
 		return
 	}
 	p.Choose(l.Server)
-	if p.View.Seen.Chosen != l.Server {
+	if s, _ := v.Server(l.Server); l.Tool != "" && len(s.Tools) >= permFoldFrom && !p.AllTools[l.Server] {
+		f.permsFoldTools(l.Server)
+	}
+	if p.View.Seen.Chosen != l.Server || p.View.Seen.Edited != f.edited {
 		u.WakeAt(gtx.Now)
 		return
 	}
 	l.Pending = false
-	if s, _ := v.Server(l.Server); l.Tool == "" && (waitsForWord(s.Use) || len(s.Waits) > 0) {
+	if s, _ := v.Server(l.Server); l.Tool == "" && (WaitsForWord(s.Use) || len(s.Waits) > 0) {
 		return
 	}
 	id := "perms-all:" + l.Server
@@ -695,25 +806,30 @@ const permNameMin unit.Dp = 72
 
 const permsHeadRows = 2
 
-func (u *SettingsView) permsIntro(gtx layout.Context, f *SpaceMCPForm, sp core.Space, plan mcp.SpacePlan, planned bool) layout.Dimensions {
-	tail := "A change holds from each agent's next call."
-	reach := ""
-	if planned && !plan.Sandboxed {
-		kind := core.AgentKindOf(kit.CmpOr(u.SpaceConfigOf(sp, u.Now()).Agent.Command, string(core.AgentClaude)))
-		if plan.Codex {
-			kind = core.AgentCodex
-		}
-		reach = core.RulesReach(kind, plan.Sandboxed) + "."
+func (u *SettingsView) permsIntro(gtx layout.Context, sp core.Space, plan mcp.SpacePlan, planned bool) layout.Dimensions {
+	if !planned || plan.Sandboxed {
+		return layout.Dimensions{}
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(u.LevelLegend("perms-legend", permLegend[:], tail)),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if reach == "" {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Top: 2}.Layout(gtx, u.Area("perms-reach", u.NoteColour(reach, theme.TextDim)))
-		}),
-	)
+	kind := core.AgentKindOf(kit.CmpOr(u.SpaceConfigOf(sp, u.Now()).Agent.Command, string(core.AgentClaude)))
+	if plan.Codex {
+		kind = core.AgentCodex
+	}
+	reach := core.RulesReach(kind, plan.Sandboxed) + "."
+	return layout.Inset{Bottom: 10}.Layout(gtx, u.Area("perms-reach", u.NoteColour(reach, theme.TextDim)))
+}
+
+func (u *SettingsView) permsLegend(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Bottom: 12}.Layout(gtx, u.LevelLegend("perms-legend", permLegend[:], "A change holds from each agent's next call."))
+}
+
+func permsHasLevels(elems []uiview.PermElem) bool {
+	return slices.ContainsFunc(elems, func(e uiview.PermElem) bool {
+		switch e.Kind {
+		case ElemDefault, ElemAll, ElemGroup, ElemTool, elemChangesRow:
+			return true
+		}
+		return false
+	})
 }
 
 func (u *SettingsView) permsPanes(gtx layout.Context, d SettingsDialog, f *SpaceMCPForm, sp core.Space, plan mcp.SpacePlan, v *uiview.PermsView, statuses []uiview.McpStatus) layout.Dimensions {
@@ -732,26 +848,25 @@ func (u *SettingsView) permsPanes(gtx layout.Context, d SettingsDialog, f *Space
 			return u.permsList(gtx, f, sp, v, statuses)
 		}, pane)
 	}
-	kit.GroupFace(gtx, size)
 	h := min(gtx.Dp(permsListStacked), size.Y/3)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints = layout.Exact(image.Pt(size.X, h))
-			return u.permsList(gtx, f, sp, v, statuses)
+			return u.permsListWell(gtx, image.Pt(size.X, h), func(gtx layout.Context) layout.Dimensions {
+				return u.permsList(gtx, f, sp, v, statuses)
+			})
 		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			kit.FillRectAt(gtx, image.Rect(0, 0, size.X, gtx.Dp(1)), theme.Hair)
-			return layout.Dimensions{Size: image.Pt(size.X, gtx.Dp(1))}
-		}),
-		layout.Flexed(1, pane),
+		kit.Vspace(permsPaneGap),
+		layout.Flexed(1, u.permsPaneInMargin(pane)),
 	)
 }
 
 func (u *SettingsView) permsLeft(v *uiview.PermsView, statuses []uiview.McpStatus) []uiview.PermLeft {
 	out := v.Left[:0]
 	defer func() { v.Left = out }()
-	out = append(out, uiview.PermLeft{Server: -1})
 	for sec := range permSections {
+		if sec == permNeedYou+1 {
+			out = append(out, uiview.PermLeft{Title: "Every server", Server: -2}, uiview.PermLeft{Server: -1})
+		}
 		var rows []uiview.PermLeft
 		if sec == permThrough {
 			rows = append(rows, uiview.PermLeft{Server: -4})
@@ -767,7 +882,7 @@ func (u *SettingsView) permsLeft(v *uiview.PermsView, statuses []uiview.McpStatu
 		if len(rows) == 0 {
 			continue
 		}
-		out = append(out, uiview.PermLeft{Title: permSectionNames[sec] + " · " + kit.Plural(len(rows), "server", "servers"), Server: -2})
+		out = append(out, uiview.PermLeft{Title: permSectionNames[sec], Server: -2})
 		out = append(out, rows...)
 	}
 	return out
@@ -789,24 +904,26 @@ func (u *SettingsView) permsList(gtx layout.Context, f *SpaceMCPForm, sp core.Sp
 		r := rows[i]
 		if r.Server == -2 {
 			left := unit.Dp(12) + unit.Dp(float32(kit.RowContentInset(gtx))/gtx.Metric.PxPerDp)
-			return layout.Inset{Left: left, Top: 12, Bottom: 4}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, r.Title).Layout)
+			top := unit.Dp(12)
+			if i == 0 {
+				top = 8
+			}
+			return layout.Inset{Left: left, Top: top, Bottom: 4}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, r.Title).Layout)
 		}
-		key, id, name, line, amber := PermChosenAll, "perms-server-all", "All servers", "", false
+		key, id, name, line, ink := PermChosenAll, "perms-server-all", "All servers", "", StateFine()
 		switch r.Server {
 		case -1:
 			line = v.TotalWords
 		case -3:
-			key, id, name, line = PermChosenGitHub, "perms-server:github", "github", "bento's own · reads and changes on GitHub"
+			key, id, name, line = PermChosenGitHub, "perms-server:github", "github", "Reads and changes on GitHub"
 		case -4:
-			key, id, name, line = PermChosenBento, "perms-server:bento", "bento", "what agents change through bento"
+			key, id, name, line = PermChosenBento, "perms-server:bento", "bento", "Changes made through bento"
 		default:
 			s, st := v.Servers[r.Server], statuses[r.Server]
 			key, id, name = s.Key, s.Id, s.Name
-			line, amber = permServerLine(s, st)
+			line, ink = permServerLine(s, st)
 		}
 		on := p.Chosen == key
-		ink := theme.TextDim
-		_ = amber
 		dims := u.ClickRow(gtx, p.ServerClick(key), id, on, 42, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: 12, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -815,7 +932,8 @@ func (u *SettingsView) permsList(gtx layout.Context, f *SpaceMCPForm, sp core.Sp
 						return l.Layout(gtx)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontUI, theme.TextSizeSmall, ink, line)
+						l := u.Label(theme.FontUI, theme.TextSizeNote, ink, line)
+						l.MaxLines = 1
 						return u.Area(id+":line", l.Layout)(gtx)
 					}),
 				)
@@ -829,35 +947,66 @@ func (u *SettingsView) permsList(gtx layout.Context, f *SpaceMCPForm, sp core.Sp
 	})
 }
 
-func permServerLine(s uiview.PermServer, st uiview.McpStatus) (string, bool) {
+func permServerLine(s uiview.PermServer, st uiview.McpStatus) (string, kit.Colour) {
 	if len(s.Waits) > 0 && st.Group != McpGroupNeedsYou {
 		line, _ := BesideWords(s)
-		return line, true
+		return uiview.UpperFirst(line), StateWaits()
 	}
 	if st.Group == McpGroupNeedsYou {
 		w := st.Words
 		switch {
 		case strings.HasPrefix(w, "Off · new in .mcp.json"):
-			w = "new in .mcp.json"
+			w = "New in .mcp.json"
 		case strings.HasPrefix(w, "Not answering"):
-			w = "not answering"
+			w = "Not answering"
 		case strings.Contains(w, "refused the key"):
-			w = "its key was refused"
+			w = "Its key was refused"
 		case strings.HasPrefix(w, "Waiting for the browser"), strings.HasPrefix(w, "Finding "):
-			w = "signing in"
+			w = "Signing in"
 		}
-		return kit.LowerFirst(w), true
+		return uiview.UpperFirst(w), st.Ink
 	}
-	if st.Group == McpGroupOff && strings.HasPrefix(st.Words, "Off · you said Never") {
-		return "off · you said Never", false
+	switch {
+	case st.Group == McpGroupOff && strings.HasPrefix(st.Words, "Off · you said Never"):
+		return "Off, you said Never", StateFine()
+	case s.Counted != "":
+		return countedWords(s.Counted), StateFine()
+	case s.Use.Route == mcp.ThroughBento:
+		return "Its tools aren't known yet", StateFine()
 	}
-	if s.Counted != "" {
-		return s.Counted, false
+	return "No tool asked about yet", StateFine()
+}
+
+func countedWords(counted string) string {
+	return uiview.UpperFirst(strings.ReplaceAll(counted, " · ", ", "))
+}
+
+func (u *SettingsView) permsLead(d SettingsDialog, sp core.Space) (string, kit.Colour) {
+	f := d.MCP()
+	f.Load(u.State(), sp)
+	var plan mcp.SpacePlan
+	if u.McpSrc != nil {
+		plan, _ = u.McpPlan(sp.ID)
 	}
-	if s.Use.Route == mcp.ThroughBento {
-		return "its tools aren't known yet", false
+	v := u.permsBuild(f, &sp, plan, d.SaveFor().Project)
+	statuses := u.permsStatuses(f, sp, v)
+	need, ink := 0, StateWaits()
+	for i := range v.Servers {
+		if permSectionOf(v.Servers[i], statuses[i]) != permNeedYou {
+			continue
+		}
+		need++
+		if _, c := permServerLine(v.Servers[i], statuses[i]); c == StateBad() {
+			ink = c
+		}
 	}
-	return "no tool asked about yet", false
+	switch need {
+	case 0:
+		return "", StateFine()
+	case 1:
+		return "1 server needs you.", ink
+	}
+	return uiview.Itoa(need) + " servers need you.", ink
 }
 
 func (u *SettingsView) permsPane(gtx layout.Context, f *SpaceMCPForm, sp core.Space, plan mcp.SpacePlan, v *uiview.PermsView, statuses []uiview.McpStatus) layout.Dimensions {
@@ -892,17 +1041,31 @@ func (u *SettingsView) permsPane(gtx layout.Context, f *SpaceMCPForm, sp core.Sp
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		switch {
 		case s != nil && i == 0:
-			return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.permsServerHead(gtx, f, sp, s, st) })
+			return inWell(gtx, wellFirst, false, func(gtx layout.Context) layout.Dimensions { return u.permsServerHead(gtx, f, sp, s, st) })
+		case s != nil && i == 1 && WaitsForWord(s.Use):
+			return u.permsReviewPane(gtx, f, sp, s)
 		case s != nil && i == 1:
-			return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.permsServerState(gtx, f, sp, plan, s, st) })
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return inWell(gtx, wellLast, false, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: lookRowPadX + thingTile + thingGap, Right: lookRowPadX, Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return u.permsServerState(gtx, f, sp, plan, s, st)
+						})
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.permsBeside(gtx, f, sp, s) }),
+			)
 		}
 		k := i - head
 		e := &v.Elems[k]
 		top := permTop(v.Elems, wells, k)
 		if k == 0 && head > 0 {
 			top = 12
+			if WaitsForWord(s.Use) || len(s.Waits) > 0 {
+				top = 26
+			}
 		}
-		return layout.Inset{Top: top}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		row := func(gtx layout.Context) layout.Dimensions {
 			part := wellOf(wells, k)
 			switch e.Kind {
 			case elemChangesRow:
@@ -911,8 +1074,16 @@ func (u *SettingsView) permsPane(gtx layout.Context, f *SpaceMCPForm, sp core.Sp
 				return u.permsAlwaysRow(gtx, e, part)
 			case elemChangesMore:
 				return u.permsChangesMore(gtx, f, e, part, focused && p.Cursor == k)
+			case elemToolsMore:
+				return u.permsToolsMore(gtx, f, e, part, focused && p.Cursor == k)
 			}
 			return u.permsElemIn(gtx, f, sp, v, s, e, focused && p.Cursor == k, part)
+		}
+		return layout.Inset{Top: top}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			if k > 0 || !permsHasLevels(v.Elems) {
+				return row(gtx)
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(u.permsLegend), layout.Rigid(row))
 		})
 	})
 }
@@ -922,11 +1093,11 @@ func (u *SettingsView) permsServerHead(gtx layout.Context, f *SpaceMCPForm, sp c
 	where := s.Host
 	switch {
 	case s.Connector:
-		where = "a claude.ai connector"
+		where = "A claude.ai connector"
 	case x.Name == mcp.FileRow && x.Malformed() == mcp.WhyFileUnread:
-		where = "the whole file"
+		where = "The whole file"
 	case !x.Remote():
-		where = "stdio · " + x.CommandLine()
+		where = "Runs " + x.CommandLine()
 	}
 	from := ""
 	switch x.Source {
@@ -944,18 +1115,36 @@ func (u *SettingsView) permsServerHead(gtx layout.Context, f *SpaceMCPForm, sp c
 		from = ""
 	}
 	r := f.row(x.Name)
+	if from != "" {
+		where += ", from " + from
+	}
+	if WaitsForWord(x) {
+		file, _ := mcpFileShown(u.Home(), x.File, sp.Path)
+		where = reviewLine(st, file)
+	}
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	return layout.Inset{Left: lookRowPadX, Right: lookRowPadX - 4, Top: 14, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return u.permsServerHeadRow(gtx, f, sp, s, r, where)
+	})
+}
+
+func (u *SettingsView) permsServerHeadRow(gtx layout.Context, f *SpaceMCPForm, sp core.Space, s *uiview.PermServer, r *spaceMCPRow, where string) layout.Dimensions {
+	x := s.Use
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(thingTile), gtx.Dp(thingTile)))
+			return u.Monogram(s.Name)(gtx)
+		}),
+		kit.Hspace(thingGap),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(u.Area("perms-head:"+s.Key, u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, s.Name).Layout)),
-				kit.Hspace(theme.Pad),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					words := where
-					if from != "" {
-						words += " · " + from
+				kit.Vspace(1),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if WaitsForWord(x) {
+						return u.Area("space-mcp:"+x.Name+":status", u.NoteColour(where, theme.TextDim))(gtx)
 					}
-					l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, words)
-					return l.Layout(gtx)
+					return u.middleCut(gtx, "perms-where:"+s.Key, theme.FontUI, theme.TextSizeNote, theme.TextDim, where)
 				}),
 			)
 		}),
@@ -998,13 +1187,13 @@ func (u *SettingsView) permsServerState(gtx layout.Context, f *SpaceMCPForm, sp 
 						}),
 					)
 				}
-				words := st.Words
-				if words == "Off · new in .mcp.json" {
-					words = "New in .mcp.json: no agent uses it until you say so"
-				}
 				lines := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, words)
-					l.MaxLines = 2
+					ink := theme.Text
+					if st.Group == McpGroupNeedsYou {
+						ink = st.Ink
+					}
+					l := u.Label(theme.FontUIMedium, theme.TextSize, ink, st.Words)
+					l.MaxLines, l.LineHeightScale = 0, theme.Leading
 					return u.Area(id+":status", l.Layout)(gtx)
 				})}
 				if st.Detail != "" {
@@ -1021,15 +1210,15 @@ func (u *SettingsView) permsServerState(gtx layout.Context, f *SpaceMCPForm, sp 
 					if r.pasting {
 						label = "Cancel"
 					}
-					return u.QuietLink(gtx, &r.action, "btn:space-mcp-action:"+x.Name, label)
-				case action == "" || action == "Review…" && waitsForWord(x):
+					return u.rowButton(gtx, &r.action, "btn:space-mcp-action:"+x.Name, label)
+				case action == "":
 					return layout.Dimensions{}
 				case st.SignIn != nil:
 					return u.SignInMain(gtx, &r.action, u.SignInControlsOf("space:"+x.URL), "btn:space-mcp-action:"+x.Name, *st.SignIn, uiview.SignInSmall)
 				case st.Checking:
 					return u.SmallBusyButton(gtx, &r.action, "btn:space-mcp-action:"+x.Name, action)
 				}
-				return u.SmallButton(gtx, &r.action, "btn:space-mcp-action:"+x.Name, action, false)
+				return u.rowButton(gtx, &r.action, "btn:space-mcp-action:"+x.Name, action)
 			}),
 		)
 	})}
@@ -1043,14 +1232,8 @@ func (u *SettingsView) permsServerState(gtx layout.Context, f *SpaceMCPForm, sp 
 			}))
 		}
 	}
-	if st.How != "" && !waitsForWord(x) {
+	if st.How != "" {
 		children = append(children, kit.Vspace(4), layout.Rigid(u.Area(id+":how", u.NoteColour(st.How, theme.TextDim))))
-	}
-	if waitsForWord(x) {
-		sp := sp
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.PermsReviewBlock(gtx, f, sp, s, "perms-review:"+s.Key)
-		}))
 	}
 	switch {
 	case x.Route == mcp.ThroughBento && x.Remote() && len(s.Tools) == 0 && st.SignIn != nil:
@@ -1067,17 +1250,11 @@ func (u *SettingsView) permsServerState(gtx layout.Context, f *SpaceMCPForm, sp 
 				})
 			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "bento learns its tools when it lists them.").Layout),
+				layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "bento learns its tools when it lists them.").Layout),
 				kit.Hspace(theme.Pad),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.SmallButton(gtx, &r.list, "btn:space-mcp-list-tools:"+x.Name, "List Its Tools", false)
-				}),
+				layout.Rigid(u.smallButton(&r.list, "btn:space-mcp-list-tools:"+x.Name, "List Its Tools")),
 			)
 		}))
-	}
-	if len(s.Waits) > 0 {
-		sp := sp
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.PermsBesideBlocks(gtx, f, sp, s) }))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
@@ -1112,7 +1289,7 @@ func (u *SettingsView) permsElemIn(gtx layout.Context, f *SpaceMCPForm, sp core.
 			layout.Rigid(u.NoteColour(e.Sub, theme.TextDim)),
 		)
 	case elemHeading:
-		return u.Area(e.Id, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, e.Text).Layout)(gtx)
+		return u.Area(e.Id, u.Label(theme.FontUIBold, theme.TextSize, theme.Text, e.Text).Layout)(gtx)
 	case elemNote:
 		ink := theme.TextDim
 		if e.Amber {
@@ -1419,7 +1596,7 @@ func (u *SettingsView) permsClicks(gtx layout.Context, d SettingsDialog, f *Spac
 			continue
 		}
 		switch e.Kind {
-		case elemChangesRow, elemChangesMore, elemChangesLink, elemAlwaysHead, elemAlways:
+		case elemChangesRow, elemChangesMore, elemChangesLink, elemAlwaysHead, elemAlways, elemToolsMore:
 			continue
 		case elemList:
 			if w.Row.Clicked(gtx) {
@@ -1450,6 +1627,7 @@ func (u *SettingsView) permsClicks(gtx layout.Context, d SettingsDialog, f *Spac
 			case ElemDefault:
 				t.defaults, t.server = true, ""
 			}
+			u.saysLevel(sp, project, levelWord(e.State.On), LevelWords[k], permPlace(p, e)...)
 			u.permSet(f, sp, project, t, permRules[k])
 		}
 		if w.Act.Clicked(gtx) {
@@ -1492,6 +1670,7 @@ func (u *SettingsView) permsAct(f *SpaceMCPForm, sp core.Space, e *uiview.PermEl
 	for _, n := range e.State.Notes {
 		switch n.Act {
 		case actRemove:
+			u.saysPerm(sp, u.ShownDialog().SaveFor().Project, "'s own rule removed", permPlace(&f.Perms, e)...)
 			f.edit(core.MCPToolRule{Server: f.Perms.Chosen, Tool: e.Text})
 		case actOpenFile:
 			file := core.KeptMine
@@ -1588,7 +1767,7 @@ func (u *SettingsView) permsKeys(gtx layout.Context, d SettingsDialog, f *SpaceM
 				return false
 			}
 			switch v.Elems[i].Kind {
-			case elemGrant, elemList, elemChangesMore, elemChangesLink:
+			case elemGrant, elemList, elemChangesMore, elemChangesLink, elemToolsMore:
 				return true
 			}
 			return controls(i)
@@ -1640,6 +1819,8 @@ func (u *SettingsView) permsKeys(gtx layout.Context, d SettingsDialog, f *SpaceM
 					f.edited++
 				case elemChangesLink:
 					u.permsGoTo(f, sp, el.Server)
+				case elemToolsMore:
+					f.permsFoldTools(el.Server)
 				default:
 					u.permsAct(f, sp, el)
 				}
@@ -1670,6 +1851,7 @@ func (u *SettingsView) permsKeys(gtx layout.Context, d SettingsDialog, f *SpaceM
 			case ElemDefault:
 				t.defaults, t.server = true, ""
 			}
+			u.saysLevel(sp, d.SaveFor().Project, levelWord(el.State.On), LevelWords[on], permPlace(p, &el)...)
 			u.permSet(f, sp, d.SaveFor().Project, t, permRules[on])
 		}
 		u.WakeAt(gtx.Now)
@@ -1716,6 +1898,12 @@ func (u *SettingsView) permsGitHubPane(gtx layout.Context, d SettingsDialog, sp 
 				gtx.Constraints.Max.X -= gtx.Dp(permsPaneGutter)
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 				w := func(gtx layout.Context) layout.Dimensions { return InWell(gtx, wellOf(wells, i), r.w) }
+				if i == 0 {
+					in := w
+					w = func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(u.permsLegend), layout.Rigid(in))
+					}
+				}
 				return layout.Inset{Top: r.top}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					if i != marked {
 						return w(gtx)

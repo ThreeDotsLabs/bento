@@ -247,6 +247,7 @@ func (v *PrTabView) titleFields(u *ShipView, gtx layout.Context, wt core.Worktre
 func (v *PrTabView) basePicker(u *ShipView, gtx layout.Context, e *prEdit) layout.Dimensions {
 	gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(240))
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	e.base.HintWords = true
 	return u.ComboBox("pr-edit-base", &e.base, "Base branch")(gtx)
 }
 

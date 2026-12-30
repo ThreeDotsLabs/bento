@@ -218,7 +218,7 @@ func (u *UI) secretField(gtx layout.Context, card core.ApprovalCard, it core.App
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		es := u.Editor(ed, "Paste the value")
 		es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontMono, theme.TextSizeNote, theme.Text, theme.TextFaint, theme.TextSelection
-		return u.Area(w.At(id, ":secret"), es.Layout)(gtx)
+		return u.Area(w.At(id, ":secret"), u.FieldEditor(es, kit.FieldCodeAsked))(gtx)
 	})
 }
 

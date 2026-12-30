@@ -1311,9 +1311,12 @@ type NavigationActions struct {
 	Ports                             *ActionUse             `protobuf:"bytes,20,opt,name=ports,proto3" json:"ports,omitempty"`
 	ShareFeedback                     *ActionUse             `protobuf:"bytes,28,opt,name=share_feedback,json=shareFeedback,proto3" json:"share_feedback,omitempty"`
 	WhatsNew                          *ActionUse             `protobuf:"bytes,31,opt,name=whats_new,json=whatsNew,proto3" json:"whats_new,omitempty"`
+	BentoDocs                         *ActionUse             `protobuf:"bytes,32,opt,name=bento_docs,json=bentoDocs,proto3" json:"bento_docs,omitempty"`
+	InstallTheBentoCommand            *ActionUse             `protobuf:"bytes,33,opt,name=install_the_bento_command,json=installTheBentoCommand,proto3" json:"install_the_bento_command,omitempty"`
 	WriteFeedbackOnGithub             *ActionUse             `protobuf:"bytes,30,opt,name=write_feedback_on_github,json=writeFeedbackOnGithub,proto3" json:"write_feedback_on_github,omitempty"`
 	Settings                          *ActionUse             `protobuf:"bytes,14,opt,name=settings,proto3" json:"settings,omitempty"`
 	CycleAppearance                   *ActionUse             `protobuf:"bytes,15,opt,name=cycle_appearance,json=cycleAppearance,proto3" json:"cycle_appearance,omitempty"`
+	KeepThisMacAwakeWhileAgentsWork   *ActionUse             `protobuf:"bytes,34,opt,name=keep_this_mac_awake_while_agents_work,json=keepThisMacAwakeWhileAgentsWork,proto3" json:"keep_this_mac_awake_while_agents_work,omitempty"`
 	SecureKeyboardEntry               *ActionUse             `protobuf:"bytes,21,opt,name=secure_keyboard_entry,json=secureKeyboardEntry,proto3" json:"secure_keyboard_entry,omitempty"`
 	TurnOffSecureInputNow             *ActionUse             `protobuf:"bytes,22,opt,name=turn_off_secure_input_now,json=turnOffSecureInputNow,proto3" json:"turn_off_secure_input_now,omitempty"`
 	StarBentoOnGithub                 *ActionUse             `protobuf:"bytes,29,opt,name=star_bento_on_github,json=starBentoOnGithub,proto3" json:"star_bento_on_github,omitempty"`
@@ -1518,6 +1521,20 @@ func (x *NavigationActions) GetWhatsNew() *ActionUse {
 	return nil
 }
 
+func (x *NavigationActions) GetBentoDocs() *ActionUse {
+	if x != nil {
+		return x.BentoDocs
+	}
+	return nil
+}
+
+func (x *NavigationActions) GetInstallTheBentoCommand() *ActionUse {
+	if x != nil {
+		return x.InstallTheBentoCommand
+	}
+	return nil
+}
+
 func (x *NavigationActions) GetWriteFeedbackOnGithub() *ActionUse {
 	if x != nil {
 		return x.WriteFeedbackOnGithub
@@ -1535,6 +1552,13 @@ func (x *NavigationActions) GetSettings() *ActionUse {
 func (x *NavigationActions) GetCycleAppearance() *ActionUse {
 	if x != nil {
 		return x.CycleAppearance
+	}
+	return nil
+}
+
+func (x *NavigationActions) GetKeepThisMacAwakeWhileAgentsWork() *ActionUse {
+	if x != nil {
+		return x.KeepThisMacAwakeWhileAgentsWork
 	}
 	return nil
 }
@@ -3662,7 +3686,7 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\n" +
 	"open_usage\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\topenUsage\x12H\n" +
 	"\x12budget_for_a_while\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0fbudgetForAWhile\x12V\n" +
-	"\x1aend_the_budget_for_a_while\x18\x03 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x15endTheBudgetForAWhile\"\x96\x11\n" +
+	"\x1aend_the_budget_for_a_while\x18\x03 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x15endTheBudgetForAWhile\"\x97\x13\n" +
 	"\x11NavigationActions\x12/\n" +
 	"\x04back\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x04back\x125\n" +
 	"\aforward\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\aforward\x127\n" +
@@ -3691,10 +3715,14 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"&keyboard_shortcuts_with_the_second_key\x18\x1b \x01(\v2\x1b.bento.reports.v1.ActionUseR!keyboardShortcutsWithTheSecondKey\x121\n" +
 	"\x05ports\x18\x14 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x05ports\x12B\n" +
 	"\x0eshare_feedback\x18\x1c \x01(\v2\x1b.bento.reports.v1.ActionUseR\rshareFeedback\x128\n" +
-	"\twhats_new\x18\x1f \x01(\v2\x1b.bento.reports.v1.ActionUseR\bwhatsNew\x12T\n" +
+	"\twhats_new\x18\x1f \x01(\v2\x1b.bento.reports.v1.ActionUseR\bwhatsNew\x12:\n" +
+	"\n" +
+	"bento_docs\x18  \x01(\v2\x1b.bento.reports.v1.ActionUseR\tbentoDocs\x12V\n" +
+	"\x19install_the_bento_command\x18! \x01(\v2\x1b.bento.reports.v1.ActionUseR\x16installTheBentoCommand\x12T\n" +
 	"\x18write_feedback_on_github\x18\x1e \x01(\v2\x1b.bento.reports.v1.ActionUseR\x15writeFeedbackOnGithub\x127\n" +
 	"\bsettings\x18\x0e \x01(\v2\x1b.bento.reports.v1.ActionUseR\bsettings\x12F\n" +
-	"\x10cycle_appearance\x18\x0f \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0fcycleAppearance\x12O\n" +
+	"\x10cycle_appearance\x18\x0f \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0fcycleAppearance\x12k\n" +
+	"%keep_this_mac_awake_while_agents_work\x18\" \x01(\v2\x1b.bento.reports.v1.ActionUseR\x1fkeepThisMacAwakeWhileAgentsWork\x12O\n" +
 	"\x15secure_keyboard_entry\x18\x15 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x13secureKeyboardEntry\x12U\n" +
 	"\x19turn_off_secure_input_now\x18\x16 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x15turnOffSecureInputNow\x12L\n" +
 	"\x14star_bento_on_github\x18\x1d \x01(\v2\x1b.bento.reports.v1.ActionUseR\x11starBentoOnGithubJ\x04\b\x13\x10\x14R\n" +
@@ -4300,10 +4328,13 @@ var file_bento_reports_v1_actions_proto_depIdxs = []int32{
 	1,
 	1,
 	1,
-	331,
-	331,
-	331,
-	331,
+	1,
+	1,
+	1,
+	334,
+	334,
+	334,
+	334,
 	0,
 }
 

@@ -64,7 +64,7 @@ func regenSentence(command string, r core.RegenResult) string {
 		parts = append(parts, "does not make "+fileList(r.Missing))
 	}
 	if len(r.Extra) > 0 {
-		parts = append(parts, "makes "+fileList(r.Extra)+", which the ship lacks")
+		parts = append(parts, "makes "+fileList(r.Extra)+", not in the ship")
 	}
 	where := ""
 	if r.Where != "" {

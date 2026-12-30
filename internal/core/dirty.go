@@ -21,6 +21,14 @@ type Dirty struct {
 	Files     int
 	Untracked int
 	Oldest    time.Time
+	List      []DirtyFile
+	Held      int
+}
+
+type DirtyFile struct {
+	Path string
+	New  bool
+	Held string
 }
 
 func (d Dirty) Label() string {

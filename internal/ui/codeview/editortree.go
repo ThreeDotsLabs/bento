@@ -622,7 +622,7 @@ func (u *CodeView) FileRowMenu(host string, wt core.Worktree, f uiview.FileRow) 
 		items = append(items, one(u.FinderItem(wt, f.Path), "Open in Finder takes one row"), find)
 	}
 	items = append(items, one(u.ShellHereItem(wt, shellDir(f)), "New Shell Tab Here takes one row"), menus.Separator(), rename, refresh, menus.Separator(), del)
-	return menus.OneWhy(items)
+	return items
 }
 
 func shellDir(f uiview.FileRow) string {

@@ -13,6 +13,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/oswords"
+	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 )
 
 func rowActs(it core.ApprovalItem) string {
@@ -169,13 +170,13 @@ func (a *App) cardStateWords(card core.ApprovalCard) string {
 	return string(card.State)
 }
 
-func rowOut(card core.ApprovalCard, it core.ApprovalItem) cardRowOut {
+func rowOut(s *core.State, card core.ApprovalCard, it core.ApprovalItem) cardRowOut {
 	r := cardRowOut{Ref: it.CallerRef(), Change: it.Title, Detail: it.Detail, Ticked: !it.Off, Unticked: it.OffWhy,
 		Acts: rowActs(it), Suggestion: it.Suggestion, Problem: it.Problem, Error: it.Error}
 	if it.ByUser {
 		r.AddedByUser = addedByUserWords
 	}
-	if ch, ok := core.SettingChangeOf(it); ok && ch.Looser() {
+	if ch, standing := spacesettings.ChangeOnCard(s, card, it); ch.Looser() || standing {
 		r.Loosens = ch.Lets
 	}
 	if it.Result != core.ResultPending {
@@ -219,7 +220,7 @@ func (a *App) cardOf(card core.ApprovalCard) cardOut {
 		out.Note = card.Note
 	}
 	for _, it := range card.Items {
-		r := rowOut(card, it)
+		r := rowOut(a.State, card, it)
 		if it.Kind == core.KindRemoveWorktree && card.Open() {
 			if ch, ok := a.Changes(core.ID(it.Param("worktree"))); ok && len(ch.Files) > 0 {
 				files := make([]string, 0, len(ch.Files))
@@ -232,10 +233,10 @@ func (a *App) cardOf(card core.ApprovalCard) cardOut {
 		out.Rows = append(out.Rows, r)
 	}
 	for _, it := range card.Next {
-		out.Next = append(out.Next, rowOut(card, it))
+		out.Next = append(out.Next, rowOut(a.State, card, it))
 	}
 	for _, d := range card.Dropped {
-		out.Dropped = append(out.Dropped, rowOut(card, d.Item))
+		out.Dropped = append(out.Dropped, rowOut(a.State, card, d.Item))
 	}
 	return out
 }

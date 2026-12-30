@@ -84,6 +84,8 @@ func (p gitPlace) pin(rows []core.ApprovalItem, noun string) {
 
 func stepNoun(it core.ApprovalItem) string {
 	switch it.Kind {
+	case core.KindNewBranch:
+		return "this branch is made"
 	case core.KindCommit:
 		return "this commit"
 	case core.KindPush:

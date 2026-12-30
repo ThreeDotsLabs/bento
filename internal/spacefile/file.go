@@ -264,6 +264,7 @@ func fromText(project, mine []byte, hold func(*yaml.Node) string, heldKeys map[s
 		}
 		if l == Project {
 			dropPersonalOnly(doc)
+			c.Sandbox.Edits = core.EditsAsk
 		}
 		docs[l] = doc
 		rules[l] = c.MCP.Rules
@@ -296,7 +297,7 @@ func fromText(project, mine []byte, hold func(*yaml.Node) string, heldKeys map[s
 	return f, nil
 }
 
-var PersonalOnly = []string{"other-spaces"}
+var PersonalOnly = []string{"other-spaces", "edits-and-commands"}
 
 func dropPersonalOnly(doc *yaml.Node) {
 	_, sec := find(rootOf(doc), "sandbox")
@@ -960,6 +961,9 @@ func write(fsys files.FS, root string, l Layer, section string, set map[string]*
 			if c, err := Parse(Project.Rel(), b); err == nil {
 				project := read(c)
 				for k, v := range set {
+					if section == "sandbox" && slices.Contains(PersonalOnly, k) {
+						continue
+					}
 					if text(k, v) == text(k, project[k]) {
 						set[k] = nil
 						continue

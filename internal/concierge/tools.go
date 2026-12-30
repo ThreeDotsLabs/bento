@@ -19,6 +19,13 @@ var checkTools = []Tool{
 			}, "key")),
 		}, "space", "settings"),
 	},
+	{
+		Name: "check_sandbox", Title: "Check that a space's agent starts in its sandbox", Tier: Free, Acts: true, ForAgents: true,
+		Description: "Starts a space's agent program once in the space's sandbox as it is set now, with no tab and no prompt, stops it, and answers each step of the start and how it ended: it works, with whether the program is signed in there; it waits for the user (a sign-in, or commands they haven't allowed), with why; or it failed, with the step, the reason and the end of its log. It is a real start, at once and without a card: it makes a container or a VM, may download an image and starts the services the user has allowed, then stops them. It changes no setting and touches no running agent. A first start can take minutes; the answer comes at the end. For another space than your own you get the steps and how it ended, without the reason or the log. When it waits for the user, tell them what for: they answer in the space's settings, under Sandbox, and the try goes on by itself; call again to hear how it ended. bento does the same by itself after a card changes a space's sandbox: calling then answers that try. To check settings before you stage them, use check_space_settings.",
+		Schema: evalObject(map[string]any{
+			"space": evalStr(""),
+		}, "space"),
+	},
 }
 
 var ToolActions = []string{"add", "update", "remove", "keep", "freeze"}

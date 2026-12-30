@@ -69,7 +69,7 @@ func (u *UI) perfMeter(gtx layout.Context, click *widget.Clickable) layout.Dimen
 						return kit.SmallIconColour(gtx, u.icons.Perf(), theme.IconInline, colour)
 					}),
 					kit.Hspace(5),
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, colour, text).Layout),
+					layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, colour, text).Layout),
 				)
 			})
 		}),

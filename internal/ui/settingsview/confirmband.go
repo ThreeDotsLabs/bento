@@ -48,7 +48,7 @@ func (u *SettingsView) confirmBand(gtx layout.Context, b ConfirmBand) (layout.Di
 			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Top: 2, Right: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Top: 1, Right: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return u.Caution(gtx, b.ID, kit.CautionSizeSmall)
 					})
 				}),

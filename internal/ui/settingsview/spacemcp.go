@@ -207,7 +207,7 @@ func (u *SettingsView) McpRowStatus(sp core.Space, x core.MCPServerUse) uiview.M
 	}
 	how := "Through bento's proxy at " + x.Host + ": "
 	if r, ok := u.mcpReach(x.URL); ok && !r.Answers {
-		return uiview.McpStatus{Group: McpGroupNeedsYou, Words: "Not answering · nothing listens at " + r.Addr + " · checked " + r.At.Format("15:04"), Ink: uiview.SbAmber(),
+		return uiview.McpStatus{Group: McpGroupNeedsYou, Words: "Not answering · nothing listens at " + r.Addr + " · checked " + r.At.Format("15:04"), Ink: StateBad(),
 			Action: "Check Again", How: how + "bento checks the address when this page opens and on Check Again.", Checking: u.mcpChecking(x.URL)}
 	}
 	on := ""
@@ -226,7 +226,7 @@ func (u *SettingsView) McpRowStatus(sp core.Space, x core.MCPServerUse) uiview.M
 	again := false
 	if u.McpSrc != nil {
 		if k, ok := u.McpSrc.MCPKeyRefused(x.URL); ok {
-			return uiview.McpStatus{Group: McpGroupNeedsYou, Words: k.Error(), Ink: uiview.SbAmber(),
+			return uiview.McpStatus{Group: McpGroupNeedsYou, Words: k.Error(), Ink: StateBad(),
 				How: how + "bento keeps a key for it, which the server refused at " + k.At.Format("15:04") + ": calls fail until you change it."}
 		}
 		if c, ok := u.McpSrc.MCPCredential(x.URL); ok {
@@ -234,7 +234,7 @@ func (u *SettingsView) McpRowStatus(sp core.Space, x core.MCPServerUse) uiview.M
 			switch {
 			case c.Again:
 			case c.Unread != "":
-				return uiview.McpStatus{Group: McpGroupNeedsYou, Words: keychainUnreadWords, Ink: uiview.SbAmber(),
+				return uiview.McpStatus{Group: McpGroupNeedsYou, Words: keychainUnreadWords, Ink: StateBad(),
 					How: how + "bento keeps its sign-in or key in the Keychain, which didn't answer: " + c.Unread}
 			case c.Kind == mcp.KeptSignIn && c.Account != "":
 				return ready("signed in as " + c.Account)
@@ -499,7 +499,11 @@ func (u *SettingsView) spaceMCPItems(f *SpaceMCPForm, sp core.Space, x mcp.Use, 
 					menus.MenuItem{Id: "space-mcp-key:" + x.Name, Label: "Paste a Key…", Action: func() { r.pasting = true }})
 			}
 		}
-		out = append(out, menus.MenuItem{Id: "space-mcp-check:" + x.Name, Label: "Check Again", Disabled: u.mcpChecking(x.URL), Action: func() { u.McpSrc.CheckMCPServer(x.URL) }})
+		checking := ""
+		if u.mcpChecking(x.URL) {
+			checking = "checking"
+		}
+		out = append(out, menus.MenuItem{Id: "space-mcp-check:" + x.Name, Label: "Check Again", Action: func() { u.McpSrc.CheckMCPServer(x.URL) }}.Unless(checking))
 	}
 	if x.Source == mcp.FromProject && mcp.Route(x.Route) == mcp.ThroughBento {
 		hash := x.Hash()

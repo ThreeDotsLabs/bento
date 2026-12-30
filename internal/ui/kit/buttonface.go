@@ -139,6 +139,10 @@ func PlainFace(gtx layout.Context, size image.Point, over, held bool) {
 	FillRoundRect(gtx, size, fill, ButtonCorner(gtx, size.Y))
 }
 
+func PrimaryFace(gtx layout.Context, size image.Point) {
+	FillRoundRect(gtx, size, theme.Accent, ButtonCorner(gtx, size.Y))
+}
+
 func plainFillAlpha() uint8 {
 	if theme.Current() == theme.Light {
 		return 0x19

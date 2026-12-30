@@ -89,6 +89,9 @@ func (u *SettingsView) stagedChanges() []stagedChange {
 	if d, ok := core.SleepAfterOf(s.sleepAfter.Value); ok && d != st.SleepAfterFor() {
 		add(uiview.PageAgents, core.SetSleepAfter{After: d})
 	}
+	if c, ok := s.awake.command(st.ComputerAwake); ok {
+		add(uiview.PageAgents, c)
+	}
 	if s.feedbackIcon.Value == st.FeedbackIconOff {
 		add(uiview.PageGeneral, core.SetFeedbackIcon{Off: !s.feedbackIcon.Value})
 	}
@@ -136,6 +139,9 @@ func (u *SettingsView) stagedChanges() []stagedChange {
 	add(uiview.PageGitHub, s.github.commands(u.State())...)
 	if want := s.concierge.staged(); !sameConcierge(want, st.Concierge) {
 		add(uiview.PageConcierge, core.SetConciergeSettings{Settings: want, From: core.ChoiceFromSettings})
+	}
+	if off := !s.concierge.suggestions.Value; off != st.Suggestions.Off {
+		add(uiview.PageConcierge, core.SetSuggestionsOff{Off: off})
 	}
 	if v := s.Appearance.Value; v != AppearanceKey(st.Appearance) {
 		add(uiview.PageGeneral, core.SetAppearance{Mode: v})

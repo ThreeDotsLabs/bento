@@ -184,7 +184,7 @@ func (a *App) mergeWithAgentOn(now time.Time, wtID core.ID, fr core.Freshness, r
 func (a *App) giveMergeTask(now time.Time, wtID, to core.ID, ref, branch string, rebase bool) (core.Agent, bool) {
 	if ag, ok := a.State.Agent(to); ok && ag.WorktreeID == wtID {
 		task := a.State.Settings.Freshness.AgentTaskFor(rebase, ref, branch, false)
-		if err := a.Dispatch(now, core.QueuePrompt{AgentID: ag.ID, Text: task, At: now}); err == nil {
+		if err := a.Dispatch(now, core.QueuePrompt{AgentID: ag.ID, Text: task, At: now, Bentos: true}); err == nil {
 			return ag, true
 		}
 	}

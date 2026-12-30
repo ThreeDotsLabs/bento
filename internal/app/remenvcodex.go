@@ -158,7 +158,7 @@ func remEnvCodexConfig(p core.Pane, effort, trusted string) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-func (a *App) startRemEnvCodex(now time.Time, paneID core.ID, wt core.Worktree, p core.Pane, h core.RemEnv, remote string, own []string, resume bool, had, mode string, ended func(id string, err error), before <-chan struct{}) {
+func (a *App) startRemEnvCodex(now time.Time, paneID core.ID, wt core.Worktree, p core.Pane, h core.RemEnv, remote string, own []string, in core.StartedIn, resume bool, had, mode string, ended func(id string, err error), before <-chan struct{}) {
 	if mode == "plan" {
 		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Codex on " + h.Name + " starts in its default mode, not Plan",
 			Body: "Its task asked for Plan mode, which bento can't set automatically for Codex on a remote environment yet. Switch to Plan in the terminal if needed."}})
@@ -450,8 +450,12 @@ func (a *App) startRemEnvCodex(now time.Time, paneID core.ID, wt core.Worktree, 
 		if err := a.freshenRemEnvKeys(ctx, api, h, freshen); err != nil {
 			return "", err
 		}
-		if err := a.startGateThere(ctx, paneID); err != nil {
+		asks, err := a.startGateThere(ctx, paneID, in)
+		if err != nil {
 			return "", err
+		}
+		if asks {
+			spec.Args = agent.AskingArgs(core.AgentKind(spec.Agent), spec.Args)
 		}
 		run.enter(core.StepContainerStarting, "")
 		started := run.call("start", "starting the container")

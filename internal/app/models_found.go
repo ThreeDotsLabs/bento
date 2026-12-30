@@ -37,6 +37,11 @@ func (a *App) DefaultModel(kind core.AgentKind) (model, from string) {
 	return d.model, d.from
 }
 
+func (a *App) DefaultModelRead(kind core.AgentKind) bool {
+	d, ok := a.models[kind]
+	return ok && !d.at.IsZero()
+}
+
 func (a *App) opencodeStartModel(picked string, goesOn bool) string {
 	if picked != "" || goesOn {
 		return picked

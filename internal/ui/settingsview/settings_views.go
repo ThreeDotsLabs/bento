@@ -3,6 +3,7 @@ package settingsview
 import (
 	"cmp"
 
+	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 )
@@ -115,14 +116,31 @@ func (u *SettingsView) treeRows(b *PageRows) {
 
 func (u *SettingsView) agentsPanelRows(b *PageRows) {
 	v := &u.Settings.views
-	b.Group("agents-panel", "Agents panel", nil)
+	b.Group("agents-panel", "In the Agents list", nil)
 	b.Row(u.macRow("agents.sort", LookRow{ID: "settings:agents-sort", Label: "Sort agents by",
 		Control: u.enumTrack("settings:agents-sort", &v.agentsSort, []string{string(core.SortByRecent), string(core.SortBySpace)}, []string{"Recent activity", "Space order"})}),
 		"The same as the sort in the panel's funnel.")
 	b.Row(u.macRow("agents.grouped", LookRow{ID: "settings:agents-grouped", Label: "Group agents by space", Control: u.boolSwitch("settings:agents-grouped", &v.agentsGrouped)}), "")
 	const hidden = "Same as the Hide switches in the panel's funnel. Agents waiting for you, with unread results, or interrupted stay visible."
-	b.Row(u.macRow("agents.hide_idle", LookRow{ID: "settings:agents-hide-idle", Label: "Hide idle agents", Control: u.boolSwitch("settings:agents-hide-idle", &v.agentsHideIdle)}), hidden)
-	b.Row(u.macRow("agents.hide_asleep", LookRow{ID: "settings:agents-hide-asleep", Label: "Hide asleep agents", Control: u.boolSwitch("settings:agents-hide-asleep", &v.agentsHideAsleep)}), hidden)
-	b.Row(u.macRow("agents.hide_idle_day", LookRow{ID: "settings:agents-hide-idle-day", Label: "Hide agents idle for over a day", Control: u.boolSwitch("settings:agents-hide-idle-day", &v.agentsHideIdleDay)}), hidden)
-	b.Row(u.macRow("agents.hide_working", LookRow{ID: "settings:agents-hide-working", Label: "Hide working agents", Control: u.boolSwitch("settings:agents-hide-working", &v.agentsHideWorking)}), hidden)
+	hide := []struct {
+		key, id, label, says string
+		on                   *widget.Bool
+	}{
+		{"agents.hide_idle", "settings:agents-hide-idle", "Hide idle agents", "idle", &v.agentsHideIdle},
+		{"agents.hide_asleep", "settings:agents-hide-asleep", "Hide asleep agents", "asleep", &v.agentsHideAsleep},
+		{"agents.hide_idle_day", "settings:agents-hide-idle-day", "Hide agents idle for over a day", "idle for over a day", &v.agentsHideIdleDay},
+		{"agents.hide_working", "settings:agents-hide-working", "Hide working agents", "working", &v.agentsHideWorking},
+	}
+	ticks := make([]layout.Widget, 0, len(hide))
+	for _, h := range hide {
+		mark := u.macRow(h.key, LookRow{}).Word
+		ticks = append(ticks, func(gtx layout.Context) layout.Dimensions {
+			return flowMiddle(gtx, 2, 0, onLine(u.Checkbox(h.id, h.on, h.says)), mark)
+		})
+	}
+	b.Row(LookRow{ID: "settings:agents-hide", Label: "Hide agents that are", Line: "An agent that waits for you, was interrupted or has a result you haven't read stays in the list.",
+		Control: func(gtx layout.Context) layout.Dimensions { return flowOnLine(gtx, 12, 4, ticks...) }}, hidden)
+	for _, h := range hide {
+		b.Found(h.id, h.label, hidden)
+	}
 }

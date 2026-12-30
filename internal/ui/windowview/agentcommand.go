@@ -1,11 +1,13 @@
 package windowview
 
 import (
+	"image"
 	"slices"
 	"strings"
 	"time"
 
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -122,45 +124,52 @@ func (u *WindowView) CommandRow(gtx layout.Context, key string, sp core.Space, v
 	if l.Depth > 0 || l.Env {
 		textInk = theme.TextDim
 	}
-	children := []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			w := gtx.Dp(300) - gtx.Dp(indent)
-			gtx.Constraints.Min.X = min(w, gtx.Constraints.Max.X)
-			gtx.Constraints.Max.X = gtx.Constraints.Min.X
-			lb := u.Label(theme.FontMono, theme.TextSizeSmall, textInk, l.Text)
-			lb.MaxLines = 1
-			return u.Area("command-line:"+key+":"+l.Text, lb.Layout)(gtx)
-		}),
-		kit.Hspace(theme.Pad),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			if !link {
-				lb := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, l.Why)
-				lb.MaxLines = 1
-				return lb.Layout(gtx)
-			}
-			c := v.Links[l.Setting]
-			if c == nil {
-				c = &widget.Clickable{}
-				v.Links[l.Setting] = c
-			}
-			words := core.CommandSettingWords(l.Setting)
-			room := gtx.Constraints.Max.X - u.TextWidth(gtx, theme.FontUI, theme.TextSizeSmall, words) - gtx.Dp(theme.Pad)
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Max.X = max(0, room)
-					lb := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, l.Why)
-					lb.MaxLines = 1
-					return lb.Layout(gtx)
-				}),
-				kit.Hspace(theme.Pad),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.QuietLink(gtx, c, "command-setting:"+key+":"+l.Setting, words)
-				}),
-			)
-		}),
+	stacked := gtx.Constraints.Max.X < gtx.Dp(560)
+	typed := func(gtx layout.Context) layout.Dimensions {
+		w := gtx.Dp(300) - gtx.Dp(indent)
+		if stacked {
+			w = gtx.Constraints.Max.X
+		}
+		gtx.Constraints.Min.X = min(w, gtx.Constraints.Max.X)
+		gtx.Constraints.Max.X = gtx.Constraints.Min.X
+		lb := u.Label(theme.FontMono, theme.TextSizeSmall, textInk, l.Text)
+		lb.MaxLines = 1
+		return u.Area("command-line:"+key+":"+l.Text, lb.Layout)(gtx)
 	}
-	return layout.Inset{Left: indent, Top: 1, Bottom: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, children...)
+	why := func(gtx layout.Context) layout.Dimensions {
+		if !link {
+			return u.NoteColour(l.Why, theme.TextDim)(gtx)
+		}
+		c := v.Links[l.Setting]
+		if c == nil {
+			c = &widget.Clickable{}
+			v.Links[l.Setting] = c
+		}
+		words := core.CommandSettingWords(l.Setting)
+		room := gtx.Constraints.Max.X - u.TextWidth(gtx, theme.FontUI, theme.TextSizeSmall, words) - gtx.Dp(theme.Pad)
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Max.X = max(0, room)
+				return u.NoteColour(l.Why, theme.TextDim)(gtx)
+			}),
+			kit.Hspace(theme.Pad),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.QuietLink(gtx, c, "command-setting:"+key+":"+l.Setting, words)
+			}),
+		)
+	}
+	pad := unit.Dp(1)
+	if stacked {
+		pad = 4
+	}
+	return layout.Inset{Left: indent, Top: pad, Bottom: pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		if stacked {
+			if l.Why == "" && !link {
+				return typed(gtx)
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(typed), layout.Rigid(why))
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, layout.Rigid(typed), kit.Hspace(theme.Pad), layout.Flexed(1, why))
 	})
 }
 
@@ -200,12 +209,8 @@ func (u *WindowView) AgentGets(space core.ID, kind core.AgentKind, setting strin
 				return layout.Inset{Right: theme.Pad}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, ink, text).Layout)
 			})
 		}
-		mono := func(text string, ink kit.Colour) layout.FlexChild {
-			return layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontMono, theme.TextSizeSmall, ink, text)
-				l.MaxLines = 2
-				return u.Area(id+":lines", l.Layout)(gtx)
-			})
+		gets := func(command []string, says []string, ink kit.Colour) layout.FlexChild {
+			return layout.Flexed(1, u.Area(id+":lines", u.commandSays(strings.Join(command, " · "), strings.Join(says, " · "), ink)))
 		}
 		running := u.runningAgents(sp)
 		if !staged.Zero() {
@@ -221,24 +226,24 @@ func (u *WindowView) AgentGets(space core.ID, kind core.AgentKind, setting strin
 					for _, l := range removed {
 						parts = append(parts, "− "+l.Text)
 					}
-					text := strings.Join(parts, " · ")
+					var says []string
 					if n := len(running); n > 0 {
-						text += " · " + kit.Plural(n, "running agent keeps", "running agents keep") + " the old until a restart"
+						says = append(says, kit.Plural(n, "running agent keeps", "running agents keep")+" the old until a restart")
 					}
 					return u.Area(id, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, tag(uiview.AfterOK, uiview.SbAmber()), mono(text, uiview.SbAmber()))
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, tag(uiview.AfterOK, uiview.SbAmber()), gets(parts, says, uiview.SbAmber()))
 					})(gtx)
 				}
 			}
 		}
 		mine := core.CommandOf(now, setting)
-		text := "nothing"
-		if len(mine) > 0 {
-			var parts []string
+		var parts, says []string
+		if len(mine) == 0 {
+			says = append(says, "nothing")
+		} else {
 			for _, l := range mine {
 				parts = append(parts, l.Text)
 			}
-			text = strings.Join(parts, " · ")
 			have := 0
 			for _, p := range running {
 				if slices.EqualFunc(core.CommandOf(narrow(p.Started), setting), mine, func(a, b core.CommandLine) bool { return core.CommandLineKey(a) == core.CommandLineKey(b) }) {
@@ -246,15 +251,48 @@ func (u *WindowView) AgentGets(space core.ID, kind core.AgentKind, setting strin
 				}
 			}
 			if have > 0 {
-				text += " · " + kit.Plural(have, "running agent has it", "running agents have it")
+				says = append(says, kit.Plural(have, "running agent has it", "running agents have it"))
 			}
 		}
 		if from != "" {
-			text += " · from " + from
+			says = append(says, "from "+from)
 		}
 		return u.Area(id, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, tag(uiview.AgentGetsWord, theme.TextDim), mono(text, theme.TextDim))
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, tag(uiview.AgentGetsWord, theme.TextDim), gets(parts, says, theme.TextDim))
 		})(gtx)
+	}
+}
+
+func (u *WindowView) commandSays(command, says string, ink kit.Colour) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min = image.Point{}
+		code, words := u.Label(theme.FontMono, theme.TextSizeSmall, ink, command), u.Label(theme.FontUI, theme.TextSizeSmall, ink, says)
+		code.MaxLines, words.MaxLines = 2, 2
+		if command == "" {
+			return words.Layout(gtx)
+		}
+		m := op.Record(gtx.Ops)
+		top := code.Layout(gtx)
+		call := m.Stop()
+		if says == "" {
+			call.Add(gtx.Ops)
+			return top
+		}
+		after := words
+		after.Text = " · " + says
+		wide := gtx
+		wide.Constraints.Max.X = 1 << 20
+		m = op.Record(gtx.Ops)
+		d := after.Layout(wide)
+		m.Stop()
+		if top.Size.X+d.Size.X <= gtx.Constraints.Max.X {
+			return kit.OneLine(code, after)(gtx)
+		}
+		call.Add(gtx.Ops)
+		off := op.Offset(image.Pt(0, top.Size.Y)).Push(gtx.Ops)
+		d = words.Layout(gtx)
+		off.Pop()
+		return layout.Dimensions{Size: image.Pt(max(top.Size.X, d.Size.X), top.Size.Y+d.Size.Y), Baseline: top.Baseline + d.Size.Y}
 	}
 }
 

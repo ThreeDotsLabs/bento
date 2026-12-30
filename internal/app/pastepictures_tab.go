@@ -17,12 +17,19 @@ import (
 const keepTabPictures = 50
 
 type PictureHands struct {
-	Ask  func(ask core.PictureAsk, choose func(row int))
-	Text func()
+	Ask     func(ask core.PictureAsk, choose func(row int))
+	Text    func()
+	Nothing func()
 }
 
-func (a *App) PasteInTab(paneID core.ID, text string, ctrlV bool, ask func(core.PictureAsk, func(int)), typeText func()) {
-	a.PasteInAgent(paneID, text, ctrlV, PictureHands{Ask: ask, Text: typeText})
+func (h PictureHands) nothing() {
+	if h.Nothing != nil {
+		h.Nothing()
+	}
+}
+
+func (a *App) PasteInTab(paneID core.ID, text string, ctrlV bool, ask func(core.PictureAsk, func(int)), typeText, nothing func()) {
+	a.PasteInAgent(paneID, text, ctrlV, PictureHands{Ask: ask, Text: typeText, Nothing: nothing})
 }
 
 func (a *App) PasteInAgent(paneID core.ID, text string, ctrlV bool, hands PictureHands) {
@@ -31,6 +38,8 @@ func (a *App) PasteInAgent(paneID core.ID, text string, ctrlV bool, hands Pictur
 	if !ok || pb == nil {
 		if text != "" {
 			hands.Text()
+		} else {
+			hands.nothing()
 		}
 		return
 	}
@@ -63,8 +72,9 @@ func (a *App) pasteCopied(paneID core.ID, s *session, agent bool, kind core.Agen
 			hands.Text()
 		case ctrlV:
 			_ = s.terminal().Write([]byte{0x16})
-		case agent:
-		case len(c.images) > 0:
+		case agent || len(c.images) == 0:
+			hands.nothing()
+		default:
 			a.saidOnPaste(now, "Nothing to paste in a shell: the clipboard holds an image.",
 				"Images paste into agents: "+strings.Join(pictureAgents(), ", ")+". A shell takes text.")
 		}

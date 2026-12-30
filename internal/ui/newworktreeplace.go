@@ -36,6 +36,9 @@ func (u *UI) taskPlaceName(f *taskField) string {
 
 func (u *UI) taskPlaces(sp core.Space) []core.ID {
 	ids := []core.ID{""}
+	if sp.NoGit {
+		return ids
+	}
 	for _, h := range u.state.Settings.RemEnvs {
 		if u.state.RemEnvPlaceWhy(h, sp.ID, u.now) == "" {
 			ids = append(ids, h.ID)
@@ -62,6 +65,11 @@ func (u *UI) taskSetPlace(f *taskField, sp core.Space, remEnv core.ID) {
 }
 
 func (u *UI) taskDefaultPlace(f *taskField, sp core.Space) {
+	if sp.NoGit {
+		u.taskSetPlace(f, sp, "")
+		f.placePicked, f.fellBackLast = false, false
+		return
+	}
 	if f.from.ID != "" || f.placePicked {
 		return
 	}
@@ -160,7 +168,7 @@ func (u *UI) taskPlaceItems(f *taskField, sp core.Space) []menus.MenuItem {
 			}
 		}
 	}
-	if len(u.state.Settings.RemEnvs) == 0 {
+	if len(u.state.Settings.RemEnvs) == 0 || sp.NoGit {
 		return items
 	}
 	name := core.ThisMac
@@ -203,6 +211,11 @@ func (u *UI) PlaceItems(id string, sp core.Space, ticked core.ID, pick func(core
 	items := []menus.MenuItem{mac}
 	for _, h := range u.state.Settings.RemEnvs {
 		it := menus.MenuItem{Id: id + ":" + h.Name, Label: h.Name, Radio: true, TickSlot: true, Ticked: ticked == h.ID}
+		if sp.NoGit {
+			it.Disabled, it.Line = true, core.NoGitWhy(sp.Name)
+			items = append(items, it)
+			continue
+		}
 		open := func() { u.ClosePopup(); u.sink.Push(core.OpenRemEnv{ID: h.ID}) }
 		if why := u.state.RemEnvPlaceWhy(h, sp.ID, u.now); why != "" {
 			it.Faint, it.Line, it.LineLink, it.Action = true, placeWhyWords(why), placeWayWords(h, u.now), open

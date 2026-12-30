@@ -84,7 +84,7 @@ func (u *UI) AddressBlockBar(gtx layout.Context, pane core.Pane, ag core.Agent, 
 			Do:  func() { u.OpenSpaceSettingsAt(sp, uiview.SpaceTabSandbox, "sandbox.network") }})
 	}
 	v.Note = uiview.JoinNonEmpty(" · ", why, settingsview.ToldWords(pane, b, ag, hasAgent))
-	v.Rows = []asksheet.Row{{ID: "blocked", Kind: "Blocked", Value: b.Detail + timesWords(b.Count), Mono: true}}
+	v.Rows = []asksheet.Row{{ID: "blocked", Kind: "Blocked", Value: b.Detail, Mono: true, Aside: strings.TrimPrefix(timesWords(b.Count), " · ")}}
 	for _, a := range v.Actions {
 		if a.Id == "btn:block-allow-port" {
 			v.Title, v.Caution = "Let agents in "+sp.Name+" reach port "+port+" on your Mac?", true

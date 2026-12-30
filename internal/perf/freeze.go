@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -53,6 +55,7 @@ type Freeze struct {
 	BeforeQuit   bool          `json:"beforeQuit,omitempty"`
 	Screen       string        `json:"screen,omitempty"`
 	Before       []string      `json:"before,omitempty"`
+	Shown        []float64     `json:"shown,omitempty"`
 }
 
 type Pressure interface {
@@ -72,6 +75,8 @@ type Watchdog struct {
 	pressure func() string
 	gc       func() GCStat
 	every    time.Duration
+	trace    func(io.Writer) error
+	shown    func() []time.Duration
 	cur      *freezing
 	main     MainThread
 	pingSeq  uint64
@@ -105,11 +110,12 @@ func (r *dumpRation) take(now time.Time) bool {
 }
 
 type reading struct {
-	at             time.Time
-	cpu            time.Duration
-	mem            MemStat
-	gc             GCStat
-	hasCPU, hasMem bool
+	at                      time.Time
+	cpu                     time.Duration
+	mem                     MemStat
+	gc                      GCStat
+	mach                    time.Duration
+	hasCPU, hasMem, hasMach bool
 }
 
 const keepReadings = 8
@@ -128,7 +134,11 @@ type WatchdogConfig struct {
 	GC       func() GCStat
 	Every    time.Duration
 	Froze    func(Freeze)
+	Trace    func(io.Writer) error
+	Shown    func() []time.Duration
 }
+
+const ShownNever time.Duration = -1
 
 func NewWatchdog(cfg WatchdogConfig) *Watchdog {
 	if cfg.Now == nil {
@@ -153,7 +163,7 @@ func NewWatchdog(cfg WatchdogConfig) *Watchdog {
 		fsys:   cfg.Files,
 		meters: cfg.Meters, store: cfg.Store, src: cfg.Sources, dir: cfg.Dir, pid: cfg.Pid, main: cfg.Main,
 		now: cfg.Now, stacks: cfg.Stacks, pressure: cfg.Pressure, gc: cfg.GC, every: cfg.Every,
-		froze: cfg.Froze,
+		froze: cfg.Froze, trace: cfg.Trace, shown: cfg.Shown,
 	}
 }
 
@@ -206,20 +216,39 @@ func (w *Watchdog) Check(now time.Time, late time.Duration) {
 	}
 	if !f.looked && age >= firstStacks {
 		f.looked = true
-		if w.ration.take(now) {
+		if !w.tracedFullMac(now) && w.ration.take(now) {
 			f.stacks = w.stacks()
 		}
 		f.pressure = w.pressure()
 	}
 	if !f.saved && age >= secondStacks {
 		f.saved = true
-		if f.stacks != "" {
+		switch {
+		case w.tracedFullMac(now):
+		case f.stacks != "":
 			f.stacks2 = w.stacks()
-		} else {
+		default:
 			f.stacks = w.stacks()
 		}
-		w.write(f.freeze(now, false))
+		fz := f.freeze(now, false)
+		fz.Shown = w.shownMs()
+		w.write(fz)
+		w.writeTrace(fz)
 	}
+}
+
+func (w *Watchdog) tracedFullMac(now time.Time) bool {
+	base := w.cur.base
+	if w.trace == nil || !base.hasMach || !base.hasCPU {
+		return false
+	}
+	r := w.read(now)
+	elapsed := now.Sub(base.at)
+	if !r.hasMach || !r.hasCPU || elapsed <= 0 {
+		return false
+	}
+	others := percent(r.mach-base.mach, elapsed) - percent(r.cpu-base.cpu, elapsed)
+	return others >= 85*float64(runtime.NumCPU())
 }
 
 func (w *Watchdog) mainSilent(now time.Time, late time.Duration) time.Duration {
@@ -254,6 +283,11 @@ func (w *Watchdog) read(now time.Time) reading {
 	if m, ok := w.src.(MemSource); ok {
 		if mem, err := m.Memory(); err == nil {
 			r.mem, r.hasMem = mem, true
+		}
+	}
+	if w.trace != nil {
+		if mach, err := w.src.MachineCPU(); err == nil {
+			r.mach, r.hasMach = mach, true
 		}
 	}
 	return r
@@ -385,11 +419,29 @@ func (w *Watchdog) finish(now time.Time) {
 	if fz.Length < FreezeAfter || heldBackUnseen(fz) {
 		return
 	}
+	fz.Shown = w.shownMs()
 	w.store.addFreeze(fz)
 	w.write(fz)
+	w.writeTrace(fz)
 	if w.froze != nil {
 		w.froze(fz)
 	}
+}
+
+func (w *Watchdog) shownMs() []float64 {
+	if w.shown == nil {
+		return nil
+	}
+	ago := w.shown()
+	out := make([]float64, 0, len(ago))
+	for _, d := range ago {
+		if d == ShownNever {
+			out = append(out, -1)
+			continue
+		}
+		out = append(out, math.Round(float64(d)/float64(time.Millisecond)*10)/10)
+	}
+	return out
 }
 
 func (fz Freeze) Unseen() bool { return strings.Contains(fz.Screen, ScreenUnfocused) }
@@ -445,11 +497,7 @@ func (w *Watchdog) write(fz Freeze) {
 	if err := w.fsys.MkdirAll(w.dir, 0o755); err != nil {
 		return
 	}
-	name := fmt.Sprintf("freeze-%s.json", fz.Start.Format("2006-01-02-150405.000"))
-	if strings.Contains(fz.Screen, ScreenUnfocused) {
-		name = strings.TrimSuffix(name, ".json") + unseenSuffix
-	}
-	path := filepath.Join(w.dir, name)
+	path := filepath.Join(w.dir, reportName(fz))
 	b, err := json.Marshal(fz)
 	if err != nil {
 		return
@@ -462,6 +510,54 @@ func (w *Watchdog) write(fz Freeze) {
 
 const unseenSuffix = "-unseen.json"
 
+func reportName(fz Freeze) string {
+	name := fmt.Sprintf("freeze-%s.json", fz.Start.Format("2006-01-02-150405.000"))
+	if strings.Contains(fz.Screen, ScreenUnfocused) {
+		name = strings.TrimSuffix(name, ".json") + unseenSuffix
+	}
+	return name
+}
+
+const MaxTraceFiles = 8
+
+func (w *Watchdog) writeTrace(fz Freeze) {
+	if w.trace == nil || w.dir == "" {
+		return
+	}
+	dir := filepath.Join(w.dir, "traces")
+	if err := w.fsys.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+	path := filepath.Join(dir, strings.TrimSuffix(reportName(fz), ".json")+".trace")
+	f, err := w.fsys.Create(path)
+	if err != nil {
+		return
+	}
+	err = w.trace(f)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = w.fsys.Remove(path)
+		return
+	}
+	trimTraceFiles(w.fsys, dir)
+}
+
+func trimTraceFiles(fsys files.FS, dir string) {
+	entries, err := fsys.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".trace") {
+			names = append(names, e.Name())
+		}
+	}
+	trimOldest(fsys, dir, names, MaxTraceFiles, strings.TrimSuffix(unseenSuffix, ".json")+".trace")
+}
+
 func trimFreezeFiles(fsys files.FS, dir string) {
 	entries, err := fsys.ReadDir(dir)
 	if err != nil {
@@ -473,17 +569,21 @@ func trimFreezeFiles(fsys files.FS, dir string) {
 			names = append(names, e.Name())
 		}
 	}
-	if len(names) <= maxFreezeFiles {
+	trimOldest(fsys, dir, names, maxFreezeFiles, unseenSuffix)
+}
+
+func trimOldest(fsys files.FS, dir string, names []string, keep int, unseen string) {
+	if len(names) <= keep {
 		return
 	}
 	sort.Strings(names)
-	over := len(names) - maxFreezeFiles
-	drop := func(unseen bool) {
+	over := len(names) - keep
+	drop := func(wantUnseen bool) {
 		for _, n := range names {
 			if over == 0 {
 				return
 			}
-			if strings.HasSuffix(n, unseenSuffix) == unseen {
+			if strings.HasSuffix(n, unseen) == wantUnseen {
 				if fsys.Remove(filepath.Join(dir, n)) == nil {
 					over--
 				}

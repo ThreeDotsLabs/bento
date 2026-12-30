@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -82,7 +83,12 @@ func (u *UI) noticeLine(gtx layout.Context, n core.Notice, b *shipview.NoticeBut
 	}
 	if rows, _ := listOf(n); len(rows) > 0 {
 		r.Rows = rows
-		r.Close = func(gtx layout.Context) layout.Dimensions { return u.noticeX(gtx, b, id) }
+		r.Close = func(gtx layout.Context) layout.Dimensions {
+			if b.RunCloseY > 0 {
+				return noticeXRoom(gtx)
+			}
+			return u.noticeX(gtx, b, id)
+		}
 	}
 	switch n.Line {
 	case core.NoticeLineFailed:
@@ -224,7 +230,7 @@ func listOf(n core.Notice) (rows []string, words string) {
 
 func (u *UI) noticeX(gtx layout.Context, b *shipview.NoticeButtons, id string) layout.Dimensions {
 	return layout.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.IconButton(gtx, &b.Close, "notice-close:"+id, u.icons.Close, false, 22)
+		return u.IconButton(gtx, &b.Close, "notice-close:"+id, u.icons.Close, false, noticeXSize)
 	})
 }
 
@@ -255,6 +261,14 @@ func (u *UI) noticeAction(n core.Notice, a core.NoticeAction) {
 	if a.Cmd == nil || a.Off != "" {
 		return
 	}
+	if ask, ok := a.Cmd.(core.ConciergeType); ok {
+		u.AskSuggested(n.Suggestion, ask)
+		if u.SetUpWhy() == "" {
+			u.sink.Push(core.DismissNotice{ID: n.ID})
+		}
+		return
+	}
+	u.suggestionActed(n, a)
 	if hide, ok := a.Cmd.(core.SetNoticeHidden); ok {
 		hide.ID = n.ID
 		u.sink.Push(hide)
@@ -262,6 +276,10 @@ func (u *UI) noticeAction(n core.Notice, a core.NoticeAction) {
 	}
 	if ask, ok := a.Cmd.(core.AskUpdateRemEnvNow); ok {
 		u.AskUpdateRemEnvNow(ask.ID, n.ID)
+		return
+	}
+	if _, ok := a.Cmd.(core.AskUpdateHelperNow); ok {
+		u.AskUpdateHelperNow()
 		return
 	}
 	if ask, ok := a.Cmd.(core.AskForceRolling); ok {
@@ -274,7 +292,7 @@ func (u *UI) noticeAction(n core.Notice, a core.NoticeAction) {
 	}
 	if run, ok := a.Cmd.(core.RunKeyAction); ok {
 		u.sink.Push(core.DismissNotice{ID: n.ID})
-		u.runKeyAction(keymap.Action(run.Action))
+		u.RunKeyAction(keymap.Action(run.Action))
 		return
 	}
 	if ls, ok := a.Cmd.(core.LangServerAction); ok {
@@ -352,9 +370,16 @@ func (u *UI) noticeOpen(n core.Notice) {
 	}
 }
 
+func (u *UI) actionKey(act core.NoticeAction) string {
+	if act.Key == "" {
+		return ""
+	}
+	return u.Hint(keymap.Action(act.Key))
+}
+
 func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, yes, no int) {
 	id := string(n.ID)
-	a = asksheet.Ask{ID: "notice:" + id, Title: n.Title, Reason: n.Reason, By: n.ReasonBy, ReasonMono: n.ReasonBy != "", Close: true}
+	a = asksheet.Ask{ID: "notice:" + id, Title: n.Title, Reason: n.Reason, By: n.ReasonBy, ReasonMono: n.ReasonBy != "", Close: true, Concierge: n.Kind == core.SuggestionKind, Who: noticeWho(n)}
 	a.FeedbackAbout = u.noticeFeedbackAbout(n)
 	body, foot := noticeFoot(n)
 	if a.Reason == "" {
@@ -367,8 +392,17 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 		} else {
 			a.Words = u.noticeWords(n, a.ID+":reason", "“"+a.Reason+"”", a.Reason, theme.FontUI, theme.TextSize)
 		}
-		if more := strings.TrimSpace(body + "\n" + foot); more != "" {
+		why := ""
+		if a.ReasonMono {
+			a.Title, why = splitFailure(n.Title)
+		}
+		if more := strings.TrimSpace(why + "\n" + strings.TrimSpace(body+"\n"+foot)); more != "" {
 			a.Words = u.withBodyLine(a.Words, a.ID+":body", more)
+		}
+	case n.Kind == core.SuggestionKind:
+		a.Words = u.suggestionWords(n, b, a.ID+":reason")
+		if n.Caption != "" {
+			a.Caption = u.suggestionCaption(n, b, a.ID+":caption")
 		}
 	case a.Fact != "":
 		a.Words = u.noticeWords(n, a.ID+":reason", a.Fact, a.Fact, theme.FontUI, theme.TextSize)
@@ -389,24 +423,7 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 		a.Words = u.rollingHead(n, a.ID)
 		a.Rows = append(a.Rows, u.rollingRows(n, a.ID)...)
 	}
-	if p := n.Progress; p != nil && p.Failed() {
-		for i, s := range p.Steps {
-			mk := asksheet.MarkSkipped
-			switch s.State {
-			case core.StepDone:
-				mk = asksheet.MarkRan
-			case core.StepFailed:
-				mk = asksheet.MarkFailed
-			}
-			a.Rows = append(a.Rows, asksheet.Row{ID: "step" + itoa(i), Mark: mk, Value: s.Name, Aside: s.Sub})
-		}
-	}
-	if p := n.Progress; p != nil && p.Output != "" && b.OutputShown(n) {
-		out := noticeOutputOf(n)
-		a.Rows = append(a.Rows, asksheet.Row{ID: "output", Kind: "Output", Field: func(gtx layout.Context) layout.Dimensions {
-			return u.OutputBox(gtx, "notice-output-text:"+id, out, &b.Out)
-		}})
-	}
+	a.Body = u.failedBody(n, b, a.Rows)
 	yes, no = -1, -1
 	for i, act := range n.Actions {
 		switch {
@@ -435,7 +452,7 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 	switch {
 	case yes >= 0:
 		act := n.Actions[yes]
-		a.Yes = asksheet.Button{Label: act.Label, Kind: kit.ButtonPrimary, Count: act.Count, Off: act.Off}
+		a.Yes = asksheet.Button{Label: act.Label, Kind: kit.ButtonPrimary, Count: act.Count, Off: act.Off, Chord: u.actionKey(act)}
 		a.Lead = act.Lead
 		if even {
 			a.Yes.Kind = kit.ButtonPlain
@@ -445,19 +462,19 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 		}
 	case n.Retry != nil:
 		a.Yes = asksheet.Button{Label: "Retry", Kind: kit.ButtonPrimary}
-	case n.Open != nil:
+	case n.Open != nil && n.Kind != core.SuggestionKind:
 		a.Yes = asksheet.Button{Label: openLabel(n), Kind: kit.ButtonPrimary}
 	case core.OpensOverview(n.Kind) && u.settingsLabel(n) != "":
 		a.Yes = asksheet.Button{Label: u.settingsLabel(n), Kind: kit.ButtonPrimary}
 	}
-	if !n.NoNotNow {
+	if comesBack(n, yes) {
 		a.No = asksheet.Button{Label: "Not Now"}
 		if n.Remind != nil {
 			a.No.Label = core.NotNowLabel
 		}
 	}
 	if no >= 0 {
-		a.No = asksheet.Button{Label: n.Actions[no].Label}
+		a.No = asksheet.Button{Label: n.Actions[no].Label, Chord: u.actionKey(n.Actions[no])}
 	}
 	if retryBeside(n, yes, no) {
 		a.No = asksheet.Button{Label: "Try Again"}
@@ -502,7 +519,7 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 	if n.Retry != nil && yes >= 0 && !retryBeside(n, yes, no) {
 		a.Dots = append(a.Dots, asksheet.Item{ID: "retry", Label: "Retry"})
 	}
-	if n.Open != nil && (yes >= 0 || n.Retry != nil) {
+	if n.Open != nil && (yes >= 0 || n.Retry != nil) && n.Kind != core.SuggestionKind {
 		label := n.OpenLabel
 		if label == "" {
 			label = "Open"
@@ -522,10 +539,133 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 			a.Dots = append(a.Dots, asksheet.Item{ID: "open-output", Label: "Open Output in a Tab"})
 		}
 	}
-	if (no >= 0 && n.Actions[no].Label != "Not Now" || retryBeside(n, yes, no)) && !n.NoNotNow {
+	if (no >= 0 && n.Actions[no].Label != "Not Now" || retryBeside(n, yes, no)) && comesBack(n, yes) {
 		a.Dots = append(a.Dots, asksheet.Item{ID: "not-now", Label: "Not Now"})
 	}
+	if a.No.Label == "" && a.Other.Label == "" && a.Later.Label == "" && !comesBack(n, yes) {
+		a.News = asksheet.NewsSaid
+		if failedNotice(n) {
+			a.News = asksheet.NewsFailed
+		}
+		if a.Yes.Kind == kit.ButtonPrimary {
+			a.Yes.Kind = kit.ButtonPlain
+		}
+	}
+	a.Failed = a.News == asksheet.NoNews && (secondRemoval(n) || !comesBack(n, yes)) && failedNotice(n)
 	return a, yes, no
+}
+
+func failedNotice(n core.Notice) bool {
+	if n.Retry != nil || n.Failure != nil || n.ReasonBy != "" || n.Line == core.NoticeLineFailed ||
+		n.Kind == core.CreateKind || n.Progress != nil && n.Progress.Failed() {
+		return true
+	}
+	title := strings.ToLower(n.Title)
+	return slices.ContainsFunc([]string{"didn't", "couldn't", "could not", "can't", "refused", "failed"}, func(w string) bool { return strings.Contains(title, w) })
+}
+
+func (u *UI) failedBody(n core.Notice, b *shipview.NoticeButtons, rows []asksheet.Row) layout.Widget {
+	p := n.Progress
+	if p == nil {
+		return nil
+	}
+	steps := p.Steps
+	if !p.Failed() || n.Kind == core.PushKind || len(steps) == 1 && strings.Contains(n.Title, steps[0].Name) {
+		steps = nil
+	}
+	shown := len(rows) == 0 && p.Output != "" && b.OutputShown(n)
+	if len(steps) == 0 && !shown {
+		return nil
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		children := make([]layout.FlexChild, 0, len(steps)+2)
+		for i, s := range steps {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.failedStep(gtx, "notice:"+string(n.ID)+":row:step"+itoa(i), s)
+			}))
+		}
+		if len(steps) > 0 && shown {
+			children = append(children, kit.Vspace(theme.Pad))
+		}
+		if shown {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.OutputBox(gtx, "notice-output-text:"+string(n.ID), noticeOutputOf(n), &b.Out)
+			}))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	}
+}
+
+func (u *UI) failedStep(gtx layout.Context, id string, s core.ProgressStep) layout.Dimensions {
+	mark, state, ink := kit.StepSkipped, "skipped", theme.TextDim
+	switch s.State {
+	case core.StepDone:
+		mark, state, ink = kit.StepDone, "ran", theme.Text
+	case core.StepFailed:
+		mark, state, ink = kit.StepFailed, "failed", theme.Text
+	}
+	return u.Area(id, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: 3, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(kit.LabelledBox(id+":mark:"+state, func(gtx layout.Context) layout.Dimensions { return kit.DrawStepMark(gtx, mark, kit.StepMarkSize) })),
+				kit.Hspace(theme.Pad),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSize, ink, s.Name).Layout),
+				kit.Hspace(theme.Pad),
+				layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, s.Sub).Layout),
+			)
+		})
+	})(gtx)
+}
+
+func noticeWho(n core.Notice) string {
+	switch by := strings.ToLower(n.ReasonBy); by {
+	case "":
+	case "gpg", "ssh":
+		return "git"
+	default:
+		return by
+	}
+	if n.Kind == core.PushKind {
+		return "git"
+	}
+	for _, w := range strings.FieldsFunc(strings.ToLower(n.Title), func(r rune) bool { return !unicode.IsLetter(r) }) {
+		switch w {
+		case "push", "pushed", "pull", "fetch", "commit", "commits", "rebase", "branch":
+			return "git"
+		case "docker", "container", "image":
+			return "docker"
+		case "github":
+			return w
+		}
+		if core.AgentKind(w).BuiltIn() {
+			return w
+		}
+	}
+	return ""
+}
+
+var offers = map[string]bool{
+	core.SuggestionKind: true, core.StarAskKind: true, core.RollingNoticeKind: true,
+	core.RemEnvUpdateOfferKind: true, core.HelperUpdateKind: true, core.SignedOutKind: true,
+	core.TeamNoticeKind: true, core.FilesWaitNoticeKind: true, core.RestartNoticeKind: true,
+	core.InterruptedNoticeKind: true, core.RemEnvMainLeftKind: true,
+}
+
+func comesBack(n core.Notice, yes int) bool {
+	switch {
+	case n.NoNotNow:
+		return false
+	case n.Remind != nil, offers[n.Kind], secondRemoval(n):
+		return true
+	}
+	return yes >= 0 && !failedNotice(n)
+}
+
+func secondRemoval(n core.Notice) bool {
+	return slices.ContainsFunc(n.Actions, func(a core.NoticeAction) bool {
+		_, terminal := a.Cmd.(core.RemoveInTerminal)
+		return terminal && a.Beside
+	})
 }
 
 func (u *UI) noticeSheet(gtx layout.Context, n core.Notice, b *shipview.NoticeButtons) layout.Dimensions {
@@ -679,6 +819,9 @@ func (u *UI) noticeLookDraw(gtx layout.Context, n core.Notice) layout.Dimensions
 	b := u.noticeButtons(n.ID)
 	switch lookOf(n) {
 	case lookLine:
+		if b.RunCloseY > 0 {
+			return u.noticeFolded(gtx, n, b)
+		}
 		if rows, _ := listOf(n); len(rows) > 0 {
 			return asksheet.ResultFrame(&u.Kit, gtx, u.Area("notice:"+string(n.ID), func(gtx layout.Context) layout.Dimensions {
 				return u.noticeLine(gtx, n, b)
@@ -704,13 +847,37 @@ func (u *UI) noticeLookDraw(gtx layout.Context, n core.Notice) layout.Dimensions
 			return layout.Dimensions{Size: image.Pt(line.Size.X+x.Size.X, max(line.Size.Y, y+x.Size.Y))}
 		}))
 	case lookSheet:
-		return asksheet.Frame(&u.Kit, gtx, u.Area("notice:"+string(n.ID), func(gtx layout.Context) layout.Dimensions {
+		return asksheet.Frame(&u.Kit, gtx, u.sheetArea("notice:"+string(n.ID), func(gtx layout.Context) layout.Dimensions {
 			return u.noticeSheet(gtx, n, b)
 		}))
 	}
 	return u.Surface(gtx, gtx.Dp(theme.RadiusWindow), u.Area("notice:"+string(n.ID), func(gtx layout.Context) layout.Dimensions {
 		return u.notice(gtx, n)
 	}))
+}
+
+func (u *UI) noticeFolded(gtx layout.Context, n core.Notice, b *shipview.NoticeButtons) layout.Dimensions {
+	return u.Surface(gtx, gtx.Dp(theme.RadiusWindow), u.Area("notice:"+string(n.ID), func(gtx layout.Context) layout.Dimensions {
+		dims := asksheet.ResultPad(gtx, func(gtx layout.Context) layout.Dimensions {
+			if rows, _ := listOf(n); len(rows) > 0 {
+				return u.noticeLine(gtx, n, b)
+			}
+			room := noticeXRoom(gtx).Size
+			gtx.Constraints.Max.X = max(gtx.Constraints.Max.X-room.X, 0)
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			line := u.noticeLine(gtx, n, b)
+			return layout.Dimensions{Size: image.Pt(line.Size.X+room.X, max(line.Size.Y, room.Y))}
+		})
+		xgtx := gtx
+		xgtx.Constraints.Min = image.Point{}
+		defer op.Offset(image.Pt(dims.Size.X-gtx.Dp(noticePad.Right)-gtx.Dp(noticeXSize), b.RunCloseY)).Push(gtx.Ops).Pop()
+		u.IconButton(xgtx, &b.Close, "notice-close:"+string(n.ID), u.icons.Close, false, noticeXSize)
+		return dims
+	}))
+}
+
+func noticeXRoom(gtx layout.Context) layout.Dimensions {
+	return layout.Dimensions{Size: image.Pt(gtx.Dp(6)+gtx.Dp(noticeXSize), gtx.Dp(noticeXSize))}
 }
 
 const shortLine = unit.Dp(48)
@@ -795,16 +962,30 @@ func (u *UI) NoticeClicks(n core.Notice, label string) []string {
 	return []string{"notice-action:" + string(n.ID) + ":" + label}
 }
 
+func splitFailure(title string) (what, why string) {
+	what, why, ok := strings.Cut(title, ": ")
+	if !ok || strings.TrimSpace(why) == "" {
+		return title, ""
+	}
+	if !strings.HasPrefix(why, "origin ") {
+		why = uiview.UpperFirst(why)
+	}
+	if !strings.HasSuffix(why, ".") {
+		why += "."
+	}
+	return what, why
+}
+
 func (u *UI) withBodyLine(words layout.Widget, id, body string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(words),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUI, theme.TextSize, theme.TextDim, body)
-					l.MaxLines = 0
-					return u.Area(id, l.Layout)(gtx)
-				})
+				l := u.Label(theme.FontUI, theme.TextSize, theme.TextDim, body)
+				l.MaxLines, l.LineHeightScale = 0, theme.Leading
+				return u.Area(id, l.Layout)(gtx)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: 6}.Layout(gtx, words)
 			}))
 	}
 }
@@ -812,7 +993,7 @@ func (u *UI) withBodyLine(words layout.Widget, id, body string) layout.Widget {
 func (u *UI) withEndsLine(words layout.Widget, id, ends string) layout.Widget {
 	line := func(gtx layout.Context) layout.Dimensions {
 		l := u.Label(theme.FontUI, theme.TextSize, theme.Batch, ends)
-		l.MaxLines = 0
+		l.MaxLines, l.LineHeightScale = 0, theme.Leading
 		return u.Area(id, l.Layout)(gtx)
 	}
 	if words == nil {
@@ -836,7 +1017,7 @@ func (u *UI) withToldLine(words layout.Widget, id string, st core.Status, line s
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					l := u.Label(theme.FontUI, theme.TextSize, theme.Text, line)
-					l.MaxLines = 0
+					l.MaxLines, l.LineHeightScale = 0, theme.Leading
 					return u.Area(id, l.Layout)(gtx)
 				}),
 			)
@@ -852,7 +1033,7 @@ func (u *UI) withToldLine(words layout.Widget, id string, st core.Status, line s
 
 func signsIn(cmd core.Command) bool {
 	switch cmd.(type) {
-	case core.SignInAgain, core.SignInPlan:
+	case core.SignInAgain, core.SignInPlan, core.SignInForStart:
 		return true
 	}
 	return false
@@ -864,4 +1045,21 @@ func (u *UI) noticeFeedbackAbout(n core.Notice) layout.Widget {
 	}
 	fl := *n.Failure
 	return func(gtx layout.Context) layout.Dimensions { return u.FeedbackAbout(gtx, "notice:"+string(n.ID), fl) }
+}
+
+func (u *UI) sheetArea(id string, w layout.Widget) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		hang := image.Pt(gtx.Dp(12), 0)
+		st := op.Offset(image.Pt(-hang.X, 0)).Push(gtx.Ops)
+		dims := u.Area(id, func(gtx layout.Context) layout.Dimensions {
+			in := op.Offset(hang).Push(gtx.Ops)
+			d := w(gtx)
+			in.Pop()
+			d.Size = d.Size.Add(hang)
+			return d
+		})(gtx)
+		st.Pop()
+		dims.Size = dims.Size.Sub(hang)
+		return dims
+	}
 }

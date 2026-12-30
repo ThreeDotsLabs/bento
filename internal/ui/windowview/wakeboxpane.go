@@ -31,6 +31,7 @@ func (k keptTyping) Write(p []byte) error {
 }
 
 func (k keptTyping) SendKey(key.Event, string) (bool, error) { return false, nil }
+func (k keptTyping) EncodeKey(key.Event, string) []byte      { return nil }
 
 func (k keptTyping) Paste(text string) error {
 	k.typed(text)

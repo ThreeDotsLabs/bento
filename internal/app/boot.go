@@ -418,6 +418,7 @@ func (a *App) adoptShellEnv(ctx context.Context) {
 				a.AdoptEnv(env)
 			}
 			a.boot.envPending = false
+			a.lookForBentoCommand()
 		})
 	})
 }

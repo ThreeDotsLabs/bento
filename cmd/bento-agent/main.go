@@ -16,6 +16,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/adapters/boxports"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/httppool"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/gpuprobe"
@@ -25,6 +26,7 @@ import (
 )
 
 func main() {
+	httppool.CheckHealth()
 	name := filepath.Base(os.Args[0])
 	args := os.Args[1:]
 	switch name {

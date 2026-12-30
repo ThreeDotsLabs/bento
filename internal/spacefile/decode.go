@@ -128,6 +128,7 @@ sandbox:
   ports:    [3000, {port: 4321, name: web, keep: true}]
   docker:   none | socket
   allow-sudo: true                                # sudo works in a Docker container (root inside it only)
+  edits-and-commands: ask | allow                 # allow: agents in the sandbox edit files and run commands without asking; space.local.yml only
   git:      read-only | hidden | commit
   worktrees: hidden | read | write                # the other worktrees
   home:     live | none | shared                  # what of ~/.claude (Codex: ~/.codex) the agent gets
@@ -922,6 +923,7 @@ var (
 	netWords         = map[string]core.NetworkMode{"open": core.NetOpen, "no-local": core.NetNoLocal, "host": core.NetHost, "listed": core.NetListed}
 	internetWords    = map[string]core.NetInternet{"every-port": core.InternetEveryPort, "https": core.InternetHTTPS, "listed-addresses": core.InternetListed}
 	netInternetOrder = []string{"listed-addresses", "https", "every-port"}
+	editsWords       = map[string]core.EditsMode{"ask": core.EditsAsk, "allow": core.EditsAllow}
 	gitWords         = map[string]core.GitLevel{"read-only": core.GitReadOnly, "hidden": core.GitHidden, "commit": core.GitCommit}
 	othersWords      = map[string]core.WorktreesMode{"hidden": core.WorktreesHidden, "read": core.WorktreesRead, "write": core.WorktreesWrite}
 	homeWords        = map[string]core.HomeMode{"live": core.HomeLive, "none": core.HomeNone, "shared": core.HomeShared}
@@ -932,7 +934,7 @@ var (
 	deliverWords     = map[string]core.SecretDelivery{"agent": core.DeliverAgent, "all": core.DeliverAll, "services": core.DeliverServices, "tools": core.DeliverTools}
 )
 
-var sandboxKeys = []string{"runs-in", "network", "except", "ports", "docker", "allow-sudo", "git", "worktrees", "home", "skills", "tools", "other-spaces", "image", "agent", "env", "caches", "built-inside", "folders", "secrets", "setup", "services", "limits", "vm", "extras"}
+var sandboxKeys = []string{"runs-in", "network", "except", "ports", "docker", "allow-sudo", "edits-and-commands", "git", "worktrees", "home", "skills", "tools", "other-spaces", "image", "agent", "env", "caches", "built-inside", "folders", "secrets", "setup", "services", "limits", "vm", "extras"}
 
 func (d decoder) otherSpaces(n *yaml.Node) (core.OtherSpaces, error) {
 	var o core.OtherSpaces
@@ -995,6 +997,8 @@ func (d decoder) sandbox(n *yaml.Node) (core.Sandbox, error) {
 			sb.Type, err = one(d, v, "runs-in", typeReadWords, "none", "native", "mac", "docker", "vm")
 		case "allow-sudo":
 			sb.AllowSudo, err = d.boolean(v, "allow-sudo")
+		case "edits-and-commands":
+			sb.Edits, err = one(d, v, "edits-and-commands", editsWords, "ask", "allow")
 		case "network":
 			sb.Network, err = d.network(v)
 		case "except":

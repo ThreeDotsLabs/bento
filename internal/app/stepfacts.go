@@ -368,7 +368,7 @@ func (a *App) pushesOwnBranch(sp core.Space, wt core.Worktree, row core.Approval
 		return false
 	case branch == "main" || branch == "master":
 		return false
-	case wt.PR.Branch.Base != "" && wt.PR.Branch.Base == branch:
+	case wt.PR.Branch.Base != "" && wt.PR.Branch.BaseBranch() == branch:
 		return false
 	case !row.Step.RemoteAsked:
 		return false

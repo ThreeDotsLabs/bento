@@ -73,7 +73,7 @@ type WindowView struct {
 }
 
 type Host interface {
-	FeedbackAbout(gtx layout.Context, id string, fl core.FeedbackFailure) layout.Dimensions
+	FeedbackAboutDo(fl core.FeedbackFailure) func()
 	LiveCard(card core.ApprovalCard) core.ApprovalCard
 	BalloonToastBegin(gtx layout.Context, label string)
 	BalloonButton(gtx layout.Context, c *widget.Clickable, bid, id, label string, primary bool) layout.Dimensions
@@ -112,6 +112,7 @@ type Host interface {
 	BarCard(caller core.ID) (core.ApprovalCard, bool)
 	BarChord() string
 	BarPrimary(paneID core.ID) bool
+	BarTakesReturn(paneID core.ID) bool
 	BatchChip(gtx layout.Context, spaceName string, wt core.Worktree) layout.Dimensions
 	BudgetMenuItem(ag core.Agent) menus.MenuItem
 	BusyButton(gtx layout.Context, c *widget.Clickable, id string, label string, primary bool, busy bool) layout.Dimensions
@@ -119,8 +120,7 @@ type Host interface {
 	CallerOf(card core.ApprovalCard) core.ID
 	CardAskReview(card core.ID) *widget.Clickable
 	CardBatch(card core.ApprovalCard) (threads []core.ID, n int)
-	ShipEditWaits(card core.ApprovalCard) string
-	SayEditWaits(p string)
+	ApproveCard(cmd core.ApproveCard) bool
 	CardCallee(card core.ApprovalCard) string
 	CardDeaf(card core.ApprovalCard, now time.Time) bool
 	CardFootKeys(card core.ID) (n int, main int)
@@ -170,7 +170,9 @@ type Host interface {
 	DirtyRead(wt core.ID) (core.Dirty, bool)
 	DirtyRollup(gtx layout.Context, sp core.Space) layout.Dimensions
 	DisabledButton(gtx layout.Context, id string, label string, why string) layout.Dimensions
+	SmallDisabledButton(gtx layout.Context, id string, label string, why string) layout.Dimensions
 	MoveOutButton(gtx layout.Context, pane core.ID) layout.Dimensions
+	MoveOutItems(pane core.ID) []menus.MenuItem
 	DockHasKeys() bool
 	OverviewHasKeyboard() bool
 	Dot(gtx layout.Context, s core.Status, none bool) layout.Dimensions
@@ -285,6 +287,7 @@ type Host interface {
 	OpenSpaceSettingsRow(sp core.Space, key string)
 	OpenTab(at NewTabPlace, cmd core.NewTab)
 	OutboxBar(ag core.Agent, now time.Time) uiview.SlotView
+	OutboxSays(ag core.Agent, now time.Time) core.OutboxSaid
 	OverviewPanelRight() bool
 	OverviewPanelShown() bool
 	OverviewRecentOpen() bool
@@ -292,6 +295,7 @@ type Host interface {
 	OverviewShipSee(gtx layout.Context, f *OvShipFrame, wt core.Worktree, front core.ApprovalCard, behind bool) (core.Worktree, core.ApprovalCard)
 	OverviewShipViewName(gtx layout.Context, f *OvShipFrame, wt core.Worktree, card core.ApprovalCard, view string) (label string, id string, tip string)
 	PaneLacks(p core.Pane) []restart.Lack
+	RestartWords(lacks []restart.Lack, who string) string
 	PaneMatch(e key.Event, scopes ...keymap.Scope) (keymap.Action, bool)
 	PaneMenu(pane core.Pane) []menus.MenuItem
 	PaneRestartBar(pane core.Pane, ag core.Agent) (uiview.SlotView, bool)
@@ -308,6 +312,9 @@ type Host interface {
 	CommitLink(pane core.ID, hash string) (core.OpenCommit, bool)
 	Peeking() bool
 	Pinch() func() float32
+	TurnBarOf(ag core.Agent) (core.TurnBar, bool)
+	TurnBarView(gtx layout.Context, pane core.Pane, ag core.Agent) uiview.SlotView
+	TurnBarWords(ag core.Agent) string
 	PrAfterBar(pane core.Pane, ag core.Agent, p uiview.PrAfter) uiview.SlotView
 	PrAfterOf(wt core.ID) (uiview.PrAfter, bool)
 	ApprovedPRPreparing(wt core.ID, p uiview.PrAfter) bool
@@ -354,10 +361,10 @@ type Host interface {
 	RenameEditor(gtx layout.Context, id string) layout.Dimensions
 	Renaming(kind uiview.RenameKind, id core.ID) bool
 	ReplyTakesReturn() bool
+	ReplyWaitsForReturn() bool
 	ReplyTerminal(gtx layout.Context, ag core.Agent, focus bool) layout.Dimensions
 	RepoFile(root string) (sandbox.RepoFile, error)
 	RestartChanges(sp core.Space, pane core.Pane, ag core.Agent) []string
-	ResumeTip() string
 	ReviewServer(pane core.ID, name string)
 	RootFocusTag() event.Tag
 	Row(id core.ID) *RowState
@@ -373,7 +380,7 @@ type Host interface {
 	RunCommand(cmd core.Command)
 	TakeCreateTyped(pane core.ID) string
 	SandboxBar(gtx layout.Context, pane core.Pane, r *uiview.PaneRun) uiview.SlotView
-	SandboxPaste(pane core.ID, text string, ctrlV bool, ask func(core.PictureAsk, func(int)), typeText func())
+	SandboxPaste(pane core.ID, text string, ctrlV bool, ask func(core.PictureAsk, func(int)), typeText, nothing func())
 	SandboxState(gtx layout.Context, pane core.Pane) layout.Dimensions
 	DidntStartCard(gtx layout.Context, pane core.Pane, c uiview.DidntStartCard) layout.Dimensions
 	StartToast(gtx layout.Context, pane core.Pane) layout.Dimensions
@@ -467,7 +474,7 @@ type Host interface {
 	UnsendPR(wt core.ID, send uiview.PrSent) (undone bool, copied bool)
 	VimOn() bool
 	WaitWordOf(pane core.ID, k core.WaitKind) string
-	WarningTriangle(gtx layout.Context, size int) layout.Dimensions
+	FailMark(gtx layout.Context, size int) layout.Dimensions
 	WindowFocused() bool
 	WithNetworkShut(gtx layout.Context, v uiview.SlotView, pane core.Pane) uiview.SlotView
 	WorktreeAgent(wt core.ID) (core.Agent, bool)

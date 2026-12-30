@@ -54,7 +54,42 @@ func (s Score) Order() int {
 	if r := s.Mark.Level.Rank(); r > 0 {
 		return r * 1000
 	}
+	if s.Held != nil {
+		return s.Held.Points
+	}
 	return s.Points
+}
+
+type Place struct {
+	Points int
+	Tier   Tier
+}
+
+func (s Score) ListTier() Tier {
+	if s.Held != nil {
+		return s.Held.Tier
+	}
+	return s.Tier
+}
+
+func HoldPlaces(old, now map[string]Score) map[string]Score {
+	if len(old) == 0 {
+		return now
+	}
+	out := make(map[string]Score, len(now))
+	for p, s := range now {
+		if o, ok := old[p]; ok && o.Fold == s.Fold && o.Always == s.Always && o.CopyOf == s.CopyOf {
+			at := Place{Points: o.Points, Tier: o.ListTier()}
+			if o.Held != nil {
+				at = *o.Held
+			}
+			if at != (Place{Points: s.Points, Tier: s.Tier}) {
+				s.Held = &at
+			}
+		}
+		out[p] = s
+	}
+	return out
 }
 
 func NormalWords(by string) string {

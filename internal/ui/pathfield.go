@@ -104,6 +104,14 @@ func (u *UI) SetPicker(p filepick.Picker) { u.picker = p }
 
 func (u *UI) SetPathReads(run func(read func())) { u.pathReads = run }
 
+func (u *UI) ReadBehind(read func()) {
+	if u.pathReads == nil {
+		read()
+		return
+	}
+	u.pathReads(read)
+}
+
 func (u *UI) pathStateOf(ed *widget.Editor) *pathState {
 	if u.pathFields == nil {
 		u.pathFields = map[*widget.Editor]*pathState{}
@@ -116,6 +124,11 @@ func (u *UI) pathStateOf(ed *widget.Editor) *pathState {
 	return st
 }
 
+func (u *UI) pathListOpen(ed *widget.Editor) bool {
+	st := u.pathFields[ed]
+	return st != nil && st.open && len(st.shown) > 0
+}
+
 func (u *UI) pickerWhy() string {
 	if u.picker == nil {
 		return "No file chooser in this window"
@@ -125,7 +138,7 @@ func (u *UI) pickerWhy() string {
 
 func (u *UI) PathRowField(id string, ed *widget.Editor, hint string, o uiview.PathOpts) layout.Widget {
 	o.Row = true
-	return u.PathAround(id, ed, o, u.RowField(id, ed, hint, false))
+	return u.PathAround(id, ed, o, u.RowField(id, ed, hint, kit.FieldCode))
 }
 
 func (u *UI) PathFieldLabelled(id, label string, ed *widget.Editor, hint string, o uiview.PathOpts) layout.Widget {
@@ -151,21 +164,29 @@ func (u *UI) PathAround(id string, ed *widget.Editor, o uiview.PathOpts, field l
 			return u.pathRow(gtx, id, st, o, field, &fieldSize)
 		}
 		var dims layout.Dimensions
-		if note := u.pathNote(id, st); note == nil {
+		if note := u.pathNote(id, st, o); note == nil {
 			dims = row(gtx)
 		} else {
 			dims = layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(row), kit.Vspace(4), layout.Rigid(note))
 		}
 		if st.open && len(st.shown) > 0 {
-			u.pathList(gtx, id, ed, st, fieldSize)
+			u.pathList(gtx, id, ed, st, fieldSize, o.Under)
 		}
 		return dims
 	}
 }
 
-func (u *UI) pathNote(id string, st *pathState) layout.Widget {
+func (u *UI) pathNote(id string, st *pathState, o uiview.PathOpts) layout.Widget {
 	words, area := "", ""
+	if o.Waiting != nil {
+		if st.pick.waiting() {
+			words = pickingWords("Choose…")
+		}
+		o.Waiting(words)
+	}
 	switch {
+	case st.pick.waiting() && o.Waiting != nil:
+		return nil
 	case st.pick.waiting():
 		words, area = pickingWords("Choose…"), "path-picking:"+id
 	case u.picker != nil && u.picker.Why() != "":
@@ -237,7 +258,7 @@ func (u *UI) pathUpdate(gtx layout.Context, id string, ed *widget.Editor, st *pa
 	for i := range st.rows {
 		if i < len(st.shown) && st.rows[i].Clicked(gtx) {
 			u.pathSet(ed, st, st.shown[i])
-			st.open = true
+			st.open = false
 			gtx.Execute(key.FocusCmd{Tag: ed})
 		}
 	}
@@ -316,7 +337,7 @@ func (u *UI) pathKeys(gtx layout.Context) {
 				st.sel = (max(st.sel, 0) - 1 + n) % n
 			case e.Name == key.NameTab || e.Name == key.NameReturn:
 				u.pathSet(ed, st, st.shown[max(st.sel, 0)])
-				st.open = true
+				st.open = e.Name == key.NameTab
 			case e.Name == key.NameEscape:
 				st.open = false
 			}
@@ -341,7 +362,6 @@ func (u *UI) pathRead(st *pathState, dir string) {
 			st.lists[l.dir] = l.entries
 			st.read = nil
 		default:
-			u.WakeAt(u.now.Add(40 * time.Millisecond))
 			return
 		}
 	}
@@ -352,11 +372,7 @@ func (u *UI) pathRead(st *pathState, dir string) {
 	fsys := u.fsys
 	read := func() { ch <- pathListed{dir: dir, entries: listPathDir(fsys, dir)} }
 	st.read, st.readDir = ch, dir
-	if u.pathReads == nil {
-		read()
-	} else {
-		u.pathReads(read)
-	}
+	u.ReadBehind(read)
 	select {
 	case l := <-ch:
 		if st.lists == nil {
@@ -365,7 +381,6 @@ func (u *UI) pathRead(st *pathState, dir string) {
 		st.lists[l.dir] = l.entries
 		st.read = nil
 	default:
-		u.WakeAt(u.now.Add(40 * time.Millisecond))
 	}
 }
 
@@ -499,16 +514,18 @@ func nearestFolder(fsys pathFS, home, text string) string {
 	}
 }
 
-func (u *UI) pathList(gtx layout.Context, id string, ed *widget.Editor, st *pathState, field image.Point) {
+func (u *UI) pathList(gtx layout.Context, id string, ed *widget.Editor, st *pathState, field image.Point, under int) {
 	m := op.Record(gtx.Ops)
 	far := 1 << 20
 	area := clip.Rect{Min: image.Pt(-far, -far), Max: image.Pt(far, far)}.Push(gtx.Ops)
+	pass := pointer.PassOp{}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &st.dismiss)
+	pass.Pop()
 	area.Pop()
 	op.Defer(gtx.Ops, m.Stop())
 
 	m = op.Record(gtx.Ops)
-	op.Offset(image.Pt(0, field.Y+gtx.Dp(2))).Add(gtx.Ops)
+	op.Offset(image.Pt(0, field.Y+under+gtx.Dp(2))).Add(gtx.Ops)
 	rowH := gtx.Dp(theme.MenuRowHeight)
 	gtx.Constraints.Min = image.Point{}
 	gtx.Constraints.Max = image.Pt(field.X, len(st.shown)*rowH+2*gtx.Dp(theme.PadSmall))

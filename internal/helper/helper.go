@@ -104,6 +104,8 @@ type Relay struct {
 	FirstQuitSaid bool
 	NoTray        bool
 	Quitting      func(first bool) error
+	Lid           func(held bool) error
+	AwakeHandOver func(restarting, lid bool) error
 	Tell          func(states []KeptState) error
 	Keys          func(keys KeptKeys) error
 	Allow         func(allowances []remenv.Allowance) error

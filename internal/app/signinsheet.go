@@ -415,14 +415,18 @@ func (a *App) macSignInEnded(r *sheetRun) {
 	gen := r.gen
 	home := a.terminalCodexHome()
 	a.background(func() {
-		ok := codexSignedIn(a.Files, home)
+		hidden, problem := a.codexSignInProblem()
 		email := codexEmail(a.Files, filepath.Join(home, "auth.json"))
 		a.post(func() {
 			if a.signIn != r || r.gen != gen || r.view.State != core.SignInWaiting {
 				return
 			}
-			if !ok {
-				a.stopSignIn(a.clock(), r, "Codex ended without a sign-in · nothing changed")
+			if problem != nil {
+				why := "Codex ended without a sign-in · nothing changed"
+				if hidden {
+					why = problem.Error()
+				}
+				a.stopSignIn(a.clock(), r, why)
 				return
 			}
 			a.signedIn(a.clock(), r, email)
@@ -491,14 +495,14 @@ func (a *App) signInWorks(acc core.Account) error {
 		if read.err != nil || read.trouble != nil || read.reading.SignedIn {
 			return nil
 		}
-		who := acc.Name
-		if acc.ID == core.TerminalAccountID(core.AgentClaude) {
-			who = acc.Agent.Display()
-		}
-		return signInMissing(who + oswords.Say(" isn't signed in on this Mac"))
+		return signInMissing(acc.SignInName() + oswords.Say(" isn't signed in on this Mac"))
 	}
-	if acc.Agent.Name() == string(core.AgentCodex) && acc.Way == core.WayTerminal && !codexSignedIn(a.Files, a.terminalCodexHome()) {
-		return signInMissing("Codex isn't signed in on this Mac")
+	if acc.Agent.Name() == string(core.AgentCodex) && acc.Way == core.WayTerminal {
+		hidden, why := a.codexSignInProblem()
+		if hidden {
+			return signInUnread{why}
+		}
+		return why
 	}
 	return nil
 }
@@ -515,6 +519,7 @@ func (a *App) signedIn(now time.Time, r *sheetRun, email string) {
 	r.view.CloseAt = now.Add(signInDoneFor)
 	a.countSignIn(r)
 	a.apply(now, core.SignInEnded{AccountID: acc.ID, Signed: true})
+	a.ownSignInRead(acc.ID, false)
 	a.signInCame(now)
 	a.signInChanged()
 }
@@ -734,6 +739,8 @@ func (a *App) sweepSignInDirs() {
 		}
 	}
 }
+
+type signInUnread struct{ error }
 
 type signInMissing string
 

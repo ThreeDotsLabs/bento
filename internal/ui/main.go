@@ -985,6 +985,9 @@ type paneView struct {
 	focus       widget.Clickable
 	newAgent    widget.Clickable
 	newShell    widget.Clickable
+	newWorktree widget.Clickable
+	emptyOf     core.ID
+	emptyAt     time.Time
 	dividers    map[string]*paneDivider
 	rects       map[core.ID]image.Rectangle
 	rectsTab    core.ID
@@ -1058,15 +1061,11 @@ func (v *paneView) layout(u *UI, a *tabArea) layout.Widget {
 			return u.layoutCommitTab(gtx, h.worktree(), pane)
 		}
 		if pane.Kind == core.PaneSandboxes {
-			return layout.UniformInset(theme.Pad*2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.SandboxesPage(gtx, pane)
-			})
+			return u.SandboxesPage(gtx, pane)
 		}
 		if pane.Kind == core.PanePerf {
 			u.perfTab.InTab = true
-			return layout.UniformInset(theme.Pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.LayoutPerf(gtx, &u.perfTab)
-			})
+			return u.LayoutPerf(kit.OnPane(gtx), &u.perfTab)
 		}
 		if pane.Kind == core.PaneUsage {
 			return u.layoutUsageTab(gtx)
@@ -1089,7 +1088,9 @@ func (v *paneView) layout(u *UI, a *tabArea) layout.Widget {
 			} else {
 				a.noteShownTab(tab.ID)
 			}
-			return u.LayoutShipTab(gtx, h.worktree(), tab)
+			dims := u.LayoutShipTab(gtx, h.worktree(), tab)
+			u.shipCardDrawn(a, dims.Size)
+			return dims
 		}
 		a.autoFocus(u, gtx, h, tab, pane)
 		return v.layoutPanes(u, a, h, gtx, tab)
@@ -1110,6 +1111,26 @@ func (v *paneView) layoutEmpty(u *UI, gtx layout.Context) layout.Dimensions {
 	if hasWorktree && v.newShell.Clicked(gtx) {
 		u.newShellTab(wt, u.activeTabIn(wt))
 	}
+	sp, _ := u.state.Space(u.state.ActiveSpaceID)
+	if hasWorktree && v.emptyOf != wt.ID {
+		v.emptyOf, v.emptyAt = wt.ID, gtx.Now
+	}
+	for sp.FirstSheet != "" && gtx.Now.Sub(v.emptyAt) < startReturnGuard {
+		if _, ok := gtx.Event(key.Filter{Focus: &v.newWorktree, Name: key.NameReturn}); !ok {
+			break
+		}
+	}
+	if hasWorktree && v.newWorktree.Clicked(gtx) {
+		if sp.NoGit {
+			u.openNewWorktree(sp.ID)
+		} else {
+			u.newWorktreeKey(sp, true)
+		}
+	}
+	if hasWorktree && u.focusArea == uiview.AreaPane && u.Modal() == "" {
+		u.KeyboardComes(gtx, "empty", string(wt.ID), &v.newWorktree)
+		u.TabFollows(&v.newShell, bubbleRegion)
+	}
 	return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeTitle, theme.TextDim, "No agent session open").Layout),
@@ -1120,8 +1141,16 @@ func (v *paneView) layoutEmpty(u *UI, gtx layout.Context) layout.Dimensions {
 				}
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						sp, _ := u.state.Space(u.state.ActiveSpaceID)
-						return u.Button(gtx, &v.newAgent, "btn:new-agent-tab-empty", u.NewAgentTabLabel(sp), true)
+						if sp.NoGit {
+							return u.Button(gtx, &v.newWorktree, "btn:new-task-empty", core.NewTaskLabel, true)
+						}
+						kind := kit.ButtonPrimary
+						return u.ButtonWith(gtx, &v.newWorktree, "btn:new-worktree-empty", kind, kit.ButtonRegular,
+							chordContent(u, emptyNewWorktree, u.Hint(keymap.NewWorktree), kind))
+					}),
+					kit.Hspace(theme.Pad),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.Button(gtx, &v.newAgent, "btn:new-agent-tab-empty", u.NewAgentTabLabel(sp), false)
 					}),
 					kit.Hspace(theme.Pad),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1132,6 +1161,8 @@ func (v *paneView) layoutEmpty(u *UI, gtx layout.Context) layout.Dimensions {
 		)
 	})
 }
+
+const emptyNewWorktree = "New Worktree…"
 
 func (a *tabArea) autoFocus(u *UI, gtx layout.Context, h areaHome, tab core.Tab, pane core.Pane) {
 	if u.Modal() != "" {
@@ -1315,7 +1346,7 @@ func (v *tabsView) tabCloseFace(u *UI, gtx layout.Context, st *windowview.RowSta
 func init() {
 	asksheet.HeadIcon = func(gtx layout.Context, a *asksheet.Ask, side int) bool {
 		who := strings.ToLower(a.Title)
-		if strings.HasPrefix(who, "the concierge ") {
+		if a.Concierge || !a.Own && strings.HasPrefix(who, "the concierge ") {
 			kit.FillRoundRectAt(gtx, image.Rect(0, 0, side, side), color.NRGBA{R: 0x14, G: 0x16, B: 0x1a, A: 0xff}, side*24/100)
 			in := side * 20 / 100
 			t := op.Offset(image.Pt(in, in)).Push(gtx.Ops)
@@ -1323,7 +1354,15 @@ func init() {
 			t.Pop()
 			return true
 		}
-		if kind, ok := askerKind(a.Title); ok {
+		if tool, ok := toolMarks[a.Who]; ok {
+			agentTile(gtx, tool, side)
+			return true
+		}
+		if kind := core.AgentKind(a.Who); a.Who != "" && kind.BuiltIn() {
+			agentTile(gtx, agentMarkOf(kind, ""), side)
+			return true
+		}
+		if kind, ok := askerKind(a.Title); ok && !a.Own {
 			agentTile(gtx, agentMarkOf(kind, ""), side)
 			return true
 		}

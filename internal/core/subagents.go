@@ -52,6 +52,8 @@ func SubagentLinesChangeAt(subs []Subagent, now time.Time) time.Time {
 	return at
 }
 
+const ShellUnread = "(a command bento could not read)"
+
 func ShellLines(commands []string) []string {
 	if len(commands) == 0 {
 		return nil
@@ -59,7 +61,7 @@ func ShellLines(commands []string) []string {
 	lines := make([]string, 0, len(commands))
 	for _, c := range commands {
 		if c == "" {
-			c = "(a command bento could not read)"
+			c = ShellUnread
 		}
 		lines = append(lines, c)
 	}

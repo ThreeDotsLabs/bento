@@ -106,7 +106,7 @@ func FolderReadsTitle(n int) string {
 func FolderReadRelative(typed string) string { return typed + " is relative: write it from ~ or /" }
 
 func FolderReadNotThere(shown, nearest string) string {
-	return FolderMissing(shown) + ": the nearest folder that does is " + nearest
+	return FolderMissing(shown) + ": the nearest folder above it is " + nearest
 }
 
 const FolderReadWhereAsked = "the folder you type or choose on the card, and the folders inside it"

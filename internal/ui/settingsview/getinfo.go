@@ -9,6 +9,23 @@ import (
 )
 
 func CommandSummary(pane core.Pane) string {
+	words := CommandWords(pane)
+	if len(pane.Started) == 0 || pane.StartErrorAttach || pane.StartError != "" {
+		return words
+	}
+	servers := 0
+	for _, x := range pane.MCP {
+		if r := mcp.Route(x.Route); r != mcp.Off && r != mcp.NotHere {
+			servers++
+		}
+	}
+	if servers > 0 {
+		words += ", " + kit.Plural(servers, "MCP server", "MCP servers")
+	}
+	return words
+}
+
+func CommandWords(pane core.Pane) string {
 	if pane.StartErrorAttach {
 		return "not attached: " + pane.StartError
 	}
@@ -31,15 +48,5 @@ func CommandSummary(pane core.Pane) string {
 			flags++
 		}
 	}
-	parts := []string{program, kit.Plural(flags, "flag", "flags")}
-	servers := 0
-	for _, x := range pane.MCP {
-		if r := mcp.Route(x.Route); r != mcp.Off && r != mcp.NotHere {
-			servers++
-		}
-	}
-	if servers > 0 {
-		parts = append(parts, kit.Plural(servers, "MCP server", "MCP servers"))
-	}
-	return strings.Join(parts, " · ")
+	return program + ", " + kit.Plural(flags, "flag", "flags")
 }

@@ -104,12 +104,10 @@ func (c *Client) GraphQL(ctx context.Context, query string, vars map[string]any,
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	start := time.Now()
-	resp, err := c.http().Do(req)
-	if err != nil {
+	resp, raw, err := forge.Exchange(c.http(), forge.ReadsOnly(req, query), 32<<20)
+	if resp == nil {
 		return unreached(ctx, c.Machine, err, start)
 	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if resp.StatusCode == http.StatusUnauthorized {
 		return forge.ErrUnauthorized
 	}
@@ -170,12 +168,10 @@ func (c *Client) REST(ctx context.Context, method, path string, body any, out an
 		req.Header.Set("Content-Type", "application/json")
 	}
 	start := time.Now()
-	resp, err := c.http().Do(req)
-	if err != nil {
+	resp, raw, err := forge.Exchange(c.http(), req, 32<<20)
+	if resp == nil {
 		return 0, unreached(ctx, c.Machine, err, start)
 	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if resp.StatusCode == http.StatusUnauthorized {
 		return resp.StatusCode, forge.ErrUnauthorized
 	}

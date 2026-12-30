@@ -159,12 +159,16 @@ func (u *UI) BranchReviewed(wt core.Worktree) (reviewed, total int, ok bool) {
 	if u.branches == nil {
 		return 0, 0, false
 	}
-	ch, ok := u.branches.BranchChanges(wt.ID)
+	ch, ok := u.branches.BranchChanges(wt.ID, core.BranchCommitted)
 	if !ok {
 		return 0, 0, false
 	}
+	src := uiview.FileSource{Branch: true, List: core.BranchCommitted}
+	ins, _ := u.branches.BranchInsights(wt.ID, core.BranchCommitted)
+	var marks uiview.TreeMarks
+	marks.Read(wt, src, nil)
 	for _, f := range ch.Files {
-		if wt.Review.Mark(uiview.BranchFileKey(f.Path), "") == core.Reviewed {
+		if h := ins.Hashes[f.Path]; marks.Mark(f.Path, h, src.ContentOf(ch, f, h)) == core.Reviewed {
 			reviewed++
 		}
 	}
@@ -183,7 +187,7 @@ func (u *UI) FillCreatePR(f *shipview.PrForm, wt core.Worktree, info forge.Creat
 		return
 	}
 	f.Base.SetText(info.Base)
-	if b := shipview.PrBase(wt.PR.Branch.Base); b != "" && b != wt.Branch {
+	if b := wt.PR.Branch.BaseBranch(); b != "" && b != wt.Branch {
 		f.Base.SetText(b)
 	}
 }
@@ -202,8 +206,7 @@ func (u *UI) noteLoginWindow() {
 }
 
 func loginWhy() string {
-	return oswords.Say("Enter this code on GitHub to sign bento in. GitHub asks to let bento reach your repositories, private ones too: bento reads, opens and merges pull requests there, and pushes where git on this Mac has no password. Agents never see the token; it stays in the ") +
-		oswords.Keyring() + " until you sign out in Settings › GitHub."
+	return oswords.Say("Enter this code on GitHub to sign bento in. GitHub asks to let bento reach your repositories, private ones too: bento reads, opens and merges pull requests there, and pushes where git on this Mac has no password. Agents never see the token; it stays in the Keychain until you sign out in Settings › GitHub.")
 }
 
 func more(n int, one, many string) string {
@@ -246,6 +249,7 @@ func (u *UI) createPRBody(gtx layout.Context) layout.Dimensions {
 }
 
 func (u *UI) StackParent(wt core.ID, base string) (parent, top forge.PR, why string, ok bool) {
+	base = strings.TrimPrefix(base, "origin/")
 	if u.pulls == nil {
 		return forge.PR{}, forge.PR{}, "", false
 	}
@@ -382,7 +386,7 @@ func (u *UI) loginBody(gtx layout.Context) layout.Dimensions {
 			kit.Vspace(8),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.Link(gtx, &d.pr.CopyCode, "github-login:copy", "Copy code")
+					return u.SmallButton(gtx, &d.pr.CopyCode, "github-login:copy", "Copy Code", false)
 				})
 			}),
 			kit.Vspace(12),

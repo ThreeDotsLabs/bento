@@ -27,7 +27,7 @@ func permRowPadY(k uiview.PermElemKind) unit.Dp {
 
 func permFamily(k uiview.PermElemKind) int {
 	switch k {
-	case ElemDefault, ElemAll, ElemGroup, ElemTool:
+	case ElemDefault, ElemAll, ElemGroup, ElemTool, elemToolsMore:
 		return 1
 	case elemWho:
 		return 2
@@ -54,7 +54,7 @@ func permWells(elems []uiview.PermElem) []int {
 		fresh := i == 0 || wells[i-1] == 0 || permFamily(elems[i-1].Kind) != f
 		if !fresh {
 			prev := elems[i-1].Kind
-			fresh = prev == ElemAll || e.Kind == ElemAll || e.Kind == ElemGroup && prev == ElemTool
+			fresh = e.Kind == ElemAll || e.Kind == ElemGroup && prev == ElemTool
 		}
 		if fresh {
 			n++
@@ -100,25 +100,34 @@ func permNameCol(gtx layout.Context) int {
 
 func (u *SettingsView) permsPanesGrouped(gtx layout.Context, list, pane layout.Widget) layout.Dimensions {
 	size := gtx.Constraints.Max
-	w := gtx.Dp(permsListWidth)
-	r := gtx.Dp(theme.RadiusGroup)
 	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints = layout.Exact(image.Pt(w, size.Y))
-			kit.FillRoundRect(gtx, image.Pt(w, size.Y), theme.Surface, r)
-			defer clip.UniformRRect(image.Rectangle{Max: image.Pt(w, size.Y)}, r).Push(gtx.Ops).Pop()
-			return list(gtx)
+			return u.permsListWell(gtx, image.Pt(gtx.Dp(permsListWidth), size.Y), list)
 		}),
 		kit.Hspace(permsPaneGap),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			g := gtx.Dp(permsPaneGutter)
-			gtx.Constraints.Max.X += g
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			d := pane(gtx)
-			d.Size.X -= g
-			return d
-		}),
+		layout.Flexed(1, u.permsPaneInMargin(pane)),
 	)
+}
+
+func (u *SettingsView) permsListWell(gtx layout.Context, size image.Point, list layout.Widget) layout.Dimensions {
+	r := gtx.Dp(theme.RadiusGroup)
+	gtx.Constraints = layout.Exact(size)
+	kit.FillRoundRect(gtx, size, theme.Surface, r)
+	defer clip.UniformRRect(image.Rectangle{Max: size}, r).Push(gtx.Ops).Pop()
+	return u.Area("perms-list", func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: 6, Bottom: 6}.Layout(gtx, list)
+	})(gtx)
+}
+
+func (u *SettingsView) permsPaneInMargin(pane layout.Widget) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		g := gtx.Dp(permsPaneGutter)
+		gtx.Constraints.Max.X += g
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		d := pane(gtx)
+		d.Size.X -= g
+		return d
+	}
 }
 
 func (u *SettingsView) permInWell(gtx layout.Context, part wellPart, keyed bool, w layout.Widget) layout.Dimensions {
@@ -135,8 +144,16 @@ func (u *SettingsView) permInWell(gtx layout.Context, part wellPart, keyed bool,
 	})
 }
 
+func inPage(gtx layout.Context, w layout.Widget) layout.Dimensions {
+	return layout.Inset{Right: pageSide - pageWall, Bottom: pageUnder}.Layout(gtx, w)
+}
+
 const (
-	pageLeft       unit.Dp = 24
-	pageTop        unit.Dp = 18
-	pageTableRight unit.Dp = 36
+	pageSide   unit.Dp = 24
+	pageTop    unit.Dp = 18
+	pageNameH  unit.Dp = 28
+	pageUnder  unit.Dp = 16
+	pageEnd    unit.Dp = 24
+	pageWall   unit.Dp = 2
+	pageGutter unit.Dp = 12
 )

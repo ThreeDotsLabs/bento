@@ -19,7 +19,7 @@ func (s *Session) PixelSize() (w, h int) {
 
 func (s *Session) Screen() Screen { return s.screen(0) }
 
-const KeptScrollback = 2000
+const KeptScrollback = 100000
 
 func (s *Session) KeptScreen() Screen {
 	s.mu.Lock()

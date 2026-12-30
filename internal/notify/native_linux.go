@@ -166,4 +166,8 @@ func (n *NativeToaster) failed(t Toast, err error) {
 	}
 }
 
-func (*NativeToaster) Permission() Permission { return PermissionGranted }
+func (*NativeToaster) Permission() Permission { return PermissionNotNeeded }
+
+func (*NativeToaster) PermissionWhy() string { return "" }
+
+func (*NativeToaster) Ask() {}

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"sync"
 
 	"gioui.org/f32"
@@ -28,6 +29,9 @@ type finderDrops struct {
 	target     fileDrop
 	targetHost string
 	at         f32.Point
+	look       func(paths []string, then func(folder bool))
+	noFolder   bool
+	unasked    bool
 	field      string
 	dropped    map[string]string
 }
@@ -66,8 +70,11 @@ func (u *UI) FinderDrag(kind int, paths []string, mods key.Modifiers) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.kind, f.mods = kind, mods
-	if paths != nil {
-		f.paths = paths
+	if paths != nil && !slices.Equal(paths, f.paths) {
+		f.paths, f.noFolder = paths, false
+		if f.look != nil {
+			f.look(paths, func(folder bool) { f.looked(paths, folder) })
+		}
 	}
 	if kind == FinderDrop {
 		f.drop = true
@@ -78,7 +85,49 @@ func (u *UI) FinderDrag(kind int, paths []string, mods key.Modifiers) int {
 	if f.invalidate != nil {
 		f.invalidate()
 	}
+	if f.onWindow() && kind != FinderDragLeave {
+		if f.noFolder && f.unasked {
+			return 0
+		}
+		return 1
+	}
 	return f.answer
+}
+
+func (f *finderDrops) looked(paths []string, folder bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if slices.Equal(paths, f.paths) {
+		f.noFolder = !folder
+	}
+}
+
+func (u *UI) SetFinderLook(look func(paths []string, then func(folder bool))) {
+	u.finder.mu.Lock()
+	defer u.finder.mu.Unlock()
+	u.finder.look = look
+}
+
+func (u *UI) projectAsked() (d *dialogState, asked bool) {
+	switch {
+	case u.dialog.kind == uiview.DialogNewSpace:
+		return u.dialog, true
+	case !u.startShows() || u.Modal() != "":
+		return nil, false
+	case u.startNoAgent():
+		return nil, true
+	}
+	return u.startDraft(), true
+}
+
+func (f *finderDrops) onWindow() bool {
+	return f.field == "" && !f.target.ok && f.target.why == ""
+}
+
+func (u *UI) FilesDropped() bool {
+	u.finder.mu.Lock()
+	defer u.finder.mu.Unlock()
+	return u.finder.drop && (!u.finder.noFolder || u.startShows())
 }
 
 func (u *UI) SetFinderInvalidate(f func()) {
@@ -122,14 +171,22 @@ func (u *UI) finderLeft(host string) {
 
 func (u *UI) finderTick() {
 	f := &u.finder
+	form, asked := u.projectAsked()
 	f.mu.Lock()
+	f.unasked = !asked
 	if !f.drop {
 		f.mu.Unlock()
 		return
 	}
 	t, paths, move := f.target, f.paths, f.mods.Contain(keymap.Shortcut())
-	field := f.field
+	field, onWindow, noFolder := f.field, f.onWindow(), f.noFolder
 	f.drop, f.kind, f.target, f.answer, f.paths, f.field = false, FinderDragLeave, fileDrop{}, 0, nil, ""
+	if field == projectDropKey && (len(paths) > 1 || form == nil) {
+		field, onWindow = "", true
+	}
+	if onWindow && noFolder && form != nil {
+		field = projectDropKey
+	}
 	if field != "" && len(paths) > 0 {
 		if f.dropped == nil {
 			f.dropped = map[string]string{}
@@ -140,6 +197,10 @@ func (u *UI) finderTick() {
 		return
 	}
 	f.mu.Unlock()
+	if onWindow && len(paths) > 0 {
+		u.sink.Push(core.AddDropped{Paths: paths, Behind: u.Modal() != "", Asked: asked})
+		return
+	}
 	if !t.ok || len(paths) == 0 {
 		return
 	}

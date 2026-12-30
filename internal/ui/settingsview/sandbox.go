@@ -32,7 +32,7 @@ type SandboxSource interface {
 	TestSecret(spaceID core.ID, s core.Secret, approved map[string]bool)
 	SandboxCaches(spaceID core.ID) ([]caches.Found, []caches.Folder)
 	SandboxServices(spaceID core.ID) []sandbox.ServiceStatus
-	PasteInTab(paneID core.ID, text string, ctrlV bool, ask func(core.PictureAsk, func(int)), typeText func())
+	PasteInTab(paneID core.ID, text string, ctrlV bool, ask func(core.PictureAsk, func(int)), typeText, nothing func())
 	RepoSandbox(root string) (sandbox.RepoFile, error)
 	SpaceWorktree(root string) (w spacefile.Worktree, mine bool, err error)
 	SandboxDisk() sandbox.DiskState
@@ -101,6 +101,7 @@ func NewSandboxIcons() uiview.SandboxIcons {
 			sandbox.OptSetup:     kit.MustIcon(icons.ActionSettingsApplications),
 			sandbox.OptExtras:    kit.MustIcon(icons.HardwareMemory),
 			sandbox.OptGPU:       kit.MustIcon(icons.HardwareDeveloperBoard),
+			sandbox.OptEdits:     kit.MustIcon(icons.ImageEdit),
 			sandbox.OptSudo:      kit.MustIcon(icons.ActionSupervisorAccount),
 		},
 		Check:  kit.MustIcon(icons.NavigationCheck),
@@ -150,6 +151,16 @@ func (u *SettingsView) TypeState(t core.SandboxType) (selectable bool, status st
 	return false, "Not available", theme.TextDim
 }
 
+func (f *SandboxForm) room(t core.SandboxType) *lateRoom {
+	if f.rooms == nil {
+		f.rooms = map[core.SandboxType]*lateRoom{}
+	}
+	if f.rooms[t] == nil {
+		f.rooms[t] = &lateRoom{}
+	}
+	return f.rooms[t]
+}
+
 func engineProblem(det detect.Detection) string {
 	for _, e := range det.Engines {
 		if e.TooOld {
@@ -158,7 +169,7 @@ func engineProblem(det detect.Detection) string {
 	}
 	for _, e := range det.Engines {
 		if !e.Running {
-			return e.Name + " isn't running"
+			return e.DownWords()
 		}
 	}
 	if len(det.Engines) == 0 {
@@ -168,6 +179,7 @@ func engineProblem(det detect.Detection) string {
 }
 
 type SandboxForm struct {
+	rooms      map[core.SandboxType]*lateRoom
 	Sb         core.Sandbox
 	spaceID    core.ID
 	vm         vmForm
@@ -643,9 +655,9 @@ func (u *SettingsView) Scrolled(gtx layout.Context, l *widget.List, w layout.Wid
 func (u *SettingsView) availability(o sandbox.Option, c sandbox.Cell) layout.Widget {
 	switch c.Avail {
 	case sandbox.SafeByDefault:
-		return u.Area("sandbox-safe:"+string(o), u.Label(theme.FontUI, theme.TextSizeSmall, uiview.SbGreen(), "Safe by default · "+c.Text).Layout)
+		return u.Area("sandbox-safe:"+string(o), u.NoteColour("Safe by default · "+c.Text, uiview.SbGreen()))
 	case sandbox.NotAvailable:
-		return u.Area("sandbox-unavailable:"+string(o), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Not available · "+c.Text).Layout)
+		return u.Area("sandbox-unavailable:"+string(o), u.NoteColour("Not available · "+c.Text, theme.TextDim))
 	}
 	return func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }
 }

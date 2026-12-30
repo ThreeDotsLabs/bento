@@ -1929,7 +1929,7 @@ func (b *OvBoard) nameCell(u *WindowView, gtx layout.Context, h ovHeadRow, nameW
 		kit.Hspace(10),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = 0
-			l := u.Label(theme.FontMono, theme.TextSizeNote, theme.TextFaint, h.where)
+			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextFaint, h.where)
 			l.MaxLines = 1
 			return u.Area(h.whereLabel, l.Layout)(gtx)
 		}),
@@ -2038,6 +2038,8 @@ func tileWord(u *WindowView, s *OvShown, now time.Time) (string, kit.Colour) {
 			word = core.WaitWord(core.WaitRead)
 		case t.For != core.WaitNone:
 			word = u.WaitWordOf(s.It.PaneID, t.For)
+		case s.stuck != "":
+			word = s.stuck
 		case word == core.VerdictAsks:
 			word = core.WaitWord(core.WaitQuestion)
 		}
@@ -2095,6 +2097,8 @@ func (b *OvBoard) nowLine(u *WindowView, s *OvShown, now time.Time) (string, kit
 		return OvStatusWords(s, now), theme.Mix(theme.Text, theme.StatusColor(core.Blocked), 0.6)
 	case t.Kind == core.TurnAsk && t.Read:
 		return u.mcpWords(s.It.PaneID), theme.Mix(theme.Text, theme.StatusColor(core.Blocked), 0.6)
+	case t.Kind == core.TurnAsk && s.stuck != "":
+		return OvStatusWords(s, now), theme.Mix(theme.Text, theme.StatusColor(core.Blocked), 0.6)
 	case t.Kind == core.TurnAsk:
 		return ag.LeftLine, theme.Mix(theme.Text, theme.StatusColor(core.Blocked), 0.6)
 	case t.Kind == core.TurnResult && ag.LeftLine != "":

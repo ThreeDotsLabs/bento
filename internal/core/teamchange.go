@@ -359,9 +359,22 @@ func (a *applier) applyTeam(cmd Command) error {
 			return NotFoundError{"space", c.SpaceID}
 		}
 		if maps.Equal(sp.Own, c.Values) {
+			a.same = true
 			return nil
 		}
 		sp.Own = maps.Clone(c.Values)
+		return nil
+	case SetAllowGiven:
+		sp := a.s.space(c.SpaceID)
+		if sp == nil {
+			return NotFoundError{"space", c.SpaceID}
+		}
+		if c.Given == nil {
+			sp.AllowGiven = nil
+			return nil
+		}
+		given := *c.Given
+		sp.AllowGiven = &given
 		return nil
 	case KeepRecordsSince:
 		if a.s.Sandboxing.RecordsSince.IsZero() {

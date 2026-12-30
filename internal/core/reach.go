@@ -464,13 +464,6 @@ func ReachToolWords(f ReachFact) string {
 	return "not reached since " + ReachClock(f.Since)
 }
 
-func ReachOutboxWords(n int, name string) string {
-	if n == 1 {
-		return "1 prompt waits for " + name
-	}
-	return fmt.Sprintf("%d prompts wait for %s", n, name)
-}
-
 func CantReachWords(name string, since, next, now time.Time) string {
 	if since.IsZero() {
 		return "can't reach " + name + " · trying again"

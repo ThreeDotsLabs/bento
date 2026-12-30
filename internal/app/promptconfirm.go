@@ -40,6 +40,10 @@ func (a *App) promptNotTyped(s *session, u *unconfirmedPrompt) {
 
 func (a *App) checkPromptConfirmed(now time.Time, ev agent.Event) {
 	s := a.sessions.get(ev.PaneID)
+	if s != nil && s.unconfirmed != nil && ev.StopRefused {
+		s.unconfirmed = nil
+		return
+	}
 	if s == nil || s.unconfirmed == nil || ev.Hook != agent.HookUserPromptSubmit || ev.AgentID != "" || agent.TaskNotice(ev) {
 		return
 	}
@@ -67,6 +71,7 @@ func (a *App) tickUnconfirmed(now time.Time) {
 		a.apply(now, core.AddNotice{Notice: core.Notice{
 			Title:      "Not sure " + agentName(ag) + " in " + sp.Name + " / " + wt.DisplayName() + " got the message",
 			Body:       "bento typed \"" + messageGist(u.text) + "\" and pressed " + core.ReturnKey() + ", but " + agentName(ag) + " didn't say it started on it. If the message still stands in its input, press " + core.ReturnKey() + " there.",
+			Kind:       core.NotSureNoticeKind,
 			WorktreeID: wt.ID,
 			Actions:    []core.NoticeAction{{Label: "Show Tab", Cmd: core.FocusAgent{ID: ag.ID}}},
 		}})

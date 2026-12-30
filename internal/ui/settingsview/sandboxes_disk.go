@@ -19,14 +19,23 @@ import (
 const (
 	sbSizeCol     unit.Dp = 80
 	sbButtonCol   unit.Dp = 120
+	sbPartIn      unit.Dp = 18
 	sbDiskNameMax unit.Dp = 280
 )
 
 func (u *SettingsView) diskRow(id, name string, what layout.Widget, size string, buttons layout.Widget) layout.Widget {
+	return u.diskRowIn(id, name, 0, what, size, buttons)
+}
+
+func (u *SettingsView) diskPart(id, name string, what layout.Widget, size string, buttons layout.Widget) layout.Widget {
+	return u.diskRowIn(id, name, sbPartIn, what, size, buttons)
+}
+
+func (u *SettingsView) diskRowIn(id, name string, in unit.Dp, what layout.Widget, size string, buttons layout.Widget) layout.Widget {
 	nameCol := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		w := min(max(u.SbxPage.diskNameW+gtx.Dp(12), gtx.Dp(sbNameCol)), gtx.Dp(sbDiskNameMax), gtx.Constraints.Max.X)
 		gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-		return layout.Inset{Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: in, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			l := u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, name)
 			l.MaxLines = 1
 			d := u.firstLineInMiddle(gtx, theme.FontUIMedium, theme.TextSize, u.Area("disk-name:"+id, l.Layout))
@@ -123,10 +132,14 @@ func (u *SettingsView) diskRows(gtx layout.Context, v *SandboxesView) []layout.W
 	}
 	v.diskNameW = 0
 	for _, n := range names {
+		in := 0
+		if n == "bento's image" || n == "Unused in Docker" {
+			in = gtx.Dp(sbPartIn)
+		}
 		m := op.Record(gtx.Ops)
 		g := gtx
 		g.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
-		v.diskNameW = max(v.diskNameW, u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, n).Layout(g).Size.X)
+		v.diskNameW = max(v.diskNameW, in+u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, n).Layout(g).Size.X)
 		m.Stop()
 	}
 	out := u.imageDiskRows(gtx, &v.disk)
@@ -155,7 +168,7 @@ func (u *SettingsView) imageDiskRows(gtx layout.Context, s *sandboxSettings) []l
 	st := u.Sandbox().SandboxDisk()
 	r := st.Report
 	logButton := func(gtx layout.Context) layout.Dimensions {
-		return u.SmallButton(gtx, &s.buildLog, "btn:sandbox-image-log", map[bool]string{false: "Show the Log", true: "Hide the Log"}[s.logOpen], false)
+		return u.Button(gtx, &s.buildLog, "btn:sandbox-image-log", map[bool]string{false: "Show the Whole Log", true: "Hide the Log"}[s.logOpen], false)
 	}
 	var what layout.Widget
 	var size string
@@ -176,14 +189,14 @@ func (u *SettingsView) imageDiskRows(gtx layout.Context, s *sandboxSettings) []l
 		size = bytesText(r.Image.Size)
 		if st.Doing == "" {
 			buttons = func(gtx layout.Context) layout.Dimensions {
-				return u.SmallButton(gtx, &s.rebuild, "btn:sandbox-image-build", "Rebuild", false)
+				return u.Button(gtx, &s.rebuild, "btn:sandbox-image-build", "Rebuild", false)
 			}
 		}
 	default:
 		what = u.dimWords("sandbox-image", "Not built yet: the first sandboxed start builds it, or build it now.")
 		if st.Doing == "" {
 			buttons = func(gtx layout.Context) layout.Dimensions {
-				return u.SmallButton(gtx, &s.rebuild, "btn:sandbox-image-build", "Build Now", false)
+				return u.Button(gtx, &s.rebuild, "btn:sandbox-image-build", "Build Now", false)
 			}
 		}
 	}
@@ -194,26 +207,28 @@ func (u *SettingsView) imageDiskRows(gtx layout.Context, s *sandboxSettings) []l
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(words),
 				kit.Vspace(4),
-				layout.Rigid(u.Area("sandbox-disk-problem", u.Said(theme.TextSizeNote, theme.Text, "✕ "+st.Problem, "sandbox-disk-problem-said", 0))))
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.StepBefore(gtx, "sandbox-disk-problem", kit.StepFailed, u.Area("sandbox-disk-problem", u.Said(theme.TextSizeNote, theme.Text, st.Problem, "sandbox-disk-problem-said", 0)))
+				}))
 		}
 		if st.Log != "" {
 			rebuild := buttons
 			buttons = smallButtons(logButton, rebuild)
 		}
 	}
-	out := []layout.Widget{u.diskRow("image", "bento's image", what, size, buttons)}
+	image := []layout.Widget{u.diskPart("image", "bento's image", what, size, buttons)}
 	if s.logOpen && st.Log != "" {
 		ended := st.Doing == ""
 		o := uiview.Output{Text: st.Log, Failed: ended && st.BuildFailed, Ended: ended}
 		if ended {
 			o.Open = &core.OpenOutputTab{Name: "bento's image build", Text: st.Log}
 		}
-		out = append(out, func(gtx layout.Context) layout.Dimensions {
+		image = append(image, func(gtx layout.Context) layout.Dimensions {
 			return u.outputBox(gtx, "sandbox-image-log-text", o, &s.logOut)
 		})
 	}
 	if st.At.IsZero() {
-		return out
+		return image
 	}
 	var counts []string
 	count := func(n int, one, many string) {
@@ -224,36 +239,41 @@ func (u *SettingsView) imageDiskRows(gtx layout.Context, s *sandboxSettings) []l
 	count(len(r.Images), "image", "images")
 	count(len(r.Volumes), "volume", "volumes")
 	count(len(r.Containers), "container", "containers")
+	var out []layout.Widget
 	if len(counts) > 0 {
-		out = append(out, u.diskRow("docker", "Docker", u.dimWords("sandbox-disk", strings.Join(counts, " · ")), bytesText(r.Size(r.Images, r.Volumes)), nil))
+		out = append(out, u.diskRow("docker", "Docker", u.dimWords("sandbox-disk", uiview.JoinAnd(counts)), bytesText(r.Size(r.Images, r.Volumes)), nil))
 	}
+	out = append(out, image...)
 	switch unused := r.Unused(); {
 	case st.Doing == "Cleaning up":
-		out = append(out, u.diskRow("unused", "Unused in Docker", func(gtx layout.Context) layout.Dimensions {
+		out = append(out, u.diskPart("unused", "Unused in Docker", func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(u.dimWords("sandbox-cleaning", "Cleaning up…")),
 				diskWaitLine(u, "sandbox-cleaning-wait", st))
 		}, "", nil))
 	case unused == 0:
 	case s.confirm:
-		out = append(out, u.diskRow("unused", "Unused in Docker", func(gtx layout.Context) layout.Dimensions {
+		out = append(out, u.diskPart("unused", "Unused in Docker", func(gtx layout.Context) layout.Dimensions {
 			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, cleanUpQuestion(r))
 			l.MaxLines = 0
 			return u.Area("sandbox-clean-ask", l.Layout)(gtx)
 		}, "", func(gtx layout.Context) layout.Dimensions {
-			return u.confirmRow(gtx, &s.cleanNo, "btn:sandbox-clean-no", &s.cleanOK, "btn:sandbox-clean-ok", "Clean Up", true, true)
+			return u.confirmRow(gtx, &s.cleanNo, "btn:sandbox-clean-no", &s.cleanOK, "btn:sandbox-clean-ok", "Clean Up", true)
 		}))
 	default:
 		size := ""
 		if n := r.Size(r.OldImages, r.OldVolumes); n > 0 {
 			size = bytesText(n)
 		}
-		out = append(out, u.diskRow("unused", "Unused in Docker", u.dimWords("sandbox-unused", uiview.UpperFirst(uiview.JoinAnd(unusedParts(r)))), size, func(gtx layout.Context) layout.Dimensions {
-			return u.SmallButton(gtx, &s.clean, "btn:sandbox-clean", "Clean Up…", false)
+		out = append(out, u.diskPart("unused", "Unused in Docker", u.dimWords("sandbox-unused", uiview.UpperFirst(uiview.JoinAnd(unusedParts(r)))), size, func(gtx layout.Context) layout.Dimensions {
+			return u.Button(gtx, &s.clean, "btn:sandbox-clean", "Clean Up…", false)
 		}))
 	}
 	if st.Problem != "" && !st.BuildFailed {
-		out = append(out, u.dimWords("sandbox-disk-problem", "✕ "+st.Problem))
+		words := u.dimWords("sandbox-disk-problem", st.Problem)
+		out = append(out, func(gtx layout.Context) layout.Dimensions {
+			return u.StepBefore(gtx, "sandbox-disk-problem", kit.StepFailed, words)
+		})
 	}
 	return out
 }
@@ -328,13 +348,13 @@ func (u *SettingsView) vmDiskRows(gtx layout.Context, v *SandboxesView) []layout
 			case vm.Running():
 				return smallButtons(
 					func(gtx layout.Context) layout.Dimensions {
-						return u.SmallButton(gtx, &v.vmStop[i], "btn:vm-stop:"+name, "Stop", false)
+						return u.Button(gtx, &v.vmStop[i], "btn:vm-stop:"+name, "Stop", false)
 					},
 					func(gtx layout.Context) layout.Dimensions {
-						return u.SmallButton(gtx, &v.vmClean[i], "btn:vm-clean:"+name, "Clean Up…", false)
+						return u.Button(gtx, &v.vmClean[i], "btn:vm-clean:"+name, "Clean Up…", false)
 					})(gtx)
 			}
-			return u.SmallButton(gtx, &v.vmDelete[i], "btn:vm-delete:"+name, "Delete…", false)
+			return u.Button(gtx, &v.vmDelete[i], "btn:vm-delete:"+name, "Delete…", false)
 		}
 		row := kit.LabelledBox("vm-row:"+name, u.diskRow("vm:"+name, u.vmRowName(vm), what, size, buttons))
 		out = append(out, func(gtx layout.Context) layout.Dimensions {
@@ -345,7 +365,7 @@ func (u *SettingsView) vmDiskRows(gtx layout.Context, v *SandboxesView) []layout
 		}
 		if v.cleaning == vm.SpaceID {
 			d, read := u.Sandbox().VMDisk(vm.SpaceID)
-			out = append(out, u.cleanupConfirm("vm-card-clean", d, read, &v.cleanOK, &v.cleanNo, true))
+			out = append(out, u.cleanupConfirm("vm-card-clean", d, read, &v.cleanOK, &v.cleanNo))
 		}
 		if v.deleting == vm.SpaceID {
 			text := "Delete " + name + "'s VM"
@@ -362,7 +382,7 @@ func (u *SettingsView) vmDiskRows(gtx layout.Context, v *SandboxesView) []layout
 					}),
 					kit.Hspace(8),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.confirmRow(gtx, &v.deleteNo, "btn:vm-delete-no", &v.deleteOK, "btn:vm-delete-ok", "Delete", true, true)
+						return u.confirmRow(gtx, &v.deleteNo, "btn:vm-delete-no", &v.deleteOK, "btn:vm-delete-ok", "Delete", true)
 					}),
 				)
 			})

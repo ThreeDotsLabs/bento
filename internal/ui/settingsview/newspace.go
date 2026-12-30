@@ -3,11 +3,12 @@ package settingsview
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"gioui.org/layout"
-	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/filepick"
@@ -20,9 +21,14 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
 )
 
-const newSpacePrefill = "~/src/"
+const newSpaceFoldersHome = "~/src/"
 
-const NewSpaceWidth = 860
+const (
+	NewSpaceWidth     = 860
+	NewSpaceCardWidth = NewSpaceWidth - 2*newSpaceSide
+	newSpaceSide      = 20
+	newSpaceBarRoom   = 10
+)
 
 func folderProblem(typed string, err error) string {
 	switch {
@@ -30,14 +36,39 @@ func folderProblem(typed string, err error) string {
 		return core.FolderMissing(typed)
 	case errors.Is(err, worktree.ErrNotFolder):
 		return core.FolderIsFile(typed)
+	case errors.Is(err, worktree.ErrHome):
+		return core.HomeNoProject
+	case errors.Is(err, errLookSilent):
+		return core.FolderSilent(typed)
+	case errors.Is(err, fs.ErrPermission):
+		return folderRefused(runtime.GOOS, typed)
 	}
 	return err.Error()
+}
+
+func folderRefused(goos, typed string) string {
+	if goos == "darwin" {
+		return "macOS didn't let bento read " + typed + ". Allow bento under System Settings › Privacy & Security › Files and Folders, then try again."
+	}
+	return "bento can't read " + typed + ": you don't have permission to open it."
 }
 
 func (u *SettingsView) NewSpaceName(d SettingsDialog) string {
 	if name := strings.TrimSpace(d.NameField().Text()); name != "" {
 		return name
 	}
+	return u.suggestedName(d)
+}
+
+func (u *SettingsView) suggestedName(d SettingsDialog) string {
+	name := u.folderSpaceName(d)
+	if name == "" {
+		return ""
+	}
+	return u.State().FreeSpaceName(name, "")
+}
+
+func (u *SettingsView) folderSpaceName(d SettingsDialog) string {
 	if d.Draft() != nil && d.Draft().link != "" {
 		return linkName(d.Draft().link)
 	}
@@ -47,7 +78,10 @@ func (u *SettingsView) NewSpaceName(d SettingsDialog) string {
 	if d.Repo().Root != "" {
 		return filepath.Base(d.Repo().Root)
 	}
-	path := strings.TrimSpace(d.PathField().Text())
+	path := DraftFolder(d)
+	if DraftReading(d) {
+		return folderName(path)
+	}
 	if u.ReposKnown() || path == "" || strings.HasSuffix(path, "/") {
 		return ""
 	}
@@ -63,24 +97,25 @@ func (u *SettingsView) newSpaceProblem(d SettingsDialog) (string, newSpaceRed) {
 	u.checkPath(d)
 	switch {
 	case d.RepoErr() != "":
-		if isGitLink(strings.TrimSpace(d.PathField().Text())) {
+		if isGitLink(DraftFolder(d)) {
 			return d.RepoErr(), redClone
 		}
 		return d.RepoErr(), redFolder
 	case d.Draft() != nil && d.Draft().link != "":
+	case DraftReading(d):
 	case u.ReposKnown() && d.Repo().Root == "":
-		return typeAFolder, redFolder
+		return noFolderYet, redFolder
 	}
 	name := u.NewSpaceName(d)
 	switch {
 	case name == "":
-		return typeAFolder, redFolder
+		return noFolderYet, redFolder
 	case u.spaceNamed(name):
 		return fmt.Sprintf("A space named %s exists already", name), redFolder
 	case d.Agent().edited() && !d.Agent().valid():
 		return "The agent's working directory is not valid", redAccount
 	}
-	if d.Draft() != nil {
+	if d.Draft() != nil && d.Draft().more {
 		if st := u.followNewSpaceAgent(d); st.why != "" {
 			return st.why, redAccount
 		}
@@ -88,7 +123,7 @@ func (u *SettingsView) newSpaceProblem(d SettingsDialog) (string, newSpaceRed) {
 	return "", redNone
 }
 
-const typeAFolder = "Type a folder or paste a git link"
+const noFolderYet = "No folder yet"
 
 func (u *SettingsView) spaceNamed(name string) bool {
 	sp, ok := u.State().SpaceByName(name)
@@ -100,20 +135,8 @@ func (u *SettingsView) OpenNewSpaceSheet() {
 		return
 	}
 	d := u.NewDialog(uiview.DialogNewSpace, "")
-	d.SetDraft(&NewSpaceDraft{})
+	u.prepareDraft(d)
 	u.SetDialog(d)
-	for _, ed := range []*widget.Editor{d.NameField(), d.PathField()} {
-		ed.SingleLine, ed.Submit = true, true
-	}
-	d.PathField().SetText(newSpacePrefill)
-	d.PathField().SetCaret(d.PathField().Len(), d.PathField().Len())
-	d.Agent().load(u, "")
-	d.Agent().SpaceID = core.DraftSpaceID
-	if u.Sandbox() != nil {
-		u.Sandbox().RefreshSandboxDetection()
-	}
-	u.setDraftBase(d, u.usualSandbox(), false, "")
-	u.ForgetSpaceRead(core.DraftSpaceID)
 }
 
 func (u *SettingsView) OpenNewSpace() {
@@ -144,8 +167,17 @@ func (u *SettingsView) setDraftBase(d SettingsDialog, base core.Sandbox, team bo
 }
 
 func (u *SettingsView) checkPath(d SettingsDialog) {
-	path := strings.TrimSpace(d.PathField().Text())
-	if path == d.CheckedPath() || d.Draft() == nil {
+	if d.Draft() == nil {
+		return
+	}
+	u.takeLook(d)
+	u.checkTypedPath(d)
+	u.followRanThere(d)
+}
+
+func (u *SettingsView) checkTypedPath(d SettingsDialog) {
+	path := DraftFolder(d)
+	if path == d.CheckedPath() {
 		return
 	}
 	d.SetCheckedPath(path)
@@ -153,6 +185,7 @@ func (u *SettingsView) checkPath(d SettingsDialog) {
 	d.SetRepoErr("")
 	dr := d.Draft()
 	dr.link, dr.dest, dr.makeFolder = "", "", false
+	dr.look, dr.unread = nil, false
 	u.ForgetSpaceRead(core.DraftSpaceID)
 	if isGitLink(path) {
 		dest, _, ok := u.cloneDest(path)
@@ -162,17 +195,28 @@ func (u *SettingsView) checkPath(d SettingsDialog) {
 		}
 		dr.link, dr.dest = path, dest
 		if u.ReposKnown() {
-			if _, err := u.InspectRepoAt(uiview.ExpandHomeUI(u.Home(), dest)); !errors.Is(err, worktree.ErrMissing) {
-				d.SetRepoErr(dest + " is there already: type that folder instead, or change where clones go in Settings › GitHub")
-			}
+			u.lookAt(d, dest, func(_ worktree.Repo, err error) {
+				switch {
+				case errors.Is(err, worktree.ErrMissing):
+				case err == nil || errors.Is(err, worktree.ErrNotFolder):
+					d.SetRepoErr(dest + " is there already: type that folder instead, or change where clones go in Settings › GitHub")
+				default:
+					d.SetRepoErr(folderProblem(dest, err))
+				}
+			})
 		}
-		u.followDraftFiles(d, sandbox.RepoFile{}, nil)
+		u.followNoRepo(d)
 		return
 	}
 	if !u.ReposKnown() {
 		return
 	}
-	if path == "" || path == newSpacePrefill {
+	if path == "" || path == newSpaceFoldersHome {
+		u.followNoRepo(d)
+		return
+	}
+	if dr.guarded && path == dr.suggested {
+		dr.unread = true
 		return
 	}
 	typing := strings.HasSuffix(path, "/")
@@ -180,10 +224,13 @@ func (u *SettingsView) checkPath(d SettingsDialog) {
 	if folder == "" {
 		return
 	}
-	repo, err := u.InspectRepoAt(uiview.ExpandHomeUI(u.Home(), folder))
+	u.lookAt(d, folder, func(repo worktree.Repo, err error) { u.folderLooked(d, folder, typing, repo, err) })
+}
+
+func (u *SettingsView) folderLooked(d SettingsDialog, folder string, typing bool, repo worktree.Repo, err error) {
 	if errors.Is(err, worktree.ErrMissing) && !typing {
 		*d.Repo() = worktree.Repo{Root: uiview.ExpandHomeUI(u.Home(), folder), Inside: repo.Inside}
-		dr.makeFolder = true
+		d.Draft().makeFolder = true
 		u.followRepo(d)
 		u.followDraftFiles(d, sandbox.RepoFile{}, nil)
 		return
@@ -219,12 +266,23 @@ func (u *SettingsView) followDraftFiles(d SettingsDialog, file sandbox.RepoFile,
 }
 
 func (u *SettingsView) followRepo(d SettingsDialog) {
+	if d.Repo().Root != "" {
+		u.loadDraftAgent(d, d.Repo().Root)
+	}
+}
+
+func (u *SettingsView) followNoRepo(d SettingsDialog) {
+	u.loadDraftAgent(d, "")
+	u.followDraftFiles(d, sandbox.RepoFile{}, nil)
+}
+
+func (u *SettingsView) loadDraftAgent(d SettingsDialog, root string) {
 	f := d.Agent()
-	if d.Repo().Root == "" || d.Repo().Root == f.root {
+	if root == f.root {
 		return
 	}
 	typed, before, shared, account := f.Values(), f.Cfg.Agent, f.Shared.Value, f.accountPick
-	f.load(u, d.Repo().Root)
+	f.load(u, root)
 	f.SpaceID, f.accountPick, f.accountWas = core.DraftSpaceID, account, ""
 	if typed.Command != before.Command {
 		f.Cmd.SetText(typed.Command)
@@ -246,19 +304,26 @@ func (u *SettingsView) pickDraftCard(d SettingsDialog, t core.SandboxType) {
 	d.Draft().picked = true
 }
 
-func (u *SettingsView) NewSpaceSheet(gtx layout.Context, d SettingsDialog) layout.Dimensions {
+func (u *SettingsView) NewSpaceSheet(gtx layout.Context, d SettingsDialog, card FolderCard) layout.Dimensions {
 	u.checkPath(d)
 	p := u.NewSpacePage(d, u.draftSpace(d))
-	u.newSpaceItems(gtx, p)
+	u.newSpaceItems(gtx, p, card)
 	l := d.SandboxList()
 	l.Axis = layout.Vertical
 	gtx.Constraints.Max.Y = max(gtx.Constraints.Max.Y-gtx.Dp(24), gtx.Dp(160))
 	gtx.Constraints.Min.Y = 0
-	return u.MaterialList(gtx, l, 1, func(gtx layout.Context, _ int) layout.Dimensions {
-		return layout.Inset{Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return u.Area("new-space:body", func(gtx layout.Context) layout.Dimensions {
+		room := gtx.Dp(newSpaceBarRoom)
+		gtx.Constraints.Max.X += room
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		dims := u.OverlayList(gtx, l, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+			gtx.Constraints.Max.X -= room
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return u.newSpaceItemsList(gtx, p)
 		})
-	})
+		dims.Size.X -= room
+		return dims
+	})(gtx)
 }
 
 func (u *SettingsView) newSpaceItemsList(gtx layout.Context, p *SpacePage) layout.Dimensions {
@@ -278,7 +343,46 @@ func (u *SettingsView) newSpaceItemsList(gtx layout.Context, p *SpacePage) layou
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
-func (u *SettingsView) newSpaceItems(gtx layout.Context, p *SpacePage) {
+type FolderCard struct {
+	Chosen func(uiview.ChooseEnd)
+	Line   func() DraftLine
+	Rows   layout.Widget
+}
+
+func DraftLineIsTheFields(d SettingsDialog) bool { return d.Draft() != nil && d.Draft().choosing == "" }
+
+func (u *SettingsView) NewSpaceFolderCard(gtx layout.Context, d SettingsDialog, card FolderCard) layout.Dimensions {
+	u.checkPath(d)
+	p := u.NewSpacePage(d, u.draftSpace(d))
+	u.folderCard(p, card)
+	return u.newSpaceItemsList(gtx, p)
+}
+
+func (u *SettingsView) folderCard(p *SpacePage, card FolderCard) {
+	d := p.D
+	field := u.PathRowField("field:path", d.PathField(), "~/src/my-project", uiview.PathOpts{
+		Kind: filepick.Folder, Title: "The folder of the new space", Button: "Choose Folder",
+		Counted: func(end uiview.ChooseEnd) {
+			u.countNewSpaceChoose(end)
+			card.Chosen(end)
+		},
+		Waiting: func(words string) { d.Draft().choosing = words },
+		Under:   d.Draft().lineH,
+	})
+	p.Row(uiview.SetRow{Id: "new-space-folder", Label: "Folder", NoTag: true, Control: fieldAtLeast(340, 520, field),
+		LineW: func(gtx layout.Context) layout.Dimensions {
+			line := card.Line()
+			if words := d.Draft().choosing; words != "" {
+				line = DraftLine{ID: "path-picking:field:path", Words: words, Ink: theme.TextDim}
+			}
+			return u.draftLineSlot(gtx, d, line)
+		}})
+	if card.Rows != nil {
+		p.InGroup(card.Rows)
+	}
+}
+
+func (u *SettingsView) newSpaceItems(gtx layout.Context, p *SpacePage, card FolderCard) {
 	d, dr := p.D, p.D.Draft()
 	name := kit.CmpOr(p.Sp.Name, "the new space")
 	p.Add(0, func(gtx layout.Context) layout.Dimensions {
@@ -290,30 +394,26 @@ func (u *SettingsView) newSpaceItems(gtx layout.Context, p *SpacePage) {
 		p.Add(0, func(gtx layout.Context) layout.Dimensions { return u.likeFileRow(gtx, d) })
 	}
 	if dr.like != nil {
-		p.Add(0, func(gtx layout.Context) layout.Dimensions { return u.likeNote(gtx, d) })
+		p.Add(0, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.likeNote(gtx, d) })
+		})
 	}
-	nameHint := "my-project"
-	if d.Repo().Root != "" {
-		nameHint = filepath.Base(d.Repo().Root)
+	nameHint := kit.CmpOr(u.suggestedName(d), "my-project")
+	u.folderCard(p, card)
+	if !dr.more {
+		return
 	}
-	if dr.link != "" {
-		nameHint = linkName(dr.link)
-	}
-	if u.usedRoot(d) {
-		nameHint = u.usedRootName(d)
-	}
-	p.Row(uiview.SetRow{Id: "new-space-folder", Label: "Folder", NoTag: true,
-		Control: fieldAs(520, u.PathRowField("field:path", d.PathField(), "~/src/my-project, or a git link", uiview.PathOpts{Kind: filepick.Folder, Title: "The folder of the new space", Button: "Choose Folder", Counted: u.countNewSpaceChoose})),
-		LineW:   u.newSpaceStatus(d)})
 	if f := d.Agent(); f.cfgErr != nil {
 		p.Add(4, func(gtx layout.Context) layout.Dimensions {
 			return u.spaceFileError(gtx, spacefile.ProblemOf(f.cfgErr), f.root, &f.openErr)
 		})
 	}
-	p.Row(uiview.SetRow{Id: "new-space-name", Label: "Name", NoTag: true, Control: fieldAs(240, u.RowField("field:name", d.NameField(), nameHint, false))})
+	p.Row(uiview.SetRow{Id: "new-space-name", Label: "Name", NoTag: true, Control: fieldAs(240, func(gtx layout.Context) layout.Dimensions {
+		return u.lookEditor(gtx, "field:name", d.NameField(), nameHint, kit.FieldWords)
+	})})
 
 	p.Heading("new-space-cards", "How agents run here", "")
-	p.Add(8, func(gtx layout.Context) layout.Dimensions {
+	p.Add(0, func(gtx layout.Context) layout.Dimensions {
 		return u.PresetCardsRow(gtx, d.Sandbox(), func(t core.SandboxType) { u.pickDraftCard(d, t) }, u.draftTag(d, name))
 	}, "sandbox.runs-in")
 
@@ -339,10 +439,17 @@ func (u *SettingsView) newSpaceItems(gtx layout.Context, p *SpacePage) {
 	p.Row(uiview.SetRow{Key: "agent.command", Label: "Agent", NoTag: true, Control: agentCtl, LineW: agentLine})
 	control, account := u.agentAccountControl(d.Agent(), false)
 	switch {
+	case agentSt.why == newSpaceAgentLooking:
+		control, account = u.noAgentAccount(d.Agent(), "")
 	case agentSt.command == "":
-		control, account = u.noAgentAccount("The agent's accounts, once you pick it above.")
+		control, account = u.noAgentAccount(d.Agent(), "The agent's accounts, once you pick it above.")
 	case agentSt.install != "":
-		control, account = u.noAgentAccount("The agent's accounts, once it is installed.")
+		control, account = u.noAgentAccount(d.Agent(), "The agent's accounts, once it is installed.")
+	}
+	if said := account; said != nil {
+		account = func(gtx layout.Context) layout.Dimensions {
+			return dr.accountRoom.layout(gtx, agentSt.why == newSpaceAgentLooking, 28, said)
+		}
 	}
 	p.Row(uiview.SetRow{Key: "account", Keys: []string{"accounts.*"}, Label: "Account", Control: control, LineW: account})
 }
@@ -350,7 +457,7 @@ func (u *SettingsView) newSpaceItems(gtx layout.Context, p *SpacePage) {
 func (u *SettingsView) newSpaceMessage(d SettingsDialog) string {
 	dr := d.Draft()
 	folder := strings.TrimSpace(d.PathField().Text())
-	if folder == newSpacePrefill {
+	if folder == newSpaceFoldersHome {
 		folder = ""
 	}
 	name := strings.TrimSpace(d.NameField().Text())
@@ -366,28 +473,6 @@ func (u *SettingsView) newSpaceMessage(d SettingsDialog) string {
 }
 
 func (u *SettingsView) newSpaceSeenBy(name string) string { return u.State().NewSpaceSeenBy(name) }
-
-func (u *SettingsView) newSpaceStatus(d SettingsDialog) layout.Widget {
-	status, colour, id := "Or paste a git link: it's cloned on Create.", theme.TextDim, "repo:unchecked"
-	switch {
-	case d.RepoErr() != "":
-		status, colour, id = d.RepoErr(), theme.Danger, "repo:invalid"
-	case u.insideRoot(d) != "":
-		return u.insideStatus(d)
-	case d.Draft().makeFolder:
-		status, id = core.FolderToCreate(strings.TrimRight(strings.TrimSpace(d.PathField().Text()), "/")), "repo:create"
-	case d.Draft().link != "":
-		status, id = "A git link: cloned into "+d.Draft().dest+" on Create, not before · Settings › GitHub says where clones go", "repo:link"
-	case !u.ReposKnown():
-	case d.Repo().Git && u.usedRoot(d):
-		return u.usedRootStatus(d, "Git repository · branch "+d.Repo().Branch)
-	case d.Repo().Git:
-		status, id = "Git repository · branch "+d.Repo().Branch, "repo:ok"
-	case d.Repo().Root != "":
-		status, id = core.FolderLine, "repo:folder"
-	}
-	return u.Area(id, u.NoteColour(status, colour))
-}
 
 func (u *SettingsView) draftTag(d SettingsDialog, name string) PresetTag {
 	dr, sb := d.Draft(), d.Sandbox().Sb

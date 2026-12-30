@@ -268,7 +268,7 @@ func (v *stripView) layout(u *UI, s *side) layout.Widget {
 			if len(icons[g]) == 0 && dragging {
 				at := image.Pt(iconsX+(width-slot)/2, y)
 				s.slots[g] = image.Rectangle{Min: at, Max: at.Add(image.Pt(slot, slot))}
-				dashedRect(gtx, s.slots[g], theme.TextFaint, gtx.Dp(1))
+				kit.DashedRect(gtx, s.slots[g], theme.TextFaint, gtx.Dp(1))
 				labelRect(gtx, s.slots[g], "strip-slot:"+dockKeys[[3]dock{s.top, s.bottom, s.foot}[g]])
 				return y + slot + pad
 			}
@@ -337,6 +337,9 @@ func (v *stripView) buttons(u *UI, s *side, gtx layout.Context, d dock) []stripp
 			title = spec.badgeTip(u)
 		}
 		glyph := u.stripGlyph(id)
+		if id == uiview.TwConcierge {
+			glyph = u.conciergeRailGlyph
+		}
 		folded := u.foldedAway(id)
 		if title == "" && folded {
 			title = spec.title + " · hidden while the window is narrow"
@@ -475,6 +478,7 @@ type statusBarView struct {
 	applying  widget.Clickable
 	busy      widget.Clickable
 	meter     widget.Clickable
+	awake     awakeView
 	needs     needsView
 	outbox    outboxView
 	usage     usage.UsageView
@@ -580,10 +584,10 @@ func (u *UI) operationStatus(gtx layout.Context, c *widget.Clickable, n core.Not
 		return u.QuietControl(gtx, c, id, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "· ").Layout),
-				layout.Rigid(u.Loader(theme.StatusColor(core.Working), uiview.LoaderSmall)),
+				layout.Rigid(u.operationMark(n, uiview.LoaderSmall)),
 				kit.Hspace(theme.PadSmall),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text)
+					l := u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, text)
 					l.MaxLines = 1
 					return l.Layout(gtx)
 				}),
@@ -630,6 +634,11 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 				name, left = "run", "· "+pane.Command
 				if pane.RunStopping {
 					left += " · Stopping…"
+				}
+			case core.PaneShip:
+				name, left = "ship", ""
+				if _, wt, _, ok := u.state.Pane(pane.ID); ok {
+					left = "· " + wt.DisplayName()
 				}
 			case core.PaneLogs:
 				name, left = "logs", "· docker compose logs · "+pane.Compose
@@ -818,6 +827,7 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return u.perfMeter(gtx, &v.meter)
 							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.awakeStatus(gtx, &v.awake) }),
 							layout.Rigid(u.usageTab.LayoutWhileStatus),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return u.LayoutUsageView(&v.usage, gtx, narrow)

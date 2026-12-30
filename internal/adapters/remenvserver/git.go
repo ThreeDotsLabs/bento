@@ -413,7 +413,7 @@ func existingStart(ctx context.Context, repo, branch, start string) (int, error)
 	if gitcmd.CommandContext(osFiles, ctx, repo, "merge-base", "--is-ancestor", "--end-of-options", ref, start).Run() == nil {
 		return startMoveUp, nil
 	}
-	return 0, errors.New(branch + " in this remote environment has commits this Mac's lacks, and this Mac's has commits it lacks: bento moves neither")
+	return 0, errors.New(branch + " in this remote environment and on this Mac each have commits not on the other: bento moves neither")
 }
 
 var seedRefspecs = [2]string{"+refs/remotes/origin/*:refs/remotes/origin/*", "+refs/heads/*:refs/remotes/origin/*"}

@@ -120,7 +120,7 @@ const (
 )
 
 func (v *AgentsView) rowButtons(u *WindowView, st *RowState, ag *core.Agent, cursor bool) {
-	if u.OverviewPanelShown() || !uiview.Resumable(u.State(), *ag) {
+	if u.OverviewPanelShown() || !uiview.ResumesNow(u.State(), *ag) {
 		return
 	}
 	u.ListRowButton(AgentsList, &st.Resume, "Resume", cursor && !u.AgentsSel.Active(AgentsSelOwner))

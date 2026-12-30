@@ -22,6 +22,15 @@ type batch struct {
 
 func (b *Buffer) record(bt batch, before []Selection, kind EditKind, at time.Time) {
 	b.redo = nil
+	if b.grouped {
+		top := b.undo[len(b.undo)-1]
+		top.batches = append(top.batches, bt)
+		top.at = at
+		top.after = nil
+		top.id = b.nextTxnID()
+		return
+	}
+	b.grouped = b.grouping
 	if n := len(b.undo); n > 0 && b.merge && kind != KindOther {
 		top := b.undo[n-1]
 		if gap := at.Sub(top.at); top.kind == kind && gap >= 0 && gap <= mergeWindow {
@@ -51,6 +60,16 @@ func (b *Buffer) SetSelectionsAfter(after []Selection) {
 	if n := len(b.undo); n > 0 {
 		b.undo[n-1].after = slices.Clone(after)
 	}
+}
+
+func (b *Buffer) AsOneStep(edit func()) {
+	if b.grouping {
+		edit()
+		return
+	}
+	b.grouping = true
+	defer func() { b.grouping, b.grouped = false, false }()
+	edit()
 }
 
 func (b *Buffer) BreakUndo() { b.merge = false }

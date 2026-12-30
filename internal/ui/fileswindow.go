@@ -71,7 +71,7 @@ func (v *filesView) layout(u *UI) layout.Widget {
 		sp, _, wt, ok := u.activeWorktreeRow()
 		var sub layout.Widget
 		if ok {
-			sub = u.Area("files:worktree", u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, "· "+sp.Name+" / "+wt.DisplayName()).Layout)
+			sub = u.Area("files:worktree", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "· "+sp.Name+" / "+wt.DisplayName()).Layout)
 		}
 		var flt *uiview.TreeFilter
 		if ok {

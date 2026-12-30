@@ -31,6 +31,7 @@ type SpaceGitHubForm struct {
 	writes        map[string]*githubCell
 	remove        map[string]*widget.Clickable
 	revoke        map[string]*widget.Clickable
+	fixes         map[string]*widget.Clickable
 	checkAgain    widget.Clickable
 	reads, signIn widget.Clickable
 	asked         bool
@@ -328,9 +329,9 @@ func (u *SettingsView) spaceGitHubTab(gtx layout.Context, d SettingsDialog) layo
 	b := u.NewRows(uiview.PageGitHub)
 	u.githubCheckRows(b, f, sp)
 	b.Group("github-reads", "", nil)
-	b.Row(LookRow{ID: "space-github-reads-line", Label: "Reads on GitHub", Control: func(gtx layout.Context) layout.Dimensions {
-		return u.moreLink(gtx, &f.reads, "link:space-github-reads", "Tools and Permissions › github")
-	}, Line: "What agents in " + sp.Name + " may read there, with every other server's tools."}, "")
+	b.Row(LookRow{ID: "space-github-reads-line", Label: "What agents may do there", Control: func(gtx layout.Context) layout.Dimensions {
+		return u.moreLink(gtx, &f.reads, "link:space-github-reads", uiview.SpaceTabName(uiview.SpaceTabMCP)+" › github")
+	}, Line: "What agents in " + sp.Name + " read and change on GitHub is set there, repository by repository."}, "")
 	return u.Scrolled(gtx, &f.list, b.flex)
 }
 
@@ -364,10 +365,16 @@ func (u *SettingsView) spaceGitHubClicks(gtx layout.Context, f *SpaceGitHubForm,
 		u.GoToAppPage(uiview.PageGitHub)
 	}
 	if (f.addBtn.Clicked(gtx) || submitted) && f.addRow(f.add.Text()) {
+		typed := strings.TrimSpace(f.add.Text())
+		if strings.HasSuffix(typed, "/") {
+			typed += "*"
+		}
+		u.saysPerm(sp, false, " added", "github", githubRowWords(typed))
 		f.add.SetText("")
 	}
 	for _, r := range f.shown() {
 		if c := f.remove[r.Repo]; c != nil && c.Clicked(gtx) {
+			u.saysPerm(sp, false, " removed", "github", githubRowWords(r.Repo))
 			f.rows = slices.DeleteFunc(f.rows, func(x core.GitHubGrantRow) bool { return x.Repo == r.Repo })
 		}
 	}
@@ -395,7 +402,10 @@ func (b *PageRows) flex(gtx layout.Context) layout.Dimensions {
 		part := wellOf(wells, i)
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return layout.Inset{Top: r.top}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return InWell(gtx, part, r.w) })
+			first, last := part == wellFirst || part == wellAlone, part == wellLast || part == wellAlone
+			w := closeRow(r.close, first, last, r.w)
+			haired := first || i == 0 || hairOver(b.rows[i-1].close, r.close)
+			return layout.Inset{Top: r.top}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return inWell(gtx, part, haired, w) })
 		}))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
@@ -405,7 +415,7 @@ func (u *SettingsView) spaceGitHubReadRows(b *PageRows, f *SpaceGitHubForm, sp c
 	f.own = u.githubOwnAll(sp, f)
 	b.Widget(0, u.Area("perms-head:github", u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "github").Layout))
 	b.Widget(2, u.Area("perms-lead:github", u.NoteColour(githubLead, theme.Text)))
-	b.Widget(2, u.NoteColour("Kept in bento rather than the space's files.", theme.TextDim))
+	b.Widget(2, u.Area("github-outside", u.NoteColour(githubOutside(sp.Name), theme.TextDim)))
 	if u.githubReplaced(sp) {
 		b.Widget(4, u.Area("perms-github-replaced", u.NoteColour("Replaced by bento's built-in github server: bento's agents use it under the rules below.", theme.TextDim)))
 	}
@@ -429,16 +439,16 @@ func (u *SettingsView) spaceGitHubReadRows(b *PageRows, f *SpaceGitHubForm, sp c
 	b.Gap(10)
 	trackW := 0
 	for i, row := range f.shown() {
-		name, why := row.Repo, "added by you"
+		name, why := githubRowWords(row.Repo), "added by you"
 		switch {
 		case row.Repo == core.EveryOtherPublic:
-			name, why = "Every other public repo", "any owner"
+			why = "any owner"
 		case row.Repo == core.EveryOtherPrivate:
-			name, why = "Every other private repo", "any owner, and a repository whose visibility bento hasn't read"
+			why = "any owner, and a repository whose visibility bento hasn't read"
 		case row.Repo == core.SearchesRow:
-			name, why = "Searches across GitHub", "calls that name no repository, any words"
+			why = "calls that name no repository, any words"
 		case strings.HasSuffix(row.Repo, "/*"):
-			name, why = strings.TrimSuffix(row.Repo, "*")+"…", "any other repo of this owner"
+			why = "any other repo of this owner"
 		case f.isOwn(row.Repo):
 			why = sp.Name + "'s own repo"
 		}
@@ -501,7 +511,7 @@ func (u *SettingsView) spaceGitHubReadRows(b *PageRows, f *SpaceGitHubForm, sp c
 			layout.Rigid(add),
 		)
 	})
-	b.aside("Rows are checked top to bottom: an area a row doesn't set follows the rows under it, then bento's default, with every other public and private repo last. Always Allow in " + sp.Name + " from an agent prompt adds a row for that repository at the top.")
+	b.aside("Rows are read from the top: an area a row doesn't set follows the rows under it, then bento's default, with every other public and private repo last. Always Allow in " + sp.Name + " from an agent prompt adds a row for that repository at the top.")
 
 	b.Section("github-tasks", "One agent each, until its worktree is removed")
 	any := false
@@ -571,10 +581,13 @@ func allowedWhen(at, now time.Time) string {
 	return at.Format("Jan 2")
 }
 
-func (u *SettingsView) githubCell(gtx layout.Context, f *SpaceGitHubForm, row core.GitHubGrantRow, area core.GitHubArea) layout.Dimensions {
+func (u *SettingsView) githubCell(gtx layout.Context, f *SpaceGitHubForm, sp core.Space, row core.GitHubGrantRow, area core.GitHubArea) layout.Dimensions {
 	id := "settings:github-cell:" + row.Repo + ":" + string(area)
 	c := githubCellOf(f.cells, row.Repo+"\x00"+string(area), id)
-	return u.changesTrack(gtx, c, id, f.readLevel(row, area), -1, "", func(i int) { f.setCell(row.Repo, area, githubAnswers[i]) })
+	return u.changesTrack(gtx, c, id, f.readLevel(row, area), -1, "", func(i int) {
+		u.saysLevel(sp, false, levelWord(f.readLevel(row, area)), LevelWords[i], "github", githubRowWords(row.Repo), area.Label(), "Read")
+		f.setCell(row.Repo, area, githubAnswers[i])
+	})
 }
 
 func (u *SettingsView) githubWriteCell(gtx layout.Context, f *SpaceGitHubForm, sp core.Space, row core.GitHubGrantRow, area core.GitHubArea) layout.Dimensions {
@@ -584,7 +597,10 @@ func (u *SettingsView) githubWriteCell(gtx layout.Context, f *SpaceGitHubForm, s
 	if !f.isOwn(row.Repo) {
 		greyed, why = 2, githubOutside(sp.Name)
 	}
-	return u.changesTrack(gtx, c, id, githubLevel(row.Writes[area]), greyed, why, func(i int) { f.setWrite(row.Repo, area, githubAnswers[i]) })
+	return u.changesTrack(gtx, c, id, githubLevel(row.Writes[area]), greyed, why, func(i int) {
+		u.saysLevel(sp, false, levelWord(githubLevel(row.Writes[area])), LevelWords[i], "github", githubRowWords(row.Repo), area.Label(), "Write")
+		f.setWrite(row.Repo, area, githubAnswers[i])
+	})
 }
 
 func githubCellOf(m map[string]*githubCell, key, id string) *githubCell {
@@ -654,7 +670,7 @@ func (u *SettingsView) githubBlock(gtx layout.Context, f *SpaceGitHubForm, sp co
 		}
 	}
 	if len(allowed) > 0 {
-		words := "Every agent in " + sp.Name + " reads " + uiview.AndWords(allowed) + " without asking, a private repository's too."
+		words := "Every agent in " + sp.Name + " reads " + uiview.AndWords(allowed) + " without asking, a private repository's too, until you change it here."
 		children = append(children, kit.Vspace(2), layout.Rigid(kit.LabelledBox("settings:github-row:"+row.Repo+":wider", u.NoteColour(words, theme.TextDim))))
 	}
 	for _, a := range githubAreasShown {
@@ -675,16 +691,13 @@ func (u *SettingsView) githubAreaRow(gtx layout.Context, f *SpaceGitHubForm, sp 
 	readable := slices.Contains(core.GitHubAreas, a)
 	writable := slices.Contains(core.GitHubWriteAreas, a)
 	if readable {
-		r.read = func(gtx layout.Context) layout.Dimensions { return u.githubCell(gtx, f, row, a) }
+		r.read = func(gtx layout.Context) layout.Dimensions { return u.githubCell(gtx, f, sp, row, a) }
 		if wide && f.readLevel(row, a) == 2 {
 			r.caution = "settings:github-cell:" + row.Repo + ":" + string(a)
 		}
 	}
 	if writable {
 		r.write = func(gtx layout.Context) layout.Dimensions { return u.githubWriteCell(gtx, f, sp, row, a) }
-		if !f.isOwn(row.Repo) {
-			r.note = u.changesNote(GitHubWriteCell(row.Repo, a)+":outside", githubOutside(sp.Name))
-		}
 		switch row.Writes[a] {
 		case core.GrantYes:
 			if r.caution == "" {
@@ -715,7 +728,7 @@ func (u *SettingsView) githubCheckRows(b *PageRows, f *SpaceGitHubForm, sp core.
 	title := "What " + sp.Name + " can do on " + site
 	if u.GhChecker == nil {
 		b.Group("github-checks", title, nil)
-		b.Row(LookRow{ID: "github-checks:none", Label: "Not read", Control: u.PlainValue("bento hasn't read what this space can do on "+site, true)}, "")
+		b.Row(LookRow{ID: "github-checks:none", Label: "Not read yet", Control: u.PlainValue("bento hasn't read what this space can do on "+site+".", true)}, "")
 		return
 	}
 	facts, at, ok := u.GhChecker.GitHubChecks(sp.ID)
@@ -734,7 +747,7 @@ func (u *SettingsView) githubCheckRows(b *PageRows, f *SpaceGitHubForm, sp core.
 				case !ok:
 					return layout.Dimensions{}
 				}
-				return layout.Inset{Right: 8}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "read "+at.Format("15:04")).Layout)
+				return layout.Inset{Right: 8}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Read at "+at.Format("15:04")).Layout)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if checking {
@@ -745,29 +758,103 @@ func (u *SettingsView) githubCheckRows(b *PageRows, f *SpaceGitHubForm, sp core.
 		)
 	})
 	if !ok {
-		b.Row(LookRow{ID: "github-checks:reading", Label: "Checking", Control: u.PlainValue("the sign-in, your permission, a push to each remote without sending anything, auto-merge and the base's rules…", true)}, "")
+		b.Row(LookRow{ID: "github-checks:reading", Label: "Checking…", Control: u.PlainValue("The sign-in, your permission, a push to each remote without sending anything, auto-merge and the base's rules.", true)}, "")
 		return
 	}
 	for i, fact := range facts {
-		b.Row(LookRow{ID: "github-fact:" + uiview.Itoa(i), Label: factLabel(fact.Kind), Control: func(gtx layout.Context) layout.Dimensions {
-			return u.githubFact(gtx, i, fact)
-		}}, fact.Text)
+		b.InGroup(func(gtx layout.Context) layout.Dimensions { return u.githubFactRow(gtx, f, i, fact) })
+		b.Entry("github-fact:"+uiview.Itoa(i), factLabel(fact.Kind))
 	}
 }
+
+const gitSignInCommand = "gh auth setup-git"
+
+func githubFix(text string) (says, command string) {
+	says, _, ok := strings.Cut(text, " Run "+gitSignInCommand)
+	if !ok {
+		return text, ""
+	}
+	return says, gitSignInCommand
+}
+
+func (u *SettingsView) githubLeadWords(f *SpaceGitHubForm, sp core.Space) (string, kit.Colour) {
+	if u.GhChecker == nil {
+		return "", StateFine()
+	}
+	facts, _, ok := u.GhChecker.GitHubChecks(sp.ID)
+	if !ok {
+		return "", StateFine()
+	}
+	n, push := 0, true
+	for _, fact := range facts {
+		if fact.Warn {
+			n++
+			push = push && fact.Kind == core.FactPush
+		}
+	}
+	if n == 0 {
+		return "", StateFine()
+	}
+	words := kit.Plural(n, "thing", "things") + " to fix"
+	if push {
+		words += " before every push from here works"
+	}
+	return words + ".", StateBad()
+}
+
+func (u *SettingsView) githubFactRow(gtx layout.Context, f *SpaceGitHubForm, i int, fact core.RowFact) layout.Dimensions {
+	says, command := githubFix(fact.Text)
+	fact.Text = says
+	id := "github-fact:" + uiview.Itoa(i)
+	return u.Area("setting-row:"+id, inGroupRow(func(gtx layout.Context) layout.Dimensions {
+		if command == "" {
+			return u.githubFact(gtx, i, fact)
+		}
+		if f.fixes == nil {
+			f.fixes = map[string]*widget.Clickable{}
+		}
+		c := clickable(f.fixes, id)
+		if c.Clicked(gtx) {
+			u.SetPendingCopy(command)
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.githubFact(gtx, i, fact) }),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: githubFactIn, Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+								layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "In a terminal:").Layout),
+								kit.Hspace(6),
+								layout.Rigid(u.Area(id+":command", u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, command).Layout)),
+							)
+						})
+					}),
+				)
+			}),
+			kit.Hspace(12),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.rowButton(gtx, c, "btn:"+id+":copy", "Copy the Command")
+			}),
+		)
+	}))(gtx)
+}
+
+const githubFactIn unit.Dp = 22
 
 func (u *SettingsView) githubFact(gtx layout.Context, i int, f core.RowFact) layout.Dimensions {
 	ic, c, ink := u.Icons().CheckOK, theme.PROpen, theme.Text
 	switch {
 	case f.Warn:
-		ic, c = u.Icons().CheckFail, theme.Batch
+		ic, c = u.Icons().CheckFail, theme.Danger
 	case f.No:
-		ic, c, ink = nil, theme.TextFaint, theme.TextDim
+		ic, ink = nil, theme.TextDim
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Dp(16)
 			if ic == nil {
-				return u.Label(theme.FontUI, theme.TextSizeNote, c, "–").Layout(gtx)
+				return u.StepMarkOn(theme.TextSizeNote, kit.StepSkipped)(gtx)
 			}
 			return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return kit.SmallIconColour(gtx, ic, 14, c) })
 		}),
@@ -818,9 +905,9 @@ func CheckRepo(rows []core.GitHubGrantRow, repo string) string {
 				parts = append(parts, strings.Join(groups[ans], ", ")+": "+answerWord(ans))
 			}
 		}
-		return strings.Join(parts, " · ") + " · by " + by
+		return strings.Join(parts, ". ") + ". Decided by " + by + "."
 	}
-	return "No row names it: read without asking when it is public or this space's own, else Ask"
+	return "No row names it: read without asking when it is public or this space's own, else Ask."
 }
 
 func answerWord(a core.GrantAnswer) string {

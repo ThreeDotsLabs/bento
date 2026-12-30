@@ -561,6 +561,13 @@ func (u *UI) FeedbackAbout(gtx layout.Context, id string, fl core.FeedbackFailur
 	})
 }
 
+func (u *UI) FeedbackAboutDo(fl core.FeedbackFailure) func() {
+	if !fl.Kind.Bentos() {
+		return nil
+	}
+	return func() { u.openFeedbackAbout(fl) }
+}
+
 func (u *UI) openFeedbackAbout(fl core.FeedbackFailure) {
 	u.OpenShareFeedback(core.FeedbackPlace{From: core.FeedbackFromFailure, Failure: fl.Kind}, func(f *core.FeedbackFacts) { f.WithFailure(fl) })
 }

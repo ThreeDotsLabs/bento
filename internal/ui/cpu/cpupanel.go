@@ -271,10 +271,10 @@ func (u *CPU) goToCPURow(r cpuRow) {
 
 func (u *CPU) cpuPanelBody(gtx layout.Context, load perf.MacLoad, rows []cpuRow, openPerf, more *widget.Clickable) layout.Dimensions {
 	used := macPercent(load.OfMacNow()) + " · " + coresOf(load.CPU, load.Cores)
-	head, sub := "The Mac: "+used, "plenty of free CPU"
+	head, sub := "The Mac: "+used, "It has CPU to spare."
 	if load.Busy {
 		head = "The Mac is busy: " + used
-		sub = "for " + sinceText(load.Since, gtx.Now) + " · the UI may feel sluggish"
+		sub = "It has been busy for " + sinceText(load.Since, gtx.Now) + ", and bento may feel slow."
 	}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -404,7 +404,7 @@ func (u *CPU) cpuPanelMore(gtx layout.Context, load perf.MacLoad, below []cpuRow
 }
 
 func (u *CPU) cpuPanelRow(gtx layout.Context, r cpuRow, share float64) layout.Dimensions {
-	return layout.Inset{Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: 14 - theme.PadSmall, Right: 14 - theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				slot := gtx.Dp(14)
@@ -429,10 +429,12 @@ func (u *CPU) cpuPanelRow(gtx layout.Context, r cpuRow, share float64) layout.Di
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(title.Layout), layout.Rigid(detail.Layout))
 			}),
 			kit.Hspace(12),
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, macPercent(share)).Layout),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, rowPercent(share)).Layout),
 		)
 	})
 }
+
+func rowPercent(v float64) string { return fmt.Sprintf("%.1f%%", v) }
 
 func (u *CPU) cpuPlainRow(gtx layout.Context, id, title, detail string, share float64) layout.Dimensions {
 	return layout.Inset{Left: 14 + 14 + theme.Pad, Right: 14, Top: 3, Bottom: 3}.Layout(gtx, kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
@@ -445,7 +447,7 @@ func (u *CPU) cpuPlainRow(gtx layout.Context, id, title, detail string, share fl
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(t.Layout), layout.Rigid(d.Layout))
 			}),
 			kit.Hspace(12),
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, macPercent(share)).Layout),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, rowPercent(share)).Layout),
 		)
 	}))
 }

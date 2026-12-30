@@ -127,7 +127,7 @@ func (a *App) joinStayedRow(row core.ApprovalItem, ag core.Agent, remEnv core.ID
 	p["remove_there"] = strconv.FormatBool(remove)
 	p["when"] = map[bool]string{true: "now", false: "turn_end"}[now]
 	row.Title = "Move " + cmp.Or(ag.Name, string(core.AgentClaude)) + " to " + st.To + " with " + st.Name
-	row.Detail = MoveWhenWords(now) + " · into " + st.Name + " on " + st.To + ", where " + st.Name + " already is, with its conversation and the uncommitted files that folder lacks; files git ignores stay on " + st.From
+	row.Detail = MoveWhenWords(now) + " · into " + st.Name + " on " + st.To + ", where " + st.Name + " already is, with its conversation and the uncommitted files missing from that folder; files git ignores stay on " + st.From
 	line, keeps := stayedFactsOf(p).StayedCommitsLine(st, own.Branch)
 	stays := stayedIgnoredOf(p)
 	for _, k := range stayedParams {

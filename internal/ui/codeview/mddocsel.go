@@ -345,6 +345,8 @@ func (m *MdViews) SelectAllHovered() bool {
 	return true
 }
 
+func (m *MdViews) AnyHovered() bool { return m.hovered != nil && len(m.hovered.prev) > 0 }
+
 func (m *MdViews) HasKeyboard(gtx layout.Context) bool {
 	return m.focusedSel(gtx) != nil
 }

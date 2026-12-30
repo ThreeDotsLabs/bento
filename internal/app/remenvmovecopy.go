@@ -412,7 +412,7 @@ func unnamedLeft(whats []string, remEnv string) string {
 }
 
 func (a *App) undoStartOn(h core.RemEnv, m *startMade) error {
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		out := &cancelledStart{remEnv: h.Name}
 		if m != nil {

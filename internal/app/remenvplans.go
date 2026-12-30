@@ -69,7 +69,7 @@ func (a *App) remEnvPlanCall(ctx context.Context, h core.RemEnv, acc core.Accoun
 }
 
 func (a *App) readRemEnvPlan(ctx context.Context, h core.RemEnv, acc core.Account) (core.SignInReading, error) {
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		return core.SignInReading{}, err
 	}
@@ -124,7 +124,7 @@ func (a *App) remEnvPlanRun(r *planRun, h core.RemEnv, acc core.Account, signOut
 		if id == "" {
 			return
 		}
-		api, release, err := a.remEnvAPI(h)
+		api, release, err := a.remEnvAPIAsked(h)
 		if err != nil {
 			return
 		}

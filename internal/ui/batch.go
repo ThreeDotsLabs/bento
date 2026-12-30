@@ -22,9 +22,11 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -189,27 +191,24 @@ func (u *UI) layoutBatchHelp(gtx layout.Context) {
 				return layout.Inset{Top: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							size := gtx.Dp(18)
-							kit.FillRoundRect(gtx, image.Pt(size, size), theme.Accent, size/2)
-							gtx.Constraints = layout.Exact(image.Pt(size, size))
-							return layout.Center.Layout(gtx, u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.TextOnAccent, fmt.Sprint(n)).Layout)
+							gtx.Constraints.Min.X = gtx.Dp(theme.IconInline + theme.Pad)
+							return u.Label(theme.FontUI, theme.TextSize, theme.TextDim, fmt.Sprintf("%d.", n)).Layout(gtx)
 						}),
-						kit.Hspace(theme.Pad),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 							l := u.Label(theme.FontUI, theme.TextSize, theme.Text, text)
-							l.MaxLines = 0
+							l.MaxLines, l.LineHeightScale = 0, theme.Leading
 							return l.Layout(gtx)
 						}),
 					)
 				})
 			})
 		}
-		return layout.UniformInset(12).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(kit.ListSide).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return kit.SmallIconColour(gtx, u.icons.Comment, theme.IconInline, theme.Accent)
+							return kit.SmallIconColour(gtx, u.icons.Comment, theme.IconInline, theme.TextDim)
 						}),
 						kit.Hspace(theme.Pad),
 						layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, theme.Text, "Batch comments for an agent").Layout),
@@ -222,7 +221,7 @@ func (u *UI) layoutBatchHelp(gtx layout.Context) {
 				kit.Vspace(theme.Pad),
 				layout.Rigid(kit.Hline(theme.BorderLight)),
 				kit.Vspace(theme.PadSmall),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "No batched comments in this worktree.").Layout),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "No batched comments in this worktree.").Layout),
 			)
 		})
 	})
@@ -413,7 +412,7 @@ func (u *UI) diffOnScreenWith(wt core.Worktree, p string) (core.Command, bool) {
 	}
 	switch {
 	case u.BranchDiffActive(wt):
-		if has(u.branches.BranchChanges(wt.ID)) {
+		if has(u.branches.BranchChanges(wt.ID, u.BranchList(wt))) {
 			return core.SelectBranchFile{WorktreeID: wt.ID, Path: p, Open: true}, true
 		}
 	case u.PrDiffActive(wt):
@@ -580,7 +579,13 @@ func (u *UI) layoutBatchPopup(gtx layout.Context) {
 	if !target.NewAgent {
 		ag, hasAgent = u.state.Agent(target.Agent)
 	}
-	showWhen := hasAgent && (ag.Status == core.Working || ag.Held())
+	send, keptLine := "Send "+kit.Plural(len(selected), "Comment", "Comments"), ""
+	if hasAgent {
+		if label, line, kept := u.keptThere(ag); kept {
+			send, keptLine = label, line
+		}
+	}
+	showWhen := hasAgent && keptLine == "" && (ag.Status == core.Working || ag.Held())
 	pick := func(id core.ID, newAgent bool) { sh.target = uiview.ReviewTarget{Agent: id, NewAgent: newAgent} }
 	maxList := gtx.Constraints.Max.Y * 2 / 5
 	u.Overlay(gtx, layout.N, 80, 640, "popup:batch", func(gtx layout.Context) layout.Dimensions {
@@ -602,12 +607,10 @@ func (u *UI) layoutBatchPopup(gtx layout.Context) {
 		}
 		children := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return kit.Hbar(gtx, 40, theme.SurfaceRaised, func(gtx layout.Context) layout.Dimensions {
+				return kit.Hbar(gtx, 40, theme.Popup, func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "Send Batch to Agent").Layout),
-							layout.Flexed(1, layout.Spacer{}.Layout),
-							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Esc").Layout),
 						)
 					})
 				})
@@ -656,10 +659,15 @@ func (u *UI) layoutBatchPopup(gtx layout.Context) {
 						}, append([]menus.MenuItem{{Id: "sheet-to-head", Label: "Agents in " + wt.DisplayName(), Disabled: true}}, u.AgentItems(gtx, wt, target, pick)...))
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if !target.NewAgent {
+						if !target.NewAgent && keptLine == "" {
 							return layout.Dimensions{}
 						}
 						return layout.Inset{Top: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							if keptLine != "" {
+								l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keptLine)
+								l.MaxLines = 0
+								return u.Area("sheet:kept-note", l.Layout)(gtx)
+							}
 							product := u.activeAgentKind(gtx.Now).Display()
 							l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Opens a "+product+" tab in this worktree. The message is typed when "+product+" has started.")
 							l.MaxLines = 0
@@ -706,16 +714,15 @@ func (u *UI) layoutBatchPopup(gtx layout.Context) {
 			}),
 			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return kit.Hbar(gtx, 48, theme.SurfaceRaised, func(gtx layout.Context) layout.Dimensions {
+				return kit.Hbar(gtx, 48, theme.Popup, func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						summary := fmt.Sprintf("%d of %d selected · one message", len(selected), len(batch))
+						summary := fmt.Sprintf("%d of %d comments, in one message.", len(selected), len(batch))
 						if n := len(batch) - len(selected); n > 0 {
-							summary += " · the unticked stay in the batch"
+							summary += " The unticked stay in the batch."
 						}
-						label := "Send " + kit.Plural(len(selected), "Comment", "Comments")
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, summary)
+								l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, summary)
 								l.MaxLines = 1
 								return u.Area("sheet:summary", l.Layout)(gtx)
 							}),
@@ -724,10 +731,12 @@ func (u *UI) layoutBatchPopup(gtx layout.Context) {
 							}),
 							kit.Hspace(theme.Pad),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return u.Button(gtx, &sh.send, "btn:batch-send-sheet", label, len(selected) > 0)
+								if len(selected) == 0 {
+									return u.DisabledButton(gtx, "btn:batch-send-sheet", send, "Tick a comment to send it")
+								}
+								return u.ButtonWith(gtx, &sh.send, "btn:batch-send-sheet", kit.ButtonPrimary, kit.ButtonRegular,
+									asksheet.ChordLabel(u.MenusOf(), asksheet.Button{Label: send, Kind: kit.ButtonPrimary, Chord: keymap.Spell("⌘↩")}))
 							}),
-							kit.Hspace(theme.PadSmall),
-							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("⌘↩")).Layout),
 						)
 					})
 				})
@@ -799,9 +808,11 @@ func (u *UI) sheetRow(gtx layout.Context, sh *sendSheet, t core.Thread, number i
 	if t.Side == core.SideOld {
 		where = "removed " + where
 	}
+	path := ""
 	if withPath {
-		where = t.Path + " · " + where
+		path, where = t.Path, " · "+where
 	}
+	place := kit.OneLine(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, path), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, where))
 	body := codeview.LastOwnComment(t)
 	if body == "" && len(t.Comments) > 0 {
 		c := t.Comments[len(t.Comments)-1]
@@ -827,7 +838,7 @@ func (u *UI) sheetRow(gtx layout.Context, sh *sendSheet, t core.Thread, number i
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				if sh.editing == t.ID {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, where).Layout),
+						layout.Rigid(place),
 						kit.Vspace(theme.PadSmall),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Max.Y = gtx.Dp(120)
@@ -855,7 +866,7 @@ func (u *UI) sheetRow(gtx layout.Context, sh *sendSheet, t core.Thread, number i
 					)
 				}
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, where).Layout),
+					layout.Rigid(place),
 					kit.Vspace(2),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						l := u.Label(theme.FontUI, theme.TextSize, textColour, body)
@@ -936,53 +947,128 @@ func (u *UI) SendHereShown(ag core.Agent) bool {
 }
 
 func (u *UI) OutboxBar(ag core.Agent, now time.Time) uiview.SlotView {
-	if _, wt, p, ok := u.State().Pane(ag.PaneID); ok {
-		if _, waits := u.State().PaneNotReached(p); waits {
-			name := "its remote environment"
-			if h, ok := u.State().RemEnv(wt.RemEnv); ok {
-				name = h.Name
-			}
-			return uiview.SlotView{
-				Strip: "outbox:" + string(ag.ID), Accent: theme.TextDim, Icon: u.icons.History, IconInk: theme.TextDim,
-				TextID: "outbox-bar", Text: core.ReachOutboxWords(len(ag.Outbox), name), Ink: theme.Text,
-				Actions: []uiview.StripAction{{Id: "outbox-bar-show", Label: "Show", Do: u.OpenOutboxPopup}},
-			}
-		}
+	v := u.outboxBar(ag, now)
+	v.FoldsActions, v.MenuID = true, "outbox-bar:more"
+	_, refused := u.State().RefusedTurn(&ag)
+	kept := u.State().KeptWords(&ag) != ""
+	held := u.State().TaskHeld(&ag)
+	greyed := slices.ContainsFunc(v.Actions, func(a uiview.StripAction) bool { return a.Off != "" })
+	if (ag.Ready || ag.InTurn()) && !ag.Exited && ag.Status != core.Interrupted && !refused && !kept && !held && !greyed {
+		v.Fixed = v.Text
+	} else {
+		v.Wraps = true
 	}
-	if u.AgentExited(ag) || u.startStopped(ag) {
-		return u.outboxExitedBar(ag)
-	}
-	if silent := ag.StartedAt.Add(core.SilentAfter); !ag.Ready && !ag.StartedAt.IsZero() && now.Before(silent) {
-		u.WakeAt(silent)
-	}
-	working := theme.StatusColor(core.Working)
-	sendNow := uiview.StripAction{Id: "outbox-bar-send-now", Label: "Send Now", Do: func() { u.sink.Push(core.SendOutboxNow{AgentID: ag.ID}) }}
-	if ag.StartAsks != "" {
-		sendNow.Off, sendNow.Do = "It would type into "+core.AgentKindOfName(ag.Name).Display()+"'s question", nil
-	}
-	actions := []uiview.StripAction{{Id: "outbox-bar-show", Label: "Show", Do: u.OpenOutboxPopup}}
-	if ag.Silent(now) {
-		actions = append(actions, u.hookCheckAction(ag))
-	}
-	return uiview.SlotView{
-		Strip: "outbox:" + string(ag.ID), Accent: working, Icon: u.icons.History, IconInk: working,
-		TextID: "outbox-bar", Text: u.OutboxText(ag, now), Note: u.OutboxNote(ag, now), Ink: theme.Text,
-		Actions: append(actions, sendNow),
-	}
+	return v
 }
 
-func (u *UI) hookCheckAction(ag core.Agent) uiview.StripAction {
-	check := uiview.StripAction{Id: "outbox-bar-check", Label: "Check", Do: func() { u.sink.Push(core.CheckHooks{AgentID: ag.ID}) }}
-	pl, _ := u.State().PlaceOfPane(ag.PaneID)
-	switch {
-	case core.AgentKindOfName(ag.Name) == core.AgentOpencode:
-		check.Off, check.Do = "OpenCode reports through bento's controller, with no hook to check", nil
-	case pl.HookCheckWhy() != "":
-		check.Off, check.Do = pl.HookCheckWhy(), nil
-	case ag.HookCheck.Running:
-		check.Off, check.Do = "A check is under way", nil
+func (u *UI) outboxBar(ag core.Agent, now time.Time) uiview.SlotView {
+	said := u.OutboxSays(ag, now)
+	bar := uiview.SlotView{
+		Strip: "outbox:" + string(ag.ID), Accent: theme.StatusColor(core.Working), Icon: u.icons.History,
+		TextID: "outbox-bar", Text: said.Text, Note: said.Note, Ink: theme.Text,
 	}
-	return check
+	amber := uiview.SbAmber()
+	_, _, p, ok := u.State().Pane(ag.PaneID)
+	_, away := u.State().PaneNotReached(p)
+	v, refused := u.State().RefusedTurn(&ag)
+	stopped := u.AgentExited(ag) || ag.Exited || u.startStopped(ag)
+	if len(ag.Outbox) > 0 {
+		bar.Actions = append(bar.Actions, uiview.StripAction{Id: "outbox-bar-show", Label: "Show", Do: u.OpenOutboxPopup})
+	}
+	switch {
+	case ok && away:
+		bar.Accent = theme.TextDim
+	case refused:
+		bar.Accent = theme.StatusColor(core.Blocked)
+		u.refusedActions(&bar, ag, v, stopped)
+	case stopped:
+		bar.Accent = amber
+		u.stoppedActions(&bar, ag, p, said)
+	case !uiview.TakesPrompts(u.Pulls(), ag.PaneID):
+		bar.Accent = amber
+		if texts := outboxTexts(ag); len(texts) > 0 {
+			bar.Actions = append(bar.Actions, uiview.StripAction{Id: "outbox-bar-copy", Label: "Copy", Do: func() {
+				u.sink.Push(core.CopyText{Text: strings.Join(texts, "\n\n")})
+			}})
+		}
+		bar.Actions = append(bar.Actions, u.sendNowButton(ag))
+	default:
+		if silent := ag.SilentFrom().Add(core.SilentAfter); !ag.Ready && !ag.StartedAt.IsZero() && now.Before(silent) {
+			u.WakeAt(silent)
+		}
+		if u.State().SilentStart(&ag, now) {
+			bar.Actions[0].Id, bar.Actions[0].Label = "outbox-bar-why", "Why ›"
+			if !u.State().TaskHeld(&ag) {
+				bar.Actions = append(bar.Actions, u.restartButton(ag))
+			}
+		}
+		sendNow := u.sendNowButton(ag)
+		if said.Kept > 0 {
+			bar.Accent, sendNow.Primary = theme.StatusColor(core.Blocked), true
+		}
+		bar.Actions = append(bar.Actions, sendNow)
+	}
+	bar.IconInk = bar.Accent
+	return bar
+}
+
+func (u *UI) restartButton(ag core.Agent) uiview.StripAction {
+	return uiview.StripAction{Id: "outbox-bar-restart", Label: "Restart " + core.AgentKindOfName(ag.Name).Name(), Do: func() { u.sink.Push(core.RestartPane{PaneID: ag.PaneID}) }}
+}
+
+func (u *UI) againButton(ag core.Agent, p core.Pane) uiview.StripAction {
+	return uiview.StripAction{Id: "outbox-bar-again", Label: core.AgainLabel(p), Primary: true, Off: u.state.ResumeOff(&ag), Do: func() { u.sink.Push(core.StartTaskAgain{PaneID: ag.PaneID}) }}
+}
+
+func outboxTexts(ag core.Agent) (texts []string) {
+	for _, it := range ag.Outbox {
+		if it.Text != "" {
+			texts = append(texts, it.Text)
+		}
+	}
+	return texts
+}
+
+func (u *UI) sendNowButton(ag core.Agent) uiview.StripAction {
+	b := uiview.StripAction{Id: "outbox-bar-send-now", Label: "Send Now", Do: func() { u.sink.Push(core.SendOutboxNow{AgentID: ag.ID}) }}
+	if why := u.SendNowWhy(ag, ""); why != "" {
+		b.Off, b.Beside, b.Do = why, why, nil
+	}
+	return b
+}
+
+func (u *UI) ownSignIn(ag core.Agent, place core.SignInPlace) string {
+	return core.AgentKindOfName(ag.Name).OwnSignInStep(u.State().SignInPlaceWords(place))
+}
+
+func (u *UI) refusedActions(bar *uiview.SlotView, ag core.Agent, v core.RefusedView, stopped bool) {
+	switch _, _, p, _ := u.State().Pane(ag.PaneID); {
+	case stopped && !u.startStopped(ag):
+		again := u.againButton(ag, p)
+		again.Primary = v.Removed || v.Moved
+		bar.Actions = append(bar.Actions, again)
+	case !stopped && len(ag.Outbox) > 0:
+		sendNow := u.sendNowButton(ag)
+		sendNow.Primary = v.Moved || v.Removed && !v.Restart
+		bar.Actions = append(bar.Actions, sendNow)
+	}
+	switch {
+	case v.Moved:
+	case v.Removed:
+		if v.Restart && !stopped {
+			restart := u.restartButton(ag)
+			restart.Primary = true
+			bar.Actions = append(bar.Actions, restart)
+		}
+	case !v.Known:
+		bar.Note = strings.TrimSpace(bar.Note + " " + u.ownSignIn(ag, v.Place))
+	case v.SignIn:
+		bar.Actions = append(bar.Actions, uiview.StripAction{Id: "outbox-bar-sign-in", Label: "Sign In…", Primary: true, Do: func() {
+			u.sink.Push(settingsview.SignInCommand(v.Account, v.Place, core.SignInFromUnsaid))
+		}})
+	default:
+		bar.Actions = append(bar.Actions, uiview.StripAction{Id: "outbox-bar-accounts", Label: "Open Accounts…", Primary: true, Do: func() { u.sink.Push(core.OpenAccountsSettings{}) }})
+	}
 }
 
 func (u *UI) startStopped(ag core.Agent) bool {
@@ -990,35 +1076,13 @@ func (u *UI) startStopped(ag core.Agent) bool {
 	return ok && uiview.NotTyped(p)
 }
 
-func (u *UI) outboxExitedBar(ag core.Agent) uiview.SlotView {
-	one, many := core.OutboxNoun(ag.Outbox)
-	if _, _, p, ok := u.State().Pane(ag.PaneID); ok && (p.StartError != "" || p.Sandbox.Phase == core.PhaseBlocked) {
-		them := "them"
-		if len(ag.Outbox) == 1 {
-			them = "it"
-		}
-		const again = "Try Again"
-		if uiview.JoinEnded(p) {
-			return uiview.SlotView{
-				Strip: "outbox:" + string(ag.ID), Accent: uiview.SbAmber(), Icon: u.icons.History, IconInk: uiview.SbAmber(),
-				TextID: "outbox-bar", Text: kit.Plural(len(ag.Outbox), one, many) + " not typed: " + p.StartError, Ink: theme.Text,
-				Actions: []uiview.StripAction{{Id: "outbox-bar-show", Label: "Show", Do: u.OpenOutboxPopup}},
-			}
-		}
-		why := " didn't start"
-		if uiview.NotAttached(p) {
-			why = " isn't attached"
-		}
-		return uiview.SlotView{
-			Strip: "outbox:" + string(ag.ID), Accent: uiview.SbAmber(), Icon: u.icons.History, IconInk: uiview.SbAmber(),
-			TextID: "outbox-bar", Text: kit.Plural(len(ag.Outbox), one, many) + " not typed: " + ag.Name + why + " · " + again + " types " + them, Ink: theme.Text,
-			Actions: []uiview.StripAction{{Id: "outbox-bar-show", Label: "Show", Do: u.OpenOutboxPopup}},
-		}
-	}
-	v := uiview.SlotView{
-		Strip: "outbox:" + string(ag.ID), Accent: uiview.SbAmber(), Icon: u.icons.History, IconInk: uiview.SbAmber(),
-		TextID: "outbox-bar", Text: kit.Plural(len(ag.Outbox), one, many) + " not typed: " + ag.Name + " exited", Ink: theme.Text,
-		Actions: []uiview.StripAction{{Id: "outbox-bar-show", Label: "Show", Do: u.OpenOutboxPopup}},
+func (u *UI) stoppedActions(bar *uiview.SlotView, ag core.Agent, p core.Pane, said core.OutboxSaid) {
+	switch {
+	case u.startStopped(ag):
+		return
+	case said.Kept > 0 || ag.QuitFirst():
+		bar.Actions = append(bar.Actions, u.againButton(ag, p))
+		return
 	}
 	movable := 0
 	for _, it := range ag.Outbox {
@@ -1027,17 +1091,16 @@ func (u *UI) outboxExitedBar(ag core.Agent) uiview.SlotView {
 		}
 	}
 	if movable == 0 {
-		return v
+		return
 	}
 	word := core.AgentKindOfName(ag.Name).Name()
 	cmd := core.NewTab{WorktreeID: ag.WorktreeID, Kind: core.PaneAgent, FromOutbox: ag.ID}
 	if own, _ := u.SpaceAgent(u.SpaceOfWorktree(ag.WorktreeID)); own != word {
 		cmd.Agent = word
 	}
-	v.Actions = append(v.Actions, uiview.StripAction{Id: "outbox-bar-start", Label: startWithLabel(word, movable), Primary: true, Do: func() {
+	bar.Actions = append(bar.Actions, uiview.StripAction{Id: "outbox-bar-start", Label: startWithLabel(word, movable), Primary: true, Do: func() {
 		u.sink.Push(cmd)
 	}})
-	return v
 }
 
 func startWithLabel(word string, n int) string {
@@ -1045,6 +1108,11 @@ func startWithLabel(word string, n int) string {
 		return "Start " + word + " with Them"
 	}
 	return "Start " + word + " with It"
+}
+
+func (u *UI) keptThere(ag core.Agent) (label, line string, ok bool) {
+	why := u.state.RefusedWhy(&ag)
+	return "Put in Its Outbox", "kept until you send it · " + strings.TrimSuffix(why, "."), why != ""
 }
 
 func (u *UI) SendHereBar(gtx layout.Context, ag core.Agent) uiview.SlotView {
@@ -1058,15 +1126,20 @@ func (u *UI) SendHereBar(gtx layout.Context, ag core.Agent) uiview.SlotView {
 	wt, _ := u.WorktreeByID(ag.WorktreeID)
 	name := uiview.Truncate(u.AgentLabel(ag), 30)
 	label, detail, primary := "Send Here", "from your review of this worktree", true
+	sent := fmt.Sprintf("Sent %s to %s", kit.Plural(len(batch), "comment", "comments"), name)
+	keptLabel, keptLine, kept := u.keptThere(ag)
 	switch {
+	case kept:
+		label, detail, primary = keptLabel, keptLine, false
+		sent = fmt.Sprintf("Put %s in %s's outbox", kit.Plural(len(batch), "comment", "comments"), name)
 	case !ag.Ready:
 		label, detail, primary = "Send Here Once Started", core.AgentKindOfName(ag.Name).Display()+" is starting", false
 	case ag.Held():
 		label, detail, primary = "Send Here After the Prompt", name+" is waiting for your answer below", false
 	case ag.Status == core.Working:
 		label, detail, primary = "Send Here When Done", name+" is working", false
-	case len(ag.Outbox) > 0:
-		label, detail, primary = "Send Here When Done", "after "+kit.Plural(len(ag.Outbox), "message that waits", "messages that wait"), false
+	case u.OutboxSays(ag, u.Now()).Waits > 0:
+		label, detail, primary = "Send Here When Done", "after "+kit.Plural(u.OutboxSays(ag, u.Now()).Waits, "message that waits", "messages that wait"), false
 	}
 	v := uiview.SlotView{
 		Strip: "here:" + string(ag.ID), Accent: theme.Batch, Icon: u.icons.Comment, IconInk: theme.Batch,
@@ -1084,7 +1157,7 @@ func (u *UI) SendHereBar(gtx layout.Context, ag core.Agent) uiview.SlotView {
 			}
 			u.sink.Push(core.SendBatch{WorktreeID: ag.WorktreeID, AgentID: ag.ID, OwnPR: u.OwnPR(ag.WorktreeID), Instruction: wt.Review.BatchInstruction})
 			u.sink.Push(core.AddNotice{Notice: core.Notice{
-				Title:     fmt.Sprintf("Sent %s to %s", kit.Plural(len(batch), "comment", "comments"), name),
+				Title:     sent,
 				Info:      true,
 				Open:      core.RevealThread{WorktreeID: ag.WorktreeID, ThreadID: batch[0].ID},
 				OpenLabel: "Show in Diff",
@@ -1092,6 +1165,10 @@ func (u *UI) SendHereBar(gtx layout.Context, ag core.Agent) uiview.SlotView {
 			}})
 			u.PickTarget(ag.WorktreeID, uiview.ReviewTarget{Agent: ag.ID})
 		}},
+	}
+	if !uiview.TakesPrompts(u.Pulls(), ag.PaneID) {
+		why, send := core.TakesNoPromptWords(ag.Name), &v.Actions[1]
+		v.Note, send.Label, send.Primary, send.Off, send.Beside, send.Do = "", "Send Here", false, why, why, nil
 	}
 	return v
 }

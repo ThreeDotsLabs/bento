@@ -7,6 +7,7 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/layout"
 
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/keyslist"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -88,21 +89,17 @@ func (u *UI) runHereRow(r keyslist.Row) bool {
 	return true
 }
 
-func (u *UI) keysHereFoot(r keyslist.Row) []kit.FootKey {
+func (u *UI) keysHereSays(r keyslist.Row) string {
 	e := u.hereEntry(u.popup.keysPlace, r.HereKey)
 	switch {
 	case e == nil:
-		return []kit.FootKey{kit.FootEsc("Close")}
+		return ""
 	case !e.isLit(u):
-		return []kit.FootKey{kit.FootSays("Does nothing on this row"), kit.FootEsc("Close")}
+		return "This key does nothing on the row in front."
 	case len(e.keys) > 1 || e.hereOnly:
-		return []kit.FootKey{
-			kit.FootKeyOf("move", "Move", key.NameUpArrow, key.NameDownArrow),
-			kit.FootKeyOf("return", "Back to "+keyPlaces[u.popup.keysPlace].title(u)+", where the key works", key.NameReturn),
-			kit.FootEsc("Close"),
-		}
+		return keymap.KeyWord(key.NameReturn) + " goes back to " + keyPlaces[u.popup.keysPlace].title(u) + ", where the key works."
 	}
-	return keysFootRun()
+	return ""
 }
 
 func (p *popupState) keysFirst() int {
@@ -129,23 +126,18 @@ func (p *popupState) keysStep(at, step int) int {
 }
 
 func (u *UI) keysHereHead(gtx layout.Context, place string) layout.Dimensions {
-	size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(theme.RoomyRowHeight))
-	gtx.Constraints = layout.Exact(size)
-	return kit.LabelBox(gtx, "keys:here", func(gtx layout.Context) layout.Dimensions {
-		return layout.SW.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: keysRowSide, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Here: ").Layout),
-					layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeNote, theme.Text, place).Layout),
-				)
-			})
-		})
-	})
+	return layout.Inset{Left: kit.ListSide, Right: kit.ListSide, Top: theme.Pad, Bottom: theme.PadSmall}.Layout(gtx,
+		kit.LabelledBox("keys:here", func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+				layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "Here: ").Layout),
+				layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, place).Layout),
+			)
+		}))
 }
 
 func (u *UI) keysHereEnd(gtx layout.Context) {
-	y := gtx.Dp(theme.RoomyRowHeight) - 1
-	kit.FillRoundRectAt(gtx, image.Rect(gtx.Dp(keysRowSide), y, gtx.Constraints.Max.X-gtx.Dp(keysRowSide), y+1), theme.Border, 0)
+	y := gtx.Dp(theme.MenuRowHeight) - 1
+	kit.FillRoundRectAt(gtx, image.Rect(gtx.Dp(kit.ListRowSide), y, gtx.Constraints.Max.X-gtx.Dp(kit.ListRowSide), y+1), theme.BorderLight, 0)
 }
 
 func hereKey(e *lineEntry) key.Name {

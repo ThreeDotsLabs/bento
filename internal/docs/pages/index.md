@@ -12,25 +12,25 @@ Page: https://bento.threedots.tech/docs/
 
 ## I just installed it. What now?
 
-* [**Install Bento**: One command, then sign in the agent you already use.](/docs/start/install/)
-* [**Run your first agent**: Give an agent a task in its own worktree and sandbox.](/docs/start/first-agent/)
+* [**Install Bento**: Install with one command, then sign in to the agent you already use.](/docs/start/install/)
+* [**Run your first agent**: Add your project, give an agent a task and open its pull request.](/docs/start/first-agent/)
 * [**Take an issue to a merged pull request**: Paste the issue's link and approve each step up to the merge.](/docs/start/issue-to-pull-request/)
 
 ## What can I hand to agents?
 
-* [**Fix a bug from screenshots**: Paste the screenshots, say what is wrong in one line.](/docs/use-cases/fix-bug-from-screenshots/)
-* [**Fix bugs across an organisation's repositories**: Two prompts, a bug hunt in every repository.](/docs/use-cases/fix-bugs-across-repositories/)
-* [**All use cases**: Everyday jobs and big ones, each with its keys or prompt.](/docs/use-cases/)
+* [**Fix a bug from screenshots**: Paste the screenshots and describe what is wrong in one line.](/docs/use-cases/fix-bug-from-screenshots/)
+* [**Fix bugs across an organisation's repositories**: Find and fix bugs across every repository in two prompts.](/docs/use-cases/fix-bugs-across-repositories/)
+* [**All use cases**: Common tasks and larger workflows, each with its shortcuts or prompts.](/docs/use-cases/)
 
 ## Look something up
 
-* [**space.yml**: The keys of .bento/space.yml, each with its values and default.](/docs/reference/space-yml/)
-* [**App settings**: Every setting Bento reads, with its values, default and scope.](/docs/reference/settings/)
-* [**Usage analytics**: The numbers Bento reports, and the switch that turns them off.](/docs/reference/analytics/)
+* [**space.yml**: All keys in .bento/space.yml, with their values and defaults.](/docs/reference/space-yml/)
+* [**App settings**: Every setting Bento reads, with its values, default, and scope.](/docs/reference/settings/)
+* [**Usage analytics**: What Bento reports, and how to turn it off.](/docs/reference/analytics/)
 
 ## Hand these docs to your agent
 
-Every page is also plain Markdown, and one file lists them all. Give your agent one of these addresses and it reads the docs without the site's layout.
+Every page is also available as plain Markdown, with a single index file listing them all. Give your agent one of these URLs to read the docs without the site layout.
 
 * `/llms.txt`an index of every page
 * `/llms-full.txt`every page in one file

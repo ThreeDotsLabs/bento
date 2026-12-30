@@ -5,6 +5,7 @@ import (
 	"image"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
@@ -48,7 +49,6 @@ type SettingsDialog interface {
 	NameField() *widget.Editor
 	PathField() *widget.Editor
 	BodyList() *widget.List
-	CopyPlan() *widget.Clickable
 	Repo() *worktree.Repo
 	SaveFor() *uiview.SaveForChoice
 	Agent() *AgentForm
@@ -78,6 +78,7 @@ type AgentForm struct {
 	Cfg           spaceconfig.Config
 	cfgErr        error
 	dirErr        string
+	dirsRead      chan []string
 	reload        bool
 	accountPick   string
 	accountWas    string
@@ -136,10 +137,13 @@ type SpaceConfigSource interface {
 func (f *AgentForm) load(u *SettingsView, root string) {
 	f.root, f.dirErr, f.reload = root, "", false
 	f.Cfg, f.cfgErr = spaceconfig.Config{Agent: spaceconfig.DefaultAgent, Project: spaceconfig.DefaultAgent}, nil
-	f.Dir.Options = nil
-	if u.SpaceConfig() != nil && root != "" {
-		f.Cfg, f.cfgErr = u.SpaceConfig().SpaceConfig(root)
-		f.Dir.Options = u.SpaceConfig().SpaceDirs(root)
+	f.Dir.Options, f.dirsRead = nil, nil
+	if src := u.SpaceConfig(); src != nil && root != "" {
+		f.Cfg, f.cfgErr = src.SpaceConfig(root)
+		read := make(chan []string, 1)
+		f.dirsRead = read
+		u.ReadBehind(func() { read <- src.SpaceDirs(root) })
+		f.takeDirs(u)
 	}
 	f.Cmd.SingleLine, f.Cmd.Submit = true, true
 	f.Dir.Ed.SingleLine, f.Dir.Ed.Submit = true, true
@@ -155,6 +159,18 @@ func (f *AgentForm) load(u *SettingsView, root string) {
 	f.Shared.Value = !f.Cfg.Personal()
 	f.Effort = f.Cfg.Agent.Effort
 	f.loadAccount(u)
+}
+
+func (f *AgentForm) takeDirs(u *SettingsView) {
+	if f.dirsRead == nil {
+		return
+	}
+	select {
+	case dirs := <-f.dirsRead:
+		f.Dir.Options, f.dirsRead = dirs, nil
+	default:
+		u.WakeAt(u.Now().Add(20 * time.Millisecond))
+	}
 }
 
 func (f *AgentForm) Values() spaceconfig.Agent {
@@ -711,29 +727,49 @@ func (u *SettingsView) SpaceAccountWidget(f *AgentForm, withName bool) layout.Wi
 			if name != "" {
 				children = append(children, kit.Vspace(4), layout.Rigid(u.detailNote(a.Name+" is an account of this Mac, so the choice can only be yours: "+filepath.Join(spacefile.Dir, spacefile.LocalName)+", which git ignores.")))
 			}
-			if u.SignInProblem(chosen.ID) != "" {
-				children = append(children, kit.Vspace(4), layout.Rigid(u.accountSignInLine(f, chosen)))
+			if line := u.accountSignInLine(f, chosen); line != nil {
+				children = append(children, kit.Vspace(4), layout.Rigid(line))
 			}
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	}
 }
 
+func (u *SettingsView) formSignInPlace(f *AgentForm) core.SignInPlace {
+	sp, _ := u.State().Space(f.SpaceID)
+	sb := sp.Sandbox
+	if f.SpaceID == core.DraftSpaceID && u.ShownDialog().IsDraft() {
+		sb = u.ShownDialog().Sandbox().Sb
+	}
+	if sb.On() {
+		return core.SignInSandboxes
+	}
+	return core.SignInThisMac
+}
+
 func (u *SettingsView) accountSignInLine(f *AgentForm, acc core.Account) layout.Widget {
+	from := core.SignInFromUnsaid
+	if f.SpaceID == core.DraftSpaceID {
+		from = core.SignInFromNewSpace
+	}
+	need, ok := u.SignInNeedAt(acc, u.formSignInPlace(f), from)
+	if !ok {
+		return nil
+	}
+	words := u.detailNote(need.Words)
+	if need.Missing {
+		words = u.dotLine(need.Words, SbRed(), true)
+	}
+	words = u.Area("space-account-sign-in-why", words)
+	if need.SignIn == nil {
+		return words
+	}
 	return func(gtx layout.Context) layout.Dimensions {
 		if f.accountSignIn.Clicked(gtx) {
-			from := core.SignInFromUnsaid
-			if f.SpaceID == core.DraftSpaceID {
-				from = core.SignInFromNewSpace
-			}
-			u.Sink().Push(SignInCommand(acc, from))
-		}
-		why := u.SignInProblem(acc.ID)
-		if why == "" {
-			return layout.Dimensions{}
+			u.Sink().Push(need.SignIn)
 		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Flexed(1, u.Area("space-account-sign-in-why", u.dotLine(uiview.UpperFirst(why), SbRed(), true))),
+			layout.Flexed(1, words),
 			kit.Hspace(10),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.Button(gtx, &f.accountSignIn, "btn:space-account-sign-in", "Sign In…", true)
@@ -808,7 +844,7 @@ func (u *SettingsView) testedOutputBox(a core.Account) layout.Widget {
 		if !ok {
 			return layout.Dimensions{}
 		}
-		return u.testOutputBox(gtx, "space-account-state", a.ID, t, true)
+		return u.testOutputBox(gtx, "space-account-state", a.ID, t)
 	}
 }
 
@@ -859,7 +895,7 @@ func (u *SettingsView) projectAccountBox(a core.Account, test *widget.Clickable)
 								if opens || !shown {
 									return layout.Dimensions{}
 								}
-								return u.testOutputBox(gtx, "account-status:"+string(a.ID), a.ID, t, true)
+								return u.testOutputBox(gtx, "account-status:"+string(a.ID), a.ID, t)
 							}),
 						)
 					})

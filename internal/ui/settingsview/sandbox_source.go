@@ -2,7 +2,6 @@ package settingsview
 
 import (
 	"image/color"
-	"slices"
 
 	"gioui.org/layout"
 	"gioui.org/widget"
@@ -98,19 +97,6 @@ func localFileOf(project string) string {
 		return project[:len(project)-len(ext)] + ".local" + ext
 	}
 	return project
-}
-
-func (u *SettingsView) originTag(f *SandboxForm, o sandbox.Option) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions {
-		if !f.following() {
-			return layout.Dimensions{}
-		}
-		text, colour, which := "from the project", theme.TextDim, "repository"
-		if slices.Contains(sandbox.ChangedParts(f.repo.Project, f.Sb), o) {
-			text, colour, which = "only me", theme.Accent, "mine"
-		}
-		return layout.Inset{Top: 2}.Layout(gtx, kit.LabelledBox("sandbox-origin:"+string(o)+":"+which, u.Label(theme.FontUI, theme.TextSizeSmall, colour, text).Layout))
-	}
 }
 
 func (u *SettingsView) RepoFile(root string) (sandbox.RepoFile, error) {

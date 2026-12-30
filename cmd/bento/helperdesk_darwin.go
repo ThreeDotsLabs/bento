@@ -12,6 +12,7 @@ package main
 import "C"
 
 import (
+	"errors"
 	"log"
 	"os/exec"
 	"strconv"
@@ -78,6 +79,7 @@ func (d *macDesk) Notify(n helper.Note) error {
 	if d.toaster == nil {
 		var fallback notify.Toaster = nopToaster{}
 		if native, ok := notify.NewNativeToaster(macFiles, fallback, d.clicked, nil); ok {
+			waitForPermission(native)
 			d.toaster = native
 		} else {
 			d.toaster = fallback
@@ -94,7 +96,11 @@ func (d *macDesk) Notify(n helper.Note) error {
 	d.notes[id] = n
 	toaster := d.toaster
 	d.mu.Unlock()
-	return toaster.Toast(notify.Toast{ID: id, Title: n.Title, Subtitle: n.Subtitle, Body: n.Body})
+	err := toaster.Toast(notify.Toast{ID: id, Title: n.Title, Subtitle: n.Subtitle, Body: n.Body})
+	if errors.Is(err, notify.ErrNotAsked) {
+		return helper.ErrNoService
+	}
+	return err
 }
 
 func (d *macDesk) Seen() bool { return true }
@@ -177,5 +183,14 @@ func bentoHelperMenu(item C.int) {
 type nopToaster struct{}
 
 func (nopToaster) Toast(notify.Toast) error { return nil }
+
+func waitForPermission(a notify.Asker) {
+	for range 50 {
+		if a.Permission() != notify.PermissionPending {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
 
 var _ helper.Desk = (*macDesk)(nil)

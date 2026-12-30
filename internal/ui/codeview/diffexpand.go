@@ -204,13 +204,11 @@ func (v *DiffPane) layoutFold(u *CodeView, gtx layout.Context, r DiffRow, width 
 	if r.reviewedHunk {
 		return v.layoutReviewedHunk(u, gtx, r, width, h)
 	}
-	text := r.header
+	count := ""
 	if r.hidden > 0 {
-		text = fmt.Sprintf("⋯ %s", kit.Plural(r.hidden, "unchanged line", "unchanged lines"))
-		if r.header != "" {
-			text += " · " + r.header
-		}
+		count = "⋯ " + kit.Plural(r.hidden, "unchanged line", "unchanged lines")
 	}
+	words := u.foldWords(count, r.header, theme.TextDim)
 	upWaits, downWaits := v.foldWaits(u, r.gap)
 	arrow := func(c *widget.Clickable, id string, ic *widget.Icon, waits bool) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -247,14 +245,13 @@ func (v *DiffPane) layoutFold(u *CodeView, gtx layout.Context, r DiffRow, width 
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceSides}.Layout(gtx, arrows...)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, text)
 			if r.hidden == 0 {
-				return layout.W.Layout(gtx, l.Layout)
+				return layout.W.Layout(gtx, words)
 			}
 			return b.text.Layout(gtx, kit.Labelled(fmt.Sprintf("fold:%d", r.gap), func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = 0
 				return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.RingedLine(gtx, &b.text, l.Layout)
+					return u.RingedLine(gtx, &b.text, words)
 				})
 			}))
 		}),
@@ -269,18 +266,25 @@ func (v *DiffPane) layoutFold(u *CodeView, gtx layout.Context, r DiffRow, width 
 	)
 }
 
+func (u *CodeView) foldWords(count, header string, ink kit.Colour) layout.Widget {
+	if count != "" && header != "" {
+		count += " · "
+	}
+	return kit.OneLine(u.Label(theme.FontUI, theme.TextSizeSmall, ink, count), u.Label(theme.FontMono, theme.TextSizeSmall, ink, header))
+}
+
 func (v *DiffPane) layoutReviewedHunk(u *CodeView, gtx layout.Context, r DiffRow, width, h int) layout.Dimensions {
 	for len(v.oldHunkBtns) <= r.hunk {
 		v.oldHunkBtns = append(v.oldHunkBtns, widget.Clickable{})
 	}
-	text := "✓ Reviewed · " + kit.Plural(r.hidden, "line", "lines")
-	if r.header != "" {
-		text += " · " + r.header
-	}
-	return v.oldHunkBtns[r.hunk].Layout(gtx, kit.Labelled(fmt.Sprintf("reviewed-hunk:%d", r.hunk), func(gtx layout.Context) layout.Dimensions {
+	id := fmt.Sprintf("reviewed-hunk:%d", r.hunk)
+	words := u.foldWords("Reviewed · "+kit.Plural(r.hidden, "line", "lines"), r.header, theme.StatusColor(core.Done))
+	return v.oldHunkBtns[r.hunk].Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints = layout.Exact(image.Pt(width, h))
 		return layout.Inset{Left: theme.DiffLineNoWidth + theme.DiffGutterWidth}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.W.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.StatusColor(core.Done), text).Layout)
+			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return u.StepBefore(gtx, id, kit.StepDone, words)
+			})
 		})
 	}))
 }

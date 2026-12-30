@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/procargs"
 )
@@ -288,16 +290,9 @@ func activate(addr string) pinged {
 }
 
 func AskRestart(fsys files.FS, statePath string) error {
-	claim, err := fsys.ReadFile(instanceFile(statePath))
-	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("no bento runs on %s", statePath)
-	}
+	claim, h, err := runningBento(fsys, statePath)
 	if err != nil {
-		return fmt.Errorf("finding the running bento: %w", err)
-	}
-	h := parseHolder(claim)
-	if h.Addr == "" || h.PID > 0 && !holderAlive(h) {
-		return fmt.Errorf("no bento runs on %s", statePath)
+		return err
 	}
 	client := &http.Client{Timeout: 2 * time.Second}
 	resp, err := client.Post("http://"+h.Addr+"/restart", "text/plain", bytes.NewReader(claim))
@@ -312,4 +307,64 @@ func AskRestart(fsys files.FS, statePath string) error {
 		return errors.New("the running bento is too old to be asked: restart it by hand this once")
 	}
 	return fmt.Errorf("the running bento refused to restart (%s)", resp.Status)
+}
+
+func runningBento(fsys files.FS, statePath string) ([]byte, Holder, error) {
+	claim, err := fsys.ReadFile(instanceFile(statePath))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, Holder{}, fmt.Errorf("%w on %s", ErrNoBento, statePath)
+	}
+	if errors.Is(err, fs.ErrPermission) {
+		return nil, Holder{}, UnreachableError{err}
+	}
+	if err != nil {
+		return nil, Holder{}, fmt.Errorf("finding the running bento: %w", err)
+	}
+	h := parseHolder(claim)
+	if h.Addr == "" || h.PID > 0 && !holderAlive(h) {
+		return nil, Holder{}, fmt.Errorf("%w on %s", ErrNoBento, statePath)
+	}
+	return claim, h, nil
+}
+
+var ErrNoBento = errors.New("no bento runs")
+
+var ErrBentoStarting = errors.New("bento is starting")
+
+type UnreachableError struct{ Err error }
+
+func (e UnreachableError) Error() string { return "the running bento didn't answer: " + e.Err.Error() }
+func (e UnreachableError) Unwrap() error { return e.Err }
+
+const openWait = 75 * time.Second
+
+func AskOpen(fsys files.FS, statePath, folder string) (agent.OpenReply, error) {
+	claim, h, err := runningBento(fsys, statePath)
+	if err != nil {
+		return agent.OpenReply{}, err
+	}
+	body, err := json.Marshal(agent.OpenAsk{Claim: string(claim), Folder: folder})
+	if err != nil {
+		return agent.OpenReply{}, err
+	}
+	client := &http.Client{Timeout: openWait}
+	resp, err := client.Post("http://"+h.Addr+agent.OpenPath, "application/json", bytes.NewReader(body))
+	if err != nil {
+		return agent.OpenReply{}, UnreachableError{err}
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusServiceUnavailable:
+		return agent.OpenReply{}, ErrBentoStarting
+	case http.StatusNotFound:
+		return agent.OpenReply{}, errors.New("the running bento is too old to take a folder. Add it there with New Space…")
+	default:
+		return agent.OpenReply{}, fmt.Errorf("the running bento refused the folder (%s)", resp.Status)
+	}
+	var reply agent.OpenReply
+	if err := json.NewDecoder(resp.Body).Decode(&reply); err != nil {
+		return agent.OpenReply{}, fmt.Errorf("reading the running bento's answer: %w", err)
+	}
+	return reply, nil
 }

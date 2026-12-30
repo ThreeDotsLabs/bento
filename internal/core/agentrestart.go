@@ -321,7 +321,7 @@ func (a *applier) restartNow(p *Pane, ag *Agent, how PendingRestart) restarted {
 		ag.Schedule = AgentSchedule{}
 	}
 	ag.Asleep, ag.AsleepAt, ag.SleptByHelper = false, time.Time{}, false
-	a.setStatus(ag, Idle)
+	a.stopsForRestart(ag)
 	p.stopLeftGone()
 	a.stoppedRunsAgain(p)
 	switch {
@@ -330,7 +330,7 @@ func (a *applier) restartNow(p *Pane, ag *Agent, how PendingRestart) restarted {
 	case how.Wake:
 		a.rewakeAgent(ag, a.s.paneKind(p.ID), SelfRestartWakeWords)
 	case cut:
-		a.rewakeAgent(ag, a.s.paneKind(p.ID), RestartCutWakeWords)
+		a.restartCutTurn(p, ag)
 	}
 	a.emit(PaneRestartRequested{PaneID: p.ID, Fresh: r.out == newConversation, Carry: carry, From: how.From})
 	return r

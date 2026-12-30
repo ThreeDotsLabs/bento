@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
@@ -47,22 +48,28 @@ func fromBentoQuestion(st *core.State, wts []core.Worktree, unsaved func(core.ID
 		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "in-it", Kind: "In it", Lines: lines, LineIds: lineIDs,
 			What: "closes here; it ended with " + place, Prose: true})
 	}
+	if says := core.WaitingGoesSays(st.WaitingIn(wts...), map[bool]string{true: "the worktree", false: "the worktrees"}[len(wts) == 1]); says != "" {
+		spec.Rows = append(spec.Rows, waitingRow(says))
+	}
 	if len(lost) > 0 {
 		lines, lineIDs := askLines("unsaved", lost, func(s string) string { return s })
 		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "unsaved", Kind: "Unsaved", Lost: true, Lines: lines, LineIds: lineIDs,
-			What: fmt.Sprintf("%s · lost: Bento can't write %s to %s", counted(len(lost), "file", "files"), itThem(len(lost)), place)})
+			What: fmt.Sprintf("%s · lost: bento can't write %s to %s", counted(len(lost), "file", "files"), itThem(len(lost)), place)})
 		spec.Plain = false
 	}
 	if len(wts) == 1 {
 		wt := wts[0]
 		name := wt.DisplayName()
-		spec.Title = fmt.Sprintf("Remove %s from Bento?", name)
-		spec.Message = fmt.Sprintf("%s is no longer in Bento, so nothing can reach %s again. %s", place, name, core.FromBentoStays(wt.Branch, place))
+		spec.Title = fmt.Sprintf("Remove %s from bento?", name)
+		spec.Message = fmt.Sprintf("%s is no longer in bento, so nothing can reach %s again. %s", place, name, core.FromBentoStays(wt.Branch, place))
 		spec.Cmd = core.RemoveWorktree{ID: wt.ID, FromBentoOnly: true, KeepDefaults: true}
 		return spec
 	}
-	spec.Title = fmt.Sprintf("Remove %d worktrees from Bento?", len(wts))
-	spec.Message = fmt.Sprintf("%s is no longer in Bento, so nothing can reach %s again. Their folders and branches stay on %s.", place, andList(names), place)
+	spec.Title = fmt.Sprintf("Remove %d worktrees from bento?", len(wts))
+	spec.Message = fmt.Sprintf("%s is no longer in bento, so nothing can reach %s again. Their folders and branches stay on %s.", place, MoveNowNames(names), place)
+	if len(names) > 3 {
+		spec.Rows = append([]uiview.ConfirmRow{{Id: "worktrees", Name: kit.Plural(len(names), "worktree", "worktrees"), Names: names, Prose: true}}, spec.Rows...)
+	}
 	spec.Cmd = core.RemoveWorktrees{IDs: ids, FromBentoOnly: true}
 	return spec
 }

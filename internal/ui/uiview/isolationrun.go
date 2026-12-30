@@ -4,10 +4,10 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"strings"
 	"time"
 
 	"gioui.org/f32"
-	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -46,6 +46,7 @@ type IsolationRunState struct {
 	LogOpen      bool
 	Out          OutputState
 	UpdateServer widget.Clickable
+	Beside       []layout.Widget
 }
 
 type IsolationRunProps struct {
@@ -130,7 +131,9 @@ func IsolationRun(u *kit.Kit, gtx layout.Context, st *IsolationRunState, p Isola
 		kit.Tick(gtx, 100*time.Millisecond, 1)
 	}
 
-	bad := v.Listed()
+	if !p.Card {
+		return kit.LabelBox(gtx, p.ID, func(gtx layout.Context) layout.Dimensions { return isoPage(u, gtx, st, p, v) })
+	}
 	quiet := len(p.Run.Checks) == 0 || (v.Live && (p.Run.Preparing != "" || p.Run.AtEnd))
 	body := func(gtx layout.Context) layout.Dimensions {
 		rows := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions { return isoHead(u, gtx, st, p, v) })}
@@ -142,16 +145,21 @@ func IsolationRun(u *kit.Kit, gtx layout.Context, st *IsolationRunState, p Isola
 			}))
 		}
 		if !quiet {
-			rows = append(rows, kit.Vspace(isoPad), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return isoTiles(u, gtx, p, v) }))
-			for _, c := range bad {
-				rows = append(rows, kit.Vspace(isoTileGap), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return isoBad(u, gtx, st, p, c) }))
+			for i, c := range v.Bad() {
+				rows = append(rows, kit.Vspace(12), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return isoBad(u, gtx, st, p, c, i == 0) }))
 			}
-			rows = append(rows, kit.Vspace(14), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if v.Limited() > 0 {
+				rows = append(rows, kit.Vspace(14), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return isoLimits(u, gtx, st, p, v) }))
+			}
+			if v.Live {
+				rows = append(rows, kit.Vspace(14), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return isoTiles(u, gtx, p, v) }))
+			}
+			rows = append(rows, kit.Vspace(12), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				text := "Show All " + isoChecks(len(p.Run.Checks))
 				if st.Open {
 					text = "Hide the Checks"
 				}
-				return layout.Inset{Left: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: isoShield + 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return u.LinkSized(gtx, &st.More, p.ID+":more", text, theme.TextSize)
 				})
 			}))
@@ -161,16 +169,13 @@ func IsolationRun(u *kit.Kit, gtx layout.Context, st *IsolationRunState, p Isola
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 	}
-	if !p.Card {
-		return kit.LabelBox(gtx, p.ID, body)
-	}
 	return kit.LabelBox(gtx, p.ID, func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			kit.GroupFace(gtx, gtx.Constraints.Min)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		}, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return layout.UniformInset(isoPad).Layout(gtx, body)
+			return layout.UniformInset(isoPad).Layout(kit.OnSurface(gtx), body)
 		})
 	})
 }
@@ -231,7 +236,7 @@ func isoHead(u *kit.Kit, gtx layout.Context, st *IsolationRunState, p IsolationR
 				kit.Vspace(2),
 				layout.Rigid(u.Area(p.ID+":line", func(gtx layout.Context) layout.Dimensions {
 					l := u.Label(theme.FontUI, theme.TextSize, lineInk, line)
-					l.MaxLines, l.LineHeightScale = 0, 1.35
+					l.MaxLines, l.LineHeightScale = 0, theme.Leading
 					return l.Layout(gtx)
 				})),
 			}
@@ -253,28 +258,21 @@ func isoFailed(u *kit.Kit, gtx layout.Context, st *IsolationRunState, p Isolatio
 	var rows []layout.FlexChild
 	if label, line := r.ProgramSaid(); line != "" {
 		rows = append(rows, kit.Vspace(4), layout.Rigid(u.Area(p.ID+":said", func(gtx layout.Context) layout.Dimensions {
-			code := func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, line)
-				l.MaxLines, l.Truncator, l.WrapPolicy, l.LineHeightScale = 3, "…", text.WrapWords, 1.35
-				return l.Layout(gtx)
-			}
 			if label == "" {
 				l := u.Label(theme.FontUI, theme.TextSize, theme.Text, line)
-				l.MaxLines, l.LineHeightScale = 0, 1.35
+				l.MaxLines, l.LineHeightScale = 0, theme.Leading
 				return l.Layout(gtx)
 			}
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, label).Layout),
-				kit.Hspace(6),
-				layout.Flexed(1, code),
-			)
+			l := u.SaidLine(line, 3)
+			l.WrapPolicy = text.WrapWords
+			return u.SaidBy(strings.TrimSuffix(label, " said:"), l.Layout)(gtx)
 		})))
 	}
 	older := r.OlderServer()
 	if older != "" {
 		rows = append(rows, kit.Vspace(8), layout.Rigid(u.Area(p.ID+":older", func(gtx layout.Context) layout.Dimensions {
 			l := u.Label(theme.FontUI, theme.TextSize, theme.Text, older)
-			l.MaxLines, l.LineHeightScale = 0, 1.35
+			l.MaxLines, l.LineHeightScale = 0, theme.Leading
 			return l.Layout(gtx)
 		})))
 	}
@@ -295,7 +293,7 @@ func isoFailed(u *kit.Kit, gtx layout.Context, st *IsolationRunState, p Isolatio
 	}
 	if p.Copy != nil {
 		links = append(links, func(gtx layout.Context) layout.Dimensions {
-			return u.LinkSized(gtx, &st.Copy, p.ID+":copy", "Copy Report", theme.TextSize)
+			return u.ButtonWith(gtx, &st.Copy, p.ID+":copy", kit.ButtonPlain, kit.ButtonSmall, u.ButtonLabel(kit.ButtonSmall, "Copy Report"))
 		})
 	}
 	if len(links) > 0 {
@@ -311,7 +309,7 @@ func isoLogShown(st *IsolationRunState, p IsolationRunProps) bool {
 }
 
 func isoOutput(r isolation.Run) Output {
-	return Output{Text: r.Output, Failed: true, Ended: true, Well: true,
+	return Output{Text: r.Output, Failed: true, Ended: true,
 		Open: &core.OpenOutputTab{Name: "Verify Sandbox Isolation of " + r.Where(), Text: r.Output}}
 }
 
@@ -359,9 +357,11 @@ func isoShieldMark(u *kit.Kit, gtx layout.Context, p IsolationRunProps, v isolat
 			}
 		}
 		isoTick(gtx, []f32.Point{pt(15.5, 21.5), pt(20.2, 26.2), pt(28.7, 16.8)}, 2.4*s, col, isoProgress(since, isoShieldDraw, p.ReduceMotion))
-	case tone == isolation.ToneBad, tone == isolation.ToneLimit:
-		kit.FillRoundRectAt(gtx, image.Rect(int(20.7*s), int(13.5*s), int(23.3*s), int(24*s)), col, int(1.3*s))
-		kit.FillEllipse(gtx, image.Rect(int(20.5*s), int(26.5*s), int(23.5*s), int(29.5*s)), col)
+	case tone == isolation.ToneBad:
+		isoTick(gtx, []f32.Point{pt(17.2, 16.2), pt(26.8, 25.8)}, 2.4*s, col, 1)
+		isoTick(gtx, []f32.Point{pt(26.8, 16.2), pt(17.2, 25.8)}, 2.4*s, col, 1)
+	case tone == isolation.ToneLimit:
+		isoTick(gtx, []f32.Point{pt(16, 21), pt(28, 21)}, 2.4*s, col, 1)
 	case p.Run.State == isolation.Stopped:
 		kit.FillRoundRectAt(gtx, image.Rect(int(17.5*s), int(16.5*s), int(26.5*s), int(25.5*s)), col, int(1.5*s))
 	case tone == isolation.ToneRunning:
@@ -452,9 +452,7 @@ func isoMark(u *kit.Kit, gtx layout.Context, id string, o isolation.Outcome, try
 	case o == isolation.Limit:
 		name = "limit"
 		kit.FillEllipse(gtx, image.Rectangle{Max: size}, SbAmber())
-		ink := theme.TextOnAccent
-		kit.FillRoundRectAt(gtx, image.Rect(int(7.1*s), int(3.6*s), int(8.9*s), int(9.6*s)), ink, int(0.9*s))
-		kit.FillEllipse(gtx, image.Rect(int(7*s), int(10.6*s), int(9*s), int(12.6*s)), ink)
+		isoTick(gtx, []f32.Point{f32.Pt(4.8*s, 8*s), f32.Pt(11.2*s, 8*s)}, 1.7*s, theme.TextOnAccent, 1)
 	case o.Held():
 		name = "held"
 		green := theme.StatusColor(core.Done)
@@ -467,8 +465,7 @@ func isoMark(u *kit.Kit, gtx layout.Context, id string, o isolation.Outcome, try
 		kit.FillRoundRectAt(gtx, image.Rect(int(4.5*s), int(7.2*s), int(11.5*s), int(8.8*s)), theme.TextFaint, int(0.8*s))
 	default:
 		ring := theme.BorderLight
-		kit.FillEllipse(gtx, image.Rectangle{Max: size}.Inset(int(1.2*s)), ring)
-		kit.FillEllipse(gtx, image.Rectangle{Max: size}.Inset(int(2.6*s)), theme.Bg)
+		u.Strokes.Rrect(gtx, image.Rectangle{Max: size}.Inset(int(1.6*s)), px/2, float32(gtx.Dp(1))*1.2, ring)
 	}
 	return kit.LabelBox(gtx, id+":mark-"+name, func(gtx layout.Context) layout.Dimensions {
 		return layout.Dimensions{Size: size}
@@ -481,7 +478,7 @@ func isoTiles(u *kit.Kit, gtx layout.Context, p IsolationRunProps, v isolation.V
 		return layout.Dimensions{}
 	}
 	gap := gtx.Dp(isoTileGap)
-	cols := max(1, min(len(tiles), (gtx.Constraints.Max.X+gap)/(gtx.Dp(isoTileMin)+gap)))
+	cols := isoTileCols(len(tiles), (gtx.Constraints.Max.X+gap)/(gtx.Dp(isoTileMin)+gap))
 	var lines []layout.FlexChild
 	for at := 0; at < len(tiles); at += cols {
 		row := tiles[at:min(at+cols, len(tiles))]
@@ -513,6 +510,16 @@ func isoTiles(u *kit.Kit, gtx layout.Context, p IsolationRunProps, v isolation.V
 		}))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
+}
+
+func isoTileCols(n, fit int) int {
+	fit = max(1, min(n, fit))
+	for c := fit; c > 1; c-- {
+		if n%c == 0 {
+			return c
+		}
+	}
+	return fit
 }
 
 func isoTile(u *kit.Kit, gtx layout.Context, p IsolationRunProps, t isolation.Tile, height int) layout.Dimensions {
@@ -549,7 +556,7 @@ func isoTile(u *kit.Kit, gtx layout.Context, p IsolationRunProps, t isolation.Ti
 					kit.Vspace(6),
 					layout.Rigid(u.Area(p.ID+":tile-line:"+t.Group, func(gtx layout.Context) layout.Dimensions {
 						l := u.Label(theme.FontUI, theme.TextSizeNote, ink, t.Line)
-						l.MaxLines, l.LineHeightScale = 0, 1.35
+						l.MaxLines, l.LineHeightScale = 0, theme.Leading
 						return l.Layout(gtx)
 					})),
 				)
@@ -558,64 +565,85 @@ func isoTile(u *kit.Kit, gtx layout.Context, p IsolationRunProps, t isolation.Ti
 	})
 }
 
-func isoBad(u *kit.Kit, gtx layout.Context, st *IsolationRunState, p IsolationRunProps, c isolation.Check) layout.Dimensions {
-	title := theme.Danger
-	if c.Outcome == isolation.Limit {
-		title = SbAmber()
+func isoBad(u *kit.Kit, gtx layout.Context, st *IsolationRunState, p IsolationRunProps, c isolation.Check, first bool) layout.Dimensions {
+	title := strings.TrimSuffix(c.Means, ".")
+	if title == "" {
+		title = c.Try + " " + c.OutcomeWords()
 	}
-	wrap := func(f font.Font, size unit.Sp, ink color.NRGBA, s string) layout.Widget {
-		return func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(f, size, ink, s)
-			l.MaxLines, l.LineHeightScale = 0, 1.4
-			return l.Layout(gtx)
+	id := p.ID + ":bad:" + c.ID
+	n := kit.Notice{ID: id, Kind: kit.NoticeBad, Title: title, Text: p.Run.WhatToDo(c), Path: c.Place}
+	if first {
+		n.Actions = isoActions(u, st, p)
+	}
+	return kit.LabelBox(gtx, id+":mark-bad", func(gtx layout.Context) layout.Dimensions { return u.NoticeView(gtx, n) })
+}
+
+func isoActions(u *kit.Kit, st *IsolationRunState, p IsolationRunProps) layout.Widget {
+	settings := p.Settings != nil && p.Run.Space != ""
+	report := p.Copy != nil && p.Run.State != isolation.Failed
+	if !settings && !report {
+		return nil
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		var row []layout.FlexChild
+		if report {
+			row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.Button(gtx, &st.Copy, p.ID+":copy", "Copy Report", false)
+			}))
+		}
+		if settings {
+			if report {
+				row = append(row, kit.Hspace(8))
+			}
+			row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.Button(gtx, &st.Settings, p.ID+":settings", "Change Sandbox…", false)
+			}))
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, row...)
+	}
+}
+
+func isoLimits(u *kit.Kit, gtx layout.Context, st *IsolationRunState, p IsolationRunProps, v isolation.View) layout.Dimensions {
+	var limits []isolation.Check
+	for _, c := range v.Listed() {
+		if c.Outcome == isolation.Limit {
+			limits = append(limits, c)
 		}
 	}
-	return kit.LabelBox(gtx, p.ID+":bad:"+c.ID, func(gtx layout.Context) layout.Dimensions {
-		return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			kit.GroupFace(gtx, gtx.Constraints.Min)
-			return layout.Dimensions{Size: gtx.Constraints.Min}
-		}, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return layout.UniformInset(12).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				rows := []layout.FlexChild{
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: isoShield + 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		var rows []layout.FlexChild
+		if len(v.Bad()) > 0 {
+			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Bottom: 4}.Layout(gtx, u.Area(p.ID+":limits", u.Label(theme.FontUIBold, theme.TextSize, theme.Text, "The Mac sandbox can't stop").Layout))
+			}))
+		}
+		for _, c := range limits {
+			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return kit.LabelBox(gtx, p.ID+":bad:"+c.ID, func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Top: 3, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return isoMark(u, gtx, p.ID+":bad:"+c.ID, c.Outcome, false, 0, true)
 							}),
 							kit.Hspace(8),
-							layout.Flexed(1, wrap(theme.FontUIBold, theme.TextSize, title, c.Try+" · "+c.OutcomeWords())),
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								l := u.Label(theme.FontUI, theme.TextSize, theme.Text, c.Try)
+								l.MaxLines, l.LineHeightScale = 0, theme.Leading
+								return l.Layout(gtx)
+							}),
 						)
-					}),
-				}
-				if c.Place != "" {
-					rows = append(rows, kit.Vspace(4), layout.Rigid(wrap(theme.FontMono, theme.TextSizeNote, theme.TextDim, c.Place)))
-				}
-				if c.Means != "" {
-					rows = append(rows, kit.Vspace(8), layout.Rigid(wrap(theme.FontUIBold, theme.TextSizeNote, theme.Text, "What it means")),
-						layout.Rigid(u.Area(p.ID+":means:"+c.ID, wrap(theme.FontUI, theme.TextSize, theme.Text, c.Means))))
-				}
-				rows = append(rows, kit.Vspace(8), layout.Rigid(wrap(theme.FontUIBold, theme.TextSizeNote, theme.Text, "What to do")),
-					layout.Rigid(u.Area(p.ID+":todo:"+c.ID, wrap(theme.FontUI, theme.TextSize, theme.Text, p.Run.WhatToDo(c)))))
-				var links []layout.FlexChild
-				if p.Settings != nil && p.Run.Space != "" {
-					links = append(links, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.LinkSized(gtx, &st.Settings, p.ID+":settings", "Sandbox Settings of "+p.Run.Space+"…", theme.TextSize)
-					}), kit.Hspace(16))
-				}
-				if p.Copy != nil && p.Run.State != isolation.Failed {
-					links = append(links, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.LinkSized(gtx, &st.Copy, p.ID+":copy", "Copy Report", theme.TextSize)
-					}))
-				}
-				if len(links) > 0 {
-					rows = append(rows, kit.Vspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, links...)
-					}))
-				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
-			})
-		})
+					})
+				})
+			}))
+		}
+		rows = append(rows, kit.Vspace(4), layout.Rigid(u.Area(p.ID+":todo", u.NoteColour(p.Run.WhatToDo(limits[0]), theme.TextDim))))
+		if actions := isoActions(u, st, p); actions != nil && len(v.Bad()) == 0 {
+			rows = append(rows, kit.Vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min = image.Point{}
+				return actions(gtx)
+			}))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 	})
 }
 
@@ -631,7 +659,7 @@ func isoList(u *kit.Kit, gtx layout.Context, p IsolationRunProps, v isolation.Vi
 			}
 			if len(rows) > 0 {
 				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: 12}.Layout(gtx, kit.Hline(theme.Hair))
+					return layout.Inset{Left: 12, Right: 12}.Layout(gtx, kit.Hline(kit.GroupHairOn(gtx)))
 				}))
 			}
 			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return isoRow(u, gtx, p, c, shown, trying, v.Since[i]) }))
@@ -641,7 +669,22 @@ func isoList(u *kit.Kit, gtx layout.Context, p IsolationRunProps, v isolation.Vi
 		}
 		out = append(out, kit.Vspace(isoPad),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Bottom: 8}.Layout(gtx, u.Label(theme.FontUIBold, theme.TextSizeNote, theme.TextDim, t.Name).Layout)
+				return layout.Inset{Left: 12, Right: 12, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					name := u.Label(theme.FontUIBold, theme.TextSize, theme.Text, t.Name).Layout
+					if v.Live {
+						return name(gtx)
+					}
+					line := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, t.Line)
+					line.MaxLines = 1
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, name),
+						layout.Rigid(u.Area(p.ID+":tile-line:"+t.Group, line.Layout)),
+						kit.Hspace(12),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return isoMark(u, gtx, p.ID+":tile:"+t.Group, t.Mark, false, t.Since, true)
+						}),
+					)
+				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -679,8 +722,11 @@ func isoRow(u *kit.Kit, gtx layout.Context, p IsolationRunProps, c isolation.Che
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Top: 8, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						l := u.Label(theme.FontUI, theme.TextSize, ink, c.Try)
-						l.MaxLines, l.LineHeightScale = 0, 1.3
-						return l.Layout(gtx)
+						l.MaxLines, l.LineHeightScale = 0, theme.Leading
+						if c.Means == "" || o != isolation.Limit {
+							return l.Layout(gtx)
+						}
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(l.Layout), layout.Rigid(u.Area(p.ID+":means:"+c.ID, u.NoteColour(c.Means, theme.TextDim))))
 					})
 				}),
 				kit.Hspace(12),

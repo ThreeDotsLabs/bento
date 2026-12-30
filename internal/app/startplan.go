@@ -6,6 +6,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
 
 func (a *App) mustResume(paneID core.ID, goesOn bool) bool {
@@ -66,3 +67,39 @@ func (a *App) containedAgent(sb core.Sandbox, command string) (words, from strin
 	}
 	return words, from, kind
 }
+
+func agentWords(space core.Sandbox, at sandbox.Place, kind core.AgentKind, command, mode string) (words string, noAsking bool) {
+	if !sandbox.WithoutAsking(space, at) {
+		return command, false
+	}
+	return agent.WithoutAsking(kind, command, mode == planMode)
+}
+
+func agentArgs(space core.Sandbox, at sandbox.Place, kind core.AgentKind, args []string, mode string) (words []string, noAsking bool) {
+	if !sandbox.WithoutAsking(space, at) {
+		return args, false
+	}
+	return agent.WithoutAskingArgs(kind, args, mode == planMode)
+}
+
+func startedWords(p core.Pane, kind core.AgentKind, command string) (words string, noAsking bool) {
+	in := p.StartedIn
+	if in == nil || !in.NoAsking || !in.RemEnv && in.Type == core.SandboxNone {
+		return command, false
+	}
+	return agent.WithoutAsking(kind, command, false)
+}
+
+func (a *App) asksByNow(paneID core.ID, at sandbox.Place, noAsking bool) bool {
+	if !noAsking {
+		return false
+	}
+	sp, _, _, ok := a.State.Pane(paneID)
+	return !ok || !sandbox.WithoutAsking(sp.Sandbox, at)
+}
+
+func (a *App) recordStart(paneID core.ID, at sandbox.Place, noAsking bool) {
+	a.apply(a.now(), core.SetPaneStartedIn{PaneID: paneID, In: &core.StartedIn{StartPlace: at, NoAsking: noAsking}})
+}
+
+const planMode = "plan"

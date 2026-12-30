@@ -123,7 +123,7 @@ func IsOnBar(gtx layout.Context) bool {
 
 func WellFill(gtx layout.Context) color.NRGBA {
 	if theme.Current() == theme.Light {
-		return theme.SurfaceRaised
+		return theme.Mix(theme.SurfaceRaised, theme.Text, lightWellStep)
 	}
 	if IsOnPane(gtx) {
 		return PaneWell()
@@ -133,7 +133,10 @@ func WellFill(gtx layout.Context) color.NRGBA {
 
 func PaneWell() color.NRGBA { return theme.Mix(theme.Bg, theme.Text, paneWellStep) }
 
-const paneWellStep = 0.05
+const (
+	paneWellStep  = 0.05
+	lightWellStep = 0.045
+)
 
 func LiftedFill() color.NRGBA {
 	if theme.Current() == theme.Light {
@@ -311,6 +314,15 @@ func ChipFace(gtx layout.Context, size image.Point, on, over, held bool) {
 	}
 }
 
+func ThingChipFace(gtx layout.Context, size image.Point, bad bool) {
+	fill := ChipOnFill()
+	if bad {
+		fill = theme.Danger
+		fill.A = 0x48
+	}
+	FillRoundRect(gtx, size, fill, ControlCorner(gtx, size.Y))
+}
+
 func ChoiceFace(gtx layout.Context, size image.Point, on, over bool) {
 	r := ControlCorner(gtx, size.Y)
 	switch {
@@ -332,6 +344,23 @@ func TagFace(gtx layout.Context, size image.Point, tone color.NRGBA) {
 	fill := tone
 	fill.A = 0x2a
 	FillRoundRect(gtx, size, fill, min(gtx.Dp(4), size.Y/2))
+}
+
+func DashedRect(gtx layout.Context, r image.Rectangle, c color.NRGBA, w int) {
+	if w <= 0 || r.Dx() < 2*w || r.Dy() < 2*w {
+		return
+	}
+	dash, gap := 3*w, 2*w
+	for x := r.Min.X; x < r.Max.X; x += dash + gap {
+		e := min(x+dash, r.Max.X)
+		FillRectAt(gtx, image.Rect(x, r.Min.Y, e, r.Min.Y+w), c)
+		FillRectAt(gtx, image.Rect(x, r.Max.Y-w, e, r.Max.Y), c)
+	}
+	for y := r.Min.Y + w; y < r.Max.Y-w; y += dash + gap {
+		e := min(y+dash, r.Max.Y-w)
+		FillRectAt(gtx, image.Rect(r.Min.X, y, r.Min.X+w, e), c)
+		FillRectAt(gtx, image.Rect(r.Max.X-w, y, r.Max.X, e), c)
+	}
 }
 
 func (u *Kit) BoxFace(gtx layout.Context, size image.Point, border, fill color.NRGBA) {
@@ -434,7 +463,7 @@ func luminance(c color.NRGBA) float64 {
 }
 
 func GroupFace(gtx layout.Context, size image.Point) {
-	FillRoundRect(gtx, size, GroupFill(), min(gtx.Dp(theme.RadiusGroup), size.Y/2))
+	FillRoundRect(gtx, size, GroupFillOn(gtx), min(gtx.Dp(theme.RadiusGroup), size.Y/2))
 }
 
 func RowFace(gtx layout.Context, size image.Point, c color.NRGBA) {

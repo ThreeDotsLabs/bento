@@ -19,10 +19,15 @@ import (
 type AgentSource interface {
 	InstalledAgents() ([]core.FoundAgent, bool)
 	RefreshInstalledAgents()
+	LookForInstalledAgent()
 }
 
 type ModelSource interface {
 	DefaultModel(kind core.AgentKind) (model, from string)
+}
+
+type ModelReadSource interface {
+	DefaultModelRead(kind core.AgentKind) bool
 }
 
 type OpencodeModelSource interface {
@@ -220,6 +225,9 @@ func (u *WindowView) CommandTitle(c localcmd.Call) string {
 	if c.Action != localcmd.NewAgent {
 		return search.CommandTitle(c)
 	}
+	if c.Program != "" {
+		return "New " + u.State().AgentNameOf(c.Program) + " Tab"
+	}
 	sp, ok := u.State().SpaceByName(c.Space)
 	if !ok {
 		sp, _ = u.State().Space(u.State().ActiveSpaceID)
@@ -262,7 +270,7 @@ func (u *WindowView) TabAgentMark(gtx layout.Context, tab core.Tab) layout.Dimen
 		return layout.Dimensions{}
 	}
 	return layout.Inset{Left: theme.PadSmall}.Layout(gtx, kit.LabelledBox("tab-agent:"+string(tab.ID),
-		u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextFaint, word).Layout))
+		u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, word).Layout))
 }
 
 func (u *WindowView) SandboxGapFor(sp core.Space, t core.SandboxType) (string, bool) {

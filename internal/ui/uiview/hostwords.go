@@ -20,6 +20,17 @@ func HostOf(p PullSource, wt core.ID) forge.HostView {
 	return h
 }
 
+func NoPRs(p PullSource, wt core.ID) bool { return p != nil && p.HostState(wt).NoPRs() }
+
+type promptTaker interface {
+	TakesPrompts(paneID core.ID) bool
+}
+
+func TakesPrompts(p PullSource, paneID core.ID) bool {
+	to, ok := p.(promptTaker)
+	return !ok || to.TakesPrompts(paneID)
+}
+
 func WordsOf(p PullSource, wt core.ID) forge.Words { return HostOf(p, wt).Words }
 
 func OnGitHub(w forge.Words) bool { return w.Site == forge.GitHubWords.Site }
@@ -193,11 +204,18 @@ func GitLabSignInOf(p PullSource, wt core.ID) forge.HostSignIn {
 	if len(ins) == 0 {
 		return forge.HostSignIn{Host: "gitlab.com", Auth: forge.AuthState{Checked: true}}
 	}
+	host := p.HostState(wt).Host
 	if list, ok := p.PullRequests(wt); ok && list.Repo.Host != "" {
-		for _, in := range ins {
-			if in.Host == list.Repo.Host {
-				return in
-			}
+		host = list.Repo.Host
+	}
+	for _, in := range ins {
+		if in.Host == host {
+			return in
+		}
+	}
+	for _, h := range p.CodeHosts() {
+		if h.Host == host && h.Kind == forge.KindGitLab {
+			return h.SignIn
 		}
 	}
 	checked := true

@@ -226,6 +226,9 @@ func (s *State) noticeFollows(card ApprovalCard, it ApprovalItem, n Notice) bool
 func noticeRowProgress(n Notice) RowProgress {
 	p := n.Progress
 	out := RowProgress{Doing: n.Title, Line: strings.TrimSpace(p.Line), Output: p.Output, Percent: p.Percent, Started: p.Started, Cancel: p.Cancel}
+	if p.WaitsForYou() {
+		out.Started = time.Time{}
+	}
 	if st, ok := p.Current(); ok {
 		out.Step, out.Line = st.Name, cmpOr(strings.TrimSpace(st.Line), out.Line)
 		if st.Kind == PushStepBring && st.Line != "" {
@@ -299,6 +302,8 @@ func RowNoun(it ApprovalItem) string {
 			return cmpOr(it.Param(ParamAgentName), string(AgentClaude)) + "'s start"
 		}
 		return "the worktree"
+	case KindNewBranch:
+		return "the new branch"
 	case KindCommit:
 		return "the commit"
 	case KindPush:
@@ -321,7 +326,7 @@ func (c ApprovalCard) Stopped() (row ApprovalItem, n, of int, ok bool) {
 		return it.Result == ResultNotRun && strings.HasPrefix(it.Error, "not run: you cancelled after ")
 	})
 	for _, it := range c.Items {
-		if it.Result == ResultRejected {
+		if it.Result == ResultRejected || !it.Listed() {
 			continue
 		}
 		of++

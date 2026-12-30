@@ -11,6 +11,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -75,10 +76,11 @@ func (u *UI) AskToLeave(restart bool, leave func()) {
 func quitCutSpec(cut []string, s *core.State, quit func()) uiview.ConfirmSpec {
 	agents, shells := s.HelperKeeps()
 	return uiview.ConfirmSpec{
-		Title:   "Quit Bento?",
-		Message: askCost("Quitting", cut, agents, shells, s.WorkingOnRemEnvs(), false),
-		Action:  "Quit",
-		Do:      quit,
+		Title:    "Quit bento?",
+		Message:  askCost("Quitting", cut, agents, shells, s.WorkingOnRemEnvs(), false),
+		Action:   "Quit",
+		Do:       quit,
+		Restores: true,
 	}
 }
 
@@ -112,58 +114,61 @@ func quitVerb(restart bool) string {
 }
 
 func holdsQuitSpec(verb string, run, waits []core.QuitHold, after, now func()) uiview.ConfirmSpec {
-	var title []string
-	for _, h := range run {
-		title = append(title, h.Sentence)
-	}
-	action, wait := verb+" After It", verb+" After It waits until the move ended."
-	if len(run) > 1 {
-		action, wait = verb+" After Them", verb+" After Them waits until they ended."
-	} else if run[0].Noun != "move" {
-		wait = verb + " After It waits until it ended."
-	}
-	msg := []string{wait}
-	for _, h := range waits {
-		msg = append(msg, h.Sentence)
-	}
-	line, rows := nowSaid(verb, run)
-	head := strings.Join(title, "; ")
-	if len(run) > 1 {
-		head = heldTitle(len(run))
-	}
-	return uiview.ConfirmSpec{
-		Title:       head,
-		Message:     strings.Join(msg, "\n"),
-		Rows:        rows,
-		Action:      action,
+	c := uiview.ConfirmSpec{
+		Title:       fmt.Sprintf("%s bento while %d things run?", verb, len(run)),
+		Action:      verb + " When They're Done",
 		Safe:        true,
 		Do:          after,
 		Other:       verb + " Now",
-		OtherLine:   line,
 		OtherBeside: true,
 		OtherDo:     now,
 	}
+	var msg []string
+	if len(run) == 1 {
+		what := run[0].Sentence
+		if rest, ok := strings.CutPrefix(what, "The "); ok {
+			what = "the " + rest
+		}
+		c.Title, c.Action = verb+" bento while "+what+"?", verb+" When It's Done"
+		msg = append(msg, nowSays(verb, run[0]))
+	} else {
+		c.Cols, c.Rows = nowTable(verb, run)
+	}
+	for _, h := range waits {
+		msg = append(msg, strings.TrimSuffix(h.Sentence, ".")+".")
+	}
+	c.Message = strings.Join(msg, "\n")
+	return c
 }
 
-func nowSaid(verb string, run []core.QuitHold) (line string, rows []uiview.ConfirmRow) {
-	if len(run) == 1 {
-		if run[0].NowLine == "" {
-			return "", nil
-		}
-		return verb + " Now: " + run[0].NowLine, nil
+func nowSays(verb string, h core.QuitHold) string {
+	going := "Quitting"
+	if verb == "Restart" {
+		going = "Restarting"
 	}
+	says := going + " now stops it where it is."
+	if h.NowLine != "" {
+		says += " " + uiview.UpperFirst(h.NowLine) + "."
+	}
+	return says
+}
+
+func nowTable(verb string, run []core.QuitHold) ([]asksheet.Col, []uiview.ConfirmRow) {
+	rows := make([]uiview.ConfirmRow, 0, len(run))
 	for _, h := range run {
-		r := uiview.ConfirmRow{Id: "hold:" + string(h.ID), Name: h.Sentence, Prose: true}
-		if h.NowLine != "" {
-			r.What = verb + " Now: " + h.NowLine
+		r := uiview.ConfirmRow{Id: "hold:" + string(h.ID), Name: h.Name, What: uiview.UpperFirst(h.What), Prose: true}
+		if r.Name == "" {
+			r.Name = h.Sentence
 		}
+		cut := h.Cut
+		if cut == "" {
+			cut = uiview.UpperFirst(h.NowLine)
+		}
+		r.Cells = []asksheet.Cell{{Text: cut, Dim: true}}
 		rows = append(rows, r)
 	}
-	return "", rows
-}
-
-func heldTitle(n int) string {
-	return fmt.Sprintf("%d things are still running", n)
+	rows, _ = byKind(rows)
+	return []asksheet.Col{{}, {Head: "If you " + strings.ToLower(verb) + " now", W: 200}}, rows
 }
 
 func (u *UI) waitHolds(restart bool, then func()) {
@@ -233,7 +238,6 @@ func (u *UI) quitWhenHoldsEnded() {
 
 func (u *UI) askPastLimit(w *quitWait, past, run []core.QuitHold) {
 	verb := quitVerb(w.restart)
-	line, rows := nowSaid(verb, run)
 	h, who := past[0], past[0].Of
 	if n := len(past) - 1; n > 0 {
 		who += fmt.Sprintf(" and %d more", n)
@@ -241,9 +245,18 @@ func (u *UI) askPastLimit(w *quitWait, past, run []core.QuitHold) {
 	if rest, ok := strings.CutPrefix(who, "the "); ok {
 		who = "The " + rest
 	}
+	says := "Waits " + holdTimeWords(h.Limit) + " more, then asks again."
+	var cols []asksheet.Col
+	var rows []uiview.ConfirmRow
+	if len(run) == 1 {
+		says += "\n" + nowSays(verb, run[0])
+	} else {
+		cols, rows = nowTable(verb, run)
+	}
 	u.OpenConfirm(uiview.ConfirmSpec{
 		Title:   who + ": still running after " + holdTimeWords(u.now.Sub(w.from)),
-		Message: "Waits " + holdTimeWords(h.Limit) + " more, then asks again.",
+		Message: says,
+		Cols:    cols,
 		Rows:    rows,
 		Action:  "Keep Waiting",
 		Safe:    true,
@@ -251,7 +264,6 @@ func (u *UI) askPastLimit(w *quitWait, past, run []core.QuitHold) {
 			w.from, w.asked = u.now, nil
 		},
 		Other:       verb + " Now",
-		OtherLine:   line,
 		OtherBeside: true,
 		OtherDo: func() {
 			u.quitWait = nil
@@ -282,6 +294,9 @@ func QuitWaitWords(restart bool, run []core.QuitHold, began, now time.Time) (tit
 	ends := " ends"
 	if len(of) > 1 {
 		ends = " end"
+	}
+	if len(of) > 3 {
+		of = []string{of[0], fmt.Sprintf("%d more", len(of)-1)}
 	}
 	verb := "quits"
 	title = "Quitting bento"

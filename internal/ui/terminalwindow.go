@@ -161,6 +161,11 @@ func (u *UI) terminalToolbar(gtx layout.Context) layout.Dimensions {
 
 func (u *UI) terminalMoreMenu() []menus.MenuItem {
 	tab, hasTab := u.state.TerminalTabActive()
+	hasTab = hasTab && len(tab.Panes) > 0
+	noTab := ""
+	if !hasTab {
+		noTab = noTabInTerminal
+	}
 	split := func(dir core.SplitDir) func() {
 		return func() {
 			if t, ok := u.state.TerminalTabActive(); ok && len(t.Panes) > 0 {
@@ -186,9 +191,9 @@ func (u *UI) terminalMoreMenu() []menus.MenuItem {
 	}
 	return []menus.MenuItem{
 		{Id: "terminal-new-shell-tab", Label: "New Shell Tab", Hint: u.Hint(keymap.NewTab), Of: keymap.NewTab, Action: u.newTerminalShell},
-		{Id: "terminal-split-right", Label: "Split Right", Hint: u.Hint(keymap.SplitRight), Of: keymap.SplitRight, Disabled: !hasTab, Action: split(core.SplitH)},
-		{Id: "terminal-split-down", Label: "Split Down", Hint: u.Hint(keymap.SplitDown), Of: keymap.SplitDown, Disabled: !hasTab, Action: split(core.SplitV)},
-		{Id: "terminal-close-all", Label: "Close All Tabs", Hint: u.Hint(keymap.CloseAllTabs), Of: keymap.CloseAllTabs, Disabled: !hasTab || len(tab.Panes) == 0, Action: u.closeAllTerminalTabs},
+		{Id: "terminal-split-right", Label: "Split Right", Hint: u.Hint(keymap.SplitRight), Of: keymap.SplitRight, Disabled: !hasTab, Line: noTab, Action: split(core.SplitH)},
+		{Id: "terminal-split-down", Label: "Split Down", Hint: u.Hint(keymap.SplitDown), Of: keymap.SplitDown, Disabled: !hasTab, Line: noTab, Action: split(core.SplitV)},
+		{Id: "terminal-close-all", Label: "Close All Tabs", Hint: u.Hint(keymap.CloseAllTabs), Of: keymap.CloseAllTabs, Disabled: !hasTab, Line: noTab, Action: u.closeAllTerminalTabs},
 		menus.Separator(),
 		moveTo,
 		resize,
@@ -208,17 +213,17 @@ func (u *UI) terminalTabMenu(tab core.Tab, idx int) []menus.MenuItem {
 		{Id: "rename-tab", Label: "Rename", Hint: u.Hint(keymap.RenameTab), Of: keymap.RenameTab, Action: func() { u.StartRename(uiview.RenameTab, tab.ID, tab.Title) }},
 	}
 	if p, ok := shellFailure(tab); ok {
-		items = append(items, menus.MenuItem{Id: "mark-shell-unread", Label: "Mark as Unread", Disabled: p.Ended.Unread, Action: func() {
+		items = append(items, shellUnreadItem(tab, p, func() {
 			if tab.ID == u.terminalWin.lookTab {
 				u.terminalWin.keptUnread = p.ID
 			}
 			u.sink.Push(core.MarkShellUnread{PaneID: p.ID})
-		}})
+		}))
 	}
 	items = append(items,
 		menus.Separator(),
-		menus.MenuItem{Id: "move-tab-left", Label: "Move Left", Hint: u.Hint(keymap.MoveTabLeft), Of: keymap.MoveTabLeft, Disabled: idx == 0, Action: func() { u.sink.Push(core.MoveTab{ID: tab.ID, Delta: -1}) }},
-		menus.MenuItem{Id: "move-tab-right", Label: "Move Right", Hint: u.Hint(keymap.MoveTabRight), Of: keymap.MoveTabRight, Disabled: idx == len(tabs)-1, Action: func() { u.sink.Push(core.MoveTab{ID: tab.ID, Delta: +1}) }},
+		menus.MenuItem{Id: "move-tab-left", Label: "Move Left", Hint: u.Hint(keymap.MoveTabLeft), Of: keymap.MoveTabLeft, Disabled: idx == 0, Why: uiview.FirstTabWhy(tab, idx), Action: func() { u.sink.Push(core.MoveTab{ID: tab.ID, Delta: -1}) }},
+		menus.MenuItem{Id: "move-tab-right", Label: "Move Right", Hint: u.Hint(keymap.MoveTabRight), Of: keymap.MoveTabRight, Disabled: idx == len(tabs)-1, Why: uiview.LastTabWhy(tab, idx, len(tabs)), Action: func() { u.sink.Push(core.MoveTab{ID: tab.ID, Delta: +1}) }},
 		menus.Separator(),
 	)
 	if n := len(tab.Panes); n > 1 {
@@ -230,7 +235,7 @@ func (u *UI) terminalTabMenu(tab core.Tab, idx int) []menus.MenuItem {
 		items = append(items, menus.MenuItem{Id: "close-tab", Label: "Close", Hint: u.Hint(keymap.CloseTab), Of: keymap.CloseTab, Action: func() { u.CloseTab(tab) }})
 	}
 	return append(items,
-		menus.MenuItem{Id: "close-other-tabs", Label: "Close Others", Disabled: len(tabs) == 1, Action: func() { u.closeOtherTerminalTabs(tab) }},
+		closeOthersItem(len(tabs), func() { u.closeOtherTerminalTabs(tab) }),
 		menus.MenuItem{Id: "close-all-tabs", Label: "Close All", Hint: u.Hint(keymap.CloseAllTabs), Of: keymap.CloseAllTabs, Action: u.closeAllTerminalTabs},
 	)
 }
@@ -446,11 +451,8 @@ func (u *UI) terminalAction(gtx layout.Context, a keymap.Action) bool {
 			u.closeAllTerminalTabs()
 		}
 	case keymap.ReopenClosedTab:
-		for _, r := range u.state.Recent {
-			if r.WorktreeID == core.TerminalHome && r.Closed && u.state.CanReopen(r) {
-				u.sink.Push(core.ReopenTab{ID: r.TabID})
-				break
-			}
+		if r, ok := u.closedInTerminal(); ok {
+			u.sink.Push(core.ReopenTab{ID: r.TabID})
 		}
 	case keymap.RenameTab:
 		if hasTab {
@@ -522,6 +524,15 @@ func (u *UI) terminalAction(gtx layout.Context, a keymap.Action) bool {
 		}
 	}
 	return true
+}
+
+func (u *UI) closedInTerminal() (core.RecentTab, bool) {
+	for _, r := range u.state.Recent {
+		if r.WorktreeID == core.TerminalHome && r.Closed && u.state.CanReopen(r) {
+			return r, true
+		}
+	}
+	return core.RecentTab{}, false
 }
 
 func (u *UI) terminalKeyFocus(gtx layout.Context) {

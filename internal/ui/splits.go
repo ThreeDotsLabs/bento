@@ -225,6 +225,7 @@ func (v *paneView) layoutLeaf(u *UI, a *tabArea, h areaHome, gtx layout.Context,
 	u.PromptSee(pane.ID, uiview.PromptPane)
 	asks := u.WalkAsks(gtx, pane, ag, hasAgent, bars, uiview.PromptPane)
 	slotH, footH := 0, 0
+	u.turnBarKeysRead(gtx, pane, ag, hasAgent)
 	u.Term.State(pane.ID).Slot.PaneH = r.Dy()
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -233,9 +234,24 @@ func (v *paneView) layoutLeaf(u *UI, a *tabArea, h areaHome, gtx layout.Context,
 				return layout.Dimensions{}
 			}
 			dims := u.LayoutSlot(gtx, pane, ag, bars, n)
+			barUp := u.Term.State(pane.ID).Slot.Front == uiview.SlotTurnBar
+			u.topBar = u.topBar || barUp && a == &u.main && r.Min.Y == 0
 			slotH = dims.Size.Y
 			if pane.ID == u.cornerPane {
 				u.TermTop += dims.Size.Y
+				if barUp {
+					u.PingsTop = u.TermTop
+				}
+			}
+			return dims
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			dims := u.layoutTurnBarLine(gtx, pane, ag, hasAgent, r.Size())
+			if pane.ID == u.cornerPane {
+				u.TermTop += dims.Size.Y
+				if dims.Size.Y > 0 {
+					u.PingsTop = u.TermTop
+				}
 			}
 			return dims
 		}),
@@ -262,6 +278,11 @@ func (v *paneView) layoutLeaf(u *UI, a *tabArea, h areaHome, gtx layout.Context,
 		footH += windowview.ExitBarHeight(gtx, t)
 	}
 	u.LayoutAsk(gtx, pane, image.Pt(r.Dx(), max(r.Dy()-footH, slotH)), slotH, uiview.PromptPane)
+	if at, ok := u.AskDrawnAt(pane.ID, uiview.PromptPane); ok {
+		u.askCards = append(u.askCards, at.Add(r.Min).Add(a.paneAt))
+	} else if hasAgent && u.state.AsksOnItsScreen(&ag) {
+		u.paneWaits = true
+	}
 	if at, ok := u.AskAtFoot(pane.ID, uiview.PromptPane); ok {
 		u.footAsks = append(u.footAsks, at.Add(r.Min).Add(a.paneAt))
 	}
@@ -359,10 +380,14 @@ func (u *UI) PaneMenu(pane core.Pane) []menus.MenuItem {
 			menus.MenuItem{Id: "pane-split-down-agent", Label: "Split Down with Agent", Action: split(core.SplitV, core.PaneAgent)},
 		)
 	}
+	alone := ""
+	if len(tab.Panes) < 2 {
+		alone = "No other pane"
+	}
 	return []menus.MenuItem{
 		menus.Separator(),
 		{Id: "pane-split", Label: "Split", Sub: splits},
-		{Id: "pane-zoom", Label: zoom, Hint: u.Hint(keymap.ZoomPane), Of: keymap.ZoomPane, Disabled: len(tab.Panes) < 2, Action: func() {
+		{Id: "pane-zoom", Label: zoom, Hint: u.Hint(keymap.ZoomPane), Of: keymap.ZoomPane, Disabled: len(tab.Panes) < 2, Line: alone, Action: func() {
 			u.sink.Push(core.FocusPane{PaneID: pane.ID})
 			u.sink.Push(core.ToggleZoom{TabID: tab.ID})
 		}},

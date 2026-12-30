@@ -195,7 +195,7 @@ func (u *CodeView) videoBarDraw(gtx layout.Context, id string, p VideoPlayer, si
 	t := gtx
 	t.Constraints = layout.Constraints{Max: image.Pt(track.Min-size.Y, size.Y)}
 	m := op.Record(gtx.Ops)
-	d := u.Area(id+":time", u.Label(theme.FontMono, theme.TextSizeSmall, videoInk, clock(at)+" / "+clock(length)).Layout)(t)
+	d := u.Area(id+":time", u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, videoInk, clock(at)+" / "+clock(length)).Layout)(t)
 	call := m.Stop()
 	off = op.Offset(image.Pt(size.Y, (size.Y-d.Size.Y)/2)).Push(gtx.Ops)
 	call.Add(gtx.Ops)

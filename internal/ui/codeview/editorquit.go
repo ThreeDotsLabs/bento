@@ -57,6 +57,16 @@ func (u *CodeView) UnsavedIn(wt core.ID) []string {
 	return out
 }
 
+func (u *CodeView) UnsavedFile(wt core.ID) (file string, kept bool) {
+	off := u.State().Settings.Editor.Autosave == core.AutosaveOff
+	for _, b := range u.Unsaved() {
+		if b.St.Wt == wt && !kept {
+			file, kept = b.St.Path, off || b.St.Conflict
+		}
+	}
+	return file, kept
+}
+
 func dontSave(bufs []UnsavedBuffer) {
 	for _, b := range bufs {
 		b.St.dropped, b.St.droppedAt = true, b.St.Buf.Version()

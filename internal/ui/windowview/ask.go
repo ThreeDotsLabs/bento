@@ -566,6 +566,25 @@ func (u *WindowView) AskAtFoot(pane core.ID, home uiview.PromptHome) (image.Rect
 	return w.drawn, true
 }
 
+func (u *WindowView) AskDrawnAt(pane core.ID, home uiview.PromptHome) (image.Rectangle, bool) {
+	w := u.Asks[uiview.PromptKey{Caller: pane, Home: home}]
+	if w == nil || w.drawn.Empty() {
+		return image.Rectangle{}, false
+	}
+	return w.drawn, true
+}
+
+func (u *WindowView) AskCardsUp() (up, placeUnknown bool) {
+	for k, w := range u.Asks {
+		if w == nil || len(w.Items) == 0 || w.Folded || w.Frame+1 < u.FrameN() {
+			continue
+		}
+		up = true
+		placeUnknown = placeUnknown || k.Home != uiview.PromptPane
+	}
+	return up, placeUnknown
+}
+
 func (u *WindowView) AskInSheet(pane core.ID, home uiview.PromptHome) bool {
 	w := u.Asks[uiview.PromptKey{Caller: pane, Home: home}]
 	return w != nil && len(w.Items) > 0 && u.askInSheet(pane, w.frontItem())
@@ -643,7 +662,7 @@ func (u *WindowView) askTabGone(gtx layout.Context, pane core.ID, w *PaneAsks) {
 func (u *WindowView) askCardSheet(gtx layout.Context, pane core.Pane, w *PaneAsks, front askItem, home uiview.PromptHome, id string) layout.Dimensions {
 	return u.Surface(gtx, gtx.Dp(asksheet.Radius), u.Area(id, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		return asksheet.Pad(gtx, func(gtx layout.Context) layout.Dimensions {
+		return asksheet.Pad(u.Kit, gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.Y = 0
 			switch front.Kind {
 			case uiview.SlotPrompt:
@@ -1195,6 +1214,7 @@ func (u *WindowView) RestingView(gtx layout.Context, pane core.Pane) uiview.Slot
 const (
 	DidntStart     = "didn't start"
 	NotAttached    = "not attached"
+	StartCancelled = "cancelled"
 	WaitsForSignIn = "waits for you"
 	FileWaitsWord  = WaitsForSignIn
 )
@@ -1210,6 +1230,8 @@ func neverRanWord(pane *core.Pane) string {
 		return NotAttached
 	case pane.StartErrorWaits:
 		return FileWaitsWord
+	case pane.Sandbox.StartCancelled():
+		return StartCancelled
 	case uiview.StartStopped(*pane):
 		return DidntStart
 	case pane.Sandbox.Phase == core.PhasePreparing, pane.Sandbox.Phase == core.PhaseBuilding, pane.Sandbox.Phase == core.PhaseNeedsGrant:

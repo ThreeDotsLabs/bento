@@ -18,6 +18,26 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
+func rowSays(names []string, parts ...string) string {
+	kept := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			kept = append(kept, p)
+		}
+	}
+	return sentences(strings.Join(kept, "; "), names)
+}
+
+func (u *UI) agentNames() []string {
+	var out []string
+	for _, ag := range u.state.Agents {
+		if ag.Name != "" && !slices.Contains(out, ag.Name) {
+			out = append(out, ag.Name)
+		}
+	}
+	return out
+}
+
 func joinLine(parts ...string) string {
 	out := parts[:0:0]
 	for _, p := range parts {
@@ -45,14 +65,15 @@ func lost(id, kind, value string) asksheet.Fact {
 func (u *UI) promptLook(x *uiview.RowView) lookParts {
 	ag, _, ok := u.rowAgent(x.It)
 	if !ok {
-		return lookParts{value: lookTitle(x.It), sub: "its agent is gone: nothing would be typed"}
+		return lookParts{value: lookTitle(x.It), sub: "Its agent is gone: nothing would be typed."}
 	}
 	p := lookParts{prefix: "to ", value: u.agentIn(ag)}
 	lands := u.LandsWords(ag)
 	if core.IsPRSend(x.It) {
 		lands = u.PrSendLands(x.It, ag)
 	}
-	p.sub = "typed " + lands
+	says := []string{"typed " + strings.ReplaceAll(lands, " · ", ", ")}
+	names := []string{ag.Name}
 	if by := core.ID(x.It.Param(core.ParamAskedBy)); by != "" {
 		as := ""
 		if sp, wt, _, ok := u.state.Pane(ag.PaneID); ok {
@@ -66,40 +87,41 @@ func (u *UI) promptLook(x *uiview.RowView) lookParts {
 				asker += " in " + sp.Name
 			}
 		}
-		p.sub = joinLine(p.sub, as, asker+" hears only that it was sent")
+		says, names = append(says, as, asker+" hears only that it was sent"), append(names, asker)
 	}
+	p.sub = rowSays(names, says...)
 	return p
 }
 
 func (u *UI) restartLook(x *uiview.RowView) lookParts {
 	ag, pane, ok := u.rowAgent(x.It)
 	if !ok {
-		return lookParts{value: lookTitle(x.It), sub: "its agent is gone"}
+		return lookParts{value: lookTitle(x.It), sub: "Its agent is gone."}
 	}
 	p := lookParts{value: u.agentIn(ag)}
-	when := "after its turn ends"
+	when := "it restarts after its turn ends"
 	now := x.It.Param("when") == "now"
 	if now {
-		when = "now"
+		when = "it restarts now"
 	}
-	conv := "its conversation resumes"
+	conv := "and its conversation resumes"
 	if x.It.Param("new_conversation") == "true" {
-		conv = "in a new conversation; the old one is kept"
+		conv = "in a new conversation (the old one is kept)"
 	}
 	var sandbox string
 	switch x.It.Param("sandbox") {
 	case "without":
-		sandbox, p.caution = "with no sandbox: as you on this Mac", x.It.Param(core.ParamLooserThan) == ""
+		sandbox, p.caution = "it runs with no sandbox: as you on this Mac", x.It.Param(core.ParamLooserThan) == ""
 	case "in_its_sandbox":
-		sandbox = "back in its sandbox"
+		sandbox = "it goes back into its sandbox"
 	}
 	var gets string
 	if sp, ok := u.state.Space(ag.SpaceID); ok {
 		if parts := u.RestartChanges(sp, pane, ag); len(parts) > 0 {
-			gets = "with " + strings.Join(parts, ", ")
+			gets = "it gets " + strings.Join(parts, ", ")
 		}
 	}
-	p.sub = joinLine(when, conv, sandbox, gets)
+	p.sub = rowSays(nil, when+", "+conv, sandbox, gets)
 	if now && ag.Status == core.Working {
 		p.lost = []asksheet.Fact{lost("turn", "Loses", "its turn under way")}
 	}
@@ -113,7 +135,7 @@ func (u *UI) moveAccountLook(x *uiview.RowView) lookParts {
 		return lookParts{value: lookTitle(x.It)}
 	}
 	return lookParts{value: u.agentIn(ag) + " → " + to.Name,
-		sub: to.Name + " pays from then on · " + kit.LowerFirst(u.usageWords(to)) + " · its conversation stays"}
+		sub: rowSays([]string{to.Name}, to.Name+" pays from then on ("+kit.LowerFirst(u.usageWords(to))+")", "its conversation stays")}
 }
 
 func (u *UI) moveAgentLook(x *uiview.RowView) lookParts {
@@ -122,7 +144,7 @@ func (u *UI) moveAgentLook(x *uiview.RowView) lookParts {
 		return lookParts{value: lookTitle(x.It)}
 	}
 	return lookParts{value: u.agentIn(ag) + " → " + u.state.PlaceName(core.ID(x.It.Param("place"))),
-		sub: "on " + x.It.Param("branch") + " · its tab there goes on with this conversation"}
+		sub: "On " + x.It.Param("branch") + ". Its tab there continues with this conversation."}
 }
 
 func (u *UI) budgetLook(x *uiview.RowView) lookParts {
@@ -137,7 +159,7 @@ func (u *UI) budgetLook(x *uiview.RowView) lookParts {
 	return p
 }
 
-func (u *UI) agentLoses(ag core.Agent, asking core.ID) string {
+func (u *UI) agentLoses(ag core.Agent, waiting []core.OutboxItem, asking core.ID) string {
 	var parts []string
 	if ag.Status == core.Working {
 		parts = append(parts, "its turn under way")
@@ -145,20 +167,27 @@ func (u *UI) agentLoses(ag core.Agent, asking core.ID) string {
 	if c, ok := u.state.CardOf(ag.PaneID); ok && c.Open() && c.ID != asking {
 		parts = append(parts, "its card of "+kit.Plural(len(c.Items), "change", "changes"))
 	}
-	if n := len(ag.Outbox); n > 0 {
-		one, many := core.OutboxNoun(ag.Outbox)
+	if _, with := core.TabCloseSplit(waiting); len(with) > 0 {
+		n := len(with)
+		one, many := core.OutboxNoun(with)
 		parts = append(parts, "the "+kit.Plural(n, one, many)+" in its outbox")
 	}
 	return uiview.AndWords(parts)
 }
 
+func waitingBack(waiting []core.OutboxItem) string {
+	back, _ := core.TabCloseSplit(waiting)
+	return uiview.AndWords(core.TabCloseSays(back, "the tab"))
+}
+
 func (u *UI) killLook(x *uiview.RowView) lookParts {
 	ag, _, ok := u.rowAgent(x.It)
 	if !ok {
-		return lookParts{value: lookTitle(x.It), sub: "its agent is gone already"}
+		return lookParts{value: lookTitle(x.It), sub: "Its agent is gone already."}
 	}
-	p := lookParts{value: u.agentIn(ag), sub: "its tab closes and its process stops"}
-	if l := u.agentLoses(ag, x.Card.ID); l != "" {
+	waiting := u.paneWaiting(ag.PaneID)
+	p := lookParts{value: u.agentIn(ag), sub: rowSays(nil, "its "+u.killCloses(ag)+" closes and its process stops", waitingBack(waiting))}
+	if l := u.agentLoses(ag, waiting, x.Card.ID); l != "" {
 		p.lost = []asksheet.Fact{lost("loses", "Loses", l)}
 	}
 	return p
@@ -166,15 +195,17 @@ func (u *UI) killLook(x *uiview.RowView) lookParts {
 
 func (u *UI) closeTabLook(x *uiview.RowView) lookParts {
 	p := lookParts{value: lookTitle(x.It)}
-	_, tab, ok := u.TabByID(core.ID(x.It.Param("tab")))
+	wt, tab, ok := u.TabByID(core.ID(x.It.Param("tab")))
 	if !ok {
-		p.sub = "the tab is gone already"
+		p.sub = "The tab is gone already."
 		return p
 	}
-	p.sub = keymap.Spell("Undo for 10 s, then ⇧⌘T reopens it")
+	p.sub = keymap.Spell("Undo for 10 s, then ⇧⌘T reopens it.")
+	p.aside = "in " + u.placeIn(wt)
 	if ag, has := u.state.AgentForPane(tab.Active().ID); has {
-		p.sub += ", its conversation resumed"
-		if l := u.agentLoses(ag, x.Card.ID); l != "" {
+		waiting := u.state.WaitingAt(tab.Panes)
+		p.sub = rowSays(nil, keymap.Spell("Undo for 10 s, then ⇧⌘T reopens it, its conversation resumed"), waitingBack(waiting))
+		if l := u.agentLoses(ag, waiting, x.Card.ID); l != "" {
 			p.lost = []asksheet.Fact{lost("loses", "Loses", l)}
 		}
 	}
@@ -185,17 +216,19 @@ func (u *UI) removeLook(x *uiview.RowView) lookParts {
 	p := lookParts{value: lookTitle(x.It)}
 	wt, ok := u.rowWorktree(x.It)
 	if !ok {
-		p.sub = "the worktree is gone already"
+		p.sub = "The worktree is gone already."
 		return p
 	}
-	agents := u.sectionLine(removeSections, "agents", x)
-	p.sub = agents
+	says := []string{u.sectionLine(removeSections, "agents", x)}
+	if waits := u.sectionLine(removeSections, "waiting", x); waits != "" {
+		p.lost = append(p.lost, lost("waiting", "Waiting", waits))
+	}
 	files, read := u.uncommittedFiles(wt.ID)
 	switch left, after := x.Card.UncommittedAfter(x.It.ID, files); {
 	case !read:
-		p.sub = joinLine(p.sub, "reading what is uncommitted…")
+		says = append(says, "reading what is uncommitted…")
 	case len(left) > 0:
-		p.lost = append(p.lost, lost("uncommitted", "Uncommitted", core.UncommittedWords(left, after)+" · bento asks again before it discards them"))
+		p.lost = append(p.lost, lost("uncommitted", "Uncommitted", core.UncommittedWords(left, after)+". bento asks again before it discards them."))
 	}
 	if f, read := u.FreshnessOf(wt.ID); read && f.Known {
 		unpushed := f.Unpushed()
@@ -204,9 +237,10 @@ func (u *UI) removeLook(x *uiview.RowView) lookParts {
 		case x.It.Param("delete_branch") == "true":
 			p.lost = append(p.lost, lost("commits", "Not pushed", kit.Plural(unpushed, "commit", "commits")+": the branch is deleted with them"))
 		default:
-			p.sub = joinLine(p.sub, kit.Plural(unpushed, "commit", "commits")+" not pushed stay on "+wt.Branch)
+			says = append(says, kit.Plural(unpushed, "commit", "commits")+" not pushed stay on "+wt.Branch)
 		}
 	}
+	p.sub = rowSays(nil, says...)
 	return p
 }
 
@@ -228,13 +262,13 @@ func (u *UI) moveChangesLook(x *uiview.RowView) lookParts {
 	p := lookParts{aside: u.movedStat(x.It, paths), opens: true}
 	wt, ok := u.rowWorktree(x.It)
 	if !ok {
-		return lookParts{value: lookTitle(x.It), sub: "the worktree is gone"}
+		return lookParts{value: lookTitle(x.It), sub: "The worktree is gone."}
 	}
 	if into, ok := u.state.Worktree(core.ID(x.It.Param("into"))); ok {
-		p.value = files + " → " + into.DisplayName()
-		p.sub = "they leave " + wt.DisplayName() + " and arrive uncommitted; its agent is told"
+		p.value = files + " → " + u.placeIn(into)
+		p.sub = "They leave " + wt.DisplayName() + " and arrive uncommitted. Its agent is told."
 		if x.It.Param("start_from") == "true" {
-			p.sub = into.DisplayName() + " starts from " + wt.DisplayName() + "'s commit first; bento keeps what it has as a ref"
+			p.sub = into.DisplayName() + " starts from " + wt.DisplayName() + "'s commit first. bento keeps what it has as a ref."
 			p.lost = startFromFacts(x.It.Param("own_work"), wt.DisplayName())
 		}
 		return p
@@ -248,7 +282,7 @@ func (u *UI) moveChangesLook(x *uiview.RowView) lookParts {
 	if x.It.Param(core.MoveParamAgent) == "true" {
 		tab = "an agent tab opens there"
 	}
-	p.sub = joinLine("a new worktree from "+base, tab)
+	p.sub = rowSays(nil, "a new worktree from "+base, tab)
 	return p
 }
 
@@ -356,8 +390,8 @@ func (u *UI) spaceFileWords(it core.ApprovalItem, f *spaceFileRead) (string, boo
 		return "the new text doesn't read: " + f.err.Error(), true
 	}
 	if len(f.asks) > 0 {
-		space, sb, _ := u.spaceFilePlace(it, f.asks)
-		return oswords.Say(spacesettings.FileAsksWords(space, f.asks, sb)), true
+		sp, sb, _ := u.spaceFilePlace(it, f.asks)
+		return oswords.Say(spacesettings.FileAsksWords(sp.Name, f.asks, sb)), true
 	}
 	was, now := f.was, f.now
 	var parts []string
@@ -479,7 +513,7 @@ func (u *UI) takeBackLook(x *uiview.RowView) lookParts {
 	if value == "" {
 		value = lookTitle(x.It)
 	}
-	return lookParts{value: value, sub: joinLine(strings.TrimSpace(q(core.TakeBackParamWhere)+", "+q(core.TakeBackParamUntil)), "from its next call it asks; a call running now finishes")}
+	return lookParts{value: value, sub: rowSays([]string{q(core.TakeBackParamWhere)}, strings.TrimSpace(q(core.TakeBackParamWhere)+", "+q(core.TakeBackParamUntil)), "from its next call it asks", "a call running now finishes")}
 }
 
 func (u *UI) permissionLook(x *uiview.RowView) lookParts {
@@ -490,7 +524,7 @@ func (u *UI) permissionLook(x *uiview.RowView) lookParts {
 	if rule == core.MCPRuleOff {
 		until = "until you turn it on"
 	}
-	return lookParts{value: object + ": " + levelWord(rule), sub: joinLine(w.Who+", "+until, w.Not)}
+	return lookParts{value: object + ": " + levelWord(rule), sub: rowSays(u.agentNames(), w.Who+", "+until, w.Not)}
 }
 
 func levelWord(r core.MCPRule) string {

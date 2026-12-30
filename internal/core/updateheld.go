@@ -35,7 +35,7 @@ func (h UpdateHeld) title() string {
 	return "Bento can't update itself from here"
 }
 
-func (h UpdateHeld) body() string {
+func (h UpdateHeld) Body() string {
 	const then = " Drag Bento to Applications, then quit and open it from there."
 	switch h.Why {
 	case UpdateHeldDiskImage:
@@ -51,10 +51,10 @@ func (h UpdateHeld) body() string {
 	return "It's running from a temporary copy macOS made." + then
 }
 
-func (h UpdateHeld) Sentence() string { return h.title() + ". " + h.body() }
+func (h UpdateHeld) Sentence() string { return h.title() + ". " + h.Body() }
 
 func (h UpdateHeld) Notice(home string) Notice {
-	n := Notice{Kind: UpdateHeldKind, Title: h.title(), Body: h.body(), NoNotNow: true}
+	n := Notice{Kind: UpdateHeldKind, Title: h.title(), Body: h.Body(), NoNotNow: true}
 	if h.App == "" {
 		return n
 	}

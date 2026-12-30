@@ -36,10 +36,12 @@ type rowResult struct {
 	Err        error
 	Output     string
 	Cancelled  bool
+	Skipped    bool
 	Facts      string
 	NoRetry    bool
 	RetryWhy   string
 	StageAgain string
+	Way        core.StopWay
 }
 
 type stepError struct {
@@ -49,13 +51,14 @@ type stepError struct {
 	noRetry    bool
 	retryWhy   string
 	stageAgain string
+	way        core.StopWay
 }
 
 func (e stepError) Error() string { return e.err.Error() }
 func (e stepError) Unwrap() error { return e.err }
 
 func (e stepError) result() rowResult {
-	return rowResult{Err: e.err, Facts: e.facts, Output: e.output, NoRetry: e.noRetry, RetryWhy: e.retryWhy, StageAgain: e.stageAgain}
+	return rowResult{Err: e.err, Facts: e.facts, Output: e.output, NoRetry: e.noRetry, RetryWhy: e.retryWhy, StageAgain: e.stageAgain, Way: e.way}
 }
 
 type rowDone func(rowResult)
@@ -82,6 +85,7 @@ func (a *App) runRow(now time.Time, ev core.RowStartRequested) {
 	if !ok {
 		return
 	}
+	a.noteCardSandboxes(card.ID)
 	var held *quitHeld
 	if heldRow(it.Kind) && !ev.Reconcile {
 		held = a.quitHold(core.ID("card:" + string(card.ID) + "/" + string(it.ID)))
@@ -94,8 +98,9 @@ func (a *App) runRow(now time.Time, ev core.RowStartRequested) {
 		held.joinNow(cardRowHold(who, agent, rowHoldWords(it)))
 	}
 	finish := func(r rowResult) {
+		a.hostSignInEnded(it, &r)
 		switch {
-		case r.Cancelled:
+		case r.Cancelled, r.Skipped:
 			held.leaveNow("")
 		default:
 			held.leaveErr(r.Err)
@@ -106,6 +111,8 @@ func (a *App) runRow(now time.Time, ev core.RowStartRequested) {
 		switch {
 		case r.Cancelled:
 			res, msg = core.ResultCancelled, r.Err.Error()
+		case r.Skipped:
+			res, msg = core.ResultSkipped, r.Err.Error()
 		case r.Err != nil:
 			res, msg = core.ResultFailed, r.Err.Error()
 			if f, ok := a.State.EngineOfPane(card.Caller); ok && f.Down() {
@@ -115,7 +122,8 @@ func (a *App) runRow(now time.Time, ev core.RowStartRequested) {
 			a.rowTook(card, it, at)
 		}
 		a.apply(at, core.SetApprovalResult{CardID: card.ID, ItemID: it.ID, Result: res, Error: msg, Note: r.Note, Out: r.Out, Output: r.Output, Facts: r.Facts,
-			NoRetry: r.NoRetry, RetryWhy: r.RetryWhy, StageAgain: r.StageAgain, At: at})
+			NoRetry: r.NoRetry, RetryWhy: r.RetryWhy, StageAgain: r.StageAgain, Way: r.Way, At: at})
+		a.tryAfterCard(at, card.ID)
 	}
 	if ev.Reconcile {
 		if read := a.reconcileShipRead(it); read != nil {
@@ -166,7 +174,7 @@ func (a *App) reconcile(it core.ApprovalItem) (rowResult, bool) {
 	switch it.Kind {
 	case core.KindCreateWorktree:
 		if core.Continues(it) {
-			return rowResult{Err: errQuitMidContinue, NoRetry: true, RetryWhy: "a continue waits for its caller's turn as it is staged: stage it again"}, true
+			return rowResult{Err: errQuitMidContinue, NoRetry: true, RetryWhy: "a start with this conversation waits for its agent's turn, and that wait ended with the quit", StageAgain: "the start again with create_worktrees"}, true
 		}
 		if sp, ok := a.State.Space(core.ID(it.Param("space"))); ok {
 			for _, wt := range sp.Worktrees {
@@ -182,7 +190,7 @@ func (a *App) reconcile(it core.ApprovalItem) (rowResult, bool) {
 		}
 	case core.KindOpenTab:
 		if it.Param(core.TabParamFork) != "" {
-			return rowResult{Err: errQuitMidFork, NoRetry: true, RetryWhy: "a fork waits for its agent's turn as it is staged: stage it again"}, true
+			return rowResult{Err: errQuitMidFork, NoRetry: true, RetryWhy: "a fork waits for its agent's turn, and that wait ended with the quit", StageAgain: "the fork again with open_tabs fork"}, true
 		}
 	case core.KindRemoveWorktree:
 		if _, _, ok := a.worktreeOf(core.ID(it.Param("worktree"))); !ok {
@@ -224,8 +232,8 @@ func (a *App) reconcile(it core.ApprovalItem) (rowResult, bool) {
 }
 
 var (
-	errQuitMidContinue      = errors.New("bento quit before this start ended: what was made stays as it is, and nothing was closed or taken back; to go on there, stage it again with create_worktrees")
-	errQuitMidFork          = errors.New("bento quit before this fork started: nothing was closed; to fork again, stage it again with open_tabs fork")
+	errQuitMidContinue      = errors.New("bento quit before this start ended: what was made stays as it is, and nothing was closed or taken back")
+	errQuitMidFork          = errors.New("bento quit before this fork started: nothing was closed")
 	errQuitMidMove          = errors.New("bento quit while the move ran: look at both worktrees, then Retry From Here or leave it")
 	errQuitMidServerRemoval = errors.New("bento quit while it removed bento's server: look at the remote environment's page, then Retry From Here or leave it")
 	errQuitMidCall          = errors.New("bento quit while this call went to its server: look at what it changed there, then Retry From Here or leave it")
@@ -697,7 +705,7 @@ func (a *App) deliverCard(id core.ID) any {
 			out.Card = append(out.Card, left)
 		}
 	}
-	if next, ok := a.addedStep(card); ok {
+	if next, ok := a.approvedStep(card); ok {
 		out.Next = next
 	}
 	if words, ok := card.FailedWords(); ok && card.State == core.CardDone {
@@ -740,6 +748,9 @@ func (a *App) deliverCard(id core.ID) any {
 				r.Result = "cancelled by the user"
 			case core.ResultSkipped:
 				r.Result = "skipped by the user"
+				if !strings.HasPrefix(it.Error, "skipped by you: ") {
+					r.Error = it.Error
+				}
 			}
 			out.Results = append(out.Results, r)
 			for _, k := range sortedKeys(it.Proposed) {

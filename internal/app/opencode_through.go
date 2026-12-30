@@ -11,6 +11,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/adapters/httpsroute"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/httppool"
 )
 
 const opencodeTokensFor = time.Minute
@@ -58,7 +59,7 @@ func (a *App) openThroughBento(host string, conn net.Conn) {
 		conn.Close()
 		return
 	}
-	httpsroute.Open(ca, host, conn, a.throughBentoHandler(host, http.DefaultTransport))
+	httpsroute.Open(ca, host, conn, a.throughBentoHandler(host, httppool.PassThrough()))
 }
 
 func (a *App) throughBentoHandler(host string, base http.RoundTripper) http.Handler {

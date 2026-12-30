@@ -32,6 +32,8 @@ func (u *UI) ActionOn(act keymap.Action) bool {
 	case keymap.EngineStart, keymap.EngineDontStart, keymap.EngineOpen, keymap.EngineInterruptAll, keymap.EngineRestart, keymap.RemEnvTryAgain:
 		_, ok := engineActionCmd(u.state, act, time.Now())
 		return ok
+	case keymap.InstallBentoCommand:
+		return u.bentoCommand != nil
 	case keymap.RemoveRemEnv:
 		_, ok := u.activeRemEnv()
 		return ok
@@ -48,24 +50,6 @@ func (u *UI) ActionOn(act keymap.Action) bool {
 		return ok && h.Revision != 0
 	}
 	return true
-}
-
-func (u *UI) ActionWhy(act keymap.Action) string {
-	switch act {
-	case keymap.AgentFork, keymap.AgentRestart, keymap.AgentRestartFresh:
-		if _, _, ok := u.ActiveAgent(); !ok {
-			return NoAgentInView
-		}
-	case keymap.RemoveRemEnvServer:
-		if h, ok := u.activeRemEnv(); ok {
-			return u.remEnvServerWhy(h)
-		}
-	case keymap.UpdateRemEnv, keymap.ChangeRemEnvFolder:
-		if h, ok := u.activeRemEnv(); ok {
-			return u.remEnvAwayWhy(h)
-		}
-	}
-	return ""
 }
 
 func (u *UI) SandboxTypeOffered(t, keep core.SandboxType) bool {

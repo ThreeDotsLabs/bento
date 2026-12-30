@@ -24,19 +24,11 @@ func ExplainControlledConfiguration(l Launch, from Provenance) []core.CommandLin
 	}
 	l.RemoteURL = ""
 	lines := Explain(l.Invocation(from))
-	aliases := CodexMCPAliases(l.MCPConfig, l.ToolsURL)
 	for i := range lines {
 		line := &lines[i]
 		line.Why = "requested provider configuration: " + line.Why
 		if strings.HasPrefix(line.Text, "CODEX_HOME=") || strings.HasPrefix(line.Text, "BENTO_CODEX_REMOTE=") || line.Text == "--no-daemon" || line.Setting == core.CommandFromTask {
 			line.Ephemeral = true
-		}
-		canonical := core.CommandLineKey(*line)
-		for alias, original := range aliases {
-			canonical = strings.ReplaceAll(canonical, alias, "<MCP:"+original+">")
-		}
-		if canonical != line.Text {
-			line.CompareText = canonical
 		}
 	}
 	if source := CodexConfigHome(l); source != "" {
@@ -98,8 +90,18 @@ func ExplainControlled(l Launch, trace SessionLaunchTrace, terminal Invocation) 
 	for _, call := range trace.SetupCalls {
 		showCall(call.Method, call.Params)
 	}
-	add("Terminal attachment", "the terminal connects to the configured backend", 0)
-	for _, line := range Explain(terminal) {
+	return append(lines, terminalLines("Terminal attachment", "the terminal connects to the configured backend", terminal)...)
+}
+
+func ExplainKept(l Launch, runs Invocation) []core.CommandLine {
+	asked := runs.From
+	asked.Words = strings.TrimSpace(l.Command)
+	return append(ExplainControlledConfiguration(l, asked), terminalLines("In bento's daemon", "bento's program there runs its server and its screen", runs)...)
+}
+
+func terminalLines(heading, why string, inv Invocation) []core.CommandLine {
+	lines := []core.CommandLine{{Text: heading, Why: why, Ephemeral: true}}
+	for _, line := range Explain(inv) {
 		line.Ephemeral = true
 		line.Depth++
 		lines = append(lines, line)

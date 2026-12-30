@@ -22,6 +22,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/helper"
+	"github.com/ThreeDotsLabs/bento/internal/httppool"
 	"github.com/ThreeDotsLabs/bento/internal/modelroute"
 	"github.com/ThreeDotsLabs/bento/internal/said"
 )
@@ -106,7 +107,7 @@ func (r *relay) serveConnect(c net.Conn, br *bufio.Reader, k helper.KeptKey) {
 		if k.Kind == helper.KeyTunnel && k.Base != "" {
 			to, _ = url.Parse(k.Base)
 		}
-		httpsroute.Open(ca, host, &onClose{Conn: in, f: done}, agent.ThroughBentoHandler(host, to, http.DefaultTransport, r.carriedAccess, modelroute.Refuse))
+		httpsroute.Open(ca, host, &onClose{Conn: in, f: done}, agent.ThroughBentoHandler(host, to, httppool.PassThrough(), r.carriedAccess, modelroute.Refuse))
 		return
 	}
 	signIn := !shell && k.Kind == helper.KeyPassive && k.Net.OnlyListed() && agent.RenewsSignInAt(host)

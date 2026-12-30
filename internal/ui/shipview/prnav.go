@@ -60,18 +60,32 @@ func prTitleOf(d forge.Detail, pr forge.PR) string {
 	return pr.Title
 }
 
+func (u *ShipView) activePR(wt core.Worktree) int {
+	if u.Pulls() == nil {
+		return 0
+	}
+	if wt.PR.Number != 0 {
+		return wt.PR.Number
+	}
+	pr, _ := u.Pulls().PRForBranch(wt.ID)
+	return pr.Number
+}
+
+func (u *ShipView) OpenConversationWhy(wt core.Worktree) string {
+	if u.activePR(wt) == 0 {
+		return NoPRFor(wt)
+	}
+	return ""
+}
+
 func (u *ShipView) OpenActiveConversation() {
 	wt, ok := u.State().ActiveWorktree()
-	if !ok || u.Pulls() == nil {
+	if !ok {
 		return
 	}
-	n := wt.PR.Number
+	n := u.activePR(wt)
 	if n == 0 {
-		pr, ok := u.Pulls().PRForBranch(wt.ID)
-		if !ok {
-			return
-		}
-		n = pr.Number
+		return
 	}
 	pr, _ := u.KnownPR(wt.ID, n)
 	d, _ := u.Pulls().PRDetail(wt.ID, n)

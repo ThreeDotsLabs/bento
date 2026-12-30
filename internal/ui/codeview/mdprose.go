@@ -303,7 +303,7 @@ func nextOf(toks []chroma.Token, i int) string {
 }
 
 func (u *CodeView) drawProse(gtx layout.Context, id, label string, spans []ProseSpan, marks []proseMark, width int, lead ProseLeading, open func(string)) layout.Dimensions {
-	state := u.MdRef().text(id)
+	state, live := u.MdRef().text(id), u.liveRow()
 	spans = state.hovered(spans)
 	spans, found := u.MdRef().found(spans)
 	l := state.LaidOut(gtx, u.Th.Shaper, spans, width, lead)
@@ -337,7 +337,7 @@ func (u *CodeView) drawProse(gtx layout.Context, id, label string, spans []Prose
 			}
 		case pointer.Press:
 			state.hoverSince = time.Time{}
-			state.pressed = e.Buttons == pointer.ButtonPrimary && e.Modifiers == 0
+			state.pressed = live == nil && e.Buttons == pointer.ButtonPrimary && e.Modifiers == 0
 			state.pressAt = e.Position
 		case pointer.Drag:
 			if d := e.Position.Sub(state.pressAt); d.X*d.X+d.Y*d.Y > 16 {
@@ -404,9 +404,16 @@ func (u *CodeView) drawProse(gtx layout.Context, id, label string, spans []Prose
 		u.docPathTip(gtx, state)
 		defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
 		if selectable {
-			pointer.CursorDefault.Add(gtx.Ops)
+			cursor := pointer.CursorDefault
+			if live != nil {
+				cursor = pointer.CursorText
+			}
+			cursor.Add(gtx.Ops)
 		}
 		for _, rc := range l.LinkRects() {
+			if live != nil {
+				break
+			}
 			c := clip.Rect(rc).Push(gtx.Ops)
 			kit.LinkCursor(gtx.Ops)
 			if link, _ := l.linkUnder(rc.Min); strings.HasPrefix(link, mdPathLink) {

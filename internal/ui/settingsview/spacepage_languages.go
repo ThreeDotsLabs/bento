@@ -41,14 +41,14 @@ func (u *SettingsView) imageLanguages(gtx layout.Context, p *SpacePage, ts tools
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return layout.Inset{Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-				layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeNote, theme.TextDim, "Languages").Layout),
+				layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, theme.Text, "Languages").Layout),
 				kit.Hspace(8),
 				layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "found in "+p.Sp.Name+"'s files").Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if looking {
 						return u.Area("languages-looking", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Looking…").Layout)(gtx)
 					}
-					return u.Link(gtx, again, "btn:languages-look-again", "Look Again")
+					return u.SmallButton(gtx, again, "btn:languages-look-again", "Look Again", false)
 				}),
 			)
 		})
@@ -108,7 +108,7 @@ func (u *SettingsView) languageView(gtx layout.Context, p *SpacePage, repo strin
 					layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, name).Layout),
 					kit.Hspace(10),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, strings.Join(l.From, " · "))
+						l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, strings.Join(l.From, ", "))
 						l.MaxLines = 2
 						return u.Area("language-from:"+name, l.Layout)(gtx)
 					}),
@@ -130,7 +130,7 @@ func (u *SettingsView) languageLineView(gtx layout.Context, name string, i int, 
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			col := languageLabelWidth(gtx)
 			gtx.Constraints.Min.X, gtx.Constraints.Max.X = col, col
-			return layout.Inset{Top: 2}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, ln.Label).Layout)
+			return layout.Inset{Top: 1}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, ln.Label).Layout)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			l := u.Label(theme.FontUI, theme.TextSize, theme.Text, ln.Text)
@@ -144,20 +144,21 @@ func (u *SettingsView) languageLineView(gtx layout.Context, name string, i int, 
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					kit.Hspace(12),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.SmallButton(gtx, w.Click("btn:repo-fix:"+x.ID), "btn:repo-fix:"+x.ID, x.Fix.Label, true)
-					}),
-					kit.Hspace(10),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if proposed {
 							return layout.Dimensions{}
 						}
-						return u.QuietLink(gtx, w.Click("btn:repo-dismiss:"+x.ID), "btn:repo-dismiss:"+x.ID, "Not Now")
+						return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return u.SmallButton(gtx, w.Click("btn:repo-dismiss:"+x.ID), "btn:repo-dismiss:"+x.ID, "Not Now", false)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.SmallButton(gtx, w.Click("btn:repo-fix:"+x.ID), "btn:repo-fix:"+x.ID, x.Fix.Label, false)
 					}),
 				)
 			case ln.Change:
 				id := changeID(name, ln.Label)
 				return layout.Inset{Left: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.QuietLink(gtx, w.Click(id), id, "Change…")
+					return u.SmallButton(gtx, w.Click(id), id, "Change…", false)
 				})
 			}
 			return layout.Dimensions{}

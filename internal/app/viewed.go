@@ -47,10 +47,7 @@ func (a *App) tickViewed(now time.Time) {
 	}
 	active := a.State.ActiveWorktreeID
 	for _, sp := range a.State.Spaces {
-		if sp.NoGit {
-			continue
-		}
-		if a.forgeForSpace(sp.ID).isOther() {
+		if !a.syncsViewed(sp) {
 			continue
 		}
 		for i := range sp.Worktrees {
@@ -75,12 +72,22 @@ func (a *App) tickViewed(now time.Time) {
 	}
 }
 
+func (a *App) syncsViewed(sp core.Space) bool {
+	return !sp.NoGit && !a.forgeForSpace(sp.ID).isOther()
+}
+
 func (a *App) nextViewedWake() (time.Time, bool) {
 	if !a.State.Settings.ViewedSyncOn() || a.pulls.token == "" || !a.windowFocused {
 		return time.Time{}, false
 	}
 	r, ok := a.viewed[a.State.ActiveWorktreeID]
 	if !ok || r.at.IsZero() || r.running {
+		return time.Time{}, false
+	}
+	if sp, _, ok := a.spaceOfWorktree(a.State.ActiveWorktreeID); !ok || !a.syncsViewed(sp) || a.noGitIn(sp.ID) {
+		return time.Time{}, false
+	}
+	if pr, ok := a.PRForBranch(a.State.ActiveWorktreeID); !ok || !pr.Open() {
 		return time.Time{}, false
 	}
 	return r.at.Add(a.viewedEvery()), true

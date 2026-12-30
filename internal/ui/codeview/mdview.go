@@ -12,6 +12,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
+	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/editor/highlight"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -37,6 +38,7 @@ type MdViews struct {
 	sels                       map[string]*mdDocSel
 	hovered                    *mdDocSel
 	style, file, talk, popup   *MdStyle
+	live                       *mdLive
 	fileKey, talkKey, popupKey MdStyleKey
 	struts                     map[mdStrutKey]mdStrut
 	quoted, depth              int
@@ -170,7 +172,24 @@ func (u *CodeView) mdBlock(gtx layout.Context, id string, b markdown.Block, open
 		u.proseOff(+1)
 		defer u.proseOff(-1)
 	}
-	st := u.mdStyle()
+	if l := u.liveRow(); l != nil {
+		if t, ok := liveTextOf(l.st.Buf, b); ok && t.kind == liveOpen {
+			return u.liveOpen(gtx, id, l, t, gtx.Constraints.Max.X, true, true)
+		} else if ok {
+			return u.liveText(gtx, id, l, t, colour)
+		}
+		if !holdsBlocks(b) {
+			row := u.MdRef().sink.row
+			d := u.mdBlockDrawn(gtx, id, b, open, colour)
+			l.noteBox(row, b, origin, d.Size)
+			return d
+		}
+	}
+	return u.mdBlockDrawn(gtx, id, b, open, colour)
+}
+
+func (u *CodeView) mdBlockDrawn(gtx layout.Context, id string, b markdown.Block, open func(string), colour color.NRGBA) layout.Dimensions {
+	st, origin := u.mdStyle(), u.proseOrigin()
 	switch b.Kind {
 	case markdown.Heading:
 		return u.mdHeading(gtx, id, b, unmarked(b.Inlines), open, colour)
@@ -238,6 +257,9 @@ func (u *CodeView) mdBlock(gtx layout.Context, id string, b markdown.Block, open
 		return u.mdTable(gtx, id, b, open, colour)
 	case markdown.Details:
 		f := u.MdRef().Fold(id)
+		if l := u.liveRow(); l != nil {
+			f = l.fold(u, id, b.From)
+		}
 		if f.Click.Clicked(gtx) {
 			f.Open = !f.Open
 		}
@@ -248,6 +270,8 @@ func (u *CodeView) mdBlock(gtx layout.Context, id string, b markdown.Block, open
 					return u.mdSummary(gtx, id, b.Summary, f.Open, colour)
 				}))
 				summary = d.Size.Y
+				u.setProseOrigin(base)
+				u.liveControl(image.Rectangle{Max: d.Size})
 				return d
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -475,7 +499,7 @@ func (u *CodeView) mdList(gtx layout.Context, id string, b markdown.Block, open 
 func (u *CodeView) mdItem(gtx layout.Context, id string, st *MdStyle, r MdRow, open func(string), colour color.NRGBA) layout.Dimensions {
 	run := u.BodyRun(gtx, st, colour)
 	base := u.proseOrigin()
-	column := max(u.mdMarker(gtx, id, st, r, run), st.Em(gtx, st.MarkerWidth))
+	column := u.liveMarker(gtx, id, st, r, run)
 	off := op.Offset(image.Pt(column, 0)).Push(gtx.Ops)
 	gtx.Constraints = layout.Constraints{Max: image.Pt(max(gtx.Constraints.Max.X-column, 0), gtx.Constraints.Max.Y)}
 	u.setProseOrigin(base.Add(image.Pt(column, 0)))
@@ -524,9 +548,9 @@ func (u *CodeView) OpenLink(w core.Worktree, link string) {
 
 func markdownHint(wp *uiview.WritePreview) string {
 	if wp.Pastes {
-		return keymap.Spell("Markdown · ⌘V pastes pictures or videos")
+		return keymap.Spell("Markdown works here, and ⌘V pastes pictures or videos.")
 	}
-	return "Markdown"
+	return "Markdown works here."
 }
 
 func (u *CodeView) WriteOrPreview(gtx layout.Context, id string, wp *uiview.WritePreview, text string, field layout.Widget, open func(link string)) layout.Dimensions {
@@ -534,70 +558,67 @@ func (u *CodeView) WriteOrPreview(gtx layout.Context, id string, wp *uiview.Writ
 }
 
 func (u *CodeView) WriteOrPreviewAt(gtx layout.Context, id string, place uiview.NotePlace, wp *uiview.WritePreview, text string, field layout.Widget, open func(link string)) layout.Dimensions {
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.writePreviewBar(gtx, id, place, wp) }),
+		kit.Vspace(theme.PadSmall+2),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !wp.Preview {
+				return u.fieldWithProblem(gtx, id, wp, field)
+			}
+			defer u.pastedFiles(id, wp, text)()
+			return u.Box(gtx, theme.BorderLight, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				return layout.UniformInset(theme.Pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.previewText(gtx, id, place, text, open)
+				})
+			})
+		}),
+	)
+}
+
+func (u *CodeView) writePreviewBar(gtx layout.Context, id string, place uiview.NotePlace, wp *uiview.WritePreview) layout.Dimensions {
 	if wp.Tabs[0].Clicked(gtx) {
 		wp.Preview = false
 	}
 	if wp.Tabs[1].Clicked(gtx) {
 		wp.Preview = true
 	}
-	u.ChoicesIn(gtx, wp.Tabs[:], kit.ChosenOf(!wp.Preview, wp.Preview), kit.ArrowChooses)
-	tab := func(i int, label string, on bool) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return wp.Tabs[i].Layout(gtx, kit.Labelled(fmt.Sprintf("%s:%s", id, strings.ToLower(label)), func(gtx layout.Context) layout.Dimensions {
-				c, f := theme.TextDim, theme.FontUI
-				if on {
-					c, f = theme.Text, theme.FontUIMedium
-				}
-				dims := layout.Inset{Right: theme.Pad + theme.PadSmall, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.RingedLine(gtx, &wp.Tabs[i], u.Label(f, theme.TextSizeSmall, c, label).Layout)
-				})
-				if on {
-					kit.FillRectAt(gtx, image.Rect(0, dims.Size.Y-2, dims.Size.X-gtx.Dp(theme.Pad+theme.PadSmall), dims.Size.Y), theme.Accent)
-				}
-				return dims
-			}))
-		})
+	on := 0
+	if wp.Preview {
+		on = 1
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				tab(0, "Write", !wp.Preview),
-				tab(1, "Preview", wp.Preview),
-				layout.Flexed(1, layout.Spacer{}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if !wp.Preview {
-						return layout.Dimensions{}
-					}
-					return u.NoteOnSelectionLink(gtx, place, id+":preview")
-				}),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, markdownHint(wp)).Layout),
-			)
+			return u.SegmentedBar(gtx, id, []*widget.Clickable{&wp.Tabs[0], &wp.Tabs[1]}, []string{"Write", "Preview"}, []string{"write", "preview"}, on)
 		}),
-		kit.Vspace(theme.PadSmall),
+		layout.Flexed(1, layout.Spacer{}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if !wp.Preview {
-				if wp.Problem == "" {
-					return field(gtx)
-				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(field),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Top: theme.PadSmall}.Layout(gtx, u.Area(id+":paste-problem", u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, wp.Problem).Layout))
-					}),
-				)
+				return layout.Dimensions{}
 			}
-			defer u.pastedFiles(id, wp, text)()
-			return u.Box(gtx, theme.BorderLight, theme.Bg, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return layout.UniformInset(theme.Pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					if strings.TrimSpace(text) == "" {
-						return u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "Nothing to preview").Layout(gtx)
-					}
-					return u.GithubPreview(gtx, place, id+":preview", text, open)
-				})
-			})
+			return u.NoteOnSelectionLink(gtx, place, id+":preview")
+		}),
+		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, markdownHint(wp)).Layout),
+	)
+}
+
+func (u *CodeView) fieldWithProblem(gtx layout.Context, id string, wp *uiview.WritePreview, field layout.Widget) layout.Dimensions {
+	if wp.Problem == "" {
+		return field(gtx)
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(field),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: theme.PadSmall}.Layout(gtx, u.Area(id+":paste-problem", u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, wp.Problem).Layout))
 		}),
 	)
+}
+
+func (u *CodeView) previewText(gtx layout.Context, id string, place uiview.NotePlace, text string, open func(link string)) layout.Dimensions {
+	if strings.TrimSpace(text) == "" {
+		return u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "Nothing to preview").Layout(gtx)
+	}
+	return u.GithubPreview(gtx, place, id+":preview", text, open)
 }
 
 type proseFound struct {

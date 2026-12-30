@@ -10,6 +10,8 @@ type PathOpts struct {
 	Lines         bool
 	Row           bool
 	Counted       func(ChooseEnd)
+	Waiting       func(words string)
+	Under         int
 }
 
 type ChooseEnd int

@@ -321,6 +321,12 @@ func startCodexBackend(ctx context.Context, l Launch, options func(string) term.
 		_ = b.Close()
 		return nil, b.startFailed(err)
 	}
+	if method != "thread/start" {
+		if threadResult, err = b.asStarted(ctx, params, overrides, threadResult); err != nil {
+			_ = b.Close()
+			return nil, err
+		}
+	}
 	if err := json.Unmarshal(threadResult, &res); err != nil {
 		_ = b.Close()
 		return nil, err
@@ -587,8 +593,9 @@ func (b *CodexBackend) observe(msg codexRPC) {
 		} `json:"threadSettings"`
 		ToModel string `json:"toModel"`
 		Turn    struct {
-			ID     string `json:"id"`
-			Status string `json:"status"`
+			ID     string          `json:"id"`
+			Status string          `json:"status"`
+			Error  *codexTurnError `json:"error"`
 		} `json:"turn"`
 		TokenUsage struct {
 			Last struct {
@@ -633,6 +640,9 @@ func (b *CodexBackend) observe(msg codexRPC) {
 	case "turn/completed":
 		if b.snapshot.TurnID == p.Turn.ID {
 			b.snapshot.TurnID = ""
+		}
+		if p.Turn.Error.refused() {
+			e.Hook, e.StopFailed, e.StopRefused = HookStop, true, true
 		}
 	case "thread/tokenUsage/updated":
 		if p.TokenUsage.Window > 0 {

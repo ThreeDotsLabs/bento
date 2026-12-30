@@ -35,7 +35,7 @@ func (a *App) remEnvToolsOn(sp core.Space) bool {
 }
 
 func (a *App) agentsGetTools(sb core.Sandbox) bool {
-	return a.State.Settings.Concierge.Agents != core.AgentsNone && a.ConciergeDir != "" && sb.Tools != core.ToolsOff
+	return a.ConciergeDir != "" && a.State.AgentsGetTools(sb)
 }
 
 func (a *App) remEnvToolScope(sp core.Space) toolScope {

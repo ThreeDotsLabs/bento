@@ -34,7 +34,7 @@ func (u *UI) pollRemoveAsk() {
 		return
 	}
 	place := u.state.WorktreePlace(wt)
-	spec := removeQuestion(*ask, wt, removeWhere{place: u.state.PlaceName(wt.RemEnv), folder: place.FolderThere(cmp.Or(ask.Path, wt.Path)), inIt: u.removeInIt(wt)})
+	spec := removeQuestion(*ask, wt, removeWhere{place: u.state.PlaceName(wt.RemEnv), folder: place.FolderThere(cmp.Or(ask.Path, wt.Path)), inIt: u.removeInIt(wt), waiting: core.WaitingGoesSays(u.state.WaitingIn(wt), "the worktree")})
 	spec.Closes = core.EndRemoveAsk{ID: ask.ID}
 	u.OpenConfirm(spec)
 	if ask.BranchSet {
@@ -43,41 +43,44 @@ func (u *UI) pollRemoveAsk() {
 }
 
 type removeWhere struct {
-	place  string
-	folder string
-	inIt   []string
+	place   string
+	folder  string
+	inIt    []string
+	waiting string
 }
 
 func (u *UI) removeInIt(wt core.Worktree) []string {
 	var out []string
 	for _, t := range wt.Tabs {
 		for _, p := range t.Panes {
-			parts := []string{string(p.Kind)}
+			said := map[bool]string{true: string(p.Kind), false: string(p.Kind) + " “" + t.Title + "”"}[t.Title == ""]
 			if ag, ok := u.state.AgentForPane(p.ID); ok {
-				parts = []string{ag.Name}
-				if t.Title != "" {
-					parts = append(parts, t.Title)
-				}
-				parts = append(parts, agentDoes(ag.Status))
-			} else if t.Title != "" {
-				parts = append(parts, t.Title)
+				said = agentInIt(ag.Name, t.Title, ag.Status)
 			}
-			out = append(out, strings.Join(parts, " · "))
+			out = append(out, said)
 		}
 	}
 	return out
 }
 
-func agentDoes(s core.Status) string {
-	switch s {
+func agentInIt(name, title string, status core.Status) string {
+	does, on := "is idle", " in "
+	switch status {
 	case core.Blocked:
-		return "waits for your answer"
+		does, on = "waits for your answer", " on "
 	case core.Working:
-		return "works"
+		does, on = "works now", ", on "
 	case core.Interrupted:
-		return "was cut off"
+		does = "was cut off"
 	}
-	return "idle"
+	if title == "" {
+		return name + " " + does
+	}
+	return name + " " + does + on + "“" + title + "”"
+}
+
+func waitingRow(says string) uiview.ConfirmRow {
+	return uiview.ConfirmRow{Id: "waiting", Kind: "Waiting", Lines: []string{uiview.UpperFirst(says) + "."}, LineIds: []string{"waiting:says"}, Prose: true}
 }
 
 func removeQuestion(ask core.RemoveAsk, wt core.Worktree, at removeWhere) (spec uiview.ConfirmSpec) {
@@ -87,7 +90,7 @@ func removeQuestion(ask core.RemoveAsk, wt core.Worktree, at removeWhere) (spec 
 	spec = uiview.ConfirmSpec{
 		Title:      fmt.Sprintf("Remove %s and lose its work?", onPlace),
 		Message:    "This can't be undone.",
-		Action:     "Remove " + onPlace,
+		Action:     "Remove " + name,
 		Cmd:        core.RemoveWorktree{ID: wt.ID, Force: true, KeepDefaults: true, Answered: ask.ID},
 		Branch:     true,
 		BranchName: wt.Branch,
@@ -95,10 +98,13 @@ func removeQuestion(ask core.RemoveAsk, wt core.Worktree, at removeWhere) (spec 
 	if wt.Branch == "" || wt.Branch == "HEAD" {
 		spec.BranchName = name
 	}
-	spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "folder", Kind: "Folder", Lines: []string{at.folder}, LineIds: []string{"folder:path"}})
+	spec.Details = []uiview.ConfirmRow{{Id: "folder", Kind: "Folder", Lines: []string{at.folder}, LineIds: []string{"folder:path"}}}
 	if len(at.inIt) > 0 {
 		lines, ids := askLines("open", at.inIt, func(s string) string { return s })
-		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "in-it", Kind: "In it", Lines: lines, LineIds: ids, Prose: true})
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "in-it", Kind: "Closes", Lines: lines, LineIds: ids, Prose: true})
+	}
+	if at.waiting != "" {
+		spec.Rows = append(spec.Rows, waitingRow(at.waiting))
 	}
 	onBranch := wt.Branch != "" && wt.Branch != "HEAD" && !ask.NoBranch
 	if ask.Gone {
@@ -123,10 +129,11 @@ func removeQuestion(ask core.RemoveAsk, wt core.Worktree, at removeWhere) (spec 
 	}
 	work := len(ask.Files) > 0 || len(ask.Own) > 0 || len(ask.Submodules) > 0 || ask.Open != ""
 	if work {
-		spec.Message = placeOutcome(ask.NoUndo, at.place)
+		spec.Message = placeOutcome(ask.NoUndo)
 		if ask.NoUndo == "" {
 			spec.Title = fmt.Sprintf("Remove %s?", onPlace)
-			spec.BranchUnder = "Restore brings it back with the files"
+			spec.BranchUnder = "Restore brings it back with the files."
+			spec.Restores = ask.Hook == ""
 		}
 	} else {
 		spec.Cmd = core.RemoveWorktree{ID: wt.ID, KeepDefaults: true}
@@ -134,22 +141,17 @@ func removeQuestion(ask core.RemoveAsk, wt core.Worktree, at removeWhere) (spec 
 	kept := !work && ask.KeepRefRefused == "" && (len(ask.Commits) == 0 || onBranch || ask.KeepRef != "")
 	if kept {
 		spec.Title = fmt.Sprintf("Remove %s?", onPlace)
-		spec.Message = "Its tabs and agents will be closed and the checkout removed from disk."
-		if ask.Hook != "" {
+		spec.Message = "Its tabs close and its folder is deleted."
+		switch {
+		case ask.Hook != "":
 			spec.Message += fmt.Sprintf(" The space's on-remove script runs first (%s), so this can't be undone.", ask.Hook)
-		} else if strings.HasSuffix(ask.NoUndo, "can't be undone") {
+		case ask.NoUndo == "":
+			spec.Message = placeOutcome("")
+			spec.Restores = true
+		case strings.HasSuffix(ask.NoUndo, "can't be undone"):
 			spec.Message += " " + ask.NoUndo + "."
-		} else if ask.NoUndo != "" {
-			spec.Message += " It can't be set aside for Undo (" + ask.NoUndo + "), so this can't be undone."
-		}
-		switch n := len(ask.Commits); {
-		case n == 0:
-		case onBranch:
-			spec.Message += " The commits below stay on its branch."
-		case n == 1:
-			spec.Message += " Its commit stays as " + ask.KeepRef + "."
 		default:
-			spec.Message += fmt.Sprintf(" Its %d commits stay as %s.", n, ask.KeepRef)
+			spec.Message += " It can't be set aside for Undo (" + ask.NoUndo + "), so this can't be undone."
 		}
 		spec.Plain = ask.Hook == ""
 		if ask.Hook == "" && ask.NoUndo == "" {
@@ -159,62 +161,59 @@ func removeQuestion(ask core.RemoveAsk, wt core.Worktree, at removeWhere) (spec 
 	setAside := work && ask.NoUndo == "" && ask.AsideRefused == ""
 	waits := ask.NoUndo == "" && ask.AsideRefused == "" && (setAside || kept && ask.Hook == "")
 	keeps := ask.NoUndo == "" && ask.AsideRefused == ""
-	held, gone := submoduleWaits, modulesWaits
-	if !keeps {
-		held = at.place + " can't keep the checkout (" + cmp.Or(ask.AsideRefused, ask.NoUndo) + "): commits no remote has, a stash or changed files in it are deleted with it."
-		gone = "its repository is deleted with it."
-	}
-	subs, files := submoduleLines(ask.Submodules, ask.Files, held, gone)
-	nested, files := nestedLines(files, keeps)
+	subs, files := submoduleLines(ask.Submodules, ask.Files)
+	nested, files := nestedLines(files)
 	if n := len(nested); n > 0 {
-		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "nested", Kind: "Repositories of its own", Lost: !keeps, Lines: nested, LineIds: idsOf("nested", n)})
+		what := "git doesn't look inside. It waits with the rest."
+		if !keeps {
+			what = "git doesn't look inside. It is deleted with the folder."
+		}
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "nested", Kind: "Repositories of its own", Lost: !keeps, Lines: nested, LineIds: idsOf("nested", n), What: what})
 	}
 	if n := len(files); n > 0 {
 		lines, ids := askLines("file", files, statusPath)
-		row := uiview.ConfirmRow{Id: "files", Kind: "Uncommitted", Lost: !setAside, Lines: lines, LineIds: ids}
-		if setAside {
-			row.What = counted(n, "uncommitted file", "uncommitted files") + " · kept 7 days in bento's trash"
-		}
+		row := uiview.ConfirmRow{Id: "files", Group: counted(n, "uncommitted file", "uncommitted files"), Lost: !setAside, Files: true, Lines: lines, LineIds: ids, LineEnds: statusWords(files)}
 		spec.Rows = append(spec.Rows, row)
 	}
 	if ask.KeepRefRefused != "" {
-		row := uiview.ConfirmRow{Id: "commits", Kind: "Not in a branch", Lost: true, What: "Not kept as a ref: " + strings.TrimSuffix(ask.KeepRefRefused, ".")}
+		row := uiview.ConfirmRow{Id: "commits", Group: "Commits on no branch", Lost: true, What: "Not kept as a ref: " + strings.TrimSuffix(ask.KeepRefRefused, ".")}
 		if len(ask.Commits) > 0 {
+			row.Group, row.Commits = counted(len(ask.Commits), "commit", "commits")+" on no branch", true
 			row.Lines, row.LineIds = askLines("commit", ask.Commits, func(s string) string { return s })
 		} else {
-			row.Name = "its commits no ref holds"
+			row.Name, row.Prose = "Its commits no ref holds", true
 		}
 		spec.Rows = append(spec.Rows, row)
 	} else if n := len(ask.Commits); n > 0 {
-		kind := "Not in a branch"
+		where := " on no branch"
 		if ask.Base != "" {
-			kind = "Not in " + ask.Base
+			where = " not in " + ask.Base
 		}
 		lines, ids := askLines("commit", ask.Commits, func(s string) string { return s })
-		row := uiview.ConfirmRow{Id: "commits", Kind: kind, Lost: !onBranch && ask.KeepRef == "", Lines: lines, LineIds: ids}
-		switch commits := counted(n, "commit", "commits"); {
+		row := uiview.ConfirmRow{Id: "commits", Group: counted(n, "commit", "commits") + where, Commits: true, Lost: !onBranch && ask.KeepRef == "", Lines: lines, LineIds: ids}
+		switch stay := map[bool]string{true: "It stays", false: "They stay"}[n == 1]; {
 		case onBranch:
-			row.What = commits + " · " + verb(n, "stays", "stay") + " on " + wt.Branch
+			row.What = stay + " on " + wt.Branch + "."
 		case ask.KeepRef != "":
-			row.What = commits + " · " + verb(n, "stays", "stay") + " as " + ask.KeepRef
+			row.What = stay + " as " + ask.KeepRef + "."
 		}
 		spec.Rows = append(spec.Rows, row)
 	}
 	if n := len(subs); n > 0 {
 		row := uiview.ConfirmRow{Id: "submodules", Kind: "Submodules", Lost: !waits, Lines: subs, LineIds: idsOf("submodule", n)}
-		if waits {
-			row.What = counted(n, "submodule", "submodules") + " · kept 7 days in bento's trash"
+		row.What = submoduleWaits
+		if !keeps {
+			row.What = at.place + " can't keep the folder (" + cmp.Or(ask.AsideRefused, ask.NoUndo) + "), and bento doesn't look inside a submodule: commits no remote has, a stash or changed files in one are deleted with it."
 		}
 		spec.Rows = append(spec.Rows, row)
 	}
 	if ask.Open != "" {
-		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "operation", Kind: "In progress", Lost: !keeps, Lines: []string{core.OpenWords(ask.Open, ask.Stash, keeps)}, LineIds: idsOf("operation", 1)})
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "operation", Kind: "In progress", Lost: !keeps, Lines: []string{core.OpenWords(ask.Open, ask.Stash, keeps)}, LineIds: idsOf("operation", 1), Prose: true})
 	}
-	if lines := ignoredLines(ask.Ignored, ask.Own, ask.IgnoredFiles); len(lines) > 0 {
-		row := uiview.ConfirmRow{Id: "ignored", Kind: "Ignored by git", Lost: !waits, Lines: lines, LineIds: idsOf("ignored", len(lines))}
-		if words, _ := askIgnoredWords(ask); waits && words != "" {
-			row.What = words + " · kept 7 days in bento's trash"
-		}
+	if list := ignoredList(ask.Ignored, ask.Own, ask.IgnoredFiles); len(list) > 0 {
+		words, _ := askIgnoredWords(ask)
+		row := ignoredRow(list, words)
+		row.Lost = !waits
 		spec.Rows = append(spec.Rows, row)
 	}
 	if ask.KeepRefRefused != "" && ask.AsideRefused == "" {
@@ -240,7 +239,7 @@ func withLock(ask core.RemoveAsk, spec uiview.ConfirmSpec) uiview.ConfirmSpec {
 		return spec
 	}
 	row := uiview.ConfirmRow{Id: "locked", Kind: "Locked", Lines: []string{"git worktree lock: " + ask.Lock.LockWords()}, LineIds: []string{"locked:reason"}, Prose: true}
-	pos := 1
+	pos := 0
 	for pos < len(spec.Rows) && spec.Rows[pos].Id == "in-it" {
 		pos++
 	}
@@ -269,35 +268,31 @@ func withLastTry(ask core.RemoveAsk, spec uiview.ConfirmSpec) uiview.ConfirmSpec
 	return spec
 }
 
-func nestedLines(files []string, kept bool) (lines, rest []string) {
+func nestedLines(files []string) (lines, rest []string) {
 	for _, f := range files {
 		p, ok := strings.CutPrefix(f, "?? ")
 		if !ok || !strings.HasSuffix(p, "/") {
 			rest = append(rest, f)
 			continue
 		}
-		end := "kept 7 days with the rest"
-		if !kept {
-			end = "deleted with the checkout"
-		}
-		lines = append(lines, p+" · git doesn't track inside it, "+end)
+		lines = append(lines, p)
 	}
 	return lines, rest
 }
 
-func submoduleLines(subs, files []string, held, gone string) (lines, rest []string) {
+func submoduleLines(subs, files []string) (lines, rest []string) {
 	seen := map[string]bool{}
 	for _, sub := range subs {
 		if seen[sub] {
 			continue
 		}
 		seen[sub] = true
-		lines = append(lines, sub+"/ · a submodule: bento doesn't look inside it. "+held)
+		lines = append(lines, sub+"/")
 	}
 	for _, f := range files {
 		p := statusPath(f)
 		if name, ok := strings.CutSuffix(p, " (a submodule no longer checked out)"); ok {
-			lines = append(lines, name+" · a submodule no longer checked out: "+gone)
+			lines = append(lines, name+" (no longer checked out)")
 			continue
 		}
 		rest = append(rest, f)
@@ -305,15 +300,12 @@ func submoduleLines(subs, files []string, held, gone string) (lines, rest []stri
 	return lines, rest
 }
 
-const (
-	submoduleWaits = "Unpushed commits, stashes, changed files, and inner submodules are kept 7 days in bento's trash."
-	modulesWaits   = "kept 7 days with the rest (bento doesn't read inside it)."
-)
+const submoduleWaits = "bento doesn't look inside a submodule. Unpushed commits, stashes, changed files and inner submodules in one wait with the rest."
 
-func placeOutcome(noUndo, place string) string {
+func placeOutcome(noUndo string) string {
 	switch {
 	case noUndo == "":
-		return "Its files are kept 7 days in bento's trash on " + place + ". Restore brings them back."
+		return "It waits 7 days in Removed Worktrees, where Restore brings it back."
 	case strings.HasSuffix(noUndo, "can't be undone"):
 		return noUndo + "."
 	}
@@ -335,6 +327,71 @@ func unreadOutcome(noUndo, place string) string {
 const ownNamed = 5
 
 func ignoredLines(ignored, own []string, files int) []string {
+	var out []string
+	for _, l := range ignoredList(ignored, own, files) {
+		out = append(out, l.String())
+	}
+	return out
+}
+
+type ignoredLine struct{ path, says string }
+
+func (l ignoredLine) String() string {
+	switch {
+	case l.path == "":
+		return l.says
+	case l.says == "":
+		return l.path
+	}
+	return l.path + " (" + l.says + ")"
+}
+
+var ignoredSays = []string{" (couldn't be read", " (2,000+ files)", " (a git repository of its own)"}
+
+func ignoredSaid(p string) ignoredLine {
+	if strings.HasPrefix(p, "files git ignores (") {
+		return ignoredLine{says: p}
+	}
+	for _, s := range ignoredSays {
+		if i := strings.Index(p, s); i > 0 {
+			return ignoredLine{path: p[:i], says: strings.TrimSuffix(p[i+2:], ")")}
+		}
+	}
+	return ignoredLine{path: p}
+}
+
+func ignoredRow(list []ignoredLine, count string) uiview.ConfirmRow {
+	row := uiview.ConfirmRow{Id: "ignored"}
+	for i, l := range list {
+		id := fmt.Sprintf("ignored:%d", i)
+		if l.path == "" {
+			row.Lines, row.LineEnds = append(row.Lines, l.says), append(row.LineEnds, "")
+			row.LineIds = append(row.LineIds, id+":more")
+			continue
+		}
+		row.Files = true
+		row.Lines, row.LineEnds = append(row.Lines, l.path), append(row.LineEnds, l.says)
+		row.LineIds = append(row.LineIds, id)
+	}
+	if row.Files {
+		row.Group = uiview.UpperFirst(cmp.Or(count, "files git ignores"))
+		for i, l := range list {
+			if l.path == "" {
+				rest := strings.TrimSuffix(l.says, " git ignores")
+				row.Lines[i] = map[bool]string{true: "and more", false: rest}[rest == "more files"]
+			}
+		}
+		return row
+	}
+	row.Kind, row.Prose = "Ignored by git", true
+	row.LineIds = idsOf("ignored", len(list))
+	if count != "" && !slices.Contains(row.Lines, count) {
+		row.What = uiview.UpperFirst(count) + "."
+	}
+	return row
+}
+
+func ignoredList(ignored, own []string, files int) []ignoredLine {
 	var named, said []string
 	seen := map[string]bool{}
 	for _, p := range own {
@@ -362,22 +419,25 @@ func ignoredLines(ignored, own []string, files int) []string {
 			rest++
 		}
 	}
-	var out []string
+	var out []ignoredLine
 	for i, p := range named {
 		if i == ownNamed {
-			out = append(out, fmt.Sprintf("+%d more", len(named)-i))
+			out = append(out, ignoredLine{says: fmt.Sprintf("+%d more", len(named)-i)})
 			break
 		}
-		out = append(out, p)
+		out = append(out, ignoredLine{path: p})
 	}
-	out = append(out, said...)
+	for _, p := range said {
+		l := ignoredSaid(p)
+		out = append(out, l)
+	}
 	if rest > 0 {
 		more := map[bool]string{true: "more ", false: ""}[len(out) > 0]
 		line := more + "files git ignores"
 		if files > 0 {
 			line = fmt.Sprintf("%s %s", grouped(files), more+map[bool]string{true: "file git ignores", false: "files git ignores"}[files == 1])
 		}
-		out = append(out, line)
+		out = append(out, ignoredLine{says: line})
 	}
 	return out
 }
@@ -451,6 +511,22 @@ func askLines(kind string, lines []string, show func(string) string) (out, ids [
 		ids = append(ids, fmt.Sprintf("%s:%d", kind, i))
 	}
 	return out, ids
+}
+
+func statusWords(files []string) []string {
+	out := make([]string, len(files))
+	for i, f := range files {
+		xy := f[:min(2, len(f))]
+		switch {
+		case strings.ContainsAny(xy, "?A"):
+			out[i] = "New"
+		case strings.Contains(xy, "D"):
+			out[i] = "Deleted"
+		case strings.Contains(xy, "R"):
+			out[i] = "Renamed"
+		}
+	}
+	return out
 }
 
 func statusPath(line string) string {

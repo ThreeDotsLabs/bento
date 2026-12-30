@@ -15,8 +15,6 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/launchnote"
 )
 
-const RunningEvery = time.Second
-
 const maxRunning = 3
 
 type startTrack struct {
@@ -116,7 +114,7 @@ func (a *App) queueWords(now time.Time) string {
 }
 
 func (a *App) beginStart(now time.Time, paneID core.ID, resume bool) {
-	a.beginStartWith(now, paneID, resume, a.tailPlan(paneID, resume))
+	a.beginStartWith(now, paneID, resume, false, a.tailPlan(paneID, resume))
 }
 
 func (a *App) beginAttach(now time.Time, paneID core.ID, step string) {
@@ -125,7 +123,7 @@ func (a *App) beginAttach(now time.Time, paneID core.ID, step string) {
 			return
 		}
 	}
-	a.beginStartWith(now, paneID, true, []core.StartStep{{Name: step}})
+	a.beginStartWith(now, paneID, true, true, []core.StartStep{{Name: step}})
 	if st, ok := a.startOf(paneID); ok {
 		st.Attach = true
 		a.setStart(now, paneID, st)
@@ -154,13 +152,13 @@ func (a *App) keptAttachStep(paneID core.ID) (string, bool) {
 	return core.StepAttaching, true
 }
 
-func (a *App) beginStartWith(now time.Time, paneID core.ID, resume bool, plan []core.StartStep) {
+func (a *App) beginStartWith(now time.Time, paneID core.ID, resume, attach bool, plan []core.StartStep) {
 	st, ok := a.startOf(paneID)
 	if !ok {
 		return
 	}
 	if a.paneStartError(paneID) != "" {
-		a.apply(now, core.SetPaneStart{PaneID: paneID, At: now})
+		a.apply(now, core.SetPaneStart{PaneID: paneID, At: now, Attach: attach})
 	}
 	goesOn := st.Active()
 	switch {
@@ -393,7 +391,7 @@ func (a *App) readRunning(now time.Time, id core.ID, s *session, t *startTrack) 
 			return out, nil
 		}
 	}
-	t.polling, t.next = true, now.Add(RunningEvery)
+	t.polling, t.next = true, a.looks.next(now)
 	a.background(func() {
 		procs, err := list()
 		a.post(func() {

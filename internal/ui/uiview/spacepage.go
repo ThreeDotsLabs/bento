@@ -7,10 +7,11 @@ import (
 )
 
 type SpaceItem struct {
-	Keys []string
-	Top  unit.Dp
-	W    layout.Widget
-	Well int
+	Keys  []string
+	Top   unit.Dp
+	W     layout.Widget
+	Well  int
+	Close uint8
 }
 
 type SetRow struct {

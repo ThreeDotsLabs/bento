@@ -1,21 +1,21 @@
 # Install Bento on macOS or Linux
 
-> One command installs Bento on macOS or Linux. Then sign in the agent you already use. Linux packages, updates and removal are further down.
+> Install Bento on macOS or Linux with one command, then sign in to the agent you already use. Linux packages, updates, and uninstall instructions are below.
 
 Page: https://bento.threedots.tech/docs/start/install/
 
-One command installs Bento. It needs no account of its own: you sign in the agent you already use.
+Install Bento with one command. Bento doesn’t need its own account; you sign in to the agent you already use.
 
-![The start screen: Welcome to Bento, the Agents cards for Claude Code, Codex and OpenCode, and the button Set Up with the Concierge.](/assets/docs/shots/start/install/start-screen.webp)
+![The screen Which project? with the folders watermill, wild-workouts and three-dots-site, watermill picked, its path in the Folder field over them and the button Create watermill.](/assets/docs/shots/start/install/project-screen.webp)
 
-You end up on the start screen, with your agents found and signed in and a button that asks the Concierge to set up the rest.
+You end up on **Which project?**, with the folders your agents already worked in.
 
 ## What you need {#what-you-need}
 
 * A Mac with Apple silicon and macOS 12 or later, or Linux on amd64 or arm64 with glibc 2.28 or later.
-* Claude Code, Codex or OpenCode. You can install one after Bento.
+* Claude Code, Codex, or OpenCode. You can install one after Bento.
 
-Bento sends anonymous usage counters, never code, prompts or file paths. Settings › Analytics turns them off.
+Bento sends anonymous usage counts, never code, prompts, or file paths. You can turn them off in Settings › Analytics.
 
 ## Install and open Bento {#install-and-open-bento}
 
@@ -25,7 +25,7 @@ Bento sends anonymous usage counters, never code, prompts or file paths. Setting
   brew install --cask threedotslabs/tap/bento
   ```
 
-  Then open Bento from Applications. Without Homebrew, download [Bento-arm64.dmg](https://bento.threedots.tech/dl/latest/Bento-arm64.dmg), open it and drag Bento to Applications. Open it from there: Bento can’t update itself while it runs from the disk image.
+  Then open Bento from Applications. Without Homebrew, download [Bento-arm64.dmg](https://bento.threedots.tech/dl/latest/Bento-arm64.dmg), open it, and drag Bento to Applications. Open it from Applications, because Bento can’t update itself while running from the disk image.
 
 * Linux
 
@@ -37,29 +37,29 @@ Bento sends anonymous usage counters, never code, prompts or file paths. Setting
 
 You should see
 
-Bento’s first window offers a demo. Press `Return` to watch it, or `Esc` to skip it.
+Bento’s first window offers a 3-minute film. Press `Return` to watch it, or **Start in My Project** (`Esc`) to go on without it.
 
-![Bento's first window: bento runs many coding agents for you, with Watch with Sound, Watch Muted and Skip the Demo.](/assets/docs/shots/start/install/demo-first-window.webp)
+![Bento's first window: You do the thinking. Stop copying text between tools. Under it are Watch with Sound, Watch Muted and Start in My Project.](/assets/docs/shots/start/install/demo-first-window.webp)
 
-Bento's first window offers the demo, and Esc skips it.
+**Start in My Project** goes past the film, and so does Esc.
 
 ## Sign in your agent {#sign-in-your-agent}
 
-The start screen has a card for each agent program. The card’s line says what to do.
+The screen **Which project?** comes next and asks only for a folder. Bento uses the sign-in your agent program already has.
 
-| The card says                                       | What you do                                                                   |
-| --------------------------------------------------- | ----------------------------------------------------------------------------- |
-| A version and an account                            | Nothing. Bento uses the sign-in the program already has.                      |
-| `not signed in`                                     | Press **Sign In…** on the card.                                               |
-| `Not on this Mac` (`Not on this computer` on Linux) | Run the install line on the card, then press **Check Again** under the cards. |
+If the program isn’t signed in, the window for your first task says so once you add a project. Press **Sign In…** there. `Return` presses it too, while the sign-in is missing.
 
 You should see
 
-The card of the agent you use shows its version and its account.
+The red line is gone.
 
-![The Agents section with the Codex card picked, and under it Let the Concierge set it up for you with the button Set Up with the Concierge.](/assets/docs/shots/start/install/agents-picked.webp)
+![The end of the first task's window: Claude Code isn't signed in on this Mac, with the button Sign In… and Open claude under it.](/assets/docs/shots/start/install/agent-not-signed-in.webp)
 
-Two agents found and one picked.
+**Sign In…** is in the window your first task starts in.
+
+With several agent programs installed, Bento starts the one that last ran in the folder. If none did, the same window says which one it starts, and its agent menu has the others.
+
+With no agent program on your computer the screen reads **First, an agent**: press **Install Claude Code**, **Install Codex** or **Install OpenCode**.
 
 To pay with an API key or a gateway instead, see [Keys and sign-ins](/docs/how-it-works/keys-and-sign-ins/).
 
@@ -67,6 +67,24 @@ To pay with an API key or a gateway instead, see [Keys and sign-ins](/docs/how-i
 
 * [Run your first agent in its own worktree](/docs/start/first-agent/)
 * [The Concierge: ask Bento to do it for you](/docs/guides/concierge/)
+
+## Open a project from a terminal {#open-a-project-from-a-terminal}
+
+`bento` with a folder adds that folder to Bento. Bento starts if it isn’t running.
+
+```sh
+bento ~/src/watermill
+```
+
+| The folder                               | What happens                                         |
+| ---------------------------------------- | ---------------------------------------------------- |
+| A git repository, or a folder inside one | Bento adds the repository.                           |
+| A folder with no git                     | Bento adds it as it is. Its agents get no worktrees. |
+| One that is in Bento already             | Bento brings its window to the front.                |
+
+If a Mac’s shell doesn’t find `bento`, pick **Install the bento Command…** in the bento menu. It links the command into a folder on your `PATH`. A Homebrew install and the Linux ones come with the command.
+
+An agent’s sandbox and an ssh session can’t reach Bento, so the command only says so there.
 
 ## Linux packages {#linux-packages}
 
@@ -78,7 +96,7 @@ curl -fsSL --remote-name "https://bento.threedots.tech/dl/latest/bento-linux-$ar
   sudo apt install "./bento-linux-$arch.deb"
 ```
 
-New versions come with your system’s updates.
+Updates arrive with your system updates.
 
 ### Fedora {#fedora}
 
@@ -87,7 +105,7 @@ arch=amd64 # arm64 on an ARM computer
 sudo dnf install "https://bento.threedots.tech/dl/latest/bento-linux-$arch.rpm"
 ```
 
-New versions come with your system’s updates. The same package is for RHEL and AlmaLinux.
+Updates arrive with your system updates. The same package works on RHEL and AlmaLinux.
 
 ### openSUSE {#opensuse}
 
@@ -96,7 +114,7 @@ arch=amd64 # arm64 on an ARM computer
 sudo zypper install "https://bento.threedots.tech/dl/latest/bento-linux-$arch.rpm"
 ```
 
-New versions don’t come with your system’s updates: Bento’s **Update** button types the command for each one.
+Updates don’t arrive through system updates automatically. When a new version is out, Bento’s **Update** button types the update command for you.
 
 ### Arch Linux {#arch-linux}
 
@@ -130,7 +148,7 @@ Put `bento` anywhere on your `PATH`.
 
 ## Older versions {#older-versions}
 
-Replace `latest` in any address with `v` and the version number:
+Replace `latest` in any download URL with `v` followed by the version number:
 
 ```text
 https://bento.threedots.tech/dl/v0.2.1/bento-linux-amd64.deb
@@ -142,23 +160,23 @@ https://bento.threedots.tech/dl/v0.2.1/bento-linux-amd64.deb
 
 ![The dialog Restart to update? names the two agents that are working and says they come back as Interrupted, with Resume. The buttons are Cancel and Restart. Restart to Update is in the title bar above it.](/assets/docs/shots/start/install/restart-to-update.webp)
 
-**Restart to Update** first lists the agents that the restart interrupts.
+**Restart to Update** lists any running agents that will be interrupted.
 
-When a new version is out, **Update** appears in the title bar.
+When a new version is available, **Update** appears in the title bar.
 
-| Installed with             | What Update does                                                                   |
-| -------------------------- | ---------------------------------------------------------------------------------- |
-| Homebrew                   | Runs `brew upgrade --cask threedotslabs/tap/bento`.                                |
-| The Mac disk image         | Downloads the new app, then verifies its checksum and its code signature.          |
-| The script or the archive  | Downloads the new program, verifies the release’s signature and replaces the file. |
-| AppImage                   | Does what the script’s update does, and replaces the AppImage file you downloaded. |
-| A deb, rpm or Arch package | Opens a shell tab with the update command typed. You press Return.                 |
+| Installed with              | What Update does                                                                   |
+| --------------------------- | ---------------------------------------------------------------------------------- |
+| Homebrew                    | Runs `brew upgrade --cask threedotslabs/tap/bento`.                                |
+| The Mac disk image          | Downloads the new app, then verifies its checksum and code signature.              |
+| The script or the archive   | Downloads the new binary, verifies the release’s signature, and replaces the file. |
+| AppImage                    | Does the same as the script update, and replaces the AppImage file you downloaded. |
+| A deb, rpm, or Arch package | Opens a shell tab with the update command ready to run. Press Return to run it.    |
 
-The button then reads **Restart to Update**, and Bento says what the restart does to your agents.
+The button then changes to **Restart to Update**, and Bento shows which running agents will be affected.
 
 ## Remove Bento {#remove-bento}
 
-Quitting Bento leaves your agents running. To stop them too, pick **Quit and Stop All Agents** (`Opt+Cmd+Q`) macOS only, or close their tabs first on Linux.
+Quitting Bento leaves your agents running. To stop them too, choose **Quit and Stop All Agents** (`Opt+Cmd+Q`) macOS only, or close their tabs first on Linux.
 
 | Installed with            | Remove it with                                                                                                                                            |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -171,7 +189,7 @@ Quitting Bento leaves your agents running. To stop them too, pick **Quit and Sto
 | Arch                      | `sudo pacman -R bento-bin`                                                                                                                                |
 | AppImage                  | Delete the file, `~/.local/share/bento/appimage/`, `~/.local/share/applications/bento.desktop` and `~/.local/share/icons/hicolor/512x512/apps/bento.png`. |
 
-These commands leave your data, and never touch your repositories:
+These commands leave your local data intact and never touch your repositories:
 
 * Settings and accounts: `~/.config/bento`.
 * Logs: `~/Library/Logs/bento` on a Mac, `~/.local/state/bento` on Linux.

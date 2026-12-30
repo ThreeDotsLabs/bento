@@ -37,6 +37,8 @@ func (a *App) executeShip(now time.Time, it core.ApprovalItem, in map[string]str
 	switch it.Kind {
 	case core.KindShipReply:
 		a.shipReplies(it, in["pushed"], postDone(it, done))
+	case core.KindNewBranch:
+		a.shipNewBranch(wt, it, done)
 	case core.KindCommit:
 		a.shipCommit(now, wt, it, done)
 	case core.KindPush:
@@ -91,6 +93,9 @@ func (a *App) executeShip(now time.Time, it core.ApprovalItem, in map[string]str
 				a.apply(now, core.RecordPush{WorktreeID: wt.ID, Push: core.PushRecord{Repo: it.Step.HeadRef, Branch: target.Branch, Sha: sha}})
 			}
 			r := shipPushResult(res, incoming, target, sha, a.currentToken() != "")
+			if r.Way == core.StopWaySignIn {
+				a.recheckGitHub()
+			}
 			if r.Err != nil {
 				r.Err = counted(r.Err, pushFailed(res))
 			}
@@ -229,9 +234,10 @@ func (a *App) shipRecheck(card core.ApprovalCard) (core.ID, string) {
 		if it.Off || it.Kind != core.KindOpenPR || it.Step == nil {
 			continue
 		}
-		if pr, ok := a.PRForBranch(it.Step.Worktree); ok && pr.Open() {
+		list, _ := a.KnownPullRequests(it.Step.Worktree)
+		if pr, ok := list.OfWork(a.shipBranch(it), it.Step.Target.Here()); ok {
 			w := it.PRWords()
-			return it.ID, fmt.Sprintf("%s %s is open for %s now: untick Open %s, the push updates it", w.PR(), w.Ref(pr.Number), cmp.Or(it.Step.Target.Branch, pr.HeadRef), w.Short())
+			return it.ID, fmt.Sprintf("%s %s is open for %s now: untick Open %s, the push updates it", w.PR(), w.Ref(pr.Number), pr.HeadRef, w.Short())
 		}
 	}
 	return "", ""
@@ -329,6 +335,7 @@ func (a *App) shipCommit(now time.Time, wt core.Worktree, it core.ApprovalItem, 
 		if len(rewords) > 0 {
 			r.Note += "; reworded " + plural(len(rewords), "commit", "commits")
 		}
+		a.readFreshness(wt.ID)
 		done(r)
 	}, listed, reword)
 }
@@ -472,7 +479,7 @@ func shipPushResult(res gitdiff.PushResult, incoming []gitdiff.OutCommit, t gitd
 			noRetry: true, retryWhy: "the lease is on the head the card read, and " + t.Remote + " moved past it",
 			stageAgain: "read " + t.String() + " again and decide again: stage the forced push again only if you still mean to overwrite what arrived; pulling first would undo the overwrite"}.result()
 	case res.Rejected:
-		return stepError{err: fmt.Errorf("%s moved: %s arrived there that the branch lacks", t, plural(len(incoming), "commit", "commits")), facts: incomingFacts(t, incoming),
+		return stepError{err: fmt.Errorf("%s moved: %s not on this branch", t, plural(len(incoming), "commit", "commits")), facts: incomingFacts(t, incoming),
 			noRetry: true, retryWhy: t.Remote + " moved; Retry would fail the same way",
 			stageAgain: "the push with pull_first: true (bento rebases onto " + t.String() + " first), or rebase or merge onto " + t.String() + " in your worktree; then the push and the steps after it"}.result()
 	case res.Stopped == gitdiff.PushHook:
@@ -487,10 +494,12 @@ func shipPushResult(res gitdiff.PushResult, incoming []gitdiff.OutCommit, t gitd
 			noRetry: true, retryWhy: t.Remote + "'s own check refuses the same push again until what it said is fixed"}.result()
 	}
 	why := gitSentence("Could not push to "+t.Remote, res.Output, res.Err)
-	if next := pushNoPasswordNext(gitText(res.Output, res.Err), signedIn); next != "" {
+	out := gitText(res.Output, res.Err)
+	if next := pushSignInNext(out, signedIn); next != "" {
 		why = strings.TrimRight(why, ".") + ". " + next
 	}
-	return stepError{err: errors.New(why), output: res.Output}.result()
+	e := stepError{err: errors.New(why), output: res.Output, way: pushSignInWay(out)}
+	return e.result()
 }
 
 func incomingFacts(t gitdiff.Target, incoming []gitdiff.OutCommit) string {
@@ -569,7 +578,7 @@ func (a *App) recheckRun(now time.Time, push core.ApprovalItem, wt core.Worktree
 				a.apply(now, core.ShipRunMoved{CardID: cardID, ItemID: push.ID, Check: *r.pull})
 				if ag, ok := a.State.AgentForPane(card.Caller); ok {
 					row := pullRow(wt, r, true, false, card.CallerName)
-					a.apply(now, core.QueuePrompt{AgentID: ag.ID, Text: pullConflictsNext(row, a.agentWord(wt.ID)), At: now, ByOthers: true})
+					a.apply(now, core.QueuePrompt{AgentID: ag.ID, Text: pullConflictsNext(row, a.agentWord(wt.ID)), At: now, ByOthers: true, Bentos: true})
 				}
 				return
 			}
@@ -729,7 +738,7 @@ func pullStopped(g git.Repo, t gitdiff.Target, err error) stepError {
 }
 
 func (a *App) reconcileShipRead(it core.ApprovalItem) func() (rowResult, bool) {
-	if it.Step == nil || (it.Kind != core.KindCommit && it.Kind != core.KindPush) {
+	if it.Step == nil || (it.Kind != core.KindNewBranch && it.Kind != core.KindCommit && it.Kind != core.KindPush) {
 		return nil
 	}
 	_, wt, ok := a.worktreeOf(it.Step.Worktree)
@@ -738,6 +747,14 @@ func (a *App) reconcileShipRead(it core.ApprovalItem) func() (rowResult, bool) {
 	}
 	g := a.gitAt(expandHome(a.Files, wt.Path))
 	before := rowResult{Note: "done before the quit"}
+	if it.Kind == core.KindNewBranch {
+		name := it.Param(core.ParamNewBranch)
+		return func() (rowResult, bool) {
+			h, err := g.Head(context.Background())
+			before.Out = map[string]string{"new_branch": name}
+			return before, err == nil && h.Branch == name
+		}
+	}
 	if it.Kind == core.KindCommit {
 		card, _ := a.cardOfItem(it.ID)
 		var made []string
@@ -780,7 +797,7 @@ func (a *App) reconcileShip(it core.ApprovalItem) (rowResult, bool) {
 	}
 	switch it.Kind {
 	case core.KindOpenPR:
-		if pr, ok := a.PRForBranch(it.Step.Worktree); ok {
+		if pr, ok := a.openedByStep(it); ok {
 			before.Out = map[string]string{"pr": strconv.Itoa(pr.Number), "url": pr.URL}
 			return before, true
 		}
@@ -789,6 +806,25 @@ func (a *App) reconcileShip(it core.ApprovalItem) (rowResult, bool) {
 		return rowResult{Err: quitMidPost(it)}, true
 	}
 	return rowResult{}, false
+}
+
+func (a *App) shipBranch(it core.ApprovalItem) string {
+	wt, _ := a.State.Worktree(it.Step.Worktree)
+	return cmp.Or(it.Step.Target.Branch, wt.Branch)
+}
+
+func (a *App) openedByStep(it core.ApprovalItem) (forge.PR, bool) {
+	list, _ := a.KnownPullRequests(it.Step.Worktree)
+	owner := ""
+	if it.Step.Target.Here() {
+		owner = list.Repo.Owner
+	}
+	for _, pr := range list.PRs {
+		if base := it.Param("base"); pr.HeadIs(a.shipBranch(it), owner) && (base == "" || pr.BaseRef == "" || pr.BaseRef == base) {
+			return pr, true
+		}
+	}
+	return forge.PR{}, false
 }
 
 func hasPull(card core.ApprovalCard) bool {
@@ -807,6 +843,9 @@ func (a *App) describeShipEdited(now time.Time, card core.ApprovalCard, it core.
 		return
 	}
 	switch it.Kind {
+	case core.KindNewBranch:
+		a.describeNewBranch(now, card, it)
+		return
 	case core.KindPush:
 		t := it.Param("remote") + "/" + it.Param("branch")
 		d.Title = "Push to " + t
@@ -850,6 +889,13 @@ func (a *App) describeShipEdited(now time.Time, card core.ApprovalCard, it core.
 				d.Problem = c.Short + " needs a message"
 			}
 		}
+		if core.IsShipCaller(card.Caller) && it.Ref == core.RefCommit {
+			d.Detail = firstLine(it.CommitMessage())
+			a.shipTitleFollows(now, card, it, d.Detail)
+			if _, wt, ok := a.worktreeOf(it.Step.Worktree); ok {
+				a.newBranchFollows(card, wt, d.Detail)
+			}
+		}
 	case core.KindShipReply:
 		for _, r := range it.ShipReplies() {
 			if !r.Off && strings.TrimSpace(r.Body) == "" {
@@ -858,6 +904,18 @@ func (a *App) describeShipEdited(now time.Time, card core.ApprovalCard, it core.
 		}
 	}
 	a.apply(now, d)
+}
+
+func (a *App) shipTitleFollows(now time.Time, card core.ApprovalCard, commit core.ApprovalItem, subject string) {
+	pr, ok := card.ItemByRef(core.RefOpenPR)
+	if !ok {
+		return
+	}
+	drafted := cmp.Or(pr.Proposed["title"], pr.Param("title"))
+	if pr.Param("title") != cmp.Or(commit.Detail, drafted) {
+		return
+	}
+	a.apply(now, core.EditApprovalItem{CardID: card.ID, ItemID: pr.ID, Key: "title", Value: cmp.Or(subject, drafted)})
 }
 
 func (a *App) readShipAgain(now time.Time, cardID core.ID) {
@@ -901,7 +959,7 @@ func (a *App) readShipAgain(now time.Time, cardID core.ID) {
 	seen := shipSeen{sp: sp, wt: wt, dir: expandHome(a.Files, wt.Path), root: expandHome(a.Files, sp.Path), caller: card.Caller, by: card.CallerName,
 		notSecrets: wt.Changes.NotSecrets, target: pushTarget(wt, wt.Branch), token: a.currentToken(), userEdited: slices.Clone(wt.UserEdited)}
 	seen.made = slices.Clone(wt.Made)
-	seen.drafts = draftPaths(card)
+	seen.drafts, seen.branchRow, seen.branches = draftPaths(card), branchRowOf(card), branchesOf(sp)
 	if ag, ok := a.State.AgentForPane(card.Caller); ok {
 		seen.edited = ag.Edited
 		seen.agent = ag.ID
@@ -931,7 +989,17 @@ func (a *App) readShipAgain(now time.Time, cardID core.ID) {
 			}
 			var rows []core.ApprovalItem
 			for _, it := range card.Items {
+				if neverStaged(it) {
+					continue
+				}
 				switch it.Kind {
+				case core.KindNewBranch:
+					if r.newBranch != nil {
+						row := newBranchRow(wt, r)
+						row.Params, row.Proposed, row.Problem = it.Params, it.Proposed, it.Problem
+						row.Step.Target = it.Step.Target
+						rows = append(rows, row)
+					}
 				case core.KindCommit:
 					st := *it.Step
 					st.Head = r.head
@@ -949,6 +1017,7 @@ func (a *App) readShipAgain(now time.Time, cardID core.ID) {
 					}
 					args.Commit = commit
 					row := a.pushRow(wt, r, args, commit != nil, unpushed)
+					row.Cannot = r.cannotPush
 					if commit == nil {
 						row.Step.LeftOut = shipLeftOut(seen, r, args, nil)
 					}
@@ -960,8 +1029,16 @@ func (a *App) readShipAgain(now time.Time, cardID core.ID) {
 						rows = append(rows, pullRow(wt, r, byBento, false, card.CallerName))
 					}
 					rows = append(rows, row)
+				case core.KindOpenPR:
+					if core.IsShipCaller(card.Caller) && r.exists {
+						continue
+					}
+					it.Cannot = r.cannotPR
+					rows = append(rows, it)
 				case core.KindMergeOn:
-					rows = append(rows, a.mergeRow(wt, r, args))
+					if !r.cannotMerge {
+						rows = append(rows, a.mergeRow(wt, r, args))
+					}
 				}
 			}
 			a.apply(a.now(), core.RefreshShipRows{CardID: cardID, Rows: rows, At: readAt})
@@ -972,9 +1049,23 @@ func (a *App) readShipAgain(now time.Time, cardID core.ID) {
 	})
 }
 
+func neverStaged(it core.ApprovalItem) bool {
+	return it.Cannot != "" && it.Step != nil && it.Step.Target == (core.PushTarget{})
+}
+
 func shipArgsOf(card core.ApprovalCard) shipArgs {
 	var args shipArgs
 	for _, it := range card.Items {
+		if neverStaged(it) {
+			switch it.Kind {
+			case core.KindPush:
+				args.noPush = it.Cannot
+			case core.KindOpenPR:
+				args.noPR = it.Cannot
+			}
+			args.noShort = it.CannotShort
+			continue
+		}
 		switch it.Kind {
 		case core.KindPush:
 			args.Push = &struct {
@@ -1241,8 +1332,12 @@ func (a *App) undoCommitThen(ev core.UndoCommitRequested, then func(error)) {
 				u.Shipping.Ship.CommitUndone++
 				u.Shipping.CommitsRewritten.Ok++
 			})
-			a.apply(now, core.SetCommitMessage{WorktreeID: wt.ID, Message: strings.TrimSpace(msg)})
-			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "The commit is back in the draft", Body: subject(msg), Info: true, WorktreeID: wt.ID, Until: now.Add(DoneNoticeFor)}})
+			n := core.Notice{Title: "The commit is back in the draft", Body: subject(msg), Info: true, WorktreeID: wt.ID, Until: now.Add(DoneNoticeFor)}
+			if _, cur, ok := a.worktreeOf(wt.ID); ok && strings.TrimSpace(cur.Changes.Message) != "" {
+				n.Title, n.Body = "The commit is undone", "Its files are uncommitted again. The draft in the Commit window is as you wrote it."
+			}
+			a.apply(now, core.CommitUndone{WorktreeID: wt.ID, Message: strings.TrimSpace(msg), Pins: ev.Pins})
+			a.apply(now, core.AddNotice{Notice: n})
 			then(nil)
 		})
 	})

@@ -119,8 +119,14 @@ func (a *App) restartActionRow(row core.ApprovalItem, ag core.Agent, p map[strin
 		if ag.Status != core.Interrupted || ag.Resuming {
 			return row, fmt.Errorf("%s isn't cut off by a restart of bento, nor may it be done: nothing to resume or mark idle", name)
 		}
+		if why := a.State.ResumeOff(&ag); why != "" && p["action"] == "resume" {
+			return row, fmt.Errorf("%s can't be resumed: %s", name, why)
+		}
 		if p["action"] == "resume" {
 			row.Title, row.Verb, row.Detail = "Resume "+name+" in "+wt.DisplayName(), "Resume", "its cut-off turn goes on, as Resume does"
+			if a.State.RefusedWhy(&ag) != "" {
+				row.Detail = a.State.ResumeSays(&ag, "")
+			}
 		} else {
 			row.Title, row.Verb, row.Detail = "Mark "+name+" in "+wt.DisplayName()+" as idle", "Mark as Idle", "its cut-off turn is let go; it waits at its prompt"
 		}
@@ -164,6 +170,8 @@ func restartActionCommand(ag core.Agent, p map[string]string) core.Command {
 		return core.RetryHelper{}
 	case helperEndAction:
 		return core.EndHelper{}
+	case helperUpdateAction:
+		return core.UpdateHelper{}
 	case engineStartAction, engineLeaveAction, engineRestartAction:
 		return engineActionCommand(p)
 	case reachTryAction:

@@ -1,14 +1,17 @@
 package settingsview
 
 import (
-	"image/color"
+	"image"
+	"slices"
 	"strings"
 	"time"
 
 	"gioui.org/layout"
+	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/isolation"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -61,44 +64,29 @@ func (u *SettingsView) compareSheet(gtx layout.Context, f *SandboxForm) layout.D
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
-func (u *SettingsView) compareGrid(gtx layout.Context, rows [][]string, colours func(r, c int) color.NRGBA) layout.Dimensions {
-	var children []layout.FlexChild
-	head := []string{""}
-	for _, t := range sandbox.KindsOnThisOS() {
-		head = append(head, t.Name())
-	}
-	all := append([][]string{head}, rows...)
-	for r, row := range all {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			var cells []layout.FlexChild
-			for c, text := range row {
-				weight := float32(1)
-				if c == 0 {
-					weight = 0.8
-				}
-				cells = append(cells, layout.Flexed(weight, func(gtx layout.Context) layout.Dimensions {
-					font, col := theme.FontUI, theme.TextDim
-					switch {
-					case r == 0 || c == 0:
-						font, col = theme.FontUIBold, theme.Text
-					case colours != nil:
-						col = colours(r-1, c-1)
-					}
-					return layout.Inset{Right: 10, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(font, theme.TextSizeSmall, col, text)
-						l.MaxLines = 0
-						return l.Layout(gtx)
-					})
-				}))
-			}
-			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, cells...)
-		}))
-	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+type compareRow struct {
+	name     string
+	words    []string
+	full     []string
+	red, dim []bool
+}
+
+func (r compareRow) folds() bool {
+	return slices.ContainsFunc(r.full, func(s string) bool { return s != "" })
+}
+
+type compareState struct {
+	press map[string]*widget.Clickable
+	open  map[string]bool
 }
 
 func (u *SettingsView) compareOverview(gtx layout.Context) layout.Dimensions {
-	return u.compareRows(gtx)
+	return asksheet.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(u.compareHeads),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.compareRows(gtx) }),
+		)
+	})
 }
 
 func (u *SettingsView) OpenSandboxCompare() {
@@ -106,56 +94,156 @@ func (u *SettingsView) OpenSandboxCompare() {
 }
 
 func (u *SettingsView) SandboxCompareBody(gtx layout.Context) layout.Dimensions {
-	gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y-gtx.Dp(120), gtx.Dp(640))
-	return u.Lines(gtx, &u.SbxPage.cmpList, 1, func(gtx layout.Context, _ int) layout.Dimensions {
-		return layout.Inset{Right: 12}.Layout(gtx, u.compareOverview)
+	gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, gtx.Dp(640))
+	return asksheet.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(u.compareHeads),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				l := &u.SbxPage.cmpList
+				l.Axis = layout.Vertical
+				return u.OverlayList(gtx, l, 1, func(gtx layout.Context, _ int) layout.Dimensions { return u.compareRows(gtx) })
+			}),
+		)
 	})
 }
 
-func (u *SettingsView) compareRows(gtx layout.Context) layout.Dimensions {
-	var rows [][]string
-	var avail [][]sandbox.Avail
-	here := []string{"On this Mac"}
+func compareCols() []Col {
+	cols := []Col{{W: 176}}
 	for _, t := range sandbox.KindsOnThisOS() {
-		ok, why, _ := u.TypeState(t)
-		switch {
-		case t == core.SandboxNone:
-			here = append(here, "always")
-		case ok:
-			here = append(here, "ready")
-		default:
-			here = append(here, why)
-		}
+		cols = append(cols, Col{Head: t.Name(), Flex: 1})
 	}
-	rows = append(rows, here)
-	avail = append(avail, nil)
-	for _, o := range sandbox.SettingsRows {
-		row := []string{o.Name()}
-		var as []sandbox.Avail
-		for _, t := range sandbox.KindsOnThisOS() {
-			c := sandbox.Availability(t, o)
-			row = append(row, c.Text)
-			as = append(as, c.Avail)
+	return cols
+}
+
+func (u *SettingsView) compareHeads(gtx layout.Context) layout.Dimensions {
+	return u.Area("sandbox-compare:heads", func(gtx layout.Context) layout.Dimensions { return u.tableHeads(gtx, compareCols()) })(gtx)
+}
+
+func (u *SettingsView) compareList() []compareRow {
+	kinds := sandbox.KindsOnThisOS()
+	here := compareRow{name: "On this Mac"}
+	works, wont := compareRow{name: "What works"}, compareRow{name: "What won't"}
+	for _, t := range kinds {
+		word, off := "Ready", false
+		if ok, why, _ := u.TypeState(t); t == core.SandboxNone {
+			word = "Always"
+		} else if !ok {
+			word, off = uiview.UpperFirst(why), true
 		}
-		rows = append(rows, row)
-		avail = append(avail, as)
-	}
-	works, wont := []string{"Works"}, []string{"Won't work"}
-	for _, t := range sandbox.KindsOnThisOS() {
+		here.words, here.full = append(here.words, word), append(here.full, "")
+		here.red, here.dim = append(here.red, false), append(here.dim, off)
 		w := sandbox.WordsOf(t)
-		works = append(works, strings.Join(w.Works, "\n"))
-		wont = append(wont, strings.Join(w.WontWork, "\n"))
+		works.full, wont.full = append(works.full, strings.Join(w.Works, "\n")), append(wont.full, strings.Join(w.WontWork, "\n"))
 	}
-	rows = append(rows, works, wont)
-	grid := u.Area("compare-overview", func(gtx layout.Context) layout.Dimensions {
-		return u.compareGrid(gtx, rows, func(r, col int) color.NRGBA {
-			if r < len(avail) && avail[r] != nil && avail[r][col] == sandbox.SafeByDefault {
-				return theme.Text
+	rows := []compareRow{here}
+	for _, o := range sandbox.SettingsRows {
+		r := compareRow{name: o.Name()}
+		for _, t := range kinds {
+			c := sandbox.Availability(t, o)
+			r.words, r.full = append(r.words, sandbox.Short(t, o)), append(r.full, uiview.UpperFirst(c.Text)+".")
+			r.red = append(r.red, sandbox.Exposes(t, o))
+			r.dim = append(r.dim, c.Avail == sandbox.NotAvailable && t != core.SandboxNone)
+		}
+		rows = append(rows, r)
+	}
+	return append(rows, works, wont)
+}
+
+func (u *SettingsView) compareRows(gtx layout.Context) layout.Dimensions {
+	st := &u.SbxPage.compareRows
+	if st.press == nil {
+		st.press, st.open = map[string]*widget.Clickable{}, map[string]bool{}
+	}
+	cols := compareCols()
+	var children []layout.FlexChild
+	for _, r := range u.compareList() {
+		press := st.press[r.name]
+		if press == nil {
+			press = new(widget.Clickable)
+			st.press[r.name] = press
+		}
+		if press.Clicked(gtx) {
+			st.open[r.name] = !st.open[r.name]
+		}
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return asksheet.Hair(gtx, false) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !r.folds() {
+					return u.Area("compare-row:"+r.name, func(gtx layout.Context) layout.Dimensions { return u.compareLine(gtx, cols, r, false) })(gtx)
+				}
+				return u.RingedRow(gtx, press, false, func(gtx layout.Context) layout.Dimensions {
+					return press.Layout(gtx, kit.Labelled("compare-row:"+r.name, func(gtx layout.Context) layout.Dimensions {
+						return u.compareLine(gtx, cols, r, st.open[r.name])
+					}))
+				})
+			}))
+	}
+	return u.Area("compare-overview", func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	})(gtx)
+}
+
+func (u *SettingsView) compareName(name string) layout.Widget {
+	l := u.Label(theme.FontUI, theme.TextSize, theme.Text, name)
+	l.MaxLines = 2
+	return l.Layout
+}
+
+func (u *SettingsView) compareLine(gtx layout.Context, cols []Col, r compareRow, open bool) layout.Dimensions {
+	line := func(gtx layout.Context) layout.Dimensions {
+		return tableLine(gtx, cols, 34, nil, func(gtx layout.Context, i int) layout.Dimensions {
+			if i == 0 {
+				if !r.folds() {
+					return layout.Inset{Left: theme.IconChevron + 6}.Layout(gtx, u.compareName(r.name))
+				}
+				icon := "caret-right"
+				if open {
+					icon = "caret-down"
+				}
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						px := gtx.Dp(theme.IconChevron)
+						gtx.Constraints = layout.Exact(image.Pt(px, px))
+						if kit.NamedIcon == nil || kit.NamedIcon(icon) == nil {
+							return layout.Dimensions{Size: gtx.Constraints.Max}
+						}
+						return kit.DrawIcon(gtx, kit.NamedIcon(icon), theme.TextDim)
+					}),
+					kit.Hspace(6),
+					layout.Flexed(1, u.compareName(r.name)),
+				)
 			}
-			return theme.TextDim
+			if i-1 >= len(r.words) {
+				return layout.Dimensions{}
+			}
+			ink := theme.Text
+			switch {
+			case r.red[i-1]:
+				ink = theme.Danger
+			case r.dim[i-1]:
+				ink = theme.TextDim
+			}
+			l := u.Label(theme.FontUI, theme.TextSize, ink, r.words[i-1])
+			l.MaxLines = 2
+			return l.Layout(gtx)
 		})
-	})
-	return grid(gtx)
+	}
+	if !open {
+		return line(gtx)
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(line),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: 10, Left: lookRowPadX, Right: lookRowPadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				cells := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Dimensions{Size: image.Pt(gtx.Dp(cols[0].W), 0)}
+				})}
+				for _, text := range r.full {
+					cells = append(cells, kit.Hspace(16), layout.Flexed(1, u.NoteColour(text, theme.TextDim)))
+				}
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, cells...)
+			})
+		}),
+	)
 }
 
 func (u *SettingsView) isolationSummary(spaceID core.ID) string {

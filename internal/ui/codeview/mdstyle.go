@@ -12,6 +12,7 @@ import (
 	"gioui.org/unit"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/display"
+	"github.com/ThreeDotsLabs/bento/internal/editor/highlight"
 	"github.com/ThreeDotsLabs/bento/internal/markdown"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -37,6 +38,10 @@ type MdStyle struct {
 	CodeColour                        color.NRGBA
 	CodeBox                           ProseBox
 	CodeComment                       color.NRGBA
+	Mark, MarkSelected, Written       color.NRGBA
+	CaretColour                       color.NRGBA
+	CaretWidth                        unit.Dp
+	SelectEnd                         float32
 	LinkLine                          bool
 	Browser                           bool
 	QuoteBar                          unit.Dp
@@ -47,6 +52,8 @@ type MdStyle struct {
 	QuoteItalic                       bool
 	Table                             MdTableStyle
 	Pre                               MdPreStyle
+	Open                              MdPreStyle
+	OpenInk                           color.NRGBA
 	Top                               unit.Dp
 	Measures                          [3]float32
 }
@@ -166,7 +173,7 @@ func mdMeasures(medium float32) [3]float32 {
 func QuietStyle(k MdStyleKey) *MdStyle {
 	text, strong := mdWeights(k.Mode)
 	mono := theme.MonoFont(k.Mono, k.Weight, false)
-	return &MdStyle{
+	st := &MdStyle{
 		Body: k.Body,
 		Face: k.Face, TableFace: k.Face, Mono: mono, MonoStrong: theme.MonoFont(k.Mono, k.Weight, true),
 		Text: text, Strong: strong,
@@ -180,10 +187,11 @@ func QuietStyle(k MdStyleKey) *MdStyle {
 		HeadNumbers: true,
 		Gap:         0.85, ItemGap: 0.45, RuleGap: 1.5,
 		MarkerWidth: 1.5, BulletPad: 0.35,
-		Bullets:  [3]string{"•", "◦", "▪"},
-		Marker:   theme.TextFaint,
-		Code:     mdCodeScale(k.Mono),
-		CodeBox:  ProseBox{Fill: theme.CodeBox, PadX: 0.22, PadY: 0.08, Radius: 4},
+		Bullets: [3]string{"•", "◦", "▪"},
+		Marker:  theme.TextFaint,
+		Code:    mdCodeScale(k.Mono),
+		CodeBox: ProseBox{Fill: theme.CodeBox, PadX: 0.22, PadY: 0.08, Radius: 4},
+		Mark:    SyntaxKindColour(highlight.Marker), MarkSelected: theme.TextDim, Written: theme.TextDim, CaretColour: theme.Accent, CaretWidth: 1.5, SelectEnd: 0.5,
 		LinkLine: true,
 		QuoteBar: 3, QuotePad: 1,
 		Table:    MdTableStyle{Size: 0.94, Line: 1.5, PadX: 0.95, PadY: 0.6, HeadSize: 0.9, HeadWeight: font.SemiBold, HeadDim: true, Cap: 21, Max: 1.5},
@@ -191,6 +199,8 @@ func QuietStyle(k MdStyleKey) *MdStyle {
 		Top:      44,
 		Measures: mdMeasures(mdMeasureDefault),
 	}
+	st.openLike(st.Pre)
+	return st
 }
 
 func mdHeads(four [4]MdHeadStyle) [6]MdHeadStyle {
@@ -219,6 +229,7 @@ func bookStyle(k MdStyleKey) *MdStyle {
 	st.QuoteItalic = true
 	st.Table = MdTableStyle{Size: 0.88, Line: 1.5, PadX: 1, PadY: 0.65, HeadSize: 0.92, HeadWeight: font.SemiBold, HeadDim: true, Cap: 22, Max: 1.5}
 	st.Pre = MdPreStyle{Size: 0.84, Line: 1.6, PadX: 1.2, PadY: 0.95, Radius: 8}
+	st.openLike(st.Pre)
 	st.Top = 48
 	return st
 }
@@ -249,6 +260,7 @@ func writerStyle(k MdStyleKey) *MdStyle {
 	st.QuoteBar, st.QuoteBarColour = 2, theme.Text
 	st.Table = MdTableStyle{Size: 0.92, Line: 1.55, PadX: 1, PadY: 0.6, HeadSize: 1, HeadWeight: strong, Cap: 21, Max: 1.5}
 	st.Pre = MdPreStyle{Size: 0.88, Line: 1.6, PadX: 1.1, PadY: 0.9, Radius: 3, NoEdge: true}
+	st.openLike(st.Pre)
 	st.Measures = mdMeasures(36)
 	return st
 }
@@ -367,6 +379,20 @@ func (st *MdStyle) TableHeadSize() unit.Sp {
 
 func (st *MdStyle) PreSize() unit.Sp { return st.Size(st.Pre.Size) }
 
+func (st *MdStyle) OpenSize() unit.Sp { return st.Size(st.Open.Size) }
+
+func (st *MdStyle) openLike(pre MdPreStyle) {
+	st.Open, st.OpenInk = pre, SyntaxKindColour(highlight.Plain)
+	st.Open.Fill = theme.Surface
+}
+
+func (st *MdStyle) under(kind liveKind) color.NRGBA {
+	if kind == liveOpen {
+		return st.Open.Fill
+	}
+	return theme.Bg
+}
+
 type MdSetting struct {
 	Size           unit.Sp
 	Colour         color.NRGBA
@@ -419,6 +445,15 @@ func (u *CodeView) BodyRun(gtx layout.Context, st *MdStyle, colour color.NRGBA) 
 	f.Weight = st.Text
 	run := MdSetting{Size: st.Body, Colour: colour, Weight: st.Text, Strong: st.Strong, Lead: u.mdLead(gtx, f, st.Body, st.Line), Italic: st.QuoteItalic && u.MdRef().quoted > 0}
 	run.Lead.Browser = st.Browser
+	return run
+}
+
+func (u *CodeView) openRun(gtx layout.Context, st *MdStyle) MdSetting {
+	size := st.OpenSize()
+	run := MdSetting{Size: size, Colour: st.OpenInk, Weight: st.Mono.Weight, Face: st.Mono, Lead: u.mdLead(gtx, st.Mono, size, st.Open.Line)}
+	if stems := u.StemTable(gtx, st.Mono, size); stems != nil {
+		run.Lead.Cell, run.Lead.Stems = u.strut(gtx, st.Mono, size).advance.Ceil(), stems
+	}
 	return run
 }
 

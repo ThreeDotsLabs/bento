@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"slices"
 	"strings"
 	"time"
 
@@ -118,7 +119,7 @@ func (u *Usage) UsageAccountRows() []AccountRow {
 				if u.asking == (moveAsk{pane: ag.PaneID, account: a.ID}) {
 					r.Hint = ""
 					r.say, r.small = ag.Name+" is in a turn. Move it to "+a.Name+":", "Now stops its turn; its conversation resumes."
-					r.actions = []rowAction{{entry: askWait + string(a.ID), label: "When Its Turn Ends", primary: true}, {entry: askNow + string(a.ID), label: "Now"}}
+					r.actions = []rowAction{{entry: askWait + string(a.ID), label: "After This Turn", primary: true}, {entry: askNow + string(a.ID), label: "Now"}}
 				}
 			default:
 				r.Hint, r.Restart = "Move here · its conversation resumes", true
@@ -445,30 +446,26 @@ func (u *Usage) usageAccountsBody(gtx layout.Context) layout.Dimensions {
 	}
 	section := func(w layout.Widget) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 2}.Layout(gtx, w)
+			return layout.Inset{Left: usageSide, Right: usageSide, Top: theme.Pad, Bottom: 2}.Layout(gtx, w)
 		})
 	}
-	children := []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, head).Layout(gtx)
-			})
-		}),
-	}
+	children := []layout.FlexChild{u.usageTitle(head)}
 	if label, cmd, ok := u.strayMove(); ok {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12, Top: 2, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: usageSide, Right: usageSide, Top: 2, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-					layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, fmt.Sprintf("%s of this space still run on another account", AgentsWord(len(cmd.PaneIDs)))).Layout),
+					layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, fmt.Sprintf("%s of this space still run on another account", AgentsWord(len(cmd.PaneIDs)))).Layout),
 					u.usageEntryLink("move", label),
 				)
 			})
 		}))
 	}
 	if ag, ok := u.UsageAgent(); ok {
-		children = append(children, section(u.Area("usage:head", u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, ag.Name+" · "+u.AgentWorktree(ag)+" runs on").Layout)))
+		children = append(children, section(u.pickHead("Run "+ag.Name+" in "+u.AgentWorktree(ag)+" on", "Choosing another account moves it there with its conversation.")))
 	} else if u.FocusArea() == uiview.AreaConcierge {
-		children = append(children, section(u.Area("usage:head", u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "Concierge · "+u.usageKind().Display()+" runs on").Layout)))
+		children = append(children, section(u.pickHead("Run the Concierge on", "It is on "+u.usageKind().Display()+". Choosing another account moves it there with its chat.")))
+	} else if groups == 0 {
+		children = append(children, section(u.pickHead("New agents start on", "Running ones stay where they are.")))
 	}
 	keysRow := -1
 	for i, r := range rows {
@@ -477,15 +474,15 @@ func (u *Usage) usageAccountsBody(gtx layout.Context) layout.Dimensions {
 			if i > 0 {
 				children = append(children, kit.Vspace(4), layout.Rigid(kit.Hline(theme.BorderLight)))
 			}
-			children = append(children, section(u.Area("usage-group:"+string(r.provider), u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, r.heading).Layout)))
+			children = append(children, section(u.Area("usage-group:"+string(r.provider), u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.TextDim, r.heading).Layout)))
 		case r.group != "":
 			if i > 0 {
 				children = append(children, kit.Vspace(4), layout.Rigid(kit.Hline(theme.BorderLight)))
 			}
-			children = append(children, section(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, r.group+" · new agents start on").Layout))
+			children = append(children, section(u.pickHead("New "+r.group+" agents start on", "Running ones stay where they are.")))
 		case i > 0:
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12 + usageRadioColumn}.Layout(gtx, kit.Hline(theme.BorderLight))
+				return layout.Inset{Left: usageSide + usageRadioColumn, Right: usageSide}.Layout(gtx, kit.Hline(theme.BorderLight))
 			}))
 		}
 		if _, at := u.usageEntry("acc:" + string(r.Acc.ID)); at >= 0 && at == u.PopupList().Selected {
@@ -498,6 +495,11 @@ func (u *Usage) usageAccountsBody(gtx layout.Context) layout.Dimensions {
 		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.usageAccountRow(gtx, r)
+		}))
+	}
+	if line := u.noMeterLine(rows, gtx.Now); line != "" {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: usageSide, Right: usageSide, Top: 6, Bottom: 2}.Layout(gtx, u.Area("usage:no-limit", u.usageNote(line)))
 		}))
 	}
 	var foot []int
@@ -587,10 +589,10 @@ func (u *Usage) usageAccountRow(gtx layout.Context, r AccountRow) layout.Dimensi
 		look = radioHot
 	}
 	body := func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: 12, Right: 12, Top: 7, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: usageSide, Right: usageSide, Top: 9, Bottom: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					dims := layout.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.accountRadio(gtx, look) })
+					dims := layout.Inset{Top: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.accountRadio(gtx, look) })
 					mark := func(gtx layout.Context) layout.Dimensions { return dims }
 					switch {
 					case r.was:
@@ -613,25 +615,23 @@ func (u *Usage) usageAccountRow(gtx layout.Context, r AccountRow) layout.Dimensi
 							})
 						}))
 					}
-					if !r.noMeter {
+					if !r.noMeter && !u.withoutLimit(r, gtx.Now) {
 						lines = append(lines,
-							kit.Vspace(2),
+							kit.Vspace(theme.PadSmall),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.UsageMeters(gtx, a, m) }),
 							u.forecastLine(a.ID, m.Limits, gtx.Now, layout.Inset{Top: 2}),
 						)
 					}
 					if today := DayWords(u.State(), m.Today.On(gtx.Now)); today != "" {
-						l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, today)
-						l.MaxLines = 0
-						lines = append(lines, kit.Vspace(2), layout.Rigid(u.Area("usage-today:"+string(a.ID), l.Layout)))
+						lines = append(lines, kit.Vspace(2), layout.Rigid(u.Area("usage-today:"+string(a.ID), u.usageNote(today))))
 					}
 					for _, text := range []string{m.Today.On(gtx.Now).TokenDetails(), m.TokenWords()} {
 						if text != "" {
-							lines = append(lines, kit.Vspace(2), layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text).Layout))
+							lines = append(lines, kit.Vspace(2), layout.Rigid(u.usageNote(text)))
 						}
 					}
 					if m.Credits != nil {
-						lines = append(lines, kit.Vspace(2), layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, m.Credits.Words()).Layout))
+						lines = append(lines, kit.Vspace(2), layout.Rigid(u.usageNote(m.Credits.Words())))
 					}
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
 				}),
@@ -667,12 +667,12 @@ func (u *Usage) usageAccountRow(gtx layout.Context, r AccountRow) layout.Dimensi
 
 func (u *Usage) usageMoveLine(gtx layout.Context, r AccountRow) layout.Dimensions {
 	words := func(gtx layout.Context) layout.Dimensions {
-		say := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, r.say)
-		say.MaxLines = 0
+		say := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, r.say)
+		say.MaxLines, say.LineHeightScale = 0, theme.Leading
 		lines := []layout.FlexChild{layout.Rigid(u.Area("usage-move:"+string(r.Acc.ID), say.Layout))}
 		if r.small != "" {
-			small := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, r.small)
-			small.MaxLines = 0
+			small := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, r.small)
+			small.MaxLines, small.LineHeightScale = 0, theme.Leading
 			lines = append(lines, layout.Rigid(small.Layout))
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
@@ -742,16 +742,16 @@ func (u *Usage) usageAccountName(gtx layout.Context, r AccountRow, sel bool) lay
 			if tag == "" {
 				tag = usageAccountPlanTag(u.AccountKindTag(a), u.State().PlanName(a.ID))
 			}
-			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, tag)
+			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, tag)
 			l.MaxLines = 1
 			return l.Layout(gtx)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			switch {
 			case sel && r.Hint != "":
-				return u.Area("usage-hint:"+string(a.ID), u.Label(theme.FontUI, theme.TextSizeSmall, theme.Accent, r.Hint).Layout)(gtx)
+				return u.Area("usage-hint:"+string(a.ID), u.Label(theme.FontUI, theme.TextSizeNote, theme.Accent, r.Hint).Layout)(gtx)
 			case r.note != "":
-				return u.Area("usage-note:"+string(a.ID), u.Label(theme.FontUI, theme.TextSizeSmall, r.noteInk, r.note).Layout)(gtx)
+				return u.Area("usage-note:"+string(a.ID), u.Label(theme.FontUI, theme.TextSizeNote, r.noteInk, r.note).Layout)(gtx)
 			}
 			return layout.Dimensions{}
 		}),
@@ -763,74 +763,133 @@ func (u *Usage) UsageMeters(gtx layout.Context, a core.Account, m core.AccountMe
 	if len(m.Limits) == 0 {
 		text := u.AccountNoMeter(a, m, gtx.Now)
 		if asking {
-			text += " · asking…"
+			text += ", asking…"
 		}
-		return u.Area("usage-meters:"+string(a.ID), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text).Layout)(gtx)
+		return u.Area("usage-meters:"+string(a.ID), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, text).Layout)(gtx)
 	}
-	prefs := u.State().Settings.UsagePrefs()
 	stale := core.ReadingStale(m.At, gtx.Now)
 	var rows []layout.FlexChild
 	for _, l := range m.Limits {
-		past := !l.ResetsAt.IsZero() && !gtx.Now.Before(l.ResetsAt)
-		l := LiveLimit(l, gtx.Now)
-		level := prefs.Level(l.Percent)
-		name, share := theme.Text, theme.Text
-		if stale {
-			name, share = theme.TextDim, theme.TextDim
-		}
-		if level != core.UsageLevelNormal {
-			share = UsageColour(level)
-		}
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 1, Bottom: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X = gtx.Dp(usageAccountWindow)
-						return u.Label(theme.FontUI, theme.TextSizeSmall, name, l.Name()).Layout(gtx)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return UsageBar(gtx, usageAccountWindow, l.Percent, UsageColour(level))
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X = gtx.Dp(usageAccountShare)
-						if past {
-							return layout.Dimensions{Size: gtx.Constraints.Min}
-						}
-						return layout.E.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, share, fmt.Sprintf("%d%%", int(l.Percent))).Layout)
-					}),
-					kit.Hspace(8),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						switch {
-						case past:
-							return u.Area("usage-reset-since:"+string(a.ID)+":"+l.Key(), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "reset since").Layout)(gtx)
-						case l.ResetsAt.IsZero() || stale:
-							return layout.Dimensions{}
-						}
-						return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "resets "+core.FormatReset(l.ResetsAt, gtx.Now)).Layout(gtx)
-					}),
-				)
-			})
+			return u.usageMeter(gtx, l, stale, "usage-reset-since:"+string(a.ID)+":"+l.Key())
 		}))
 	}
 	if age := readingAgeWords(m.At, stale, asking, gtx.Now); age != "" {
-		rows = append(rows, layout.Rigid(u.Area("usage-age:"+string(a.ID), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, age).Layout)))
+		rows = append(rows, layout.Rigid(u.Area("usage-age:"+string(a.ID), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, age).Layout)))
 	}
 	return u.Area("usage-meters:"+string(a.ID), func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 	})(gtx)
 }
 
+func (u *Usage) usageMeter(gtx layout.Context, l core.UsageLimit, stale bool, resetSince string) layout.Dimensions {
+	past := !l.ResetsAt.IsZero() && !gtx.Now.Before(l.ResetsAt)
+	l = LiveLimit(l, gtx.Now)
+	level := u.State().Settings.UsagePrefs().Level(l.Percent)
+	ink := theme.Text
+	if stale {
+		ink = theme.TextDim
+	}
+	share := ink
+	if level != core.UsageLevelNormal {
+		share = UsageColour(level)
+	}
+	note := func(c color.NRGBA, s string) layout.Widget {
+		return u.Label(theme.FontUI, theme.TextSizeNote, c, s).Layout
+	}
+	column := func(w unit.Dp, content layout.Widget) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Dp(w)
+			return content(gtx)
+		})
+	}
+	return layout.Inset{Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			column(usageAccountWindow, note(ink, l.Name())),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return UsageBar(gtx, usageAccountWindow, l.Percent, UsageColour(level))
+			}),
+			column(usageAccountShare, func(gtx layout.Context) layout.Dimensions {
+				if past {
+					return layout.Dimensions{Size: gtx.Constraints.Min}
+				}
+				return layout.E.Layout(gtx, u.Label(theme.Digits(theme.FontUIMedium), theme.TextSizeNote, share, fmt.Sprintf("%d%%", int(l.Percent))).Layout)
+			}),
+			kit.Hspace(10),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				switch {
+				case past:
+					return u.Area(resetSince, note(theme.TextDim, "reset since"))(gtx)
+				case l.ResetsAt.IsZero() || stale:
+					return layout.Dimensions{}
+				}
+				return note(theme.TextDim, "resets "+core.FormatReset(l.ResetsAt, gtx.Now))(gtx)
+			}),
+		)
+	})
+}
+
+const usageSide = kit.ListSide
+
+func (u *Usage) usageTitle(head string) layout.FlexChild {
+	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: usageSide, Right: usageSide, Top: 12, Bottom: 4}.Layout(gtx,
+			u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, head).Layout)
+	})
+}
+
+func (u *Usage) pickHead(sets, does string) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(u.Area("usage:head", u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, sets).Layout)),
+			layout.Rigid(u.usageNote(does)),
+		)
+	}
+}
+
+func (u *Usage) usageNote(s string) layout.Widget {
+	l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, strings.ReplaceAll(s, " · ", ", "))
+	l.MaxLines, l.LineHeightScale = 0, theme.Leading
+	return l.Layout
+}
+
+func (u *Usage) withoutLimit(r AccountRow, now time.Time) bool {
+	if r.noMeter || r.heading != "" && r.Acc.Name == "" {
+		return false
+	}
+	m := u.State().AccountMeter(r.Acc.ID)
+	return len(m.Limits) == 0 && !u.State().AskingLimits(r.Acc.ID) && strings.HasPrefix(u.AccountNoMeter(r.Acc, m, now), "No meter")
+}
+
+func (u *Usage) noMeterLine(rows []AccountRow, now time.Time) string {
+	var names []string
+	for _, r := range rows {
+		if u.withoutLimit(r, now) && !slices.Contains(names, r.Acc.Name) {
+			names = append(names, r.Acc.Name)
+		}
+	}
+	switch n := len(names); n {
+	case 0:
+		return ""
+	case 1:
+		return names[0] + " has no limit bento can read."
+	default:
+		return strings.Join(names[:n-1], ", ") + " and " + names[n-1] + " have no limit bento can read."
+	}
+}
+
 var codexRefresh = uiview.SwitcherEntry{Id: "refresh", Label: "Refresh Codex", Detail: "ask Codex's plans now"}
 
 func (u *Usage) limitsFootLine() layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		words := core.LimitsFoot()
-		if acc, _, _ := u.usageInView(); acc.ID == core.OpencodeOwnSignIn {
-			words = "Usage · read from OpenCode while a Go agent is open."
+		words := "bento reads these limits from your agents' answers."
+		if core.LimitsAsked() {
+			words = "bento reads these limits from your agents' answers, and asks for an idle account's when you look."
 		}
-		l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, words)
-		l.MaxLines = 0
-		return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 4}.Layout(gtx, u.Area("usage:foot", l.Layout))
+		if acc, _, _ := u.usageInView(); acc.ID == core.OpencodeOwnSignIn {
+			words = "bento reads these limits from OpenCode while a Go agent is open."
+		}
+		return layout.Inset{Left: usageSide, Right: usageSide, Top: theme.Pad, Bottom: theme.Pad}.Layout(gtx, u.Area("usage:foot", u.usageNote(words)))
 	})
 }
 
@@ -842,7 +901,7 @@ func readingAgeWords(at time.Time, stale, asking bool, now time.Time) string {
 	if asking {
 		parts = append(parts, "asking…")
 	}
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, ", ")
 }
 
 type radioLook int
@@ -908,7 +967,7 @@ func usageAccountPlanTag(kind, plan string) string {
 	if plan == "" || plan == kind {
 		return kind
 	}
-	return kind + " · " + plan
+	return kind + ", " + plan
 }
 
 func (u *Usage) notSignedInWhereItRuns(pane core.ID, acc core.Account) core.SignInPlace {

@@ -111,6 +111,11 @@ func LetsOf(c LetsChange) Lets {
 			return Lets{agents, "no longer run sudo inside their container", ""}
 		}
 		return Lets{agents, "run as root (sudo) inside their container", "never on your Mac"}
+	case EditsKey:
+		if !looser {
+			return Lets{agents, "ask before each edit and command again", ""}
+		}
+		return Lets{agents, "edit files and run commands in the space's sandbox without asking you, now and later", "never outside the sandbox"}
 	case "sandbox.git":
 		return gitLets(agents, word(r, c.New), looser, c.Runs)
 	case "sandbox.worktrees":

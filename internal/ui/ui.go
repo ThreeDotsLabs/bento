@@ -63,6 +63,11 @@ type UI struct {
 
 	kit.Kit
 
+	commitRefusedShown core.ID
+
+	turnBars    map[core.ID]*turnBarState
+	turnBarKeys turnBarKeys
+
 	usageTab usage.Tab
 
 	fsys       files.FS
@@ -110,6 +115,8 @@ type UI struct {
 	docks docks
 
 	cards         map[core.ID]*shipview.CardWidgets
+	signInRetries []signInRetry
+	backOnSignIn  core.ID
 	cardsDrawn    map[core.ID]uint64
 	statusAssumed []core.ID
 	startSheets   map[core.ID]*shipview.StartSheetState
@@ -130,6 +137,8 @@ type UI struct {
 	prStash    *prStash
 
 	updates       updateView
+	bentoCommand  func(then func(core.BentoCommand))
+	commandFound  *core.BentoCommand
 	whatsNew      whatsNewView
 	whatsNewSrc   WhatsNewSource
 	whatsNewDrawn bool
@@ -221,6 +230,7 @@ type UI struct {
 	shifts                        shiftTap
 	prefix                        prefixState
 	openMenus                     []*menus.Menu
+	keysOnSearch, keysOnMenu      bool
 	menuFilters                   []event.Filter
 	lastToolWindow                uiview.ToolWindowID
 	areaWas                       uiview.FocusArea
@@ -253,30 +263,31 @@ type UI struct {
 	focusArea  uiview.FocusArea
 	createPane createPane
 
-	keys      *keytally.Keeper
-	keysIntro keysIntro
-	keysErr   error
+	keys        *keytally.Keeper
+	keysIntro   keysIntro
+	suggestSent time.Time
+	bow         conciergeBow
+	keysErr     error
 
-	pendingAction     keymap.Action
-	pendingHow        analytics.How
-	pendingTermAction keymap.Action
-	pendingList       bool
-	pendingCopy       string
-	lastCopy          string
-	repos             RepoTool
-	repoReads         func(read func())
-	repoCache         map[string]*cachedRepo
-	spaceConfig       settingsview.SpaceConfigSource
-	sandbox           settingsview.SandboxSource
-	remEnvSrc         RemEnvSource
-	remEnvTabs        map[core.ID]*remEnvTabState
-	forwardSrc        ForwardSource
-	forwardBars       map[core.ID]*forwardsBar
-	remEnvSb          map[core.ID]*remEnvSbWidgets
-	remEnvAgain       map[core.ID]*remEnvSbAgain
-	remEnvSheet       remEnvSheetState
-	remEnvSet         remEnvSettings
-	removedSet        removedSettings
+	pendingAction keymap.Action
+	pendingHow    analytics.How
+	pendingList   bool
+	pendingCopy   string
+	lastCopy      string
+	repos         RepoTool
+	repoReads     func(read func())
+	repoCache     map[string]*cachedRepo
+	spaceConfig   settingsview.SpaceConfigSource
+	sandbox       settingsview.SandboxSource
+	remEnvSrc     RemEnvSource
+	remEnvTabs    map[core.ID]*remEnvTabState
+	forwardSrc    ForwardSource
+	forwardBars   map[core.ID]*forwardsBar
+	remEnvSb      map[core.ID]*remEnvSbWidgets
+	remEnvAgain   map[core.ID]*remEnvSbAgain
+	remEnvSheet   remEnvSheetState
+	remEnvSet     remEnvSettings
+	removedSet    removedSettings
 
 	agentSrc        windowview.AgentSource
 	modelSrc        windowview.ModelSource
@@ -299,9 +310,13 @@ type UI struct {
 	feedbackSrc     uiview.FeedbackSource
 
 	branches   uiview.BranchSource
+	branchPick branchListPick
+	loose      looseIndex
 	fresh      FreshnessSource
 	remotes    RemoteSource
 	dirty      DirtySource
+	looked     map[string]lookedAt
+	focused    uint64
 	compose    composeView
 	composeSrc ComposeSource
 
@@ -329,7 +344,8 @@ type UI struct {
 	rollingRowsAt               map[string]*rollingRowState
 	rollingSheet                rollingSheetState
 	mainX                       int
-	footAsks                    []image.Rectangle
+	keyTipNoted                 core.ID
+	footAsks, askCards          []image.Rectangle
 	rightOfMain                 int
 
 	frameN      uint64
@@ -376,7 +392,8 @@ type UI struct {
 	pingBtns            map[core.ID]*shipview.PingButtons
 	pingsDrawn          []core.ID
 	pingMore            widget.Clickable
-	settingsWaiting     int
+	pingsBehind         map[core.ID]bool
+	balloonsWaiting     int
 	noticeMore          widget.Clickable
 	balloonKeys         balloonKeys
 	pingDismissAll      widget.Clickable
@@ -384,9 +401,12 @@ type UI struct {
 	pingsLeavingAt      time.Time
 	notifs              notifView
 
-	cornerPane core.ID
-	startup    *telemetry.Recorder
-	perf       *perf.Sampler
+	cornerPane      core.ID
+	topBar          bool
+	overviewPicture overviewPicture
+	paneWaits       bool
+	startup         *telemetry.Recorder
+	perf            *perf.Sampler
 
 	profiling       bool
 	profileDone     chan string
@@ -395,7 +415,7 @@ type UI struct {
 	analyticsOffBy  string
 	analyticsDir    string
 	notificationLog string
-	notifyState     func() settingsview.NotifyState
+	notifyState     func() (settingsview.NotifyState, string)
 	perfTab         settingsview.PerfView
 	perfRead        kit.ReadingList
 	whatsNewRead    kit.ReadingList
@@ -410,6 +430,7 @@ type RepoTool interface {
 	DefaultBranch(dir string) string
 	Branches(dir string) []string
 	LocalBranches(dir string) []string
+	NoCommits(dir string) bool
 	Describe(branch, base string) string
 }
 
@@ -426,7 +447,7 @@ func (u *UI) SetPerf(s *perf.Sampler) {
 
 func (u *UI) SetProfileDir(dir string) { u.profileDir = dir }
 
-func (u *UI) SetNotifyState(f func() settingsview.NotifyState) { u.notifyState = f }
+func (u *UI) SetNotifyState(f func() (settingsview.NotifyState, string)) { u.notifyState = f }
 
 func (u *UI) SetAnalytics(rec *analytics.Recorder, offBy, dir string) {
 	u.analytics, u.analyticsOffBy, u.analyticsDir = rec, offBy, dir
@@ -492,7 +513,6 @@ func (u *UI) Row(id core.ID) *windowview.RowState {
 
 func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	u.frameN++
-	u.dropStartPictures()
 	u.WindowView.Late.NextFrame()
 	u.takePickedAppearance()
 	u.syncAppearance()
@@ -520,6 +540,7 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	u.pathKeys(gtx)
 	u.GhSelectionPrev, u.GhSelection = u.GhSelection, shipview.PreviewSelection{}
 	u.FindShown = findview.FindShown{}
+	u.noteBranchList(gtx)
 	u.dropStaleRows()
 	u.keepTreeSelections()
 	u.takeProfileResult()
@@ -535,15 +556,10 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 		if u.pendingList {
 			u.pendingList = false
 			u.countListRun(a)
-			u.doAction(gtx, a)
+			u.doOrSayWhy(gtx, a)
 		} else {
 			u.RunAction(gtx, a, u.pendingHow)
 		}
-	}
-	if a := u.pendingTermAction; a != "" {
-		u.pendingTermAction = ""
-		u.countListRun(a)
-		u.Term.RunActive(&u.WindowView, gtx, a)
 	}
 	if s := u.pendingCopy; s != "" {
 		u.pendingCopy, u.lastCopy = "", s
@@ -650,9 +666,14 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	windowMenus := len(u.openMenus)
 	u.diff.Edit.Tick(&u.CodeView, gtx)
 	u.PollPushDialog()
+	u.pollCommitRefused()
 	u.pollRemoveAsk()
+	u.pollBentoCommand()
 	u.pollSheetAgain()
 	u.pollProposals()
+	if !u.startShows() {
+		u.start.draft = nil
+	}
 	u.pollStartFromAsk()
 	u.pollEndHelper()
 	u.pollRestartEngine()
@@ -675,12 +696,14 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	u.containOver(gtx, "a remote environment's sheet", u.layoutRemEnvSheets, func() { u.remEnvSheet.open, u.remEnvSheet.ask = false, nil })
 	u.containOver(gtx, "the stop of every agent", u.layoutStoppingAll, nil)
 	u.bringReminders(gtx)
+	u.bringSuggestion(gtx)
 	u.bringStarAsk(gtx)
 	u.containOver(gtx, "the notices", u.layoutNotices, nil)
 	u.drag.layout(u, gtx)
 	u.noteMenuHere(gtx)
 	u.closeMenusUnderOverlay(u.openMenus[:windowMenus])
 	u.endFrameCards(gtx)
+	u.goOnSignedIn(gtx.Now)
 	u.KeepTab(gtx)
 	u.readHeldKeys(gtx)
 	u.readRingTipKeys(gtx)
@@ -731,9 +754,11 @@ func (u *UI) layoutMain(gtx layout.Context) layout.Dimensions {
 			return dims
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			u.TermTop, u.PingsTop, u.PingsBottom, u.PingsUnder, u.cornerPane = 0, 0, 0, 0, ""
+			u.TermTop, u.PingsTop, u.PingsBottom, u.PingsUnder, u.cornerPane, u.topBar, u.paneWaits = 0, 0, 0, 0, "", false, false
 			dims := u.contain(gtx, "this tab", u.main.pane.layout(u, &u.main))
-			u.FileCard(gtx)
+			if _, up := u.shipCardInFront(); !up {
+				u.FileCard(gtx)
+			}
 			u.LayoutPings(gtx, u.pingsTop(gtx))
 			return dims
 		}),

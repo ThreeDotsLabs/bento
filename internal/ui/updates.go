@@ -265,7 +265,7 @@ func (u *UI) updateProgress(gtx layout.Context, s selfupdate.Status) layout.Dime
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(u.Spinner(theme.TextDim)),
 				kit.Hspace(6),
-				layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, theme.TextDim, stage).Layout),
+				layout.Rigid(u.Label(theme.Digits(theme.FontUIMedium), theme.TextSize, theme.TextDim, stage).Layout),
 			)
 		})),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {

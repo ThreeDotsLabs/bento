@@ -22,6 +22,7 @@ type opencodeAutomation struct {
 	Status  string `json:"status"`
 	Trigger struct {
 		Type string `json:"type"`
+		Cron string `json:"cron"`
 	} `json:"trigger"`
 	NextDueAt int64 `json:"nextDueAt"`
 	Expires   int64 `json:"expires"`
@@ -33,12 +34,15 @@ func opencodeSchedule(list []opencodeAutomation) core.AgentSchedule {
 		if a.Status != "active" || a.ID == "" {
 			continue
 		}
-		job := core.ScheduledJob{ID: a.ID}
+		job := core.ScheduledJob{ID: a.ID, Cron: a.Trigger.Cron}
 		switch {
 		case a.Trigger.Type == "at" && a.NextDueAt > 0:
 			job.Ends = time.UnixMilli(a.NextDueAt)
 		case a.Trigger.Type != "at" && a.Expires > 0:
 			job.Ends = time.UnixMilli(a.Expires)
+		}
+		if a.NextDueAt > 0 {
+			job.Next = time.UnixMilli(a.NextDueAt)
 		}
 		sc.Jobs = append(sc.Jobs, job)
 	}

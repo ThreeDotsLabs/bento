@@ -84,9 +84,14 @@ func (c *ignoredCopy) once(ctx context.Context, a *App, s continueSide) error {
 		c.wrote = slices.DeleteFunc(c.wrote, func(w gitdiff.Wrote) bool { return w.Path == c.cut })
 		c.cut = ""
 	}
+	there, err := gitdiff.Hold(a.Files, s.dst)
+	if err != nil {
+		return err
+	}
+	defer there.Close()
 	made := func(rel string, n int64) {
 		c.made = append(c.made, rel)
-		if w, err := gitdiff.WrittenAs(a.Files, s.dst, rel); err == nil {
+		if w, err := there.WrittenAs(rel); err == nil {
 			c.wrote = append(c.wrote, w)
 		}
 		c.copied += n
@@ -97,7 +102,6 @@ func (c *ignoredCopy) once(ctx context.Context, a *App, s continueSide) error {
 			c.wroteNow(c.wrote)
 		}
 	}
-	var err error
 	switch {
 	case s.skipKeys != nil:
 		err = gitdiff.CopyIgnoredBut(ctx, a.Files, s.src, s.dst, s.ignored, cmp.Or(s.moveID, "keys-"+randomRunID()), s.skipKeys, made)

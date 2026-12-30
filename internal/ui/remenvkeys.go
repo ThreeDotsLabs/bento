@@ -2,6 +2,7 @@ package ui
 
 import (
 	"slices"
+	"strings"
 
 	"gioui.org/layout"
 	"gioui.org/widget"
@@ -17,6 +18,7 @@ import (
 
 type grantWords struct {
 	Box, With, Line, Without, NotHeld, More string
+	Own                                     string
 }
 
 type lead struct{ lo, up string }
@@ -91,6 +93,7 @@ func gatewayHost(acc core.Account) string {
 type RemEnvGrantRow struct {
 	ID                                             string
 	Label, Box, Line, With, Without, More          string
+	Own                                            string
 	Ticked                                         bool
 	Tick                                           func(on bool) core.Command
 	Held                                           bool
@@ -220,8 +223,14 @@ func keyClick(m *map[string]*widget.Clickable, id string) *widget.Clickable {
 
 func (u *UI) stepKeyWellRows(gtx layout.Context, h core.RemEnv, k *remEnvKeyState) []layout.Widget {
 	var out []layout.Widget
+	shared := false
 	for _, r := range u.stepGrantRows(h) {
-		r := r
+		if r.Own != "" && !shared {
+			shared = true
+			out = append(out, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 10}.Layout(gtx, u.Area("remenv-grants:shared", u.NoteColour(grantShared(h), theme.TextDim)))
+			})
+		}
 		b := k.boxOf(r.ID)
 		if k.sent[r.ID] && b.Value == r.Ticked {
 			k.sent[r.ID] = false
@@ -247,7 +256,7 @@ func (u *UI) stepKeyWellRows(gtx layout.Context, h core.RemEnv, k *remEnvKeyStat
 					}),
 					kit.Vspace(3),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: CheckboxTextLeft(gtx)}.Layout(gtx, u.grantLines(id, r))
+						return layout.Inset{Left: kit.CheckWords}.Layout(gtx, u.grantLines(id, r))
 					}),
 				)
 			})
@@ -256,7 +265,14 @@ func (u *UI) stepKeyWellRows(gtx layout.Context, h core.RemEnv, k *remEnvKeyStat
 	return out
 }
 
+func grantShared(h core.RemEnv) string {
+	return "Each of these holds until you remove it on " + h.Name + "'s page. People who can sign in as " + remenv.Name(h.Facts.Account, h.Name) + " could make those calls too."
+}
+
 func (u *UI) grantLines(id string, r RemEnvGrantRow) layout.Widget {
+	if r.Own != "" {
+		return u.dimPara(id+":line", r.Own)
+	}
 	if r.With == "" {
 		return u.dimPara(id+":line", r.Line)
 	}
@@ -295,19 +311,19 @@ func (u *UI) pagePermissionRows(gtx layout.Context, b *settingsview.PageRows, h 
 	if len(perms) == 0 {
 		return
 	}
-	b.Group("remenv-permissions", "What agents on "+h.Name+" may use", nil)
+	b.Group("remenv-permissions", "What its agents may use", nil)
 	u.pageGrantRows(gtx, b, h, live, &u.remEnvTab(h.ID).keys, perms)
 }
 
 func (u *UI) pageKeyRows(gtx layout.Context, b *settingsview.PageRows, h core.RemEnv, live remenv.Live, k *remEnvKeyState, grouped bool) {
 	keys, _ := u.pageGrants(h)
 	if len(keys) > 0 && !grouped {
-		b.Group("remenv-grants", remEnvKeysGroup(h), nil)
+		b.Group("remenv-grants", remEnvKeysGroup, nil)
 	}
 	u.pageGrantRows(gtx, b, h, live, k, keys)
 }
 
-func remEnvKeysGroup(h core.RemEnv) string { return "Sign-ins and keys on " + h.Name }
+const remEnvKeysGroup = "Sign-ins and keys"
 
 func (u *UI) askHand(r RemEnvGrantRow) {
 	u.askRemEnv(remEnvAsk{Title: r.Box + "?", Message: uiview.JoinNonEmpty(" ", r.Line, r.More), Action: or(r.HandAction, "Hand It Over Until You Remove It"), Do: r.Hand})
@@ -337,20 +353,38 @@ func (u *UI) pageGrantRows(gtx layout.Context, b *settingsview.PageRows, h core.
 		if r.Permission {
 			handID, backID = "btn:remenv-permission-allow:"+r.ID, "btn:remenv-permission-take-back:"+r.ID
 		}
+		t := settingsview.Thing{ID: "remenv-page:" + id, Tile: u.IconMark(remEnvGrantIcon(r)), Name: remEnvGrantName(r.Label)}
 		if r.Held {
-			b.Row(settingsview.LookRow{ID: "remenv-page:" + id, Label: r.Label, Caution: true,
-				Control: besides(u.words("remenv-page:"+id+":words", or(r.HeldWords, "handed over, until you remove it")), func(gtx layout.Context) layout.Dimensions {
-					return u.doingButton(gtx, live, back, backID, or(r.BackLabel, "Remove from "+h.Name+"…"), r.Control)
-				}),
-				Line: r.HeldLine}, r.Box)
-			continue
-		}
-		b.Row(settingsview.LookRow{ID: "remenv-page:" + id, Label: r.Label,
-			Control: besides(u.words("remenv-page:"+id+":words", or(r.NotHeldWords, "not handed over")), func(gtx layout.Context) layout.Dimensions {
+			state, until, _ := strings.Cut(or(r.HeldWords, "handed over, until you remove it"), ", ")
+			t.State, t.StateUnder, t.Ink, t.Line, t.Caution = uiview.UpperFirst(state), uiview.UpperFirst(until), settingsview.StateFine(), r.HeldLine, true
+			t.Actions = func(gtx layout.Context) layout.Dimensions {
+				return u.doingButton(gtx, live, back, backID, or(r.BackLabel, or(r.BackAction, "Remove")+"…"), r.Control)
+			}
+		} else {
+			t.State, t.Ink, t.Line = uiview.UpperFirst(or(r.NotHeldWords, "not handed over")), settingsview.StateFine(), r.NotHeldLine
+			t.Actions = func(gtx layout.Context) layout.Dimensions {
 				return u.doingButton(gtx, live, hand, handID, or(r.HandLabel, "Hand It Over…"), r.Control)
-			}),
-			Line: r.NotHeldLine}, r.Box)
+			}
+		}
+		b.Thing(t, r.Label, r.Box)
 	}
+}
+
+func remEnvGrantName(label string) string {
+	if strings.HasPrefix(label, "bento") {
+		return label
+	}
+	return uiview.UpperFirst(label)
+}
+
+func remEnvGrantIcon(r RemEnvGrantRow) string {
+	switch {
+	case r.ID == "tools":
+		return "wrench"
+	case r.Permission:
+		return "plugs-connected"
+	}
+	return "key"
 }
 
 func (u *UI) remEnvOpencodeRows(h core.RemEnv) []RemEnvGrantRow {

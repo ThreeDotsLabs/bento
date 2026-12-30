@@ -141,7 +141,7 @@ func (u *SettingsView) pickSpaceAgent(d SettingsDialog, word string) {
 		}
 	}
 	if f.SpaceID == core.DraftSpaceID {
-		d.Draft().agentPicked = true
+		d.Draft().pickAgent()
 	}
 }
 
@@ -206,14 +206,8 @@ func (u *SettingsView) spaceAgentLine(d SettingsDialog, sp core.Space, command s
 		if fd, known := s.FoundAgentOf(word); known && !fd.Installed() && !d.Sandbox().Sb.Type.BringsAgent() {
 			rows := []layout.FlexChild{layout.Rigid(u.Area("setting-line:agent.agent", u.NoteColour(name+" isn't on this Mac: "+sp.Name+"'s agent tabs won't start.", theme.Danger)))}
 			if install != "" {
-				rows = append(rows, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(u.Area("space-agent:install", u.Label(theme.FontMono, theme.TextSizeNote, theme.Text, install).Layout)),
-						kit.Hspace(8),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.QuietLink(gtx, &f.agentCopy, "btn:space-agent-copy-install", "Copy")
-						}),
-					)
+				rows = append(rows, kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.TermBlock(gtx, kit.Term{ID: "space-agent:install", Cmd: install, OneLine: true, Copy: &f.agentCopy, CopyID: "btn:space-agent-copy-install"})
 				}))
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)

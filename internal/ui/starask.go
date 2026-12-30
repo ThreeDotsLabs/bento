@@ -1,24 +1,13 @@
 package ui
 
 import (
-	"time"
-
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 )
 
-const starAskStill = 3 * time.Second
-
 func (u *UI) bringStarAsk(gtx layout.Context) {
-	if u.state.StarOffer == nil || u.state.DemoPlaying {
-		return
-	}
-	if still := u.HandsAt().Add(starAskStill); gtx.Now.Before(still) {
-		u.WakeAt(still)
-		return
-	}
-	if u.Buttons() != 0 || u.AnyMenuOpen() || u.Modal() != "" || len(u.state.Notices) > 0 {
+	if u.state.StarOffer == nil || !u.suggestionMoment(gtx, core.SuggestStarAsk) {
 		return
 	}
 	if n, _ := u.state.NeedsYouCount(); n > 0 {
@@ -31,6 +20,7 @@ func (u *UI) bringStarAsk(gtx layout.Context) {
 			}
 		}
 	}
+	u.suggestSent = gtx.Now
 	u.sink.Push(core.ShowStarAsk{})
 }
 

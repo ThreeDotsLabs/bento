@@ -36,6 +36,9 @@ func (c ApprovalCard) approvedSaid(button string) string {
 func (c ApprovalCard) failedSaid() string {
 	failed, notRun, of := 0, 0, 0
 	for _, it := range c.Items {
+		if !it.Listed() {
+			continue
+		}
 		switch it.Result {
 		case ResultRejected:
 			continue

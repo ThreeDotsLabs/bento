@@ -2014,6 +2014,7 @@ type Onboarding struct {
 	state                      protoimpl.MessageState `protogen:"open.v1"`
 	DemoSeconds                *uint32                `protobuf:"varint,1,opt,name=demo_seconds,json=demoSeconds,proto3,oneof" json:"demo_seconds,omitempty"`
 	SecondsToFirstWorkingAgent *uint32                `protobuf:"varint,2,opt,name=seconds_to_first_working_agent,json=secondsToFirstWorkingAgent,proto3,oneof" json:"seconds_to_first_working_agent,omitempty"`
+	SecondsToFirstPullRequest  *uint32                `protobuf:"varint,3,opt,name=seconds_to_first_pull_request,json=secondsToFirstPullRequest,proto3,oneof" json:"seconds_to_first_pull_request,omitempty"`
 	unknownFields              protoimpl.UnknownFields
 	sizeCache                  protoimpl.SizeCache
 }
@@ -2057,6 +2058,13 @@ func (x *Onboarding) GetDemoSeconds() uint32 {
 func (x *Onboarding) GetSecondsToFirstWorkingAgent() uint32 {
 	if x != nil && x.SecondsToFirstWorkingAgent != nil {
 		return *x.SecondsToFirstWorkingAgent
+	}
+	return 0
+}
+
+func (x *Onboarding) GetSecondsToFirstPullRequest() uint32 {
+	if x != nil && x.SecondsToFirstPullRequest != nil {
+		return *x.SecondsToFirstPullRequest
 	}
 	return 0
 }
@@ -2782,13 +2790,15 @@ const file_bento_reports_v1_report_proto_rawDesc = "" +
 	"\bstronger\x18\x03 \x01(\rR\bstronger\"\x88\x01\n" +
 	"\fAgentAccount\x126\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\".bento.reports.v1.AgentAccountKindR\x04kind\x12@\n" +
-	"\bkey_from\x18\x02 \x01(\x0e2%.bento.reports.v1.AgentAccountKeyFromR\akeyFrom\"\xb1\x01\n" +
+	"\bkey_from\x18\x02 \x01(\x0e2%.bento.reports.v1.AgentAccountKeyFromR\akeyFrom\"\x9a\x02\n" +
 	"\n" +
 	"Onboarding\x12&\n" +
 	"\fdemo_seconds\x18\x01 \x01(\rH\x00R\vdemoSeconds\x88\x01\x01\x12G\n" +
-	"\x1eseconds_to_first_working_agent\x18\x02 \x01(\rH\x01R\x1asecondsToFirstWorkingAgent\x88\x01\x01B\x0f\n" +
+	"\x1eseconds_to_first_working_agent\x18\x02 \x01(\rH\x01R\x1asecondsToFirstWorkingAgent\x88\x01\x01\x12E\n" +
+	"\x1dseconds_to_first_pull_request\x18\x03 \x01(\rH\x02R\x19secondsToFirstPullRequest\x88\x01\x01B\x0f\n" +
 	"\r_demo_secondsB!\n" +
-	"\x1f_seconds_to_first_working_agent\"9\n" +
+	"\x1f_seconds_to_first_working_agentB \n" +
+	"\x1e_seconds_to_first_pull_request\"9\n" +
 	"\x0fBentoSourceLine\x12\x12\n" +
 	"\x04file\x18\x01 \x01(\aR\x04file\x12\x12\n" +
 	"\x04line\x18\x02 \x01(\rR\x04line\"\xbb\x01\n" +

@@ -73,5 +73,8 @@ func (a *App) getDaemon() map[string]any {
 		out["doesnt_answer"] = true
 		out["ways_on"] = "restart_agents with try_helper (asks it again) or end_helper (ends it and what it keeps)"
 	}
+	if a.helperUpdateDue() {
+		out["update_waits"] = "this Bento can't take over from it: restart_agents with update_helper replaces it now, its agents resumed after"
+	}
 	return out
 }

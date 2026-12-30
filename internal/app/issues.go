@@ -107,6 +107,7 @@ func (a *App) Issues(wt core.ID, state forge.IssueState) (forge.IssueList, strin
 		var list forge.IssueList
 		if err == nil {
 			list, err = c.Issues(ctx, repo, state)
+			list.ListedAt = a.now()
 		}
 		a.post(func() {
 			a.pulls.mu.Lock()
@@ -125,6 +126,23 @@ func (a *App) Issues(wt core.ID, state forge.IssueState) (forge.IssueList, strin
 		return r.list, r.err
 	}
 	return forge.IssueList{}, "reading"
+}
+
+func (a *App) KnownIssues(wt core.ID, state forge.IssueState) (forge.IssueList, string) {
+	sp, _, ok := a.spaceOfWorktree(wt)
+	if !ok {
+		return forge.IssueList{}, ""
+	}
+	a.pulls.mu.Lock()
+	defer a.pulls.mu.Unlock()
+	s, ok := a.pulls.bySpace[sp.ID]
+	if !ok {
+		return forge.IssueList{}, ""
+	}
+	if r := s.issues[state]; r != nil {
+		return r.list, r.err
+	}
+	return forge.IssueList{}, ""
 }
 
 func (a *App) RefreshIssues(wt core.ID) {

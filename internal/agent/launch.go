@@ -64,6 +64,7 @@ type Launch struct {
 	ToolsURL           string
 	ManagedMCP         bool
 	PermissionMode     string
+	NoAsking           bool
 	Effort, EffortFrom string
 	Model              string
 	Key                AccountKey
@@ -418,6 +419,9 @@ func (l Launch) Settings() string {
 	repoAnswers(settings, l.RepoMCP)
 	if l.Key.Ask {
 		settings["apiKeyHelper"] = t.Key()
+	}
+	if l.NoAsking {
+		settings[noWarningKey] = true
 	}
 	if l.Key.Models != nil {
 		gatewaySettings(settings, *l.Key.Models, l.Model)

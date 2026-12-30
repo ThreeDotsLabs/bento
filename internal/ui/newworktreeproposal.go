@@ -378,14 +378,14 @@ func (u *UI) nextProposal(f *taskField) {
 		u.sink.Push(core.RejectCard{CardID: p.card, At: u.now})
 		return
 	}
-	u.sink.Push(core.ApproveCard{CardID: p.card, At: u.now})
+	u.ApproveCard(core.ApproveCard{CardID: p.card, At: u.now})
 }
 
 func (u *UI) startAllProposal(f *taskField) {
 	u.writeProposalPicks(f)
 	f.started = true
 	u.ClosePopup()
-	u.sink.Push(core.ApproveCard{CardID: f.proposal.card, At: u.now})
+	u.ApproveCard(core.ApproveCard{CardID: f.proposal.card, At: u.now})
 }
 
 func (u *UI) closeProposal(f *taskField) {

@@ -126,6 +126,22 @@ func SignInRowLookOf(s *core.State, acc core.Account, r core.SignInRow) SignInRo
 	return l
 }
 
+func (l SignInRowLook) State() (words, under string, ink kit.Colour) {
+	ink = StateFine()
+	if l.Tone == toneBad {
+		ink = StateBad()
+	}
+	switch {
+	case l.Email != "" && l.Words != "":
+		return "Another account", l.Email + l.Words, ink
+	case l.Email != "":
+		return "Signed in", l.Email, ink
+	}
+	words, under, _ = strings.Cut(l.Words, " · ")
+	under = strings.TrimPrefix(under+" "+l.After, " ")
+	return uiview.UpperFirst(words), uiview.UpperFirst(strings.TrimPrefix(under, "· ")), ink
+}
+
 func waitingWords(s *core.State, panes []core.ID) string {
 	first, ok := s.PaneWords(panes[0])
 	if !ok {
@@ -136,10 +152,6 @@ func waitingWords(s *core.State, panes []core.ID) string {
 	}
 	return first + " and " + strconv.Itoa(len(panes)-1) + " more wait"
 }
-
-const signInRowsFold unit.Dp = 440
-
-const signInPlaceColumn unit.Dp = 190
 
 func (u *SettingsView) planSignedInBox(a core.Account) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
@@ -153,47 +165,40 @@ func (u *SettingsView) planSignedInBox(a core.Account) layout.Widget {
 		rows := u.State().SignInRows(a.ID)
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		var children []layout.FlexChild
+		wells := make([]int, max(len(rows), 1))
+		for i := range wells {
+			wells[i] = 1
+		}
 		for i, r := range rows {
-			if i > 0 {
-				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: 12}.Layout(gtx, kit.Hline(theme.Hair))
-				}))
-			}
-			children = append(children, layout.Rigid(u.planSignInRow(a, r)))
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return InWellAt(gtx, wells, i, u.planSignInRow(a, r))
+			}))
 		}
 		if len(rows) == 0 {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 9, Bottom: 9}.Layout(gtx, u.Area("account-sign-in:none", u.detailNote("Not signed in anywhere yet; claude signs in when its first agent starts, or you can sign in here.")))
-			}))
-		}
-		if else_ := u.State().SignInSomewhereElse(a.ID); len(else_) > 0 {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 4, Bottom: 9}.Layout(gtx, u.signInElsewhere(a, else_))
-			}))
-		}
-		if t, tested := u.testOf(a.ID); tested || t.Running {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Bottom: 8}.Layout(gtx, u.accountState(a))
-			}))
-		}
-		children = append(children,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12}.Layout(gtx, kit.Hline(theme.Hair))
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return layout.Inset{Left: 12, Right: 10, Top: 8, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return buttonsThenEnd(gtx, 8, []layout.Widget{func(gtx layout.Context) layout.Dimensions {
-						return u.SmallButton(gtx, &p.whatGets, "btn:account-gets", "What the Agent Gets…", false)
-					}}, func(gtx layout.Context) layout.Dimensions {
-						return u.SmallButton(gtx, &p.test, "btn:account-test", "Test", false)
-					})
+				return InWellAt(gtx, wells, 0, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					return layout.UniformInset(lookRowPadX).Layout(gtx, u.Area("account-sign-in:none", u.detailNote("Not signed in anywhere yet. claude signs in when its first agent starts, or you can sign in here.")))
 				})
-			}),
-		)
-		return u.FramedBox(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-		})
+			}))
+		}
+		var somewhere layout.Widget
+		if places := u.State().SignInSomewhereElse(a.ID); len(places) > 0 {
+			somewhere = u.signInElsewhere(a, places)
+		}
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return flowMiddle(gtx, 8, 8, somewhere,
+					u.smallButton(&p.whatGets, "btn:account-gets", "What the Agent Gets…"),
+					u.smallButton(&p.test, "btn:account-test", "Test"))
+			})
+		}))
+		if t, tested := u.testOf(a.ID); (tested || t.Running) && !u.accountStandOf(a).test {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: 8}.Layout(gtx, u.accountState(a))
+			}))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	}
 }
 
@@ -217,61 +222,23 @@ func (u *SettingsView) planSignInRow(a core.Account, r core.SignInRow) layout.Wi
 				p.err = err.Error()
 			}
 		}
-		place := func(gtx layout.Context) layout.Dimensions {
-			lb := u.Label(theme.FontUI, theme.TextSize, theme.Text, r.Words)
-			lb.MaxLines = 1
-			return u.Area(id+":place", lb.Layout)(gtx)
-		}
-		who := u.signInWho(id, l)
-		button := func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X = 0
-			switch {
-			case l.Button == "":
-				return layout.Dimensions{}
-			case l.Off != "":
-				return u.DisabledRowButton(gtx, "btn:"+id, l.Button, l.Off)
-			}
-			return u.SmallButton(gtx, c, "btn:"+id, l.Button, l.Primary)
-		}
-		answers := u.signInAnswers(r.Place, l.Answers)
-		narrow := gtx.Constraints.Max.X < gtx.Dp(signInRowsFold)
-		return layout.Inset{Left: 12, Right: 10, Top: 7, Bottom: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			if narrow {
-				lines := []layout.FlexChild{layout.Rigid(place), kit.Vspace(3), layout.Rigid(who)}
-				if l.Button != "" {
-					lines = append(lines, kit.Vspace(5), layout.Rigid(button))
+		words, _, _ := l.State()
+		t := Thing{ID: id, Tile: u.signInTile(r.Place), Name: r.Words, State: words, StateW: u.signInWho(id, l)}
+		if l.Button != "" {
+			t.Actions = func(gtx layout.Context) layout.Dimensions {
+				if l.Off != "" {
+					return u.DisabledRowButton(gtx, "btn:"+id, l.Button, l.Off)
 				}
-				if l.Sub != "" {
-					lines = append(lines, kit.Vspace(3), layout.Rigid(u.Area(id+":sub", u.detailNote(l.Sub))))
-				}
-				lines = append(lines, layout.Rigid(answers))
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
+				return u.rowButton(gtx, c, "btn:"+id, l.Button)
 			}
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							w := gtx.Dp(signInPlaceColumn)
-							gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-							return place(gtx)
-						}),
-						kit.Hspace(8),
-						layout.Flexed(1, who),
-						kit.Hspace(8),
-						layout.Rigid(button),
-					)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if l.Sub == "" {
-						return layout.Dimensions{}
-					}
-					return layout.Inset{Left: signInPlaceColumn + 8, Top: 3}.Layout(gtx, u.Area(id+":sub", u.detailNote(l.Sub)))
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: signInPlaceColumn + 8}.Layout(gtx, answers)
-				}),
-			)
-		})
+		}
+		if l.Sub != "" {
+			t.LineW = u.Area(id+":sub", u.detailNote(l.Sub))
+		}
+		if len(l.Answers) > 0 {
+			t.More = u.signInAnswers(r.Place, l.Answers)
+		}
+		return u.Area(id+":place", func(gtx layout.Context) layout.Dimensions { return u.ThingView(gtx, t) })(gtx)
 	}
 }
 
@@ -290,10 +257,13 @@ func (u *SettingsView) signInAnswers(place core.SignInPlace, answers []core.Sign
 					p.err = err.Error()
 				}
 			}
-			lines = append(lines, kit.Vspace(8),
+			if len(lines) > 0 {
+				lines = append(lines, kit.Vspace(10))
+			}
+			lines = append(lines,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X = 0
-					return u.SmallButton(gtx, c, id, a.Label, false)
+					return u.rowButton(gtx, c, id, a.Label)
 				}),
 				kit.Vspace(3), layout.Rigid(u.Area(id+":line", u.detailNote(a.Line))))
 		}
@@ -303,53 +273,37 @@ func (u *SettingsView) signInAnswers(place core.SignInPlace, answers []core.Sign
 
 func (u *SettingsView) signInWho(id string, l SignInRowLook) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		ink, dot := theme.TextDim, theme.TextFaint
-		switch l.Tone {
-		case toneOK:
-			ink, dot = theme.Text, uiview.SbGreen()
-		case toneBad:
-			ink, dot = SbRed(), SbRed()
+		gtx.Constraints.Min.X = 0
+		ink := theme.TextDim
+		if l.Tone == toneBad {
+			ink = StateBad()
 		}
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uiview.FilledDot(gtx, dot, gtx.Dp(dotLineDot))
-			}),
-			kit.Hspace(dotLineGap),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = 0
-				rest := l.Words
-				room := gtx.Constraints.Max.X
-				restW := u.textWidth(gtx, theme.FontUI, theme.TextSizeSmall, rest)
-				afterW := 0
-				if l.After != "" {
-					afterW = u.textWidth(gtx, theme.FontUI, theme.TextSizeSmall, " "+l.After)
+		f, size := theme.FontUIMedium, theme.TextSizeNote
+		one := func(id, text string, ink kit.Colour, f font.Font) layout.Widget {
+			return func(gtx layout.Context) layout.Dimensions {
+				lb := u.Label(f, size, ink, text)
+				lb.MaxLines = 1
+				if id == "" {
+					return lb.Layout(gtx)
 				}
-				email := ""
-				if l.Email != "" {
-					email = u.cutMiddleTo(gtx, theme.FontUI, theme.TextSizeSmall, l.Email, max(room-restW-afterW, gtx.Dp(60)))
-				}
-				parts := []layout.FlexChild{}
-				if email != "" {
-					parts = append(parts, layout.Rigid(u.Area(id+":email", u.Label(theme.FontUI, theme.TextSizeSmall, ink, email).Layout)))
-				}
-				if rest != "" {
-					parts = append(parts, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						lb := u.Label(theme.FontUI, theme.TextSizeSmall, ink, rest)
-						lb.MaxLines = 1
-						return u.Area(id+":words", lb.Layout)(gtx)
-					}))
-				}
-				if l.After != "" {
-					parts = append(parts, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X = 0
-						lb := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, " "+l.After)
-						lb.MaxLines = 1
-						return u.Area(id+":after", lb.Layout)(gtx)
-					}))
-				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, parts...)
-			}),
-		)
+				return u.Area(id, lb.Layout)(gtx)
+			}
+		}
+		if l.Email == "" {
+			parts := []layout.FlexChild{layout.Rigid(one(id+":words", uiview.UpperFirst(l.Words), ink, f))}
+			if l.After != "" {
+				parts = append(parts, layout.Flexed(1, one(id+":after", " "+l.After, theme.TextDim, theme.FontUI)))
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, parts...)
+		}
+		lead := "Signed in as "
+		used := u.textWidth(gtx, f, size, lead) + u.textWidth(gtx, f, size, l.Words)
+		email := u.cutMiddleTo(gtx, f, size, l.Email, max(gtx.Constraints.Max.X-used, gtx.Dp(60)))
+		parts := []layout.FlexChild{layout.Rigid(one("", lead, ink, f)), layout.Rigid(one(id+":email", email, ink, f))}
+		if l.Words != "" {
+			parts = append(parts, layout.Rigid(one(id+":words", l.Words, ink, f)))
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, parts...)
 	}
 }
 
@@ -407,41 +361,23 @@ func (u *SettingsView) signInElsewhere(a core.Account, places []core.SignInPlace
 			}
 			return out
 		}
-		var names []string
-		for _, place := range places {
-			names = append(names, SignInPlaceLabel(s, place))
-		}
-		if len(names) > 3 {
-			names = append(names[:2], "+"+strconv.Itoa(len(names)-2)+" more")
-		}
 		p.elseMenu.Area.Activation = pointer.ButtonPrimary
 		p.elseMenu.Area.AbsolutePosition = true
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return p.elseMenu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
-					return kit.LabelledBox("account-sign-in-else:more", func(gtx layout.Context) layout.Dimensions {
-						return u.ButtonWith(gtx, &p.elseBtn, "btn:account-sign-in-else", kit.ButtonPlain, kit.ButtonSmall, func(ink color.NRGBA) layout.Widget {
-							return func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-									layout.Rigid(u.ButtonLabel(kit.ButtonSmall, "Sign In Somewhere Else")(ink)),
-									kit.Hspace(4),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return kit.SmallIconColour(gtx, u.Icons().Dropdown, 14, theme.TextDim)
-									}),
-								)
-							}
-						})
-					})(gtx)
-				}, items)
-			}),
-			kit.Hspace(8),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = 0
-				lb := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, strings.Join(names, " · "))
-				lb.MaxLines = 1
-				return u.Area("account-sign-in-else:places", lb.Layout)(gtx)
-			}),
-		)
+		return p.elseMenu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
+			return kit.LabelledBox("account-sign-in-else:more", func(gtx layout.Context) layout.Dimensions {
+				return u.ButtonWith(gtx, &p.elseBtn, "btn:account-sign-in-else", kit.ButtonPlain, kit.ButtonRegular, func(ink color.NRGBA) layout.Widget {
+					return onRowLine(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(u.ButtonLabel(kit.ButtonRegular, "Sign In Somewhere Else")(ink)),
+							kit.Hspace(4),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return kit.SmallIconColour(gtx, u.Icons().Dropdown, 14, theme.TextDim)
+							}),
+						)
+					})
+				})
+			})(gtx)
+		}, items)
 	}
 }
 
@@ -485,7 +421,7 @@ func (u *SettingsView) signInForStartButton(pane core.ID) layout.Widget {
 		if c.Clicked(gtx) {
 			u.Sink().Push(core.SignInForStart{PaneID: pane})
 		}
-		return u.SmallButton(gtx, c, "btn:start-sign-in:"+string(pane), "Sign In…", true)
+		return u.Button(gtx, c, "btn:start-sign-in:"+string(pane), "Sign In…", true)
 	}
 }
 
@@ -498,7 +434,7 @@ func (u *SettingsView) signInWaitLine(pane core.ID, line string) layout.Widget {
 					layout.Rigid(kit.LabelledBox("start-sign-in:"+string(pane), u.Label(theme.FontUI, theme.TextSize, SbRed(), line).Layout)),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X = 0
-						l := u.Label(theme.FontUI, theme.TextSize, theme.TextDim, " · it starts when you sign in")
+						l := u.Label(theme.FontUI, theme.TextSize, theme.TextDim, ".  It starts when you sign in.")
 						l.MaxLines = 1
 						return l.Layout(gtx)
 					}),
@@ -510,13 +446,50 @@ func (u *SettingsView) signInWaitLine(pane core.ID, line string) layout.Widget {
 	}
 }
 
-func SignInCommand(acc core.Account, from core.SignInFrom) core.Command {
+type SignInNeed struct {
+	Words   string
+	Missing bool
+	SignIn  core.Command
+}
+
+func (u *SettingsView) SignInNeedAt(acc core.Account, place core.SignInPlace, from core.SignInFrom) (SignInNeed, bool) {
+	plan := acc.SignsInItself()
+	if plan && place != core.SignInThisMac {
+		need, ok := u.State().SignInNeedOf(acc, place)
+		if !ok || !u.ReadsSignIns() {
+			return SignInNeed{}, false
+		}
+		if place == core.SignInSandboxes && u.State().SandboxSignIn == (core.SandboxSignInWhere{}) {
+			if l, ok := u.AccountsSrc().(uiview.SandboxSignInLooker); ok {
+				l.LookForSandboxSignIn()
+			}
+		}
+		line := SignInNeed{Words: need.Words}
+		if need.Now {
+			line.SignIn = SignInCommand(acc, place, from)
+		}
+		return line, true
+	}
+	if _, remote := place.RemEnv(); remote {
+		return SignInNeed{}, false
+	}
+	why := u.SignInProblem(acc.ID)
+	if unread := u.SignInUnread(acc.ID); why == "" && unread != "" {
+		return SignInNeed{Words: unread + ".", SignIn: SignInCommand(acc, core.SignInThisMac, from)}, true
+	}
+	if why == "" {
+		return SignInNeed{}, false
+	}
+	return SignInNeed{Words: uiview.UpperFirst(why), Missing: true, SignIn: SignInCommand(acc, core.SignInThisMac, from)}, true
+}
+
+func SignInCommand(acc core.Account, place core.SignInPlace, from core.SignInFrom) core.Command {
 	if acc.SignsInItself() {
 		asker := core.AskedInSettings
 		if from == core.SignInFromBalloon {
 			asker = core.AskedFromBalloon
 		}
-		return core.SignInPlan{Account: acc.ID, Place: core.SignInThisMac, Asker: asker}
+		return core.SignInPlan{Account: acc.ID, Place: place, Asker: asker}
 	}
 	return core.SignInAgain{AccountID: acc.ID, From: from}
 }

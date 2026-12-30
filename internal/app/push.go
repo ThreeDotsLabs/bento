@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -572,6 +571,9 @@ func (a *App) runPush(now time.Time, wtID core.ID, opts pushOptions, then, faile
 			}
 			a.refreshChanges(wtID)
 			a.readFreshness(wtID)
+			if sp, ok := a.State.SpaceOfWorktree(wtID); ok {
+				a.firstPushed(sp.ID)
+			}
 			then(now)
 		})
 	})
@@ -634,7 +636,10 @@ func (a *App) pushEnded(now time.Time, wtID core.ID, opts pushOptions, res gitdi
 	done := core.Notice{ID: n.ID, Kind: core.PushKind, WorktreeID: wtID, Progress: &core.NoticeProgress{
 		Output: res.Output, Percent: 100, Steps: steps, Started: started, Ended: ended,
 	}}
-	retry := core.ConfirmPush{WorktreeID: wtID, Force: opts.force}
+	var retry core.Command = core.ConfirmPush{WorktreeID: wtID, Force: opts.force}
+	if card, row, ok := a.State.NoticeRow(n); ok && opts.by != "" && res.Err != nil {
+		done.Row, retry = row.ID, core.RetryCardFrom{CardID: card.ID, ItemID: row.ID, At: now}
+	}
 	switch {
 	case res.Err == nil && opts.by != "":
 		_ = a.Dispatch(now, core.DismissNotice{ID: n.ID})
@@ -677,7 +682,7 @@ func (a *App) pushEnded(now time.Time, wtID core.ID, opts pushOptions, res gitdi
 		done.Title, done.Retry = "Could not push to "+opts.target.Remote, retry
 		a.pushStoppedNotice(ps, &done, wtID)
 	case res.Stopped == gitdiff.PushHook:
-		done.Title, done.Body = "Push stopped by pre-push", "Nothing was sent."
+		done.Title, done.Body = "Your pre-push hook stopped the push", "Nothing was sent."
 		if a.worktreeHasAgent(wtID) {
 			done.Actions = append(done.Actions, core.NoticeAction{Label: "Send to " + a.worktreeAgentName(wtID), Cmd: core.SendToAgent{WorktreeID: wtID, Text: hookPrompt(branch, res.Output)}})
 		}
@@ -691,7 +696,7 @@ func (a *App) pushEnded(now time.Time, wtID core.ID, opts pushOptions, res gitdi
 		}
 		gitFailed(&done, title, res.Output, res.Err)
 		done.Retry = retry
-		a.noPasswordWays(&done, wtID, opts, gitText(res.Output, res.Err))
+		a.signInWays(&done, wtID, opts, gitText(res.Output, res.Err))
 		if why := refusedAgain(res, opts.target); why != "" {
 			done.Retry, done.Body = nil, why
 		}
@@ -700,17 +705,19 @@ func (a *App) pushEnded(now time.Time, wtID core.ID, opts pushOptions, res gitdi
 	a.apply(now, core.UpdateNotice{Notice: done})
 }
 
-func (a *App) noPasswordWays(n *core.Notice, wtID core.ID, opts pushOptions, out string) {
-	host := gitcmd.NoPasswordHost(out)
-	if host == "" {
+func (a *App) signInWays(n *core.Notice, wtID core.ID, opts pushOptions, out string) {
+	signedIn := a.currentToken() != ""
+	next := pushSignInNext(out, signedIn)
+	if next == "" {
 		return
 	}
-	signedIn := a.currentToken() != ""
-	n.Body = pushNoPasswordNext(out, signedIn)
-	switch {
-	case host == gitcmd.LentHost && !signedIn:
-		n.Actions = append(n.Actions, core.NoticeAction{Label: core.GitHubSignInLabel, Cmd: core.GitHubLogin{}})
-	case host != gitcmd.LentHost:
+	n.Body = next
+	switch pushSignInWay(out) {
+	case core.StopWaySignIn:
+		if !signedIn {
+			n.Actions = append(n.Actions, core.NoticeAction{Label: core.GitHubSignInLabel, Cmd: core.GitHubLogin{}})
+		}
+	case core.StopWayTerminal:
 		n.Actions = append(n.Actions, core.NoticeAction{Label: "Run in Terminal", Cmd: core.PushInTerminal{WorktreeID: wtID, Force: opts.force}})
 	}
 }

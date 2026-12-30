@@ -437,22 +437,26 @@ func (u *CodeView) commitCard(gtx layout.Context, tip *kit.Tooltip, wt core.Work
 func (v *EditorPane) blameMenu(u *CodeView, st *EditorState, wt core.Worktree, b *gitdiff.Blame) []menus.MenuItem {
 	bv := &st.blame
 	ci, at := bv.commitOf(b, bv.menuLine)
-	none := ci < 0
+	why := noCommitWhy(ci >= 0, b != nil)
 	var c gitdiff.BlameCommit
 	orig := 0
-	if !none {
+	if ci >= 0 {
 		c, orig = b.Commits[ci], b.Orig[at]
 	}
+	noEarlier := why
+	if why == "" && c.Previous == "" {
+		noEarlier = "no earlier revision"
+	}
 	items := []menus.MenuItem{
-		{Id: "blame-show-diff", Label: "Show Commit Diff", Disabled: none, Action: func() { v.showCommit(u, st, c, orig) }},
-		{Id: "blame-copy-hash", Label: "Copy Commit Hash", Disabled: none, Action: func() { u.SetPendingCopy(c.Hash) }},
+		menus.MenuItem{Id: "blame-show-diff", Label: "Show Commit Diff", Action: func() { v.showCommit(u, st, c, orig) }}.Unless(why),
+		menus.MenuItem{Id: "blame-copy-hash", Label: "Copy Commit Hash", Action: func() { u.SetPendingCopy(c.Hash) }}.Unless(why),
 	}
 	if u.commitURL(wt, "x") != "" {
-		items = append(items, menus.MenuItem{Id: "blame-open-web", Label: uiview.OpenOn(uiview.WordsOf(u.Pulls(), wt.ID)), Disabled: none, Action: func() { u.openCommitOnWeb(wt, c.Hash) }})
+		items = append(items, menus.MenuItem{Id: "blame-open-web", Label: uiview.OpenOn(uiview.WordsOf(u.Pulls(), wt.ID)), Action: func() { u.openCommitOnWeb(wt, c.Hash) }}.Unless(why))
 	}
 	return append(items,
 		menus.Separator(),
-		menus.MenuItem{Id: "blame-previous", Label: "Annotate Previous Revision", Disabled: none || c.Previous == "", Action: func() { v.annotatePrevious(u, st, c, orig) }},
+		menus.MenuItem{Id: "blame-previous", Label: "Annotate Previous Revision", Action: func() { v.annotatePrevious(u, st, c, orig) }}.Unless(noEarlier),
 		menus.Separator(),
 		menus.MenuItem{Id: "blame-close", Label: "Close Annotations", Action: func() { bv.on = false }},
 	)

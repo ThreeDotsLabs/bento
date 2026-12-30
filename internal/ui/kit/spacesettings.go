@@ -8,8 +8,8 @@ import (
 
 func (u *Kit) NoteColour(text string, c Colour) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		l := u.Label(theme.FontUI, theme.TextSizeSmall, c, text)
-		l.MaxLines = 0
+		l := u.Label(theme.FontUI, theme.TextSizeNote, c, text)
+		l.MaxLines, l.LineHeightScale = 0, theme.Leading
 		return l.Layout(gtx)
 	}
 }

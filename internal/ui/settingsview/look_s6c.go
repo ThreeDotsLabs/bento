@@ -31,6 +31,13 @@ func fieldAs(w int, c layout.Widget) layout.Widget {
 	}
 }
 
+func fieldAtLeast(least, w int, c layout.Widget) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Max.X = max(gtx.Constraints.Max.X, gtx.Dp(UnitDp(least)))
+		return fieldAs(w, c)(gtx)
+	}
+}
+
 func inGroupRow(w layout.Widget) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -103,13 +110,14 @@ func (u *SettingsView) agentAccountControl(f *AgentForm, team bool) (control, li
 			},
 		)
 	}
+	signIn := u.accountSignInLine(f, chosen)
 	switch {
 	case !known:
 		line = u.Area("setting-line:account", u.NoteColour("No "+u.State().AgentTypeName(kind)+" account is named "+name+": pick one, or add it in Settings › Accounts.", theme.Danger))
 	case name != "" && team:
 		line = u.Area("setting-line:account", u.NoteColour(a.Name+" is an account of this Mac, so the choice can only be yours: "+filepath.Join(spacefile.Dir, spacefile.LocalName)+", which git ignores.", theme.TextDim))
-	case u.SignInProblem(chosen.ID) != "":
-		line = u.accountSignInLine(f, chosen)
+	case signIn != nil:
+		line = signIn
 	default:
 		line = func(gtx layout.Context) layout.Dimensions {
 			if u.AccountsSrc() == nil {
@@ -209,7 +217,8 @@ func (u *SettingsView) permWordItems(f *SpaceMCPForm, sp core.Space, e *uiview.P
 		if tag == spacesettings.Team {
 			label, back = "Reset", back+" · for the team"
 		}
-		items = append(items, menus.MenuItem{Id: "btn:perms-reset:" + e.Id, Label: label, Line: back, Action: func() { f.edit(place) }})
+		row := *e
+		items = append(items, menus.MenuItem{Id: "btn:perms-reset:" + e.Id, Label: label, Line: back, Action: func() { u.ruleOff(f, sp, team, &row, place) }})
 	}
 	if tag == spacesettings.Team || tag == spacesettings.You {
 		kept := core.KeptMine

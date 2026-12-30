@@ -9,10 +9,12 @@ import (
 )
 
 type TranscriptSchedule struct {
-	calls map[string]string
+	calls map[string]schedulingCall
 	sc    core.AgentSchedule
 	rest  []byte
 }
+
+type schedulingCall struct{ tool, cron string }
 
 func (t *TranscriptSchedule) Write(p []byte) (int, error) {
 	t.rest = append(t.rest, p...)
@@ -53,6 +55,9 @@ type transcriptBlock struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	ToolUseID string `json:"tool_use_id"`
+	Input     struct {
+		Cron string `json:"cron"`
+	} `json:"input"`
 }
 
 var (
@@ -78,16 +83,16 @@ func (t *TranscriptSchedule) line(b []byte) {
 		switch {
 		case l.Type == "assistant" && bl.Type == "tool_use" && Schedules(bl.Name):
 			if t.calls == nil {
-				t.calls = map[string]string{}
+				t.calls = map[string]schedulingCall{}
 			}
-			t.calls[bl.ID] = bl.Name
+			t.calls[bl.ID] = schedulingCall{bl.Name, bl.Input.Cron}
 		case l.Type == "user" && bl.Type == "tool_result":
-			name, ok := t.calls[bl.ToolUseID]
+			call, ok := t.calls[bl.ToolUseID]
 			if !ok {
 				continue
 			}
 			delete(t.calls, bl.ToolUseID)
-			ev := Event{Hook: HookPostToolUse, At: l.Timestamp, ToolName: name, ToolResponse: l.ToolUseResult}
+			ev := Event{Hook: HookPostToolUse, At: l.Timestamp, ToolName: call.tool, ToolCron: call.cron, ToolResponse: l.ToolUseResult}
 			if sc, ok := ScheduleAfter(ev, t.sc); ok {
 				t.sc = sc
 			}

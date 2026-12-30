@@ -10,7 +10,10 @@ func (u *UI) keyIsThePrograms(a keymap.Action) bool {
 	if !u.terminalHasKeys() {
 		return false
 	}
-	km := u.Km()
+	return u.leftToProgram(u.Km(), a)
+}
+
+func (u *UI) leftToProgram(km keymap.Keymap, a keymap.Action) bool {
 	return km.LeftToTerminal(a) || u.fullScreenKeys && km.LeftToFullScreen(a)
 }
 

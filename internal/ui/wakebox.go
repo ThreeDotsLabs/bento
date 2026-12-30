@@ -323,9 +323,9 @@ func WakeBoxWords(word, to string, sending bool) string {
 		on = " on " + to
 	}
 	if sending {
-		return "Sends as soon as " + word + " is up" + on + " · " + keymap.Spell("Esc to keep writing")
+		return "Sends as soon as " + word + " is up" + on + ". " + keymap.Spell("Esc to keep writing.")
 	}
-	return "Goes into " + word + "'s prompt" + on + " as soon as it's up · " + keymap.Spell("⇧Return new line · Esc hides the box · ⌘V images")
+	return "Goes into " + word + "'s prompt" + on + " as soon as it's up. " + keymap.Spell("⇧Return adds a line, ⌘V an image, Esc hides the box.")
 }
 
 func (u *UI) wakeBoxTo(pane core.Pane) string {

@@ -92,7 +92,7 @@ func (u *ShipView) HostAuthOf(wt core.ID) forge.AuthState {
 	return uiview.HostAuthOf(u.Pulls(), wt)
 }
 
-func (u *ShipView) signInLabel(wt core.ID) string {
+func (u *ShipView) SignInLabelOf(wt core.ID) string {
 	if uiview.OnGitHub(u.HostOf(wt).Words) {
 		return core.GitHubSignInLabel
 	}
@@ -121,7 +121,7 @@ func openOnTitle(w forge.Words) string {
 func (u *ShipView) hostAccountItems(wt core.ID, auth forge.AuthState) []menus.MenuItem {
 	w := u.WordsOf(wt)
 	if !auth.LoggedIn {
-		return []menus.MenuItem{{Id: "gitlab-login", Label: u.signInLabel(wt), Action: func() { u.StartSignIn(wt) }}}
+		return []menus.MenuItem{{Id: "gitlab-login", Label: u.SignInLabelOf(wt), Action: func() { u.StartSignIn(wt) }}}
 	}
 	label := "Signed in to " + w.Site
 	if auth.Login != "" {

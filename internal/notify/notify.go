@@ -2,7 +2,6 @@ package notify
 
 import (
 	"cmp"
-	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -61,17 +60,6 @@ func CutAction(click string) (id, action string) {
 	}
 	return click, ""
 }
-
-var ErrDenied = errors.New("notifications are turned off for bento in System Settings")
-
-type Permission int
-
-const (
-	PermissionNone Permission = iota
-	PermissionPending
-	PermissionGranted
-	PermissionDenied
-)
 
 const Delay = time.Second
 

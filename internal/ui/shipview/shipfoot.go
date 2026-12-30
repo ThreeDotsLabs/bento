@@ -2,6 +2,7 @@ package shipview
 
 import (
 	"fmt"
+	"image"
 	"slices"
 	"strings"
 
@@ -147,7 +148,17 @@ func shipChecked(c *ShipCtx) string {
 }
 
 func (u *ShipView) ShipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions {
-	return kit.LabelledBox("ship:foot", func(gtx layout.Context) layout.Dimensions { return u.shipFooter(gtx, c) })(gtx)
+	return kit.LabelledBox("ship:foot", func(gtx layout.Context) layout.Dimensions {
+		return u.TabRegion(gtx, shipFootRegion, func(gtx layout.Context) layout.Dimensions { return u.shipFooter(gtx, c) })
+	})(gtx)
+}
+
+const shipFootRegion = "ship-foot"
+
+func (u *ShipView) footKeyboard(gtx layout.Context, c *ShipCtx, b *widget.Clickable) {
+	if b != nil && u.FocusArea() == uiview.AreaPane && u.Modal() == "" {
+		u.KeyboardComes(gtx, "ship:"+string(c.Wt.ID), string(c.Card.ID)+string(c.Card.State), b)
+	}
 }
 
 func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions {
@@ -156,9 +167,9 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 	narrow := gtx.Constraints.Max.X < gtx.Dp(shipRailFrom)
 	sentence := func(id, s string, ink kit.Colour) layout.FlexChild {
 		return layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: theme.Pad, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: theme.Pad * 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				l := u.Label(theme.FontUI, theme.TextSizeNote, ink, s)
-				l.MaxLines = 2
+				l.MaxLines, l.LineHeightScale = 2, theme.Leading
 				if narrow {
 					l.MaxLines = 3
 				}
@@ -166,10 +177,22 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 			})
 		})
 	}
+	whole := func(id, s string, ink kit.Colour) layout.FlexChild {
+		return layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: theme.Pad * 2}.Layout(gtx, u.Area(id, u.NoteColour(s, ink)))
+		})
+	}
 	btn := func(cl *widget.Clickable, id, label string, kind kit.ButtonKind, hint string) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return u.ShipButton(gtx, cl, id, label, hint, kind)
+			})
+		})
+	}
+	offHint := func(id, label, hint, why string) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return u.DisabledChordButton(gtx, id, label, hint, uiview.UpperFirst(why))
 			})
 		})
 	}
@@ -180,16 +203,27 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 			})
 		})
 	}
+	u.footCame(c)
 	var children []layout.FlexChild
+	var keyboard *widget.Clickable
+	defer func() { u.footKeyboard(gtx, c, keyboard) }()
 	sentenceAt := -1
 	switch {
 	case card.Open():
 		why, calm := u.State().ShipBlocked(card), false
+		if why == core.ShipNeedsMessage && core.IsShipCaller(card.Caller) {
+			calm = true
+		}
+		signIn := ""
+		if why == "" && !c.Behind {
+			signIn = u.ShipSignInWaits(card)
+			why = signIn
+		}
 		switch {
 		case c.Behind && c.newer.ID != "":
 			why, calm = uiview.ShowFirst(c.newer), true
 		case c.Behind:
-			why, calm = "A newer proposal is available — show it first", true
+			why, calm = "A newer proposal is here: show it first", true
 		case card.Revising():
 			why, calm = uiview.UpperFirst(core.RevisingBlocked), true
 		case card.PullResolving() || pullChecking(card) || pullInTab(card):
@@ -198,8 +232,19 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 			}
 		}
 		switch {
+		case u.State().ShipDrafting(card.ShipFor()):
+			children = append(children, layout.Rigid(u.Loader(theme.Accent, uiview.LoaderRegular)), sentence("ship:looking", "Reading what is here…", theme.TextDim))
+			sentenceAt = len(children) - 1
+		case signIn != "":
+			children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return u.shipSignInFoot(gtx, c, signIn)
+			}))
+			sentenceAt = len(children) - 1
 		case why != "" && calm:
 			children = append(children, sentence("ship:waits", why, theme.TextDim))
+			sentenceAt = len(children) - 1
+		case why != "" && secretWaits(card):
+			children = append(children, sentence("ship:blocked", "Answer about the possible secret first.", theme.TextDim))
 			sentenceAt = len(children) - 1
 		case why != "":
 			children = append(children, sentence("ship:blocked", why, theme.Danger))
@@ -259,7 +304,7 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 			children = append(children, layout.Flexed(1, layout.Spacer{}.Layout))
 		}
 		buttons := u.ShipFootButtons(c, why)
-		avail := gtx.Constraints.Max.X - gtx.Dp(2*28)
+		avail := gtx.Constraints.Max.X - 2*gtx.Dp(kit.TabEdge)
 		kind := kit.ButtonPrimary
 		if u.ShipNoting(c) {
 			kind = kit.ButtonPlain
@@ -268,9 +313,10 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 		if c.Batch == 0 && card.Danger() {
 			kind = kit.ButtonDanger
 		}
-		if c.Batch == 0 && shipBypasses(card) {
+		if c.Batch == 0 && ShipBypasses(card) {
 			chord = keymap.ShipSendBack
 		}
+		way := signIn != "" && c.Batch == 0
 		var others []string
 		for _, b := range buttons {
 			if !b.Chord {
@@ -279,6 +325,9 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 		}
 		for _, b := range buttons {
 			id := "ship:" + b.Name
+			if (b.Click == &st.LookAgain || b.Click == &st.SSO) && b.Click.Clicked(gtx) {
+				b.Do()
+			}
 			switch {
 			case b.Name == "send-back":
 				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -292,11 +341,23 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 					short = ""
 				}
 				label, hint := u.shipFit(gtx, avail, others, b.Label, short, u.shipKey(c, chord))
-				if b.Why != "" {
-					children = append(children, off(id, label, b.Why))
-				} else {
-					children = append(children, btn(b.Click, id, label, kind, hint))
+				if way {
+					children = append(children, u.shipWayButton(gtx, c, b.Label, label, hint))
+					continue
 				}
+				if w := &st.way; w.stands {
+					w.stands, w.left = false, gtx.Now
+				}
+				if b.Why != "" {
+					children = append(children, offHint(id, label, hint, b.Why))
+					continue
+				}
+				width := st.way.width
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return u.shipWideButton(gtx, b.Click, id, label, hint, kind, width)
+					})
+				}))
 			case b.Why != "":
 				children = append(children, off(id, b.Label, b.Why))
 			default:
@@ -330,6 +391,7 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 			}))
 		}
 	case card.State == core.CardInterrupted:
+		keyboard = &w.Cont
 		children = []layout.FlexChild{
 			sentence("ship:interrupted", shipInterruptedWords(card), theme.Text),
 			btn(&st.Reject, "ship:stop-here", "Discard", kit.ButtonPlain, ""),
@@ -342,15 +404,25 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 		}
 	default:
 		if stop, ok := u.StopOf(card, u.shipStepNumber(c)); ok {
-			words := stop.Words
+			words := stop.Where
 			if stop.Why != "" {
-				words += ". " + stop.Why
+				words += " " + stop.Why
 			}
 			children = []layout.FlexChild{
-				sentence("ship:failed", words, theme.Danger),
+				whole("ship:failed", words, theme.TextDim),
 				btn(&w.Dismiss, "ship:dismiss", "Dismiss", kit.ButtonPlain, ""),
 			}
 			sentenceAt = 0
+			switch {
+			case stop.WayLabel != "":
+				keyboard = &w.StopWay
+			case stop.Retry:
+				keyboard = &w.Retry
+			case stop.Skip:
+				keyboard = &w.Skip
+			default:
+				keyboard = &w.Dismiss
+			}
 			if stop.Skip {
 				kind := kit.ButtonPrimary
 				if stop.Retry {
@@ -358,12 +430,24 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 				}
 				children = append(children, btn(&w.Skip, "ship:skip", stop.SkipLabel, kind, ""))
 			}
+			retry := kit.ButtonPrimary
+			if stop.Row.Out["refused_commit"] != "" {
+				retry = kit.ButtonPlain
+			}
+			if stop.WayLabel != "" {
+				retry = kit.ButtonPlain
+				children = append(children, btn(&w.StopWay, "ship:"+stop.WayName, stop.WayLabel, kit.ButtonPrimary, ""))
+				if w.StopWay.Clicked(gtx) {
+					stop.Do()
+				}
+			}
 			if stop.Retry {
-				children = append(children, btn(&w.Retry, "ship:retry", "Retry From Here", kit.ButtonPrimary, ""))
+				children = append(children, btn(&w.Retry, "ship:retry", "Retry From Here", retry, ""))
 			}
 			break
 		}
 		if it, failed := uiview.FirstUndone(card); failed && card.State == core.CardDone {
+			keyboard = &w.Retry
 			children = []layout.FlexChild{
 				sentence("ship:failed", uiview.ShipStepName(it)+" did not happen; the steps before it stay done.", theme.Danger),
 				btn(&w.Dismiss, "ship:dismiss", "Dismiss", kit.ButtonPlain, ""),
@@ -374,13 +458,21 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 		if card.State == core.CardDone {
 			s, ink, buttons := u.shipOutcomeFoot(c)
 			children = []layout.FlexChild{sentence("ship:ended", s, ink)}
+			keyboard = &w.Dismiss
 			for _, b := range buttons {
+				if b.c == &st.showPR {
+					keyboard = b.c
+				}
 				children = append(children, btn(b.c, b.id, b.label, b.kind, ""))
 			}
 			break
 		}
 		children = []layout.FlexChild{sentence("ship:ended", u.ShipEnded(card), theme.TextDim)}
+		if c.Tab != "" {
+			keyboard = &st.closeTab
+		}
 		if card.RejectUndoable(c.Now) {
+			keyboard = &w.Moments.Undo
 			u.UndoWake(card, c.Now)
 			children = []layout.FlexChild{sentence("ship:ended", u.RejectedWords(card), theme.TextDim),
 				btn(&w.Moments.Undo, "ship:undo", "Undo", kit.ButtonPlain, "")}
@@ -391,12 +483,13 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 	}
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			kit.FillRect(gtx, gtx.Constraints.Min, theme.SurfaceRaised)
+			kit.FillRect(gtx, gtx.Constraints.Min, theme.Surface)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		func(gtx layout.Context) layout.Dimensions {
+			gtx = kit.OnSurface(gtx)
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return layout.Inset{Left: 28, Right: 28, Top: 10, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: kit.TabEdge, Right: kit.TabEdge, Top: 11, Bottom: 11}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				if narrow && sentenceAt >= 0 {
 					line := children[sentenceAt]
 					rest := append(slices.Clone(children[:sentenceAt]), layout.Flexed(1, layout.Spacer{}.Layout))
@@ -411,10 +504,25 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 						}),
 					)
 				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+				if card.Open() {
+					children = append(children, layout.Rigid(func(layout.Context) layout.Dimensions {
+						return layout.Dimensions{Size: image.Pt(0, st.way.height)}
+					}))
+				}
+				d := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+				if st.way.stands && card.Open() {
+					st.way.height = d.Size.Y
+				}
+				return d
 			})
 		},
 	)
+}
+
+func secretWaits(card core.ApprovalCard) bool {
+	return slices.ContainsFunc(card.Items, func(it core.ApprovalItem) bool {
+		return !it.Off && slices.ContainsFunc(it.Facts, core.RowFact.SecretWaits)
+	})
 }
 
 func (u *ShipView) shipFit(gtx layout.Context, avail int, before []string, label, short, hint string) (string, string) {
@@ -445,14 +553,14 @@ func (u *ShipView) ShipNoting(c *ShipCtx) bool {
 }
 
 func shipInterruptedWords(card core.ApprovalCard) string {
-	ran := map[core.ApprovalKind]string{core.KindCommit: "committed", core.KindPush: "pushed", core.KindOpenPR: "opened the pull request",
+	ran := map[core.ApprovalKind]string{core.KindNewBranch: "made the branch", core.KindCommit: "committed", core.KindPush: "pushed", core.KindOpenPR: "opened the pull request",
 		core.KindShipReply: "replied", core.KindMergeOn: "set the merge"}
-	notYet := map[core.ApprovalKind]string{core.KindCommit: "nothing was committed", core.KindPush: "nothing was pushed",
+	notYet := map[core.ApprovalKind]string{core.KindNewBranch: "the branch wasn't made", core.KindCommit: "nothing was committed", core.KindPush: "nothing was pushed",
 		core.KindOpenPR: "the pull request wasn't opened", core.KindShipReply: "the replies weren't posted", core.KindMergeOn: "the merge wasn't set"}
 	var done []string
 	next := ""
 	for _, it := range card.Items {
-		if !it.Kind.Ships() || it.Off {
+		if !it.Kind.Ships() || it.Off || it.LeavesOpen() {
 			continue
 		}
 		switch {
@@ -486,7 +594,7 @@ func (u *ShipView) ShipEnded(card core.ApprovalCard) string {
 	}
 	var done []string
 	for _, it := range card.Items {
-		if it.Result != core.ResultDone {
+		if it.Result != core.ResultDone || it.LeavesOpen() {
 			continue
 		}
 		done = append(done, strings.ToLower(uiview.ShipDone(it)[:1])+uiview.ShipDone(it)[1:])
@@ -514,20 +622,16 @@ func (u *ShipView) shipBar(card core.ApprovalCard, v uiview.SlotView) uiview.Slo
 	}
 	v.Text = shipWantsWords(u.CardCallee(card), card, branch)
 	v.Note = card.Summary()
-	preparing := u.State().CardPreparing(card)
 	switch {
-	case preparing:
-		v.Accent, v.Icon, v.Loading = theme.BorderLight, nil, true
-		v.Note = preparingWords(card)
 	case uiview.WroteShows(card):
 		v.Note = kit.LowerFirst(u.WroteWords(card, "proposal"))
 	case card.Proposal > 1:
 		v.Note = fmt.Sprintf("%s · proposal %d", v.Note, card.Proposal)
 	}
-	v.Actions = []uiview.StripAction{{Id: id + ":" + uiview.ShipReviewName, Label: uiview.ShipReviewLabel, Primary: !preparing, Do: func() {
+	v.Actions = []uiview.StripAction{{Id: id + ":" + uiview.ShipReviewName, Label: uiview.ShipReviewLabel, Primary: true, Do: func() {
 		u.Sink().Push(core.OpenShip{WorktreeID: wt})
 	}}}
-	if !preparing && u.SendBackShows(card) {
+	if u.SendBackShows(card) {
 		callee := u.CardCallee(card)
 		v.Actions = append([]uiview.StripAction{{Id: id + ":send-back", Label: SendBackLabel(callee), Tip: SendBackTip(callee), Keeps: true, Do: func() {
 			u.OpenSendBack(card)

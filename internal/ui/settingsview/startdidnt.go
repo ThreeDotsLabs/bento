@@ -60,10 +60,8 @@ func (u *SettingsView) DidntStartCard(gtx layout.Context, pane core.Pane, c uivi
 	}
 	if words.Said != "" {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 28, Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, words.Said)
-				l.MaxLines, l.Truncator = didntStartSaidLines, "…"
-				return u.Tipped(gtx, "tooltip:start-error:"+id, words.Said, kit.LabelledBox("start-error-said:"+id, l.Layout))
+			return layout.Inset{Left: 28, Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return u.Tipped(gtx, "tooltip:start-error:"+id, words.Said, u.SaidTerm("start-error-said:"+id, words.Said, didntStartSaidLines))
 			})
 		}))
 	}
@@ -73,11 +71,15 @@ func (u *SettingsView) DidntStartCard(gtx layout.Context, pane core.Pane, c uivi
 				u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, after).Layout))
 		}))
 	}
-	if len(steps) > 0 {
-		children = append(children, kit.Vspace(10))
+	if log != "" {
+		children = append(children, u.startLogLink(st, "btn:start-log:"+id))
 	}
-	for _, step := range steps {
-		children = append(children, layout.Rigid(u.startStepRow(step, agentName, nil, "", startHold{})))
+	if len(steps) > 1 {
+		rows := make([]layout.FlexChild, len(steps))
+		for i, step := range steps {
+			rows[i] = layout.Rigid(u.startStepRow(step, agentName, nil, "", startHold{}))
+		}
+		children = append(children, kit.Vspace(10), startStepsBox(rows, false))
 	}
 
 	helperFirst := pane.StartCause == core.LauncherHelper && u.State().HelperSilent != nil
@@ -90,74 +92,53 @@ func (u *SettingsView) DidntStartCard(gtx layout.Context, pane core.Pane, c uivi
 	if withoutSandbox && st.Anyway.Clicked(gtx) {
 		u.Sink().Push(core.StartUnsandboxedOnce{PaneID: pane.ID})
 	}
-	var buttons []layout.Widget
+	var ways []startWay
 	if helperFirst {
-		buttons = append(buttons, func(gtx layout.Context) layout.Dimensions {
-			return u.Button(gtx, &st.EndHelper, "btn:start-end-helper:"+id, "End Daemon…", true)
-		})
+		ways = append(ways, startWay{c: &st.EndHelper, id: "btn:start-end-helper:" + id, label: "End Daemon…", primary: true})
+	}
+	if c.FixLabel != "" && c.FixFirst {
+		ways = append(ways, startWay{c: c.Fix, id: "btn:start-fix:" + id, label: c.FixLabel, primary: !helperFirst})
 	}
 	if fault == nil {
-		buttons = append(buttons, func(gtx layout.Context) layout.Dimensions {
-			return u.Button(gtx, c.Retry, "btn:retry:"+id, "Try Again", !helperFirst && !c.FixFirst)
-		})
+		ways = append(ways, startWay{c: c.Retry, id: "btn:retry:" + id, label: "Try Again", primary: !helperFirst && !c.FixFirst})
 	}
-	buttons = append(buttons, func(gtx layout.Context) layout.Dimensions { return u.MoveOutButton(gtx, pane.ID) })
+	if len(u.MoveOutItems(pane.ID)) > 0 {
+		ways = append(ways, startWay{draw: func(gtx layout.Context) layout.Dimensions { return u.MoveOutButton(gtx, pane.ID) }})
+	}
+	if c.FixLabel != "" && !c.FixFirst {
+		ways = append(ways, startWay{c: c.Fix, id: "btn:start-fix:" + id, label: c.FixLabel})
+	}
 	if u.StartOutShown(pane.ID) {
 		if st.EditRetry.Clicked(gtx) {
 			u.CancelStartSheet(pane.ID)
 		}
-		buttons = append(buttons, func(gtx layout.Context) layout.Dimensions {
-			return u.Button(gtx, &st.EditRetry, "btn:start-edit-retry:"+id, core.EditAndRetryLabel, false)
-		})
-	}
-	if log != "" {
-		buttons = append(buttons, func(gtx layout.Context) layout.Dimensions {
-			return u.Button(gtx, &st.ShowLog, "btn:start-log:"+id, map[bool]string{false: "Show the Whole Log", true: "Hide the Log"}[st.LogOpen], false)
-		})
+		ways = append(ways, startWay{c: &st.EditRetry, id: "btn:start-edit-retry:" + id, label: core.EditAndRetryLabel, rare: true})
 	}
 	if withoutSandbox {
-		buttons = append(buttons, func(gtx layout.Context) layout.Dimensions {
-			return u.Button(gtx, &st.Anyway, "btn:sandbox-start-anyway:"+id, "Start Without a Sandbox, This Once", false)
-		})
+		ways = append(ways, startWay{c: &st.Anyway, id: "btn:sandbox-start-anyway:" + id, label: "Start Without a Sandbox, This Once", rare: true})
 	}
-	if c.FixLabel != "" {
-		buttons = append(buttons, func(gtx layout.Context) layout.Dimensions {
-			return u.Button(gtx, c.Fix, "btn:start-fix:"+id, c.FixLabel, c.FixFirst && !helperFirst)
-		})
-	}
+	ways = append(ways, startWay{c: c.Close, id: "btn:close-pane:" + id, label: "Close"})
 	if c.Feedback != nil {
-		buttons = append(buttons, c.Feedback)
+		if st.Feedback.Clicked(gtx) {
+			c.Feedback()
+		}
+		ways = append(ways, startWay{c: &st.Feedback, id: "btn:start-feedback:" + id, label: "Share Feedback About This…", rare: true})
 	}
-	buttons = append(buttons,
-		func(gtx layout.Context) layout.Dimensions {
-			return u.Button(gtx, c.Close, "btn:close-pane:"+id, "Close", false)
-		},
-	)
 	children = append(children, kit.Vspace(14), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		row := func(gtx layout.Context) layout.Dimensions { return uiview.FlowRowMiddle(gtx, 8, 8, buttons...) }
+		row := func(gtx layout.Context) layout.Dimensions { return u.startWaysRow(gtx, pane.ID, ways) }
 		if fault != nil {
 			return layout.Inset{Left: 28}.Layout(gtx, row)
 		}
 		return row(gtx)
 	}))
 	if st.LogOpen && log != "" {
-		lines := strings.Split(log, "\n")
-		children = append(children, kit.Vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Max.Y = gtx.Dp(300)
-			return u.Area("start-log:"+id, func(gtx layout.Context) layout.Dimensions {
-				return u.Lines(gtx, &st.LogList, len(lines), func(gtx layout.Context, i int) layout.Dimensions {
-					l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, lines[i])
-					l.MaxLines = 0
-					return l.Layout(gtx)
-				})
-			})(gtx)
-		}))
+		children = append(children, kit.Vspace(10), u.startLogBox(st, id, log))
 	}
 
 	size := gtx.Constraints.Max
-	cgtx := gtx
+	cgtx := kit.OnPane(gtx)
 	cgtx.Constraints.Min = image.Point{}
-	cgtx.Constraints.Max.X = min(size.X, gtx.Dp(760))
+	cgtx.Constraints.Max.X = min(size.X, gtx.Dp(startCardMost))
 	cgtx.Constraints.Min.X = cgtx.Constraints.Max.X
 	m := op.Record(gtx.Ops)
 	dims := layout.UniformInset(24).Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
@@ -173,12 +154,12 @@ func (u *SettingsView) DidntStartCard(gtx layout.Context, pane core.Pane, c uivi
 func didntStartAfter(pane core.Pane) string {
 	var parts []string
 	if tries := core.TriesWords(pane.StartTries); tries != "" {
-		parts = append(parts, tries)
+		parts = append(parts, uiview.UpperFirst(tries)+".")
 	}
 	if ran := pane.StartErrorEnded.Sub(pane.StartErrorBegan); ran >= time.Second {
-		parts = append(parts, "after "+ClockText(ran))
+		parts = append(parts, "Stopped after "+ClockText(ran)+".")
 	}
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, " ")
 }
 
 func didntStartSteps(pane core.Pane, said string) []core.StartStep {

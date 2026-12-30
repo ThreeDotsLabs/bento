@@ -31,10 +31,10 @@ const levelSegsMax = 8
 const levelPadMin unit.Dp = 5
 
 func (u *SettingsView) LevelTrack(gtx layout.Context, segs []widget.Clickable, tips []kit.Tooltip, ids, words []string, on int, arrows kit.Arrows, state string, tip func(int) string) layout.Dimensions {
-	return u.levelTrackIn(gtx, segs, tips, ids, words, on, arrows, state, tip, nil)
+	return u.levelTrackIn(gtx, segs, tips, ids, words, on, arrows, state, tip, nil, nil)
 }
 
-func (u *SettingsView) levelTrackIn(gtx layout.Context, segs []widget.Clickable, tips []kit.Tooltip, ids, words []string, on int, arrows kit.Arrows, state string, tip func(int) string, whys []string) layout.Dimensions {
+func (u *SettingsView) levelTrackIn(gtx layout.Context, segs []widget.Clickable, tips []kit.Tooltip, ids, words []string, on int, arrows kit.Arrows, state string, tip func(int) string, whys []string, wide []bool) layout.Dimensions {
 	greyed := func(i int) bool { return i < len(whys) && whys[i] != "" }
 	look := levelTrackLook
 	segH := u.SegHeight(gtx, look)
@@ -56,6 +56,8 @@ func (u *SettingsView) levelTrackIn(gtx layout.Context, segs []widget.Clickable,
 			g := gtx
 			g.Constraints.Max.X = math.MaxInt32 / 2
 			var d layout.Dimensions
+			look := look
+			look.Caution = i < len(wide) && wide[i]
 			switch {
 			case greyed(i):
 				d = u.levelSegmentGreyed(g, look, segH, &segs[i], ids[i], words[i], whys[i], i == on, true)
@@ -153,7 +155,13 @@ func (u *SettingsView) levelSegmentInk(gtx layout.Context, look uiview.SegLook, 
 			}
 			return layout.Inset{Left: look.PadX, Right: look.PadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min = image.Pt(0, height)
-				return layout.Center.Layout(gtx, u.Label(font, look.Text, ink, word).Layout)
+				said := u.Label(font, look.Text, ink, word).Layout
+				if !look.Caution {
+					return layout.Center.Layout(gtx, said)
+				}
+				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.CautionBefore(gtx, id, said)
+				})
 			})
 		},
 	)
@@ -250,6 +258,12 @@ func (u *SettingsView) levelLegend(gtx layout.Context, id string, parts [][2]str
 		pm := op.Record(gtx.Ops)
 		w := text(p[0], true, 0, 0)
 		mean := text(": "+p[1], false, 0, w.X)
+		if w.X+mean.X > maxW {
+			pm.Stop()
+			pm = op.Record(gtx.Ops)
+			w = text(p[0], true, 0, 0)
+			mean = text(": "+p[1], false, max(maxW-w.X, 1), w.X)
+		}
 		body, bodySize := pm.Stop(), image.Pt(w.X+mean.X, max(w.Y, mean.Y))
 		if i > 0 {
 			sm := op.Record(gtx.Ops)
@@ -268,7 +282,10 @@ func (u *SettingsView) levelLegend(gtx layout.Context, id string, parts [][2]str
 		dot := text(". ", false, 0, 0)
 		tc := tm.Stop()
 		place(tc, dot)
-		if maxW-x < gtx.Dp(160) {
+		wm := op.Record(gtx.Ops)
+		whole := text(tail, false, 0, 0)
+		wm.Stop()
+		if whole.X > maxW-x {
 			x, y, lineH = 0, y+lineH, 0
 		}
 		rm := op.Record(gtx.Ops)

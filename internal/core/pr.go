@@ -19,6 +19,7 @@ type PRView struct {
 	Commit    string       `json:"commit,omitempty"`
 	NoSuggest bool         `json:"noSuggest,omitempty"`
 	Suggested string       `json:"suggested,omitempty"`
+	Had       string       `json:"had,omitempty"`
 	Draft     *PRDraft     `json:"draft,omitempty"`
 }
 
@@ -64,14 +65,32 @@ func (v PRView) Shows() PRWindowTab {
 }
 
 type BranchReview struct {
-	Open     bool        `json:"open,omitempty"`
-	Base     string      `json:"base,omitempty"`
-	Selected string      `json:"selected,omitempty"`
-	InDiff   bool        `json:"inDiff,omitempty"`
-	Scope    CommitScope `json:"scope,omitzero"`
-	Side     BranchSide  `json:"side,omitempty"`
-	History  HistoryView `json:"history,omitzero"`
+	Open      bool        `json:"open,omitempty"`
+	Base      string      `json:"base,omitempty"`
+	BaseLocal bool        `json:"baseLocal,omitempty"`
+	Selected  string      `json:"selected,omitempty"`
+	InDiff    bool        `json:"inDiff,omitempty"`
+	Scope     CommitScope `json:"scope,omitzero"`
+	Side      BranchSide  `json:"side,omitempty"`
+	History   HistoryView `json:"history,omitzero"`
 }
+
+type BranchList string
+
+const (
+	BranchAll         BranchList = ""
+	BranchCommitted   BranchList = "committed"
+	BranchUncommitted BranchList = "uncommitted"
+)
+
+func (l BranchList) OnDisk() bool { return l != BranchCommitted }
+
+func (b BranchReview) BaseBranch() string { return strings.TrimPrefix(b.Base, "origin/") }
+
+const (
+	BranchMarkPrefix = "branch:"
+	AllMarkPrefix    = "all:"
+)
 
 type SetCommitScope struct {
 	WorktreeID ID
@@ -115,6 +134,7 @@ type OpenBranchReview struct{ WorktreeID ID }
 type SetBranchBase struct {
 	WorktreeID ID
 	Base       string
+	Local      bool
 }
 
 type SelectBranchFile struct {
@@ -373,7 +393,7 @@ func (a *applier) applyPR(cmd Command) error {
 		if wt == nil {
 			return NotFoundError{"worktree", c.WorktreeID}
 		}
-		wt.PR.Branch.Base = strings.TrimSpace(c.Base)
+		wt.PR.Branch.Base, wt.PR.Branch.BaseLocal = strings.TrimSpace(c.Base), c.Local
 		a.emit(PRChanged{wt.ID})
 		a.emit(BranchReviewRequested{wt.ID})
 		return nil

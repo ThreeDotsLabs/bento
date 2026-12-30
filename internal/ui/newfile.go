@@ -6,11 +6,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
@@ -304,6 +302,7 @@ func (u *UI) layoutNewList(gtx layout.Context) {
 		case widget.ChangeEvent:
 			st.rows = st.filtered(p.Query.Text())
 			p.Selected = 0
+			p.Rows.Restart()
 		case widget.SubmitEvent:
 			pick()
 			return
@@ -319,49 +318,37 @@ func (u *UI) layoutNewList(gtx layout.Context) {
 			return
 		}
 	}
-	u.Overlay(gtx, layout.N, 120, 340, "popup:new", func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.Tag)
-		children := []layout.FlexChild{
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 6}.Layout(gtx,
-					u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "New in "+u.newDirTitle(st)).Layout)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.InputBox(gtx, theme.BorderLight, u.Area("field:new", func(gtx layout.Context) layout.Dimensions {
-						return u.Editor(&p.Query, "Kind, or a file name").Layout(gtx)
-					}))
-				})
-			}),
-		}
-		for i, r := range st.rows {
-			if r.rule {
-				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Top: theme.PadSmall, Bottom: theme.PadSmall}.Layout(gtx, kit.Hline(theme.BorderLight))
-				}))
-				continue
+	u.ListPopup(gtx, kit.ListPopup{
+		ID:    "popup:new",
+		Tag:   &p.Tag,
+		Width: 340,
+		Above: func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.ListTitle(gtx, u.ListTitleWords("New in "+u.newDirTitle(st)).Layout)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: kit.ListSide, Right: kit.ListSide, Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return u.InputBox(gtx, theme.BorderLight, u.Area("field:new", u.Editor(&p.Query, "Kind, or a file name").Layout))
+					})
+				}),
+			)
+		},
+		Foot: func(gtx layout.Context) layout.Dimensions {
+			return u.ListFoot(gtx, "new", []kit.FootKey{kit.FootKeyOf("next", "Next", key.NameReturn)})
+		},
+		Rows: func(gtx layout.Context) layout.Dimensions {
+			if len(st.rows) == 0 {
+				return u.ListEmpty(gtx, "new:by-name", keymap.Spell("↩ creates a file with this name"), "")
 			}
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.ListRows(gtx, &p.Rows, len(st.rows), p.Selected, 0, func(gtx layout.Context, i int) layout.Dimensions {
+				r := st.rows[i]
+				if r.rule {
+					return layout.Inset{Top: theme.PadSmall, Bottom: theme.PadSmall}.Layout(gtx, kit.Hline(theme.BorderLight))
+				}
 				return u.newListRow(gtx, &p.Clicks[i], "new:"+r.id(), r.icon(), r.label(), u.newRowDetail(r), i == p.Selected)
-			}))
-		}
-		if len(st.rows) == 0 {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 4, Bottom: 4}.Layout(gtx,
-					kit.LabelledBox("new:by-name", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("↩ creates a file with this name")).Layout))
-			}))
-		}
-		children = append(children,
-			kit.Vspace(4),
-			layout.Rigid(kit.Hline(theme.BorderLight)),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.FootKeysOf(gtx, "new", []kit.FootKey{kit.FootKeyOf("next", "Next", key.NameReturn)})
-				})
-			}),
-		)
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+			})
+		},
 	})
 }
 
@@ -384,14 +371,15 @@ func (u *UI) newRowDetail(r newRow) string {
 }
 
 func (u *UI) newListRow(gtx layout.Context, c *widget.Clickable, id, icon, label, detail string, selected bool) layout.Dimensions {
-	return u.ClickRow(gtx, c, id, selected, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return u.popupRowFace(gtx, c, id, selected, true, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: kit.ListRowSide, Right: kit.ListRowSide}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(u.newIcon(id, icon)),
 				kit.Hspace(theme.Pad),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, label).Layout),
-				layout.Flexed(1, layout.Spacer{}.Layout),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, detail).Layout),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return kit.ListWords(gtx, u.Label(theme.FontUI, theme.TextSize, theme.Text, label).Layout,
+						u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, theme.TextDim), detail).Layout)
+				}),
 			)
 		})
 	})
@@ -602,65 +590,80 @@ func (u *UI) layoutNewName(gtx layout.Context) {
 	if c.err != "" {
 		border = theme.Danger
 	}
-	u.Overlay(gtx, layout.N, 120, 400, "popup:new-name", func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.Tag)
-		children := []layout.FlexChild{
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 12, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					return layout.Center.Layout(gtx, kit.LabelledBox("new-name:title", u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, title).Layout))
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(u.newIcon("new-name", icon)),
-							kit.Hspace(theme.PadSmall+2),
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								return u.newNameField(gtx, &p.Query, hint, typed, rest)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								if lang == "" {
-									return layout.Dimensions{}
-								}
-								return layout.Inset{Left: theme.Pad}.Layout(gtx, kit.LabelledBox("new-name:language", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, lang).Layout))
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								if rest == "" {
-									return layout.Dimensions{}
-								}
-								return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Tab").Layout)
-							}),
-						)
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				text, colour, id := c.note, theme.TextDim, "new-name:path"
-				if c.err != "" {
-					text, colour, id = c.err, theme.Danger, "new-name:error"
-				}
-				if text == "" {
-					return layout.Spacer{Height: 10}.Layout(gtx)
-				}
-				l := u.Label(theme.FontUI, theme.TextSizeSmall, colour, text)
-				l.MaxLines = 1
-				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 10}.Layout(gtx, kit.LabelledBox(id, l.Layout))
-			}),
-		}
-		if len(st.tpls) > 0 {
-			children = append(children, layout.Rigid(kit.Hline(theme.BorderLight)), kit.Vspace(4))
-			for i, tpl := range st.tpls {
-				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.newListRow(gtx, &st.tplClicks[i], "new-tpl:"+tpl.Label, icon, tpl.Label, tpl.Detail, i == st.tpl)
-				}))
+	u.ListPopup(gtx, kit.ListPopup{
+		ID:    "popup:new-name",
+		Tag:   &p.Tag,
+		Width: 400,
+		Above: func(gtx layout.Context) layout.Dimensions {
+			return u.newNameHead(gtx, border, icon, title, func(gtx layout.Context) layout.Dimensions {
+				return u.newNameField(gtx, &p.Query, hint, typed, rest)
+			}, lang, rest, c)
+		},
+		Rows: func(gtx layout.Context) layout.Dimensions {
+			if len(st.tpls) == 0 {
+				return layout.Dimensions{}
 			}
-			children = append(children, kit.Vspace(4))
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(kit.Hline(theme.BorderLight)),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.ListRows(gtx, &p.Rows, len(st.tpls), st.tpl, 0, func(gtx layout.Context, i int) layout.Dimensions {
+						tpl := st.tpls[i]
+						return u.newListRow(gtx, &st.tplClicks[i], "new-tpl:"+tpl.Label, icon, tpl.Label, tpl.Detail, i == st.tpl && c.err == "" && !c.open)
+					})
+				}),
+			)
+		},
 	})
+}
+
+func (u *UI) newNameHead(gtx layout.Context, border kit.Colour, icon, title string, field layout.Widget, lang, rest string, c newCheck) layout.Dimensions {
+	end := func(id, words string) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if words == "" {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Left: theme.Pad}.Layout(gtx, kit.LabelledBox(id, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, words).Layout))
+		})
+	}
+	tab := ""
+	if rest != "" {
+		tab, lang = keymap.Spell("Tab"), ""
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 12, Bottom: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				return layout.Center.Layout(gtx, kit.LabelledBox("new-name:title", u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, title).Layout))
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: kit.ListSide, Right: kit.ListSide}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(u.newIcon("new-name", icon)),
+						kit.Hspace(theme.PadSmall+2),
+						layout.Flexed(1, field),
+						end("new-name:language", lang),
+						end("new-name:tab", tab),
+					)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.newNameSays(gtx, c) }),
+	)
+}
+
+func (u *UI) newNameSays(gtx layout.Context, c newCheck) layout.Dimensions {
+	text, ink, id := c.note, theme.TextDim, "new-name:path"
+	if c.err != "" {
+		text, ink, id = c.err, theme.Danger, "new-name:error"
+	}
+	if text == "" {
+		return layout.Spacer{Height: 10}.Layout(gtx)
+	}
+	l := u.Label(theme.FontUI, theme.TextSizeSmall, ink, text)
+	l.MaxLines, l.LineHeightScale = 0, theme.Leading
+	return layout.Inset{Left: kit.ListSide, Right: kit.ListSide, Top: 6, Bottom: 10}.Layout(gtx, kit.LabelledBox(id, l.Layout))
 }
 
 func (u *UI) newNameField(gtx layout.Context, ed *widget.Editor, hint, typed, ghost string) layout.Dimensions {

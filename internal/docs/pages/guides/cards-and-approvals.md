@@ -1,100 +1,100 @@
 # Cards and approvals: what runs, and how long a yes lasts
 
-> What is a card, and what do you allow when you approve one? Where cards come up, how to change a row first, what each answer allows and until when, and how to revoke a grant.
+> How approval cards work: where they appear, how to edit or skip steps before approving, how long permissions last, and how to revoke a grant.
 
 Page: https://bento.threedots.tech/docs/guides/cards-and-approvals/
 
-An agent that wants a push, a new worktree or a changed setting puts it on a list and waits for you. That list is a card: nothing on it runs until you approve it.
+When an agent wants to push code, create a worktree, or change a setting, it puts the actions on a list and waits for you. That list is a card: nothing on it runs until you approve it.
 
 ![An agent's tab with a card under its terminal's lines: claude wants to post a comment on GitHub and remove a worktree, with a row for each and the buttons Discard and Reply and Remove Worktree.](/assets/docs/shots/guides/concierge/agent-card.webp)
 
-An agent's card comes up over its terminal and waits for its main button.
+An agent's card appears above its terminal and waits for you to approve it.
 
-* A card comes up over the agent’s terminal and in the Overview. The Concierge’s also shows in its own window.
-* **Needs you** in the status bar counts agents that wait, finished or were interrupted.
+* Cards appear above the agent’s terminal and in the Overview. Concierge cards also appear in the Concierge window.
+* **Needs you** in the status bar counts agents that are waiting, finished, or interrupted.
 
 ## Approve a card {#approve-a-card}
 
 ![The Concierge's card for three worktrees: the row retry-jitter open with its Branch and Base fields, the row router-close-timeout unticked, and the buttons Discard and Create 3 Worktrees.](/assets/docs/shots/guides/concierge/concierge-card-edit.webp)
 
-A row opens to its fields, and an unticked row stays out of what the button runs.
+You can expand a row to edit its fields, or uncheck a row to skip it.
 
-1. Read the title, which says who wants to do what, and then the rows.
-2. With several rows, untick one to leave it out. A row with fields opens to change them.
+1. Read the title (which says who wants to do what) and the list of rows.
+2. When there are multiple rows, uncheck any row you want to skip, or click a row to edit its fields.
 3. Press `Cmd+Return` (Ctrl+Alt+Enter on Linux).
 
-* The main button names what it runs (**Reply and Remove Worktree**) or counts the rows (**Approve 6 Changes**).
-* Bento runs the ticked rows from the top and stops at the first that fails. The failed row offers **Retry From Here**, and what ran stays done.
-* **Discard** runs nothing, and **Undo** stays for 10 seconds unless the agent acted on it already.
-* A card of commits, a push and a pull request has **Review** as its main button: [Review and ship an agent’s change](/docs/use-cases/review-and-ship/).
+* The primary button describes what it will run (**Reply and Remove Worktree**) or counts the rows (**Approve 6 Changes**).
+* Bento runs the checked rows from top to bottom and stops if one fails. The failed row shows **Retry From Here**, and earlier steps stay completed.
+* **Discard** cancels the card without running anything. An **Undo** option stays available for 10 seconds unless the agent has already moved on.
+* A card with commits, a push, and a pull request uses **Review** as its primary button: see [Review and ship an agent’s change](/docs/use-cases/review-and-ship/).
 
 ## Notes and withdrawn cards {#notes-and-withdrawn-cards}
 
-![A card from claude that wants to post a comment on GitHub and remove a worktree. Under its two rows is the note Keep try-otel-tracing, I still need it. The buttons are Discard and Send 1 Note to claude, whose arrow is open on Approve As It Is.](/assets/docs/shots/guides/cards-and-approvals/card-with-note.webp)
+![A card from claude that wants to remove a worktree and post a comment on GitHub. Under its two rows is the note Keep try-otel-tracing, I still need it. The buttons are Discard and Send 1 Note to claude, whose arrow is open on Approve As It Is.](/assets/docs/shots/guides/cards-and-approvals/card-with-note.webp)
 
-With a note on the card, the main button sends the note to the agent.
+When you add a note to a card, the primary button sends the note back to the agent.
 
-For a change to the proposal, pick **Revise…** in the card’s **⋯** menu and write a note. The main button then reads **Send 1 Note to claude**: press it, and the agent proposes again.
+To ask for changes to a proposal, choose **Revise…** from the card’s **⋯** menu and write a note. The primary button changes to **Send 1 Note to claude**; click it and the agent will revise its proposal.
 
-* **Approve As It Is**, under the arrow beside the main button, approves the card as proposed.
-* An agent can take its card back: the card then reads **Withdrawn** with the agent’s reason, and nothing on it ran.
+* **Approve As It Is**, in the dropdown beside the primary button, approves the card without sending the note.
+* An agent can also cancel its own card. It then shows **Withdrawn** along with the agent’s reason, and nothing on it runs.
 
 ## Answers that outlast the card {#answers-that-outlast-the-card}
 
-![A card from claude that wants to push and open a pull request. The arrow beside Push and Open PR is open on two answers, each with its line: Approve, and Allow Until You Close This Tab, and with an amber mark Approve, and Always Allow in watermill.](/assets/docs/shots/guides/cards-and-approvals/card-answers.webp)
+![A card from claude that wants to push and open a pull request. The arrow beside Push and Open PR is open on two answers, each with its line: Approve, and Allow Until You Close This Tab, and with an amber struck-out shield Approve, and Always Allow in watermill.](/assets/docs/shots/guides/cards-and-approvals/card-answers.webp)
 
-Each answer under the arrow says how long it lasts in its name and who gets it on the line under it.
+Each option in the dropdown states how long it lasts in its label and who it applies to underneath.
 
-The main button approves this card only. The arrow beside the button that names the changes (next to **Review** on a ship card) holds the answers that let the same kind of change run without a card next time. A card whose every row always asks has no arrow.
+The primary button approves only the current card. The dropdown arrow beside the action button (next to **Review** on a ship card) lets you allow the same kind of action to run without asking next time. Cards where every row always requires approval don’t have this arrow.
 
-| Answer                                          | Who skips the card                                                            | Until                                                        |
+| Option                                          | Who can skip approval                                                         | Until                                                        |
 | ----------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------ |
 | **Approve, and Allow Until You Close This Tab** | This agent.                                                                   | You close its tab.                                           |
 | **Approve, and Always Allow in watermill**      | Every agent in `watermill`, now and later.                                    | You change it in Settings › watermill › MCP and permissions. |
 | **Approve, and Allow Until You Quit bento**     | [The Concierge](/docs/guides/concierge/#what-waits-for-you), on its own card. | You quit Bento.                                              |
 
-* A row that always asks stays out of every answer, and the answer’s line says so: “Force Push still asks”.
-* An answer wider than one agent’s tab carries an amber mark on the card and wherever the grant stands afterwards.
-* An MCP server’s tool or a read of GitHub asks on a prompt, from **Allow Once** to **Always Allow Everywhere**.
+* Actions that always require approval are excluded, and the option notes this explicitly (for example, “Force Push still asks”).
+* Any permission wider than a single agent’s tab shows an amber struck-out shield on the card and wherever the grant is listed later.
+* MCP server tools and GitHub reads prompt separately, with choices from **Allow Once** to **Always Allow Everywhere**.
 
 ## What a space allows {#what-a-space-allows}
 
-![The page bento in a space's MCP and permissions: the row In bento · worktrees, agents, tabs with its control at Ask, the rows create_worktrees, open_tabs and send_prompts at Ask too, and the group Always asks.](/assets/docs/shots/guides/cards-and-approvals/space-changes.webp)
+![The page bento in a space's MCP and permissions: the row In bento: worktrees, agents, tabs with its control at Ask, the rows create_worktrees, open_tabs and send_prompts at Ask too, and the group Always asks.](/assets/docs/shots/guides/cards-and-approvals/space-changes.webp)
 
-The page **bento** sets whether agents in `watermill` need a card to change worktrees, agents and tabs.
+The **bento** page controls whether agents in `watermill` need approval to manage worktrees, agents, and tabs.
 
-Each space sets which changes need a card, in Settings › watermill › MCP and permissions. Its page **bento** covers worktrees, agents and tabs, and **github** covers pushes, pull requests, comments and merges per repository.
+Each space controls which actions require a card in Settings › watermill › MCP and permissions. The **bento** page covers worktrees, agents, and tabs; **github** covers pushes, pull requests, comments, and merges per repository.
 
-| Level                | A change of that kind                                                       |
-| -------------------- | --------------------------------------------------------------------------- |
-| **Off**              | Is refused, and agents are told not to propose it.                          |
-| **Ask**, the default | Goes on the agent’s card.                                                   |
-| **Allow**            | Runs without asking for every agent in the space, until you change the row. |
+| Level             | Behavior                                                              |
+| ----------------- | --------------------------------------------------------------------- |
+| **Off**           | Blocked, and agents are told not to propose it.                       |
+| **Ask** (default) | Added to the agent’s approval card.                                   |
+| **Allow**         | Runs without asking for every agent in the space until you change it. |
 
-* These ask at every level: a force push, a push to the base branch, removing a worktree or an agent, anything in another space, a permission, a loosened setting, a command on your Mac.
-* Commits follow the **Git** row in Space Settings › Sandbox ([`sandbox.git`](/docs/reference/space-yml/#sandbox.git)).
+* These always ask regardless of the setting: force pushes, pushes to the base branch, removing a worktree or agent, acting in another space, changing permissions, loosening a setting, or running a command on your Mac.
+* Commits follow the **Git** setting in Space Settings › Sandbox ([`sandbox.git`](/docs/reference/space-yml/#sandbox.git)).
 
 ## Revoke a grant {#revoke-a-grant}
 
 ![The section Allowed of Get Info with one answer: Pushes its branch to ThreeDotsLabs/watermill as you without asking, until you close its tab. Revoke stands beside it.](/assets/docs/shots/guides/cards-and-approvals/grant-revoke.webp)
 
-**Allowed** in an agent's **Get Info** lists what you allowed for its tab, each with **Revoke**.
+**Allowed** in an agent's **Get Info** lists every active grant for that tab, with a **Revoke** button.
 
-A yes that outlasts its card is a grant, and it stands in one place until you end it.
+An approval that lasts beyond a single card is called a grant. Every grant is listed in one place until you end it.
 
-| You allowed it    | Where it stands                                                    | What ends it                     |
-| ----------------- | ------------------------------------------------------------------ | -------------------------------- |
-| For one tab       | **Allowed** in the agent’s **Get Info**.                           | **Revoke**, or closing the tab.  |
-| For a space       | Its row in Settings › watermill › MCP and permissions.             | Setting the row back to **Ask**. |
-| For every space   | **Allowed in every space now** in Settings › Permissions.          | **Revoke**.                      |
-| For the Concierge | **The Concierge, until you quit bento** in Settings › Permissions. | **Revoke**, or quitting Bento.   |
+| Scope         | Where to find it                                             | How to end it                       |
+| ------------- | ------------------------------------------------------------ | ----------------------------------- |
+| One tab       | **Allowed** in the agent’s **Get Info**.                     | Click **Revoke**, or close the tab. |
+| One space     | Its row in Settings › watermill › MCP and permissions.       | Change the row back to **Ask**.     |
+| Every space   | **Reads on GitHub** in Settings › Permissions.               | Click **Revoke**.                   |
+| The Concierge | **The Concierge, without asking** in Settings › Permissions. | Click **Revoke**, or quit Bento.    |
 
-**Get Info** is in the agent’s menu and on `Cmd+I` (Ctrl+Shift+I on Linux).
+Open **Get Info** from the agent’s menu or with `Cmd+I` (Ctrl+Shift+I on Linux).
 
 ## History of changes {#history-of-changes}
 
 ![Settings › History: five changes, each with its time, the row that changed, the old and new value, who made it and why, and an Undo This button.](/assets/docs/shots/how-it-works/threat-model/history.webp)
 
-Each change in **History** names who made it and why, and **Undo This** changes it back.
+Each entry in **History** records who made the change and why, with an **Undo This** button.
 
-Settings › History keeps every change of a setting, a space or a permission for 90 days, grants included. **Undo This** changes one back as a new change.
+Settings › History keeps a 90-day log of every change to a setting, space, or permission, including grants. Clicking **Undo This** reverts an entry as a new change.

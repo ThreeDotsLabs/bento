@@ -7,20 +7,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"gioui.org/io/event"
 	"gioui.org/io/key"
-	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
-	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/keytally"
 	"github.com/ThreeDotsLabs/bento/internal/ui/keyslist"
@@ -31,30 +25,20 @@ import (
 )
 
 const (
-	keysWidth       = 760
-	keysTop         = 80
-	keysPage        = 9
-	keysKeyColumn   = 172
-	keysNarrow      = 560
-	keysSide        = 22
-	keysRowSide     = 14
-	keysFieldHeight = 50
-	keysFootHeight  = 34
-	keysShareHeight = 34
-	keysShareBar    = 160
-	keysCap         = 22
-	keysCapSide     = 6
+	keysTop       = searchTop
+	keysCap       = 18
+	keysCapSide   = 5
+	keysKeyColumn = 156
+	keysShareBar  = 120
+	keysMostRows  = 1000
 )
 
 type keysPopup struct {
 	keysAll      []keyslist.Row
 	keysHits     []keyslist.Hit
-	keysList     layout.List
-	keysFollow   bool
 	keysSettings widget.Clickable
 	keysUses     map[keymap.Action]keytally.Split
 	keysSince    time.Time
-	keysShown    int
 	keysPlace    keyPlace
 }
 
@@ -107,10 +91,10 @@ func (u *UI) openKeyboardShortcuts() {
 	uses, since := u.keys.Splits(u.now)
 	rows := keyslist.Order(keyslist.Rows(u.Km(), u.keysHere()), uses, u.keyUses())
 	here, place := u.keysHereRows()
-	rows = append(here, rows...)
-	u.openPopup(popupState{keysPopup: keysPopup{keysAll: rows, keysHits: keyslist.Filter(rows, ""), keysPlace: place, keysUses: uses, keysSince: since, keysShown: keysPage}, PopupList: uiview.PopupList{Kind: uiview.PopupKeys}})
+	u.openPopup(popupState{keysPopup: keysPopup{keysAll: slices.Concat(here, rows), keysPlace: place, keysUses: uses, keysSince: since}, PopupList: uiview.PopupList{Kind: uiview.PopupKeys}})
 	u.popup.Query.SingleLine, u.popup.Query.Submit = true, true
-	u.popup.Selected = u.popup.keysFirst()
+	u.popup.findKeys()
+	u.popup.Rows.Most = keysMostRows
 }
 
 func (u *UI) keysHere() []keymap.Scope {
@@ -123,15 +107,7 @@ func (u *UI) keysHere() []keymap.Scope {
 
 func (u *UI) keyUses() map[keymap.Action]float64 { return u.keys.Counts(u.now) }
 
-func (u *UI) keysWhy(r keyslist.Row) string {
-	if !gitChords[r.ID] {
-		return u.ActionWhy(r.ID)
-	}
-	if sp, ok := u.ActiveNoGit(); ok {
-		return core.NoGitWhy(sp.Name)
-	}
-	return ""
-}
+func (u *UI) keysWhy(r keyslist.Row) string { return u.ActionWhy(r.ID) }
 
 func (u *UI) keysRunnable(r keyslist.Row) bool { return r.Here && u.keysWhy(r) == "" }
 
@@ -140,10 +116,14 @@ func (p *popupState) clearKeysQuery() bool {
 		return false
 	}
 	p.Query.SetText("")
-	p.keysHits = keyslist.Filter(p.keysAll, "")
-	p.Selected = p.keysFirst()
-	p.keysList.Position = layout.Position{}
+	p.findKeys()
 	return true
+}
+
+func (p *popupState) findKeys() {
+	p.keysHits = keyslist.Filter(p.keysAll, p.Query.Text())
+	p.Selected = p.keysFirst()
+	p.Rows.Restart()
 }
 
 func (u *UI) runKeysRow() bool {
@@ -169,10 +149,6 @@ func (u *UI) runKeysRow() bool {
 	u.ClosePopup()
 	if !u.OverviewOpen() {
 		u.focusArea = origin
-	}
-	if r.Scope == keymap.Terminal {
-		u.pendingTermAction = r.ID
-		return true
 	}
 	u.pendingAction, u.pendingList = r.ID, true
 	return true
@@ -243,13 +219,13 @@ func (u *UI) layoutKeysList(gtx layout.Context) {
 			}
 		case n == 0:
 		case e.Name == key.NameDownArrow:
-			p.Selected, p.keysFollow = p.keysStep(p.Selected, 1), true
+			p.Selected = p.keysStep(p.Selected, 1)
 		case e.Name == key.NameUpArrow:
-			p.Selected, p.keysFollow = p.keysStep(p.Selected, -1), true
+			p.Selected = p.keysStep(p.Selected, -1)
 		case e.Name == key.NamePageDown:
-			p.Selected, p.keysFollow = p.keysStep(min(p.Selected+p.keysShown, n-1)-1, 1), true
+			p.Selected = p.keysStep(min(p.Selected+p.Rows.Page(), n-1)-1, 1)
 		case e.Name == key.NamePageUp:
-			p.Selected, p.keysFollow = p.keysStep(max(p.Selected-p.keysShown, 0)-1, 1), true
+			p.Selected = p.keysStep(max(p.Selected-p.Rows.Page(), 0)-1, 1)
 		}
 	}
 	for {
@@ -259,8 +235,7 @@ func (u *UI) layoutKeysList(gtx layout.Context) {
 		}
 		switch ev.(type) {
 		case widget.ChangeEvent:
-			p.keysHits = keyslist.Filter(p.keysAll, p.Query.Text())
-			p.Selected, p.keysList.Position = p.keysFirst(), layout.Position{}
+			p.findKeys()
 			n = len(p.keysHits)
 		case widget.SubmitEvent:
 		}
@@ -280,184 +255,66 @@ func (u *UI) layoutKeysList(gtx layout.Context) {
 			}
 		}
 	}
-	if p.keysFollow {
-		p.keysFollow = false
-		pos := &p.keysList.Position
-		if first := kit.ScrollToShow(pos.First, p.Selected, p.keysShown, n); first != pos.First {
-			pos.First, pos.Offset = first, 0
-		}
-		if p.Selected == p.keysFirst() {
-			*pos = layout.Position{}
-		}
-	}
-	u.Overlay(gtx, layout.N, keysTop, keysWidth, uiview.PopupIDs[uiview.PopupKeys], func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.Tag)
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(u.keysField),
-			layout.Rigid(u.keysRows),
-			layout.Rigid(kit.Hline(theme.Border)),
-			layout.Rigid(u.keysShare),
-			layout.Rigid(u.keysFoot),
-		)
+	u.ListPopup(gtx, kit.ListPopup{
+		ID:  uiview.PopupIDs[uiview.PopupKeys],
+		Tag: &p.Tag,
+		Top: keysTop,
+		Head: func(gtx layout.Context) layout.Dimensions {
+			return u.ListField(gtx, u.icons.Search, u.Area("field:keys", kit.ListEditor(u.Editor(&p.Query, "Find a shortcut by its name or its keys"))))
+		},
+		Rows: func(gtx layout.Context) layout.Dimensions {
+			if n == 0 {
+				return u.ListEmpty(gtx, "keys:empty", "No shortcut for “"+p.Query.Text()+"”.", keymap.Spell("↩ Search all actions"))
+			}
+			return kit.LabelledBox("keys:rows", func(gtx layout.Context) layout.Dimensions {
+				return u.ListRows(gtx, &p.Rows, n, p.Selected, p.keysFirst(), u.keysRow)
+			})(gtx)
+		},
+		Foot: u.keysFoot,
 	})
 }
 
-func (u *UI) keysField(gtx layout.Context) layout.Dimensions {
-	p := &u.popup
-	return keysBand(gtx, keysFieldHeight, u.Area("field:keys", func(gtx layout.Context) layout.Dimensions {
-		ed := u.Editor(&p.Query, "Search keyboard shortcuts")
-		ed.TextSize, ed.Color, ed.HintColor = theme.TextSizeTitle, theme.Text, theme.TextFaint
-		return ed.Layout(gtx)
-	}))
-}
-
-func keysBand(gtx layout.Context, height unit.Dp, w layout.Widget) layout.Dimensions {
-	gtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, gtx.Dp(height)))
-	return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		return layout.Inset{Left: keysSide, Right: keysSide}.Layout(gtx, w)
-	})
-}
-
-func (u *UI) keysRows(gtx layout.Context) layout.Dimensions {
-	p := &u.popup
-	n := len(p.keysHits)
-	if n == 0 {
-		return layout.Inset{Left: keysSide, Right: keysSide, Top: 18, Bottom: 22}.Layout(gtx, kit.Labelled("keys:empty", func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeTitle, theme.TextDim, "No shortcut for “"+p.Query.Text()+"”.").Layout),
-				kit.Vspace(theme.PadSmall),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeTitle, theme.Text, keymap.Spell("↩ Search all actions")).Layout),
-			)
-		}))
-	}
-	row := gtx.Dp(theme.RoomyRowHeight)
-	room := gtx.Constraints.Max.Y - gtx.Dp(keysShareHeight+keysFootHeight+keysTop) - 1
-	p.keysShown = keysRowsShown(room, row)
-	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	gtx.Constraints.Max.Y = min(n*row, row*(2*p.keysShown+1)/2)
-	gtx.Constraints.Min.Y = gtx.Constraints.Max.Y
-	place := gtx.Constraints.Max.X >= gtx.Dp(keysNarrow)
-	defer kit.LabelledBox("keys:rows", func(layout.Context) layout.Dimensions {
-		return layout.Dimensions{Size: gtx.Constraints.Min}
-	})(gtx)
-	return layout.Inset{Left: theme.Pad, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		p.keysList.Axis = layout.Vertical
-		return kit.LayoutList(gtx, &p.keysList, n, func(gtx layout.Context, i int) layout.Dimensions {
-			return u.keysRow(gtx, i, place)
-		})
-	})
-}
-
-func (u *UI) keysRow(gtx layout.Context, i int, place bool) layout.Dimensions {
+func (u *UI) keysRow(gtx layout.Context, i int) layout.Dimensions {
 	p := &u.popup
 	h := p.keysHits[i]
 	if h.Head {
 		return u.keysHereHead(gtx, h.Label)
 	}
-	c := &p.Clicks[i]
+	if h.HereEnd {
+		defer u.keysHereEnd(gtx)
+	}
 	id := "keys:row:" + string(h.ID)
 	if h.HereKey != "" {
 		id = "keys:here:" + h.HereKey
 	}
-	if h.HereEnd {
-		defer u.keysHereEnd(gtx)
-	}
 	selected := i == p.Selected
-	ink, capInk := theme.Text, theme.Text
-	if !u.keysRunnable(h.Row) && !slices.Contains(keysListActions, h.ID) {
-		ink, capInk = theme.TextFaint, theme.TextFaint
+	runs := u.keysRunnable(h.Row) || slices.Contains(keysListActions, h.ID)
+	ink := theme.Text
+	if !runs {
+		ink = theme.TextDim
 	}
-	return u.RingedRow(gtx, c, selected, func(gtx layout.Context) layout.Dimensions {
-		return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
-			size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(theme.RoomyRowHeight))
-			gtx.Constraints = layout.Exact(size)
-			semantic.SelectedOp(selected).Add(gtx.Ops)
-			switch {
-			case selected:
-				kit.RowFace(gtx, size, theme.Selected)
-			case u.Held(c, id):
-				kit.RowFace(gtx, size, theme.Pressed)
-			case c.Hovered():
-				kit.RowFace(gtx, size, theme.Hover)
+	return u.popupRowFace(gtx, &p.Clicks[i], id, selected, runs, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
+		dim := kit.RowInk(gtx, theme.TextDim)
+		return layout.Inset{Left: kit.ListRowSide, Right: kit.ListRowSide}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			children := []layout.FlexChild{
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					w := gtx.Dp(keysKeyColumn)
+					gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
+					return u.keysCaps(gtx, h.Caps, ink)
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return kit.ListWords(gtx, uiview.MarkedLabel(u.Label(theme.FontUI, theme.TextSize, kit.RowInk(gtx, ink), h.Label), h.Marks), nil)
+				}),
 			}
-			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return layout.Inset{Left: keysRowSide, Right: keysRowSide}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							w := gtx.Dp(keysKeyColumn)
-							gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-							return u.keysCaps(gtx, h.Caps, capInk)
-						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							w := gtx.Constraints.Max.X
-							gtx.Constraints.Min.X = 0
-							l := u.Label(theme.FontUI, theme.TextSizeTitle, ink, h.Label)
-							l.MaxLines = 1
-							markInk := theme.Accent
-							if ink == theme.TextFaint {
-								markInk = ink
-							}
-							dims := keysMarked(l, h.Marks, markInk)(gtx)
-							dims.Size.X = w
-							return dims
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if !place || h.Place == "" {
-								return layout.Dimensions{}
-							}
-							return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, h.Place).Layout)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if !place || h.HereKey != "" {
-								return layout.Dimensions{}
-							}
-							return u.keysUsesOf(gtx, h.Row)
-						}),
-					)
-				})
-			})
-		}))
+			if h.Place != "" {
+				children = append(children, kit.Hspace(theme.Pad), layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, dim, h.Place).Layout))
+			}
+			if uses := u.keysUsesOf(h.Row, dim); uses != nil {
+				children = append(children, kit.Hspace(theme.Pad), layout.Rigid(uses))
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+		})
 	})
-}
-
-func keysMarked(l material.LabelStyle, marks []int, ink color.NRGBA) layout.Widget {
-	if len(marks) == 0 {
-		return l.Layout
-	}
-	in := map[int]bool{}
-	for _, m := range marks {
-		in[m] = true
-	}
-	var segs []material.LabelStyle
-	start := 0
-	cut := func(end int) {
-		seg := l
-		seg.Text = l.Text[start:end]
-		if in[start] {
-			seg.Font, seg.Color = theme.FontUIBold, ink
-		}
-		segs = append(segs, seg)
-		start = end
-	}
-	for i := 0; i < len(l.Text); {
-		_, size := utf8.DecodeRuneInString(l.Text[i:])
-		if i > start && in[i] != in[start] {
-			cut(i)
-		}
-		i += size
-	}
-	cut(len(l.Text))
-	return func(gtx layout.Context) layout.Dimensions {
-		children := make([]layout.FlexChild, 0, len(segs))
-		for _, seg := range segs {
-			children = append(children, layout.Rigid(seg.Layout))
-		}
-		gtx.Constraints.Min = image.Point{}
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, children...)
-	}
 }
 
 func (u *UI) keysCaps(gtx layout.Context, caps []keyslist.Cap, ink color.NRGBA) layout.Dimensions {
@@ -498,62 +355,53 @@ func (u *UI) keyCap(gtx layout.Context, text string, ink color.NRGBA) layout.Dim
 	return layout.Dimensions{Size: size, Baseline: (size.Y-dims.Size.Y)/2 + dims.Baseline}
 }
 
-func keysFootRun() []kit.FootKey {
-	return []kit.FootKey{
-		kit.FootKeyOf("move", "Move", key.NameUpArrow, key.NameDownArrow),
-		kit.FootKeyOf("return", "Run", key.NameReturn),
-		kit.FootEsc("Close"),
-	}
-}
-
 func (u *UI) keysFoot(gtx layout.Context) layout.Dimensions {
 	p := &u.popup
-	keys := keysFootRun()
-	switch {
-	case len(p.keysHits) == 0:
-		keys = []kit.FootKey{kit.FootKeyOf("return", "Search All Actions", key.NameReturn), kit.FootEsc("Close")}
-	case p.Selected >= 0 && p.Selected < len(p.keysHits) && p.keysHits[p.Selected].HereKey != "":
-		keys = u.keysHereFoot(p.keysHits[p.Selected].Row)
-	case p.Selected >= 0 && p.Selected < len(p.keysHits):
-		r := p.keysHits[p.Selected].Row
-		if why := u.keysWhy(r); why != "" {
-			keys = []kit.FootKey{kit.FootSays(why), kit.FootEsc("Close")}
-		} else if !r.Here && !slices.Contains(keysListActions, r.ID) {
-			keys = []kit.FootKey{kit.FootSays("Works " + r.Place + ", not here"), kit.FootEsc("Close")}
+	var keys []kit.FootKey
+	if p.Selected >= 0 && p.Selected < len(p.keysHits) {
+		if says := u.keysSays(p.keysHits[p.Selected].Row); says != "" {
+			keys = []kit.FootKey{kit.FootSays(says)}
 		}
 	}
-	return keysBand(gtx, keysFootHeight, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				w := gtx.Constraints.Max.X
-				gtx.Constraints.Min.X = 0
-				dims := u.FootKeysOf(gtx, "keys", keys)
-				dims.Size.X = w
-				return dims
-			}),
-			kit.Hspace(theme.Pad),
+	link := func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Change keys in ").Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.LinkSized(gtx, &p.keysSettings, "keys:settings", "Settings › Keymap", theme.TextSizeNote)
 			}),
 		)
-	})
-}
-
-func keysRowsShown(room, row int) int {
-	return max(keysPage, (room-row/2)/row)
-}
-
-func (u *UI) keysUsesOf(gtx layout.Context, r keyslist.Row) layout.Dimensions {
-	s := keyslist.Shown(r, u.popup.keysUses)
-	if s == (keytally.Split{}) {
-		return layout.Dimensions{}
 	}
-	id, ink := "keys:uses:"+string(r.ID), theme.TextDim
+	if keys != nil {
+		return u.ListFoot(gtx, "keys", keys, link)
+	}
+	return u.ListFoot(gtx, "keys", nil, kit.LabelledBox("foot-keys:keys", func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, kit.LabelledBox("keys:share", u.keysShare)), kit.Hspace(theme.Pad), layout.Rigid(link))
+	}))
+}
+
+func (u *UI) keysSays(r keyslist.Row) string {
+	switch {
+	case r.HereKey != "":
+		return u.keysHereSays(r)
+	case u.keysWhy(r) != "":
+		return u.keysWhy(r)
+	case !r.Here && !slices.Contains(keysListActions, r.ID):
+		return "Works " + r.Place + ", not here."
+	}
+	return ""
+}
+
+func (u *UI) keysUsesOf(r keyslist.Row, ink kit.Colour) layout.Widget {
+	s := keyslist.Shown(r, u.popup.keysUses)
+	if s == (keytally.Split{}) || r.HereKey != "" {
+		return nil
+	}
+	id := "keys:uses:" + string(r.ID)
 	if s.Hand > s.Key {
 		id, ink = id+":by-hand", theme.Caution
 	}
-	return layout.Inset{Left: theme.Pad}.Layout(gtx, kit.LabelledBox(id, u.Label(theme.FontUI, theme.TextSizeNote, ink, keysUsesWords(s)).Layout))
+	return kit.LabelledBox(id, u.Label(theme.FontUI, theme.TextSizeNote, ink, keysUsesWords(s)).Layout)
 }
 
 func keysUsesWords(s keytally.Split) string {
@@ -564,7 +412,7 @@ func keysUsesWords(s keytally.Split) string {
 	if s.Hand > 0 {
 		parts = append(parts, strconv.Itoa(s.Hand)+" by hand")
 	}
-	return strings.Join(parts, " · ")
+	return strings.Join(parts, ", ")
 }
 
 func (u *UI) keysShare(gtx layout.Context) layout.Dimensions {
@@ -574,30 +422,28 @@ func (u *UI) keysShare(gtx layout.Context) layout.Dimensions {
 		all.Hand += s.Hand
 		all.Key += s.Key
 	}
+	words := func(ink color.NRGBA, words string) layout.Widget {
+		return u.Label(theme.FontUI, theme.TextSizeNote, ink, words).Layout
+	}
 	total := all.Hand + all.Key
-	return keysBand(gtx, keysShareHeight, kit.LabelledBox("keys:share", func(gtx layout.Context) layout.Dimensions {
-		dim := func(words string) layout.Widget {
-			return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, words).Layout
-		}
-		if total == 0 {
-			return dim("Counting by key and by hand from now")(gtx)
-		}
-		when := "Last 30 days"
-		if p.keysSince.After(u.now.AddDate(0, 0, -keytally.SplitDays)) {
-			when = "Since " + p.keysSince.In(u.now.Location()).Format("Jan 2")
-		}
-		share := (all.Key*100 + total/2) / total
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(dim(when+": ")),
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, strconv.Itoa(share)+"% by keys").Layout),
-			kit.Hspace(theme.Pad),
-			layout.Rigid(kit.LabelledBox("keys:share:bar", func(gtx layout.Context) layout.Dimensions {
-				size := image.Pt(gtx.Dp(keysShareBar), gtx.Dp(6))
-				kit.MeterFace(gtx, size, float32(all.Key)/float32(total), theme.Accent)
-				return layout.Dimensions{Size: size}
-			})),
-			kit.Hspace(theme.Pad),
-			layout.Rigid(dim(keysUsesWords(all))),
-		)
-	}))
+	if total == 0 {
+		return words(theme.TextDim, "bento counts what you do by key and by hand from now on.")(gtx)
+	}
+	when := "Last 30 days"
+	if p.keysSince.After(u.now.AddDate(0, 0, -keytally.SplitDays)) {
+		when = "Since " + p.keysSince.In(u.now.Location()).Format("Jan 2")
+	}
+	share := (all.Key*100 + total/2) / total
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(words(theme.TextDim, when+": ")),
+		layout.Rigid(words(theme.Text, strconv.Itoa(share)+"% by keys")),
+		kit.Hspace(theme.Pad),
+		layout.Rigid(kit.LabelledBox("keys:share:bar", func(gtx layout.Context) layout.Dimensions {
+			size := image.Pt(gtx.Dp(keysShareBar), gtx.Dp(6))
+			kit.MeterFace(gtx, size, float32(all.Key)/float32(total), theme.Accent)
+			return layout.Dimensions{Size: size}
+		})),
+		kit.Hspace(theme.Pad),
+		layout.Rigid(words(theme.TextDim, keysUsesWords(all))),
+	)
 }

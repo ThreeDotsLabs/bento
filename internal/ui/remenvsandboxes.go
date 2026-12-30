@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"gioui.org/f32"
@@ -74,6 +75,7 @@ func (u *UI) SbRemEnvPlaces(gtx layout.Context, sp core.Space) []settingsview.Sb
 		p.Verify = func() { u.remEnvSrc.VerifyRemEnvIsolation(h.ID, sp.ID) }
 		p.Stop = func() { u.remEnvSrc.StopRemEnvIsolation(h.ID) }
 		if mine && run.State != isolation.Never {
+			p.Iso = &w.iso
 			p.Report = u.remEnvIsolationRun(h, run, &w.iso, "sandboxes-remenv-verify:"+string(h.ID), false)
 		}
 		out = append(out, p)
@@ -90,8 +92,8 @@ func spaceRunsOn(sp core.Space, id core.ID) bool {
 	return false
 }
 
-func (u *UI) SbRemEnvRows(gtx layout.Context) []layout.Widget {
-	var out []layout.Widget
+func (u *UI) SbRemEnvGroups(gtx layout.Context) []settingsview.SbPlaceGroup {
+	var out []settingsview.SbPlaceGroup
 	for _, h := range u.shownRemEnvs() {
 		if u.remEnvAgain == nil {
 			u.remEnvAgain = map[core.ID]*remEnvSbAgain{}
@@ -104,40 +106,41 @@ func (u *UI) SbRemEnvRows(gtx layout.Context) []layout.Widget {
 		if a.again.Clicked(gtx) {
 			u.remEnvSrc.RemEnvCheckAgain(h.ID)
 		}
-		when, problem := "", ""
+		g := settingsview.SbPlaceGroup{ID: "remenv:" + string(h.ID), Name: h.Name, Again: &a.again, AgainID: "btn:sandboxes-remenv-check:" + string(h.ID)}
 		if !h.Looked.IsZero() {
-			when = "checked " + uiview.Ago(gtx.Now, h.Looked)
+			g.When = "checked " + uiview.Ago(gtx.Now, h.Looked)
 		}
+		r := remEnvDocker(h)
+		r.ID, r.Type, r.Name = g.ID+":docker", core.SandboxDocker, "Docker"
 		if l, _ := u.remEnvSrc.RemEnvLive(h.ID); l.Problem != "" {
-			problem = "can't reach " + h.Name
+			was := strings.ToLower(r.State)
+			if r.Under != "" {
+				was += ", " + r.Under
+			}
+			r.State, r.Under, r.Ink = "Can't be reached", "when last seen: "+was, settingsview.SbRed()
 		}
-		why, state, running := remEnvDocker(h)
-		ink := theme.Text
-		if !running {
-			ink = theme.TextDim
-		}
-		out = append(out,
-			u.SbGroupRow("remenv:"+string(h.ID), h.Name, when, problem, &a.again, "btn:sandboxes-remenv-check:"+string(h.ID)),
-			u.SbPlaceRow("remenv:"+string(h.ID)+":docker", core.SandboxDocker, "Docker", why, "", state, ink, false))
+		g.Rows = []layout.Widget{u.SbRunnerRow(r)}
+		out = append(out, g)
 	}
 	return out
 }
 
-func remEnvDocker(h core.RemEnv) (why, state string, running bool) {
+func remEnvDocker(h core.RemEnv) settingsview.SbRunner {
 	d := h.Facts.Docker
-	words := func(running bool, version string) string {
-		if !running {
-			return "Not running"
+	of := func(why string, running bool, version string) settingsview.SbRunner {
+		r := settingsview.SbRunner{Why: why, State: "Not running", Ink: settingsview.StateFine()}
+		if running {
+			r.State, r.Under = "Running", shortVersion(version)
 		}
-		return "Running · " + shortVersion(version)
+		return r
 	}
 	switch {
 	case h.Docker == remenv.AnswerMachine && d.Machine.Path != "":
-		return "the machine's own", words(d.Machine.Running, d.Machine.Version), d.Machine.Running
+		return of("The machine's own", d.Machine.Running, d.Machine.Version)
 	case d.Account.Installed:
-		return "in the account " + h.Account(), words(d.Account.Running, d.Account.Version), d.Account.Running
+		return of("In the account "+h.Account(), d.Account.Running, d.Account.Version)
 	}
-	return "no Docker there as bento last looked", "Not found", false
+	return settingsview.SbRunner{Why: "No Docker there when bento last looked", State: "Not found", Ink: settingsview.StateFine()}
 }
 
 func (u *UI) perfRemEnvs(gtx layout.Context) layout.Dimensions {
@@ -283,7 +286,7 @@ func (u *UI) perfRemEnvChart(gtx layout.Context, h core.RemEnv, l remenv.Live) l
 func (u *UI) remEnvChartBody(gtx layout.Context, h core.RemEnv, l remenv.Live) layout.Dimensions {
 	id := "perf-remenv-chart-axis:" + string(h.ID) + ":"
 	axis := func(word string) layout.Widget {
-		return u.Area(id+word, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, word).Layout)
+		return u.Area(id+word, u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, word).Layout)
 	}
 	cores := l.Stats.Cores
 	top, mid := "—", ""

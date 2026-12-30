@@ -20,6 +20,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/httppool"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
@@ -127,7 +128,7 @@ func (a *App) mcpRT() *mcpRuntime {
 		store = githubStore{Store: store, url: a.githubMCPURL, token: a.currentToken}
 		client := a.MCPServers.HTTP
 		if client == nil {
-			client = &http.Client{Timeout: 0}
+			client = &http.Client{Transport: httppool.PassThrough()}
 		}
 		r.tools = &mcp.Tools{}
 		a.loadMCPTools(r)
@@ -1953,7 +1954,7 @@ func (g githubStore) Set(url string, c mcp.Credential) error {
 
 func (a *App) setPaneCommand(pane core.ID, lines []core.CommandLine, wrapped bool) {
 	if _, _, _, ok := a.State.Pane(pane); ok {
-		a.apply(a.now(), core.SetPaneCommand{PaneID: pane, Lines: lines, Wrapped: wrapped})
+		a.apply(a.now(), core.SetPaneCommand{PaneID: pane, Lines: lines, Wrapped: wrapped, Bento: a.AppVersion})
 	}
 }
 

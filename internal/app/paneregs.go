@@ -99,16 +99,28 @@ func (a *App) registerStart(pane core.ID, sp core.Space, r startRegs) (agent.Acc
 	}
 	a.setTunnelRule(pane, rule)
 	var carried []string
-	if pl, ok := a.State.PlaceOfPane(pane); ok && r.sb.On() && pl.HoldsOpencodesOwnSignIn() {
-		carried = carriedHosts(r.kind)
+	if pl, ok := a.State.PlaceOfPane(pane); ok {
+		carried = carriedIn(r.kind, r.sb, pl)
 	}
 	a.carryOwnSignIns(pane, carried)
-	through := !key.Proxy && (listedAddresses(reach) || len(carried) > 0)
-	if through {
-		key.ListedHTTPS, key.CAPath = true, a.agentCA().CertPath()
-	}
+	key, through := a.throughBento(key, reach, carried)
 	a.holdUnboundTunnel(pane, rule, through)
 	return key, acc
+}
+
+func carriedIn(kind core.AgentKind, sb core.Sandbox, pl core.Place) []string {
+	if !sb.On() || !pl.HoldsOpencodesOwnSignIn() {
+		return nil
+	}
+	return carriedHosts(kind)
+}
+
+func (a *App) throughBento(key agent.AccountKey, reach core.Sandbox, carried []string) (agent.AccountKey, bool) {
+	if key.Proxy || !listedAddresses(reach) && len(carried) == 0 {
+		return key, false
+	}
+	key.ListedHTTPS, key.CAPath = true, a.agentCA().CertPath()
+	return key, true
 }
 
 func (a *App) holdUnboundTunnel(pane core.ID, rule tunnelRule, listed bool) {

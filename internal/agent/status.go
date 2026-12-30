@@ -27,6 +27,7 @@ const (
 
 	NotificationPermission = "permission_prompt"
 	NotificationIdle       = "idle_prompt"
+	NotificationSignedIn   = "auth_success"
 )
 
 var HookEvents = hookevent.Claude

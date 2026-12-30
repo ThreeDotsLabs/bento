@@ -118,7 +118,7 @@ func (o Overview) BalloonPinned(pane ID) bool {
 }
 
 func (s *State) boardInSight() bool {
-	return s.Overview.Open && !s.Overview.Deck.Up && !s.WindowAway
+	return s.OverviewBoardOpen() && !s.WindowAway
 }
 
 func (s *State) boardWatched() bool {
@@ -284,6 +284,7 @@ func (a *applier) settleBoard() {
 		boardSkips.Add(1)
 		return
 	}
+	boardSettles.Add(1)
 	a.s.boardOwed = false
 	a.board = newBoardIndex(a.s)
 	defer func() { a.board = nil }()
@@ -602,7 +603,7 @@ func (a *applier) longestResting() int {
 	return at
 }
 
-var boardSkips atomic.Int64
+var boardSkips, boardSettles atomic.Int64
 
 var boardAlwaysSettles bool
 

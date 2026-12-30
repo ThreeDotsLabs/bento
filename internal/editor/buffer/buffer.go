@@ -12,11 +12,12 @@ type Buffer struct {
 	crlf    bool
 	version uint64
 
-	undo, redo []*txn
-	merge      bool
-	lastTxn    uint64
-	savedAt    uint64
-	saved      []string
+	undo, redo        []*txn
+	merge             bool
+	grouping, grouped bool
+	lastTxn           uint64
+	savedAt           uint64
+	saved             []string
 
 	anchors    map[AnchorID]anchor
 	nextAnchor AnchorID

@@ -26,7 +26,7 @@ type BudgetGroup struct {
 }
 
 const (
-	budgetsLead      = "How much of its account's week one agent may use. At its budget, bento holds the agent and asks you. The nearest budget wins: the agent's own, then its worktree's, its space's, and everywhere's."
+	budgetsLead      = "A budget is how much of its account's week one agent may use. At it, bento holds the agent and asks you. The nearest budget wins: the agent's own, then its worktree's, its space's, and the one for every agent."
 	budgetsFoldLabel = "Agents with a budget of their own"
 	budgetsFootNone  = "To set one for a space, a worktree or an agent, open its menu and choose Budget."
 	budgetsFootMany  = "Use in a remote environment is what that environment reports."

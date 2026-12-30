@@ -19,7 +19,7 @@ func PushLine(n core.Notice, now time.Time) string {
 	case n.Progress.Line != "":
 		text += " · " + n.Progress.Line
 	}
-	if !n.Progress.Started.IsZero() {
+	if !n.Progress.Started.IsZero() && !n.Progress.WaitsForYou() {
 		text += " · " + uiview.StepTime(n.Progress.Total(now))
 	}
 	return text

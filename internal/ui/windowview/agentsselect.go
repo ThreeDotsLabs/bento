@@ -283,11 +283,14 @@ func (u *WindowView) MarkUnread(sel []core.Agent) {
 func (u *WindowView) agentsSelectionMenu() []menus.MenuItem {
 	sel := u.SelectedAgents()
 	n := len(sel)
-	var cut, still []core.Agent
+	var cut, resumes, still []core.Agent
 	read := 0
 	for _, ag := range sel {
 		if uiview.Resumable(u.State(), ag) {
 			cut = append(cut, ag)
+			if uiview.ResumesNow(u.State(), ag) {
+				resumes = append(resumes, ag)
+			}
 		}
 		if u.State().MayBeDone(&ag) {
 			still = append(still, ag)
@@ -302,11 +305,11 @@ func (u *WindowView) agentsSelectionMenu() []menus.MenuItem {
 	}
 	if len(cut) > 0 {
 		items = append(items,
-			menus.MenuItem{Id: "agents-resume", Label: "Resume", Hint: uiview.Some(len(cut), n, "", "agents"), Action: func() {
-				for _, ag := range cut {
+			menus.MenuItem{Id: "agents-resume", Label: "Resume", Hint: uiview.Some(len(resumes), n, "", "agents"), Action: func() {
+				for _, ag := range resumes {
 					u.Sink().Push(core.ResumeInterrupted{AgentID: ag.ID})
 				}
-			}},
+			}}.Unless(uiview.ResumeOff(u.State(), cut)),
 			menus.MenuItem{Id: "agents-mark-idle", Label: "Mark as Idle", Hint: uiview.Some(len(cut)+len(still), n, "", "agents"), Action: func() {
 				for _, ag := range append(cut, still...) {
 					u.Sink().Push(core.DismissInterrupted{AgentID: ag.ID})

@@ -51,6 +51,7 @@ func (a *App) installAgent(ev core.AgentInstallAsked) {
 			if err != nil {
 				how, why := agentInstallFailure(name, printed, err, runCtx.Err())
 				a.endAgentInstall(ctx, ev, how, why)
+				a.RefreshInstalledAgents()
 				return
 			}
 			if a.agentInstallWaits == nil {
@@ -164,9 +165,11 @@ func agentInstallFailure(name, printed string, err, timeout error) (installHow, 
 	}
 	last := ""
 	for _, l := range strings.Split(strings.TrimSpace(printed), "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			last = l
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasSuffix(l, "…") || strings.HasSuffix(l, "...") {
+			continue
 		}
+		last = l
 	}
 	if last == "" {
 		last = err.Error()

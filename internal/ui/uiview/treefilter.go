@@ -3,13 +3,14 @@ package uiview
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"strings"
 	"unicode/utf8"
 
+	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
-	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/search/fuzzy"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -95,6 +96,8 @@ func (f *TreeFilter) Close() {
 	f.Blur = true
 }
 
+func MatchInk(gtx layout.Context) color.NRGBA { return kit.RowInk(gtx, theme.Accent) }
+
 type TreeFilterNav struct {
 	Step func(int)
 	Open func()
@@ -143,17 +146,8 @@ func MarkedLabel(l material.LabelStyle, marks []int) layout.Widget {
 				children = append(children, layout.Rigid(seg.Layout))
 				continue
 			}
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Background{}.Layout(gtx,
-					func(gtx layout.Context) layout.Dimensions {
-						c := theme.StatusColor(core.Working)
-						c.A = 0x60
-						kit.FillRoundRect(gtx, gtx.Constraints.Min, c, gtx.Dp(2))
-						return layout.Dimensions{Size: gtx.Constraints.Min}
-					},
-					seg.Layout,
-				)
-			}))
+			seg.Color, seg.Font.Weight = MatchInk(gtx), font.SemiBold
+			children = append(children, layout.Rigid(seg.Layout))
 		}
 		gtx.Constraints.Min = image.Point{}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, children...)

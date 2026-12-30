@@ -63,6 +63,10 @@ type Router struct {
 	// keyPresses counts the key presses handed to the router, whoever
 	// read them or nobody (bento: BENTO.md, Key presses counted).
 	keyPresses uint64
+	// mouseAt is where in the window the mouse was last, once mouseKnown
+	// (bento: BENTO.md, A Move that moved nothing).
+	mouseAt    f32.Point
+	mouseKnown bool
 }
 
 // Source implements the interface between a Router and user interface widgets.
@@ -476,7 +480,7 @@ func (q *Router) Frame(frame *op.Ops) {
 		}
 	}
 	q.executeCommands()
-	q.Queue(remaining...)
+	q.replay(remaining)
 	st := q.lastState()
 	pst, evts := q.pointer.queue.Frame(q.handlers, st.pointerState)
 	st.pointerState = pst
@@ -494,8 +498,35 @@ func (q *Router) Queue(events ...event.Event) {
 		if system {
 			e = se.Event
 		}
+		if pe, ok := e.(pointer.Event); ok {
+			e = q.followMouse(pe)
+		}
 		q.processEvent(e, system)
 	}
+}
+
+// replay routes again what Queue routed once: it would call every Move of
+// these still (followMouse).
+func (q *Router) replay(events []event.Event) {
+	for _, e := range events {
+		q.processEvent(e, false)
+	}
+}
+
+// followMouse keeps where the mouse is, and marks a Move that brought it
+// nowhere new.
+func (q *Router) followMouse(e pointer.Event) pointer.Event {
+	switch {
+	case e.Kind == pointer.Cancel, e.Kind == pointer.Leave:
+		q.mouseKnown = false
+		return e
+	case e.Source != pointer.Mouse, e.Kind == pointer.Scroll:
+		return e
+	case e.Kind == pointer.Move:
+		e.Still = !q.mouseKnown || e.Position == q.mouseAt
+	}
+	q.mouseAt, q.mouseKnown = e.Position, true
+	return e
 }
 
 func (f *filter) Add(flt event.Filter) {
@@ -608,7 +639,7 @@ func (q *Router) execute(c Command) {
 				q.changes = q.changes[:1]
 			}
 			q.changeState(nil, ch.state, ch.events)
-			q.Queue(evts...)
+			q.replay(evts)
 			return
 		}
 	}

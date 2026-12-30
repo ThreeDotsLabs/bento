@@ -181,7 +181,7 @@ func (u *UI) layoutStartAsk(gtx layout.Context, a *startAskState) layout.Dimensi
 							gtx.Constraints.Min.X = gtx.Constraints.Max.X
 							es := material.Editor(u.Th.Theme, &a.link, "Paste an issue or pull/merge request link")
 							es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontMono, theme.TextSizeNote, theme.Text, theme.TextFaint, theme.TextSelection
-							return u.Area("start-ask:link", es.Layout)(gtx)
+							return u.Area("start-ask:link", u.FieldEditor(es, kit.FieldCodeAsked))(gtx)
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -321,7 +321,7 @@ func (u *UI) StartCard(gtx layout.Context, card core.ApprovalCard, docked bool, 
 	behind := newer.ID != ""
 	start := func() {
 		if card.Open() && card.Blocked() == "" && !behind && !u.Guarded(h, gtx.Now) {
-			u.sink.Push(core.ApproveCard{CardID: card.ID, At: gtx.Now})
+			u.ApproveCard(core.ApproveCard{CardID: card.ID, At: gtx.Now})
 		}
 	}
 	if s.Start.Clicked(gtx) {
@@ -411,7 +411,7 @@ func (u *UI) StartCard(gtx layout.Context, card core.ApprovalCard, docked bool, 
 			rows = append(rows, u.StartForm(card, row, use, hasUse, wr, s, id, docked, false)...)
 		}
 		rows = append(rows, u.DroppedLines(card, &w.Moments, id, side)...)
-		return u.MaterialList(gtx, &s.List, len(rows), func(gtx layout.Context, i int) layout.Dimensions { return rows[i](gtx) })
+		return u.OverlayList(gtx, &s.List, len(rows), func(gtx layout.Context, i int) layout.Dimensions { return rows[i](gtx) })
 	}
 	if !own && card.Open() {
 		home := uiview.HomeSheet
@@ -552,9 +552,9 @@ func (u *UI) ownStartSheet(gtx layout.Context, card core.ApprovalCard, row, use 
 			})
 		}
 		rows = append(rows, u.DroppedLines(card, &w.Moments, id, side)...)
-		return u.MaterialList(gtx, &s.List, len(rows), func(gtx layout.Context, i int) layout.Dimensions { return rows[i](gtx) })
+		return u.OverlayList(gtx, &s.List, len(rows), func(gtx layout.Context, i int) layout.Dimensions { return rows[i](gtx) })
 	}
-	return asksheet.Pad(gtx, func(gtx layout.Context) layout.Dimensions {
+	return asksheet.Pad(&u.Kit, gtx, func(gtx layout.Context) layout.Dimensions {
 		dims, press := s.Sheet.Layout(u.MenusOf(), gtx, &a)
 		if press.Kind == asksheet.PressDots && press.ID == id+":concierge" {
 			u.writeWithConcierge(card, row, use)

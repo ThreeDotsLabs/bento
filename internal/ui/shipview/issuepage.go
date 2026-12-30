@@ -2,14 +2,12 @@ package shipview
 
 import (
 	"fmt"
-	"image"
 	"strconv"
 	"strings"
 
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
-	"gioui.org/op"
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -26,6 +24,7 @@ type issueWidgets struct {
 	preview         uiview.WritePreview
 	post            widget.Clickable
 	close           kit.ActionClick
+	closeArrow      widget.Clickable
 	closeMenu       menus.Menu
 	run, closeRun   uiview.ActionRun
 	dupOn           bool
@@ -391,83 +390,57 @@ func (v *GitHubPageView) issueCommentBox(u *ShipView, gtx layout.Context, wt cor
 	}
 	return u.UnderLoad(gtx, "issue-actions-wait", load, layout.Inset{Bottom: theme.Pad}, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: theme.Pad, Bottom: theme.Pad * 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return writeOrPreview(u, u.LinksIn(wt), gtx, "issue-comment", &w.preview, w.comment.Text(), func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.Y = gtx.Dp(84)
-						gtx.Constraints.Max.Y = gtx.Dp(240)
-						field := func(gtx layout.Context) layout.Dimensions {
-							u.TextField(&w.comment, uiview.AreaPane)
-							es := u.Editor(&w.comment, "Leave a comment on the issue")
-							es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontUI, theme.TextSize, theme.Text, theme.TextFaint, theme.TextSelection
-							return u.Area("field:issue-comment", es.Layout)(gtx)
-						}
-						return u.AreaWell(gtx, theme.BorderLight, field)
-					})
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if !w.dupOn {
-						return layout.Dimensions{}
+			var ask layout.Widget
+			if w.dupOn {
+				ask = func(gtx layout.Context) layout.Dimensions { return v.dupRow(u, gtx, w, d) }
+			}
+			return u.CommentBox(gtx, uiview.CommentBox{
+				ID: "issue-comment", Preview: &w.preview, Text: w.comment.Text(), Open: u.LinksIn(wt), Ask: ask,
+				Field: func(gtx layout.Context) layout.Dimensions {
+					u.TextField(&w.comment, uiview.AreaPane)
+					es := u.Editor(&w.comment, "Leave a comment on the issue")
+					es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontUI, theme.TextSize, theme.Text, theme.TextFaint, theme.TextSelection
+					return u.Area("field:issue-comment", es.Layout)(gtx)
+				},
+				Refused: func(gtx layout.Context) layout.Dimensions {
+					if w.closeRun.Refused {
+						return u.Refusal(gtx, "issue-close", &w.closeRun)
 					}
-					return layout.Inset{Top: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return v.dupRow(u, gtx, w, d) })
-				}),
-				kit.Vspace(theme.PadSmall),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							if w.closeRun.Refused {
-								return u.Refusal(gtx, "issue-close", &w.closeRun)
-							}
-							return u.Refusal(gtx, "issue-comment", &w.run)
-						}),
-						kit.Hspace(theme.Pad),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							key := keymap.IssueClose
-							if !open {
-								key = keymap.IssueReopen
-							}
-							label := closeLabel()
-							rec := op.Record(gtx.Ops)
-							bd := u.ButtonTip(gtx, "tip:issue-close", label, &w.close, key, kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
+					return u.Refusal(gtx, "issue-comment", &w.run)
+				},
+				Buttons: []layout.FlexChild{
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						label := closeLabel()
+						if !open {
+							return u.ButtonTip(gtx, "tip:issue-close", label, &w.close, keymap.IssueReopen, kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
 								return u.BusyButton(gtx, &w.close.Clickable, "btn:issue-close", label, false, w.closeRun.Running())
 							})
-							button := rec.Stop()
-							button.Add(gtx.Ops)
-							if !open {
-								return bd
-							}
-							items := closeIssueItems(func(reason string) {
+						}
+						return u.SplitWith(gtx, uiview.Split{
+							Main: &w.close.Clickable, Arrow: &w.closeArrow, Menu: &w.closeMenu, ID: "btn:issue-close", Label: label, Busy: w.closeRun.Running(),
+							Tip: func(gtx layout.Context, half layout.Widget) layout.Dimensions {
+								return u.ButtonTip(gtx, "tip:issue-close", label, &w.close, keymap.IssueClose, kit.TipAbove, half)
+							},
+							Items: closeIssueItems(func(reason string) {
 								act := issueAct(u, wt, p, d, core.IssueClose)
 								act.Reason, act.Comment = reason, strings.TrimSpace(w.comment.Text())
 								w.closeRun.StartAt(u.RunHost(), gtx.Now, act)
 								w.closingDup = 0
-							}, func() { w.dupOn, w.dupFocus = true, true })
-							gap := gtx.Dp(2)
-							off := op.Offset(image.Pt(bd.Size.X+gap, 0)).Push(gtx.Ops)
-							ad := w.closeMenu.Layout(u.MenusOf(), gtx, u.Area("btn:issue-close-menu", func(gtx layout.Context) layout.Dimensions {
-								size := image.Pt(gtx.Dp(28), bd.Size.Y)
-								kit.PlainFace(gtx, size, false, false)
-								ic := gtx.Dp(14)
-								at := op.Offset(image.Pt((size.X-ic)/2, (size.Y-ic)/2)).Push(gtx.Ops)
-								kit.SmallIconColour(gtx, u.Icons().Expanded, 14, theme.TextDim)
-								at.Pop()
-								return layout.Dimensions{Size: size}
-							}), items)
-							off.Pop()
-							return layout.Dimensions{Size: image.Pt(bd.Size.X+gap+ad.Size.X, max(bd.Size.Y, ad.Size.Y)), Baseline: bd.Baseline}
-						}),
-						kit.Hspace(theme.Pad),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if strings.TrimSpace(w.comment.Text()) == "" && !w.run.Running() {
-								return u.DisabledButton(gtx, "btn:issue-comment", postLabel, "Write the comment first")
-							}
-							return u.TipWith(gtx, "tip:issue-comment", postLabel, uiview.SubmitHint(), kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
-								return u.BusyButton(gtx, &w.post, "btn:issue-comment", postLabel, true, w.run.Running())
-							})
-						}),
-					)
-				}),
-			)
+							}, func() { w.dupOn, w.dupFocus = true, true }),
+						})
+					}),
+					kit.Hspace(theme.Pad),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if strings.TrimSpace(w.comment.Text()) == "" && !w.run.Running() {
+							return u.DisabledChordButton(gtx, "btn:issue-comment", postLabel, uiview.SubmitHint(), "Write the comment first")
+						}
+						if w.run.Running() {
+							return u.BusyButton(gtx, &w.post, "btn:issue-comment", postLabel, true, true)
+						}
+						return u.ChordButton(gtx, &w.post, "btn:issue-comment", postLabel, uiview.SubmitHint(), true)
+					}),
+				},
+			})
 		})
 	})
 }
@@ -493,7 +466,7 @@ func (v *GitHubPageView) dupRow(u *ShipView, gtx layout.Context, w *issueWidgets
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.Button(gtx, &w.dupLeave, "btn:issue-duplicate-cancel", "Cancel", false)
 		}),
-		kit.Hspace(theme.PadSmall),
+		kit.Hspace(theme.Pad),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if why != "" {
 				return u.DisabledButton(gtx, "btn:issue-duplicate-close", "Close as Duplicate", why)
@@ -555,7 +528,7 @@ func (u *ShipView) IssueInFront() (core.Worktree, core.Pane, forge.IssueDetail, 
 	return wt, p, *page.Issue, true
 }
 
-func (u *ShipView) IssueKey(kind core.IssueActionKind) {
+func (u *ShipView) IssueKey(kind core.IssueActionKind) (run func(), no core.Notice) {
 	name := map[core.IssueActionKind]string{core.IssueClose: "Close Issue", core.IssueReopen: "Reopen Issue", core.IssueEdit: "Edit Issue"}[kind]
 	wt, p, d, ok := u.IssueInFront()
 	why := ""
@@ -568,9 +541,12 @@ func (u *ShipView) IssueKey(kind core.IssueActionKind) {
 		why = fmt.Sprintf("#%d is open", d.Number)
 	}
 	if why != "" {
-		u.Sink().Push(core.AddNotice{Notice: core.Notice{Title: name, Body: why}})
-		return
+		return nil, core.Notice{Title: name, Body: why}
 	}
+	return func() { u.pressIssue(kind, wt, p, d) }, core.Notice{}
+}
+
+func (u *ShipView) pressIssue(kind core.IssueActionKind, wt core.Worktree, p core.Pane, d forge.IssueDetail) {
 	w := u.GitHub.issueOf(p.Link)
 	switch kind {
 	case core.IssueEdit:

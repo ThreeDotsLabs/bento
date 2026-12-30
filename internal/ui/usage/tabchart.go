@@ -30,9 +30,8 @@ const (
 )
 
 type chartState struct {
-	tag      struct{}
-	hovering bool
-	hoverX   float32
+	tag  struct{}
+	hand kit.Pointed
 
 	key  chartKey
 	ops  op.Ops
@@ -79,14 +78,14 @@ func (t *Tab) chartBody(gtx layout.Context, m *tabModel) layout.Dimensions {
 		return layout.Dimensions{Size: size}
 	}
 	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
+	t.StartPointed(&v.chart.hand)
 	for {
 		ev, ok := gtx.Event(pointer.Filter{Target: &v.chart.tag, Kinds: pointer.Move | pointer.Leave | pointer.Cancel})
 		if !ok {
 			break
 		}
 		if pe, ok := ev.(pointer.Event); ok {
-			v.chart.hovering = pe.Kind == pointer.Move
-			v.chart.hoverX = pe.Position.X
+			t.PointedBy(gtx, &v.chart.tag, &v.chart.hand, pe)
 		}
 	}
 	event.Op(gtx.Ops, &v.chart.tag)
@@ -101,10 +100,11 @@ func (t *Tab) chartBody(gtx layout.Context, m *tabModel) layout.Dimensions {
 		v.chart.plot = rec.Stop()
 	}
 	v.chart.plot.Add(gtx.Ops)
-	if v.chart.hovering && v.chart.hoverX >= float32(g.left) && v.chart.hoverX <= float32(g.left+g.width) {
-		x := int(v.chart.hoverX)
+	if hx := v.chart.hand.At.X; v.chart.hand.On && hx >= float32(g.left) && hx <= float32(g.left+g.width) {
+		x := int(hx)
 		kit.FillRectAt(gtx, image.Rect(x, g.top, x+1, g.top+g.height), theme.TextDim)
-		t.chartBox(gtx, c, g, g.at(v.chart.hoverX), size)
+		t.chartBox(gtx, c, g, g.at(hx), size)
+		t.DrewBox("usage:chart-box", v.chart.hand.Moved)
 	}
 	return layout.Dimensions{Size: size}
 }
@@ -117,7 +117,7 @@ func (t *Tab) plot(gtx layout.Context, c *chartModel, g chartGeom) {
 		if val < 100 {
 			kit.FillRectAt(gtx, image.Rect(g.left, yy, right, yy+1), theme.Border)
 		}
-		t.chartLabel(gtx, theme.FontMono, theme.TextDim, fmt.Sprintf("%.0f%%", val), func(d image.Point) image.Point {
+		t.chartLabel(gtx, theme.Digits(theme.FontUI), theme.TextDim, fmt.Sprintf("%.0f%%", val), func(d image.Point) image.Point {
 			return image.Pt(g.left-gtx.Dp(6)-d.X, yy-d.Y/2)
 		})
 	}
@@ -513,7 +513,7 @@ func (t *Tab) chartBox(gtx layout.Context, c *chartModel, g chartGeom, at time.T
 		x = int(g.x(at)) - dims.Size.X - gtx.Dp(12)
 	}
 	defer op.Offset(image.Pt(max(x, 0), g.top)).Push(gtx.Ops).Pop()
-	kit.GroupFace(gtx, dims.Size)
+	kit.GroupFace(kit.OnSurface(gtx), dims.Size)
 	call.Add(gtx.Ops)
 	kit.LabelledBox("usage:chart-box", func(gtx layout.Context) layout.Dimensions { return dims })(gtx)
 }

@@ -53,7 +53,7 @@ func errNotNamed(what string) error {
 		"For a command the project needs, propose it as the space's run: (propose_settings, key run) or run it yourself in your terminal; call run_on_mac without what for what is named now", what)
 }
 
-func (a *App) runOnMac(now time.Time, caller coreCaller, raw json.RawMessage) (core.ApprovalItem, string, error) {
+func (a *App) runOnMac(now time.Time, caller coreCaller, raw json.RawMessage, command *core.BentoCommand) (core.ApprovalItem, string, error) {
 	var args runArgs
 	if err := decode(raw, &args); err != nil {
 		return core.ApprovalItem{}, "", err
@@ -88,7 +88,7 @@ func (a *App) runOnMac(now time.Time, caller coreCaller, raw json.RawMessage) (c
 	case core.RunWhatServer:
 		err = a.serverRow(sc, &row, args)
 	case core.RunWhatBento:
-		err = a.bentoRow(sc, &row, args)
+		err = a.bentoRow(sc, &row, args, command)
 	default:
 		return row, "", errNotNamed("what “" + args.What + "”")
 	}
@@ -448,7 +448,13 @@ func (a *App) serverRow(sc toolScope, row *core.ApprovalItem, args runArgs) erro
 	return nil
 }
 
-func (a *App) bentoRow(sc toolScope, row *core.ApprovalItem, args runArgs) error {
+func (a *App) bentoRow(sc toolScope, row *core.ApprovalItem, args runArgs, command *core.BentoCommand) error {
+	if args.Op == core.RunOpInstallCommand {
+		if sc.space != "" {
+			return errors.New("the bento command is the whole Mac's, beyond your space: the user installs it with " + core.BentoCommandLabel + " in the bento menu")
+		}
+		return a.installCommandRow(row, command)
+	}
 	if sc.space != "" {
 		return errors.New("bento's Update and Restart reach every space's agents, beyond your own: ask the user, who restarts it from the app menu")
 	}
@@ -481,7 +487,7 @@ func (a *App) bentoRow(sc toolScope, row *core.ApprovalItem, args runArgs) error
 		row.Params[core.RunParamCommand] = "update bento, then restart into it"
 		row.Title, row.Verb = "Update and restart bento", "Update and Restart"
 	default:
-		return errors.New("op is update or restart")
+		return errors.New("op is update, restart or install_command")
 	}
 	when := cmp.Or(args.When, core.RunAfterTurns)
 	if when != core.RunAfterTurns && when != core.RunNow {
@@ -643,6 +649,9 @@ func (a *App) namedCommands(sc toolScope) string {
 		}
 		b.WriteString("\n")
 	}
+	if sc.space == "" && a.commandMissing {
+		b.WriteString("- what bento, op install_command: puts the bento command on the user's PATH\n")
+	}
 	b.WriteString("Anything else isn't named: propose it as the space's run: (propose_settings) or run it yourself.")
 	return b.String()
 }
@@ -664,7 +673,7 @@ func (a *App) executeRunOnMac(now time.Time, it core.ApprovalItem, done rowDone)
 			if string(f.notice.ID) == p[core.RunParamNotice] {
 				line, _, err := a.gitTerminalCommand(f.cmd)
 				if err == nil && line != p[core.RunParamCommand] {
-					done.onErr(errors.New("the command changed since the card was staged: stage it again"))
+					done(rowResult{Err: errors.New("the command changed since the card was made: nothing ran"), NoRetry: true, RetryWhy: "the card shows the old command", StageAgain: "it again with run_on_mac: it reads the command anew"})
 					return
 				}
 				a.dispatchDone(now, done, "running in a task tab", f.cmd, core.DismissNotice{ID: f.notice.ID})
@@ -679,7 +688,7 @@ func (a *App) executeRunOnMac(now time.Time, it core.ApprovalItem, done rowDone)
 			done(rowResult{Note: "restarted"})
 		case "run_setup":
 			if st := a.LangStatus(wtID, p[core.RunParamPath]); st.Fix == nil || st.Fix.Command != p[core.RunParamCommand] {
-				done.onErr(errors.New("what is missing there changed since the card was staged: stage it again"))
+				done(rowResult{Err: errors.New("what is missing there changed since the card was made: nothing ran"), NoRetry: true, RetryWhy: "the card shows the old command", StageAgain: "it again with run_on_mac: it reads what is missing anew"})
 				return
 			}
 			if err := a.RunSetup(now, wtID, p[core.RunParamPath], true); err != nil {
@@ -703,6 +712,10 @@ func (a *App) executeRunOnMac(now time.Time, it core.ApprovalItem, done rowDone)
 	case core.RunWhatCommand:
 		a.runCommand(now, it, done)
 	case core.RunWhatBento:
+		if p[core.RunParamOp] == core.RunOpInstallCommand {
+			a.executeInstallCommand(now, it, done)
+			return
+		}
 		if p[core.RunParamWhen] == "" {
 			cmd := a.updateCommand()
 			if cmd == "" {

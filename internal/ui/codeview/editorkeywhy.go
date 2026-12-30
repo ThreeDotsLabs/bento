@@ -26,7 +26,11 @@ func (v *EditorPane) blameWhy(u *CodeView, st *EditorState) string {
 		return path.Base(st.Path) + " is outside the worktree: git has no history of it"
 	}
 	if u.EditorSrc().Untracked(st.Wt, st.Path) {
-		return "git doesn't track " + path.Base(st.Path) + " yet: it has no history"
+		return notTracked(st.Path)
 	}
 	return ""
+}
+
+func notTracked(p string) string {
+	return "git doesn't track " + path.Base(p) + " yet: it has no history"
 }

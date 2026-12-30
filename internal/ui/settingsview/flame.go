@@ -41,7 +41,7 @@ type flameChart struct {
 	animating bool
 
 	hover  int
-	pos    f32.Point
+	hand   kit.Pointed
 	tag    int
 	tags   []int
 	crumbs []widget.Clickable
@@ -281,6 +281,9 @@ func (c *flameChart) body(u *SettingsView, gtx layout.Context, from, to time.Dur
 	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
 	kit.FillRect(gtx, size, theme.Bg)
 
+	if u.StartPointed(&c.hand); !c.hand.On {
+		c.hover = -1
+	}
 	for {
 		ev, ok := gtx.Event(pointer.Filter{Target: &c.tag, Kinds: pointer.Move | pointer.Press | pointer.Leave})
 		if !ok {
@@ -290,10 +293,10 @@ func (c *flameChart) body(u *SettingsView, gtx layout.Context, from, to time.Dur
 		if !ok {
 			continue
 		}
-		switch e.Kind {
-		case pointer.Move:
-			c.pos = e.Position
+		if u.PointedBy(gtx, &c.tag, &c.hand, e) {
 			c.hover = c.Hit(e.Position.Sub(f32.Pt(0, float32(rulerH))), from, to, width, rowH)
+		}
+		switch e.Kind {
 		case pointer.Press:
 			if i := c.Hit(e.Position.Sub(f32.Pt(0, float32(rulerH))), from, to, width, rowH); i >= 0 {
 				c.ZoomTo(i, gtx.Now)
@@ -312,7 +315,7 @@ func (c *flameChart) body(u *SettingsView, gtx layout.Context, from, to time.Dur
 			text = "0"
 		}
 		off := op.Offset(image.Pt(x+4, 0)).Push(gtx.Ops)
-		u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, text).Layout(gtx)
+		u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, text).Layout(gtx)
 		off.Pop()
 	}
 	kit.FillRectAt(gtx, image.Rect(0, rulerH-1, width, rulerH), theme.Border)
@@ -356,6 +359,7 @@ func (c *flameChart) body(u *SettingsView, gtx layout.Context, from, to time.Dur
 	}
 	if c.hover >= 0 && c.hover < len(c.tl.Spans) {
 		c.hoverBox(u, gtx, size)
+		u.DrewBox("perf:span-box", c.hand.Moved)
 	}
 	return layout.Dimensions{Size: size}
 }
@@ -409,12 +413,12 @@ func (c *flameChart) hoverBox(u *SettingsView, gtx layout.Context, size image.Po
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
 	call := macro.Stop()
-	pos := image.Pt(int(c.pos.X)+14, int(c.pos.Y)+16)
+	pos := image.Pt(int(c.hand.At.X)+14, int(c.hand.At.Y)+16)
 	if pos.X+dims.Size.X > size.X {
-		pos.X = max(0, int(c.pos.X)-dims.Size.X-8)
+		pos.X = max(0, int(c.hand.At.X)-dims.Size.X-8)
 	}
 	if pos.Y+dims.Size.Y > size.Y {
-		pos.Y = max(0, int(c.pos.Y)-dims.Size.Y-8)
+		pos.Y = max(0, int(c.hand.At.Y)-dims.Size.Y-8)
 	}
 	off := op.Offset(pos).Push(gtx.Ops)
 	rr := clip.RRect{Rect: image.Rectangle{Max: dims.Size}, SE: gtx.Dp(theme.Radius), SW: gtx.Dp(theme.Radius), NE: gtx.Dp(theme.Radius), NW: gtx.Dp(theme.Radius)}

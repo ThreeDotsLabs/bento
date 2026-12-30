@@ -56,19 +56,25 @@ func (a *App) Scratches() []string {
 	if start {
 		dir := a.ScratchDir
 		a.background(func() {
-			listed := listScratches(a.Files, dir)
-			a.post(func() {
-				a.editor.mu.Lock()
-				defer a.editor.mu.Unlock()
-				a.editor.scratchesBusy = false
-				if a.editor.scratchesGen != gen {
-					return
-				}
-				a.editor.scratches, a.editor.scratchesAt = listed, a.now()
-			})
+			if a.scratchesListed(gen, listScratches(a.Files, dir)) && a.OnOutput != nil {
+				a.OnOutput()
+			}
 		})
 	}
 	return cached
+}
+
+func (a *App) scratchesListed(gen int, listed []string) bool {
+	a.editor.mu.Lock()
+	defer a.editor.mu.Unlock()
+	a.editor.scratchesBusy = false
+	if a.editor.scratchesGen != gen {
+		return false
+	}
+	a.editor.scratchesAt = a.now()
+	changed := !slices.Equal(listed, a.editor.scratches)
+	a.editor.scratches = listed
+	return changed
 }
 
 func (a *App) editScratches(relist bool, edit func([]string) []string) {

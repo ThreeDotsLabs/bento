@@ -192,7 +192,7 @@ func (a *App) SignInWithToken(address, token string) {
 			a.pulls.mu.Unlock()
 			a.apply(a.now(), core.SetHostKind{Host: host, Kind: core.ForgeGitLab})
 			a.Analytics.CountBy(analytics.You, func(u *reportpb.Usage) { u.CodeHostSignIn.SignedIn.Gitlab++ })
-			a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Signed in to GitLab", Body: "as " + login + " on " + host, Info: true}})
+			a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Signed in to GitLab", Body: "as " + login + " on " + host, Info: true, Row: a.signedInRow(host)}})
 			a.refreshPullsOn(host)
 		})
 	})

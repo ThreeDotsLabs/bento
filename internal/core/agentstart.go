@@ -117,6 +117,7 @@ func (a *applier) applyAgentStart(cmd Command) error {
 			return NotFoundError{"pane", c.PaneID}
 		}
 		if p.Starting.Active() && !c.Start.Active() {
+			a.keepTryTail(c.PaneID)
 			p.LastStart = p.Starting.endedAt(a.now)
 			p.Creation = nil
 		}

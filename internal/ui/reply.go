@@ -66,6 +66,14 @@ func (u *UI) ReplyMark(gtx layout.Context, size unit.Dp) layout.Dimensions {
 }
 
 func (u *UI) ReplyTakesReturn() bool {
+	if !u.ReplyWaitsForReturn() {
+		return false
+	}
+	u.Term.Refocus = u.Overview.CurID
+	return true
+}
+
+func (u *UI) ReplyWaitsForReturn() bool {
 	if !u.OverviewInside() {
 		return false
 	}
@@ -83,6 +91,5 @@ func (u *UI) ReplyTakesReturn() bool {
 	default:
 		return false
 	}
-	u.Term.Refocus = id
 	return true
 }

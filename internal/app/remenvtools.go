@@ -160,7 +160,11 @@ func (a *App) remEnvsListed(caller concierge.Caller) []remEnvListed {
 			for _, old := range slices.Sorted(maps.Keys(left)) {
 				l.StillIn = append(l.StillIn, stillInListed{Folder: old, Worktrees: len(left[old])})
 			}
-			if says := a.localNetworkSays(h.Target, l.UpdateFailed); says != "" {
+			failed := l.UpdateFailed
+			if live := a.remEnvsState().live[h.ID]; live != nil {
+				failed += "\n" + live.UpdateSaid
+			}
+			if says := a.localNetworkSays(h.Target, failed); says != "" {
 				l.UpdateFailed = strings.TrimSuffix(l.UpdateFailed, ".") + says + "."
 			}
 			if live := a.remEnvsState().live[h.ID]; live != nil {

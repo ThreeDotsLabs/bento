@@ -3,13 +3,11 @@ package settingsview
 import (
 	"fmt"
 	"image"
-	"io"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
-	"gioui.org/io/clipboard"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -280,21 +278,21 @@ func (u *SettingsView) sandboxState(gtx layout.Context, pane core.Pane, panel bo
 		st.GrantSince = gtx.Now
 	}
 	refused := u.State().PaneScriptsRefused(pane.ID)
-	var buttons, apart, after []layout.FlexChild
+	var after []layout.FlexChild
+	var ways []startWay
 	add := func(c *widget.Clickable, id, label string, primary bool) {
-		buttons = append(buttons, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.Button(gtx, c, id, label, primary)
-			})
-		}))
+		ways = append(ways, startWay{c: c, id: id, label: label, primary: primary})
+	}
+	rare := func(c *widget.Clickable, id, label string) {
+		ways = append(ways, startWay{c: c, id: id, label: label, rare: true})
+	}
+	move := func() {
+		if len(u.MoveOutItems(pane.ID)) > 0 {
+			ways = append(ways, startWay{draw: func(gtx layout.Context) layout.Dimensions { return u.MoveOutButton(gtx, pane.ID) }})
+		}
 	}
 	if ps.Log == "" {
 		ps.Log = pane.Starting.Log
-	}
-	logButton := func() {
-		if ps.Log != "" {
-			add(&st.ShowLog, "btn:sandbox-log", map[bool]string{false: "Show the Whole Log", true: "Hide the Log"}[st.LogOpen], false)
-		}
 	}
 	var children []layout.FlexChild
 	switch {
@@ -306,7 +304,7 @@ func (u *SettingsView) sandboxState(gtx layout.Context, pane core.Pane, panel bo
 			})
 		})
 	case ps.Phase == core.PhaseBlocked:
-		children = u.startHeader(pane, sp, wt, ps)
+		children = u.startHeader(pane, sp, wt, ps, panel)
 		if ps.VMDiskFull {
 			children = append(children, u.vmDiskFix(gtx, &st.Disk, sp, pane)...)
 		}
@@ -321,64 +319,62 @@ func (u *SettingsView) sandboxState(gtx layout.Context, pane core.Pane, panel bo
 			add(&st.Engine, "btn:sandbox-open-engine", "Start "+ps.EngineDown, true)
 		}
 		fixFirst, openFirst := stopPrimary(stop)
+		openFirst = openFirst || stop == nil && imageStepFailed(ps)
+		updateFirst := ps.ServerOlder != "" && failedAtServer(ps.Steps)
 		if r := ps.VMRestart; r != nil {
 			add(&st.VMRestart, "btn:vm-restart-for", vmRestartLabel(vmOthers(sp, pane.ID)), true)
 			if r.AsIs {
 				add(&st.VMAsIs, "btn:vm-start-as-is", vmAsIsLabel(*r), false)
 			}
 		} else if !ps.DiskFull {
-			add(&st.Retry, "btn:sandbox-retry", "Try Again", ps.EngineDown == "" && !ps.VMDiskFull && !fixFirst && !openFirst)
+			label := "Try Again"
+			if ps.StartCancelled() {
+				label = "Start It"
+			}
+			add(&st.Retry, "btn:sandbox-retry", label, ps.EngineDown == "" && !ps.VMDiskFull && !fixFirst && !openFirst && !pane.StartErrorWaits && !updateFirst)
 		}
 		if ps.ServerOlder != "" {
 			name := string(wt.RemEnv)
 			if h, ok := u.State().RemEnv(wt.RemEnv); ok {
 				name = h.Name
 			}
-			add(&st.RemEnvUpdate, "btn:remenv-start-update:"+string(pane.ID), core.UpdateRemEnvLabel(name), false)
+			add(&st.RemEnvUpdate, "btn:remenv-start-update:"+string(pane.ID), core.UpdateRemEnvLabel(name), updateFirst)
+		}
+		switch {
+		case pane.StartErrorWaits:
+			add(&st.Settings, "btn:sandbox-show-waits", "Show…", true)
+		case atImage:
+			add(&st.Settings, "btn:sandbox-open-image", "Open Image and Tools", openFirst)
+		}
+		if ps.Row != "" && !atImage && !pane.StartErrorWaits {
+			add(&st.Settings, "btn:sandbox-settings", "Space Settings…", false)
+		}
+		if ps.VMDiskEarly {
+			add(&st.Disk.Cont, "btn:vm-continue-full", "Continue Anyway", false)
 		}
 		if agentPane {
-			buttons = append(buttons, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				d := u.MoveOutButton(gtx, pane.ID)
-				if d.Size.X > 0 {
-					d.Size.X += gtx.Dp(8)
-				}
-				return d
-			}))
+			move()
 		}
 		if agentPane && u.StartOutShown(pane.ID) {
 			if st.EditRetry.Clicked(gtx) {
 				u.CancelStartSheet(pane.ID)
 			}
-			add(&st.EditRetry, "btn:start-edit-retry:"+string(pane.ID), core.EditAndRetryLabel, false)
+			rare(&st.EditRetry, "btn:start-edit-retry:"+string(pane.ID), core.EditAndRetryLabel)
 		}
-		if ps.VMDiskEarly {
-			add(&st.Disk.Cont, "btn:vm-continue-full", "Continue Anyway", false)
-		}
-		logButton()
-		if pane.StartErrorWaits {
-			add(&st.Settings, "btn:sandbox-show-waits", "Show…", false)
-		} else if atImage {
-			add(&st.Settings, "btn:sandbox-open-image", "Open Image and Tools", openFirst)
-		} else {
-			add(&st.Settings, "btn:sandbox-settings", "Space Settings…", false)
+		if !pane.StartErrorWaits && !atImage && ps.Row == "" {
+			rare(&st.Settings, "btn:sandbox-settings", "Space Settings…")
 		}
 		if agentPane {
-			add(&st.Info, "btn:start-get-info:"+string(pane.ID), strings.TrimSpace("Get Info  "+u.Hint(keymap.AgentInfo)), false)
+			rare(&st.Info, "btn:start-get-info:"+string(pane.ID), strings.TrimSpace("Get Info  "+u.Hint(keymap.AgentInfo)))
 		}
 		if agentPane && u.State().WorktreePlace(wt).SandboxFixedWhy() == "" {
-			others := buttons
-			buttons = nil
-			add(&st.Anyway, "btn:sandbox-start-anyway", "Start Without a Sandbox, This Once", false)
+			rare(&st.Anyway, "btn:sandbox-start-anyway", "Start Without a Sandbox, This Once")
 			if _, ok := u.State().AgentForPane(pane.ID); ok {
-				add(&st.AnywayKeep, "btn:sandbox-start-without", "Start Without a Sandbox…", false)
+				rare(&st.AnywayKeep, "btn:sandbox-start-without", "Start Without a Sandbox…")
 			}
-			apart = append([]layout.FlexChild{layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
-			})}, buttons...)
-			buttons = others
 		}
 	default:
-		children = u.startHeader(pane, sp, wt, ps)
+		children = u.startHeader(pane, sp, wt, ps, panel)
 		children = append(children, u.startMovedLine(gtx, pane, &st.MovedUndo)...)
 		if heldRetry(pane, gtx.Now) {
 			add(&st.HeldRetry, "btn:start-retry:"+string(pane.ID), "Try Again", true)
@@ -386,13 +382,7 @@ func (u *SettingsView) sandboxState(gtx layout.Context, pane core.Pane, panel bo
 		startOut := agentPane && u.StartOutShown(pane.ID)
 		if startOut {
 			add(&st.StartCancel, "btn:start-cancel:"+string(pane.ID), "Cancel", false)
-			buttons = append(buttons, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				d := u.MoveOutButton(gtx, pane.ID)
-				if d.Size.X > 0 {
-					d.Size.X += gtx.Dp(8)
-				}
-				return d
-			}))
+			move()
 		}
 		if pane.Starting.WaitsItsTurn() {
 			add(&st.StartNow, "btn:start-now", "Start Now", true)
@@ -415,30 +405,19 @@ func (u *SettingsView) sandboxState(gtx layout.Context, pane core.Pane, panel bo
 				add(&st.RemEnvCancel, "btn:remenv-start-cancel:"+string(pane.ID), "Cancel", false)
 			}
 			add(&st.RemEnvTryNow, "btn:remenv-start-try-now:"+string(pane.ID), "Try Now", false)
-		} else {
-			logButton()
+		} else if ps.Log != "" {
+			add(&st.ShowLog, "btn:sandbox-log", map[bool]string{false: "Show the Whole Log", true: "Hide the Log"}[st.LogOpen], false)
 		}
 		if (ps.Phase == core.PhasePreparing || ps.Phase == core.PhaseBuilding) && !startOut {
 			add(&st.Cancel, "btn:sandbox-cancel", "Cancel", false)
 		}
 	}
 	children = append(children, kit.Vspace(14), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, buttons...)
+		return u.startWaysRow(gtx, pane.ID, ways)
 	}))
-	if len(apart) > 0 {
-		children = append(children, kit.Vspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, apart...)
-		}))
-	}
 	children = append(children, after...)
 	if st.LogOpen && ps.Log != "" {
-		children = append(children, kit.Vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Max.Y = gtx.Dp(300)
-			lines := strings.Split(ps.Log, "\n")
-			return u.Lines(gtx, &st.LogList, len(lines), func(gtx layout.Context, i int) layout.Dimensions {
-				return u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, lines[i]).Layout(gtx)
-			})
-		}))
+		children = append(children, kit.Vspace(10), u.startLogBox(st, string(pane.ID), ps.Log))
 	}
 	inset := layout.UniformInset(24)
 	if panel {
@@ -456,7 +435,8 @@ func (u *SettingsView) sandboxState(gtx layout.Context, pane core.Pane, panel bo
 		return listAnchor(gtx, body)
 	}
 	return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(760))
+		gtx = kit.OnPane(gtx)
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(startCardMost))
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return body(gtx)
 	})
@@ -469,8 +449,8 @@ func heldRetry(pane core.Pane, now time.Time) bool {
 	return core.StartWhenOf(StartSteps(pane), startBegan(pane), now).Held
 }
 
-func (u *SettingsView) startHeader(pane core.Pane, sp core.Space, wt core.Worktree, ps core.PaneSandbox) []layout.FlexChild {
-	blocked := ps.Phase == core.PhaseBlocked
+func (u *SettingsView) startHeader(pane core.Pane, sp core.Space, wt core.Worktree, ps core.PaneSandbox, onToast bool) []layout.FlexChild {
+	blocked, cancelled := ps.Phase == core.PhaseBlocked, ps.StartCancelled()
 	agentName := u.StartAgentName(pane)
 	host, moved := u.remEnvMove(pane, wt)
 	title := "Starting " + agentName
@@ -482,7 +462,11 @@ func (u *SettingsView) startHeader(pane core.Pane, sp core.Space, wt core.Worktr
 	case pane.Starting.Active() && pane.Starting.Resume && pane.Saved && !moved:
 		title = "Resuming " + agentName
 	}
-	if uiview.PaneSandboxed(pane) {
+	signIn := !blocked && pane.Starting.Active() && pane.Starting.SignIn != nil
+	if signIn {
+		title = agentName + " waits for you to sign in"
+	}
+	if uiview.PaneSandboxed(pane) && !signIn {
 		title += " in " + ps.Type.Name()
 	}
 	if host != "" {
@@ -514,7 +498,7 @@ func (u *SettingsView) startHeader(pane core.Pane, sp core.Space, wt core.Worktr
 	colour := theme.Text
 	raw := ""
 	if blocked {
-		title, colour = ps.Problem, SbRed()
+		title = ps.Problem
 		if head, ok := failedHeadline(ps.Steps, agentName); ok {
 			title, raw = head, ps.Problem
 			said := failedSaid(ps.Steps)
@@ -529,6 +513,9 @@ func (u *SettingsView) startHeader(pane core.Pane, sp core.Space, wt core.Worktr
 				}
 			}
 		}
+	}
+	if cancelled {
+		title, raw = "You cancelled the start", ""
 	}
 	tab := u.SandboxTabOf(pane.ID)
 	stop := ps.Stop
@@ -555,33 +542,25 @@ func (u *SettingsView) startHeader(pane core.Pane, sp core.Space, wt core.Worktr
 	if !blocked && pane.Starting.Active() && pane.Starting.Try == 2 {
 		try, say = "second try", pane.Starting.Retry
 	}
-	sub := sp.Name + " · " + wt.DisplayName()
+	sub := "In " + sp.Name + " / " + wt.DisplayName()
 	if moved && pane.Fork.From != "" {
-		sub += " · a copy of " + pane.Fork.From
+		sub += ", a copy of " + pane.Fork.From
 	}
 	if blocked {
-		sub = "bento never falls back to no sandbox by itself."
-		if !ps.Began.IsZero() {
-			if last := lastEnd(ps); !last.IsZero() && last.Sub(ps.Began) >= time.Second {
-				sub = "after " + ClockText(last.Sub(ps.Began)) + " · " + sub
-			}
-		}
+		sub = u.stoppedStartWords(pane, wt, ps, agentName)
 	}
 	if !blocked && pane.Starting.Active() && pane.Starting.Wake && !u.WakeBoxOpen(pane.ID, false) {
 		name := "the agent"
 		if ag, ok := u.State().AgentForPane(pane.ID); ok {
 			name = core.AgentKindOfName(ag.Name).Name()
 		}
-		sub += " · type now, " + name + " gets it once it's up"
+		sub += ". Type now: " + name + " gets it once it's up"
 	}
 	headRight := func(gtx layout.Context, size unit.Sp) layout.Dimensions {
-		if blocked || began.IsZero() {
+		if blocked || signIn || began.IsZero() {
 			return layout.Dimensions{}
 		}
-		face := theme.FontMono
-		if size != theme.TextSize {
-			face = theme.FontUI
-		}
+		face := theme.Digits(theme.FontUI)
 		if when := core.StartWhenOf(steps, began, gtx.Now); when.Right != "" {
 			colour := theme.Text
 			if when.Held {
@@ -600,7 +579,7 @@ func (u *SettingsView) startHeader(pane core.Pane, sp core.Space, wt core.Worktr
 	out := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			narrow = gtx.Constraints.Max.X < gtx.Dp(narrowHead)
-			return u.startHeadRow("sandbox-state:"+string(pane.ID), blocked, title, colour, func(gtx layout.Context) layout.Dimensions {
+			return u.startHeadRow("sandbox-state:"+string(pane.ID), startMarkOf(blocked, cancelled, signIn), title, colour, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if try == "" {
@@ -637,17 +616,6 @@ func (u *SettingsView) startHeader(pane core.Pane, sp core.Space, wt core.Worktr
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if raw == "" {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Left: 28, Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, raw)
-				l.MaxLines = 3
-				id := "sandbox-problem:" + string(pane.ID)
-				return u.Tipped(gtx, "tooltip:"+id, raw, u.Area(id, l.Layout))
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if !blocked || ps.ServerOlder == "" {
 				return layout.Dimensions{}
 			}
@@ -681,6 +649,12 @@ func (u *SettingsView) startHeader(pane core.Pane, sp core.Space, wt core.Worktr
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if raw == "" {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Left: 28, Top: 12, Bottom: 2}.Layout(gtx, u.programSaid("sandbox-problem:"+string(pane.ID), raw))
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if stop == nil {
 				return layout.Dimensions{}
 			}
@@ -688,6 +662,7 @@ func (u *SettingsView) startHeader(pane core.Pane, sp core.Space, wt core.Worktr
 				return u.stopFixes(gtx, pane, tab, *stop)
 			})
 		}),
+		u.startLogLinkOf(tab, blocked && ps.Log != ""),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if pane.NoEffort == "" || blocked {
 				return layout.Dimensions{}
@@ -703,6 +678,13 @@ func (u *SettingsView) startHeader(pane core.Pane, sp core.Space, wt core.Worktr
 		}))
 	}
 	stopped := pane.Starting.Waits
+	if cancelled {
+		steps = nil
+	}
+	if blocked && len(steps) == 1 && steps[0].Output == "" && steps[0].Detail == "" {
+		steps = nil
+	}
+	var rows []layout.FlexChild
 	for _, step := range steps {
 		var running []core.RunningLine
 		if step.State == core.StepNow && runsUnder(step.Name) {
@@ -715,7 +697,7 @@ func (u *SettingsView) startHeader(pane core.Pane, sp core.Space, wt core.Worktr
 		if blocked && step.State == core.StepFailed && step.Output == title {
 			step.Output = ""
 		}
-		out = append(out, layout.Rigid(u.startStepRow(step, agentName, running, after, startHold{pane: pane.ID, facts: pane.StartHold, steps: steps, began: began})))
+		rows = append(rows, layout.Rigid(u.startStepRow(step, agentName, running, after, startHold{pane: pane.ID, facts: pane.StartHold, steps: steps, began: began})))
 		if step.State == core.StepNow && stopped != "" {
 			words := stopped + " stopped answering. bento tries again, from where it stopped."
 			if pane.Starting.WaitsFirst {
@@ -726,13 +708,15 @@ func (u *SettingsView) startHeader(pane core.Pane, sp core.Space, wt core.Worktr
 				words += " " + strings.ToUpper(down[:1]) + down[1:] + "."
 				u.WakeAt(u.Now().Add(time.Second))
 			}
-			out = append(out, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 28, Bottom: 4}.Layout(gtx, kit.LabelledBox("start-step-stopped:"+step.Name, u.Label(theme.FontUI, theme.TextSizeSmall, uiview.SbAmber(), words).Layout))
 			}))
 			stopped = ""
 		}
 	}
+	out = append(out, startStepsBox(rows, onToast))
 	switch {
+	case cancelled:
 	case pane.Started != nil && blocked:
 		key := "start:" + string(pane.ID)
 		out = append(out, kit.Vspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -759,7 +743,7 @@ func (u *SettingsView) startCommandLine(pane core.Pane) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: 28}.Layout(gtx, kit.LabelledBox("start-command:"+string(pane.ID), func(gtx layout.Context) layout.Dimensions {
 			children := []layout.FlexChild{
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, CommandSummary(pane)+" · ").Layout),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, CommandSummary(pane)+".  ").Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.Link(gtx, &st.Info, "btn:start-get-info:"+string(pane.ID), "Get Info")
 				}),
@@ -770,6 +754,32 @@ func (u *SettingsView) startCommandLine(pane core.Pane) layout.Widget {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, children...)
 		}))
 	}
+}
+
+func (u *SettingsView) stoppedStartWords(pane core.Pane, wt core.Worktree, ps core.PaneSandbox, agentName string) string {
+	ran := time.Duration(0)
+	if last := lastEnd(ps); !ps.Began.IsZero() && !last.IsZero() {
+		ran = last.Sub(ps.Began)
+	}
+	var said []string
+	if ran >= time.Second {
+		word := "Stopped after "
+		if ps.StartCancelled() {
+			word = "It had run for "
+		}
+		said = append(said, word+ClockText(ran)+".")
+	}
+	switch {
+	case ps.StartCancelled():
+		words := "Start it when you like."
+		if ag, ok := u.State().AgentForPane(pane.ID); ok && len(ag.Outbox) > 0 {
+			words = agentName + " keeps its task."
+		}
+		said = append(said, words)
+	case pane.Kind == core.PaneAgent && u.State().WorktreePlace(wt).SandboxFixedWhy() == "":
+		said = append(said, "bento never falls back to no sandbox by itself.")
+	}
+	return strings.Join(said, " ")
 }
 
 func StartSteps(pane core.Pane) []core.StartStep {
@@ -798,7 +808,7 @@ func startBegan(pane core.Pane) time.Time {
 
 func runsUnder(name string) bool {
 	switch name {
-	case core.StepClaudeStarting, core.StepOpening, core.StepFirstScreen, stepAgent:
+	case core.StepClaudeStarting, core.StepOpening, core.StepFirstScreen, core.StepAgent:
 		return true
 	}
 	return false
@@ -836,20 +846,17 @@ func (u *SettingsView) startSubLine(gtx layout.Context, pane core.ID, sub string
 		return l.Layout(gtx)
 	}
 	when := core.StartWhenOf(steps, began, gtx.Now)
-	if when.NoForecast && gtx.Now.Sub(began) >= core.WaitShownAfter {
-		l.Text += " · first start here: no forecast yet"
-	}
 	if when.Right == "" {
 		return u.cutSubLine(gtx, "start-sub:"+string(pane), l.Text)
 	}
 	l.MaxLines = 1
-	soFar := " · " + ClockText(gtx.Now.Sub(began)) + " so far"
+	soFar := ", " + ClockText(gtx.Now.Sub(began)) + " so far"
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = 0
 			return l.Layout(gtx)
 		}),
-		layout.Rigid(kit.LabelledBox("start-clock:"+string(pane), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, soFar).Layout)),
+		layout.Rigid(kit.LabelledBox("start-clock:"+string(pane), u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, soFar).Layout)),
 	)
 }
 
@@ -864,7 +871,7 @@ func (u *SettingsView) startStepRow(step core.StartStep, agentName string, runni
 		var clock string
 		switch step.State {
 		case core.StepDone:
-			mark = uiview.SbIcon(u.SbIcons().Check, uiview.SbGreen(), 14)
+			mark = startStepMark(kit.StepDone)
 			if hold.full && step.Took >= 50*time.Millisecond || step.Took >= DoneTimeFrom {
 				clock = core.DoneWords(step)
 			}
@@ -875,7 +882,7 @@ func (u *SettingsView) startStepRow(step core.StartStep, agentName string, runni
 			mark, font = u.Spinner(theme.Accent), theme.FontUIBold
 			clock = ClockText(gtx.Now.Sub(step.Began))
 		case core.StepFailed:
-			mark, nameColour, font = uiview.SbIcon(u.SbIcons().Cross, SbRed(), 14), SbRed(), theme.FontUIBold
+			mark, font = startStepMark(kit.StepFailed), theme.FontUIBold
 			if step.Took > 0 {
 				clock = durationText(step.Took)
 			}
@@ -883,13 +890,13 @@ func (u *SettingsView) startStepRow(step core.StartStep, agentName string, runni
 			mark = u.Label(theme.FontUIBold, theme.TextSize, uiview.SbAmber(), "•").Layout
 			font = theme.FontUIBold
 			if step.Detail == "" {
-				step.Detail = "· waits for you"
+				step.Detail = "waits for you"
 			}
 		case core.StepNotHere:
-			mark = u.Label(theme.FontUI, theme.TextSize, theme.TextFaint, "–").Layout
+			mark = startStepMark(kit.StepSkipped)
 			nameColour = theme.TextDim
 		default:
-			mark, nameColour = u.hollowMark, theme.TextDim
+			mark, nameColour = startStepMark(kit.StepToCome), theme.TextDim
 			if hold.full {
 				clock = core.ToComeWords(step)
 			} else {
@@ -901,8 +908,7 @@ func (u *SettingsView) startStepRow(step core.StartStep, agentName string, runni
 			detail = "until " + agentDisplay(agentName) + " draws"
 		}
 		if step.Total > 0 {
-			detail = strings.TrimSpace(detail + fmt.Sprintf(" · step %d of %d", step.Done, step.Total))
-			detail = strings.TrimPrefix(detail, "· ")
+			detail = strings.TrimPrefix(detail+fmt.Sprintf(", step %d of %d", step.Done, step.Total), ", ")
 		}
 		detail += after
 		detailInk := theme.TextDim
@@ -921,9 +927,17 @@ func (u *SettingsView) startStepRow(step core.StartStep, agentName string, runni
 								return layout.Center.Layout(gtx, mark)
 							})
 						}),
-						layout.Rigid(u.Label(font, theme.TextSize, nameColour, startStepName(step.Name, agentName)).Layout),
+						layout.Rigid(u.Label(font, theme.TextSize, nameColour, core.StartStepWords(step.Name, agentName)).Layout),
 						kit.Hspace(8),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							if step.State == core.StepWaitsForYou && step.SignIn && hold.pane != "" {
+								gtx.Constraints.Min.X = 0
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, detailInk, detail).Layout),
+									kit.Hspace(theme.Pad),
+									layout.Rigid(u.signInForStartButton(hold.pane)),
+								)
+							}
 							if step.State == core.StepNow && !hold.full && rowWidth < gtx.Dp(narrowHead) {
 								l := u.Label(theme.FontUI, theme.TextSizeSmall, detailInk, detail)
 								l.MaxLines = 1
@@ -934,13 +948,7 @@ func (u *SettingsView) startStepRow(step core.StartStep, agentName string, runni
 							}
 							return u.Label(theme.FontUI, theme.TextSizeSmall, detailInk, detail).Layout(gtx)
 						}),
-						layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, clock).Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if step.State != core.StepWaitsForYou || !step.SignIn || hold.pane == "" {
-								return layout.Dimensions{}
-							}
-							return layout.Inset{Left: 8}.Layout(gtx, u.signInForStartButton(hold.pane))
-						}),
+						layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeNote, theme.TextDim, clock).Layout),
 					)
 				}),
 			}
@@ -967,14 +975,20 @@ func (u *SettingsView) startStepRow(step core.StartStep, agentName string, runni
 				}))
 			}
 			if step.Output != "" && step.Output != detail && (step.State == core.StepNow || step.State == core.StepFailed) {
-				rows = append(rows, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, step.Output)
-					l.MaxLines = startStepOutputLines
-					id := "start-step-output:" + step.Name
-					return layout.Inset{Left: 28}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.Tipped(gtx, "tooltip:"+id, step.Output, kit.LabelledBox(id, l.Layout))
-					})
-				}))
+				id := "start-step-output:" + step.Name
+				if step.State == core.StepFailed {
+					rows = append(rows, kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: 28, Bottom: 4}.Layout(gtx, u.programSaid(id, step.Output))
+					}))
+				} else {
+					rows = append(rows, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, step.Output)
+						l.MaxLines = startStepOutputLines
+						return layout.Inset{Left: 28}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return u.Tipped(gtx, "tooltip:"+id, step.Output, kit.LabelledBox(id, l.Layout))
+						})
+					}))
+				}
 			}
 			if step.State == core.StepNow {
 				waits := core.ShownWaits(step.Waits, gtx.Now)
@@ -1032,7 +1046,7 @@ func (u *SettingsView) runningBox(lines []core.RunningLine) layout.Widget {
 										return lb.Layout(gtx)
 									}),
 									kit.Hspace(12),
-									layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, clock).Layout),
+									layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, clock).Layout),
 								)
 							})))
 						}
@@ -1052,22 +1066,6 @@ func startWhat(p core.Pane) string {
 		return "the commit"
 	}
 	return "a shell"
-}
-
-func stepName(name string) string {
-	switch name {
-	case "Services":
-		return "Services on your Mac"
-	case "Profile":
-		return "The Mac sandbox's rules"
-	case "Git":
-		return "Worktree"
-	case "Tools":
-		return "The space's tools"
-	case core.StepWaiting:
-		return "Waiting for its turn"
-	}
-	return name
 }
 
 func failedSaid(steps []core.StartStep) string {
@@ -1112,23 +1110,9 @@ func failedHeadline(steps []core.StartStep, agentName string) (string, bool) {
 		if st.State != core.StepFailed {
 			continue
 		}
-		var head string
-		switch st.Name {
-		case "Image":
-			head = "The image isn't ready"
-			if st.Total > 0 {
-				head = "The image didn't build"
-			}
-		case "Services":
-			head = "The services on your Mac didn't start"
-		case "Tools":
-			head = "The space's tools aren't ready"
-		case core.StepContainerStarting:
-			head = "The container didn't start"
-		case core.StepClaudeStarting:
-			head = agentDisplay(agentName) + " didn't start"
-		default:
-			head = startStepName(st.Name, agentName) + " failed"
+		head := core.StartStepFailed(st.Name, agentName)
+		if st.Name == "Image" && st.Total > 0 {
+			head = "The image didn't build"
 		}
 		if st.Total > 0 {
 			head += fmt.Sprintf(": step %d of %d failed", st.Done, st.Total)
@@ -1136,16 +1120,6 @@ func failedHeadline(steps []core.StartStep, agentName string) (string, bool) {
 		return head, true
 	}
 	return "", false
-}
-
-func startStepName(name, agentName string) string {
-	if name == stepAgent {
-		return agentName
-	}
-	if name == core.StepClaudeStarting {
-		return agentDisplay(agentName) + " starting"
-	}
-	return stepName(name)
 }
 
 func agentDisplay(agentName string) string {
@@ -1190,46 +1164,28 @@ func countWord(n int) string {
 	return strconv.Itoa(n)
 }
 
-func (u *SettingsView) hollowMark(gtx layout.Context) layout.Dimensions {
-	d := gtx.Dp(12)
-	u.Strokes.Ellipse(gtx, image.Pt(d, d), float32(gtx.Dp(1.5)), theme.TextFaint)
-	return layout.Dimensions{Size: image.Pt(d, d)}
+func startStepMark(m kit.StepMark) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions { return kit.DrawStepMark(gtx, m, kit.StepMarkSize) }
 }
+
+func (u *SettingsView) programSaid(id, raw string) layout.Widget {
+	by, line, ok := strings.Cut(raw, " said: ")
+	if !ok || strings.ContainsAny(by, " \n") {
+		by, line = "", raw
+	}
+	l := u.SaidLine(line, startSaidLines)
+	return func(gtx layout.Context) layout.Dimensions {
+		return u.Tipped(gtx, "tooltip:"+id, raw, func(gtx layout.Context) layout.Dimensions {
+			return u.TermBlock(gtx, kit.Term{ID: id, By: by, Lines: l.Layout})
+		})
+	}
+}
+
+const startSaidLines = 6
 
 func (u *SettingsView) Lines(gtx layout.Context, l *widget.List, n int, row layout.ListElement) layout.Dimensions {
 	l.Axis = layout.Vertical
 	return u.MaterialList(gtx, l, n, row)
-}
-
-func (u *SettingsView) OpenSandboxPlan(spaceID, worktreeID core.ID) {
-	text := "Start an agent in this worktree to see the exact container bento asks for."
-	if u.Sandbox() != nil {
-		if t := u.Sandbox().SandboxPlanText(spaceID, worktreeID); t != "" {
-			text = t
-		}
-	}
-	u.SetDialog(u.NewDialog(uiview.DialogSandboxPlan, spaceID))
-	u.ShownDialog().SetPlanText(text)
-}
-
-func (u *SettingsView) SandboxPlanBody(gtx layout.Context) layout.Dimensions {
-	d := u.ShownDialog()
-	if d.CopyPlan().Clicked(gtx) {
-		gtx.Execute(clipboard.WriteCmd{Type: "text/plain", Data: io.NopCloser(strings.NewReader(d.PlanText()))})
-	}
-	lines := strings.Split(strings.TrimRight(d.PlanText(), "\n"), "\n")
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y-gtx.Dp(140), gtx.Dp(520))
-			return u.Lines(gtx, d.SandboxList(), len(lines), func(gtx layout.Context, i int) layout.Dimensions {
-				return u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, lines[i]).Layout(gtx)
-			})
-		}),
-		kit.Vspace(10),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.Button(gtx, d.CopyPlan(), "btn:sandbox-plan-copy", "Copy", false)
-		}),
-	)
 }
 
 func MemoryText(mb int) string {
@@ -1284,6 +1240,10 @@ func (u *SettingsView) TabStartNote(gtx layout.Context, tab core.Tab) layout.Dim
 			u.WakeAt(st.Began.Add(uiview.StartQuietFor))
 			return layout.Dimensions{}
 		}
+		if st.SignIn != nil {
+			text, colour = "Waits for sign-in", uiview.SbAmber()
+			break
+		}
 		text = "Starting"
 		switch {
 		case st.Wake:
@@ -1313,12 +1273,14 @@ func (u *SettingsView) TabStartNote(gtx layout.Context, tab core.Tab) layout.Dim
 		text, colour = "Not attached", SbRed()
 	case pane.StartErrorWaits:
 		text, colour = "Needs your review", uiview.SbAmber()
+	case ps.StartCancelled():
+		text = "Cancelled"
 	case uiview.StartStopped(pane):
 		text, colour = "Didn't start", SbRed()
 	default:
 		return layout.Dimensions{}
 	}
-	return layout.Inset{Left: 6}.Layout(gtx, kit.LabelledBox("tab-starting:"+string(pane.ID), u.Label(theme.FontUI, theme.TextSizeSmall, colour, text).Layout))
+	return layout.Inset{Left: 6}.Layout(gtx, kit.LabelledBox("tab-starting:"+string(pane.ID), u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, colour, text).Layout))
 }
 
 func (u *SettingsView) tabAccount(paneID core.ID) (core.Account, bool) {
@@ -1327,6 +1289,15 @@ func (u *SettingsView) tabAccount(paneID core.ID) (core.Account, bool) {
 		return core.Account{}, false
 	}
 	return u.State().PaneAccount(paneID)
+}
+
+func imageStepFailed(ps core.PaneSandbox) bool {
+	for _, s := range slices.Backward(ps.Steps) {
+		if s.State == core.StepFailed {
+			return s.Name == "Image" && s.Total > 0 || s.Name == "Tools"
+		}
+	}
+	return false
 }
 
 func failedAtImage(ps core.PaneSandbox) bool {
@@ -1397,8 +1368,6 @@ func moveStepsDone(pc core.PendingContinue) []core.StartStep {
 	return out
 }
 
-const stepAgent = "agent"
-
 func oneAgentStep(steps []core.StartStep) []core.StartStep {
 	out := make([]core.StartStep, 0, len(steps))
 	at := -1
@@ -1411,7 +1380,7 @@ func oneAgentStep(steps []core.StartStep) []core.StartStep {
 		}
 		if at < 0 {
 			at = len(out)
-			s.Name = stepAgent
+			s.Name = core.StepAgent
 			out = append(out, s)
 			continue
 		}

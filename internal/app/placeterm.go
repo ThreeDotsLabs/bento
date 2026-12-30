@@ -45,6 +45,7 @@ func (a *App) startCommandOnMac(paneID core.ID, dir, command string, env []strin
 	cols, rows := a.startSize(paneID)
 	s, err := a.StartTerminal(term.Options{Command: a.loginShell(), Args: []string{"-lc", command}, Dir: dirOrHome(a.Files, dir), Cols: cols, Rows: rows, Env: env, OnOutput: a.OnOutput})
 	if err != nil {
+		a.lookDidntStart(paneID, err)
 		return nil
 	}
 	a.sessions.put(paneID, &session{term: s, started: a.now()})

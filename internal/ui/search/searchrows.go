@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -25,11 +26,9 @@ import (
 )
 
 const (
-	SearchCommandRow     unit.Dp = 32
-	SearchCommandTaskRow unit.Dp = 52
-	SearchRowIcon        unit.Dp = 7
-	SearchRowIndent      unit.Dp = 20
-	SearchKeyColumn      unit.Dp = 28
+	SearchTwoLineRow unit.Dp = 48
+	SearchIconSlot   unit.Dp = 18
+	SearchKeyColumn  unit.Dp = 28
 )
 
 const QueryPartMax = 1 << 20
@@ -73,8 +72,35 @@ func QueryChip(kind string) (color.NRGBA, bool) {
 		return theme.Selected, true
 	case localcmd.SpanWorktree, localcmd.SpanBase:
 		return theme.DiffAddSel, true
+	case localcmd.SpanPick:
+		return theme.Pick, true
 	}
 	return color.NRGBA{}, false
+}
+
+func MarkPads(parts []QueryPart, i int) (left, right float32) {
+	marked := func(k int) bool {
+		if k < 0 || k >= len(parts) {
+			return false
+		}
+		_, ok := QueryChip(parts[k].Kind)
+		return ok
+	}
+	near := func(step int) bool {
+		if marked(i + step) {
+			return true
+		}
+		k := i + step
+		return k >= 0 && k < len(parts) && parts[k].Text == " " && marked(k+step)
+	}
+	left, right = 3, 3
+	if near(-1) {
+		left = 1
+	}
+	if near(1) {
+		right = 1
+	}
+	return left, right
 }
 
 func QueryInk(kind string) color.NRGBA {
@@ -83,6 +109,8 @@ func QueryInk(kind string) color.NRGBA {
 		return theme.Accent
 	case localcmd.SpanTask, localcmd.SpanAge:
 		return theme.TextDim
+	case localcmd.SpanPick:
+		return theme.PickText
 	}
 	return theme.Text
 }
@@ -114,16 +142,17 @@ func (u *Search) SearchQuery(gtx layout.Context) layout.Dimensions {
 		call := macro.Stop()
 		defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
 		var regions []widget.Region
-		for _, part := range parts {
+		for i, part := range parts {
 			fill, ok := QueryChip(part.Kind)
 			if !ok {
 				continue
 			}
+			left, right := MarkPads(parts, i)
 			regions = p.Query.Regions(part.From, part.To, regions)
 			for _, r := range regions {
 				b := r.Bounds
-				b.Min.X -= gtx.Dp(3)
-				b.Max.X += gtx.Dp(3)
+				b.Min.X -= gtx.Dp(unit.Dp(left))
+				b.Max.X += gtx.Dp(unit.Dp(right))
 				kit.FillRoundRectAt(gtx, b, fill, gtx.Dp(3))
 			}
 		}
@@ -168,35 +197,40 @@ func (u *Search) SearchQueryCaret(gtx layout.Context) {
 
 func (u *Search) SearchFirstPick() {
 	p := u.SearchRef()
-	if len(p.Results) == 0 {
-		return
-	}
-	switch p.Results[0].Id {
-	case "command:set-list":
-		if len(p.Results) > 1 {
-			p.Selected = 1
-		}
-	case "command:agents":
-		if len(p.Results) > 1 && p.Results[1].Agent != nil {
-			p.Selected = 1
-		}
-	case "command:not-run":
-		for i, it := range p.Results {
-			if it.Id == "action:ask-concierge-text" {
-				p.Selected = i
-			}
+	p.Selected = FirstPick(p.Results)
+}
+
+func FirstPick(rows []SearchItem) int {
+	refused := false
+	for i, it := range rows {
+		switch {
+		case !Runs(it):
+			refused = refused || it.Id != "command:set-list"
+		case refused && it.Kind == SearchCommand:
+		case it.Id == "command:agents" && i+1 < len(rows) && rows[i+1].Agent != nil:
+			return i + 1
+		default:
+			return i
 		}
 	}
+	return 0
+}
+
+func StepRow(rows []SearchItem, at, delta int) int {
+	n := len(rows)
+	for i := 1; i <= n; i++ {
+		if next := ((at+delta*i)%n + n) % n; Runs(rows[next]) {
+			return next
+		}
+	}
+	return at
 }
 
 func SearchRowHeight(it SearchItem) unit.Dp {
-	switch {
-	case it.Kind != SearchCommand || it.Agent != nil:
-		return theme.MenuRowHeight
-	case it.Task != "":
-		return SearchCommandTaskRow
+	if it.Kind == SearchCommand && it.Agent == nil && (len(it.Said) > 0 || it.Task != "" || it.Opens != "") {
+		return SearchTwoLineRow
 	}
-	return SearchCommandRow
+	return theme.MenuRowHeight
 }
 
 func (u *Search) SearchRow(gtx layout.Context, it SearchItem, selected bool) layout.Dimensions {
@@ -204,20 +238,36 @@ func (u *Search) SearchRow(gtx layout.Context, it SearchItem, selected bool) lay
 	if it.Agent != nil {
 		return u.SearchAgentRow(gtx, it)
 	}
+	if it.Kind == SearchHost {
+		return u.SearchHostRow(gtx, it)
+	}
 	return u.SearchCommandRow(gtx, it, selected)
 }
 
 func Runs(it SearchItem) bool {
 	switch it.Id {
-	case "command:problem", "command:not-run", "command:set-list":
+	case "command:problem", "command:not-run", "command:set-list", "command:more-titles":
+		return false
+	}
+	if strings.HasPrefix(it.Id, "command:problem:") {
 		return false
 	}
 	return it.Kind != SearchSetting || it.Setting == nil || it.Setting.Old != it.Setting.Value
 }
 
 func RowIcon(ic *widget.Icon, c color.NRGBA) layout.FlexChild {
+	return rowMark(func(gtx layout.Context) layout.Dimensions {
+		return kit.SmallIconColour(gtx, ic, theme.IconInline, kit.RowInk(gtx, c))
+	})
+}
+
+func rowMark(w layout.Widget) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return kit.SmallIconColour(gtx, ic, theme.IconInline, c)
+		return layout.Inset{Top: 1, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Dp(SearchIconSlot)
+			gtx.Constraints.Min.Y = 0
+			return layout.N.Layout(gtx, w)
+		})
 	})
 }
 
@@ -226,133 +276,247 @@ func (u *Search) SearchCommandRow(gtx layout.Context, it SearchItem, selected bo
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Keycap(gtx, k) })
 	}
 	note := func(s string) layout.FlexChild {
-		return layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, s).Layout)
+		return layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, kit.RowInk(gtx, theme.TextDim), s).Layout)
 	}
-	title := layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, theme.Text, it.Title).Layout)
+	title := layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, kit.RowWords(gtx), it.Title).Layout)
 	spring := layout.Flexed(1, layout.Spacer{}.Layout)
+	mark := RowIcon(u.Icons().Bolt, theme.Accent)
 	var line []layout.FlexChild
 	switch it.Id {
 	case "command:agents":
+		mark = RowIcon(u.Icons().Filter, theme.Accent)
 		fill := theme.Selected
 		if selected {
 			fill = theme.Popup
 		}
 		line = []layout.FlexChild{
-			RowIcon(u.Icons().Filter, theme.Accent), kit.Hspace(SearchRowIcon), title, spring,
+			title, spring,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Pill(gtx, fill, theme.Accent, it.Detail) }),
 			kit.Hspace(theme.Pad), note("in Agents"), kit.Hspace(theme.PadSmall), key("Tab"),
 		}
 	case "command:count":
-		line = []layout.FlexChild{RowIcon(u.Icons().Filter, theme.Accent), kit.Hspace(SearchRowIcon)}
+		mark = RowIcon(u.Icons().Filter, theme.Accent)
 		for _, c := range it.Counts {
 			line = append(line,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Dot(gtx, c.Status, false) }),
 				kit.Hspace(theme.PadSmall),
-				layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, theme.Text, fmt.Sprintf("%d", c.N)).Layout),
+				layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, kit.RowWords(gtx), fmt.Sprintf("%d", c.N)).Layout),
 				kit.Hspace(theme.PadSmall),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, AgentCountWord(c.Status, c.N)).Layout),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSize, kit.RowWords(gtx), AgentCountWord(c.Status, c.N)).Layout),
 				kit.Hspace(theme.Pad),
 			)
 		}
 		if len(it.Counts) == 0 {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, append(line, title)...)
+			line = append(line, title)
+			break
 		}
 		line = append(line, spring, note("show them"), kit.Hspace(theme.PadSmall), key(keymap.Spell("↩")))
 	case "command:not-run":
-		line = []layout.FlexChild{
-			RowIcon(u.Icons().Bolt, theme.TextFaint), kit.Hspace(SearchRowIcon),
-			title,
-		}
+		mark = RowIcon(u.Icons().Info, theme.TextDim)
+		line = []layout.FlexChild{title}
 	case "command:problem":
-		line = []layout.FlexChild{
-			RowIcon(u.Icons().Bolt, theme.TextFaint), kit.Hspace(SearchRowIcon), title, kit.Hspace(theme.Pad),
-			layout.Flexed(1, u.Label(theme.FontUI, theme.TextSize, theme.StatusColor(core.Blocked), it.Detail).Layout),
-		}
+		mark = RowIcon(u.Icons().Info, theme.TextDim)
+		line = []layout.FlexChild{layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, it.Title).Layout)}
+		line = append(line, u.CommandNames(it.Names)...)
+		line = append(line, layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, ":").Layout), kit.Hspace(6),
+			layout.Flexed(1, u.Area("search:command-why", u.Label(theme.FontUI, theme.TextSize, theme.Text, it.Detail).Layout)))
 	case "command:several":
-		line = []layout.FlexChild{
-			RowIcon(u.Icons().Bolt, theme.Accent), kit.Hspace(SearchRowIcon), title, spring,
-			note(it.Detail), kit.Hspace(theme.PadSmall), key(keymap.Spell("↩")),
-		}
+		line = []layout.FlexChild{title, spring, note(it.Detail), kit.Hspace(theme.PadSmall), key(keymap.Spell("↩"))}
 	default:
-		line = []layout.FlexChild{RowIcon(u.Icons().Bolt, theme.Accent), kit.Hspace(SearchRowIcon), title}
-		line = append(line, u.CommandNames(it.Names, true)...)
-		line = append(line, spring, key(keymap.Spell("↩")))
+		line = []layout.FlexChild{
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return u.commandWords(gtx, it, title) }),
+			kit.Hspace(theme.PadSmall), key(keymap.Spell("↩")),
+		}
+		if it.Right != "" {
+			line = append(line[:1], kit.Hspace(theme.Pad), note(it.Right))
+		}
 	}
 	first := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, line...)
 	}
-	if it.Task == "" {
-		return first(gtx)
+	second := u.commandSecond(gtx, it)
+	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, mark, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+		if len(second) == 0 {
+			return first(gtx)
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(first),
+			kit.Vspace(2),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, second...)
+			}),
+		)
+	}))
+}
+
+func (u *Search) commandWords(gtx layout.Context, it SearchItem, title layout.FlexChild) layout.Dimensions {
+	room := gtx.Constraints.Max.X
+	gtx.Constraints.Min.X = 0
+	names := append([]layout.FlexChild{title}, u.CommandNames(it.Names)...)
+	row := func(gtx layout.Context, children ...layout.FlexChild) layout.Dimensions {
+		dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, children...)
+		dims.Size.X = room
+		return dims
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(first),
-		kit.Vspace(theme.PadSmall),
+	said := it.Files != "" || slices.ContainsFunc(it.Uses, func(n CommandName) bool { return n.Kind == ChipUnread })
+	if said || slices.ContainsFunc(it.Names, func(n CommandName) bool { return n.Gives }) {
+		tail := u.CommandNames(it.Uses)
+		if it.Files != "" {
+			tail = append([]layout.FlexChild{kit.Hspace(theme.Pad), layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, kit.RowInk(gtx, theme.TextDim), it.Files).Layout)}, tail...)
+		}
+		return row(gtx, append([]layout.FlexChild{layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = 0
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, names...)
+		})}, tail...)...)
+	}
+	return row(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: theme.IconInline + SearchRowIcon}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-					layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeNote, theme.Text, "Task").Layout),
-					kit.Hspace(SearchRowIcon),
-					layout.Flexed(1, u.Area("search:command-task", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, it.Task).Layout)),
-				)
-			})
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, names...)
 		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.commandUses(gtx, it.Uses) }),
 	)
 }
 
-func (u *Search) CommandNames(names []CommandName, bright bool) []layout.FlexChild {
-	ink := theme.Text
-	if !bright {
-		ink = theme.TextDim
-	}
-	var out []layout.FlexChild
-	for _, n := range names {
-		if n.Before != "" {
-			out = append(out, kit.Hspace(SearchRowIcon), layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, n.Before).Layout))
+var usesGive = []string{"model", "program", "where"}
+
+func (u *Search) commandUses(gtx layout.Context, uses []CommandName) layout.Dimensions {
+	room := gtx.Constraints.Max.X
+	gtx.Constraints.Min = image.Point{}
+	gtx.Constraints.Max.X = QueryPartMax
+	draw := func(uses []CommandName) (op.CallOp, layout.Dimensions) {
+		m := op.Record(gtx.Ops)
+		children := []layout.FlexChild{kit.Hspace(theme.Pad)}
+		for i, n := range uses {
+			if i > 0 {
+				children = append(children, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, kit.RowInk(gtx, theme.TextDim), ", ").Layout))
+			}
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.startWord(gtx, n) }))
 		}
-		out = append(out, kit.Hspace(SearchRowIcon), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Background{}.Layout(gtx,
-				func(gtx layout.Context) layout.Dimensions {
-					tone := theme.Text
-					if n.Fresh {
-						tone = theme.StatusColor(core.Done)
-					}
-					kit.TagFace(gtx, gtx.Constraints.Min, tone)
-					return layout.Dimensions{Size: gtx.Constraints.Min}
-				},
-				func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: 7, Right: 7, Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						var in []layout.FlexChild
-						if n.Fresh {
-							in = append(in, layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.StatusColor(core.Done), "new").Layout), kit.Hspace(theme.PadSmall))
-						}
-						in = append(in, layout.Rigid(u.Label(theme.FontMono, theme.TextSizeMono, ink, n.Text).Layout))
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, in...)
-					})
-				},
-			)
-		}))
+		dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, children...)
+		return m.Stop(), dims
+	}
+	call, dims := draw(uses)
+	for _, what := range usesGive {
+		if dims.Size.X <= room {
+			break
+		}
+		uses = slices.DeleteFunc(slices.Clone(uses), func(n CommandName) bool { return n.What == what })
+		call, dims = draw(uses)
+	}
+	if len(uses) == 0 {
+		return layout.Dimensions{}
+	}
+	call.Add(gtx.Ops)
+	return dims
+}
+
+func (u *Search) commandSecond(gtx layout.Context, it SearchItem) []layout.FlexChild {
+	if it.Task == "" && it.Opens == "" && len(it.Said) == 0 {
+		return nil
+	}
+	dim := kit.RowInk(gtx, theme.TextDim)
+	var second []layout.FlexChild
+	for i, n := range it.Said {
+		if i > 0 {
+			second = append(second, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, dim, ", ").Layout))
+		}
+		second = append(second, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.startWord(gtx, n) }))
+	}
+	if len(it.Said) > 0 && it.Task != "" {
+		second = append(second, kit.Hspace(theme.Pad))
+	}
+	if it.Task != "" {
+		second = append(second,
+			layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeNote, kit.RowWords(gtx), "Task").Layout),
+			kit.Hspace(theme.Pad),
+			layout.Flexed(1, u.Area("search:command-task", u.Label(theme.FontUI, theme.TextSizeNote, dim, it.Task).Layout)))
+	} else {
+		second = append(second, layout.Flexed(1, layout.Spacer{}.Layout))
+	}
+	if it.Opens != "" {
+		second = append(second, kit.Hspace(theme.Pad),
+			layout.Rigid(u.Area("search:command-opens", u.Label(theme.FontUI, theme.TextSizeNote, kit.RowWords(gtx), it.Opens).Layout)))
+	}
+	return second
+}
+
+func (u *Search) CommandNames(names []CommandName) []layout.FlexChild {
+	word := func(gap unit.Dp, ink color.NRGBA, s string) []layout.FlexChild {
+		return []layout.FlexChild{kit.Hspace(gap), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.Label(theme.FontUI, theme.TextSize, kit.RowInk(gtx, ink), s).Layout(gtx)
+		})}
+	}
+	const gap = 5
+	var out []layout.FlexChild
+	for i, n := range names {
+		switch {
+		case n.Before != "":
+			out = append(out, word(gap, theme.TextDim, n.Before)...)
+		case i > 0:
+			out = append(out, word(0, theme.TextDim, ",")...)
+		}
+		if n.Kind == localcmd.SpanPick || n.Kind == ChipPicked || n.Kind == ChipUnread {
+			out = append(out, kit.Hspace(gap), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.startWord(gtx, n) }))
+			continue
+		}
+		name := func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = 0
+			return u.Label(theme.FontUI, theme.TextSize, kit.RowWords(gtx), n.Text).Layout(gtx)
+		}
+		child := layout.Rigid(name)
+		if n.Gives {
+			child = layout.Flexed(1, name)
+		}
+		out = append(out, kit.Hspace(gap), child)
 		if n.Typed != "" {
-			out = append(out, kit.Hspace(SearchRowIcon), layout.Rigid(u.Area("search:command-typed:"+n.Typed, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "typed “"+n.Typed+"”").Layout)))
+			out = append(out, kit.Hspace(gap), layout.Rigid(u.Area("search:command-typed:"+n.Typed, func(gtx layout.Context) layout.Dimensions {
+				return u.Label(theme.FontUI, theme.TextSizeNote, kit.RowInk(gtx, theme.TextDim), "typed “"+n.Typed+"”").Layout(gtx)
+			})))
 		}
 	}
 	return out
 }
 
-func (u *Search) SearchAgentRow(gtx layout.Context, it SearchItem) layout.Dimensions {
-	return layout.Inset{Left: SearchRowIndent}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Dot(gtx, it.Agent.Status, false) }),
-			kit.Hspace(theme.Pad),
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, it.Title).Layout),
-			kit.Hspace(theme.Pad),
-			layout.Flexed(1, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, it.Agent.Where).Layout),
-			kit.Hspace(theme.Pad),
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, it.Agent.Age).Layout),
-		)
-	})
+const emptyChip unit.Dp = 48
+
+func (u *Search) startWord(gtx layout.Context, n CommandName) layout.Dimensions {
+	look, ink := "said", theme.PickText
+	switch n.Kind {
+	case ChipPicked:
+		look, ink = "picked", theme.TextDim
+	case ChipUnread:
+		look, ink = "unread", theme.Caution
+	}
+	if n.What != "" {
+		look = n.What + ":" + look
+	}
+	text := n.Text
+	if n.What == "model" && n.Kind == ChipPicked && strings.HasSuffix(text, "'s own") {
+		text += " model"
+	}
+	return kit.LabelledBox("search:chip:"+look+":"+n.Text, func(gtx layout.Context) layout.Dimensions {
+		if text == "" {
+			text = "\u00a0"
+			gtx.Constraints.Min.X = gtx.Dp(emptyChip)
+		}
+		return u.Label(theme.FontUI, theme.TextSizeNote, kit.RowInk(gtx, ink), text).Layout(gtx)
+	})(gtx)
 }
 
-func (u *Search) SearchCommandLine(gtx layout.Context, n int, line CommandLine) layout.Dimensions {
+func (u *Search) SearchAgentRow(gtx layout.Context, it SearchItem) layout.Dimensions {
+	dim := kit.RowInk(gtx, theme.TextDim)
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		rowMark(func(gtx layout.Context) layout.Dimensions { return u.Dot(gtx, it.Agent.Status, false) }),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return kit.ListWords(gtx, u.Label(theme.FontUI, theme.TextSize, kit.RowWords(gtx), it.Title).Layout,
+				u.Label(theme.FontUI, theme.TextSizeNote, dim, it.Agent.Where).Layout)
+		}),
+		kit.Hspace(theme.Pad),
+		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, dim, it.Agent.Age).Layout),
+	)
+}
+
+func (u *Search) SearchCommandLine(gtx layout.Context, n int, line CommandLine, keyCol layout.FlexChild) layout.Dimensions {
 	stopped := line.Why != ""
 	ink := theme.Text
 	if stopped {
@@ -360,27 +524,20 @@ func (u *Search) SearchCommandLine(gtx layout.Context, n int, line CommandLine) 
 	}
 	return u.Area(fmt.Sprintf("search:command-line:%d", n), func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.Y = gtx.Dp(theme.MenuRowHeight)
-		return layout.Inset{Left: 12 + SearchKeyColumn + SearchRowIndent, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			f := theme.FontUIBold
-			if stopped {
-				f = theme.FontUI
-			}
+		return layout.Inset{Left: kit.ListSide, Right: kit.ListSide}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			children := []layout.FlexChild{
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.X = gtx.Dp(theme.Pad)
-					return layout.E.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, fmt.Sprintf("%d", n)).Layout)
-				}),
-				kit.Hspace(theme.Pad),
-				layout.Rigid(u.Label(f, theme.TextSize, ink, line.Text).Layout),
+				keyCol,
+				rowMark(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, fmt.Sprintf("%d", n)).Layout),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSize, ink, line.Text).Layout),
 			}
-			children = append(children, u.CommandNames(line.Names, true)...)
+			children = append(children, u.CommandNames(line.Names)...)
 			if line.Task != "" {
 				children = append(children, kit.Hspace(theme.Pad),
-					layout.Flexed(1, u.Area(fmt.Sprintf("search:command-line-task:%d", n), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "“"+line.Task+"”").Layout)))
+					layout.Flexed(1, u.Area(fmt.Sprintf("search:command-line-task:%d", n), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "“"+line.Task+"”").Layout)))
 			}
 			children = append(children,
 				layout.Flexed(1, layout.Spacer{}.Layout),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.StatusColor(core.Blocked), line.Why).Layout),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.StatusColor(core.Blocked), line.Why).Layout),
 			)
 			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.Y = 0
@@ -404,8 +561,9 @@ func (u *Search) SearchFoot(gtx layout.Context) layout.Dimensions {
 		case it.Id == "command:several":
 			keys = []kit.FootKey{ret("Run " + it.Detail + ", in This Order"), notMeant,
 				kit.FootKey{ID: "esc", Keys: keymap.Spell("Esc"), Word: "Run None"}}
-		case it.Id == "command:not-run" || it.Id == "command:problem":
-			keys = []kit.FootKey{kit.FootSays("Nothing to run")}
+		case it.Kind == SearchHost && Runs(it):
+			keys = []kit.FootKey{ret("Open"), nextTab}
+		case it.Id == "command:not-run" || !Runs(it) && it.Kind != SearchSetting:
 		case it.Id == "command:agents":
 			keys = []kit.FootKey{filter(keymap.Spell("Tab"), "Filter the Agents Window")}
 		case it.Agent != nil:
@@ -418,6 +576,10 @@ func (u *Search) SearchFoot(gtx layout.Context) layout.Dimensions {
 			keys = []kit.FootKey{ret("Apply"), notMeant}
 		case it.Kind == SearchCommit:
 			keys = []kit.FootKey{ret("Show Commit"), nextTab}
+		case it.Right == AsksFirst:
+			keys = []kit.FootKey{ret("Ask First"), notMeant, nextTab}
+		case it.Opens != "" || it.Right != "":
+			keys = []kit.FootKey{ret("Open"), notMeant, nextTab}
 		case it.Kind == SearchCommand:
 			keys = []kit.FootKey{notMeant, nextTab}
 		case it.Kind == SearchAsk && p.Results[0].Id == "command:not-run":
@@ -427,28 +589,9 @@ func (u *Search) SearchFoot(gtx layout.Context) layout.Dimensions {
 		}
 	}
 	if digits := SearchDigits(p.Results, p.Query.Text()); digits != "" {
-		keys = append([]kit.FootKey{{ID: "digits", Keys: digits, Word: "Open"}}, keys...)
+		keys = append([]kit.FootKey{{ID: "digits", Keys: digits, Word: digitsDo(p.Results)}}, keys...)
 	}
-	var right []layout.FlexChild
-	if read := &u.Command; p.Tab == FilterAll && len(read.Items) > 0 && read.Query == strings.TrimSpace(p.Query.Text()) {
-		ms := max(float64(read.Took.Microseconds())/1000, 0.1)
-		right = []layout.FlexChild{
-			RowIcon(u.Icons().OnMac, theme.TextDim), kit.Hspace(theme.PadSmall),
-			layout.Rigid(u.Area("search:read-here", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, fmt.Sprintf("read on this Mac · %.1f ms", ms)).Layout)),
-		}
-	}
-	return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		min := u.FootHeight(gtx)
-		children := append([]layout.FlexChild{
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = 0
-				dims := u.FootKeysOf(gtx, "search", keys)
-				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, max(dims.Size.Y, min)), Baseline: dims.Baseline}
-			}),
-			kit.Hspace(theme.Pad),
-		}, right...)
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
-	})
+	return u.ListFoot(gtx, "search", keys)
 }
 
 func SearchDigits(results []SearchItem, query string) string {
@@ -462,6 +605,15 @@ func SearchDigits(results []SearchItem, query string) string {
 		return keymap.Chord{Mods: uiview.RecentNumberMods(), Name: "1"}.String() + "–9"
 	}
 	return ""
+}
+
+func digitsDo(results []SearchItem) string {
+	if slices.ContainsFunc(results, func(it SearchItem) bool {
+		return it.Kind == SearchCommand && Runs(it) && it.Opens == "" && it.Right == ""
+	}) {
+		return "Run"
+	}
+	return "Open"
 }
 
 type SearchRef struct {

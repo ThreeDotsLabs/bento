@@ -3,9 +3,11 @@ package findview
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"strings"
 	"time"
 
+	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -356,25 +358,20 @@ func (u *FindView) popupHead(gtx layout.Context, s *Search) layout.Dimensions {
 func (u *FindView) popupFoot(gtx layout.Context, s *Search) layout.Dimensions {
 	f := &u.Find
 	return layout.Inset{Left: 14, Right: 14, Top: 8, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		btn, btnDims := recordDims(gtx, func(gtx layout.Context) layout.Dimensions {
-			if s.live() == 0 {
-				return u.DisabledButton(gtx, "find-in-files:to-window", "Open in Find Window", "No matches to open")
-			}
-			return u.Button(gtx, &f.toWindow, "find-in-files:to-window", "Open in Find Window", false)
-		})
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = 0
-				dims := u.FootKeysOf(gtx, "find-in-files", []kit.FootKey{
-					{ID: "window", Keys: keymap.Spell("⌘↩"), Word: "Open Results in the Find Window"},
-				})
-				dims.Size.X = gtx.Constraints.Max.X
-				return dims
-			}),
-			kit.Hspace(theme.Pad),
+			layout.Flexed(1, layout.Spacer{}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				btn.Add(gtx.Ops)
-				return btnDims
+				if s.live() == 0 {
+					return u.DisabledButton(gtx, "find-in-files:to-window", "Open in Find Window", "No matches to open")
+				}
+				return u.ButtonWith(gtx, &f.toWindow, "find-in-files:to-window", kit.ButtonPlain, kit.ButtonRegular, func(ink color.NRGBA) layout.Widget {
+					return func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+							layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, ink, "Open in Find Window").Layout),
+							kit.Hspace(theme.Pad),
+							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("⌘↩")).Layout))
+					}
+				})
 			}),
 		)
 	})
@@ -415,14 +412,14 @@ func (u *FindView) emptyWords(gtx layout.Context, s *Search) layout.Dimensions {
 			}),
 		)
 	}
-	msg := "type to search"
+	msg := "Type what to look for."
 	switch {
 	case s.searching():
 		msg = "Searching…"
 	case s.usages != "" && len(s.made) > 0:
-		msg = "none in " + s.lastQ.Mask
+		msg = "None of them is in " + s.lastQ.Mask + "."
 	case s.searched():
-		msg = "nothing found"
+		msg = "No line matches “" + strings.TrimSpace(s.lastQ.Text) + "”."
 	}
 	empty := kit.LabelledBox(s.id+":empty", u.Label(theme.FontUI, theme.TextSize, theme.TextDim, msg).Layout)
 	if !s.searching() {
@@ -516,12 +513,9 @@ func (u *FindView) matchLine(gtx layout.Context, m grep.Match) layout.Dimensions
 		}
 		lit := string(runes[s:e])
 		pieces = append(pieces, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Background{}.Layout(gtx,
-				func(gtx layout.Context) layout.Dimensions {
-					kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.DiffAddWord, gtx.Dp(2))
-					return layout.Dimensions{Size: gtx.Constraints.Min}
-				},
-				u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, lit).Layout)
+			l := u.Label(theme.FontMono, theme.TextSizeMono, uiview.MatchInk(gtx), lit)
+			l.Font.Weight = font.SemiBold
+			return l.Layout(gtx)
 		}))
 		pos = e
 	}

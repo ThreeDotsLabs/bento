@@ -216,8 +216,10 @@ func mergeSettings(own string, ours map[string]any) (map[string]any, error) {
 		maps.Copy(mine, theirs)
 		out[key] = mine
 	}
-	if picker, ok := ours["modelPicker"]; ok {
-		out["modelPicker"] = picker
+	for _, key := range []string{"modelPicker", noWarningKey} {
+		if v, ok := ours[key]; ok {
+			out[key] = v
+		}
 	}
 	if _, has := out["theme"]; !has {
 		if theme, ok := ours["theme"]; ok {

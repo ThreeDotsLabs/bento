@@ -248,7 +248,7 @@ func (a *App) testSignIn(acc core.Account) (AccountTest, error) {
 		a.apply(a.now(), core.ReportSignIn{AccountID: acc.ID, Place: core.SignInThisMac, Reading: r})
 	})
 	if !r.SignedIn {
-		return testFailed(acc.Name+" isn't signed in on this Mac", func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInMissing++ })
+		return testFailed(acc.SignInName()+" isn't signed in on this Mac", func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInMissing++ })
 	}
 	who := r.Email
 	if who == "" {

@@ -13,8 +13,9 @@ type FontFace struct {
 	Face Face
 }
 
-// Style is the font style.
-type Style int
+// Style is the font style. An int32 (int upstream), so that Font stays as
+// large with TabularDigits: it is a part of every shaped text's key.
+type Style int32
 
 // Weight is a font weight, in CSS units subtracted 400 so the zero value
 // is normal text weight.
@@ -27,6 +28,10 @@ type Font struct {
 	Typeface Typeface
 	// Style specifies the kind of text style.
 	Style Style
+	// TabularDigits asks the face for digits of one width (OpenType's
+	// tnum), so a running clock and a column of numbers stand still.
+	// bento's patch (BENTO.md, Digits of one width).
+	TabularDigits bool
 	// Weight is the text weight.
 	Weight Weight
 }

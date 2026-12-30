@@ -11,6 +11,7 @@ import (
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -231,7 +232,7 @@ func (u *UI) moveNameError(d *dialogState) string {
 		taken = taken || slices.ContainsFunc(sp.Worktrees, func(w core.Worktree) bool { return w.Branch == name })
 	}
 	if taken {
-		return fmt.Sprintf("A branch %s exists already.", name)
+		return fmt.Sprintf("A branch named %s already exists.", name)
 	}
 	return ""
 }
@@ -336,48 +337,72 @@ func (u *UI) moveBody(gtx layout.Context) layout.Dimensions {
 	h := min(gtx.Dp(moveDialogHeight), gtx.Constraints.Max.Y)
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
 	left := min(gtx.Dp(moveTreeWidth), gtx.Constraints.Max.X/2)
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = 0
-			text := fmt.Sprintf("Move selected uncommitted changes from %s to a new worktree.", wt.DisplayName())
-			if f.into {
-				text = fmt.Sprintf("Move selected uncommitted changes from %s into another worktree.", wt.DisplayName())
-			}
-			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, text)
-			return layout.Inset{Bottom: 10}.Layout(gtx, l.Layout)
+			gtx.Constraints.Min.X, gtx.Constraints.Max.X = left, left
+			return u.moveLeft(gtx, d, wt, files, loaded)
 		}),
+		kit.Hspace(12),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.X, gtx.Constraints.Max.X = left, left
-					return u.moveLeft(gtx, d, wt, files, loaded)
-				}),
-				kit.Hspace(12),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return u.movePreview(gtx, f, files)
-				}),
-			)
+			return u.movePreview(gtx, f, files)
 		}),
 	)
+}
+
+func (u *UI) moveTitle(d *dialogState) string {
+	to := "a new worktree"
+	if d.mc.into {
+		to = "another worktree"
+	}
+	what := "changes"
+	if files, ok := u.moveFiles(&d.mc); ok {
+		if n := len(d.mc.ticked(files)); n > 0 {
+			what = kit.Plural(n, "file", "files")
+		}
+	}
+	return "Move " + what + " to " + to
+}
+
+func (u *UI) moveSays(d *dialogState) string {
+	_, wt, ok := u.moveSource(&d.mc)
+	if !ok {
+		return ""
+	}
+	return "They leave " + wt.DisplayName() + " and arrive uncommitted."
 }
 
 func (u *UI) moveLeft(gtx layout.Context, d *dialogState, wt core.Worktree, files []gitdiff.File, loaded bool) layout.Dimensions {
 	f := &d.mc
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !f.into {
+				return u.moveNewForm(gtx, d, wt)
+			}
+			return u.moveIntoForm(gtx, d, wt, files)
+		}),
+		kit.Vspace(20),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.moveSummary(gtx, f, wt, files) }),
+		kit.Vspace(8),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, u.Field("field:move-filter", "", &f.filter, "Filter files", false)),
-				kit.Hspace(10),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Link(gtx, &f.all, "move:all", "All") }),
-				kit.Hspace(10),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Link(gtx, &f.none, "move:none", "None") }),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return u.UIField(gtx, "field:move-filter", &f.filter, "Filter files")
+				}),
+				kit.Hspace(12),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.LinkSized(gtx, &f.all, "move:all", "All", theme.TextSizeNote)
+				}),
 				kit.Hspace(10),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.Link(gtx, &f.asCommit, "move:as-commit", "As ticked in Commit")
+					return u.LinkSized(gtx, &f.none, "move:none", "None", theme.TextSizeNote)
+				}),
+				kit.Hspace(10),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.LinkSized(gtx, &f.asCommit, "move:as-commit", "As ticked in Commit", theme.TextSizeNote)
 				}),
 			)
 		}),
-		kit.Vspace(6),
+		kit.Vspace(8),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return u.moveFrame(gtx, func(gtx layout.Context) layout.Dimensions {
 				switch {
@@ -400,28 +425,19 @@ func (u *UI) moveLeft(gtx layout.Context, d *dialogState, wt core.Worktree, file
 				})
 			})
 		}),
-		kit.Vspace(8),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.moveSummary(gtx, f, wt, files) }),
-		kit.Vspace(8),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !f.into {
-				return u.moveNewForm(gtx, d, wt)
-			}
-			return u.moveIntoForm(gtx, d, wt, files)
-		}),
 	)
 }
 
 func (u *UI) moveNewForm(gtx layout.Context, d *dialogState, wt core.Worktree) layout.Dimensions {
 	f := &d.mc
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(u.Field("field:branch", "New branch", &d.name, "branch name", false)),
+		layout.Rigid(u.FieldFor("field:branch", "New branch", &d.name, "branch name", kit.FieldCodeAsked)),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			msg := u.moveNameError(d)
 			if msg == "" {
 				return layout.Dimensions{}
 			}
-			return layout.Inset{Top: 4}.Layout(gtx, kit.LabelledBox("move:name-error", u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, msg).Layout))
+			return layout.Inset{Top: 4}.Layout(gtx, kit.LabelledBox("move:name-error", u.Label(theme.FontUI, theme.TextSizeNote, theme.Danger, msg).Layout))
 		}),
 		kit.Vspace(8),
 		layout.Rigid(u.ComboField("base", "Start from", &d.base, wt.Branch)),
@@ -430,16 +446,16 @@ func (u *UI) moveNewForm(gtx layout.Context, d *dialogState, wt core.Worktree) l
 			if base == "" || base == wt.Branch {
 				return layout.Dimensions{}
 			}
-			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.CheckPending, fmt.Sprintf("The commits %s has and %s lacks do not come along, and changes made on top of them may not apply.", wt.DisplayName(), base))
-			l.MaxLines = 0
+			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.CheckPending, fmt.Sprintf("Commits in %s that aren't in %s don't come along, and changes made on top of them may not apply.", wt.DisplayName(), base))
+			l.MaxLines, l.LineHeightScale = 0, theme.Leading
 			return layout.Inset{Top: 4}.Layout(gtx, kit.LabelledBox("move:base-note", l.Layout))
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if u.state.WorktreeStatus(wt.ID) != core.Working {
 				return layout.Dimensions{}
 			}
-			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.CheckPending, fmt.Sprintf("An agent is working in %s. A file it changes during the move stays here too.", wt.DisplayName()))
-			l.MaxLines = 0
+			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.CheckPending, fmt.Sprintf("An agent is working in %s. A file it changes during the move stays here too.", wt.DisplayName()))
+			l.MaxLines, l.LineHeightScale = 0, theme.Leading
 			return layout.Inset{Top: 8}.Layout(gtx, kit.LabelledBox("move:agent-note", l.Layout))
 		}),
 		kit.Vspace(8),
@@ -521,22 +537,27 @@ func (u *UI) moveSummary(gtx layout.Context, f *moveForm, wt core.Worktree, file
 	stay := kit.Plural(len(files)-len(ticked), "file stays", "files stay") + " in " + wt.DisplayName()
 	switch {
 	case len(ticked) == 0:
-		stay = "nothing to move"
+		stay = "Nothing is ticked"
 	case len(ticked) == len(files):
 		stay = wt.DisplayName() + " will be clean"
 	}
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Rigid(kit.LabelledBox("move:count", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, fmt.Sprintf("%d of %s", len(ticked), kit.Plural(len(files), "file", "files"))).Layout)),
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+		layout.Rigid(kit.LabelledBox("move:count", u.Label(theme.FontUIBold, theme.TextSize, theme.Text, fmt.Sprintf("%d of %s", len(ticked), kit.Plural(len(files), "file", "files"))).Layout)),
 		kit.Hspace(8),
 		layout.Rigid(u.Stats(added, deleted)),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.E.Layout(gtx, kit.LabelledBox("move:stay", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, stay).Layout))
+			return layout.E.Layout(gtx, kit.LabelledBox("move:stay", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, stay).Layout))
 		}),
 	)
 }
 
 func (u *UI) moveFrame(gtx layout.Context, w layout.Widget) layout.Dimensions {
-	return u.FieldFrame(gtx, theme.BorderLight, w)
+	size := gtx.Constraints.Max
+	kit.GroupFace(gtx, size)
+	defer clip.UniformRRect(image.Rectangle{Max: size}, gtx.Dp(theme.RadiusGroup)).Push(gtx.Ops).Pop()
+	gtx.Constraints = layout.Exact(size)
+	w(gtx)
+	return layout.Dimensions{Size: size}
 }
 
 func (u *UI) moveEmpty(gtx layout.Context, id, text string) layout.Dimensions {
@@ -652,7 +673,7 @@ func (u *UI) movePreview(gtx layout.Context, f *moveForm, files []gitdiff.File) 
 	return u.moveFrame(gtx, func(gtx layout.Context) layout.Dimensions {
 		i := slices.IndexFunc(files, func(file gitdiff.File) bool { return file.Path == f.selected })
 		if i < 0 {
-			return u.moveEmpty(gtx, "move-diff:none", "Select a file to see its changes")
+			return u.moveEmpty(gtx, "move-diff:none", "Choose a file to see its changes")
 		}
 		file := files[i]
 		d, ok := u.changes.Diff(f.wt, file.Path)
@@ -670,7 +691,7 @@ func (u *UI) movePreview(gtx layout.Context, f *moveForm, files []gitdiff.File) 
 				return layout.Inset{Left: 10, Right: 10, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Flexed(1, kit.LabelledBox("move-diff:"+file.Path, func(gtx layout.Context) layout.Dimensions {
-							l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, file.Path)
+							l := u.Label(theme.FontMono, theme.TextSizeNote, theme.Text, file.Path)
 							l.MaxLines = 1
 							return l.Layout(gtx)
 						})),
@@ -680,7 +701,7 @@ func (u *UI) movePreview(gtx layout.Context, f *moveForm, files []gitdiff.File) 
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				kit.FillRect(gtx, image.Pt(gtx.Constraints.Max.X, 1), theme.Border)
+				kit.FillRect(gtx, image.Pt(gtx.Constraints.Max.X, max(gtx.Dp(1), 1)), kit.GroupHair())
 				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 1)}
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -707,7 +728,7 @@ func (u *UI) moveLineLayout(gtx layout.Context, l mcLine) layout.Dimensions {
 	if l.gap {
 		kit.FillRect(gtx, image.Pt(w, h), theme.SurfaceRaised)
 		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 44}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, "⋯").Layout)
+			return layout.Inset{Left: 44}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextFaint, "⋯").Layout)
 		})
 	}
 	no, sign, signColour := l.line.NewNo, " ", theme.TextFaint
@@ -723,15 +744,15 @@ func (u *UI) moveLineLayout(gtx layout.Context, l mcLine) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(36), gtx.Dp(36)
-				return layout.E.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextFaint, strconv.Itoa(no)).Layout)
+				return layout.E.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeNote, theme.TextFaint, strconv.Itoa(no)).Layout)
 			}),
 			kit.Hspace(6),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Dp(12)
-				return u.Label(theme.FontMono, theme.TextSizeSmall, signColour, sign).Layout(gtx)
+				return u.Label(theme.FontMono, theme.TextSizeNote, signColour, sign).Layout(gtx)
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				lbl := u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, strings.ReplaceAll(l.line.Text, "\t", "    "))
+				lbl := u.Label(theme.FontMono, theme.TextSizeNote, theme.Text, strings.ReplaceAll(l.line.Text, "\t", "    "))
 				lbl.MaxLines = 1
 				return lbl.Layout(gtx)
 			}),
@@ -740,7 +761,10 @@ func (u *UI) moveLineLayout(gtx layout.Context, l mcLine) layout.Dimensions {
 }
 
 func (u *UI) MoveFilesItem(id string, wt core.Worktree, paths []string) menus.MenuItem {
-	item := menus.MenuItem{Id: id, Label: "Move to New Worktree…", Disabled: len(paths) == 0, Action: func() { u.openMoveChanges(wt, paths) }}
+	item := menus.MenuItem{Id: id, Label: "Move to New Worktree…", Action: func() { u.openMoveChanges(wt, paths) }}
+	if len(paths) == 0 {
+		item = item.Unless("no files")
+	}
 	if _, running := u.state.RunningMove(wt.ID); running {
 		item.Disabled, item.Hint = true, "moving"
 	}

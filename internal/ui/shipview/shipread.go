@@ -106,7 +106,7 @@ func (u *ShipView) shipRead(c *ShipCtx) *shipReadState {
 	}
 	commits := card.ShipCommits()
 	if u.Branches() != nil && len(commits) > 0 {
-		branch, _ = u.Branches().BranchInsights(wt.ID)
+		branch, _ = u.Branches().BranchInsights(wt.ID, core.BranchCommitted)
 	}
 	if r.scopes == nil {
 		r.scopes = map[string]gitdiff.Changes{}
@@ -209,7 +209,7 @@ func (u *ShipView) shipRead(c *ShipCtx) *shipReadState {
 		add(sw, gid, draft, SrcDraft, core.CommitScope{}, c.changes.Base)
 	}
 	for _, it := range card.Items {
-		if it.Kind != core.KindCommit && !it.StepSeen() && !it.Off && it.Result != core.ResultDone {
+		if it.Kind != core.KindCommit && !it.StepSeen() && !it.Off && !it.LeavesOpen() && it.Result != core.ResultDone {
 			r.stepUnread["ship:srow:"+string(it.ID)] = true
 		}
 	}

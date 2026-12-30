@@ -153,6 +153,9 @@ func (d editorDestination) apply(a *applier, pane *Pane, how editorOpen) {
 	}
 	a.showSource(pane, OpenFile{Source: how.source})
 	a.gotoPos(pane, d.Line, d.Col)
+	if d.Line > 0 {
+		pane.Returned = how.restore
+	}
 	if d.Line > 0 && how.end > d.Col {
 		pane.GotoEnd = how.end
 	}

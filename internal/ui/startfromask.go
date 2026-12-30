@@ -22,14 +22,15 @@ func (u *UI) pollStartFromAsk() {
 
 func startFromQuestion(ask core.StartFromAsk) uiview.ConfirmSpec {
 	spec := uiview.ConfirmSpec{
-		Title:   fmt.Sprintf("Start %s from %s?", ask.Dst, ask.Src),
-		Message: ask.Dst + " has work of its own. bento keeps it as a ref first.",
-		Action:  "Start from " + ask.Src,
-		Cmd:     ask.Move,
+		Title:    fmt.Sprintf("Start %s from %s?", ask.Dst, ask.Src),
+		Message:  ask.Dst + " has work of its own. bento keeps it as a ref first.",
+		Action:   "Start from " + ask.Src,
+		Cmd:      ask.Move,
+		Restores: true,
 	}
 	if files := append(append([]string{}, ask.Uncommitted...), ask.Untracked...); len(files) > 0 {
 		lines, ids := startFromLines(files)
-		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "files", Kind: "Uncommitted", Lost: true, Lines: lines, LineIds: ids,
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "files", Group: counted(len(files), "uncommitted file", "uncommitted files"), Lost: true, Files: true, Lines: lines, LineIds: ids,
 			What: startFromFilesWhat(len(ask.Uncommitted), len(ask.Untracked))})
 	}
 	if ask.Commits > 0 {

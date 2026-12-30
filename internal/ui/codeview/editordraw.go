@@ -765,3 +765,5 @@ func (u *CodeView) StripButton(strip, id string) *kit.ActionClick {
 	}
 	return b
 }
+
+func (u *CodeView) CodeInk(k highlight.Kind) color.NRGBA { return SyntaxKindColour(k) }

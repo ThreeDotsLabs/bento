@@ -941,6 +941,10 @@ func (v *CommitView) unfoldTo(u *ShipView, wt core.Worktree, ch gitdiff.Changes,
 	}
 }
 
+func (v *CommitView) Folds() bool {
+	return slices.ContainsFunc(v.Rows, func(r changeRow) bool { return r.openKey != "" || r.Kind == rowDir })
+}
+
 func (v *CommitView) FoldAll(wt core.ID, fold bool) { v.foldAllUnder(wt, "", fold) }
 
 func (v *CommitView) layoutRow(u *ShipView, gtx layout.Context, wt core.Worktree, r changeRow) layout.Dimensions {
@@ -1580,7 +1584,7 @@ func (u *ShipView) FileKind(wt core.Worktree, src uiview.FileSource, path string
 			ins, _ = u.Commits().CommitInsights(wt.ID, src.Commit)
 		}
 	case src.Branch && u.Branches() != nil:
-		ins, _ = u.Branches().BranchInsights(wt.ID)
+		ins, _ = u.Branches().BranchInsights(wt.ID, src.List)
 	case src.Number > 0 && u.Pulls() != nil:
 		ins, _ = u.Pulls().PRInsights(wt.ID, src.Number)
 	case u.Changes() != nil:
@@ -1802,6 +1806,48 @@ func kindText(k review.Kind) string {
 	return "Other file"
 }
 
+const NoFileInChanges = "No file selected in a list of changes"
+
+func reviewedAlready(p string) string { return p + " counts as reviewed already" }
+
+func (u *ShipView) MarkReviewedWhy(wt core.Worktree) string {
+	if v := u.Review(); InReview(u.FocusArea()) && v.TreeShown() {
+		files := v.SelectedFiles(wt)
+		switch {
+		case len(files) == 0:
+			return NoFileInChanges
+		case len(files) == 1 && files[0].AutoReviewed:
+			return reviewedAlready(files[0].Path)
+		}
+		return ""
+	}
+	if src, sel, tree := u.TreeSourceFor(wt); tree && u.FocusArea() != uiview.AreaCommit {
+		if sel == "" {
+			return NoFileInChanges
+		}
+		if v := u.ReviewOf(src); v.Src == src && v.byPath[sel].AutoReviewed {
+			return reviewedAlready(sel)
+		}
+		return ""
+	}
+	wt, ok := u.DockWorktree()
+	v := &u.Commit
+	switch sel := wt.Changes.Selected; {
+	case !ok || sel == "":
+		return NoFileInChanges
+	case v.Sel.Active(string(wt.ID)):
+	case !core.SelectedFile(sel):
+		return NoFileInChanges
+	case v.autoReviewed(u, wt, sel):
+		return reviewedAlready(sel)
+	}
+	return ""
+}
+
+func (v *CommitView) autoReviewed(u *ShipView, wt core.Worktree, p string) bool {
+	return uiview.AutoReviewed(v.Insights.Scores[p], u.State().Settings.Review) && wt.Review.Mark(p, v.Insights.Hashes[p]) == core.NotReviewed
+}
+
 func (u *ShipView) MarkSelectedReviewed() {
 	if u.ShipOverviewFilesAction(keymap.MarkReviewed) {
 		return
@@ -1822,7 +1868,7 @@ func (u *ShipView) MarkSelectedReviewed() {
 	if !core.SelectedFile(sel) {
 		return
 	}
-	if uiview.AutoReviewed(v.Insights.Scores[sel], u.State().Settings.Review) && wt.Review.Mark(sel, v.Insights.Hashes[sel]) == core.NotReviewed {
+	if v.autoReviewed(u, wt, sel) {
 		return
 	}
 	on := wt.Review.Mark(sel, v.Insights.Hashes[sel]) != core.Reviewed
@@ -2080,8 +2126,8 @@ func (v *CommitView) form(u *ShipView, wt core.Worktree, ch gitdiff.Changes) lay
 							}
 							u.TextField(&v.Message, uiview.AreaCommit)
 							es := u.Editor(&v.Message, "Commit message")
-							es.Font = theme.FontMono
-							es.TextSize = theme.TextSizeMono
+							es.Font = theme.FontUI
+							es.TextSize = theme.TextSize
 							es.Color = theme.Text
 							es.HintColor = theme.TextFaint
 							es.SelectionColor = theme.TextSelection
@@ -2389,9 +2435,13 @@ func (u *ShipView) IgnoreItems(wt core.Worktree, paths []string) []menus.MenuIte
 	push := func(action core.ChangesActionKind) func() {
 		return func() { u.Sink().Push(core.ChangesAction{WorktreeID: wt.ID, Action: action, Paths: paths}) }
 	}
+	none := ""
+	if len(paths) == 0 {
+		none = "no unversioned file"
+	}
 	return []menus.MenuItem{
-		{Id: "add-to-gitignore", Label: "Add to .gitignore", Hint: u.Hint(keymap.AddToGitignore), Of: keymap.AddToGitignore, Disabled: len(paths) == 0, Action: push(core.ActionIgnore)},
-		{Id: "ignore-for-me", Label: "Ignore for Me", Hint: u.Hint(keymap.IgnoreForMe), Of: keymap.IgnoreForMe, Disabled: len(paths) == 0, Action: push(core.ActionExclude)},
+		menus.MenuItem{Id: "add-to-gitignore", Label: "Add to .gitignore", Hint: u.Hint(keymap.AddToGitignore), Of: keymap.AddToGitignore, Action: push(core.ActionIgnore)}.Unless(none),
+		menus.MenuItem{Id: "ignore-for-me", Label: "Ignore for Me", Hint: u.Hint(keymap.IgnoreForMe), Of: keymap.IgnoreForMe, Action: push(core.ActionExclude)}.Unless(none),
 	}
 }
 
@@ -2524,6 +2574,19 @@ func (u *ShipView) NavigateCommit(e key.Event, buttons bool) bool {
 	return true
 }
 
+const NoFileInCommit = "No file selected in the Commit tree"
+
+func (u *ShipView) ToggleTickWhy() string {
+	wt, ok := u.DockWorktree()
+	if u.State().Settings.ChangesStaged {
+		return "The Commit window shows what is staged: its files have no boxes to tick"
+	}
+	if _, has := u.Commit.selectedRow(wt); !ok || !has && !u.Commit.Sel.Active(string(wt.ID)) {
+		return NoFileInCommit
+	}
+	return ""
+}
+
 func (u *ShipView) ToggleSelectedTick() {
 	wt, ok := u.DockWorktree()
 	if !ok || u.State().Settings.ChangesStaged {
@@ -2623,6 +2686,14 @@ func (u *ShipView) StepFile(step int) {
 		next = 0
 	}
 	u.Sink().Push(core.SelectChange{WorktreeID: wt.ID, Path: files[next].Path, Open: true})
+}
+
+func (u *ShipView) HasFilesToStep(wt core.Worktree) bool {
+	if src, _, ok := u.TreeSourceFor(wt); ok {
+		v := u.ReviewOf(src)
+		return len(v.Files) > 0 && v.Src == src
+	}
+	return slices.ContainsFunc(u.Commit.Rows, func(r changeRow) bool { return r.Kind == RowFile })
 }
 
 func (v *CommitView) fileToolsInput(u *ShipView, gtx layout.Context, ft *FileTools, at fileToolsAt) {

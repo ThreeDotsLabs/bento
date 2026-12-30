@@ -195,6 +195,6 @@ func (u *SettingsView) newAgentsUseIt(kind core.AgentKind, a core.Account) layou
 			}
 			gtx.Execute(op.InvalidateCmd{})
 		}
-		return u.Link(gtx, c, "account-default:"+string(a.ID), "new agents use it")
+		return u.dimLink(gtx, c, "account-default:"+string(a.ID), "new agents use it")
 	}
 }

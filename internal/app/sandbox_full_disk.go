@@ -334,7 +334,7 @@ func (a *App) cleanRemoteFullDisk(paneID core.ID, f fullDisk) {
 		ctx, cancel := context.WithTimeout(context.Background(), diskReadTimeout)
 		defer cancel()
 		var d remenv.DiskUse
-		api, done, err := a.remEnvAPI(h)
+		api, done, err := a.remEnvAPIAsked(h)
 		if err == nil {
 			d, err = api.FreeUpSpace(ctx, which)
 			done()

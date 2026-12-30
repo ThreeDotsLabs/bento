@@ -19,7 +19,10 @@ type HostState struct {
 	Probing      bool
 	ProbingSince time.Time
 	ProbeErr     string
+	Nowhere      bool
 }
+
+func (s HostState) NoPRs() bool { return s.Nowhere || s.Host != "" && !s.Kind.Supported() }
 
 type CodeHost struct {
 	HostState

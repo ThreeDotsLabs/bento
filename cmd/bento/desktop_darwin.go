@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"net"
+	"os"
 	"os/exec"
 	"syscall"
 
@@ -46,7 +48,21 @@ end run`
 func (macDesktop) fileManager() string { return "Finder" }
 
 func (macDesktop) notificationSettings() (*exec.Cmd, error) {
-	return exec.Command("open", "x-apple.systempreferences:com.apple.Notifications-Settings.extension"), nil
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("finding the executable: %w", err)
+	}
+	return exec.Command("open", notificationSettingsPage(exe)), nil
+}
+
+const bundleID = "com.threedotslabs.bento"
+
+func notificationSettingsPage(exe string) string {
+	const page = "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
+	if appBundle(exe) == "" {
+		return page
+	}
+	return page + "?id=" + bundleID
 }
 
 func (macDesktop) localNetworkSettings() (*exec.Cmd, error) {

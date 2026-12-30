@@ -22,7 +22,9 @@ type Stage struct {
 }
 
 func newStage(now time.Time) *Stage {
-	return &Stage{State: core.NewState(), Now: now, Details: map[int]forge.Detail{}, Changes: map[string][]gitdiff.File{}, Diffs: map[string]gitdiff.FileDiff{}}
+	state := core.NewState()
+	state.UseSuggestions(core.SuggestionTable{})
+	return &Stage{State: state, Now: now, Details: map[int]forge.Detail{}, Changes: map[string][]gitdiff.File{}, Diffs: map[string]gitdiff.FileDiff{}}
 }
 
 func (s *Stage) Do(cmds ...core.Command) {

@@ -2,8 +2,10 @@ package shipview
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -127,32 +129,55 @@ func (v *mergeBox) step(u *ShipView, gtx layout.Context, id string, s forge.Step
 	}))
 }
 
-func (u *ShipView) tallyOn(gtx layout.Context, id string, t forge.ChecksTally, more, manual int, site string) layout.Dimensions {
+func ChecksSentence(t forge.ChecksTally, more, manual int, listed bool, where, site string) (string, string) {
 	t.Running -= min(manual, t.Running)
-	type part struct {
-		n      int
-		word   string
-		colour color.NRGBA
-	}
-	var children []layout.FlexChild
-	for _, p := range []part{{t.Failed, "failed", theme.PRClosed}, {t.Running, "running", theme.CheckPending}, {manual, "manual", theme.Text}, {t.Passed, "passed", theme.Text}, {t.Skipped, "skipped", theme.Text}, {t.Cancelled, "cancelled", theme.Text}} {
-		if p.n == 0 {
-			continue
+	total := t.Total() + manual
+	said, rest := "", ""
+	for _, p := range []struct {
+		n    int
+		word string
+	}{{t.Failed, "failed"}, {t.Running, "running"}, {manual, "manual"}, {t.Passed, "passed"}, {t.Skipped, "skipped"}, {t.Cancelled, "cancelled"}} {
+		switch {
+		case p.n == 0:
+		case said == "" && p.n == total && total > 1:
+			said = fmt.Sprintf("All %d checks %s", total, p.word)
+		case said == "" && total == 1:
+			said = "1 check " + p.word
+		case said == "":
+			said = fmt.Sprintf("%d of %d checks %s", p.n, total, p.word)
+		case p.word != "passed" && !listed:
+			rest += fmt.Sprintf(" · %d %s", p.n, p.word)
 		}
-		if len(children) > 0 {
-			children = append(children, layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextFaint, " · ").Layout))
-		}
-		children = append(children,
-			layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, p.colour, fmt.Sprint(p.n)).Layout),
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, " "+p.word).Layout),
-		)
 	}
 	if more > 0 {
-		children = append(children, layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, fmt.Sprintf(" · %d more on %s", more, site)).Layout))
+		rest += fmt.Sprintf(" · %d more on %s", more, site)
 	}
-	return u.Area(id, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, children...)
-	})(gtx)
+	return said + where, strings.TrimPrefix(rest, " · ")
+}
+
+func (v *mergeBox) checksLine(u *ShipView, gtx layout.Context, id string, s forge.StepState, said, rest string, right layout.Widget) layout.Dimensions {
+	return v.step(u, gtx, id, forge.Step{State: s, Name: said}, func(gtx layout.Context) layout.Dimensions {
+		l := u.Label(theme.FontUI, theme.TextSize, theme.TextDim, rest)
+		l.MaxLines = 1
+		return l.Layout(gtx)
+	}, right)
+}
+
+func (u *ShipView) showChecksLink(click *widget.Clickable, id string, open bool) layout.Widget {
+	word, ic := "Show", u.Icons().Collapsed
+	if open {
+		word, ic = "Hide", u.Icons().Expanded
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.LinkWith(gtx, click, id, word, theme.TextSizeSmall, theme.TextDim, theme.Text, theme.Text)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return kit.SmallIconColour(gtx, ic, theme.IconChevron, theme.TextDim)
+			}),
+		)
+	}
 }
 
 func (v *mergeBox) standingBox(u *ShipView, gtx layout.Context, wt core.Worktree, d forge.Detail, info forge.RepoInfo) layout.Dimensions {
@@ -166,7 +191,7 @@ func (v *mergeBox) standingBox(u *ShipView, gtx layout.Context, wt core.Worktree
 		}))
 	}
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.afterMerge(u, gtx, d, u.WordsOf(wt.ID)) }))
-	return u.Box(gtx, theme.BorderLight, theme.Surface, func(gtx layout.Context) layout.Dimensions {
+	return u.prBox(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
 }
@@ -197,27 +222,23 @@ func (v *mergeBox) standingLines(u *ShipView, gtx layout.Context, wt core.Worktr
 	}
 	if len(d.Checks) > 0 || open {
 		quiet := st.Tally.Failed+st.Tally.Running == 0 || !open
-		var detail, right layout.Widget
-		if st.Tally.Total() > 0 {
-			detail = func(gtx layout.Context) layout.Dimensions {
-				return u.tallyOn(gtx, "pr-checks:summary", st.Tally, d.ChecksTotal-len(d.Checks), waitingManual(d.Checks), h.Words.Site)
-			}
-			if quiet {
-				text := "Show ▸"
-				if v.checksOpen {
-					text = "Hide ▾"
-				}
-				right = func(gtx layout.Context) layout.Dimensions {
-					return u.Link(gtx, &v.showChecks, "pr-checks:show", text)
-				}
-			}
+		var right layout.Widget
+		if st.Tally.Total() > 0 && quiet {
+			right = u.showChecksLink(&v.showChecks, "pr-checks:show", v.checksOpen)
 		}
 		if st.Tally.Failed > 0 && right == nil {
 			right = v.rerunFailedLink(u, wt, d)
 		}
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return v.step(u, gtx, "pr-step:checks", st.Checks, detail, right)
-		}))
+		if st.Tally.Total() == 0 {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return v.step(u, gtx, "pr-step:checks", st.Checks, nil, nil)
+			}))
+		} else {
+			said, rest := ChecksSentence(st.Tally, d.ChecksTotal-len(d.Checks), waitingManual(d.Checks), !quiet || v.checksOpen, "", h.Words.Site)
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return v.checksLine(u, gtx, "pr-step:checks", st.Checks.State, said, rest, right)
+			}))
+		}
 		if !quiet || v.checksOpen {
 			v.sendTo = u.prCheckSendOf(wt, d)
 			children = append(children, v.checkRowsOn(u, gtx, prCheckList, d.Checks, h)...)
@@ -310,6 +331,24 @@ func autoMergeLabels(w forge.Words) (on, off string) {
 	return "Set to Auto-Merge", "Cancel Auto-Merge"
 }
 
+func (v *mergeBox) mergePresses(u *ShipView, gtx layout.Context, wt core.Worktree, d forge.Detail) {
+	n := d.PR.Number
+	ready := core.PRAction{WorktreeID: wt.ID, Number: n, Kind: core.PRReady}
+	if v.ready.Clicked(gtx) && !u.CommandBusy(ready) {
+		u.Sink().Push(ready)
+	}
+	key := u.State().PRKeyOf(wt.ID, n)
+	if v.merge.Clicked(gtx) && forge.StandingWith(d, u.WordsOf(wt.ID)).CanMerge && !u.CommandBusy(core.PRAction{WorktreeID: wt.ID, Number: n, Kind: core.PRMerge}) {
+		v.stepOf(key).start(false, d)
+		v.scrollChecks = true
+	}
+	if st, ok := v.steps[key]; ok && st.run.Active {
+		if _, done, ok := st.run.Poll(u.RunHost(), gtx); done && ok {
+			delete(v.steps, key)
+		}
+	}
+}
+
 func (v *mergeBox) mergeRow(u *ShipView, gtx layout.Context, wt core.Worktree, d forge.Detail, info forge.RepoInfo, st forge.Standing) layout.Dimensions {
 	method := v.mergeMethod(info)
 	h := u.HostOf(wt.ID)
@@ -372,9 +411,10 @@ func (v *mergeBox) mergeRow(u *ShipView, gtx layout.Context, wt core.Worktree, d
 			return u.BusyButton(gtx, &v.auto, "btn:pr-auto-merge", autoOnLabel, false, u.CommandBusy(autoOn))
 		}
 	default:
-		button = u.Area("btn:pr-merge:disabled", func(gtx layout.Context) layout.Dimensions {
-			return u.Pill(gtx, theme.SurfaceRaised, theme.TextFaint, mergeLabel(h.Words))
-		})
+		why := strings.ReplaceAll(st.Line, " · ", ", ")
+		button = func(gtx layout.Context) layout.Dimensions {
+			return u.DisabledButton(gtx, "btn:pr-merge", mergeLabel(h.Words), why)
+		}
 	}
 	var load kit.Load
 	ref := h.Words.Ref(d.PR.Number)
@@ -422,12 +462,13 @@ type PrSideSection struct {
 }
 
 type PrSideLine struct {
-	Text  string
-	Word  string
-	State forge.StepState
-	Glyph bool
-	Faint bool
-	Again string
+	Text   string
+	Word   string
+	State  forge.StepState
+	Swatch string
+	Glyph  bool
+	Faint  bool
+	Again  string
 }
 
 func PrSideOf(d forge.Detail) []PrSideSection {
@@ -500,6 +541,16 @@ func PrSideOf(d forge.Detail) []PrSideSection {
 	return append(side, PrSideSection{"Milestone", milestone})
 }
 
+func labelSwatch(gtx layout.Context, hex string) layout.Dimensions {
+	v, err := strconv.ParseUint(hex, 16, 32)
+	if err != nil || len(hex) != 6 {
+		return layout.Dimensions{}
+	}
+	d := gtx.Dp(8)
+	kit.FillEllipse(gtx, image.Rect(0, 0, d, d), color.NRGBA{R: uint8(v >> 16), G: uint8(v >> 8), B: uint8(v), A: 0xff})
+	return layout.Dimensions{Size: image.Pt(d+gtx.Dp(6), d)}
+}
+
 func (u *ShipView) prSideLine(gtx layout.Context, section string, l PrSideLine, again layout.Widget) layout.Dimensions {
 	colour := theme.Text
 	if l.Faint {
@@ -520,12 +571,13 @@ func (u *ShipView) prSideLine(gtx layout.Context, section string, l PrSideLine, 
 					return kit.SmallIconColour(gtx, ic, theme.IconInline, icColour)
 				})
 			}),
-			layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, colour, l.Text).Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return labelSwatch(gtx, l.Swatch) }),
+			layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeNote, colour, l.Text).Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if l.Word == "" {
 					return layout.Dimensions{}
 				}
-				return kit.LabelledBox("pr-side-word:"+l.Text+":"+l.Word, u.Label(theme.FontUI, theme.TextSizeSmall, wordColour, l.Word).Layout)(gtx)
+				return kit.LabelledBox("pr-side-word:"+l.Text+":"+l.Word, u.Label(theme.FontUI, theme.TextSizeNote, wordColour, l.Word).Layout)(gtx)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if again == nil {
@@ -623,11 +675,7 @@ func sideColumnWith(u *ShipView, gtx layout.Context, sections []PrSideSection, a
 	var children []layout.FlexChild
 	for i, s := range sections {
 		if i > 0 {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: theme.Pad, Bottom: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return uiview.HairlineW(gtx)
-				})
-			}))
+			children = append(children, kit.Vspace(14))
 		}
 		var g layout.Widget
 		if gear != nil {
@@ -636,7 +684,7 @@ func sideColumnWith(u *ShipView, gtx layout.Context, sections []PrSideSection, a
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, s.Name).Layout),
+					layout.Flexed(1, u.Label(theme.FontUIBold, theme.TextSizeNote, theme.Text, s.Name).Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if g == nil {
 							return layout.Dimensions{}
@@ -669,5 +717,5 @@ func prSideText(d forge.Detail) string {
 		}
 		parts = append(parts, s.Name+": "+strings.Join(words, ", "))
 	}
-	return strings.Join(parts, "  ·  ")
+	return strings.Join(parts, ".  ")
 }

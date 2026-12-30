@@ -62,6 +62,19 @@ func CopyIgnoredAs(ctx context.Context, fsys files.FS, src, dst string, paths []
 }
 
 func CopyIgnoredBut(ctx context.Context, fsys files.FS, src, dst string, paths []string, id string, skip func(rel string) bool, made func(rel string, size int64)) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	from, err := Hold(fsys, src)
+	if err != nil {
+		return err
+	}
+	defer from.Close()
+	to, err := Hold(fsys, dst)
+	if err != nil {
+		return err
+	}
+	defer to.Close()
 	for _, p := range paths {
 		p = strings.TrimSuffix(p, "/")
 		if !InsideRel(p) {
@@ -72,74 +85,113 @@ func CopyIgnoredBut(ctx context.Context, fsys files.FS, src, dst string, paths [
 		} else if link != "" {
 			return BehindLinkError{Path: link}
 		}
-		from := filepath.Join(src, p)
-		err := fsys.WalkDir(from, func(at string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			rel, err := filepath.Rel(src, at)
-			if err != nil {
-				return err
-			}
-			if InSettings(rel) {
-				if d.IsDir() {
-					return fs.SkipDir
-				}
-				return nil
-			}
-			if skip != nil && skip(rel) {
-				if d.IsDir() {
-					return fs.SkipDir
-				}
-				return nil
-			}
-			to := filepath.Join(dst, rel)
-			reach := rel
-			if d.IsDir() {
-				reach = filepath.Join(rel, "x")
-			}
-			if link, err := behindLink(fsys, dst, reach); err != nil {
-				return err
-			} else if link != "" {
-				return BehindLinkError{Path: link}
-			}
-			if d.IsDir() {
-				r, err := fencedRoot(fsys, dst)
-				if err != nil {
-					return err
-				}
-				defer r.Close()
-				return r.MkdirAll(rel, 0o755)
-			}
-			if _, err := fsys.Lstat(to); err == nil {
-				return nil
-			} else if !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-			if err := copyFileCtx(ctx, fsys, src, dst, rel, id); err != nil {
-				if errors.Is(err, fs.ErrExist) {
-					return err
-				}
-				if rerr := removeInside(fsys, dst, Beside(rel, id)); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
-					return CopyCut{Rel: Beside(rel, id), Err: err}
-				}
-				return err
-			}
-			if made != nil {
-				var size int64
-				if info, err := d.Info(); err == nil && info.Mode().IsRegular() {
-					size = info.Size()
-				}
-				made(rel, size)
-			}
-			return nil
-		})
+		found, err := ignoredUnder(ctx, fsys, src, p, skip)
 		if err != nil {
 			return err
 		}
+		if err := copyFound(ctx, from, to, found, id, made); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type foundIgnored struct {
+	rel  string
+	dir  bool
+	size int64
+}
+
+func ignoredUnder(ctx context.Context, fsys files.FS, src, p string, skip func(rel string) bool) ([]foundIgnored, error) {
+	var out []foundIgnored
+	err := fsys.WalkDir(filepath.Join(src, p), func(at string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, at)
+		if err != nil {
+			return err
+		}
+		if InSettings(rel) || skip != nil && skip(rel) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		out = append(out, foundIgnored{rel: rel, dir: d.IsDir(), size: plainSize(d)})
+		return nil
+	})
+	return out, err
+}
+
+var errThere = errors.New("there already")
+
+func copyFound(ctx context.Context, from, to *Held, found []foundIgnored, id string, made func(rel string, size int64)) error {
+	sizes := make([]int64, len(found))
+	for i, f := range found {
+		sizes[i] = f.size
+	}
+	next, written, stop := openAhead(ctx, sizes, func(i int) (files.File, error) {
+		if err := to.lacks(found[i].rel); err != nil {
+			return nil, err
+		}
+		return from.open(found[i].rel)
+	})
+	defer stop()
+	for _, f := range found {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var err error
+		switch {
+		case f.dir:
+			if err := makeAbove(to.fsys, to.root, to.dir, filepath.Join(f.rel, "x")); err != nil {
+				return err
+			}
+			continue
+		case f.size >= 0:
+			in := next()
+			if err = in.err; err == nil {
+				err = copyOpened(ctx, in.file, to, f.rel, id)
+				_ = in.file.Close()
+			}
+			written()
+		default:
+			if err = to.lacks(f.rel); err == nil {
+				err = copyFile(from.fsys, from.dir, to.dir, f.rel, id)
+			}
+		}
+		switch {
+		case errors.Is(err, errThere):
+			continue
+		case errors.Is(err, fs.ErrExist):
+			return err
+		case err != nil:
+			if rerr := to.root.Remove(Beside(f.rel, id)); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+				return CopyCut{Rel: Beside(f.rel, id), Err: err}
+			}
+			return err
+		}
+		if made != nil {
+			made(f.rel, max(f.size, 0))
+		}
+	}
+	return nil
+}
+
+func (h *Held) lacks(rel string) error {
+	if link, err := behindLink(h.fsys, h.dir, rel); err != nil {
+		return err
+	} else if link != "" {
+		return BehindLinkError{Path: link}
+	}
+	if _, err := h.fsys.Lstat(filepath.Join(h.dir, rel)); err == nil {
+		return errThere
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	return nil
 }
@@ -178,31 +230,16 @@ type writerOnly struct{ w io.Writer }
 
 func (w writerOnly) Write(b []byte) (int, error) { return w.w.Write(b) }
 
-func copyFileCtx(ctx context.Context, fsys files.FS, src, dst, rel, id string) error {
-	if link, err := behindLink(fsys, src, rel); err != nil {
-		return err
-	} else if link != "" {
-		return BehindLinkError{Path: link}
-	}
-	info, err := fsys.Lstat(filepath.Join(src, rel))
+func copyOpened(ctx context.Context, in files.File, to *Held, rel, id string) error {
+	info, err := in.Stat()
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() {
-		return copyFile(fsys, src, dst, rel, id)
-	}
-	out, err := openTarget(fsys, dst, rel)
-	if err != nil {
+	if err := makeAbove(to.fsys, to.root, to.dir, rel); err != nil {
 		return err
 	}
-	defer out.Close()
-	in, err := openIn(fsys, src, rel)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
 	half := Beside(rel, id)
-	w, err := out.OpenFile(half, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	w, err := to.root.OpenFile(half, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
 	if err != nil {
 		return err
 	}
@@ -213,7 +250,7 @@ func copyFileCtx(ctx context.Context, fsys files.FS, src, dst, rel, id string) e
 	if err := w.Close(); err != nil {
 		return err
 	}
-	return renameWhole(out, dst, half, rel)
+	return renameWhole(to.root, to.dir, half, rel)
 }
 
 const besideMark = ".bento-move-"

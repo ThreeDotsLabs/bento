@@ -42,7 +42,7 @@ func (u *UI) atOnceLiveLine(gtx layout.Context, n core.Notice) layout.Dimensions
 	b := u.noticeButtons(n.ID)
 	p, _ := u.Progress(gtx, &b.Arr)
 	fade := paint.PushOpacity(gtx.Ops, p)
-	dims := b.Over.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := u.overBalloon(gtx, b, func(gtx layout.Context) layout.Dimensions {
 		return u.noticeLookDraw(gtx, n)
 	})
 	fade.Pop()

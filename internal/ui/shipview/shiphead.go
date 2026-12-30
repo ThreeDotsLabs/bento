@@ -19,6 +19,9 @@ import (
 const StepNumberSide unit.Dp = 18
 
 func (u *ShipView) StepNumber(gtx layout.Context, n int, ink kit.Colour) layout.Dimensions {
+	if n == 0 {
+		return u.contextRing(gtx)
+	}
 	id := "ordinal:step"
 	if n < len(ordinalIDs) {
 		id = ordinalIDs[n]
@@ -76,10 +79,9 @@ func (u *ShipView) shipMoved(gtx layout.Context, c *ShipCtx) layout.Dimensions {
 		newer = len(c.Wt.Changes.NewerOnDisk())
 	}
 	exited := u.callerExited(c.Card)
-	working := c.hasAg && worksOnSomethingElse(c.ag) && !exited
 	rolled := c.Card.ShipRolledBackOf()
 	changed := len(c.Card.ChangedAfter) > 0
-	if newer == 0 && !working && !exited && len(rolled) == 0 && !changed {
+	if newer == 0 && !exited && len(rolled) == 0 && !changed {
 		return layout.Dimensions{}
 	}
 	rows := make([]layout.FlexChild, 0, 4+len(rolled))
@@ -91,7 +93,7 @@ func (u *ShipView) shipMoved(gtx layout.Context, c *ShipCtx) layout.Dimensions {
 	if exited {
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, c.Callee+" exited · approving still runs the steps here, and "+c.Callee+" hears how they went when it is back")
+				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, c.Callee+" exited. Approving still runs the steps here, and "+c.Callee+" hears how they went when it is back.")
 				l.MaxLines = 2
 				return u.Area("ship:caller-exited", l.Layout)(gtx)
 			})
@@ -111,14 +113,11 @@ func (u *ShipView) shipMoved(gtx layout.Context, c *ShipCtx) layout.Dimensions {
 			})
 		}))
 	}
-	if working {
-		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.shipAmber(gtx, "ship:working", c.Callee+" is working: files may change", nil, "", "")
-			})
-		}))
-	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+}
+
+func (u *ShipView) shipWorksOn(c *ShipCtx) bool {
+	return c.Card.Open() && c.hasAg && worksOnSomethingElse(c.ag) && !u.callerExited(c.Card)
 }
 
 func (u *ShipView) shipChangedAfter(gtx layout.Context, c *ShipCtx) layout.Dimensions {
@@ -236,7 +235,7 @@ func (u *ShipView) callerExited(card core.ApprovalCard) bool {
 	return exited
 }
 
-const shipHeadInset unit.Dp = 28
+const shipHeadInset = kit.TabEdge
 
 func rolledBackWords(c *ShipCtx, r core.RolledBack) string {
 	if core.IsShipCaller(c.Card.Caller) {

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
@@ -40,6 +41,17 @@ type ControlledSession interface {
 
 type TurnInterrupter interface {
 	InterruptTurn(ctx context.Context) error
+}
+
+type SelfAwake interface {
+	KeepsMacAwakeWith() string
+}
+
+func KeepsMacAwakeWith(kind core.AgentKind) string {
+	if p, ok := ProviderFor(kind).(SelfAwake); ok {
+		return p.KeepsMacAwakeWith()
+	}
+	return ""
 }
 
 type BoxServer interface {
@@ -110,6 +122,17 @@ type BackgroundToolProvider interface{ BackgroundToolResults() bool }
 func CanBackgroundToolResults(kind core.AgentKind) bool {
 	p, ok := ProviderFor(kind).(BackgroundToolProvider)
 	return ok && p.BackgroundToolResults()
+}
+
+type SteadyDrawer interface {
+	StillAfter() time.Duration
+}
+
+func StillAfter(kind core.AgentKind) time.Duration {
+	if p, ok := ProviderFor(kind).(SteadyDrawer); ok {
+		return p.StillAfter()
+	}
+	return core.MayBeDoneAfter
 }
 
 type MainCheckoutReader interface {
@@ -217,6 +240,8 @@ type claudeProvider struct{}
 
 func (claudeProvider) BackgroundToolResults() bool { return true }
 
+func (claudeProvider) StillAfter() time.Duration { return 30 * time.Second }
+
 func (claudeProvider) MainCheckoutReads() []string {
 	return []string{".claude/settings.local.json"}
 }
@@ -226,6 +251,8 @@ func (claudeProvider) RenewsSignInAt(host string) bool {
 }
 
 func (claudeProvider) CanFork(l Launch) bool { return IsClaudeCommand(l.Command) }
+
+func (claudeProvider) KeepsMacAwakeWith() string { return "caffeinate" }
 
 func (claudeProvider) Kind() core.AgentKind                        { return core.AgentClaude }
 func (claudeProvider) SessionExists(fsys files.FS, id string) bool { return SessionExists(fsys, id) }
@@ -337,7 +364,8 @@ func (l Launch) Resolve(from Provenance) ResolvedLaunch {
 	if from.Model == "" {
 		from.Model = l.Model
 	}
-	inv := Invocation{Kind: p.Kind(), From: from, Env: append(append([]string(nil), env...), key.shown()...)}
+	from.NoAsking = from.NoAsking || l.NoAsking
+	inv := Invocation{Kind: p.Kind(), From: from, Env: append(append([]string(nil), env...), key.shown()...)}.WithServers(l.MCPConfig, l.ToolsURL)
 	line := n.Program
 	var args []string
 	if n.Bare {

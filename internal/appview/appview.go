@@ -32,6 +32,7 @@ func New(th *theme.Theme, a *app.App, sink *ui.Sink) *ui.UI {
 	view.SetSpaceSettings(a)
 	view.SetCardSecrets(a)
 	view.SetRepoFiles(a)
+	view.SetFinderLook(a.LookForFolders)
 	view.SetLangOrder(a)
 	view.SetSpaceConfigReads(func(read func()) { crash.Go("reading a space's config", read) })
 	view.SetSandbox(a)
@@ -50,7 +51,14 @@ func New(th *theme.Theme, a *app.App, sink *ui.Sink) *ui.UI {
 	a.PathReads = func(read func()) { crash.Go("reading a link's path", read) }
 	view.SetSearchSource(a)
 	view.SetFiles(a.Files)
-	view.SetPathReads(func(read func()) { crash.Go("reading a typed folder", read) })
+	view.SetPathReads(func(read func()) {
+		crash.Go("reading a typed folder", func() {
+			read()
+			if a.OnOutput != nil {
+				a.OnOutput()
+			}
+		})
+	})
 	view.SetLangSource(a)
 	view.SetPullSource(a)
 	view.SetFeedbackSource(a)

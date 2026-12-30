@@ -97,6 +97,8 @@ func (k ApprovalKind) Label() string {
 		return "merge pull request"
 	case KindRequestReview:
 		return "re-request review"
+	case KindNewBranch:
+		return "new branch"
 	case KindCommit:
 		return "commit"
 	case KindPush:
@@ -196,45 +198,49 @@ func (r ApprovalResult) Ended() bool {
 }
 
 type ApprovalItem struct {
-	ID         ID                `json:"id"`
-	Ref        string            `json:"ref,omitempty"`
-	Kind       ApprovalKind      `json:"kind"`
-	Title      string            `json:"title"`
-	Detail     string            `json:"detail,omitempty"`
-	Verb       string            `json:"verb,omitempty"`
-	Params     map[string]string `json:"params,omitempty"`
-	Editable   []string          `json:"editable,omitempty"`
-	Needs      []RowNeed         `json:"needs,omitempty"`
-	Off        bool              `json:"off,omitempty"`
-	OffWhy     string            `json:"offWhy,omitempty"`
-	Result     ApprovalResult    `json:"result,omitempty"`
-	Error      string            `json:"error,omitempty"`
-	Note       string            `json:"note,omitempty"`
-	Output     string            `json:"output,omitempty"`
-	FailFacts  string            `json:"failFacts,omitempty"`
-	NoRetry    bool              `json:"noRetry,omitempty"`
-	RetryWhy   string            `json:"retryWhy,omitempty"`
-	StageAgain string            `json:"stageAgain,omitempty"`
-	Progress   *RowProgress      `json:"-"`
-	Began      time.Time         `json:"-"`
-	Out        map[string]string `json:"out,omitempty"`
-	Posted     []string          `json:"posted,omitempty"`
-	Proposed   map[string]string `json:"proposed,omitempty"`
-	Newer      map[string]string `json:"newer,omitempty"`
-	Was        map[string]string `json:"was,omitempty"`
-	Seen       string            `json:"seen,omitempty"`
-	Suggestion string            `json:"suggestion,omitempty"`
-	ByUser     bool              `json:"byUser,omitempty"`
-	Problem    string            `json:"problem,omitempty"`
-	PRNow      string            `json:"prNow,omitempty"`
-	Step       *ShipStep         `json:"step,omitempty"`
-	Facts      []RowFact         `json:"facts,omitempty"`
-	Track      *ChangeGrant      `json:"track,omitempty"`
-	Danger     bool              `json:"danger,omitempty"`
-	TickWhy    string            `json:"tickWhy,omitempty"`
-	Alone      bool              `json:"alone,omitempty"`
-	Replaces   string            `json:"-"`
-	After      []string          `json:"-"`
+	ID          ID                `json:"id"`
+	Ref         string            `json:"ref,omitempty"`
+	Kind        ApprovalKind      `json:"kind"`
+	Title       string            `json:"title"`
+	Detail      string            `json:"detail,omitempty"`
+	Verb        string            `json:"verb,omitempty"`
+	Params      map[string]string `json:"params,omitempty"`
+	Editable    []string          `json:"editable,omitempty"`
+	Needs       []RowNeed         `json:"needs,omitempty"`
+	Off         bool              `json:"off,omitempty"`
+	OffWhy      string            `json:"offWhy,omitempty"`
+	Result      ApprovalResult    `json:"result,omitempty"`
+	Error       string            `json:"error,omitempty"`
+	Note        string            `json:"note,omitempty"`
+	Output      string            `json:"output,omitempty"`
+	FailFacts   string            `json:"failFacts,omitempty"`
+	NoRetry     bool              `json:"noRetry,omitempty"`
+	RetryWhy    string            `json:"retryWhy,omitempty"`
+	Way         StopWay           `json:"stopWay,omitempty"`
+	StageAgain  string            `json:"stageAgain,omitempty"`
+	Progress    *RowProgress      `json:"-"`
+	Began       time.Time         `json:"-"`
+	Out         map[string]string `json:"out,omitempty"`
+	Posted      []string          `json:"posted,omitempty"`
+	Proposed    map[string]string `json:"proposed,omitempty"`
+	Newer       map[string]string `json:"newer,omitempty"`
+	Was         map[string]string `json:"was,omitempty"`
+	Seen        string            `json:"seen,omitempty"`
+	Suggestion  string            `json:"suggestion,omitempty"`
+	ByUser      bool              `json:"byUser,omitempty"`
+	Problem     string            `json:"problem,omitempty"`
+	PRNow       string            `json:"prNow,omitempty"`
+	Step        *ShipStep         `json:"step,omitempty"`
+	Facts       []RowFact         `json:"facts,omitempty"`
+	Track       *ChangeGrant      `json:"track,omitempty"`
+	Danger      bool              `json:"danger,omitempty"`
+	TickWhy     string            `json:"tickWhy,omitempty"`
+	Cannot      string            `json:"cannot,omitempty"`
+	CannotNow   bool              `json:"cannotNow,omitempty"`
+	CannotShort string            `json:"cannotShort,omitempty"`
+	Alone       bool              `json:"alone,omitempty"`
+	Replaces    string            `json:"-"`
+	After       []string          `json:"-"`
 }
 
 func (i ApprovalItem) CallerRef() string {
@@ -406,7 +412,17 @@ func (s *State) ApplyingWords(c ApprovalCard, now time.Time) (string, bool) {
 }
 
 func (c ApprovalCard) ShipSteps() int {
-	n := len(c.Items)
+	n := c.agentsCommits()
+	for _, it := range c.Items {
+		if it.Counts() {
+			n++
+		}
+	}
+	return n
+}
+
+func (c ApprovalCard) agentsCommits() int {
+	n := 0
 	for _, cm := range c.ShipCommits() {
 		if !cm.Pushed && cm.Approved.IsZero() {
 			n++
@@ -415,10 +431,33 @@ func (c ApprovalCard) ShipSteps() int {
 	return n
 }
 
+func (it ApprovalItem) Listed() bool {
+	switch it.Result {
+	case ResultRejected:
+		return it.Cannot != "" && !it.LeavesOpen()
+	case ResultPending, ResultRunning, ResultDone:
+		return true
+	}
+	return !it.LeavesOpen()
+}
+
+func (it ApprovalItem) LeavesOpen() bool {
+	return it.Kind == KindMergeOn && MergeWhen(it.Param("when")) == MergeLeave
+}
+
+func (it ApprovalItem) Counts() bool { return it.Listed() && !it.LeavesOpen() }
+
 func (c ApprovalCard) StepNumber(id ID) int {
-	for i, it := range c.Items {
+	n := c.agentsCommits()
+	for _, it := range c.Items {
+		if it.Counts() {
+			n++
+		}
 		if it.ID == id {
-			return c.ShipSteps() - len(c.Items) + i + 1
+			if it.LeavesOpen() {
+				return 0
+			}
+			return n
 		}
 	}
 	return 0
@@ -465,6 +504,17 @@ func (c ApprovalCard) Counts() (done, failed, rejected int) {
 		}
 	}
 	return done, failed, rejected
+}
+
+func (c ApprovalCard) Unsettled() int {
+	n := 0
+	for _, it := range c.Items {
+		switch it.Result {
+		case ResultFailed, ResultNotRun, ResultInterrupted, ResultCancelled:
+			n++
+		}
+	}
+	return n
 }
 
 type FilesAccess string
@@ -635,6 +685,7 @@ const (
 	TypedSpaceSetUp    TypedMessage = "space-set-up"
 	TypedStartWork     TypedMessage = "start-work"
 	TypedNewSpaceSetUp TypedMessage = "new-space-set-up"
+	TypedSandboxSetUp  TypedMessage = "sandbox-set-up"
 	TypedCardAnswer    TypedMessage = "card-answer"
 )
 
@@ -648,15 +699,18 @@ type QueuePrompt struct {
 	Now      bool
 	PR       int
 	ByOthers bool
+	Ship     ID
+	Bentos   bool
 }
 
 type RestartConcierge struct{ Fresh bool }
 
 type ConciergeType struct {
-	Text   string
-	Submit bool
-	SetUp  bool
-	Typed  TypedMessage
+	Text    string
+	Submit  bool
+	SetUp   bool
+	Typed   TypedMessage
+	NewChat bool
 }
 
 const SetUpMessage = "Set up Bento with me."
@@ -833,6 +887,7 @@ func (a *applier) applyConcierge(cmd Command) error {
 			a.s.Concierge.Prompted = false
 			a.s.Concierge.AccountRan = ""
 			a.s.Concierge.AtOnce = nil
+			a.dropWorkedTries()
 		}
 		a.emit(SettingsChanged{})
 		return nil
@@ -856,6 +911,9 @@ func (a *applier) applyConcierge(cmd Command) error {
 	case ConciergeType:
 		if strings.TrimSpace(c.Text) == "" {
 			return ValidationError{"nothing to type"}
+		}
+		if c.NewChat && a.s.Concierge.Prompted {
+			a.emit(ConciergeRestartRequested{Fresh: true})
 		}
 		a.emit(ConciergeTypeRequested{Text: c.Text, Submit: c.Submit, SetUp: c.SetUp, Typed: c.Typed})
 		return nil
@@ -903,7 +961,13 @@ func (a *applier) applyConcierge(cmd Command) error {
 		if text == "" {
 			return ValidationError{"the prompt is empty"}
 		}
-		ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: text, Images: ImagesIn(text, c.Images), Now: c.Now, PR: c.PR, ByOthers: c.ByOthers, Created: c.At})
+		if _, state, asked := a.s.ShipAskOf(c.Ship); asked && state.Open() {
+			return nil
+		}
+		ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: text, Images: ImagesIn(text, c.Images), Now: c.Now, PR: c.PR, ByOthers: c.ByOthers, Bentos: c.Bentos || c.Ship != "", Ship: c.Ship != "", Created: c.At})
+		if c.Ship != "" {
+			a.shipAsked(c.Ship, ag, ag.Outbox[len(ag.Outbox)-1])
+		}
 		a.emit(OutboxChanged{ag.ID})
 		return nil
 	}

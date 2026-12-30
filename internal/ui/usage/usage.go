@@ -134,7 +134,7 @@ func (u *Usage) usageSegment(gtx layout.Context, lim core.UsageLimit, level core
 			return UsageBar(gtx, usageBarWidth, lim.Percent, c)
 		}))
 	}
-	children = append(children, kit.Hspace(5), layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, c, fmt.Sprintf("%d%%", int(lim.Percent))).Layout))
+	children = append(children, kit.Hspace(5), layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, c, fmt.Sprintf("%d%%", int(lim.Percent))).Layout))
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }
 
@@ -329,106 +329,57 @@ func (u *Usage) activateUsagePopup() {
 func (u *Usage) usagePopupBody(gtx layout.Context, acc core.Account, us core.UsageSnapshot, prefs core.UsagePrefs, named bool) layout.Dimensions {
 	terminal := acc.ID == core.TerminalAccountID(core.AgentClaude) || acc.ID == ""
 	now := gtx.Now
-	row := func(l, r layout.Widget) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(l), layout.Flexed(1, layout.Spacer{}.Layout), layout.Rigid(r))
-			})
-		})
-	}
-	section := func(title string) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 2}.Layout(gtx,
-				u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, title).Layout)
-		})
+	in := layout.Inset{Left: usageSide, Right: usageSide, Top: 2, Bottom: 2}
+	note := func(id, s string) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions { return in.Layout(gtx, u.Area(id, u.usageNote(s))) })
 	}
 	head := u.usageProviderName() + " usage"
 	if named {
 		head = acc.Name
 	}
 	if plan := u.State().PlanName(acc.ID); plan != "" {
-		head += " · " + plan
+		head += ", " + plan
 	}
-	age := readingAgeWords(us.At, core.ReadingStale(us.At, now), u.State().AskingLimits(acc.ID), now)
-	children := []layout.FlexChild{
-		kit.Vspace(6),
-		row(u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, head).Layout, u.Area("usage:age", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, age).Layout)),
-		kit.Vspace(4),
+	children := []layout.FlexChild{u.usageTitle(head)}
+	todayOf := acc.ID
+	if terminal {
+		todayOf = core.TerminalAccountID(core.AgentClaude)
 	}
+	children = append(children, u.forecastLine(todayOf, us.Limits, now, layout.Inset{Left: usageSide, Right: usageSide, Bottom: 6}))
 	if us.At.IsZero() {
-		text := u.State().NoReadingWords(acc) + " — updates when an agent responds."
+		text := u.State().NoReadingWords(acc) + ". It comes with an agent's next answer."
 		if acc.ID == core.OpencodeOwnSignIn {
 			text = "Reading OpenCode Go usage…"
 		} else if acc.Agent == core.AgentCodex && acc.Kind == core.AccountPlan {
 			text = "Reading Codex usage…"
 		} else if !acc.SignsInItself() && !terminal {
-			text = u.State().AccountSummary(acc.ID, now) + " — updates from agent responses."
+			text = u.State().AccountSummary(acc.ID, now) + ". It is read from your agents' answers."
 		}
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text)
-			l.MaxLines = 0
-			return layout.Inset{Left: 12, Right: 12, Bottom: 6}.Layout(gtx, u.Area("usage:account-note", l.Layout))
-		}))
+		children = append(children, note("usage:account-note", text))
 	}
+	stale := core.ReadingStale(us.At, now)
 	for _, lim := range us.Limits {
-		past := !lim.ResetsAt.IsZero() && !now.Before(lim.ResetsAt)
-		lim := LiveLimit(lim, now)
-		level := prefs.Level(lim.Percent)
-		c := UsageColour(level)
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12, Top: 3, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X = gtx.Dp(140)
-						return u.Label(theme.FontUI, theme.TextSize, theme.Text, lim.Name()).Layout(gtx)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return UsageBar(gtx, 140, lim.Percent, c) }),
-					kit.Hspace(10),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X = gtx.Dp(40)
-						if past {
-							return layout.Dimensions{Size: gtx.Constraints.Min}
-						}
-						return layout.E.Layout(gtx, u.Label(theme.FontUI, theme.TextSize, c, fmt.Sprintf("%d%%", int(lim.Percent))).Layout)
-					}),
-					kit.Hspace(10),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if past {
-							return u.Area("usage:reset-since:"+lim.Key(), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "reset since").Layout)(gtx)
-						}
-						return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "resets "+core.FormatReset(lim.ResetsAt, now)).Layout(gtx)
-					}),
-				)
+			return layout.Inset{Left: usageSide, Right: usageSide}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return u.usageMeter(gtx, lim, stale, "usage:reset-since:"+lim.Key())
 			})
 		}))
 	}
-	todayOf := acc.ID
-	if terminal {
-		todayOf = core.TerminalAccountID(core.AgentClaude)
+	if age := readingAgeWords(us.At, stale, u.State().AskingLimits(acc.ID), now); age != "" {
+		children = append(children, note("usage:age", age))
 	}
-	children = append(children, u.forecastLine(todayOf, us.Limits, now, layout.Inset{Left: 12, Right: 12, Top: 3, Bottom: 2}))
-	if today := DayWords(u.State(), u.State().AccountMeter(todayOf).Today.On(now)); today != "" {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, today)
-			l.MaxLines = 0
-			return layout.Inset{Left: 12, Right: 12, Top: 4, Bottom: 2}.Layout(gtx, u.Area("usage:today", l.Layout))
-		}))
+	meter := u.State().AccountMeter(todayOf)
+	if today := DayWords(u.State(), meter.Today.On(now)); today != "" {
+		children = append(children, note("usage:today", today))
 	}
-	if tokens := u.State().AccountMeter(todayOf).TokenWords(); tokens != "" {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12, Top: 4, Bottom: 2}.Layout(gtx, u.Area("usage:tokens", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, tokens).Layout))
-		}))
+	if tokens := meter.TokenWords(); tokens != "" {
+		children = append(children, note("usage:tokens", tokens))
 	}
-	if detail := u.State().AccountMeter(todayOf).Today.On(now).TokenDetails(); detail != "" {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12, Top: 4, Bottom: 2}.Layout(gtx, u.Area("usage:token-details", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, detail).Layout))
-		}))
+	if detail := meter.Today.On(now).TokenDetails(); detail != "" {
+		children = append(children, note("usage:token-details", detail))
 	}
-	if credits := u.State().AccountMeter(todayOf).Credits; credits != nil {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12, Top: 4, Bottom: 2}.Layout(gtx, u.Area("usage:credits", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, credits.Words()).Layout))
-		}))
+	if meter.Credits != nil {
+		children = append(children, note("usage:credits", meter.Credits.Words()))
 	}
 	accID := acc.ID
 	if terminal {
@@ -443,25 +394,15 @@ func (u *Usage) usagePopupBody(gtx layout.Context, acc core.Account, us core.Usa
 		}
 		from := u.popupFrom(accID, weekly, now)
 		if len(agents) > 0 || len(from) > 0 {
-			children = append(children, kit.Vspace(4), layout.Rigid(kit.Hline(theme.BorderLight)), section("This week by agent · "+sharesSplit))
-		}
-		line := func(name, where string, c color.NRGBA, indent unit.Dp, pct float64) layout.FlexChild {
-			return row(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: indent}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, c, name).Layout),
-						kit.Hspace(8),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, where)
-							l.MaxLines = 2
-							return l.Layout(gtx)
-						}),
-					)
-				})
-			}, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, sharePercentAbout(pct)).Layout)
+			children = append(children, kit.Vspace(6), layout.Rigid(kit.Hline(theme.BorderLight)),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: usageSide, Right: usageSide, Top: theme.Pad, Bottom: 2}.Layout(gtx,
+						u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, "This week by agent").Layout)
+				}),
+				note("usage:split", upperFirst(sharesSplit)+"."))
 		}
 		for _, sh := range agents {
-			children = append(children, line(sh.Title, u.usageWhere(sh), theme.Text, 0, sh.Percent))
+			children = append(children, u.usageShareRow(sh.Title, u.usageWhere(sh), theme.Text, 0, sh.Percent))
 		}
 		for _, r := range from {
 			c, indent := theme.Text, unit.Dp(0)
@@ -471,11 +412,32 @@ func (u *Usage) usagePopupBody(gtx layout.Context, acc core.Account, us core.Usa
 			case fromSource:
 				indent = popupSourceIndent
 			}
-			children = append(children, line(r.Label, r.Sub, c, indent, r.Part))
+			children = append(children, u.usageShareRow(r.Label, r.Sub, c, indent, r.Part))
 		}
 	}
-	children = append(children, u.limitsFootLine(), kit.Vspace(6))
+	children = append(children, u.limitsFootLine())
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+func (u *Usage) usageShareRow(name, where string, ink color.NRGBA, indent unit.Dp, pct float64) layout.FlexChild {
+	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: usageSide, Right: usageSide, Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Dp(usageAccountShare)
+					return layout.E.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, sharePercentAbout(pct)).Layout)
+				}),
+				kit.Hspace(12+indent),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, ink, name).Layout),
+				kit.Hspace(theme.Pad),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, where)
+					l.MaxLines, l.LineHeightScale = 2, theme.Leading
+					return l.Layout(gtx)
+				}),
+			)
+		})
+	})
 }
 
 const popupSourceIndent unit.Dp = 12
@@ -771,6 +733,32 @@ func (u *Usage) forecastLine(account core.ID, limits []core.UsageLimit, now time
 			return layout.Dimensions{}
 		}
 		words, in := forecastOf(u.State(), account, week, core.UsageSplit{}, now)
-		return inset.Layout(gtx, u.Area("usage-forecast:"+string(account), u.Label(theme.FontUI, theme.TextSizeSmall, inkOf(in), upperFirst(words)).Layout))
+		if words == "" {
+			words = "no forecast: the record is missing"
+		}
+		says, range_ := upperFirst(strings.ReplaceAll(words, " · ", ", "))+".", ""
+		if in == inkAmber {
+			says, range_ = oneForecast(words)
+		}
+		id := "usage-forecast:" + string(account)
+		line := u.Area(id, u.Label(theme.FontUI, theme.TextSizeNote, inkOf(in), says).Layout)
+		return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			if range_ == "" {
+				return line(gtx)
+			}
+			return u.TextTip(gtx, id, range_, line)
+		})
 	})
+}
+
+func oneForecast(words string) (says, range_ string) {
+	words, last, _ := strings.Cut(words, "; ")
+	says, earliest, _ := strings.Cut(words, ", ")
+	var rest []string
+	for _, r := range []string{earliest, last} {
+		if r != "" {
+			rest = append(rest, upperFirst(r)+".")
+		}
+	}
+	return upperFirst(says) + ".", strings.Join(rest, " ")
 }

@@ -151,7 +151,7 @@ func teamAllowRowIn(s *core.State, sp core.Space, key, why string) (core.Approva
 		}
 	}
 	ch.Direction = core.DirectionLooser
-	ch.Lets = oswords.Say(spacesettings.PromptSub(sp.Name, c, sb, newWorktreesOnIn(s, sp)))
+	ch.Lets = oswords.Say(spacesettings.PromptSubIn(sp, set, c, sb, newWorktreesOnIn(s, sp)))
 	row := settingRow(ch)
 	row.Params[changeParamTeamAllow] = "true"
 	row.Params[changeParamTeamSet] = teamShownHash(set)
@@ -209,7 +209,8 @@ func (a *App) executeTeamAllow(it core.ApprovalItem, done rowDone, run func(...c
 		return
 	}
 	if it.Param(changeParamTeamSet) != teamShownHash(set) {
-		done.onErr(fmt.Errorf("%s's space.yml changed since your card showed it: nothing was allowed. The agent stages apply_team_changes again to show what it says now", sp.Name))
+		done(rowResult{Err: fmt.Errorf("%s's space.yml changed since your card showed it: nothing was allowed", sp.Name), NoRetry: true,
+			RetryWhy: "the card shows what it said before", StageAgain: "apply_team_changes again: the card then shows what it says now"})
 		return
 	}
 	if card, ok := a.applyingCardOf(it.ID); ok {

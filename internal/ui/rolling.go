@@ -323,7 +323,7 @@ func (u *UI) AskForceRolling(place, pane core.ID) {
 		u.sink.Push(core.ForceRolling{Place: place, PaneID: pane})
 		return
 	}
-	u.rollingSheet = rollingSheetState{place: place, pane: pane, open: map[string]bool{}}
+	u.rollingSheet = rollingSheetState{place: place, pane: pane}
 	u.OpenConfirm(u.rollingSheetSpec())
 }
 
@@ -337,7 +337,6 @@ func (u *UI) RollingNowOff(place core.ID) string {
 
 type rollingSheetState struct {
 	place, pane core.ID
-	open        map[string]bool
 }
 
 func (u *UI) rollingSheetSpec() uiview.ConfirmSpec {
@@ -354,26 +353,10 @@ func (u *UI) rollingSheetSpec() uiview.ConfirmSpec {
 	}
 	for _, r := range sh.Rows {
 		row := uiview.ConfirmRow{Id: "rolling:" + r.Key, Name: r.Title, What: r.Line, Prose: true}
-		if len(r.Names) > 0 {
-			key := r.Key
-			row.Link, row.LinkDo = "Show Names ›", func() { u.unfoldRollingSheet(key) }
-			if st.open[key] {
-				row.Link, row.Under = "Hide Names", r.Names
-			}
-		}
+		row.Names = r.Names
 		spec.Rows = append(spec.Rows, row)
 	}
 	return spec
-}
-
-func (u *UI) unfoldRollingSheet(key string) {
-	d := u.dialog
-	if d == nil || d.kind != uiview.DialogConfirm || u.rollingSheet.open == nil {
-		return
-	}
-	u.rollingSheet.open[key] = !u.rollingSheet.open[key]
-	d.confirm = u.rollingSheetSpec()
-	d.confirmTicks(d.confirm)
 }
 
 func (u *UI) RollingRowWords(place core.ID) (string, bool) {
@@ -392,6 +375,20 @@ func (u *UI) HelperWaitsWords() string {
 		return ""
 	}
 	return core.BuildWords(u.state.HelperWaits) + "'s daemon waits until no agent works"
+}
+
+func (u *UI) AskUpdateHelperNow() {
+	spec := uiview.ConfirmSpec{
+		Title:   core.UpdateHelperTitle,
+		Message: core.UpdateHelperMessage,
+		Action:  "Update Now",
+		Cmd:     core.UpdateHelper{},
+		Plain:   true,
+	}
+	for _, r := range u.state.UpdateHelperSheet() {
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "helper-update:" + r.Key, Name: r.Title, What: r.Line, Prose: true})
+	}
+	u.OpenConfirm(spec)
 }
 
 func (u *UI) DaemonRow() core.DaemonRow { return u.state.DaemonRow(u.now) }

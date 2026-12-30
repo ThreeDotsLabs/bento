@@ -333,9 +333,9 @@ func (v *PullsView) windowCommitHead(u *ShipView, gtx layout.Context, shown gitd
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return u.Link(gtx, &c.openTab, "window-commit:open-tab", "Open in Tab")
 					}),
-					layout.Rigid(dot),
+					kit.Hspace(theme.Pad),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Link(gtx, &c.copySHA, "window-commit:copy-sha", copyWords)
+						return u.SmallButton(gtx, &c.copySHA, "window-commit:copy-sha", copyWords, false)
 					}),
 				)
 			}),

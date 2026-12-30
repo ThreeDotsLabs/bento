@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/git"
@@ -68,11 +69,12 @@ func behindLink(fsys files.FS, root, rel string) (string, error) {
 }
 
 func PlanIgnored(ctx context.Context, fsys files.FS, src, dst string, paths []string) (plan []Wrote, differ []string, err error) {
-	return PlanIgnoredBut(ctx, fsys, src, dst, paths, nil)
+	return PlanIgnoredBut(ctx, fsys, src, dst, paths, nil, nil)
 }
 
-func PlanIgnoredBut(ctx context.Context, fsys files.FS, src, dst string, paths []string, skip func(rel string) bool) (plan []Wrote, differ []string, err error) {
-	dirs := map[string]bool{}
+func PlanIgnoredBut(ctx context.Context, fsys files.FS, src, dst string, paths []string, skip func(rel string) bool, read func(size int64)) (plan []Wrote, differ []string, err error) {
+	var rels []string
+	var sizes []int64
 	for _, p := range paths {
 		p = strings.TrimSuffix(p, "/")
 		if !InsideRel(p) {
@@ -103,30 +105,53 @@ func PlanIgnoredBut(ctx context.Context, fsys files.FS, src, dst string, paths [
 			if d.IsDir() {
 				return nil
 			}
-			there, err := fingerprint(fsys, dst, rel)
-			if err != nil {
-				return err
-			}
-			if there != "gone" {
-				here, err := fingerprint(fsys, src, rel)
-				if err != nil {
-					return err
-				}
-				if here != there {
-					differ = append(differ, rel)
-				}
-				return nil
-			}
-			here, err := fingerprint(fsys, src, rel)
-			if err != nil {
-				return err
-			}
-			plan = append(plan, madeDirs(fsys, dst, rel, dirs)...)
-			plan = append(plan, Wrote{Path: rel, Sum: here})
+			rels, sizes = append(rels, rel), append(sizes, plainSize(d))
 			return nil
 		})
 		if err != nil {
 			return nil, nil, err
+		}
+	}
+	if len(rels) == 0 {
+		return nil, nil, nil
+	}
+	from, err := Hold(fsys, src)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer from.Close()
+	to, err := Hold(fsys, dst)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer to.Close()
+	here, there := make([]string, len(rels)), make([]string, len(rels))
+	var mu sync.Mutex
+	err = eachAtOnce(ctx, len(rels), func(i int) (err error) {
+		if there[i], err = to.fingerprint(rels[i]); err != nil {
+			return err
+		}
+		if here[i], err = from.fingerprint(rels[i]); err != nil {
+			return err
+		}
+		if read != nil && sizes[i] >= 0 {
+			mu.Lock()
+			defer mu.Unlock()
+			read(sizes[i])
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	dirs := map[string]bool{}
+	for i, rel := range rels {
+		switch {
+		case there[i] == "gone":
+			plan = append(plan, madeDirs(fsys, dst, rel, dirs)...)
+			plan = append(plan, Wrote{Path: rel, Sum: here[i]})
+		case here[i] != there[i]:
+			differ = append(differ, rel)
 		}
 	}
 	return plan, differ, nil
@@ -163,6 +188,13 @@ func PlanChanges(ctx context.Context, fsys files.FS, srcRepo git.Changes, src, d
 	return plan, nil
 }
 
+func plainSize(d fs.DirEntry) int64 {
+	if info, err := d.Info(); err == nil && info.Mode().IsRegular() {
+		return info.Size()
+	}
+	return -1
+}
+
 func madeDirs(fsys files.FS, dst, rel string, seen map[string]bool) []Wrote {
 	var missing []string
 	for dir := filepath.Dir(rel); dir != "." && dir != "" && dir != string(filepath.Separator); dir = filepath.Dir(dir) {
@@ -191,20 +223,27 @@ func WrittenAs(fsys files.FS, dst, rel string) (Wrote, error) {
 }
 
 func Written(fsys files.FS, dst string, plan []Wrote) ([]Wrote, error) {
-	out := make([]Wrote, 0, len(plan))
-	for _, w := range plan {
-		if w.Found {
-			out = append(out, w)
-			continue
+	out := slices.Clone(plan)
+	if len(out) == 0 {
+		return out, nil
+	}
+	there, err := Hold(fsys, dst)
+	if err != nil {
+		return nil, err
+	}
+	defer there.Close()
+	err = eachAtOnce(context.Background(), len(out), func(i int) error {
+		if out[i].Found {
+			return nil
 		}
-		now, err := fingerprint(fsys, dst, w.Path)
-		if err != nil {
-			return nil, err
+		now, err := there.fingerprint(out[i].Path)
+		if err == nil && now == out[i].Sum {
+			out[i].Written = true
 		}
-		if now == w.Sum {
-			w.Written = true
-		}
-		out = append(out, w)
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }

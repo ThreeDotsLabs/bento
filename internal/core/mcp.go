@@ -154,6 +154,7 @@ func (a *applier) applyMCP(cmd Command) error {
 		mine := slices.Clone(c.Mine)
 		slices.Sort(mine)
 		if sp.MCP.Equal(c.MCP) && slices.Equal(sp.MCPMine, mine) {
+			a.same = true
 			return nil
 		}
 		sp.MCP, sp.MCPMine = c.MCP, mine
@@ -295,7 +296,7 @@ func (a *applier) applyMCP(cmd Command) error {
 		if p == nil {
 			return NotFoundError{"pane", c.PaneID}
 		}
-		p.Started, p.Wrapped = slices.Clone(c.Lines), c.Wrapped
+		p.Started, p.Wrapped, p.Bento = slices.Clone(c.Lines), c.Wrapped, c.Bento
 		a.emit(PaneChanged{p.ID})
 		return nil
 	case SetMCPThrough:

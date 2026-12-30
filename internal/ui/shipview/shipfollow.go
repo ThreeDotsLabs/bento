@@ -44,9 +44,10 @@ func (u *ShipView) shipFollowBox(gtx layout.Context, c *ShipCtx) layout.Dimensio
 	list, _ := u.Pulls().PullRequests(c.Wt.ID)
 	st := c.St
 	st.followList.Axis = layout.Vertical
+	st.followBox.mergePresses(u, gtx, c.Wt, d)
 	return u.Area("ship:follow:box", func(gtx layout.Context) layout.Dimensions {
 		return u.MaterialList(gtx, &st.followList, 2, func(gtx layout.Context, i int) layout.Dimensions {
-			return layout.Inset{Left: 28, Right: 28, Top: 18, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: kit.TabEdge, Right: kit.TabEdge, Top: 18, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(prColumn))
 				if i == 0 {
 					return st.followBox.standingBox(u, gtx, c.Wt, d, list.Info)
@@ -85,7 +86,7 @@ func (u *ShipView) shipCheckFailed(c *ShipCtx) bool {
 	return false
 }
 
-func (u *ShipView) shipRefusedPush(gtx layout.Context, c *ShipCtx, it core.ApprovalItem, id string) (right, under layout.Widget) {
+func (u *ShipView) shipRefusedPush(gtx layout.Context, c *ShipCtx, it core.ApprovalItem, id string) (buttons, under layout.Widget) {
 	oid := it.Out["refused_commit"]
 	undo := c.St.followBox.link("refused:undo")
 	send := c.St.followBox.link("refused:send")
@@ -97,14 +98,14 @@ func (u *ShipView) shipRefusedPush(gtx layout.Context, c *ShipCtx, it core.Appro
 	if send.Clicked(gtx) {
 		u.OpenPRSend(c.Wt.ID, "", uiview.PrSendFrom{Text: facts, One: true, By: agent})
 	}
-	right = func(gtx layout.Context) layout.Dimensions {
+	buttons = func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.ButtonWith(gtx, undo, id+":undo-commit", kit.ButtonPlain, kit.ButtonSmall, u.ButtonLabel(kit.ButtonSmall, "Undo Commit"))
+				return u.Button(gtx, undo, id+":undo-commit", "Undo Commit", false)
 			}),
-			kit.Hspace(theme.PadSmall),
+			kit.Hspace(theme.Pad),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.ButtonWith(gtx, send, id+":send", kit.ButtonPlain, kit.ButtonSmall, u.ButtonLabel(kit.ButtonSmall, "Send to Agent…"))
+				return u.Button(gtx, send, id+":send", "Send to "+kit.CmpOr(c.Callee, "Agent")+"…", true)
 			}),
 		)
 	}
@@ -113,5 +114,5 @@ func (u *ShipView) shipRefusedPush(gtx layout.Context, c *ShipCtx, it core.Appro
 		w := c.Wt
 		under = func(gtx layout.Context) layout.Dimensions { return u.PrSendBody(gtx, w, ps, true) }
 	}
-	return right, under
+	return buttons, under
 }

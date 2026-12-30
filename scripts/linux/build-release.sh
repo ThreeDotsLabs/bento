@@ -8,7 +8,9 @@
 set -eu
 version=$1 commit=$2 arches=${ARCHES:-arm64 amd64}
 cd /src
-export CGO_ENABLED=1 GOFLAGS=-buildvcs=false ZIG_GLOBAL_CACHE_DIR=/tmp/zig ZIG_LOCAL_CACHE_DIR=/tmp/zig
+# -tags=public: a release holds only the code that is published, whichever
+# tree it is built from. A -tags on a go command below would replace it.
+export CGO_ENABLED=1 GOFLAGS="-buildvcs=false -tags=public" ZIG_GLOBAL_CACHE_DIR=/tmp/zig ZIG_LOCAL_CACHE_DIR=/tmp/zig
 # The modules downloaded are the ones go.sum names, byte for byte.
 go mod download && go mod verify
 # The licences of what bento is built with, beside it in each archive:

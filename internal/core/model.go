@@ -15,15 +15,21 @@ import (
 type ID string
 
 type State struct {
-	StarOffer          *Notice `json:"-"`
-	StarOfferDay       string  `json:"-"`
+	StarOffer          *Notice         `json:"-"`
+	StarOfferDay       string          `json:"-"`
+	SuggestDue         []SuggestionDue `json:"-"`
+	suggestTable       SuggestionTable
+	suggestStanding    map[string]bool
+	opensItself        ID
+	Tries              []SandboxTry `json:"-"`
 	lookup             *lookupIndex
 	boardOwed          bool
-	MacHome            string        `json:"-"`
-	SecureInput        SecureInput   `json:"-"`
-	HelperSilent       *HelperSilent `json:"-"`
-	Daemon             *Daemon       `json:"-"`
-	FirstQuitSaid      bool          `json:"firstQuitSaid,omitempty"`
+	MacHome            string              `json:"-"`
+	SecureInput        SecureInput         `json:"-"`
+	ComputerAwake      ComputerAwakeStatus `json:"-"`
+	HelperSilent       *HelperSilent       `json:"-"`
+	Daemon             *Daemon             `json:"-"`
+	FirstQuitSaid      bool                `json:"firstQuitSaid,omitempty"`
 	stayed             *stayedIndex
 	StoppingAll        *StoppingAll   `json:"-"`
 	Engines            []EngineFact   `json:"engines,omitempty"`
@@ -31,6 +37,9 @@ type State struct {
 	LocalOS            string         `json:"-"`
 	AgentsFound        []FoundAgent   `json:"-"`
 	AgentsFoundKnown   bool           `json:"-"`
+	RanFolders         []RanFolder    `json:"-"`
+	RanFoldersKnown    bool           `json:"-"`
+	Adding             []AddingFolder `json:"-"`
 	AgentInstalls      []AgentInstall `json:"-"`
 	Cut                *CutFiles      `json:"-"`
 	newSpaceAgentMoved bool
@@ -90,6 +99,7 @@ type State struct {
 
 	Notices         []Notice          `json:"-"`
 	PushDialog      ID                `json:"-"`
+	CommitRefused   ID                `json:"-"`
 	Removed         []RemovedWorktree `json:"removed,omitempty"`
 	RemoveAsk       *RemoveAsk        `json:"-"`
 	Rolling         []RollingRestart  `json:"rolling,omitempty"`
@@ -117,17 +127,21 @@ type State struct {
 	StartLoad       *StartLoad             `json:"-"`
 	ShipDrafts      map[ID]bool            `json:"-"`
 	ShipDraftErrs   map[ID]string          `json:"-"`
+	ShipAsks        map[ID]ShipAsk         `json:"shipAsks,omitempty"`
 	ShipUnread      map[ID]int             `json:"-"`
 	Regen           map[ID][]RegenResult   `json:"-"`
 	ShipScans       map[ID]ShipScan        `json:"-"`
 	Pings           []Ping                 `json:"-"`
 	ClaudeCantFork  *ClaudeVersion         `json:"-"`
 
-	WindowAway   bool      `json:"-"`
-	SeenTab      ID        `json:"-"`
-	SeenSince    time.Time `json:"-"`
-	SeenOverview bool      `json:"-"`
-	KeptUnread   ID        `json:"-"`
+	WindowAway       bool             `json:"-"`
+	AwaySince        time.Time        `json:"-"`
+	NotifyPermission NotifyPermission `json:"-"`
+	SandboxRuns      SandboxRuns      `json:"-"`
+	SeenTab          ID               `json:"-"`
+	SeenSince        time.Time        `json:"-"`
+	SeenOverview     bool             `json:"-"`
+	KeptUnread       ID               `json:"-"`
 
 	Overview Overview `json:"overview,omitzero"`
 
@@ -322,6 +336,7 @@ type Settings struct {
 	InterruptWorking      bool                  `json:"interruptWorking,omitempty"`
 	AfterRestart          string                `json:"afterRestart,omitempty"`
 	ResumePrompt          string                `json:"resumePrompt,omitempty"`
+	ComputerAwake         ComputerAwakeSettings `json:"computerAwake,omitzero"`
 	SleepAfter            *time.Duration        `json:"sleepAfter,omitempty"`
 	NoShellRerun          bool                  `json:"noShellRerun,omitempty"`
 	ShellIntegrationOff   bool                  `json:"shellIntegrationOff,omitempty"`
@@ -347,8 +362,12 @@ type Settings struct {
 	ClaudeThemeHintOff    bool                  `json:"claudeThemeHintOff,omitempty"`
 	PasteTipSeen          bool                  `json:"pasteTipSeen,omitempty"`
 	UpdateHeldSaid        string                `json:"updateHeldSaid,omitempty"`
+	FirstTaskLines        bool                  `json:"firstTaskLines,omitempty"`
+	AgentTabUnopened      bool                  `json:"agentTabUnopened,omitempty"`
+	SandboxUsed           bool                  `json:"sandboxUsed,omitempty"`
 	KeysIntroSeen         bool                  `json:"keysIntroSeen,omitempty"`
 	StarAsk               StarAsk               `json:"starAsk,omitzero"`
+	Suggestions           SuggestionsRecord     `json:"suggestions,omitzero"`
 	ChangesStaged         bool                  `json:"changesStaged,omitempty"`
 	ChangesSort           ChangesSort           `json:"changesSort,omitempty"`
 	ChangesPreviewOff     bool                  `json:"changesPreviewOff,omitempty"`
@@ -446,9 +465,11 @@ type Space struct {
 	Worktrees          []Worktree            `json:"worktrees"`
 	LegacyAgentCommand string                `json:"agentCommand,omitempty"`
 	AgentRuns          AgentKind             `json:"agentRuns,omitempty"`
+	Ran                []AgentKind           `json:"ran,omitempty"`
 	Sandbox            Sandbox               `json:"sandbox,omitzero"`
 	Team               TeamSettings          `json:"team,omitzero"`
 	Own                map[string]string     `json:"own,omitempty"`
+	AllowGiven         *AllowGiven           `json:"allowGiven,omitempty"`
 	LocalFinding       *LocalFinding         `json:"localFinding,omitempty"`
 	FileError          *SpaceFileError       `json:"-"`
 	FileAside          string                `json:"-"`
@@ -458,6 +479,9 @@ type Space struct {
 	SandboxRepoHash    string                `json:"sandboxRepoHash,omitempty"`
 	SandboxKept        string                `json:"sandboxKept,omitempty"`
 	ReviewProject      bool                  `json:"reviewProject,omitempty"`
+	FirstSheet         FirstSheet            `json:"firstSheet,omitempty"`
+	FirstTaskSaid      bool                  `json:"firstTaskSaid,omitempty"`
+	Starters           bool                  `json:"starters,omitempty"`
 	TaskDraft          string                `json:"taskDraft,omitempty"`
 	TaskDraftImages    []PromptImage         `json:"taskDraftImages,omitempty"`
 	TaskDraftAt        time.Time             `json:"taskDraftAt,omitzero"`
@@ -502,6 +526,8 @@ type Notice struct {
 	Body             string
 	Ends             string
 	BodyList         int
+	Lead             bool   `json:",omitempty"`
+	Caption          string `json:",omitempty"`
 	Code             string
 	Retry            Command
 	RetryBeside      bool `json:",omitempty"`
@@ -515,6 +541,7 @@ type Notice struct {
 	StoppedPane      ID
 	StoppedSaid      string
 	Until            time.Time
+	Went             string `json:",omitempty"`
 	Kind             string
 	WorktreeID       ID
 	SpaceID          ID
@@ -549,6 +576,7 @@ type Notice struct {
 	Lands            ID
 	Remind           *Reminder
 	WasDue           time.Time
+	Suggestion       string `json:",omitempty"`
 	Failure          *FeedbackFailure
 }
 
@@ -636,6 +664,8 @@ func (w Worktree) PushTo() PushTarget {
 	return t
 }
 
+func (t PushTarget) Here() bool { return t.Remote == "" || t.Remote == "origin" }
+
 func (w Worktree) DisplayName() string {
 	if w.Name != "" {
 		return w.Name
@@ -677,7 +707,9 @@ type Pane struct {
 	Carry                  *TypedCarry       `json:"carry,omitempty"`
 	StartedUnder           PlaceVersion      `json:"startedUnder,omitzero"`
 	TypedUnder             PlaceVersion      `json:"typedUnder,omitzero"`
+	Bento                  string            `json:"bento,omitempty"`
 	Reach                  *SandboxReach     `json:"reach,omitempty"`
+	StartedIn              *StartedIn        `json:"startedIn,omitempty"`
 	MCPStarted             []MCPRoute        `json:"mcpStarted,omitempty"`
 	MCPLacks               []string          `json:"mcpLacks,omitempty"`
 	ResumeTyped            bool              `json:"resumeTyped,omitempty"`
@@ -701,6 +733,7 @@ type Pane struct {
 	Col                    int               `json:"col,omitempty"`
 	Goto                   int               `json:"-"`
 	GotoEnd                int               `json:"-"`
+	Returned               bool              `json:"-"`
 	Past                   *PastRev          `json:"-"`
 	Wrap                   string            `json:"wrap,omitempty"`
 	MDView                 string            `json:"mdView,omitempty"`
@@ -838,6 +871,8 @@ type Agent struct {
 	ActivityAt      time.Time          `json:"-"`
 	Prompting       bool               `json:"-"`
 	StartAsks       string             `json:"-"`
+	AnsweredAt      time.Time          `json:"-"`
+	TaskHeldAt      time.Time          `json:"-"`
 	HookCheck       HookCheck          `json:"-"`
 	HeardAt         time.Time          `json:"-"`
 	StillSince      time.Time          `json:"-"`
@@ -846,7 +881,14 @@ type Agent struct {
 	CutByHelper     bool               `json:"cutByHelper,omitempty"`
 	CutReply        bool               `json:"cutReply,omitempty"`
 	TurnEndFailed   bool               `json:"turnEndFailed,omitempty"`
+	TurnEndRefused  bool               `json:"turnEndRefused,omitempty"`
+	Refused         *TurnRefused       `json:"refused,omitempty"`
+	TurnWords       []OutboxItem       `json:"turnWords,omitempty"`
+	TurnRanTool     bool               `json:"turnRanTool,omitempty"`
+	Sent            []SentWords        `json:"sent,omitempty"`
 	CutByExit       bool               `json:"cutByExit,omitempty"`
+	Exited          bool               `json:"-"`
+	TaskTaken       *OutboxItem        `json:"taskTaken,omitempty"`
 	CutByEngine     string             `json:"cutByEngine,omitempty"`
 	CutCommand      string             `json:"cutCommand,omitempty"`
 	WasDue          time.Time          `json:"wasDue,omitzero"`
@@ -861,6 +903,9 @@ type Agent struct {
 	LastReply       string             `json:"-"`
 	LeftLine        string             `json:"leftLine,omitempty"`
 	Verdict         string             `json:"verdict,omitempty"`
+	TurnBarAt       time.Time          `json:"turnBarAt,omitzero"`
+	TurnBarShut     bool               `json:"-"`
+	TurnWork        *TurnWork          `json:"turnWork,omitempty"`
 	WaitedForBento  time.Duration      `json:"waitedForBento,omitempty"`
 	WaitedSeen      bool               `json:"-"`
 	ResumedInBento  string             `json:"resumedInBento,omitempty"`
@@ -975,12 +1020,19 @@ func (s *State) pane(id ID) *Pane {
 	if t := s.terminalTabOfPane(id); t != nil {
 		return t.pane(id)
 	}
+	if _, _, t := s.tryTabOfPane(id); t != nil {
+		return t.pane(id)
+	}
 	return nil
 }
 
 func (s *State) Pane(id ID) (Space, Worktree, Pane, bool) {
 	at, ok := s.idxPane(id)
 	if !ok {
+		if sp, wt, t := s.tryTabOfPane(id); t != nil {
+			paneCopies.Add(1)
+			return *sp, *wt, t.Panes[0], true
+		}
 		return Space{}, Worktree{}, Pane{}, false
 	}
 	paneCopies.Add(1)

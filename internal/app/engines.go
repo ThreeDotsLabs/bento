@@ -86,7 +86,7 @@ func (a *App) holdEnd(now time.Time, id core.ID, h heldEnd) {
 		if h.inContainer {
 			a.engines.left[h.key] = append(a.engines.left[h.key], h.container)
 		}
-		a.apply(now, core.EngineStopped{Key: f.Key, Name: f.Name, App: f.App, RemEnv: f.RemEnv, At: f.StoppedAt, PaneIDs: []core.ID{id}})
+		a.apply(now, core.EngineStopped{Key: f.Key, Name: f.Name, App: f.App, RemEnv: f.RemEnv, At: f.StoppedAt, PaneIDs: a.endTriesIn(now, f.Name, []core.ID{id})})
 		return
 	}
 	h.at = now
@@ -224,6 +224,10 @@ func (a *App) releaseHeld(now time.Time, key string) {
 		if h.inContainer {
 			a.removeContainer(h.container)
 		}
+		if a.trying(id) {
+			a.tryProgramEnded(now, id, h.s, h.code)
+			continue
+		}
 		a.programEnded(now, id, h.s, h.code, h.controlled, h.startBy, h.restart, h.starting)
 	}
 }
@@ -255,6 +259,7 @@ func (a *App) engineStopFor(now time.Time, key string, restarted, byRestart bool
 	slices.Sort(panes)
 	panes = slices.Compact(panes)
 	name, app, remEnv := a.engineWords(key)
+	panes = a.endTriesIn(now, name, panes)
 	a.apply(now, core.EngineStopped{Key: key, Name: name, App: app, RemEnv: remEnv, At: now, Restarted: restarted, ByRestart: byRestart, PaneIDs: panes})
 }
 

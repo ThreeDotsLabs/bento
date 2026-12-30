@@ -12,7 +12,10 @@ import (
 type installsSeen struct {
 	running          map[string]bool
 	drawn, drawnPrev map[string]bool
+	looked           time.Time
 }
+
+const anInstalledEvery = 5 * time.Second
 
 const agentInstallInfoFor = 8 * time.Second
 
@@ -21,6 +24,22 @@ func (u *UI) NoteAgentInstallDrawn(word string) {
 		u.installs.drawn = map[string]bool{}
 	}
 	u.installs.drawn[word] = true
+	u.lookForAnInstalled()
+}
+
+func (u *UI) lookForAnInstalled() {
+	if _, busy := u.state.AgentInstallRunning(); busy || !u.noAgentProgram() {
+		return
+	}
+	s := &u.installs
+	if s.looked.IsZero() {
+		s.looked = u.now
+	}
+	if u.now.Sub(s.looked) >= anInstalledEvery {
+		s.looked = u.now
+		u.agentSrc.LookForInstalledAgent()
+	}
+	u.WakeAt(s.looked.Add(anInstalledEvery))
 }
 
 func (u *UI) reportEndedInstalls() {

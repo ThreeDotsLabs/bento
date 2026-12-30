@@ -203,6 +203,23 @@ func (s *State) refused(sp Space, rule StepRule, f StepFacts) StepAnswer {
 	return refusedIn(sp, rule, f)
 }
 
+func (s *State) ShipsAtOnce(pane ID, remote bool) bool {
+	sp, _, p, ok := s.Pane(pane)
+	if !ok {
+		return false
+	}
+	if !remote {
+		return p.StartedIn != nil && p.StartedIn.NoAsking && sp.Sandbox.Git == GitCommit
+	}
+	return sp.WritesAtOnce() || slices.ContainsFunc(p.Grants, func(g PaneGrant) bool { return g.Change != nil && g.Change.Class == ClassGitHubWrite })
+}
+
+func (sp Space) WritesAtOnce() bool {
+	return slices.ContainsFunc(sp.GitHub, func(r GitHubGrantRow) bool {
+		return r.Own && slices.Contains(slices.Collect(maps.Values(r.Writes)), GrantYes)
+	})
+}
+
 func PushOff(sp Space, repo string) string {
 	if a, _, set := GitHubWriteOf(sp, repo, AreaCode, VisibilityUnknown); !set || a != GrantNo {
 		return ""

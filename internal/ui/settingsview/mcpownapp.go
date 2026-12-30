@@ -214,13 +214,15 @@ func (u *SettingsView) ownAppSecretCell(pre, host, who string, ask mcp.AppAsk, f
 		bad := ask.Field == "secret" && ask.Why != ""
 		if ask.Secret && !f.newSecret && !bad {
 			words, ink := ownAppSecretWords(ask)
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-				layout.Flexed(1, u.Area("mcp-app-secret-from:"+pre+host, u.Label(theme.FontUI, theme.TextSizeNote, ink, words).Layout)),
-				kit.Hspace(theme.Pad),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.dimLink(gtx, &f.newSec, "btn:mcp-app-new-secret:"+pre+host, "Type a New One…")
-				}),
-			)
+			return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+					layout.Flexed(1, u.Area("mcp-app-secret-from:"+pre+host, u.Label(theme.FontUI, theme.TextSizeNote, ink, words).Layout)),
+					kit.Hspace(theme.Pad),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.dimLink(gtx, &f.newSec, "btn:mcp-app-new-secret:"+pre+host, "Type a New One…")
+					}),
+				)
+			})
 		}
 		children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.LineField(gtx, &f.secret, "field:mcp-app-secret:"+pre+host, u.secretsKept("Kept in the Keychain, never given to "+who), false, false, bad)
@@ -343,12 +345,20 @@ func (u *SettingsView) ownAppHow(pre, host, name string, ask mcp.AppAsk, f *ownA
 		if ask.Google {
 			title += " (Google)"
 		}
-		mark := "▸ "
+		mark := u.Icons().Collapsed
 		if open {
-			mark = "▾ "
+			mark = u.Icons().Expanded
 		}
 		head := func(gtx layout.Context) layout.Dimensions {
-			return u.LinkWith(gtx, &f.how, "btn:mcp-app-how:"+pre+host, mark+title, theme.TextSizeNote, theme.TextDim, theme.Text, theme.Text)
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return kit.SmallIconColour(gtx, mark, theme.IconChevron, theme.TextDim)
+				}),
+				kit.Hspace(4),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.LinkWith(gtx, &f.how, "btn:mcp-app-how:"+pre+host, title, theme.TextSizeNote, theme.TextDim, theme.Text, theme.Text)
+				}),
+			)
 		}
 		if !open {
 			return head(gtx)
@@ -392,7 +402,7 @@ func (u *SettingsView) OwnAppRows(url, name, who string, ask mcp.AppAsk, f *ownA
 	rows := []asksheet.Row{
 		{ID: "client-id", Kind: "Client ID", Field: u.ownAppIDCell("", host, ask, f)},
 		{ID: "client-secret", Kind: "Client Secret", Field: u.ownAppSecretCell("", host, who, ask, f)},
-		{ID: "way-back", Kind: "Way back", Field: u.ownAppBackCell("", host, ask, f)},
+		{ID: "way-back", Kind: "Redirect address", Field: u.ownAppBackCell("", host, ask, f)},
 	}
 	if ask.Google {
 		rows = append(rows, asksheet.Row{ID: "client-file", Kind: "From a file", Field: u.googleFileCell("", host, ask, f)})
@@ -458,7 +468,7 @@ func (u *SettingsView) ownAppFormRow(label string, w layout.Widget) layout.FlexC
 	})
 }
 
-const ownAppKindW unit.Dp = 96
+const ownAppKindW unit.Dp = 112
 
 func (u *SettingsView) OwnAppBlock(gtx layout.Context, pre, url, name string, ask mcp.AppAsk) layout.Dimensions {
 	if !ask.Needed || u.McpSrc == nil {
@@ -516,7 +526,7 @@ func (u *SettingsView) OwnAppBlock(gtx layout.Context, pre, url, name string, as
 		children = append(children,
 			u.ownAppFormRow("Client ID", u.ownAppIDCell(pre, host, ask, f)),
 			u.ownAppFormRow("Client Secret", u.ownAppSecretCell(pre, host, "an agent", ask, f)),
-			u.ownAppFormRow("Way back", u.ownAppBackCell(pre, host, ask, f)),
+			u.ownAppFormRow("Redirect address", u.ownAppBackCell(pre, host, ask, f)),
 			kit.Vspace(6),
 			layout.Rigid(u.ownAppHow(pre, host, name, ask, f)),
 		)

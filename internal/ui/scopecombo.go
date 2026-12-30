@@ -74,6 +74,9 @@ func (u *UI) HasScopeCombo(wt core.Worktree, src uiview.FileSource) bool {
 	if u.history == nil || (src.Number == 0 && !src.Branch) {
 		return false
 	}
+	if src.Branch && src.List == core.BranchUncommitted {
+		return false
+	}
 	commits, ok := u.scopeCommits(wt, src)
 	return ok && len(commits) > 1
 }
@@ -85,8 +88,12 @@ func (u *UI) LayoutScopeChip(gtx layout.Context, c *uiview.ScopeCombo, id string
 	c.Menu.Area.Activation = pointer.ButtonPrimary
 	c.Menu.Width = scopeComboWidth
 	items := u.scopeMenuItems(gtx, wt, src, d)
+	label, tip := scopeLabel(commits, scope), scopeTip(commits, scope)
+	if !on && src.Branch && src.List == core.BranchAll && u.Uncommitted(wt.ID) > 0 {
+		label, tip = "All changes", "Everything the branch changed, committed or not"
+	}
 	return c.Menu.Layout(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.Tipped(gtx, "tip:"+id, scopeTip(commits, scope), func(gtx layout.Context) layout.Dimensions {
+		return u.Tipped(gtx, "tip:"+id, tip, func(gtx layout.Context) layout.Dimensions {
 			return c.Btn.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
 				text, icon := theme.TextDim, theme.TextDim
 				if on {
@@ -106,7 +113,6 @@ func (u *UI) LayoutScopeChip(gtx layout.Context, c *uiview.ScopeCombo, id string
 								}),
 								kit.Hspace(theme.PadSmall),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									label := scopeLabel(commits, scope)
 									return u.Area("scope-label:"+label, u.Label(theme.FontUI, theme.TextSizeSmall, text, label).Layout)(gtx)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {

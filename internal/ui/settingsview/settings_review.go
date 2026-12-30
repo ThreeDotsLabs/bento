@@ -3,6 +3,7 @@ package settingsview
 import (
 	"image"
 	"image/color"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -349,12 +350,16 @@ func (u *SettingsView) reviewRows(b *PageRows) {
 	b.Row(u.macRow("review.fold", fold), "")
 	b.Row(u.macRow("review.count_folded_reviewed", LookRow{ID: "settings:review-counted", Label: "Count folded files as reviewed", Control: u.boolSwitch("settings:review-counted", &s.counted)}), "")
 
-	b.Group("rules", "What needs less review", u.smallButton(&s.reset, "settings:review-reset", "Reset to Defaults"))
-	b.OnPage(0, u.LevelLegend("settings:review-legend", [][2]string{{"Fold", "into No review needed"}, {"Lower", "minus points"}, {"Off", "the rule is ignored"}}, ""))
+	b.GroupWithLead("rules", "What needs less review", "Fold puts a file under No review needed. Lower takes points from it, so it comes later. Off leaves it where it is.",
+		func(gtx layout.Context) layout.Dimensions {
+			return u.SmallButton(gtx, &s.reset, "settings:review-reset", "Reset to Defaults", false)
+		})
+	rules := make([]TableRow, 0, len(review.Rules))
 	for _, rule := range review.Rules {
-		b.InGroup(func(gtx layout.Context) layout.Dimensions { return u.reviewRuleView(gtx, rule) })
-		b.found("settings:review-rule:"+string(rule)+":fold", rule.Label(), rule.Matches()+". Fold moves matching files to \"No review needed\" (or under the first identical change); Lower subtracts points from their score; Off ignores the rule.")
+		rules = append(rules, u.reviewRuleRow(rule))
 	}
+	b.Table([]Col{{Head: "Files", W: 176}, {Head: "How bento knows", Flex: 1, Dim: true, Wraps: true}, {Head: "What happens", W: 276, End: true}}, rules,
+		"Fold moves matching files to \"No review needed\" (or under the first identical change); Lower subtracts points from their score; Off ignores the rule.")
 	space := "this space"
 	if sp, ok := u.State().Space(u.State().ActiveSpaceID); ok {
 		space = sp.Name
@@ -363,13 +368,16 @@ func (u *SettingsView) reviewRows(b *PageRows) {
 		return u.dimLink(gtx, &s.patterns, "settings:review-patterns", "Patterns of "+space+" ›")
 	}}, "Which files are generated, vendored or fixtures is set per space: its patterns.")
 
-	b.Group("signals", "What needs more attention", nil)
+	b.GroupWithLead("signals", "What needs more attention", "A file with more points comes first.", nil)
+	signals := make([]TableRow, 0, len(review.Signals))
 	for _, sig := range review.Signals {
-		name, points, _ := strings.Cut(sig.Label(), " (")
+		name, _, _ := strings.Cut(sig.Label(), " (")
 		id := "settings:review-signal:" + string(sig)
-		b.Row(u.macRow("review.signals."+string(sig), LookRow{ID: id, Label: name, Control: u.boolSwitch(id, s.signals[sig]), Line: strings.TrimSuffix(points, ")")}),
-			"A positive signal: turn one off and its points disappear from every score.")
+		row := u.macRow("review.signals."+string(sig), LookRow{})
+		signals = append(signals, TableRow{ID: id, Cells: []string{name, sig.Points()}, CellW: map[int]layout.Widget{2: controls(u.boolSwitch(id, s.signals[sig]), row.Word)}, Caution: row.Caution, Line: row.Line})
 	}
+	b.Table([]Col{{Head: "Files", W: 216}, {Head: "What it adds", Flex: 1, Dim: true, Wraps: true}, {W: 60}}, signals,
+		"A positive signal: turn one off and its points disappear from every score.")
 
 	b.Group("comments", "Review comments", nil)
 	b.Row(u.macRow("review.channels", LookRow{ID: "settings:channels", Label: "Deliver through Claude Code channels", Control: u.boolSwitch("settings:channels", &u.Settings.channels)}),
@@ -378,40 +386,31 @@ func (u *SettingsView) reviewRows(b *PageRows) {
 	u.treeRows(b)
 }
 
-func (u *SettingsView) reviewRuleView(gtx layout.Context, rule review.Rule) layout.Dimensions {
+func (u *SettingsView) reviewRuleRow(rule review.Rule) TableRow {
 	s := &u.Settings.review
-	set := s.rules[rule]
+	id := "settings:review-rule:" + string(rule)
+	row := u.macRow("review.rules."+string(rule), LookRow{})
 	order := []review.Effect{review.EffectOff, review.EffectLower, review.EffectFold}
-	on := 0
-	for i, e := range order {
-		if e == set.Effect {
-			on = i
-		}
-	}
-	control := func(gtx layout.Context) layout.Dimensions {
+	level := func(gtx layout.Context) layout.Dimensions {
+		on := max(slices.Index(order, s.rules[rule].Effect), 0)
 		track := func(gtx layout.Context) layout.Dimensions {
-			return u.LookTrack(gtx, "settings:review-rule:"+string(rule), []string{"off", "lower", "fold"}, []string{"Off", "Lower", "Fold"}, on, kit.ArrowChooses, func(i int) {
+			return u.LookTrack(gtx, id, []string{"off", "lower", "fold"}, []string{"Off", "Lower", "Fold"}, on, kit.ArrowChooses, func(i int) {
 				set := s.rules[rule]
 				set.Effect = order[i]
 				s.rules[rule] = set
 			})
 		}
-		if set.Effect != review.EffectLower {
-			return track(gtx)
+		if s.rules[rule].Effect != review.EffectLower {
+			return controls(track, row.Word)(gtx)
 		}
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(track),
-			kit.Hspace(8),
-			layout.Rigid(u.shortField("settings:review-points:"+string(rule), s.points[rule], 52)),
-			kit.Hspace(6),
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "points").Layout),
-		)
+		return controls(track, u.shortField("settings:review-points:"+string(rule), s.points[rule], 48),
+			u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "points").Layout, row.Word)(gtx)
 	}
-	row := LookRow{ID: "settings:review-rule:" + string(rule), Label: rule.Label(), Control: control, Line: uiview.UpperFirst(rule.Matches())}
-	if id := "settings:review-points:" + string(rule); u.Settings.bad[id] != "" {
-		row.LineW = u.problemLine(id)
+	out := TableRow{ID: id, Find: id + ":fold", Cells: []string{rule.Label(), uiview.UpperFirst(rule.Matches())}, CellW: map[int]layout.Widget{2: level}, Caution: row.Caution, Line: row.Line}
+	if points := "settings:review-points:" + string(rule); u.Settings.bad[points] != "" {
+		out.LineW = u.problemLine(points)
 	}
-	return u.LookRowView(gtx, u.macRow("review.rules."+string(rule), row))
+	return out
 }
 
 func (u *SettingsView) openSpaceReviewFromSettings() {

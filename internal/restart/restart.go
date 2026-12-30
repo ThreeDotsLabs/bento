@@ -139,7 +139,7 @@ func commandLacks(had, now []core.CommandLine, sandboxLacks bool, lacks *[]Lack)
 			}
 			out = append(out, Lack{Key: KeyCommand + ":analytics", Label: "Ask agents not to track", Now: now, Keys: []string{"analytics.ask_not_to_track"}})
 		default:
-			out = append(out, Lack{Key: KeyCommand + ":bento", Label: "bento's flags", Now: words})
+			out = append(out, Lack{Key: KeyBento, Label: "bento's flags", Now: words})
 		}
 	}
 	return out

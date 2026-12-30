@@ -1,6 +1,7 @@
 package settingsview
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"strings"
@@ -154,7 +155,15 @@ func (u *SettingsView) mcpKeptURLs() []mcpKept {
 	for _, k := range byURL {
 		out = append(out, *k)
 	}
-	slices.SortFunc(out, func(a, b mcpKept) int { return strings.Compare(HostOf(a.url), HostOf(b.url)) })
+	waits := make(map[string]int, len(out))
+	for _, k := range out {
+		if u.mcpKeptNothing(k) {
+			waits[k.url] = -1
+		}
+	}
+	slices.SortFunc(out, func(a, b mcpKept) int {
+		return cmp.Or(waits[a.url]-waits[b.url], strings.Compare(mcpKeptTitle(a), mcpKeptTitle(b)), strings.Compare(a.url, b.url))
+	})
 	return out
 }
 
@@ -246,14 +255,9 @@ func (u *SettingsView) mcpRows(b *PageRows) {
 	s.seed(u.State())
 	u.mcpSwitchRows(b)
 	kept := u.mcpKeptURLs()
-	b.Group("mcp-sign-ins", "Kept by bento", nil)
 	const keptHelp = "What bento keeps for MCP servers on this Mac, in the Keychain as \"bento MCP\", one per server address. Agents in a sandbox never see these: bento's proxy adds them to each call."
-	if len(kept) == 0 {
-		b.Row(LookRow{ID: "settings:mcp-kept-none", Label: "Servers", Control: u.plainWords("", "Nothing yet", true),
-			Line: "Servers bento manages for sandboxed agents ask to sign in when first called."}, keptHelp)
-	}
-	for _, k := range kept {
-		k := k
+	var need, signed, own []mcpKept
+	add := func(k mcpKept) {
 		r := s.row(k.url)
 		b.InGroup(func(gtx layout.Context) layout.Dimensions {
 			return u.Area("settings:mcp-kept:"+HostOf(k.url), func(gtx layout.Context) layout.Dimensions {
@@ -261,6 +265,41 @@ func (u *SettingsView) mcpRows(b *PageRows) {
 			})(gtx)
 		})
 		b.found("settings:mcp-kept:"+HostOf(k.url), HostOf(k.url), strings.Join(k.names, " ")+" "+strings.Join(k.spaces, " ")+" "+keptHelp)
+	}
+	for _, k := range kept {
+		switch {
+		case u.mcpSendsItsOwn(k):
+			own = append(own, k)
+		case u.mcpNeedsYou(k):
+			need = append(need, k)
+		default:
+			signed = append(signed, k)
+		}
+	}
+	section := "mcp-sign-ins"
+	for _, g := range []struct {
+		title string
+		kept  []mcpKept
+	}{{"Need you", need}, {"Signed in", signed}} {
+		if len(g.kept) == 0 {
+			continue
+		}
+		b.Group(section, g.title, nil)
+		section = "mcp-signed-in"
+		for _, k := range g.kept {
+			add(k)
+		}
+	}
+	if len(need)+len(signed) == 0 {
+		b.Group(section, "Signed in", nil)
+		b.Row(LookRow{ID: "settings:mcp-kept-none", Label: "Servers", Control: u.plainWords("", "Nothing yet", true),
+			Line: "Servers bento manages for sandboxed agents ask to sign in when first called."}, keptHelp)
+	}
+	if len(own) > 0 {
+		b.GroupWithLead("mcp-own-config", "Nothing to keep", "These servers send what they need from their own config, so bento keeps nothing for them.", nil)
+		for _, k := range own {
+			add(k)
+		}
 	}
 	u.mcpOldRows(b)
 	u.mcpSpaceRows(b)
@@ -273,6 +312,33 @@ func mcpKeptName(k mcpKept) string {
 		return k.names[0]
 	}
 	return ""
+}
+
+func mcpKeptTitle(k mcpKept) string {
+	if len(k.names) > 0 {
+		return strings.Join(k.names, ", ")
+	}
+	return HostOf(k.url)
+}
+
+func (u *SettingsView) mcpSendsItsOwn(k mcpKept) bool {
+	if k.sends == "" || u.Settings.mcp.keyCmds[k.url] != "" {
+		return false
+	}
+	if u.McpSrc == nil {
+		return true
+	}
+	c, ok := u.McpSrc.MCPCredential(k.url)
+	return !ok || c.Kind == mcp.KeptNothing || c.Again
+}
+
+func (u *SettingsView) mcpNeedsYou(k mcpKept) bool {
+	if u.McpSrc != nil {
+		if c, ok := u.McpSrc.MCPCredential(k.url); ok && (c.Again || c.Unread != "") {
+			return u.Settings.mcp.keyCmds[k.url] == ""
+		}
+	}
+	return u.mcpKeptNothing(k)
 }
 
 func (u *SettingsView) mcpKeptNothing(k mcpKept) bool {
@@ -297,44 +363,48 @@ func (u *SettingsView) mcpKeptRow(gtx layout.Context, k mcpKept, r *mcpSignInRow
 	ask := u.appAsk(k.url)
 	run := u.SignInViewOf(k.url, mcpKeptName(k), gtx.Now)
 	ctl := u.SignInControlsOf("settings:" + k.url)
-	words, dim := "", false
-	var action, status, more layout.Widget
+	words, under, ink := "", "", StateFine()
+	var status, more layout.Widget
+	var actions []layout.Widget
 	switch {
 	case kept == mcp.KeptSignIn && !again || run.Done():
 		words = "Signed in"
 		switch {
 		case account != "":
-			words += " as " + account + " (" + run.Name + " said so)"
+			under = account
 		case read && kept == mcp.KeptSignIn:
-			words += " · account unknown"
+			under = run.Name + " didn't say as whom"
 		}
 		if run.Done() {
-			words += " · " + uiview.Ago(gtx.Now, run.Run.Ended)
+			ago := uiview.Ago(gtx.Now, run.Run.Ended)
+			if under == "" {
+				under = uiview.UpperFirst(ago)
+			} else {
+				under += ", " + ago
+			}
 		}
-		action = u.smallButton(&r.signOut, "btn:mcp-sign-out:"+host, "Sign Out")
+		actions = append(actions, u.smallButton(&r.signOut, "btn:mcp-sign-out:"+host, "Sign Out"))
 	case kept == mcp.KeptKey && !again || s.keyCmds[k.url] != "":
 		words = "Key in Keychain"
 		if kept != mcp.KeptKey {
-			words = "Key from a command · " + s.keyCmds[k.url]
+			words, under = "Key from a command", s.keyCmds[k.url]
 		}
-		action = func(gtx layout.Context) layout.Dimensions {
-			label := "Change Key…"
-			if r.pasting {
-				label = "Cancel"
-			}
-			return u.dimLink(gtx, &r.change, "btn:mcp-change-key:"+host, label)
+		label := "Change Key…"
+		if r.pasting {
+			label = "Cancel"
 		}
+		actions = append(actions, u.smallButton(&r.change, "btn:mcp-change-key:"+host, label))
 	case k.sends != "":
-		words, dim = "Nothing kept · its config sends "+k.sends, true
-	case unread != "" && !run.Over():
-		words = keychainUnreadWords
-		action = func(gtx layout.Context) layout.Dimensions {
-			return u.dimLink(gtx, &r.change, "btn:mcp-change-key:"+host, "Paste a Key…")
+		if !strings.HasSuffix(k.sends, " in its address") {
+			words, under = "Sends its own", k.sends
 		}
+	case unread != "" && !run.Over():
+		words, under, ink = "Can't be read", "Unlock the Keychain, or paste a key.", StateBad()
+		actions = append(actions, u.smallButton(&r.change, "btn:mcp-change-key:"+host, "Paste a Key…"))
 	default:
-		words = mcpNeedsSignInWords
+		words, ink = mcpNeedsSignInWords, StateWaits()
 		if again {
-			words = mcpSignInAgainWords + " · the one kept couldn't be renewed"
+			words, under = mcpSignInAgainWords, "The one kept couldn't be renewed."
 		}
 		if run.Over() {
 			status = func(gtx layout.Context) layout.Dimensions {
@@ -345,37 +415,27 @@ func (u *SettingsView) mcpKeptRow(gtx layout.Context, k mcpKept, r *mcpSignInRow
 		if run.Main == uiview.OpenAgainLabel {
 			main = "btn:mcp-open-again:" + host
 		}
-		action = func(gtx layout.Context) layout.Dimensions {
-			children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.SignInMain(gtx, &r.signIn, ctl, main, run, uiview.SignInSmall)
-			})}
-			switch {
-			case run.Run.Step == mcp.SignInFinding:
-				children = append(children, kit.Hspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.dimLink(gtx, &ctl.Cancel, "btn:mcp-cancel-sign-in:"+host, uiview.CancelSignInLabel)
-				}))
-			case !run.Waits && !ask.Needed:
-				children = append(children, kit.Hspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.dimLink(gtx, &r.change, "btn:mcp-change-key:"+host, "Paste a Key…")
-				}))
+		switch {
+		case run.Run.Step == mcp.SignInFinding:
+			actions = append(actions, func(gtx layout.Context) layout.Dimensions {
+				return u.dimLink(gtx, &ctl.Cancel, "btn:mcp-cancel-sign-in:"+host, uiview.CancelSignInLabel)
+			})
+		case !run.Waits && !ask.Needed:
+			label := "Paste a Key…"
+			if r.pasting {
+				label = "Cancel"
 			}
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+			actions = append(actions, func(gtx layout.Context) layout.Dimensions {
+				return u.dimLink(gtx, &r.change, "btn:mcp-change-key:"+host, label)
+			})
 		}
+		actions = append(actions, func(gtx layout.Context) layout.Dimensions {
+			return u.SignInMain(gtx, &r.signIn, ctl, main, run, uiview.SignInRow)
+		})
 		if run.Run.Step == mcp.SignInWaiting && u.mcpKeptNothing(k) {
 			more = func(gtx layout.Context) layout.Dimensions {
 				return u.SignInLinks(gtx, ctl, "mcp-", host, run, true)
 			}
-		}
-	}
-	if status == nil {
-		status = func(gtx layout.Context) layout.Dimensions {
-			ink := theme.Text
-			if dim {
-				ink = theme.TextDim
-			}
-			l := u.Label(theme.FontUI, theme.TextSize, ink, words)
-			l.MaxLines = 2
-			return l.Layout(gtx)
 		}
 	}
 	if r.pasting {
@@ -398,8 +458,12 @@ func (u *SettingsView) mcpKeptRow(gtx layout.Context, k mcpKept, r *mcpSignInRow
 		}
 	}
 	used := func(gtx layout.Context) layout.Dimensions { return u.mcpKeptUsed(gtx, k) }
-	return u.LookRowView(gtx, LookRow{ID: "mcp-kept:" + host, Label: host, Mono: true, Sub: strings.Join(k.names, ", "),
-		Control: besides(status, action), LineW: used, More: more})
+	t := Thing{ID: "mcp-kept:" + host, Tile: u.Monogram(mcpKeptTitle(k)), Name: mcpKeptTitle(k), Beside: host, BesideMono: true,
+		State: words, StateUnder: under, Ink: ink, StateW: status, After: used, Actions: Actions(actions...), More: more}
+	if t.Name == host {
+		t.Beside = ""
+	}
+	return u.ThingView(gtx, t)
 }
 
 func (u *SettingsView) mcpKeptUsed(gtx layout.Context, k mcpKept) layout.Dimensions {
@@ -407,9 +471,9 @@ func (u *SettingsView) mcpKeptUsed(gtx layout.Context, k mcpKept) layout.Dimensi
 	host := HostOf(k.url)
 	{
 		if len(k.uses) == 0 {
-			return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "no space uses it now").Layout(gtx)
+			return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "No space uses it now").Layout(gtx)
 		}
-		children := []layout.FlexChild{layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "used in ").Layout)}
+		children := []layout.FlexChild{layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Used in ").Layout)}
 		for i, use := range k.uses {
 			key := host + "\x00" + string(use.space)
 			c := s.used[key]
@@ -447,12 +511,9 @@ func (u *SettingsView) mcpSpaceRows(b *PageRows) {
 		if !sp.MCP.Equal(core.MCPSettings{}) {
 			line = "Its own sign-in settings, on its page under All servers."
 		}
-		control := besides(u.plainWords("settings:mcp-space:"+sp.Name+":counts", counts, true), func(gtx layout.Context) layout.Dimensions {
-			return u.dimLink(gtx, c, "link:mcp-space-open:"+sp.Name, "Tools and Permissions ›")
-		})
 		b.InGroup(func(gtx layout.Context) layout.Dimensions {
 			return u.Area("settings:mcp-space:"+sp.Name, func(gtx layout.Context) layout.Dimensions {
-				return u.LookRowView(gtx, LookRow{ID: "mcp-space:" + sp.Name, Label: sp.Name, Control: control, Line: line})
+				return u.spaceLinkRow(gtx, "mcp-space:"+sp.Name, "link:mcp-space-open:"+sp.Name, sp.Name, counts, "settings:mcp-space:"+sp.Name+":counts", line, c)
 			})(gtx)
 		})
 		b.found("link:mcp-space-open:"+sp.Name, core.PermissionsPage(sp.Name), counts+". Which tools agents may call is set per space, on its own MCP and permissions page. When a space has no setting of its own, bento holds its servers' sign-ins and keys, and their writes wait for a card.")
@@ -462,27 +523,41 @@ func (u *SettingsView) mcpSpaceRows(b *PageRows) {
 func (u *SettingsView) spaceCountWords(sp core.Space) string {
 	plan, ok := u.McpPlan(sp.ID)
 	if !ok || u.McpSrc == nil {
-		return "not read yet"
+		return "Not read yet"
 	}
 	uses, connectors, _ := u.permsServers(sp, plan)
-	need, runs, asks, off := 0, 0, 0, 0
+	need := 0
 	for _, x := range uses {
 		if u.McpRowStatus(sp, useOf(x)).Group == McpGroupNeedsYou {
 			need++
 		}
 	}
-	for _, x := range append(uses, connectorUses(connectors)...) {
+	out := kit.Plural(len(uses)+len(connectors), "server", "servers")
+	if need > 0 {
+		out += ", " + kit.Plural(need, "needs", "need") + " you"
+	}
+	if c := u.spaceToolCounts(sp, uses, connectors); c != "" {
+		out += ". " + uiview.UpperFirst(c)
+	}
+	return out
+}
+
+func (u *SettingsView) spaceToolWords(sp core.Space) string {
+	plan, ok := u.McpPlan(sp.ID)
+	if !ok || u.McpSrc == nil {
+		return "Not read yet"
+	}
+	uses, connectors, _ := u.permsServers(sp, plan)
+	return uiview.UpperFirst(kitOr(u.spaceToolCounts(sp, uses, connectors), "No tool read yet"))
+}
+
+func (u *SettingsView) spaceToolCounts(sp core.Space, uses []mcp.Use, connectors []string) string {
+	runs, asks, off := 0, 0, 0
+	for _, x := range append(slices.Clone(uses), connectorUses(connectors)...) {
 		r, a, o := u.McpSrc.MCPServerCounts(sp.ID, x)
 		runs, asks, off = runs+r, asks+a, off+o
 	}
-	out := kit.Plural(len(uses)+len(connectors), "server", "servers")
-	if need > 0 {
-		out += " · " + uiview.Itoa(need) + " need you"
-	}
-	if c := mcp.CountWords(runs, asks, off); c != "" {
-		out += " · " + c
-	}
-	return out
+	return strings.ReplaceAll(mcp.CountWords(runs, asks, off), " · ", ", ")
 }
 
 func connectorUses(names []string) []mcp.Use {
@@ -562,11 +637,9 @@ func (u *SettingsView) mcpOldRows(b *PageRows) {
 			c = &widget.Clickable{}
 			s.removeOld[o.Key] = c
 		}
-		control := besides(func(gtx layout.Context) layout.Dimensions {
-			return u.Label(theme.FontMono, theme.TextSizeNote, theme.TextDim, o.URL).Layout(gtx)
-		}, u.smallButton(c, "btn:mcp-remove-old:"+o.Server, "Remove It"))
-		b.Row(LookRow{ID: "btn:mcp-remove-old:" + o.Server, Label: o.Server, Named: o.Server + " old sign-in", Control: control,
-			Line: "Not used while bento holds sign-ins; an agent can sign in again with /mcp."},
+		b.Thing(Thing{ID: "btn:mcp-remove-old:" + o.Server, Tile: u.Monogram(o.Server), Name: o.Server, Beside: o.URL, BesideMono: true,
+			Line:    "Not used while bento holds sign-ins. An agent can sign in again with /mcp.",
+			Actions: u.smallButton(c, "btn:mcp-remove-old:"+o.Server, "Remove It")}, o.Server+" old sign-in",
 			"claude's own /mcp sign-ins in the shared Claude folder (home: shared), from before bento held them. They stay until you remove them.")
 	}
 }

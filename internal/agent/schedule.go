@@ -33,6 +33,7 @@ func ScheduleAfter(ev Event, sc core.AgentSchedule) (core.AgentSchedule, bool) {
 		if json.Unmarshal(ev.ToolResponse, &r) != nil || r.ID == "" {
 			return sc, false
 		}
+		r.Cron = ev.ToolCron
 		sc.Jobs = append(slices.DeleteFunc(slices.Clone(sc.Jobs), r.same), r.job(ev.At))
 	case toolCronDelete:
 		var r cronJob
@@ -53,6 +54,9 @@ func ScheduleAfter(ev Event, sc core.AgentSchedule) (core.AgentSchedule, bool) {
 			job := j.job(ev.At)
 			if i := slices.IndexFunc(was, j.same); i >= 0 && j.Recurring {
 				job.Ends = was[i].Ends
+				if job.Cron == "" {
+					job.Cron = was[i].Cron
+				}
 			}
 			sc.Jobs = append(sc.Jobs, job)
 		}
@@ -78,6 +82,7 @@ func ScheduleAfter(ev Event, sc core.AgentSchedule) (core.AgentSchedule, bool) {
 
 type cronJob struct {
 	ID         string  `json:"id"`
+	Cron       string  `json:"cron"`
 	Recurring  bool    `json:"recurring"`
 	NextFireAt float64 `json:"nextFireAt"`
 	MaxAgeMs   float64 `json:"maxAgeMs"`
@@ -92,6 +97,12 @@ func (j cronJob) job(now time.Time) core.ScheduledJob {
 		out.Ends = millis(j.NextFireAt)
 	case j.Recurring && j.MaxAgeMs > 0:
 		out.Ends = now.Add(time.Duration(j.MaxAgeMs * float64(time.Millisecond)))
+	}
+	if j.NextFireAt > 0 {
+		out.Next = millis(j.NextFireAt)
+	}
+	if j.Recurring {
+		out.Cron = j.Cron
 	}
 	return out
 }

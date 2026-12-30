@@ -69,7 +69,9 @@ type relay struct {
 	draining    bool
 	parked      bool
 	cond        *sync.Cond
+	lid         *lidGuard
 	handedDesk  *deskHand
+	handedLid   *lidHand
 	since       time.Time
 	keys        map[string][]helper.KeptKey
 	reading     map[net.Conn]bool
@@ -848,6 +850,7 @@ func (r *relay) serveAttach(c net.Conn, br *bufio.Reader, at *remenvv1.AttachRel
 	}
 	live := make(chan struct{})
 	defer close(live)
+	defer r.lid.left(remenvserver.ConnPID(c))
 	var writeMu sync.Mutex
 	go func() {
 		defer r.recovered("telling an attach's refused keys", func() { _ = c.Close() })
@@ -890,6 +893,16 @@ func (r *relay) serveAttach(c net.Conn, br *bufio.Reader, at *remenvv1.AttachRel
 			r.usage.SetHelperAllowances(ka.GetAllowances())
 			if r.log != nil {
 				r.log("the helper holds the allowances of %d agents", len(ka.GetAllowances()))
+			}
+		}
+		if l := f.GetLidHeld(); l != nil {
+			r.lid.told(l.GetHeld(), remenvserver.ConnPID(c))
+		}
+		if h := f.GetAwakeHandOver(); h != nil {
+			if h.GetRestarting() {
+				r.lid.handedOver(h.GetLid(), remenvserver.ConnPID(c))
+			} else {
+				r.lid.tookOver()
 			}
 		}
 		if q := f.GetQuitting(); q != nil && r.desk != nil {
@@ -1023,6 +1036,12 @@ func (l Link) AttachRelay(ctx context.Context, appAddr string, adopt func(helper
 		NoTray:        f.GetOpened().GetNoTray(),
 		Quitting: func(first bool) error {
 			return write(&remenvv1.ClientFrame{Kind: &remenvv1.ClientFrame_Quitting{Quitting: &remenvv1.Quitting{FirstQuit: first}}})
+		},
+		Lid: func(held bool) error {
+			return write(&remenvv1.ClientFrame{Kind: &remenvv1.ClientFrame_LidHeld{LidHeld: &remenvv1.LidHeld{Held: held}}})
+		},
+		AwakeHandOver: func(restarting, lid bool) error {
+			return write(&remenvv1.ClientFrame{Kind: &remenvv1.ClientFrame_AwakeHandOver{AwakeHandOver: &remenvv1.AwakeHandOver{Restarting: restarting, Lid: lid}}})
 		},
 		Tell: func(states []helper.KeptState) error {
 			ks := &remenvv1.KeptStates{}

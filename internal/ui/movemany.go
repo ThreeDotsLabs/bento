@@ -148,7 +148,7 @@ func (u *UI) MoveToAccountSub(sel []core.Agent) []menus.MenuItem {
 		}
 		rows = append(rows, menus.MenuItem{Id: "agents-account-kind:" + string(k), Label: kindName + " · " + kit.Plural(len(agents), "agent", "agents"), Disabled: true})
 		if k == core.AgentOpencode {
-			rows = append(rows, menus.MenuItem{Id: "agents-account-none:" + string(k), Label: "From each agent's own usage popup", Disabled: true,
+			rows = append(rows, menus.MenuItem{Id: "agents-account-none:" + string(k), Label: "From each agent's own usage popup", Disabled: true, Info: true,
 				Line: "OpenCode runs each provider's models on an account of its own"})
 			continue
 		}
@@ -161,7 +161,7 @@ func (u *UI) MoveToAccountSub(sel []core.Agent) []menus.MenuItem {
 			}
 		}
 		if len(accounts) < 2 {
-			rows = append(rows, menus.MenuItem{Id: "agents-account-none:" + string(k), Label: "No other " + kindName + " account", Disabled: true,
+			rows = append(rows, menus.MenuItem{Id: "agents-account-none:" + string(k), Label: "No other " + kindName + " account", Disabled: true, Info: true,
 				Line: "Add one in Settings › Accounts"})
 			continue
 		}
@@ -231,16 +231,19 @@ func (u *UI) moveManySpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 	leads, stays := u.moveSplit(sel, remEnv)
 	many := &moveMany{leads: leads}
 	n := u.moveCount(leads)
-	message := "Each stops where it runs and goes on on " + to + " with its conversation. A worktree moves whole: every agent in it goes."
+	message := "Each stops where it runs and continues on " + to + " with its conversation. A worktree moves whole: every agent in it goes."
 	if slices.ContainsFunc(sel, func(ag core.Agent) bool { return ag.InTurn() }) {
-		message = "Each finishes its turn, stops where it runs and goes on on " + to + " with its conversation. A worktree moves whole: every agent in it goes."
+		message = "Each finishes its turn, stops where it runs and continues on " + to + " with its conversation. A worktree moves whole: every agent in it goes."
 	}
 	spec := uiview.ConfirmSpec{
-		Title:   "Move " + kit.Plural(n, "agent", "agents") + " to " + to,
+		Title:   "Move " + kit.Plural(n, "agent", "agents") + " to " + to + "?",
 		Message: message,
 		Action:  "Move " + kit.Plural(n, "Agent", "Agents"),
 		Plain:   true,
 		Wide:    true,
+	}
+	if n == 0 {
+		spec.Title, spec.Action = "Move agents to "+to+"?", "Move Agents"
 	}
 	var drawn []string
 	ready := true
@@ -260,7 +263,7 @@ func (u *UI) moveManySpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 		names := u.moveAgentNames(own.ID, ms.selected)
 		drawn = append(drawn, string(lead)+"="+strings.Join(names, ","))
 		look, words := u.thereFolder(sp.ID, remEnv, own.Branch, to, f)
-		drawn = append(drawn, words, readsDrawn(f))
+		drawn = append(drawn, words, readsDrawn(f), strings.Join(f.Unsaved, ","))
 		decide := look > folderEmpty || f.ThereTaken != "" || f.ThereHeld != "" || len(f.There) > 0 || f.ThereUnread != "" || len(f.Unsaved) > 0 || f.Err != "" || len(shellTabs(own)) > 0 || u.state.MoveTypedInTurn(own.ID, remEnv) != "" || ignoredKeysGo(f, remEnv)
 		var keep core.Place
 		if own.RemEnv != remEnv {
@@ -335,7 +338,8 @@ func (u *UI) moveManySpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 			thereUnreadOff(&spec, "move-there:"+id, f, own.Branch, to, u.readMoveFactsAgain(lead, remEnv))
 		}
 		if f.Err != "" {
-			spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-err:" + id, Kind: "Files", Warn: true, Prose: true, Name: f.Err})
+			spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-err:" + id, Kind: "Files", Warn: true, Prose: true, Name: f.Err,
+				Block: &uiview.ConfirmBlock{Title: "The files of " + id + " couldn't be read", Raw: f.Err, Action: "Read Again", Do: u.readMoveFactsAgain(lead, remEnv)}})
 			spec.Off, spec.None = true, uiview.UpperFirst(f.Err)
 		}
 		if len(f.There) > 0 {
@@ -358,7 +362,7 @@ func (u *UI) moveManySpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 		}
 		if len(f.Unsaved) > 0 {
 			spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-unsaved:" + id, Kind: "Unsaved", Warn: true, Prose: true, LinesMono: true, Lines: capped(f.Unsaved, 3),
-				What: "not saved in the editor: the move takes what is on disk"})
+				What: "not saved in the editor: the move takes what is on disk", Block: u.unsavedBlock(f.Unsaved, own, u.readMoveFactsAgain(lead, remEnv))})
 			spec.Off, spec.None = true, "Save the files not saved first"
 		}
 		if shells := shellTabs(own); len(shells) > 0 {
@@ -411,8 +415,10 @@ func (u *UI) moveManySpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 	removeRow := uiview.ConfirmRow{Id: "move-remove", Name: setAside, Prose: true, Tick: true, On: true,
 		What: manyAsideKept(from, to)}
 	asideWords := manyAsideTick(&removeRow, spec.Rows, leads, aside, ignored, from, to)
-	spec.Rows = append(spec.Rows, removeRow)
 	spec.Rows = append(spec.Rows, stays...)
+	if len(leads) > 0 {
+		spec.Rows = append(spec.Rows, removeRow)
+	}
 	placeWhy := ""
 	if h, ok := u.state.RemEnv(remEnv); ok && remEnv != "" {
 		if sp, ok := u.state.Space(firstSpace(u, sel)); ok {
@@ -420,14 +426,20 @@ func (u *UI) moveManySpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 		}
 		if placeWhy != "" {
 			spec.Off, spec.None = true, h.Name+" "+placeWhy
+			spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-place", Name: h.Name, What: placeWhy, Prose: true,
+				Block: &uiview.ConfirmBlock{Title: h.Name + " can't take them now", Text: sentences(h.Name+" "+placeWhy, []string{h.Name})}})
 		}
 	}
 	switch {
 	case len(leads) == 0 && !spec.Off:
 		spec.Off, spec.None = true, "None of them can move to "+to
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-none", Name: spec.None, Prose: true,
+			Block: &uiview.ConfirmBlock{Title: spec.None, Text: "Each row says why."}})
 	case !ready && !spec.Off:
 		spec.Off, spec.None, spec.NoneWaitsForRows = true, "Reading the worktrees…", true
 	}
+	groupMoveMany(&spec)
+	spec.Sentences = func(s string) string { return sentences(s, moveNames(names(leads, u)...)) }
 	ticks := ticksOf(spec.Rows)
 	rewords := []func(on []bool) map[string]uiview.RowWords{}
 	if asideWords != nil {
@@ -466,6 +478,23 @@ func (u *UI) moveManySpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 	many.drawn = strings.Join(drawn, ";") + "|" + strconv.FormatBool(ready) + "|" + placeWhy + "|" + strconv.Itoa(len(stays))
 	ms.many = many
 	return spec, ms
+}
+
+func names(leads []core.ID, u *UI) []string {
+	var out []string
+	for _, lead := range leads {
+		_, own, _, _ := u.state.Pane(lead)
+		out = append(out, own.DisplayName(), own.Branch, u.state.PlaceName(own.RemEnv))
+		for i := range own.Tabs {
+			for j := range own.Tabs[i].Panes {
+				p := &own.Tabs[i].Panes[j]
+				if ag, ok := u.state.AgentForPane(p.ID); ok {
+					out = append(out, ag.Name, agentName(ag))
+				}
+			}
+		}
+	}
+	return out
 }
 
 func firstSpace(u *UI, sel []core.Agent) core.ID {

@@ -32,7 +32,11 @@ type resizeAxis struct {
 }
 
 func (u *UI) resizeTarget() (win uiview.ToolWindowID, pane core.ID, ok bool) {
-	if u.Modal() != "" || u.OverviewOpen() {
+	return u.resizeTargetUnder(u.Modal())
+}
+
+func (u *UI) resizeTargetUnder(modal string) (win uiview.ToolWindowID, pane core.ID, ok bool) {
+	if modal != "" || u.OverviewOpen() {
 		return uiview.TwNone, "", false
 	}
 	if u.focusArea != uiview.AreaPane {
@@ -49,7 +53,7 @@ func (u *UI) resizeTarget() (win uiview.ToolWindowID, pane core.ID, ok bool) {
 func (u *UI) startResize() {
 	win, pane, ok := u.resizeTarget()
 	if !ok {
-		u.sayNothingToResize()
+		u.sink.Push(core.AddNotice{Notice: nothingToResize})
 		return
 	}
 	u.resize = resizeMode{on: true, area: u.focusArea, tab: u.activeTabID(), win: win, pane: pane}
@@ -57,8 +61,20 @@ func (u *UI) startResize() {
 	u.prefix.armed = false
 }
 
-func (u *UI) sayNothingToResize() {
-	u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "Nothing to resize — split the tab or focus a tool window."}})
+var (
+	nothingToResize = core.Notice{Title: "Nothing to resize — split the tab or focus a tool window."}
+	noPaneBeside    = core.Notice{Title: "No adjacent pane to resize horizontally. Split side by side or focus a tool window."}
+)
+
+func (u *UI) resizeWhy(modal string, width bool) core.Notice {
+	win, pane, ok := u.resizeTargetUnder(modal)
+	if !ok {
+		return nothingToResize
+	}
+	if h, _ := u.resizeAxes(resizeMode{win: win, pane: pane}); width && !h.can {
+		return noPaneBeside
+	}
+	return core.Notice{}
 }
 
 func (u *UI) resizeToolWindow(id uiview.ToolWindowID) {
@@ -82,13 +98,13 @@ func (u *UI) takeToolWindow(id uiview.ToolWindowID) {
 func (u *UI) resizeWidth(wider bool) {
 	win, pane, ok := u.resizeTarget()
 	if !ok {
-		u.sayNothingToResize()
+		u.sink.Push(core.AddNotice{Notice: nothingToResize})
 		return
 	}
 	r := resizeMode{win: win, pane: pane}
 	h, _ := u.resizeAxes(r)
 	if !h.can {
-		u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "No adjacent pane to resize horizontally. Split side by side or focus a tool window."}})
+		u.sink.Push(core.AddNotice{Notice: noPaneBeside})
 		return
 	}
 	k := h.grows

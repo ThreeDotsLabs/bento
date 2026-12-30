@@ -76,7 +76,7 @@ type settingsBackRuntime struct {
 	again    map[core.ID]bool
 	seen     settingsback.Seen
 	lookOn   atomic.Bool
-	looking  bool
+	looking  atomic.Bool
 	lookedAt time.Time
 	liveMu   sync.Mutex
 	live     map[string]map[core.ID]sandboxContainer
@@ -151,13 +151,14 @@ func (a *App) lookAtMacSettings() {
 func (a *App) lookAtMacSettingsAlways() { a.back.lookOn.Store(true) }
 
 func (a *App) tickMacSettings(now time.Time) {
-	if !a.back.lookOn.Load() || a.back.looking || now.Sub(a.back.lookedAt) < macSettingsEvery {
+	if !a.back.lookOn.Load() || a.back.looking.Load() || now.Sub(a.back.lookedAt) < macSettingsEvery {
 		return
 	}
-	a.back.looking, a.back.lookedAt = true, now
+	a.back.looking.Store(true)
+	a.back.lookedAt = now
 	a.background(func() {
 		a.lookAtMacSettings()
-		a.post(func() { a.back.looking = false })
+		a.back.looking.Store(false)
 	})
 }
 

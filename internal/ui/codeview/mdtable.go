@@ -230,6 +230,7 @@ func (u *CodeView) mdTableCells(gtx layout.Context, id string, st *MdStyle, t *M
 		a := clip.Rect(track).Push(gtx.Ops)
 		kit.SemanticArea(gtx, "md-table-scroll")
 		a.Pop()
+		u.liveControl(track)
 		from, to := thumb()
 		uiview.LayoutScrollbar(gtx, &t.bar, layout.Horizontal, track, from, to)
 		size.Y += bar

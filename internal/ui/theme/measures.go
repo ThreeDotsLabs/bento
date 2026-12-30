@@ -20,6 +20,8 @@ const (
 
 const AreaCorner unit.Dp = 8
 
+const Leading float32 = 1.4
+
 const TabLead unit.Dp = 1
 
 const RowChevronLeft = PadSmall + 1

@@ -59,7 +59,15 @@ func (pulls) DispatchWorkflows(core.ID, string) ([]forge.Workflow, string) { ret
 func (pulls) Issues(core.ID, forge.IssueState) (forge.IssueList, string) {
 	return forge.IssueList{Enabled: true}, ""
 }
-func (pulls) RefreshIssues(core.ID)                          {}
+func (p pulls) KnownPullRequests(wt core.ID) (forge.PRList, bool) { return p.PullRequests(wt) }
+func (p pulls) KnownIssues(wt core.ID, state forge.IssueState) (forge.IssueList, string) {
+	return p.Issues(wt, state)
+}
+func (pulls) RefreshIssues(core.ID)         {}
+func (pulls) ReadNumber(core.ID, int, bool) {}
+func (pulls) Numbered(core.ID, int, bool) (forge.NumberRead, bool) {
+	return forge.NumberRead{}, false
+}
 func (pulls) RepoChoices(string) (forge.RepoChoices, string) { return forge.RepoChoices{}, "" }
 
 func (p pulls) PRDetailRead(core.ID, int) forge.DetailRead { return forge.DetailRead{At: p.s.Now} }
@@ -143,20 +151,25 @@ func (b branches) BranchInfo(wt core.ID) (gitdiff.BranchInfo, bool) {
 	if !ok {
 		return gitdiff.BranchInfo{}, false
 	}
-	if w.Branch == "main" {
-		return gitdiff.BranchInfo{Branch: "main", Base: "main", Default: "main", IsBase: true, Pushed: true, OnRemote: true}, true
-	}
 	files := b.s.Changes[w.Branch]
-	return gitdiff.BranchInfo{Branch: w.Branch, Base: "main", Default: "main", Commits: 1, Files: len(files), Pushed: true, OnRemote: true}, true
+	t := gitdiff.Changes{Files: files}.Tally()
+	if w.Branch == "main" {
+		return gitdiff.BranchInfo{Branch: "main", Base: "main", Default: "main", IsBase: true, Pushed: true, OnRemote: true, All: &t, Uncommitted: &t}, true
+	}
+	return gitdiff.BranchInfo{Branch: w.Branch, Base: "main", Default: "main", Commits: 1, Files: len(files), Pushed: true, OnRemote: true, All: &t, Uncommitted: &t}, true
 }
 
-func (b branches) BranchChanges(wt core.ID) (gitdiff.Changes, bool) { return changes(b).Changes(wt) }
+func (b branches) BranchChanges(wt core.ID, _ core.BranchList) (gitdiff.Changes, bool) {
+	return changes(b).Changes(wt)
+}
 
-func (b branches) BranchDiff(wt core.ID, path string) (gitdiff.FileDiff, bool) {
+func (b branches) BranchDiff(wt core.ID, _ core.BranchList, path string) (gitdiff.FileDiff, bool) {
 	return changes(b).Diff(wt, path)
 }
 
-func (branches) BranchInsights(core.ID) (review.Insights, bool) { return review.Insights{}, true }
+func (branches) BranchInsights(core.ID, core.BranchList) (review.Insights, bool) {
+	return review.Insights{}, true
+}
 
 func (branches) BranchBases(core.ID) []string { return []string{"main"} }
 

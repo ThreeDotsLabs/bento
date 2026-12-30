@@ -83,6 +83,15 @@ func (r *repo) CreateRemote(ctx context.Context, name, url string) error {
 	return err
 }
 
+func (r *repo) SaveIdentity(ctx context.Context, name, email string) error {
+	for _, s := range [][2]string{{"user.name", name}, {"user.email", email}} {
+		if _, err := r.read(ctx, "config", "--global", "--replace-all", "--end-of-options", s[0], s[1]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func optionLike(names ...string) error {
 	for _, n := range names {
 		if strings.HasPrefix(n, "-") {

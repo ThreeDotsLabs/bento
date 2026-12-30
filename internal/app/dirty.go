@@ -3,23 +3,29 @@ package app
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
+	"github.com/ThreeDotsLabs/bento/internal/review"
 )
 
 const DirtyRead = time.Minute
 
 type dirtyEntry struct {
-	d      core.Dirty
-	readAt time.Time
-	busy   bool
-	again  bool
-	due    bool
-	missed bool
+	d        core.Dirty
+	readAt   time.Time
+	busy     bool
+	again    bool
+	due      bool
+	missed   bool
+	last     *gitdiff.CountResult
+	programs git.Programs
 }
 
 type dirtyCache struct {
@@ -49,6 +55,18 @@ func (c *dirtyCache) wt(id core.ID) *dirtyEntry {
 		c.byWT[id] = e
 	}
 	return e
+}
+
+func (c *dirtyCache) lastCount(wt core.ID) *gitdiff.CountResult {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.wt(wt).last
+}
+
+func (c *dirtyCache) keepCount(wt core.ID, last gitdiff.CountResult) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.wt(wt).last = &last
 }
 
 func (a *App) Dirty(wt core.ID) (core.Dirty, bool) {
@@ -100,16 +118,25 @@ func (a *App) readDirty(wtID core.ID) {
 	}
 	a.uncommitted.setBusy(e, true)
 	e.due = false
+	programs := &e.programs
 	a.uncommitted.mu.Unlock()
+	heads := a.turnHeads(wtID)
 	a.background(func() {
 		d := core.Dirty{Known: true}
-		c, err := gitdiff.Count(a.Files, context.Background(), a.gitAt(dir), dir)
+		var since map[string]int
+		c, err := gitdiff.Count(a.Files, context.Background(), a.gitAt(dir), dir, programs)
 		linkLost := errors.Is(err, remenv.ErrLinkLost)
 		if err != nil {
 			d.Err = upperFirst(gitWhy("", err))
 			d.Line = countLine(err)
 		} else {
 			d.Files, d.Untracked, d.Oldest = c.Files, c.Untracked, c.Oldest
+			d.List, d.Held = review.Counted(c.Changed)
+			c.Changed = nil
+			heads = slices.DeleteFunc(heads, func(h string) bool { return h == c.Head })
+			if len(heads) > 0 && c.Head != "" {
+				since = commitsToPush(context.Background(), a.gitAt(dir), c.Head, heads)
+			}
 		}
 		a.post(func() {
 			if err != nil && a.rowsMissed(wtID, err) {
@@ -136,6 +163,9 @@ func (a *App) readDirty(wtID core.ID) {
 			e := a.uncommitted.wt(wtID)
 			moved := e.d.Known && (e.d.Files != d.Files || e.d.Untracked != d.Untracked || !e.d.Oldest.Equal(d.Oldest))
 			e.d, e.readAt, e.missed = d, a.now(), false
+			if err == nil {
+				e.last = &c
+			}
 			a.uncommitted.setBusy(e, false)
 			again := e.again
 			e.again = false
@@ -146,15 +176,31 @@ func (a *App) readDirty(wtID core.ID) {
 			if moved {
 				a.staleIfLoaded(wtID)
 			}
+			if err == nil && a.hasTurnWork(wtID) {
+				a.apply(a.now(), core.TurnFilesLeft{WorktreeID: wtID, Paths: slices.Collect(maps.Keys(c.Stamps)), Head: c.Head, Since: since})
+				if len(heads) > 0 {
+					a.readFreshness(wtID)
+				}
+			}
 		})
 	})
 }
 
 func (a *App) dirtyFromChanges(wtID core.ID, ch gitdiff.Changes) {
+	if slices.ContainsFunc(a.turnHeads(wtID), func(h string) bool { return h != ch.Head }) {
+		a.readDirty(wtID)
+	} else if a.hasTurnWork(wtID) {
+		paths := make([]string, len(ch.Files))
+		for i, f := range ch.Files {
+			paths[i] = f.Path
+		}
+		a.apply(a.now(), core.TurnFilesLeft{WorktreeID: wtID, Paths: paths, Head: ch.Head})
+	}
 	a.uncommitted.mu.Lock()
 	defer a.uncommitted.mu.Unlock()
 	e := a.uncommitted.wt(wtID)
 	e.d.Known, e.d.Err, e.d.Line, e.d.Files, e.d.Untracked = true, "", "", len(ch.Files), 0
+	e.d.List, e.d.Held = review.Counted(ch.Files)
 	for _, f := range ch.Files {
 		if f.Kind == gitdiff.Untracked {
 			e.d.Untracked++

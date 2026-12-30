@@ -386,12 +386,12 @@ func (u *SettingsView) historyEntry(gtx layout.Context, c core.SettingsChange, n
 									)
 								}),
 								kit.Vspace(2),
-								layout.Rigid(u.Label(theme.FontMono, theme.TextSizeNote, theme.Text, historyWhat(c)).Layout),
+								layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, historyWhat(c)).Layout),
 								kit.Vspace(2),
 								layout.Rigid(u.Area("history-who:"+id, u.NoteColour(who, theme.TextDim))),
 							}
 							if why != "" {
-								children = append(children, kit.Vspace(2), layout.Rigid(u.Area("history-cant:"+id, u.NoteColour("Undo This can't: "+why, theme.TextDim))))
+								children = append(children, kit.Vspace(2), layout.Rigid(u.Area("history-cant:"+id, u.NoteColour(uiview.Sentence(why), theme.TextDim))))
 							} else if later, ok := u.State().LaterChange(c); ok {
 								children = append(children, kit.Vspace(2), layout.Rigid(u.Area("history-later:"+id,
 									u.NoteColour("Undo This writes "+c.BeforeWords()+" over the later change: "+later.AfterWords()+", by "+HistoryWho(later), theme.Text))))

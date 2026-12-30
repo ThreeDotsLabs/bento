@@ -21,6 +21,10 @@ func (u *UI) branchGlyph() uiview.TabGlyph {
 	return uiview.TabGlyph{Icon: u.icons.Branch, Colour: theme.TextDim, Name: "branch"}
 }
 
+func (u *UI) trashGlyph() *uiview.TabGlyph {
+	return &uiview.TabGlyph{Icon: u.icons.Trash, Colour: theme.TextDim, Name: "removed"}
+}
+
 func (u *UI) prGlyph(wt core.ID, number int) uiview.TabGlyph {
 	pr, _ := u.KnownPR(wt, number)
 	return uiview.TabGlyph{Icon: u.icons.Pr, Colour: shipview.PrColour(pr), Name: "pr-" + shipview.PrStateWord(pr)}

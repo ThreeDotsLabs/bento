@@ -32,6 +32,13 @@ type remEnvRun struct {
 	endTop func(error)
 	done   bool
 	at     string
+	waits  []stepWaits
+	posted bool
+}
+
+type stepWaits struct {
+	step  string
+	waits []core.StepWait
 }
 
 func (a *App) newRemEnvRun(paneID core.ID, h core.RemEnv, space, branch, kind string, resume bool) *remEnvRun {
@@ -43,32 +50,81 @@ func (a *App) newRemEnvRun(paneID core.ID, h core.RemEnv, space, branch, kind st
 	r.trace = a.perfStore().StartTrace(perf.StartTrace{
 		Pane: string(paneID), Space: space, Worktree: branch, Kind: kind, Place: string(h.ID), Engine: h.Name,
 	}, nil)
-	r.board = newPlaceBoard(a.now, string(h.ID), starts, a.usual(), func(step string, waits []core.StepWait) {
-		a.post(func() { a.putRemEnvWaits(paneID, r.shell, step, waits) })
-	})
+	r.board = newPlaceBoard(a.now, string(h.ID), starts, a.usual(), r.queueWaits)
 	r.board.setRemEnvEngine(h.Name, startsIn(starts, string(h.ID)))
 	return r
 }
 
-func (a *App) putRemEnvWaits(paneID core.ID, shell bool, step string, waits []core.StepWait) {
+func (r *remEnvRun) queueWaits(step string, waits []core.StepWait) {
+	r.mu.Lock()
+	if i := slices.IndexFunc(r.waits, func(w stepWaits) bool { return w.step == step }); i >= 0 {
+		r.waits[i].waits = waits
+	} else {
+		r.waits = append(r.waits, stepWaits{step, waits})
+	}
+	posted := r.posted
+	r.posted = true
+	r.mu.Unlock()
+	if !posted {
+		r.a.post(r.putWaits)
+	}
+}
+
+func (r *remEnvRun) putWaits() {
+	r.mu.Lock()
+	waits := r.waits
+	r.waits, r.posted = nil, false
+	r.mu.Unlock()
+	if left := r.a.putRemEnvWaits(r.pane, r.shell, waits); len(left) > 0 {
+		r.mu.Lock()
+		r.waits = append(left, r.waits...)
+		r.mu.Unlock()
+	}
+}
+
+func (r *remEnvRun) putLeftWaits() {
+	r.mu.Lock()
+	left := len(r.waits) > 0 && !r.posted
+	r.mu.Unlock()
+	if left {
+		r.putWaits()
+	}
+}
+
+func (a *App) putRemEnvWaits(paneID core.ID, shell bool, waits []stepWaits) []stepWaits {
+	put := func(steps []core.StartStep) (left []stepWaits) {
+		for _, w := range waits {
+			if !slices.ContainsFunc(steps, func(s core.StartStep) bool { return s.Name == w.step }) {
+				left = append(left, w)
+				continue
+			}
+			putWaits(steps, w.step, w.waits)
+		}
+		return left
+	}
 	if shell {
 		_, _, p, ok := a.State.Pane(paneID)
 		if !ok || p.Sandbox.Phase != core.PhasePreparing {
-			return
+			return nil
 		}
 		ps := p.Sandbox
 		ps.Steps = slices.Clone(ps.Steps)
-		putWaits(ps.Steps, step, waits)
-		a.apply(a.now(), core.SetPaneSandbox{PaneID: paneID, Sandbox: ps})
-		return
+		left := put(ps.Steps)
+		if len(left) < len(waits) {
+			a.apply(a.now(), core.SetPaneSandbox{PaneID: paneID, Sandbox: ps})
+		}
+		return left
 	}
 	st, ok := a.startOf(paneID)
 	if !ok || !st.Active() {
-		return
+		return nil
 	}
 	st.Steps = slices.Clone(st.Steps)
-	putWaits(st.Steps, step, waits)
-	a.setStart(a.now(), paneID, st)
+	left := put(st.Steps)
+	if len(left) < len(waits) {
+		a.setStart(a.now(), paneID, st)
+	}
+	return left
 }
 
 func (r *remEnvRun) enter(name, detail string) {
@@ -82,9 +138,9 @@ func (r *remEnvRun) enter(name, detail string) {
 	end(nil)
 	a, pane := r.a, r.pane
 	if r.shell {
-		a.post(func() { a.shellStep(pane, name, detail) })
+		a.post(func() { a.shellStep(pane, name, detail); r.putLeftWaits() })
 	} else {
-		a.post(func() { a.remEnvEnter(a.now(), pane, prev, name, detail) })
+		a.post(func() { a.remEnvEnter(a.now(), pane, prev, name, detail); r.putLeftWaits() })
 	}
 	r.board.enterPane(name)
 	endWait := r.board.begin(name, true)
@@ -106,6 +162,46 @@ func (r *remEnvRun) line(key, who, what string) *waitLine {
 		return nil
 	}
 	return r.board.line(key, who, what)
+}
+
+func (r *remEnvRun) says(step, detail string) {
+	if r == nil || r.a == nil {
+		return
+	}
+	a, pane, shell := r.a, r.pane, r.shell
+	a.post(func() { a.remEnvStepSays(pane, shell, step, detail) })
+}
+
+func (a *App) remEnvStepSays(paneID core.ID, shell bool, step, detail string) {
+	if shell {
+		_, _, p, ok := a.State.Pane(paneID)
+		if !ok || p.Sandbox.Phase != core.PhasePreparing {
+			return
+		}
+		ps := p.Sandbox
+		ps.Steps = slices.Clone(ps.Steps)
+		stepDetail(&ps, step, detail)
+		a.apply(a.now(), core.SetPaneSandbox{PaneID: paneID, Sandbox: ps})
+		return
+	}
+	st, ok := a.startOf(paneID)
+	if !ok || !st.Active() {
+		return
+	}
+	st.Steps = slices.Clone(st.Steps)
+	for i := range st.Steps {
+		if st.Steps[i].Name == step {
+			st.Steps[i].Detail = detail
+		}
+	}
+	a.setStart(a.now(), paneID, st)
+}
+
+func runOf(api remenv.API) *remEnvRun {
+	if t, ok := api.(timedRemEnvAPI); ok {
+		return t.r
+	}
+	return nil
 }
 
 func (r *remEnvRun) boardOf() *waitBoard {
@@ -150,7 +246,7 @@ func (r *remEnvRun) started() {
 				return
 			}
 			if _, _, p, ok := a.State.Pane(pane); ok && p.StartError != "" {
-				a.apply(a.now(), core.SetPaneStart{PaneID: pane, At: a.now()})
+				a.apply(a.now(), core.SetPaneStart{PaneID: pane, At: a.now(), Attach: p.StartErrorAttach})
 			}
 		})
 	}
@@ -305,12 +401,21 @@ func (t timedRemEnvAPI) PrepareImage(ctx context.Context, tag, dockerfile string
 	return err
 }
 
+const toolsFirstUse = "tools: first use"
+
 func (t timedRemEnvAPI) InstallTools(ctx context.Context, req remenv.ToolsInstall, progress func(remenv.Progress)) error {
-	l := t.r.board.line("tools", t.r.remEnv.Name, t.r.remEnv.Name+" is installing the space's tools")
-	end := t.r.trace.StepIn(t.r.trace.Open(), "tools")
+	name := t.r.remEnv.Name
+	top := t.r.trace.Open()
+	l := t.r.board.line("tools", name, name+" is checking it has the space's tools")
+	end := t.r.trace.StepIn(top, "tools")
+	installs := false
 	err := t.API.InstallTools(ctx, req, func(p remenv.Progress) {
-		if w, ok := strings.CutPrefix(p.Text, "installing "); ok && w != "" {
-			l.retell(t.r.remEnv.Name + " is installing " + remenv.Line(w, remenv.MaxDetail/3))
+		if w, ok := strings.CutPrefix(p.Text, "installing "); ok && w != "" && !installs {
+			installs = true
+			l.close()
+			end(nil)
+			l = t.r.board.line(toolsFirstUse, "", name+" is installing the space's tools")
+			end = t.r.trace.StepIn(top, toolsFirstUse)
 		}
 		progress(p)
 	})
@@ -339,18 +444,6 @@ func (c *sentReader) Read(p []byte) (int, error) {
 	c.n += int64(n)
 	c.each(c.n)
 	return n, err
-}
-
-func (l *waitLine) retell(what string) {
-	if l == nil {
-		return
-	}
-	b := l.b
-	b.mu.Lock()
-	l.bw.w.What = what
-	step, waits := b.snapshot(l.bw.pane, b.now())
-	b.mu.Unlock()
-	b.publish(step, waits)
 }
 
 func (r *remEnvRun) sendRetrying(ctx context.Context, l *waitLine, send func() error) error {

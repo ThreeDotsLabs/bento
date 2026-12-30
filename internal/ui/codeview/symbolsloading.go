@@ -22,7 +22,7 @@ func SymbolsLoadingLine(loading []string) string {
 
 func (u *CodeView) symbolsLoadingRow(line string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 4}.Layout(gtx,
-			kit.LabelledBox("symbols:loading", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, line).Layout))
+		return layout.Inset{Left: kit.ListSide, Right: kit.ListSide, Top: theme.PadSmall, Bottom: 10}.Layout(gtx,
+			kit.LabelledBox("symbols:loading", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, line).Layout))
 	}
 }

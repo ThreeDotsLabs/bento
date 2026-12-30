@@ -51,39 +51,43 @@ type LineRun struct {
 }
 
 type MenuItem struct {
-	Id         string
-	Label      string
-	Hint       string
-	HintRuns   []HintRun
-	HintActs   bool
-	Disabled   bool
-	Danger     bool
-	Action     func()
-	Of         keymap.Action
-	NoHint     bool
-	Local      bool
-	Sub        []MenuItem
-	Ticked     bool
-	TickSlot   bool
-	Radio      bool
-	Icon       string
-	iconSlot   bool
-	Lead       layout.Widget
-	Face       font.Font
-	Dot        bool
-	Status     core.Status
-	DotNone    bool
-	Number     string
-	numberSlot bool
-	Line       string
-	Caution    bool
-	Grants     bool
-	Stays      bool
-	Aside      layout.Widget
-	Faint      bool
-	LineLink   string
-	LineRuns   []LineRun
-	Accent     bool
+	Id              string
+	Label           string
+	Hint            string
+	HintRuns        []HintRun
+	HintActs        bool
+	Disabled        bool
+	Danger          bool
+	Action          func()
+	Of              keymap.Action
+	NoHint          bool
+	Local           bool
+	Sub             []MenuItem
+	Ticked          bool
+	TickSlot        bool
+	Radio           bool
+	Icon            string
+	iconSlot        bool
+	Lead            layout.Widget
+	Face            font.Font
+	Dot             bool
+	Status          core.Status
+	DotNone         bool
+	dotAsMark       bool
+	Number          string
+	numberSlot      bool
+	Line            string
+	Why             string
+	Info            bool
+	Caution         bool
+	Grants          bool
+	Stays           bool
+	Aside           layout.Widget
+	Faint           bool
+	LineLink        string
+	LineRuns        []LineRun
+	Accent          bool
+	Says, SaysAmber bool
 }
 
 const IconDir = "/"
@@ -542,9 +546,12 @@ func (m *Menu) keep(pos, size image.Point) image.Point {
 func (m *Menu) rows(gtx layout.Context, u *Menus, build func() []MenuItem) []MenuItem {
 	m.dropBlanks()
 	items := build()
+	if m.Area.Activation != pointer.ButtonPrimary {
+		whysAside(items)
+	}
 	u.hintsOf(items)
 	m.items = items
-	if m.sel >= 0 && m.sel < len(items) && (items[m.sel].Label == "" || items[m.sel].Disabled) {
+	if m.sel >= 0 && m.sel < len(items) && (items[m.sel].Label == "" || !items[m.sel].standable()) {
 		m.moveIn(items, &m.sel, +1)
 	}
 	if text := m.FilterText(); m.FilterHint != "" && text != m.filterWas {
@@ -816,6 +823,15 @@ func (m *Menu) layoutSub(u *Menus, gtx layout.Context, items []MenuItem, parent 
 
 const MenuPad unit.Dp = 5
 
+func (it MenuItem) Unless(why string) MenuItem {
+	if why != "" {
+		it.Disabled, it.Hint = true, why
+	}
+	return it
+}
+
+func (m *Menu) RowsForTest() []MenuItem { return m.items }
+
 func menuHeight(gtx layout.Context, items []MenuItem) int {
 	return menuRowsHeight(gtx, items) + 2*gtx.Dp(MenuPad)
 }
@@ -826,15 +842,17 @@ func menuRowsHeight(gtx layout.Context, items []MenuItem) int {
 		switch {
 		case it.Label == "":
 			h += 2*gtx.Dp(theme.PadSmall) + 1
-		case it.Line != "" && it.Disabled:
-			h += gtx.Dp(theme.MenuRowHeight) + 4*gtx.Sp(theme.TextSizeSmall)*6/5
 		case it.Line != "":
-			h += gtx.Dp(theme.MenuRowHeight) + 3*gtx.Sp(theme.TextSizeSmall)*6/5
+			h += gtx.Dp(theme.MenuRowHeight) + 3*lineHeight(gtx)
 		default:
 			h += gtx.Dp(theme.MenuRowHeight)
 		}
 	}
 	return h
+}
+
+func lineHeight(gtx layout.Context) int {
+	return int(float32(gtx.Sp(theme.TextSizeNote)) * theme.Leading)
 }
 
 func (v *menuView) rowTop(gtx layout.Context, items []MenuItem, i int) int {
@@ -886,6 +904,8 @@ func (m *Menu) Move(delta int) {
 	m.view.reveal = true
 }
 
+func (it MenuItem) standable() bool { return !it.Disabled || it.Why != "" }
+
 func (m *Menu) moveIn(items []MenuItem, sel *int, delta int) {
 	n := len(items)
 	if n == 0 {
@@ -897,7 +917,7 @@ func (m *Menu) moveIn(items []MenuItem, sel *int, delta int) {
 			i = n
 		}
 		i = ((i+delta)%n + n) % n
-		if it := items[i]; it.Label != "" && !it.Disabled {
+		if it := items[i]; it.Label != "" && it.standable() {
 			*sel = i
 			return
 		}
@@ -947,7 +967,7 @@ func (m *Menu) Confirm() {
 
 func (u *Menus) menuSurface(gtx layout.Context, w unit.Dp, items []MenuItem, clicks []widget.Clickable, sel int, parents []parentRow, open int, view *menuView, field *menuField, place func(h int)) layout.Dimensions {
 	width := u.menuWidth(gtx, w, items)
-	anyTick, anyIcon, anyNumber := menuColumns(items)
+	anyTick, anyIcon, anyNumber, dotsAsMarks := menuColumns(items)
 	gtx.Constraints.Min.X, gtx.Constraints.Max.X = width, width
 	gtx.Constraints.Min.Y = 0
 	gtx.Constraints.Max.Y = max(gtx.Constraints.Max.Y, gtx.Dp(600), u.WinSize.Y)
@@ -958,6 +978,7 @@ func (u *Menus) menuSurface(gtx layout.Context, w unit.Dp, items []MenuItem, cli
 	for i := range items {
 		it := items[i]
 		it.TickSlot, it.iconSlot, it.numberSlot = anyTick, anyIcon, anyNumber
+		it.dotAsMark = dotsAsMarks && it.Dot
 		c := &clicks[i]
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			var dims layout.Dimensions
@@ -991,7 +1012,7 @@ func (u *Menus) menuSurface(gtx layout.Context, w unit.Dp, items []MenuItem, cli
 		place(size.Y)
 	}
 	if view.maxH > 0 && size.Y > view.maxH {
-		size.Y = view.maxH
+		size.Y = cutInARow(view.ends, view.maxH-fieldH, gtx.Dp(theme.MenuRowHeight)) + fieldH
 	}
 	view.follow(gtx, sel, size.Y-fieldH, dims.Size.Y)
 	mr := gtx.Dp(theme.RadiusMenu)
@@ -1012,6 +1033,15 @@ func (u *Menus) menuSurface(gtx layout.Context, w unit.Dp, items []MenuItem, cli
 	bounds.Pop()
 	u.Strokes.Rrect(gtx, rr.Rect, mr, 1, edge)
 	return layout.Dimensions{Size: size}
+}
+
+func cutInARow(ends []int, room, row int) int {
+	for _, end := range ends[:max(len(ends)-1, 0)] {
+		if gap := room - end; gap >= -row/4 && gap <= row/4 && room > row {
+			return end - row/3
+		}
+	}
+	return room
 }
 
 func (v *menuView) follow(gtx layout.Context, sel, shown, full int) {
@@ -1044,16 +1074,40 @@ func (v *menuView) follow(gtx layout.Context, sel, shown, full int) {
 func (u *Menus) menuRow(gtx layout.Context, c *widget.Clickable, it MenuItem, selected bool) layout.Dimensions {
 	row := u.menuRowContent(it, !it.Disabled && (c.Hovered() || selected))
 	if it.Disabled {
-		return u.Area("menu:"+it.Id, row)(gtx)
+		return u.greyedRow(gtx, it, selected, row)
 	}
 	return c.Layout(gtx, kit.Labelled("menu:"+it.Id, row))
+}
+
+func (u *Menus) greyedRow(gtx layout.Context, it MenuItem, selected bool, row layout.Widget) layout.Dimensions {
+	row = u.Area("menu:"+it.Id, row)
+	if it.Why == "" {
+		return row(gtx)
+	}
+	t := u.Tip("menu-why:" + it.Id)
+	u.KeyRowTip(t, selected)
+	dims := u.HoverArea(gtx, t, func(gtx layout.Context) layout.Dimensions {
+		if !selected {
+			return row(gtx)
+		}
+		m := op.Record(gtx.Ops)
+		dims := row(gtx)
+		call := m.Stop()
+		kit.RowFace(gtx, dims.Size, kit.ChosenFill(theme.Popup, false))
+		call.Add(gtx.Ops)
+		return dims
+	})
+	if t.Showing(gtx.Now) {
+		u.TooltipBox(gtx, "tooltip:menu-why:"+it.Id, dims.Size, kit.TipRight, 320, u.TipText(it.Why))
+	}
+	return dims
 }
 
 func (u *Menus) menuParentRow(gtx layout.Context, p *parentRow, it MenuItem, selected bool) layout.Dimensions {
 	it.Hint = parentHint(it.Hint)
 	row := u.menuRowContent(it, !it.Disabled && (p.hovered || selected))
 	if it.Disabled {
-		return u.Area("menu:"+it.Id, row)(gtx)
+		return u.greyedRow(gtx, it, selected, row)
 	}
 	m := op.Record(gtx.Ops)
 	dims := kit.Labelled("menu:"+it.Id, row)(gtx)
@@ -1067,8 +1121,12 @@ func (u *Menus) menuParentRow(gtx layout.Context, p *parentRow, it MenuItem, sel
 func (u *Menus) menuRowContent(it MenuItem, highlighted bool) layout.Widget {
 	colour := theme.Text
 	switch {
+	case it.SaysAmber:
+		colour = theme.Caution
+	case it.Says:
+		colour = theme.TextDim
 	case it.Disabled, it.Faint:
-		colour = theme.TextFaint
+		colour = theme.TextDim
 	case it.Danger:
 		colour = theme.Danger
 	case it.Accent:
@@ -1114,13 +1172,7 @@ func (u *Menus) menuRowContent(it MenuItem, highlighted bool) layout.Widget {
 					}
 					return layout.Inset{Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						if it.Dot {
-							slot := gtx.Dp(theme.IconInline)
-							gtx.Constraints = layout.Exact(image.Pt(slot, slot))
-							name := it.Status.String()
-							if it.DotNone {
-								name = "none"
-							}
-							return layout.Center.Layout(gtx, kit.LabelledBox("menu-dot:"+it.Id+":"+name, u.DotWidget(it.Status, it.DotNone)))
+							return u.menuDot(gtx, it)
 						}
 						if it.Lead != nil {
 							slot := gtx.Dp(theme.IconInline)
@@ -1145,26 +1197,31 @@ func (u *Menus) menuRowContent(it MenuItem, highlighted bool) layout.Widget {
 					})
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					LabelledBoxAt(gtx, image.Rectangle{}, "menu-label:"+it.Id)
-					if u.TextWidth(gtx, face, theme.TextSize, it.Label) > gtx.Constraints.Max.X {
-						LabelledBoxAt(gtx, image.Rectangle{}, "menu-cut:"+it.Id)
-					}
-					return label.Layout(gtx)
-				}),
-				kit.Hspace(theme.PadSmall),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if len(it.HintRuns) > 0 {
-						return u.hintRuns(gtx, it)
-					}
-					if it.Hint != "" {
-						gtx.Constraints.Max.X -= min(u.TextWidth(gtx, face, theme.TextSize, it.Label), gtx.Constraints.Max.X/2)
-					}
-					if it.Hint != "" && u.TextWidth(gtx, theme.FontUI, theme.TextSizeSmall, it.Hint) > gtx.Constraints.Max.X {
-						LabelledBoxAt(gtx, image.Rectangle{}, "menu-cut:"+it.Id+":hint")
-					}
-					hint := u.Label(theme.FontUI, theme.TextSizeSmall, hintInk(it), it.Hint)
-					hint.MaxLines = 1
-					return hint.Layout(gtx)
+					gtx.Constraints.Min.Y = 0
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							LabelledBoxAt(gtx, image.Rectangle{}, "menu-label:"+it.Id)
+							if u.TextWidth(gtx, face, theme.TextSize, it.Label) > gtx.Constraints.Max.X {
+								LabelledBoxAt(gtx, image.Rectangle{}, "menu-cut:"+it.Id)
+							}
+							return label.Layout(gtx)
+						}),
+						kit.Hspace(theme.PadSmall),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if len(it.HintRuns) > 0 {
+								return u.hintRuns(gtx, it)
+							}
+							if it.Hint != "" {
+								gtx.Constraints.Max.X -= min(u.TextWidth(gtx, face, theme.TextSize, it.Label), gtx.Constraints.Max.X/2)
+							}
+							if it.Hint != "" && u.TextWidth(gtx, theme.FontUI, theme.TextSizeSmall, it.Hint) > gtx.Constraints.Max.X {
+								LabelledBoxAt(gtx, image.Rectangle{}, "menu-cut:"+it.Id+":hint")
+							}
+							hint := u.Label(theme.FontUI, theme.TextSizeSmall, hintInk(it), it.Hint)
+							hint.MaxLines = 1
+							return hint.Layout(gtx)
+						}),
+					)
 				}),
 			)
 		})
@@ -1173,20 +1230,29 @@ func (u *Menus) menuRowContent(it MenuItem, highlighted bool) layout.Widget {
 
 const menuWidthMost unit.Dp = 420
 
-func menuColumns(items []MenuItem) (tick, icon, number bool) {
+func menuColumns(items []MenuItem) (tick, icon, number, dots bool) {
+	dots = true
 	for _, it := range items {
-		tick = tick || it.Ticked || it.Radio
+		mark := it.Ticked || it.Radio
+		tick = tick || mark
 		icon = icon || it.Icon != "" || it.Dot || it.Lead != nil
 		number = number || it.Number != ""
+		if it.Icon != "" || it.Lead != nil || it.Dot && mark {
+			dots = false
+		}
 	}
-	return tick, icon, number
+	dots = dots && tick && icon
+	if dots {
+		icon = false
+	}
+	return tick, icon, number, dots
 }
 
 func (u *Menus) menuWidth(gtx layout.Context, w unit.Dp, items []MenuItem) int {
 	if w == 0 {
 		w = theme.MenuWidth
 	}
-	tick, icon, number := menuColumns(items)
+	tick, icon, number, _ := menuColumns(items)
 	fixed := gtx.Dp(2*(theme.Pad+theme.PadSmall) + theme.PadSmall)
 	if tick {
 		fixed += gtx.Dp(theme.IconInline + 6)
@@ -1266,8 +1332,22 @@ func (u *Menus) hintRuns(gtx layout.Context, it MenuItem) layout.Dimensions {
 	})(gtx)
 }
 
+func (u *Menus) menuDot(gtx layout.Context, it MenuItem) layout.Dimensions {
+	slot := gtx.Dp(theme.IconInline)
+	gtx.Constraints = layout.Exact(image.Pt(slot, slot))
+	name := it.Status.String()
+	if it.DotNone {
+		name = "none"
+	}
+	return layout.Center.Layout(gtx, kit.LabelledBox("menu-dot:"+it.Id+":"+name, u.DotWidget(it.Status, it.DotNone)))
+}
+
 func (u *Menus) menuMark(gtx layout.Context, it MenuItem) layout.Dimensions {
 	w := gtx.Dp(theme.IconInline + 6)
+	if it.dotAsMark {
+		dims := u.menuDot(gtx, it)
+		return layout.Dimensions{Size: image.Pt(w, dims.Size.Y)}
+	}
 	kind, state := "tick", "off"
 	if it.Radio {
 		kind = "radio"
@@ -1302,8 +1382,8 @@ func (u *Menus) menuRowWithLine(it MenuItem, ink kit.Colour, highlighted bool) l
 				return layout.Inset{Top: theme.PadSmall + 2, Bottom: theme.PadSmall + 2, Left: theme.Pad + theme.PadSmall, Right: theme.Pad + theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					label := u.Label(theme.FontUI, theme.TextSize, ink, it.Label)
 					label.MaxLines = 2
-					line := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, it.Line)
-					line.MaxLines = 3
+					line := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, it.Line)
+					line.MaxLines, line.LineHeightScale = 3, theme.Leading
 					if it.Disabled || it.Caution || it.Grants {
 						line.MaxLines = 0
 					}
@@ -1317,7 +1397,7 @@ func (u *Menus) menuRowWithLine(it MenuItem, ink kit.Colour, highlighted bool) l
 						}
 						labelRow := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							LabelledBoxAt(gtx, image.Rectangle{}, "menu-label:"+it.Id)
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									if !it.Caution {
 										return layout.Dimensions{}
@@ -1341,7 +1421,7 @@ func (u *Menus) menuRowWithLine(it MenuItem, ink kit.Colour, highlighted bool) l
 								return u.Area("menu-line:"+it.Id, line.Layout)(gtx)
 							}
 							dot := func() layout.FlexChild {
-								return layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, " · ").Layout)
+								return layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, " · ").Layout)
 							}
 							first := layout.Rigid(u.Area("menu-line:"+it.Id, line.Layout))
 							var parts []layout.FlexChild
@@ -1357,7 +1437,7 @@ func (u *Menus) menuRowWithLine(it MenuItem, ink kit.Colour, highlighted bool) l
 									if r.Caution {
 										ink = theme.StatusColor(core.Working)
 									}
-									w := u.Label(face, theme.TextSizeSmall, ink, r.Text).Layout
+									w := u.Label(face, theme.TextSizeNote, ink, r.Text).Layout
 									if r.Id != "" {
 										w = u.Area(r.Id, w)
 									}
@@ -1365,7 +1445,7 @@ func (u *Menus) menuRowWithLine(it MenuItem, ink kit.Colour, highlighted bool) l
 								}
 							}
 							if it.LineLink != "" {
-								parts = append(parts, dot(), layout.Rigid(u.Area("menu-link:"+it.Id, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Accent, it.LineLink).Layout)))
+								parts = append(parts, dot(), layout.Rigid(u.Area("menu-link:"+it.Id, u.Label(theme.FontUI, theme.TextSizeNote, theme.Accent, it.LineLink).Layout)))
 							}
 							row := func(gtx layout.Context, children ...layout.FlexChild) layout.Dimensions {
 								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, children...)
@@ -1494,13 +1574,16 @@ func currentChoice(items []MenuItem) int {
 	return -1
 }
 
-func OneWhy(items []MenuItem) []MenuItem {
-	for i := 0; i+1 < len(items); i++ {
-		if items[i].Disabled && items[i].Line != "" && items[i+1].Disabled && items[i+1].Line == items[i].Line {
-			items[i].Line = ""
+func whysAside(items []MenuItem) {
+	for i := range items {
+		it := &items[i]
+		if it.Disabled && !it.Info && !it.Caution && !it.Grants && it.Line != "" && it.LineLink == "" && len(it.LineRuns) == 0 {
+			if it.Why == "" {
+				it.Why = it.Line
+			}
+			it.Line = ""
 		}
 	}
-	return items
 }
 
 func menuHot(gtx layout.Context, size image.Point) {

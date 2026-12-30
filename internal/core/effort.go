@@ -42,3 +42,12 @@ func CheckEffort(level string) error {
 	}
 	return fmt.Errorf("effort %q is not one of %s", level, strings.Join(EffortLevels, ", "))
 }
+
+func (a *applier) followEffort(ag *Agent, level string) {
+	if ag.Effort == "" || level == ag.Effort || !slices.Contains(AgentKindOfName(ag.Name).EffortLevels(), level) {
+		return
+	}
+	if p := a.s.pane(ag.PaneID); p != nil && p.Kind == PaneAgent {
+		p.Effort = level
+	}
+}

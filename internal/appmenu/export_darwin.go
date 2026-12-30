@@ -72,6 +72,18 @@ func bentoMenuWhatsNew() {
 	whatsNewChosen()
 }
 
+//export bentoMenuInstallCommand
+func bentoMenuInstallCommand() {
+	defer crash.Recover("choosing Install the bento Command in the menu")
+	installCommandChosen()
+}
+
+//export bentoMenuDocs
+func bentoMenuDocs() {
+	defer crash.Recover("choosing bento Docs in the menu")
+	docsChosen()
+}
+
 //export bentoMenuFeedback
 func bentoMenuFeedback() {
 	defer crash.Recover("choosing Share Feedback in the menu")
@@ -94,4 +106,10 @@ func bentoMenuSetUp() {
 func bentoMenuSecure(off C.int) {
 	defer crash.Recover("choosing a secure input item in the menu")
 	secureChosen(off != 0)
+}
+
+//export bentoMenuAwake
+func bentoMenuAwake() {
+	defer crash.Recover("choosing Keep This Mac Awake in the menu")
+	awakeChosen()
 }

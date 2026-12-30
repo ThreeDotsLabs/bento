@@ -36,7 +36,7 @@ type toolsState struct {
 	pkgRows    []*frozenRow
 	frozen     frozenRows
 	frozenOpen *widget.Clickable
-	frozenTop  [2]layout.Widget
+	frozenTop  layout.Widget
 	pkgIDsOf   []string
 	pkgIDs     []pkgControls
 }
@@ -183,10 +183,10 @@ func (u *SettingsView) toolsBars(gtx layout.Context, p *SpacePage, ts tools.Stat
 		if look.Clicked(gtx) {
 			u.openHeldPanel(p, h)
 		}
-		text := toolTitle(h.Tool) + " " + h.From + " → " + h.To + " lowers trust: " + h.Why + ". Your agents keep " + h.From + " until you answer."
-		p.Add(10, u.toolsBar(id, text, theme.Caution, func(gtx layout.Context) layout.Dimensions {
-			return u.SmallButton(gtx, look, "btn:tools-held-look:"+h.Tool, "Look at It", false)
-		}))
+		n := kit.Notice{ID: id, Kind: kit.NoticeWaits, Caution: true, Title: toolTitle(h.Tool) + " " + h.To + " lowers trust",
+			Text:    uiview.UpperFirst(h.Why) + ". Your agents keep " + h.From + " until you answer.",
+			Actions: u.smallButton(look, "btn:tools-held-look:"+h.Tool, "Look at It")}
+		p.Add(overNotice(p), func(gtx layout.Context) layout.Dimensions { return u.NoticeView(gtx, n) })
 	}
 	for _, m := range ts.Moved {
 		id := "tools-moved:" + m.Tool
@@ -198,33 +198,10 @@ func (u *SettingsView) toolsBars(gtx layout.Context, p *SpacePage, ts tools.Stat
 		if m.By != "" {
 			by = " (" + m.By + ")"
 		}
-		text := "From the team: " + toolTitle(m.Tool) + " " + m.Was.Version + " → " + m.To + ", by a commit" + by + ". Same releaser and host: new agents get " + m.To + "."
-		p.Add(10, u.toolsBar(id, text, theme.TextDim, func(gtx layout.Context) layout.Dimensions {
-			return u.SmallButton(gtx, look, "btn:tools-moved-look:"+m.Tool, "Look at It", false)
-		}))
-	}
-}
-
-func (u *SettingsView) toolsBar(id, text string, ink kit.Colour, action layout.Widget) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions {
-		return u.Area(id, func(gtx layout.Context) layout.Dimensions {
-			return u.Box(gtx, theme.Border, theme.Well, func(gtx layout.Context) layout.Dimensions {
-				return layout.UniformInset(10).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, text)
-							l.MaxLines = 0
-							if ink == theme.Caution {
-								return u.CautionBefore(gtx, id, l.Layout)
-							}
-							return l.Layout(gtx)
-						}),
-						kit.Hspace(12),
-						layout.Rigid(action),
-					)
-				})
-			})
-		})(gtx)
+		n := kit.Notice{ID: id, Kind: kit.NoticeWaits, Title: "From the team: " + toolTitle(m.Tool) + " " + m.Was.Version + " → " + m.To,
+			Text:    "By a commit" + by + ". Same releaser and host: new agents get " + m.To + ".",
+			Actions: u.smallButton(look, "btn:tools-moved-look:"+m.Tool, "Look at It")}
+		p.Add(overNotice(p), func(gtx layout.Context) layout.Dimensions { return u.NoticeView(gtx, n) })
 	}
 }
 
@@ -613,14 +590,26 @@ func (u *SettingsView) addFromSearch(p *SpacePage, r catalog.Result, mac, own bo
 
 func (u *SettingsView) betaTools(gtx layout.Context, p *SpacePage, ts tools.State, mac, own bool) {
 	f := p.D.Sandbox()
-	p.Heading("image-tools", "Tools", "")
-	for _, name := range toolchainNames(f.Sb.Toolchains) {
-		u.betaToolRow(gtx, p, name, ts)
+	names := toolchainNames(f.Sb.Toolchains)
+	allFrozen := len(names) > 0
+	for _, name := range names {
+		if _, ok := f.Sb.Frozen[name]; !ok {
+			allFrozen = false
+		}
+	}
+	p.HeadingWith("image-tools", "Tools", func(gtx layout.Context) layout.Dimensions {
+		if !allFrozen {
+			return layout.Dimensions{}
+		}
+		return u.Area("tools-frozen", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Frozen: every agent gets these exact files.").Layout)(gtx)
+	})
+	for _, name := range names {
+		u.betaToolRow(gtx, p, name, ts, allFrozen)
 	}
 	u.toolsSearch(gtx, p, mac, own)
 }
 
-func (u *SettingsView) betaToolRow(gtx layout.Context, p *SpacePage, name string, ts tools.State) {
+func (u *SettingsView) betaToolRow(gtx layout.Context, p *SpacePage, name string, ts tools.State, allFrozen bool) {
 	f := p.D.Sandbox()
 	w := &u.Settings.Win.Sp
 	st := &w.image
@@ -721,6 +710,7 @@ func (u *SettingsView) betaToolRow(gtx layout.Context, p *SpacePage, name string
 	}
 	_, resolving := tst.jobs[name]
 	typing := typed != spec
+	held := heldFrom(ts, name)
 	stop, stopped := ts.Stops[name]
 	stopped = stopped && !typing && !resolving
 	var stopFix *core.StopFix
@@ -741,7 +731,7 @@ func (u *SettingsView) betaToolRow(gtx layout.Context, p *SpacePage, name string
 		frozen, reading.Today = false, e.Version
 	}
 	more := func(gtx layout.Context) layout.Dimensions {
-		text, ink := todayWords(st.bad[name], tst.failed[name], resolving, frozen, ft, reading, typing)
+		text, ink := todayWords(st.bad[name], tst.failed[name], held, resolving, frozen, allFrozen, ft, reading, typing)
 		problem := ink != theme.TextDim && ink != theme.Text
 		var children []layout.FlexChild
 		line := ""
@@ -811,7 +801,7 @@ func (u *SettingsView) betaToolRow(gtx layout.Context, p *SpacePage, name string
 	p.Row(uiview.SetRow{Key: key, Id: key, Label: title, More: more,
 		Tag: u.betaToolWord(p, key, name, title, frozen, here, ft),
 		Control: func(gtx layout.Context) layout.Dimensions {
-			text, ink := todayWords(st.bad[name], tst.failed[name], resolving, frozen, ft, reading, typing)
+			text, ink := todayWords(st.bad[name], tst.failed[name], held, resolving, frozen, allFrozen, ft, reading, typing)
 			if ink != theme.TextDim && ink != theme.Text || stopped {
 				text = ""
 			}
@@ -847,7 +837,7 @@ func (u *SettingsView) betaToolWord(p *SpacePage, key, name, title string, froze
 	})
 }
 
-func todayWords(bad, failed string, resolving, frozen bool, ft core.FrozenTool, r tools.Reading, typing bool) (string, kit.Colour) {
+func todayWords(bad, failed, held string, resolving, frozen, allFrozen bool, ft core.FrozenTool, r tools.Reading, typing bool) (string, kit.Colour) {
 	switch {
 	case bad != "":
 		return bad, SbRed()
@@ -856,13 +846,30 @@ func todayWords(bad, failed string, resolving, frozen bool, ft core.FrozenTool, 
 	case failed != "":
 		return "Couldn't freeze it: " + failed, SbRed()
 	case typing && r.Today != "":
-		return "→ " + r.Today + " today · waiting to freeze", theme.TextDim
+		return "→ " + r.Today + ", waiting to freeze", theme.TextDim
+	case held != "":
+		return "→ " + held + " until you answer", theme.Text
+	case frozen && ft.Version == ft.For && allFrozen:
+		return "", theme.Text
+	case frozen && ft.Version == ft.For:
+		return "Frozen", theme.TextDim
+	case frozen && allFrozen:
+		return "→ " + ft.Version, theme.Text
 	case frozen:
-		return "→ " + ft.Version + " today, frozen", theme.Text
+		return "→ " + ft.Version + ", frozen", theme.Text
 	case r.Today != "":
 		return "→ " + r.Today + " today, frozen on this Mac", theme.Text
 	}
 	return "Resolved at the next agent's start", theme.TextDim
+}
+
+func heldFrom(ts tools.State, name string) string {
+	for _, h := range ts.Held {
+		if h.Tool == name {
+			return h.From
+		}
+	}
+	return ""
 }
 
 func ownWords(ft core.FrozenTool) string {

@@ -447,7 +447,9 @@ func (u *UI) continueTree(gtx layout.Context, c *continueField, files []gitdiff.
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, u.Field("field:continue-filter", "", &f.filter, "Filter files", false)),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return u.UIField(gtx, "field:continue-filter", &f.filter, "Filter files")
+				}),
 				kit.Hspace(10),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Link(gtx, &f.all, "continue:all", "All") }),
 				kit.Hspace(10),
@@ -807,7 +809,7 @@ func (u *UI) continueGoes(f *taskField, word string) (goes []string, stays strin
 	if u.remEnvSrc != nil {
 		est = u.remEnvSrc.MoveEstimate(f.cont.pane)
 	}
-	code := "Code: only what " + to + " lacks"
+	code := "Code: only what " + to + " doesn't have"
 	var counts []string
 	if fr, ok := u.FreshnessOf(f.cont.from.ID); ok && fr.Ahead > 0 {
 		counts = append(counts, kit.Plural(fr.Ahead, "commit", "commits"))

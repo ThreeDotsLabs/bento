@@ -16,15 +16,35 @@ type AuthState struct {
 }
 
 type PRList struct {
-	Repo    Repo
-	Info    RepoInfo
-	PRs     []PR
-	Viewer  string
-	Err     string
-	SAML    bool
-	SSOURL  string
-	ReadAt  time.Time
-	Loading bool
+	Repo     Repo
+	Info     RepoInfo
+	PRs      []PR
+	Viewer   string
+	Err      string
+	SAML     bool
+	SSOURL   string
+	ReadAt   time.Time
+	Loading  bool
+	WasRead  bool
+	ListedAt time.Time
+}
+
+func (l PRList) Unread() bool { return l.Err != "" && !l.WasRead && len(l.PRs) == 0 }
+
+func (l PRList) OfWork(branch string, here bool) (PR, bool) {
+	owner := ""
+	if here {
+		owner = l.Repo.Owner
+	}
+	if l.Info.DefaultBranch != "" && branch == l.Info.DefaultBranch {
+		return PR{}, false
+	}
+	for _, pr := range l.PRs {
+		if pr.HeadIs(branch, owner) {
+			return pr, true
+		}
+	}
+	return PR{}, false
 }
 
 type DetailRead struct {

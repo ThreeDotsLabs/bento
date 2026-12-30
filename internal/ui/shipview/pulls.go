@@ -99,6 +99,7 @@ type PullsView struct {
 	Search                       widget.Editor
 	login                        widget.Clickable
 	refresh, web                 kit.ActionClick
+	retry                        widget.Clickable
 	accountMenu                  menus.Menu
 	runWorkflow                  kit.ActionClick
 	sortPath, sortImportance     widget.Clickable
@@ -120,11 +121,19 @@ type PullsView struct {
 	allPRs                     widget.Clickable
 	createPR, openMerged       widget.Clickable
 	loginLink, seeCommit       widget.Clickable
+	readDisk                   widget.Clickable
+	lists                      [3]widget.Clickable
+	segs                       [3]kit.Segment
+	segsOf                     listSwitchKey
+	loose                      map[string]gitdiff.Kind
+	baseSays                   baseWords
+	info                       gitdiff.BranchInfo
+	anchor, anchorOf           string
 	branchRow, branchRowCreate widget.Clickable
 	expandAll, collapseAll     kit.ActionClick
 	Base                       kit.Combo
 	baseFrom                   []string
-	baseFor                    string
+	baseFor                    baseList
 	baseHadFocus               bool
 	Sel                        uiview.TreeSelection
 	treeFrame                  int
@@ -244,8 +253,10 @@ func (u *ShipView) checksGlyph(state string) (*widget.Icon, color.NRGBA) {
 		return u.Icons().CheckOK, theme.PROpen
 	case "FAILURE", "ERROR", "BLOCKING":
 		return u.Icons().CheckFail, theme.PRClosed
-	case "WEAK", "CANCELLED":
+	case "WEAK":
 		return u.Icons().CheckFail, theme.CheckWeak
+	case "CANCELLED":
+		return u.Icons().Hide, theme.TextDim
 	case "PENDING", "EXPECTED":
 		return u.Icons().CheckPending, theme.CheckPending
 	}
@@ -260,6 +271,8 @@ func ChecksLevel(pr forge.PR) string {
 	switch {
 	case s.Blocking():
 		return "BLOCKING"
+	case s.Weak() && s.Other == 0 && s.Required == 0:
+		return "CANCELLED"
 	case s.Weak():
 		return "WEAK"
 	case s.Pending > 0:
@@ -329,7 +342,7 @@ func (v *PullsView) layoutListTab(u *ShipView, gtx layout.Context, wt core.Workt
 					if list.SAML {
 						msg = "The organization's single sign-on blocks this token."
 					}
-					return u.Area("pulls:error", u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, msg).Layout)(gtx)
+					return u.listError("pulls:error", msg)(gtx)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if !list.SAML || list.SSOURL == "" {
@@ -339,8 +352,18 @@ func (v *PullsView) layoutListTab(u *ShipView, gtx layout.Context, wt core.Workt
 						return u.Link(gtx, &v.authorise, "pulls:authorise", "Authorise on GitHub ↗")
 					})
 				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if !list.Unread() {
+						return layout.Dimensions{}
+					}
+					return v.retryButton(u, list.Loading, kit.Load{What: w.Site + " is listing the " + w.PRs, Op: "load/prs"})(gtx)
+				}),
 			)
 		})
+	}
+	if list.Unread() {
+		v.keys.reset(0)
+		return banner(gtx)
 	}
 	info, infoOK := gitdiff.BranchInfo{}, false
 	if u.Branches() != nil {
@@ -698,7 +721,11 @@ func (v *PullsView) prRowMenu(u *ShipView, wt core.Worktree, pr forge.PR, list f
 	} else {
 		items = append(items, menus.MenuItem{Id: "pr-mute", Label: "Mute Notifications", Action: func() { u.Sink().Push(core.MutePR{PR: key, Mute: true}) }})
 	}
-	items = append(items, menus.MenuItem{Id: "pr-read", Label: "Mark as Read", Disabled: !unread, Action: func() { u.Sink().Push(core.ReadPR{PR: key}) }})
+	nothingNew := ""
+	if !unread {
+		nothingNew = "nothing new"
+	}
+	items = append(items, menus.MenuItem{Id: "pr-read", Label: "Mark as Read", Action: func() { u.Sink().Push(core.ReadPR{PR: key}) }}.Unless(nothingNew))
 	if !pr.Open() {
 		return items
 	}
@@ -840,7 +867,12 @@ func ChecksWords(pr forge.PR) string {
 	switch ChecksLevel(pr) {
 	case "SUCCESS":
 		return "Checks passed"
-	case "BLOCKING", "WEAK", "FAILURE", "ERROR", "CANCELLED":
+	case "CANCELLED":
+		if s.Known && s.Cancelled > 0 {
+			return kit.Plural(s.Cancelled, "check", "checks") + " cancelled"
+		}
+		return "Checks cancelled"
+	case "BLOCKING", "WEAK", "FAILURE", "ERROR":
 		if n := s.Failed(); s.Known && n > 0 {
 			return kit.Plural(n, "check", "checks") + " failed"
 		}
@@ -934,7 +966,7 @@ func (v *PullsView) buildFiles(u *ShipView, wt core.Worktree, src uiview.FileSou
 	rs := u.State().Settings.Review
 	hide := u.State().Settings.PRHide()
 	v.guard.Begin()
-	v.marks.Read(wt, src)
+	v.marks.Read(wt, src, v.loose)
 	v.byPath = make(map[string]uiview.PrFileRow, len(ch.Files))
 	if v.contents == nil {
 		v.contents = map[string]string{}
@@ -942,7 +974,7 @@ func (v *PullsView) buildFiles(u *ShipView, wt core.Worktree, src uiview.FileSou
 	clear(v.contents)
 	for _, f := range ch.Files {
 		sc := ins.Scores[f.Path]
-		content := gitdiff.ContentKey(ch.Base[f.Path], f.Blob)
+		content := src.ContentOf(ch, f, ins.Hashes[f.Path])
 		v.contents[f.Path] = content
 		r := uiview.PrFileRow{Path: f.Path, File: f, Score: sc, Mark: v.marks.Mark(f.Path, ins.Hashes[f.Path], content)}
 		if r.Mark == core.NotReviewed && uiview.AutoReviewed(sc, rs) {
@@ -1001,7 +1033,7 @@ func (v *PullsView) tierOf(r uiview.PrFileRow) review.Tier {
 	if r.Score.Tier == review.TierNoReview {
 		return review.TierLow
 	}
-	return r.Score.Tier
+	return r.Score.ListTier()
 }
 
 func (v *PullsView) byImportance(u *ShipView) bool {
@@ -1198,6 +1230,9 @@ func (v *PullsView) dirHead(prefix, dir, label string, depth int, files []uiview
 		head.dim, head.tag, head.openKey = true, tag, "open:"+head.id
 		head.folded = !v.isOpen(head.openKey)
 	} else if v.foldDirs && !strings.HasPrefix(v.openDir, dir+"/") {
+		head.openKey = "open:" + head.id
+		head.folded = !v.isOpen(head.openKey)
+	} else if v.newFolder(dir, files) {
 		head.openKey = "open:" + head.id
 		head.folded = !v.isOpen(head.openKey)
 	}
@@ -1488,6 +1523,10 @@ func (v *PullsView) fileList(u *ShipView, gtx layout.Context, wt core.Worktree) 
 		}
 		v.reveal = ""
 	}
+	if v.Src.Branch {
+		v.anchorRows(owner)
+		defer v.noteAnchor()
+	}
 	return kit.LayoutList(gtx, &v.files.List, len(v.Rows), func(gtx layout.Context, i int) layout.Dimensions {
 		r := v.Rows[i]
 		if r.kind == RowFile {
@@ -1716,7 +1755,7 @@ func (v *PullsView) headerMenu(u *ShipView, gtx layout.Context, wt core.Worktree
 	extra := append(folds, menus.MenuItem{Id: "dir-copy-path", Label: "Copy Path", Action: func() { u.SetPendingCopy(strings.TrimSuffix(r.dir, "/")) }},
 		u.MarkDirectoryItem(r.dir, v.markChange))
 	if v.BranchFilesDeletable() {
-		extra = append(extra, u.ShellHereItem(wt, r.dir), u.FinderItem(wt, r.dir), u.DeleteItem("dir-delete", keymap.DeleteBranchFiles, wt.ID, OnDisk(rowFiles(files)), func() { u.DeleteTreeFiles(wt, files) }))
+		extra = append(extra, u.ShellHereItem(wt, r.dir), u.FinderItem(wt, r.dir), u.DeleteItem("dir-delete", keymap.DeleteBranchFiles, wt.ID, u.DeletableFiles(wt.ID, rowFiles(files)), func() { u.DeleteTreeFiles(wt, files) }))
 	}
 	return uiview.HeaderMenu("dir", "Directory", len(files), marks != uiview.MarksNone, mark, unmark, extra...)
 }
@@ -1737,7 +1776,7 @@ func (v *PullsView) selectionMenu(u *ShipView, wt core.Worktree) []menus.MenuIte
 		{Id: "selection-copy-paths", Label: "Copy Paths", Action: func() { u.SetPendingCopy(uiview.JoinPaths(paths)) }},
 	}
 	if v.BranchFilesDeletable() {
-		items = append(items, u.DeleteItem("selection-delete", keymap.DeleteBranchFiles, wt.ID, OnDisk(rowFiles(files)), func() { u.DeleteTreeFiles(wt, files) }))
+		items = append(items, u.DeleteItem("selection-delete", keymap.DeleteBranchFiles, wt.ID, u.DeletableFiles(wt.ID, rowFiles(files)), func() { u.DeleteTreeFiles(wt, files) }))
 	}
 	return items
 }
@@ -1859,13 +1898,16 @@ func (v *PullsView) markFiles(u *ShipView, wt core.Worktree, files []uiview.PrFi
 	}
 	var targets []uiview.MarkTarget
 	for _, p := range v.plan.WithCopies(paths) {
-		targets = append(targets, treeTarget(wt, v.Src, p, v.insights.Hashes[p], v.contents[p]))
+		targets = append(targets, u.treeTarget(wt, v.Src, p, v.insights.Hashes[p], v.contents[p]))
 	}
 	u.MarkMany(wt, targets, on)
 }
 
-func treeTarget(wt core.Worktree, src uiview.FileSource, p, hash, content string) uiview.MarkTarget {
+func (u *ShipView) treeTarget(wt core.Worktree, src uiview.FileSource, p, hash, content string) uiview.MarkTarget {
 	t := uiview.MarkTarget{Key: src.MarkKey(p), Hash: hash, Content: content}
+	if src.Branch {
+		t.Key = u.BranchMarkKey(wt.ID, src.List, p)
+	}
 	if src.Carry {
 		t.Also = []string{uiview.BranchFileKey(p)}
 		if m, ok := wt.Review.MarkFor(p); ok && content != "" && m.Content == content {
@@ -2154,12 +2196,15 @@ func (v *PullsView) layoutFileRow(u *ShipView, gtx layout.Context, wt core.Workt
 			menus.Separator(),
 		}
 		if v.BranchFilesDeletable() {
-			items = append(items, u.DeleteItem("pr-file-delete", keymap.DeleteBranchFiles, wt.ID, OnDisk([]gitdiff.File{r.File}), func() { u.DeleteTreeFiles(wt, []uiview.PrFileRow{r}) }), menus.Separator())
+			items = append(items, u.DeleteItem("pr-file-delete", keymap.DeleteBranchFiles, wt.ID, u.DeletableFiles(wt.ID, []gitdiff.File{r.File}), func() { u.DeleteTreeFiles(wt, []uiview.PrFileRow{r}) }), menus.Separator())
 		}
 		return append(items, u.MarkItems(r.Path, r.Score, v.markChange)...)
 	}
+	loose := src.Branch && src.List == core.BranchAll && v.loose[r.Path] != ""
 	kindColour := theme.TextDim
 	switch r.File.Kind {
+	case gitdiff.Unmerged:
+		kindColour = theme.Danger
 	case gitdiff.Added:
 		kindColour = theme.PROpen
 	case gitdiff.Deleted:
@@ -2256,6 +2301,16 @@ func (v *PullsView) layoutFileRow(u *ShipView, gtx layout.Context, wt core.Workt
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if !loose {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return u.TextTip(gtx, "pr-file-uncommitted:"+r.Path, "Not committed", u.Area("pr-file-uncommitted:"+r.Path, func(gtx layout.Context) layout.Dimensions {
+								return kit.SmallIconColour(gtx, u.Icons().Uncommitted, theme.IconInline, kit.RowInk(gtx, theme.TextDim))
+							}))
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							u.ListRowButton(PullsList, &st.eye, "Reviewed", id == v.cursorID(wt) && !v.Sel.Active(owner) && u.FocusArea() == v.Area())
 							if scoped {
@@ -2273,7 +2328,7 @@ func (v *PullsView) layoutFileRow(u *ShipView, gtx layout.Context, wt core.Workt
 						})
 					}),
 					kit.Hspace(theme.PadSmall),
-					layout.Rigid(u.Stats(r.File.Added, r.File.Deleted)),
+					layout.Rigid(u.fileStats(r.File)),
 				)
 			})
 		})
@@ -2310,7 +2365,7 @@ func (u *ShipView) TreeSourceFor(wt core.Worktree) (uiview.FileSource, string, b
 		h := wt.PR.Branch.History
 		return uiview.FileSource{Commit: h.DiffOID, Window: true}, h.DiffPath, true
 	case u.BranchDiffActive(wt):
-		return uiview.FileSource{Branch: true}, wt.PR.Branch.Selected, true
+		return uiview.FileSource{Branch: true, List: u.BranchList(wt)}, wt.PR.Branch.Selected, true
 	case u.PrDiffActive(wt):
 		src := uiview.FileSource{Number: wt.PR.Number}
 		if u.Pulls() != nil {
@@ -2332,7 +2387,7 @@ func (u *ShipView) TreeHashes(wt core.Worktree, src uiview.FileSource) map[strin
 		ins, _ := u.Commits().CommitInsights(wt.ID, src.Commit)
 		return ins.Hashes
 	case src.Branch && u.Branches() != nil:
-		ins, _ := u.Branches().BranchInsights(wt.ID)
+		ins, _ := u.Branches().BranchInsights(wt.ID, src.List)
 		return ins.Hashes
 	case !src.Branch && u.Pulls() != nil:
 		ins, _ := u.Pulls().PRInsights(wt.ID, src.Number)
@@ -2355,7 +2410,7 @@ func (u *ShipView) MarkSelectedTreeReviewed(wt core.Worktree) {
 		}
 		v.markFiles(u, wt, []uiview.PrFileRow{{Path: sel}}, on)
 	} else {
-		u.MarkMany(wt, []uiview.MarkTarget{treeTarget(wt, src, sel, hash, content)}, on)
+		u.MarkMany(wt, []uiview.MarkTarget{u.treeTarget(wt, src, sel, hash, content)}, on)
 	}
 	if !on || v.Src != src {
 		return
@@ -2515,12 +2570,15 @@ func (u *ShipView) PrMenuItems(sp core.Space, wt core.Worktree) []menus.MenuItem
 	items := []menus.MenuItem{
 		{Id: "worktree-commit", Label: "Commit…", Hint: u.Hint(keymap.Commit), Of: keymap.Commit, Action: func() { u.OpenCommitWindow(wt) }},
 		u.pushMenuItem(wt),
-		{Id: "worktree-ship", Label: "Ship…", Hint: u.Hint(keymap.ShipStart), Of: keymap.ShipStart, Action: func() { u.ShipStart(wt) }},
+	}
+	switch by := u.DrawnByHand("menu", wt); {
+	case by.PR:
+	default:
+		items = append(items, menus.MenuItem{Id: "worktree-ship", Label: by.Label, Hint: u.Hint(keymap.ShipStart), Of: keymap.ShipStart, Disabled: by.Why != "", Line: by.Why, Action: func() { u.ShipStart(wt) }})
 	}
 	if ag, ok := u.shipAgentOf(wt.ID); ok {
-		if _, open := u.State().ShipCardOf(wt.ID); !open {
-			items = append(items, menus.MenuItem{Id: "worktree-ask-ship", Label: "Ask " + ag.Name + " to Ship…", Action: func() { u.AskToShip(wt) }})
-		}
+		cant := u.AskToShipWhy(wt, ag.ID)
+		items = append(items, menus.MenuItem{Id: "worktree-ask-ship", Label: u.ShipRequestOf(wt, ag).Label, Hint: u.Hint(keymap.ShipAsk), Of: keymap.ShipAsk, Disabled: cant != "", Line: cant, Action: func() { u.AskToShip(wt, ag.ID) }})
 	}
 	if u.Pulls() == nil {
 		return items
@@ -2549,28 +2607,44 @@ func (u *ShipView) openWorktreePR(wt core.Worktree, pr forge.PR) {
 	u.ShowToolWindow(uiview.TwPulls)
 }
 
-func (u *ShipView) OpenOnGitHub() {
-	wt, ok := u.State().ActiveWorktree()
-	if !ok || u.Pulls() == nil {
-		return
+func (u *ShipView) onGitHub(wt core.Worktree) string {
+	if u.Pulls() == nil {
+		return ""
 	}
 	if k, ok := u.keyPR(true); ok && k.pr.URL != "" {
-		u.Pulls().OpenURL(k.pr.URL)
-		return
+		return k.pr.URL
 	}
 	if wt.PR.Number > 0 {
 		if d, ok := u.Pulls().PRDetail(wt.ID, wt.PR.Number); ok && d.PR.URL != "" {
-			u.Pulls().OpenURL(d.PR.URL)
-			return
+			return d.PR.URL
 		}
 	}
 	if pr, ok := u.Pulls().PRForBranch(wt.ID); ok {
-		u.Pulls().OpenURL(pr.URL)
-		return
+		return pr.URL
 	}
 	if list, ok := u.Pulls().PullRequests(wt.ID); ok && list.Repo.Name != "" {
-		u.Pulls().OpenURL(list.Repo.URL() + "/tree/" + wt.Branch)
+		return list.Repo.URL() + "/tree/" + wt.Branch
 	}
+	return ""
+}
+
+func (u *ShipView) OpenOnGitHub() {
+	if wt, ok := u.State().ActiveWorktree(); ok {
+		if url := u.onGitHub(wt); url != "" {
+			u.Pulls().OpenURL(url)
+		}
+	}
+}
+
+func (u *ShipView) OpenOnGitHubWhy(wt core.Worktree) string {
+	if u.onGitHub(wt) != "" {
+		return ""
+	}
+	return NoPRFor(wt) + ", and " + u.RepoNotRead(wt.ID)
+}
+
+func (u *ShipView) RepoNotRead(wt core.ID) string {
+	return "bento hasn't read the space's repository on " + u.WordsOf(wt).Site + " yet: sign in in the Pull Requests panel, or wait for its list"
 }
 
 func (u *ShipView) slimPRBadge(gtx layout.Context, spaceName string, wt core.Worktree, pr forge.PR) layout.Dimensions {
@@ -2595,10 +2669,10 @@ func (u *ShipView) slimPRBadge(gtx layout.Context, spaceName string, wt core.Wor
 		}
 	case pr.ReviewDecision == "CHANGES_REQUESTED":
 		mark = u.changesRequestedMark(spaceName, wt)
-	case level == "WEAK":
-		_, colour := u.checksGlyph(level)
+	case level == "WEAK", level == "CANCELLED":
+		ic, colour := u.checksGlyph(level)
 		mark = func(gtx layout.Context) layout.Dimensions {
-			return kit.SmallIconColour(gtx, u.Icons().CheckFail, 12, u.MarkInk(colour))
+			return kit.SmallIconColour(gtx, ic, 12, u.MarkInk(colour))
 		}
 	case pr.ReviewDecision == "APPROVED":
 		mark = u.Area(fmt.Sprintf("pr-approved:%s/%s", spaceName, wt.Branch), func(gtx layout.Context) layout.Dimensions {
@@ -2618,15 +2692,19 @@ func (v *PullsView) layoutBranchReview(u *ShipView, gtx layout.Context, wt core.
 	} else if v.createPR.Clicked(gtx) && !isMerged {
 		u.OpenCreatePR(wt)
 	}
-	src := uiview.FileSource{Branch: true}
-	ch, filesOK := u.Branches().BranchChanges(wt.ID)
+	v.pressLists(u, gtx, wt)
+	src := uiview.FileSource{Branch: true, List: u.BranchList(wt)}
+	ch, filesOK := u.Branches().BranchChanges(wt.ID, src.List)
+	ins, _ := u.Branches().BranchInsights(wt.ID, src.List)
+	v.loose = u.LooseFiles(wt.ID)
+	v.openDir = ""
+	if u.BranchDiffActive(wt) {
+		v.openDir = wt.PR.Branch.Selected
+	}
 	ch, filesOK = u.ScopedChanges(wt, src, ch, filesOK)
-	ins, _ := u.Branches().BranchInsights(wt.ID)
 	v.handleSort(u, gtx)
 	v.filterInput(u, gtx, wt, src)
 	v.buildFiles(u, wt, src, nil, ch, ins)
-	loggedIn := u.HostAuthOf(wt.ID).LoggedIn
-	w := u.WordsOf(wt.ID)
 	branchPR, hasPR := forge.PR{}, false
 	if u.Pulls() != nil {
 		branchPR, hasPR = u.Pulls().PRForBranch(wt.ID)
@@ -2637,8 +2715,9 @@ func (v *PullsView) layoutBranchReview(u *ShipView, gtx layout.Context, wt core.
 	}
 	head := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.branchHeader(u, gtx, wt, info) }),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.changedLines(u, gtx, wt, info) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.branchHeader(u, gtx, wt, info, src.List) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.branchTroubles(u, gtx, wt, info) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.changedLines(u, gtx, wt, src.List) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if !hasPR {
 					return layout.Dimensions{}
@@ -2649,57 +2728,21 @@ func (v *PullsView) layoutBranchReview(u *ShipView, gtx layout.Context, wt core.
 	}
 	body := func(gtx layout.Context) layout.Dimensions {
 		switch {
+		case !filesOK && src.List == core.BranchUncommitted && info.DiskErr != "":
+			return layout.Dimensions{Size: gtx.Constraints.Max}
 		case !filesOK:
 			return u.LoadingHint(gtx, "Reading the branch…", u.readLoad(wt.ID, "git is reading", "the branch", "load/branch"))
-		case info.Commits == 0:
-			return u.EmptyHint(gtx, fmt.Sprintf("Nothing to review: %s has no commits since %s.", wt.Branch, info.Base))
 		case len(ch.Files) == 0:
-			return u.EmptyHint(gtx, "No changed files.")
+			return v.nothingListed(u, gtx, wt, info, src.List)
 		case v.fileFilter.Active() && len(v.Rows) == 0:
 			return u.TreeFilterEmpty(gtx, v.fileFilter, v.FilterID())
 		}
 		return v.fileList(u, gtx, wt)
 	}
 	foot := func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(kit.Hline(theme.Border)),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.UniformInset(theme.Pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.uncommittedNote(u, gtx, wt) }),
-						kit.Vspace(theme.Pad),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if isMerged {
-										return u.Button(gtx, &v.openMerged, "btn:branch-open-merged", "Open "+w.PRTitle+" "+w.Ref(merged.Number), false)
-									}
-									if !loggedIn {
-										if v.loginLink.Clicked(gtx) {
-											u.StartSignIn(wt.ID)
-										}
-										return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-												return u.DisabledButton(gtx, "btn:branch-create-pr", "Create "+w.PRTitle+"…", signInToCreate(w))
-											}),
-											kit.Hspace(theme.Pad),
-											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-												return u.Link(gtx, &v.loginLink, "branch:login", u.signInLabel(wt.ID))
-											}),
-										)
-									}
-									if hasPR {
-										return layout.Dimensions{}
-									}
-									return u.Button(gtx, &v.createPR, "btn:branch-create-pr", "Create "+w.PRTitle+"…", true)
-								}),
-							)
-						}),
-					)
-				})
-			}),
-		)
+		return v.branchFoot(u, gtx, wt, info, merged, isMerged, hasPR)
 	}
+	v.info = info
 	return v.layoutReview(u, gtx, wt, src, forge.Detail{}, head, body, foot)
 }
 

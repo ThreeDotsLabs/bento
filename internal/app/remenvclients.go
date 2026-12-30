@@ -7,12 +7,14 @@ import (
 	"sync"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 )
 
 type remEnvClients struct {
-	link func() remenv.Link
-	dir  *remEnvDir
+	link      func() remenv.Link
+	dir       *remEnvDir
+	knownDown func(core.ID) bool
 
 	mu         sync.Mutex
 	kept       map[core.ID]keptClient
@@ -29,6 +31,14 @@ type keptClient struct {
 func noRelease() {}
 
 func (p *remEnvClients) use(h core.RemEnv) (remenv.API, func(), error) {
+	return p.client(h, false)
+}
+
+func (p *remEnvClients) useAsked(h core.RemEnv) (remenv.API, func(), error) {
+	return p.client(h, true)
+}
+
+func (p *remEnvClients) client(h core.RemEnv, asked bool) (remenv.API, func(), error) {
 	l := p.link()
 	if l == nil {
 		return nil, nil, errors.New("bento has no link to remote environments")
@@ -41,6 +51,7 @@ func (p *remEnvClients) use(h core.RemEnv) (remenv.API, func(), error) {
 		return api, func() { _ = api.Close() }, nil
 	}
 	for {
+		down := !asked && p.knownDown != nil && p.knownDown(h.ID)
 		p.mu.Lock()
 		k, ok := p.kept[h.ID]
 		if ok && k.rev >= h.Revision && k.device == h.Device && !k.api.Ended() {
@@ -52,6 +63,10 @@ func (p *remEnvClients) use(h core.RemEnv) (remenv.API, func(), error) {
 			p.mu.Unlock()
 			<-wait
 			continue
+		}
+		if down {
+			p.mu.Unlock()
+			return nil, nil, reachDown{name: h.Name}
 		}
 		if p.connecting == nil {
 			p.connecting = map[core.ID]chan struct{}{}
@@ -123,27 +138,44 @@ func (a *App) remEnvAPI(h core.RemEnv) (remenv.API, func(), error) {
 	return a.remEnvFiles.clients.use(h)
 }
 
+func (a *App) remEnvAPIAsked(h core.RemEnv) (remenv.API, func(), error) {
+	api, release, err := a.remEnvFiles.clients.useAsked(h)
+	if err == nil && a.reachKnownDown(h.ID) {
+		crash.Go("reach asked", func() {
+			ctx, cancel := context.WithTimeout(a.closing, reachTryLimit)
+			defer cancel()
+			if _, err := api.Hello(ctx); err == nil {
+				a.reachTryNow(h.ID)
+			}
+		})
+	}
+	return api, release, err
+}
+
 func (a *App) remEnvAPIFresh(ctx context.Context, h core.RemEnv) (remenv.API, remenv.Hello, func(), error) {
-	api, release, err := a.remEnvAPI(h)
+	kept := a.remEnvFiles.clients.open(h.ID)
+	api, release, err := a.remEnvFiles.clients.useAsked(h)
 	if err != nil {
 		return nil, remenv.Hello{}, nil, err
 	}
 	hello, err := api.Hello(ctx)
-	if err == nil || !api.Ended() {
+	if err == nil || !api.Ended() || !kept {
 		if err != nil {
 			release()
 			return nil, remenv.Hello{}, nil, err
 		}
+		a.reachTryNow(h.ID)
 		return api, hello, release, nil
 	}
 	release()
-	if api, release, err = a.remEnvAPI(h); err != nil {
+	if api, release, err = a.remEnvFiles.clients.useAsked(h); err != nil {
 		return nil, remenv.Hello{}, nil, err
 	}
 	if hello, err = api.Hello(ctx); err != nil {
 		release()
 		return nil, remenv.Hello{}, nil, err
 	}
+	a.reachTryNow(h.ID)
 	return api, hello, release, nil
 }
 

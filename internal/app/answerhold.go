@@ -111,6 +111,7 @@ func answerHold(id, agentID core.ID, title string) core.QuitHold {
 		Sentence: title + " is getting the model's answer",
 		Of:       possessive(title) + " answer",
 		NowLine:  "the answer is cut: the agent stops its turn and waits for you to tell it to go on",
+		Cut:      "Its answer is cut",
 		Tier:     core.TierQuiet, Limit: answerHoldLimit,
 	}
 }

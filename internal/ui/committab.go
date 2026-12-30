@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gioui.org/layout"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -18,6 +19,12 @@ import (
 )
 
 const commitMessageLines = 3
+
+const (
+	commitMessageRoomy         = 8
+	commitRoomy        unit.Dp = 560
+	commitMessageMost  unit.Dp = 760
+)
 
 const commitShortLen = 12
 
@@ -47,6 +54,7 @@ func (u *UI) commitPane() *codeview.DiffPane {
 func (u *UI) layoutCommitTab(gtx layout.Context, wt core.Worktree, pane core.Pane) layout.Dimensions {
 	return u.Area("commit-tab:"+pane.Commit, func(gtx layout.Context) layout.Dimensions {
 		kit.Fill(gtx, theme.Bg)
+		gtx = kit.OnPane(gtx)
 		if u.commits == nil {
 			return u.EmptyHint(gtx, u.commitTabWords(wt, pane))
 		}
@@ -85,7 +93,7 @@ func (u *UI) commitTabWords(wt core.Worktree, pane core.Pane) string {
 	case !ready:
 		return "Reading " + short + "…"
 	}
-	return fmt.Sprintf("%s %s · %s", shown.Short, shown.Subject, commitFilesWords(len(shown.Changes.Files)))
+	return fmt.Sprintf("%s %s, %s", shown.Short, shown.Subject, commitFilesWords(len(shown.Changes.Files)))
 }
 
 func (u *UI) commitHead(gtx layout.Context, wt core.Worktree, shown gitdiff.CommitShown) layout.Dimensions {
@@ -101,33 +109,38 @@ func (u *UI) commitHead(gtx layout.Context, wt core.Worktree, shown gitdiff.Comm
 		v.copied, v.copiedOID = gtx.Now, shown.OID
 	}
 	body := commitBody(shown.Message)
-	return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad, Top: theme.Pad, Bottom: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	most := commitMessageLines
+	if gtx.Constraints.Max.Y >= gtx.Dp(commitRoomy) {
+		most = commitMessageRoomy
+	}
+	return layout.Inset{Left: kit.TabEdge, Right: kit.TabEdge, Top: kit.TabTop, Bottom: kit.TabHeadGap}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(kit.LabelledBox("commit-tab:subject", func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, shown.Subject)
-				l.MaxLines = 2
-				return l.Layout(gtx)
-			})),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.TabHeadView(gtx, kit.TabHead{ID: "commit", Actions: func(gtx layout.Context) layout.Dimensions { return u.commitFigures(gtx, shown) }, TitleW: kit.LabelledBox("commit-tab:subject", func(gtx layout.Context) layout.Dimensions {
+					l := u.Label(theme.FontUIBold, theme.TextSizeDisplay, theme.Text, shown.Subject)
+					l.MaxLines = 2
+					return l.Layout(gtx)
+				})})
+			}),
+			kit.Vspace(4),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.commitFacts(gtx, wt, shown) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if body == "" {
 					return layout.Dimensions{}
 				}
-				return layout.Inset{Top: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.commitMessage(gtx, shown.OID, body)
+				return layout.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(commitMessageMost))
+					return u.commitMessage(gtx, shown.OID, body, most)
 				})
 			}),
-			kit.Vspace(theme.PadSmall),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.commitFacts(gtx, wt, shown) }),
-			kit.Vspace(theme.PadSmall),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.commitFigures(gtx, shown) }),
 		)
 	})
 }
 
-func (u *UI) commitMessage(gtx layout.Context, oid, body string) layout.Dimensions {
+func (u *UI) commitMessage(gtx layout.Context, oid, body string, most int) layout.Dimensions {
 	v := &u.commitTab
 	open := v.open[oid]
-	text, cutLines := foldMessage(body, commitMessageLines)
+	text, cutLines := foldMessage(body, most)
 	if open {
 		text, cutLines = body, false
 	}
@@ -135,7 +148,7 @@ func (u *UI) commitMessage(gtx layout.Context, oid, body string) layout.Dimensio
 	l.LineHeightScale = 1.4
 	l.MaxLines = 0
 	if !open {
-		l.MaxLines = commitMessageLines
+		l.MaxLines = most
 	}
 	cut := cutLines
 	words := kit.LabelledBox("commit-tab:message", func(gtx layout.Context) layout.Dimensions {
@@ -163,31 +176,33 @@ func (u *UI) commitMessage(gtx layout.Context, oid, body string) layout.Dimensio
 
 func (u *UI) commitFacts(gtx layout.Context, wt core.Worktree, shown gitdiff.CommitShown) layout.Dimensions {
 	v := &u.commitTab
-	dot := func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: theme.PadSmall, Right: theme.PadSmall}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextFaint, "·").Layout)
-	}
-	note := func(id, s string) layout.FlexChild {
-		return layout.Rigid(kit.LabelledBox(id, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, s).Layout))
+	note := func(id, s string) layout.Widget {
+		return kit.LabelledBox(id, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, s).Layout)
 	}
 	copyWords := "Copy SHA"
 	if v.copiedOID == shown.OID && u.copiedWords(v.copied, gtx.Now) == "Copied" {
 		copyWords = "Copied"
 	}
-	children := []layout.FlexChild{
-		layout.Rigid(kit.LabelledBox("commit-tab:author", u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, shown.Author).Layout)),
-		layout.Rigid(dot),
+	facts := []layout.Widget{
+		kit.LabelledBox("commit-tab:author", u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, shown.Author).Layout),
 		note("commit-tab:when", commitWhen(gtx.Now, shown.When)),
-		layout.Rigid(dot),
-		layout.Rigid(kit.LabelledBox("commit-tab:hash", u.Label(theme.FontMono, theme.TextSizeNote, theme.TextDim, commitLongShort(shown.OID)).Layout)),
-		kit.Hspace(theme.PadSmall),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.Link(gtx, &v.copySHA, "commit-tab:copy-sha", copyWords)
-		}),
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+				layout.Rigid(kit.LabelledBox("commit-tab:hash", u.Label(theme.FontMono, theme.TextSizeNote, theme.TextDim, commitLongShort(shown.OID)).Layout)),
+				kit.Hspace(theme.PadSmall),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.Link(gtx, &v.copySHA, "commit-tab:copy-sha", copyWords)
+				}),
+			)
+		},
 	}
 	if words := u.commitBranchWords(wt, shown); words != "" {
-		children = append(children, layout.Rigid(dot), note("commit-tab:branch", words))
+		facts = append(facts, note("commit-tab:branch", words))
 	}
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, children...)
+	if words := commitReadAs(shown); words != "" {
+		facts = append(facts, note("commit-tab:read-as", words))
+	}
+	return uiview.FlowRow(gtx, 14, 2, facts...)
 }
 
 func (u *UI) commitBranchWords(wt core.Worktree, shown gitdiff.CommitShown) string {
@@ -202,7 +217,7 @@ func (u *UI) commitBranchWords(wt core.Worktree, shown gitdiff.CommitShown) stri
 }
 
 func notOnBranchWords(wt core.Worktree) string {
-	return "not on " + wt.DisplayName() + "'s branch"
+	return "Not on " + wt.DisplayName() + "'s branch"
 }
 
 func (u *UI) commitFigures(gtx layout.Context, shown gitdiff.CommitShown) layout.Dimensions {
@@ -218,14 +233,7 @@ func (u *UI) commitFigures(gtx layout.Context, shown gitdiff.CommitShown) layout
 			if added > 0 || deleted > 0 {
 				words = "in " + words
 			}
-			return layout.Inset{Left: theme.PadSmall}.Layout(gtx, kit.LabelledBox("commit-tab:files:"+words, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, words).Layout))
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			words := commitReadAs(shown)
-			if words == "" {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Left: theme.PadSmall}.Layout(gtx, kit.LabelledBox("commit-tab:read-as", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "· "+words).Layout))
+			return layout.Inset{Left: theme.PadSmall}.Layout(gtx, kit.LabelledBox("commit-tab:files:"+words, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, words).Layout))
 		}),
 	)
 }
@@ -240,11 +248,11 @@ func commitFilesWords(n int) string {
 func commitReadAs(shown gitdiff.CommitShown) string {
 	switch {
 	case shown.Merge() && shown.Remerged:
-		return "a merge: what it adds over git's own merge of its parents"
+		return "A merge: the files show what was changed by hand while merging"
 	case shown.Merge():
-		return "a merge: against its first parent"
+		return "A merge: the files show what it brought to its first parent"
 	case shown.Root():
-		return "the first commit: every file added"
+		return "The first commit: it adds every file"
 	}
 	return ""
 }

@@ -26,26 +26,28 @@ func EndHelperQuestion(s *core.State) uiview.ConfirmSpec {
 	working := 0
 	agents := s.KeptAgents()
 	for _, ag := range agents {
-		what := "idle"
+		what := stopIdle
 		switch ag.Status {
 		case core.Working:
-			what, working = "working", working+1
+			what, working = stopWorking, working+1
 		case core.Blocked:
-			what, working = "waiting for you", working+1
+			what, working = stopWaiting, working+1
 		case core.Done:
-			what = "done"
+			what = stopDone
 		}
 		name := s.AgentTitle(ag.ID)
 		if wt, ok := s.Worktree(ag.WorktreeID); ok {
 			name += " in " + wt.DisplayName()
 		}
-		rows = append(rows, uiview.ConfirmRow{Id: string(ag.ID), Name: name, What: what})
+		rows = append(rows, uiview.ConfirmRow{Id: string(ag.ID), Name: name, What: what, Prose: true})
 	}
 	n, shells := s.HelperKeeps()
+	cols, rows := stopRows(rows, 0, 0)
 	return uiview.ConfirmSpec{
 		Title:   core.EndHelperTitle(n, shells),
 		Message: core.EndHelperMessage(n, shells, working, s.Settings.AfterRestart),
-		List:    rows,
+		Cols:    cols,
+		Rows:    rows,
 		Action:  core.EndHelperLabel(n, shells),
 		Cmd:     core.EndHelper{},
 	}

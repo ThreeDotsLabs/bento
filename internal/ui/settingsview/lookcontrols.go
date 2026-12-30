@@ -19,6 +19,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 func (u *SettingsView) Switch(gtx layout.Context, id string, b *widget.Bool) layout.Dimensions {
@@ -33,7 +34,7 @@ func (u *SettingsView) Switch(gtx layout.Context, id string, b *widget.Bool) lay
 			track = theme.Accent
 		}
 		if !gtx.Enabled() {
-			track = theme.Mix(track, theme.Well, 0.5)
+			track = theme.Mix(track, kit.GroupFill(), 0.4)
 		}
 		kit.FillRoundRectAt(gtx, r, track, h/2)
 		pad := gtx.Dp(2)
@@ -48,6 +49,9 @@ func (u *SettingsView) Switch(gtx layout.Context, id string, b *widget.Bool) lay
 			knob = switchKnobOn
 		case theme.Current() != theme.Light:
 			knob = theme.Text
+		}
+		if !gtx.Enabled() {
+			knob = theme.Mix(knob, track, 0.45)
 		}
 		kit.FillEllipse(gtx, image.Rect(x, top+pad, x+k, top+pad+k), knob)
 		return layout.Dimensions{Size: image.Pt(w, lineH), Baseline: top + h - pad}
@@ -80,10 +84,10 @@ func (u *SettingsView) switchOf(gtx layout.Context, id string, on bool, set func
 }
 
 func (u *SettingsView) LookTrack(gtx layout.Context, id string, ids, words []string, on int, arrows kit.Arrows, pick func(i int)) layout.Dimensions {
-	return u.lookTrackGreyed(gtx, id, ids, words, nil, on, arrows, pick)
+	return u.lookTrackGreyed(gtx, id, ids, words, nil, nil, on, arrows, pick)
 }
 
-func (u *SettingsView) lookTrackGreyed(gtx layout.Context, id string, ids, words, whys []string, on int, arrows kit.Arrows, pick func(i int)) layout.Dimensions {
+func (u *SettingsView) lookTrackGreyed(gtx layout.Context, id string, ids, words, whys []string, wide []bool, on int, arrows kit.Arrows, pick func(i int)) layout.Dimensions {
 	w := &u.Settings.Win.Sp
 	segs := w.segs(id, len(words))
 	for i := range segs {
@@ -93,21 +97,21 @@ func (u *SettingsView) lookTrackGreyed(gtx layout.Context, id string, ids, words
 		}
 	}
 	labels := w.segLabels(id, ids)
-	return u.levelTrackIn(gtx, segs, nil, labels, words, on, arrows, "", nil, whys)
+	return u.levelTrackIn(gtx, segs, nil, labels, words, on, arrows, "", nil, whys, wide)
 }
 
-func (u *SettingsView) LookTrackOrPopUp(gtx layout.Context, id string, ids, words, whys []string, on int, arrows kit.Arrows, pick func(i int)) layout.Dimensions {
+func (u *SettingsView) LookTrackOrPopUp(gtx layout.Context, id string, ids, words, whys []string, wide []bool, on int, arrows kit.Arrows, pick func(i int)) layout.Dimensions {
 	m := op.Record(gtx.Ops)
 	g := gtx.Disabled()
 	g.Constraints.Min = image.Point{}
-	d := u.lookTrackGreyed(g, id, ids, words, whys, on, arrows, func(int) {})
+	d := u.lookTrackGreyed(g, id, ids, words, whys, wide, on, arrows, func(int) {})
 	m.Stop()
 	if d.Size.X <= gtx.Constraints.Max.X {
-		return u.lookTrackGreyed(gtx, id, ids, words, whys, on, arrows, pick)
+		return u.lookTrackGreyed(gtx, id, ids, words, whys, wide, on, arrows, pick)
 	}
 	items := make([]popItem, len(ids))
 	for i := range ids {
-		items[i] = popItem{id: ids[i], words: words[i]}
+		items[i] = popItem{id: ids[i], words: words[i], caution: i < len(wide) && wide[i]}
 		if i < len(whys) {
 			items[i].why = whys[i]
 		}
@@ -167,11 +171,16 @@ func (w *spaceWidgets) Menu(id string) *menus.Menu {
 }
 
 func (u *SettingsView) PopUp(gtx layout.Context, id, value, state string, items func() []menus.MenuItem) layout.Dimensions {
+	return u.popUpAt(gtx, id, value, state, 0, items)
+}
+
+func (u *SettingsView) popUpAt(gtx layout.Context, id, value, state string, w unit.Dp, items func() []menus.MenuItem) layout.Dimensions {
+	wide := min(gtx.Dp(w), gtx.Constraints.Max.X)
 	m := u.Settings.Win.Sp.Menu(id)
 	m.Corner = lookFieldRadius
 	enabled := gtx.Enabled()
 	button := func(gtx layout.Context) layout.Dimensions {
-		w := kit.LabelledBox(id+":more", func(gtx layout.Context) layout.Dimensions {
+		face := kit.LabelledBox(id+":more", func(gtx layout.Context) layout.Dimensions {
 			ink := theme.Text
 			if !enabled {
 				ink = theme.TextFaint
@@ -179,8 +188,16 @@ func (u *SettingsView) PopUp(gtx layout.Context, id, value, state string, items 
 			hover := u.Settings.Win.Sp.Hover(id)
 			over := enabled && hover.Update(gtx.Source)
 			dims := u.lookFieldIn(gtx, theme.BorderLight, over, enabled && m.Area.Active(), func(gtx layout.Context) layout.Dimensions {
+				words := layout.Rigid(u.Label(theme.FontUI, theme.TextSize, ink, value).Layout)
+				if wide > 0 {
+					gtx.Constraints.Min.X = max(wide-gtx.Dp(popUpPadX), 0)
+					gtx.Constraints.Max.X = gtx.Constraints.Min.X
+					l := u.Label(theme.FontUI, theme.TextSize, ink, value)
+					l.MaxLines = 1
+					words = layout.Flexed(1, l.Layout)
+				}
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSize, ink, value).Layout),
+					words,
 					kit.Hspace(8),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return kit.SmallIconColour(gtx, u.Icons().Dropdown, 14, theme.TextDim)
@@ -195,9 +212,9 @@ func (u *SettingsView) PopUp(gtx layout.Context, id, value, state string, items 
 			return dims
 		})
 		if state != "" {
-			w = kit.LabelledBox(id+":is:"+state, w)
+			face = kit.LabelledBox(id+":is:"+state, face)
 		}
-		return w(gtx)
+		return face(gtx)
 	}
 	return m.LayoutLazy(u.MenusOf(), gtx, button, func() []menus.MenuItem {
 		if !enabled {
@@ -224,12 +241,17 @@ func (u *SettingsView) lookFieldIn(gtx layout.Context, border kit.Colour, over, 
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Max.Y = h
-			return layout.Inset{Left: 9, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: popUpPadX - popUpPadEnd, Right: popUpPadEnd}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return inMiddle(gtx, h, content)
 			})
 		},
 	)
 }
+
+const (
+	popUpPadX   unit.Dp = 15
+	popUpPadEnd unit.Dp = 6
+)
 
 func (u *SettingsView) widePopUpFace(gtx layout.Context, border kit.Colour, words string) layout.Dimensions {
 	return u.widePopUpFaceIn(gtx, border, words, false, false)
@@ -369,7 +391,7 @@ func (u *SettingsView) sourceWord(gtx layout.Context, menuID, label, word string
 }
 
 func menuHead(id, text string) menus.MenuItem {
-	return menus.MenuItem{Id: id, Label: text, Disabled: true}
+	return menus.MenuItem{Id: id, Label: text, Disabled: true, Info: true}
 }
 
 func (u *SettingsView) enumTrack(id string, e *widget.Enum, ids, words []string) layout.Widget {
@@ -422,7 +444,7 @@ func (u *SettingsView) enumPopUp(id string, e *widget.Enum, items []popItem) lay
 	}
 }
 
-func (u *SettingsView) lookEditor(gtx layout.Context, id string, ed *widget.Editor, placeholder string, mono bool) layout.Dimensions {
+func (u *SettingsView) lookEditor(gtx layout.Context, id string, ed *widget.Editor, placeholder string, holds kit.FieldText) layout.Dimensions {
 	border := u.fieldBorder(gtx, id, ed)
 	h := gtx.Dp(LookLine)
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
@@ -437,12 +459,12 @@ func (u *SettingsView) lookEditor(gtx layout.Context, id string, ed *widget.Edit
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					gtx.Constraints.Min.Y = 0
 					es := u.Editor(ed, placeholder)
-					es.Font, es.TextSize = theme.FontUI, theme.TextSize
-					if mono {
-						es.Font, es.TextSize = theme.FontMono, theme.TextSizeMono
+					es.TextSize = theme.TextSize
+					if holds == kit.FieldCode || holds == kit.FieldCodeAsked {
+						es.TextSize = theme.TextSizeMono
 					}
 					es.Color, es.HintColor, es.SelectionColor = theme.Text, theme.TextFaint, theme.TextSelection
-					return u.Area(id, es.Layout)(gtx)
+					return u.Area(id, u.FieldEditor(es, holds))(gtx)
 				})
 			})
 		},
@@ -450,15 +472,50 @@ func (u *SettingsView) lookEditor(gtx layout.Context, id string, ed *widget.Edit
 }
 
 func (u *SettingsView) proposalWord(gtx layout.Context, ch core.SettingChange, yours bool) layout.Dimensions {
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			var w uiview.SettingRowWidgets
+			was := w.WordsFor(ch).Old
+			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "was "+was)
+			l.MaxLines = 1
+			free := gtx
+			free.Constraints = layout.Constraints{Max: image.Pt(1<<15, gtx.Constraints.Max.Y)}
+			if gtxRecord(free, l.Layout).Size.X > gtx.Dp(proposalWasMax) {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Right: 8}.Layout(gtx, u.Area("proposal-was:"+ch.Key, l.Layout))
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.proposalSaid(gtx, ch, yours) }),
+	)
+}
+
+const proposalWasMax unit.Dp = 110
+
+func (u *SettingsView) proposalSaid(gtx layout.Context, ch core.SettingChange, yours bool) layout.Dimensions {
+	return u.proposalWordMenu(gtx, ch, yours, true)
+}
+
+func (u *SettingsView) proposalWordMenu(gtx layout.Context, ch core.SettingChange, yours, said bool) layout.Dimensions {
 	word, head := "proposed", "Proposed by the Concierge"
 	if yours {
 		word, head = "yours", "Yours, in the proposal"
 	}
-	return u.sourceWord(gtx, "word:proposal:"+ch.Key, "proposal-tag:"+ch.Key+":"+word, word, func() []menus.MenuItem {
+	menuID, tag := "word:proposal:"+ch.Key, "proposal-tag:"+ch.Key+":"+word
+	items := func() []menus.MenuItem {
 		h := menuHead("proposal-word-head:"+ch.Key, head)
 		if why := u.ProposalWhy(ch); why != "" {
 			h.Line = why
 		}
 		return []menus.MenuItem{h, {Id: "btn:ask-about:" + ch.Key, Label: "Ask About This…", Line: "in the Concierge's column", Action: func() { u.ProposalAskAbout(ch) }}}
-	})
+	}
+	if said {
+		return u.sourceWord(gtx, menuID, tag, word, items)
+	}
+	m := u.Settings.Win.Sp.Menu(menuID)
+	m.Width = 300
+	return m.LayoutLazy(u.MenusOf(), gtx, kit.LabelledBox(tag+":more", kit.LabelledBox(tag, func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return kit.SmallIconColour(gtx, u.Icons().Dropdown, 14, theme.TextFaint)
+		})
+	})), items)
 }

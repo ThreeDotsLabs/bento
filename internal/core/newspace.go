@@ -20,6 +20,8 @@ type CreateSpace struct {
 	Files      SpaceTexts
 	Then       []Command
 	Trusted    bool
+	Second     bool
+	InPlace    bool
 }
 
 type CancelSpaceClone struct {
@@ -30,23 +32,30 @@ type SpaceCreateAsked struct {
 	Create CreateSpace
 }
 
+type AddDropped struct {
+	Paths  []string
+	Behind bool
+	Asked  bool
+}
+
+type AddDroppedAsked struct{ AddDropped }
+
 type SpaceCloneCancelled struct {
 	Path string
 }
 
 func (CreateSpace) isCommand()      {}
 func (CancelSpaceClone) isCommand() {}
+func (AddDropped) isCommand()       {}
 
 func (SpaceCreateAsked) isEvent()    {}
 func (SpaceCloneCancelled) isEvent() {}
+func (AddDroppedAsked) isEvent()     {}
 
 func (a *applier) createSpace(c CreateSpace) error {
 	name := strings.TrimSpace(c.Space.Name)
 	if name == "" {
 		return ValidationError{"space name must not be empty"}
-	}
-	if _, exists := a.s.SpaceByName(name); exists {
-		return ValidationError{"space \"" + name + "\" already exists"}
 	}
 	if strings.TrimSpace(c.Space.Path) == "" {
 		return ValidationError{"a new space needs a folder"}

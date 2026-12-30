@@ -111,7 +111,7 @@ func (u *UI) BudgetRows(owner core.BudgetOwner) []menus.MenuItem {
 		menus.MenuItem{Id: id + ":custom", Label: "Custom…", Action: func() { u.OpenBudgetSheet(owner) }},
 		menus.Separator())
 	label, line := u.budgetUsedLine(owner)
-	return append(rows, menus.MenuItem{Id: id + ":used", Label: label, Line: line, Disabled: true})
+	return append(rows, menus.MenuItem{Id: id + ":used", Label: label, Line: line, Disabled: true, Info: true})
 }
 
 func (u *UI) budgetUsedLine(owner core.BudgetOwner) (label, line string) {

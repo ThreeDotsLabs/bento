@@ -26,6 +26,7 @@ const (
 	SignInPill SignInLook = iota
 	SignInSmall
 	SignInLink
+	SignInRow
 )
 
 type SignInView struct {

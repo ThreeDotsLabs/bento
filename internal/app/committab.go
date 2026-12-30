@@ -53,8 +53,12 @@ func (a *App) commitRepoOf(wt core.ID) (dir, name, base, head string, ok bool) {
 		return "", "", "", "", false
 	}
 	a.branches.mu.Lock()
-	p := a.branches.get(wt).info.Point
+	info := a.branches.get(wt).info
 	a.branches.mu.Unlock()
+	p := info.Point
+	if info.IsBase {
+		p = gitdiff.BranchPoint{}
+	}
 	return dir, w.DisplayName(), p.MergeBase, p.Head, true
 }
 

@@ -33,6 +33,7 @@ type worktreeChanges struct {
 	err            error
 	diffs          map[string]gitdiff.FileDiff
 	reading        map[string]bool
+	unread         map[string]*failedRead
 	last           map[string]gitdiff.FileDiff
 	head           string
 	commit         string
@@ -92,7 +93,8 @@ func (a *App) Diff(wt core.ID, path string) (gitdiff.FileDiff, bool) {
 	a.changes.mu.Lock()
 	w := a.changes.get(wt)
 	d, ok := w.diffs[path]
-	start := !ok && !w.reading[path]
+	last := w.unread[path]
+	start := !ok && !w.reading[path] && (last == nil || !a.stillFailed(last, "", a.viewDir(wt, 0)))
 	if start {
 		w.reading[path] = true
 	}
@@ -101,7 +103,7 @@ func (a *App) Diff(wt core.ID, path string) (gitdiff.FileDiff, bool) {
 	}
 	a.changes.mu.Unlock()
 	if start {
-		a.readDiff(wt, path)
+		a.readDiff(wt, path, last)
 	}
 	return d, ok
 }
@@ -144,6 +146,13 @@ func (a *App) refreshThen(wt core.ID, fn func()) {
 	}
 	a.changes.mu.Unlock()
 	a.refreshChanges(wt)
+}
+
+func (a *App) changesFresh(wt core.ID) bool {
+	a.changes.mu.Lock()
+	defer a.changes.mu.Unlock()
+	w := a.changes.get(wt)
+	return w.loaded && !w.loading && !w.stale
 }
 
 func (a *App) worktreeDir(wt core.ID) (string, bool) {
@@ -223,6 +232,7 @@ func (a *App) readChanges(wt core.ID) {
 				w.last = last
 				w.diffs = map[string]gitdiff.FileDiff{}
 				w.reading = map[string]bool{}
+				w.unread = nil
 			}
 			again := w.again
 			w.again = false
@@ -230,14 +240,13 @@ func (a *App) readChanges(wt core.ID) {
 			w.then, w.thenNext = w.thenNext, nil
 			a.changes.mu.Unlock()
 			if say {
-				n := core.Notice{}
-				gitFailed(&n, "Could not read changes", "", err)
-				a.apply(a.now(), core.AddNotice{Notice: n})
+				a.apply(a.now(), core.AddNotice{Notice: a.unreadNotice(sp, cur, gone, err)})
 			}
 			if err == nil {
 				a.dirtyFromChanges(wt, ch)
 				a.readInsights(wt, ch)
 				a.readDiskBlobs(wt)
+				a.readIdentities()
 				a.checkShipDisk(wt, ch)
 				a.forgetUserEdits(wt, ch)
 			}
@@ -249,6 +258,16 @@ func (a *App) readChanges(wt core.ID) {
 			}
 		})
 	})
+}
+
+func (a *App) unreadNotice(sp core.Space, w core.Worktree, gone bool, err error) core.Notice {
+	title := "Could not read changes of " + w.DisplayName() + " in " + sp.Name
+	if gone {
+		return core.Notice{Title: title, Body: "Its folder isn't there: " + tildePath(a.Files, w.Path)}
+	}
+	n := core.Notice{}
+	gitFailed(&n, title, "", err)
+	return n
 }
 
 func (a *App) folderGone(dir string) bool {
@@ -276,7 +295,7 @@ func (a *App) forgetUserEdits(wtID core.ID, ch gitdiff.Changes) {
 	}
 }
 
-func (a *App) readDiff(wt core.ID, path string) {
+func (a *App) readDiff(wt core.ID, path string, last *failedRead) {
 	if a.noGitAt(wt) {
 		return
 	}
@@ -288,14 +307,22 @@ func (a *App) readDiff(wt core.ID, path string) {
 	if a.State.Settings.ChangesStaged {
 		side = gitdiff.Unstaged
 	}
+	read := a.startViewRead("", dir, last)
 	a.background(func() {
 		d, err := gitdiff.Diff(context.Background(), a.gitAt(dir), path, side)
 		a.post(func() {
+			failed := a.viewReadFailed(read, err)
 			a.changes.mu.Lock()
 			w := a.changes.get(wt)
 			delete(w.reading, path)
 			if err == nil {
 				w.diffs[path] = d
+				delete(w.unread, path)
+			} else {
+				if w.unread == nil {
+					w.unread = map[string]*failedRead{}
+				}
+				w.unread[path] = failed
 			}
 			a.changes.mu.Unlock()
 		})
@@ -792,6 +819,8 @@ func (a *App) readInsights(wt core.ID, ch gitdiff.Changes) {
 			a.changes.mu.Unlock()
 			if again {
 				a.readInsights(wt, cur)
+			} else {
+				a.readBranchDisk(wt)
 			}
 			if gen < a.rankGen {
 				a.rerank(root)

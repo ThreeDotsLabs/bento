@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image/color"
 	"slices"
+	"strings"
 	"sync"
 
 	"gioui.org/font"
@@ -21,13 +22,14 @@ import (
 var fontFiles embed.FS
 
 const (
-	UI         font.Typeface = "Inter"
-	UIAlt      font.Typeface = "IBM Plex Sans"
-	Mono       font.Typeface = "JetBrains Mono"
-	MonoAlt    font.Typeface = "Source Code Pro"
-	Serif      font.Typeface = "Literata"
-	MonoWriter font.Typeface = "IBM Plex Mono"
-	Seti       font.Typeface = "Seti"
+	UI          font.Typeface = "Inter"
+	UIAlt       font.Typeface = "IBM Plex Sans"
+	Mono        font.Typeface = "JetBrains Mono"
+	MonoAlt     font.Typeface = "Source Code Pro"
+	DefaultMono               = MonoAlt
+	Serif       font.Typeface = "Literata"
+	MonoWriter  font.Typeface = "IBM Plex Mono"
+	Seti        font.Typeface = "Seti"
 )
 
 const (
@@ -66,6 +68,7 @@ const (
 	TextSizeNote     unit.Sp = 12
 	TextSizeMono     unit.Sp = 12.5
 	TextSizeTitle    unit.Sp = 14
+	TextSizePage     unit.Sp = 17
 	TextSizeDisplay  unit.Sp = 20
 	TextSizeStop     unit.Sp = 24
 	TextSizeStopLine unit.Sp = 15
@@ -277,6 +280,11 @@ func UIFamily(family string) font.Typeface {
 
 var currentUI = UI
 
+func Digits(f font.Font) font.Font {
+	f.TabularDigits = true
+	return f
+}
+
 func CurrentUI() font.Typeface { return currentUI }
 
 func SetUI(tf font.Typeface) {
@@ -288,7 +296,7 @@ func SetUI(tf font.Typeface) {
 
 func Face(tf font.Typeface) font.Font { return font.Font{Typeface: withFallbacks(tf)} }
 
-var MonoFamilies = []font.Typeface{Mono, MonoAlt}
+var MonoFamilies = []font.Typeface{DefaultMono, Mono}
 
 type MonoWeight struct {
 	Name         string
@@ -311,7 +319,7 @@ func MonoFamily(family string) font.Typeface {
 			return tf
 		}
 	}
-	return Mono
+	return DefaultMono
 }
 
 func MonoFont(family, weight string, bold bool) font.Font {
@@ -322,6 +330,15 @@ func MonoFont(family, weight string, bold bool) font.Font {
 		f.Weight = w.Bold
 	}
 	return f
+}
+
+func IsMono(f font.Font) bool {
+	for _, tf := range [...]font.Typeface{Mono, MonoAlt, MonoWriter} {
+		if strings.HasPrefix(string(f.Typeface), string(tf)) {
+			return true
+		}
+	}
+	return false
 }
 
 func monoWeight(name string) MonoWeight {

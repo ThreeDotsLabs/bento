@@ -35,6 +35,7 @@ type SandboxesView struct {
 	diskNameW                int
 	compare                  widget.Clickable
 	cmpList                  widget.List
+	compareRows              compareState
 	disk                     sandboxSettings
 	vmsAsked                 bool
 	vmStop, vmDelete         []widget.Clickable
@@ -80,7 +81,7 @@ type SbItem struct {
 
 func (u *SettingsView) SbSection(well int, id, title string, right layout.Widget, rows ...layout.Widget) []SbItem {
 	out := []SbItem{{W: func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: 22}.Layout(gtx, u.heading("sandboxes-section:"+id, title, right, theme.TextSize, theme.Text))
+		return layout.Inset{Top: kit.TabSectionGap}.Layout(gtx, u.heading("sandboxes-section:"+id, title, right, theme.TextSize, theme.Text))
 	}}}
 	for _, r := range rows {
 		out = append(out, SbItem{Well: well, W: SbRowPad(r)})
@@ -114,9 +115,13 @@ func (u *SettingsView) SandboxesPage(gtx layout.Context, pane core.Pane) layout.
 		sp, _ = u.State().Space(u.State().ActiveSpaceID)
 	}
 	u.land(gtx, v, pane.ShowsSpace)
+	kit.Fill(gtx, theme.Bg)
+	gtx = kit.OnPane(gtx)
 	items := []SbItem{{W: func(gtx layout.Context) layout.Dimensions { return u.sandboxesHeader(gtx, v) }}}
 	items = append(items, u.sandboxesSections(gtx, v, sp)...)
-	items = append(items, SbItem{W: func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: image.Pt(0, gtx.Dp(24))} }})
+	items = append(items, SbItem{W: func(gtx layout.Context) layout.Dimensions {
+		return layout.Dimensions{Size: image.Pt(0, gtx.Dp(kit.TabFoot))}
+	}})
 	wells := make([]int, len(items))
 	for i, it := range items {
 		wells[i] = it.Well
@@ -128,38 +133,104 @@ func (u *SettingsView) SandboxesPage(gtx layout.Context, pane core.Pane) layout.
 
 func (u *SettingsView) sandboxesList(gtx layout.Context, v *SandboxesView, items []SbItem, wells []int) layout.Dimensions {
 	return u.MaterialList(gtx, &v.list, len(items), func(gtx layout.Context, i int) layout.Dimensions {
-		return layout.Inset{Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: kit.TabEdge, Right: kit.TabEdge}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(sbColumn))
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return InWell(gtx, wellOf(wells, i), items[i].W)
+			return sbPart(gtx, wellOf(wells, i), items[i].W)
 		})
+	})
+}
+
+func sbPart(gtx layout.Context, part wellPart, w layout.Widget) layout.Dimensions {
+	if part == notInWell {
+		return w(gtx)
+	}
+	first, last := part == wellAlone || part == wellFirst, part == wellAlone || part == wellLast
+	return kit.GroupPart(gtx, first, last, func(gtx layout.Context) layout.Dimensions {
+		if !first {
+			x := gtx.Dp(lookRowPadX)
+			kit.FillRectAt(gtx, image.Rect(x, 0, gtx.Constraints.Max.X-x, gtx.Dp(1)), kit.PaneRowHair())
+		}
+		return w(gtx)
 	})
 }
 
 func (u *SettingsView) sandboxesSections(gtx layout.Context, v *SandboxesView, sp core.Space) []SbItem {
 	var out []SbItem
 	out = append(out, u.spacesSection(gtx, v, 1)...)
-	places := u.macPlaceRows(gtx, v)
-	places = append(places, u.SbRemEnvRows(gtx)...)
-	out = append(out, u.SbSection(2, "places", "Where sandboxes run", nil, places...)...)
+	well := 2
+	for i, g := range append([]SbPlaceGroup{u.macPlaceGroup(gtx, v)}, u.SbRemEnvGroups(gtx)...) {
+		id := "places"
+		if i > 0 {
+			id += ":" + g.ID
+		}
+		out = append(out, u.SbSection(well, id, "What runs them on "+g.Name, u.placeHead(g), g.Rows...)...)
+		well++
+	}
 	speedHead, speedRows := u.SpeedSection(gtx, v, u.measureSpace(sp))
-	out = append(out, u.SbSection(3, "speed", "Speed on This Mac", speedHead, speedRows...)...)
+	out = append(out, u.SbSection(well, "speed", "Speed on This Mac", speedHead, speedRows...)...)
 	if disk := u.diskRows(gtx, v); len(disk) > 0 {
-		out = append(out, u.SbSection(4, "disk", "Disk", nil, disk...)...)
+		out = append(out, u.SbSection(well+1, "disk", "Disk", nil, disk...)...)
 	}
 	return out
 }
 
 func (u *SettingsView) sandboxesHeader(gtx layout.Context, v *SandboxesView) layout.Dimensions {
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-		layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "Sandboxes").Layout),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.dimLink(gtx, &v.settings, "btn:sandboxes-settings", "Defaults for new spaces: Settings › Sandboxing ›")
-		}),
-	)
+	lead, ink := u.sandboxesLead(gtx.Now)
+	return layout.Inset{Top: kit.TabTop}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return u.TabHeadView(gtx, kit.TabHead{ID: "sandboxes", Title: "Sandboxes", Lead: lead, LeadInk: ink, Actions: func(gtx layout.Context) layout.Dimensions {
+			return u.Button(gtx, &v.settings, "btn:sandboxes-settings", "Defaults for New Spaces…", false)
+		}})
+	})
+}
+
+func (u *SettingsView) sandboxesLead(now time.Time) (string, color.NRGBA) {
+	spaces := u.State().Spaces
+	var failed, none, unverified, inDown []string
+	down := ""
+	for i := range spaces {
+		sp := &spaces[i]
+		if !sp.Sandbox.On() {
+			none = append(none, sp.Name)
+			continue
+		}
+		if _, _, d := u.sandboxWords(*sp); d != "" {
+			down, inDown = d, append(inDown, sp.Name)
+		}
+		if u.Sandbox() == nil {
+			continue
+		}
+		run := u.Sandbox().SandboxVerifyRun(sp.ID)
+		_, bad := run.ViewAt(now).Counted()
+		switch {
+		case bad > 0:
+			failed = append(failed, sp.Name)
+		case run.State == isolation.Never && u.Sandbox().SandboxVerify(sp.ID).At.IsZero():
+			unverified = append(unverified, sp.Name)
+		}
+	}
+	are := func(names []string, one, many string) string {
+		if len(names) == 1 {
+			return names[0] + " " + one
+		}
+		if len(names) <= 3 {
+			return uiview.JoinAnd(names) + " " + many
+		}
+		return fmt.Sprintf("%d of %d spaces %s", len(names), len(spaces), many)
+	}
+	switch {
+	case len(spaces) == 0:
+		return "", theme.TextDim
+	case len(failed) > 0:
+		return are(failed, "isn't held as it should be.", "aren't held as they should be."), SbRed()
+	case down != "":
+		return down + " isn't running, and " + are(inDown, "runs its agents in it.", "run their agents in it."), SbRed()
+	case len(none) > 0:
+		return are(none, "has no sandbox: its agents reach everything you do.", "have no sandbox: their agents reach everything you do."), uiview.SbAmber()
+	case len(unverified) > 0:
+		return "Every space has a sandbox. " + are(unverified, "hasn't been verified yet.", "haven't been verified yet."), theme.TextDim
+	}
+	return "Every space was held when it was last verified.", theme.TextDim
 }
 
 func (u *SettingsView) SbCard(gtx layout.Context, id, title string, action, body layout.Widget) layout.Dimensions {

@@ -14,9 +14,9 @@ func bentoNotificationClicked(ident *C.char) {
 }
 
 //export bentoNotificationsAuthorized
-func bentoNotificationsAuthorized(state C.int) {
+func bentoNotificationsAuthorized(state C.int, why *C.char) {
 	defer crash.Recover("hearing whether notifications are allowed")
-	authorized(int(state))
+	authorized(int(state), C.GoString(why))
 }
 
 //export bentoNotificationPosted

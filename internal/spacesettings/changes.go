@@ -235,7 +235,7 @@ func githubWritesWords(text string) string {
 				said = append(said, a.Label()+" "+answerLabel(v))
 			}
 		}
-		parts = append(parts, core.RepoWords(r.Repo)+": "+strings.Join(said, ", "))
+		parts = append(parts, repoRowWords(r.Repo)+": "+strings.Join(said, ", "))
 	}
 	return strings.Join(parts, " · ")
 }

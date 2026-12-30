@@ -181,7 +181,7 @@ func (u *Kit) walkRing(gtx layout.Context, stops []event.Tag, ok bool, home even
 
 func (u *Kit) isMark(t event.Tag) bool { return u.marks[t] }
 
-func (u *Kit) passRegionMark(gtx layout.Context) bool {
+func (u *Kit) passRegionMark(gtx layout.Context, was event.Tag) bool {
 	var on event.Tag
 	for t := range u.marks {
 		if gtx.Source.Focused(t) {
@@ -202,9 +202,16 @@ func (u *Kit) passRegionMark(gtx layout.Context) bool {
 	if at < 0 {
 		return false
 	}
-	for k := 1; k < len(u.tabOrder); k++ {
-		t := u.tabOrder[(at+k)%len(u.tabOrder)]
+	n, step := len(u.tabOrder), 1
+	if was != nil && indexOfTag(u.tabOrder, was) == (at+1)%n {
+		step = -1
+	}
+	for k := 1; k < n; k++ {
+		t := u.tabOrder[((at+step*k)%n+n)%n]
 		if !u.marks[t] {
+			if step < 0 {
+				t = u.intoWindowList(u.tabOrder, t)
+			}
 			gtx.Execute(key.FocusCmd{Tag: t})
 			return true
 		}

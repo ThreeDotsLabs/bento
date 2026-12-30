@@ -34,7 +34,7 @@ const (
 )
 
 type mdToolbar struct {
-	views [3]widget.Clickable
+	views [4]widget.Clickable
 	wrap  kit.ActionClick
 
 	face             widget.Clickable
@@ -131,6 +131,23 @@ func (u *CodeView) zoomReading(step int) {
 	}
 	u.setReading(e)
 }
+
+func (u *CodeView) zoomsReading(st *EditorState) bool {
+	return st.Doc != nil && (st.Rendered || st.docFocused && u.mdView(st) == core.MDSplit)
+}
+
+func (u *CodeView) readingSizeWhy() string {
+	e := u.State().Settings.Editor
+	switch {
+	case !e.MDSizeAuto():
+		return "The size of rendered Markdown is set by hand: choose " + followsDisplay + " first"
+	case e.MarkdownSizeStep == 0:
+		return uiview.AtDefaultSize[keymap.EditorZoomReset]
+	}
+	return ""
+}
+
+const followsDisplay = "Size Follows the Display"
 
 func (u *CodeView) setReading(e core.EditorSettings) {
 	if !uiview.SameEditorSettings(e, u.State().Settings.Editor) {
@@ -512,7 +529,7 @@ func (b *mdBar) moreItems(u *CodeView, fold mdBarFold) []menus.MenuItem {
 			menus.MenuItem{Id: "md-smaller", Label: "Smaller Text", Hint: u.Hint(keymap.EditorZoomOut), Of: keymap.EditorZoomOut, Action: func() { u.zoomReading(-1) }},
 		)
 	}
-	items = append(items, menus.MenuItem{Id: "md-auto", Label: "Size Follows the Display", Ticked: tb.said.auto, Action: u.toggleReadingAuto}, menus.Separator())
+	items = append(items, menus.MenuItem{Id: "md-auto", Label: followsDisplay, Ticked: tb.said.auto, Action: u.toggleReadingAuto}, menus.Separator())
 	items = append(append(items, b.widthItems(u)...), menus.Separator(),
 		menus.MenuItem{Id: "md-outline", Label: "Outline", Ticked: b.e.MDOutline(), Action: u.toggleReadingOutline})
 	return items
@@ -520,9 +537,9 @@ func (b *mdBar) moreItems(u *CodeView, fold mdBarFold) []menus.MenuItem {
 
 func (b *mdBar) views(u *CodeView, gtx layout.Context) layout.Dimensions {
 	tb := b.tb
-	var children [5]layout.FlexChild
+	var children [6]layout.FlexChild
 	n := 0
-	if b.view != core.MDRendered {
+	if b.view == core.MDSource || b.view == core.MDSplit {
 		children[0] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.ActionTip(gtx, "tip:md-wrap", "Soft-Wrap Lines (this tab)", keymap.EditorSoftWrap, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
 				return u.IconButton(gtx, u.For(&tb.wrap, keymap.EditorSoftWrap), "editor:md-wrap", u.Icons().Wrap, u.editorWraps(b.st), 24)
@@ -537,7 +554,7 @@ func (b *mdBar) views(u *CodeView, gtx layout.Context) layout.Dimensions {
 				return u.IconButton(gtx, &tb.views[i], "editor:md-view:"+name, mdViewIcon(u, name), b.view == name, 24)
 			}
 			hint := ""
-			if name != core.MDSplit {
+			if name == core.MDSource || name == core.MDRendered {
 				hint = u.Hint(keymap.EditorToggleRendered)
 			}
 			return u.TipWith(gtx, "tip:md-view:"+name, mdViewTips[name], hint, kit.TipBelowEnd, w)
@@ -547,7 +564,7 @@ func (b *mdBar) views(u *CodeView, gtx layout.Context) layout.Dimensions {
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children[:n]...)
 }
 
-var mdViewTips = map[string]string{core.MDSource: "Source", core.MDSplit: "Split: source and rendered", core.MDRendered: "Rendered"}
+var mdViewTips = map[string]string{core.MDSource: "Source", core.MDSplit: "Split: source and rendered", core.MDLive: "Live: edit the rendered text", core.MDRendered: "Rendered"}
 
 func mdViewIcon(u *CodeView, view string) *widget.Icon {
 	switch view {
@@ -555,6 +572,8 @@ func mdViewIcon(u *CodeView, view string) *widget.Icon {
 		return u.Icons().MdSource
 	case core.MDSplit:
 		return u.Icons().SideBySide
+	case core.MDLive:
+		return u.Icons().MdLive
 	}
 	return u.Icons().MdRendered
 }

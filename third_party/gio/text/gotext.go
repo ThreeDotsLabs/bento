@@ -446,15 +446,67 @@ func (s *shaperImpl) splitByFaces(inputs []shaping.Input, buf []shaping.Input) [
 	return split
 }
 
+// noLigatures turns off what draws characters by the ones beside them
+// (bento, Parameters.NoLigatures). A font for code draws "-->" as an arrow by
+// its contextual alternates, a glyph a character.
+var noLigatures = []shaping.FontFeature{
+	{Tag: gotextot.MustNewTag("liga")},
+	{Tag: gotextot.MustNewTag("clig")},
+	{Tag: gotextot.MustNewTag("calt")},
+}
+
+// tabularDigits is OpenType's tnum: digits of one width.
+var tabularDigits = []shaping.FontFeature{{Tag: gotextot.MustNewTag("tnum"), Value: 1}}
+
+// withTabularDigits is the features a run has already (noLigatures) and
+// tnum.
+func withTabularDigits(features []shaping.FontFeature) []shaping.FontFeature {
+	if len(features) == 0 {
+		return tabularDigits
+	}
+	return append(slices.Clip(features), tabularDigits...)
+}
+
+// splitDigits cuts the inputs at their digits, which alone get tnum: a
+// face's tnum may hold more (Inter's widens "-", "." and "*"), and a name
+// beside a clock is to look as it does anywhere else. A right to left run
+// stays whole.
+func splitDigits(inputs []shaping.Input) []shaping.Input {
+	digit := func(r rune) bool { return '0' <= r && r <= '9' }
+	split := make([]shaping.Input, 0, 2*len(inputs))
+	for _, input := range inputs {
+		if input.Direction == di.DirectionRTL || input.RunStart == input.RunEnd {
+			input.FontFeatures = withTabularDigits(input.FontFeatures)
+			split = append(split, input)
+			continue
+		}
+		for start := input.RunStart; start < input.RunEnd; {
+			end, digits := start+1, digit(input.Text[start])
+			for end < input.RunEnd && digit(input.Text[end]) == digits {
+				end++
+			}
+			run := input
+			run.RunStart, run.RunEnd = start, end
+			if digits {
+				run.FontFeatures = withTabularDigits(run.FontFeatures)
+			}
+			split = append(split, run)
+			start = end
+		}
+	}
+	return split
+}
+
 // shapeText invokes the text shaper and returns the raw text data in the shaper's native
 // format. It does not wrap lines.
-func (s *shaperImpl) shapeText(ppem fixed.Int26_6, lc system.Locale, txt []rune) []shaping.Output {
+func (s *shaperImpl) shapeText(ppem fixed.Int26_6, lc system.Locale, f giofont.Font, txt []rune, features []shaping.FontFeature) []shaping.Output {
 	lcfg := langConfig{
 		Language:  language.NewLanguage(lc.Language),
 		Direction: mapDirection(lc.Direction),
 	}
 	// Create an initial input.
 	input := toInput(nil, ppem, lcfg, txt)
+	input.FontFeatures = features
 	if input.RunStart == input.RunEnd && len(s.faces) > 0 {
 		// Give the empty string a face. This is a necessary special case because
 		// the face splitting process works by resolving faces for each rune, and
@@ -465,6 +517,9 @@ func (s *shaperImpl) shapeText(ppem fixed.Int26_6, lc system.Locale, txt []rune)
 	inputs := s.splitBidi(input)
 	inputs = s.splitByFaces(inputs, s.splitScratch1[:0])
 	inputs = splitByScript(inputs, lcfg.Direction, s.splitScratch2[:0])
+	if f.TabularDigits {
+		inputs = splitDigits(inputs)
+	}
 	// Shape all inputs.
 	if needed := len(inputs) - len(s.outScratchBuf); needed > 0 {
 		s.outScratchBuf = slices.Grow(s.outScratchBuf, needed)
@@ -549,16 +604,20 @@ func (s *shaperImpl) shapeAndWrapText(params Parameters, txt []rune) (_ []shapin
 		Families: families,
 		Aspect:   opentype.FontToDescription(params.Font).Aspect,
 	})
+	var features []shaping.FontFeature
+	if params.NoLigatures {
+		features = noLigatures
+	}
 	if wc.TruncateAfterLines > 0 {
 		if len(params.Truncator) == 0 {
 			params.Truncator = "…"
 		}
 		// We only permit a single run as the truncator, regardless of whether more were generated.
 		// Just use the first one.
-		wc.Truncator = s.shapeText(params.PxPerEm, params.Locale, []rune(params.Truncator))[0]
+		wc.Truncator = s.shapeText(params.PxPerEm, params.Locale, params.Font, []rune(params.Truncator), features)[0]
 	}
 	// Wrap outputs into lines.
-	return s.wrapper.WrapParagraph(wc, params.MaxWidth, txt, shaping.NewSliceIterator(s.shapeText(params.PxPerEm, params.Locale, txt)))
+	return s.wrapper.WrapParagraph(wc, params.MaxWidth, txt, shaping.NewSliceIterator(s.shapeText(params.PxPerEm, params.Locale, params.Font, txt, features)))
 }
 
 // replaceControlCharacters replaces problematic unicode

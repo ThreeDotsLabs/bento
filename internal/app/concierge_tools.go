@@ -645,7 +645,7 @@ func (a *App) readTool(caller concierge.Caller, tool string, raw json.RawMessage
 		}
 		var waiting []string
 		for _, item := range ag.Outbox {
-			waiting = append(waiting, string(item.ID)+": "+firstLine(a.State.RenderOutboxItem(item)))
+			waiting = append(waiting, string(item.ID)+": "+firstLine(a.State.RenderOutboxItem(item))+a.State.OutboxToldWords(&ag, item))
 		}
 		return struct {
 			agentOut
@@ -1551,6 +1551,9 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 		if p[core.PromptParamCancel] != "" {
 			return a.cancelPromptRow(row, ag, p)
 		}
+		if err := a.promptReaches(ag.ID); err != nil {
+			return row, err
+		}
 		if err := a.promptNotes(ag, p); err != nil {
 			return row, err
 		}
@@ -1592,9 +1595,13 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 			return row, err
 		}
 		ch, _ = a.judgeCommand(cmp.Or(sc.pane, core.CallerConcierge), ch, nil)
+		if ch, err = a.judgeEdits(cmp.Or(sc.pane, core.CallerConcierge), ch, nil); err != nil {
+			return row, err
+		}
 		ch.Own = p[core.ChangeParamOwn]
 		row = settingRow(ch)
 		a.ownRepoFacts(&row, ch)
+		a.waitForEditsTick(cmp.Or(sc.pane, core.CallerConcierge), &row, ch, nil)
 	case core.KindReviewRule:
 		title, err := a.reviewRow(sc, p)
 		if err != nil {
@@ -1626,6 +1633,11 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 		}
 		if err := toolsCantStart(sp, c.Sandbox.Toolchains, c.Sandbox.Frozen); err != nil {
 			return row, err
+		}
+		if layer == spacefile.Mine {
+			if err := editsByFile(sp.Sandbox.Edits, c); err != nil {
+				return row, err
+			}
 		}
 		p["space"] = string(sp.ID)
 		delete(p, core.ParamReach)
@@ -2379,7 +2391,7 @@ func (a *App) execute(sc toolScope, now time.Time, it core.ApprovalItem, in map[
 	case core.KindSetSetting:
 		r, ok := appsettings.Find(p["key"])
 		if !ok {
-			done.onErr(fmt.Errorf("unknown setting %q: stage it again with propose_settings", p["key"]))
+			done(rowResult{Err: fmt.Errorf("bento has no setting %q any more", p["key"]), NoRetry: true, RetryWhy: "the setting is gone", StageAgain: "it with propose_settings, by the key get_settings gives"})
 			return
 		}
 		cmd, err := r.Set(a.State, p["key"], p["value"])
@@ -2493,7 +2505,16 @@ func (a *App) execute(sc toolScope, now time.Time, it core.ApprovalItem, in map[
 		run(core.KillAgent{ID: core.ID(p["agent"])})
 	case core.KindRestartAgent:
 		ag, _ := a.State.Agent(core.ID(p["agent"]))
-		run(restartActionCommand(ag, p))
+		cmd := restartActionCommand(ag, p)
+		if err := a.Dispatch(now, cmd); err != nil {
+			done.onErr(err)
+			return
+		}
+		r := rowResult{}
+		if _, restarts := cmd.(core.RestartAgents); restarts {
+			r.Note = a.startSignedOut(ag.PaneID)
+		}
+		done(r)
 	case core.KindMoveAccount:
 		ag, _ := a.State.Agent(core.ID(p["agent"]))
 		if p["cancel"] == "true" {
@@ -2729,7 +2750,7 @@ func (a *App) startInWorktree(now time.Time, sp core.Space, p map[string]string,
 		return
 	}
 	if i < 0 {
-		done.onErr(fmt.Errorf("the worktree of %s is gone since the card was staged: nothing was started", branch))
+		done.onErr(fmt.Errorf("the worktree of %s is gone since the card was made: nothing was started", branch))
 		return
 	}
 	wt := sp.Worktrees[i]
@@ -2747,6 +2768,9 @@ func (a *App) startInWorktree(now time.Time, sp core.Space, p map[string]string,
 }
 
 func (a *App) pendingWorktreeFor(sp core.Space, wt core.Worktree, paneID core.ID) (pendingWorktree, bool) {
+	if a.trying(paneID) {
+		return pendingWorktree{}, false
+	}
 	key := string(sp.ID) + "\x00" + wt.Branch
 	pw, ok := a.conc.worktrees[key]
 	if ok && pw.pane != "" && pw.pane != paneID {

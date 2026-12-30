@@ -2,6 +2,7 @@ package kit
 
 import (
 	"image"
+	"slices"
 	"time"
 
 	"gioui.org/f32"
@@ -24,6 +25,9 @@ type Tooltip struct {
 	Hovering bool
 	Since    time.Time
 	Pos      f32.Point
+	moved    bool
+	frame    uint64
+	row      int
 	Sticky   bool
 	Box      int
 	InBox    bool
@@ -38,6 +42,13 @@ type Tooltip struct {
 }
 
 func (t *Tooltip) Follow(gtx layout.Context, shown, under int, same bool) int {
+	scrolled := under != t.row && !t.moved
+	t.row = under
+	if scrolled && !same && !t.Pinned {
+		t.dismiss()
+		t.Aiming = false
+		return under
+	}
 	if same || !t.Showing(gtx.Now) {
 		t.Aiming = false
 		return under
@@ -67,6 +78,10 @@ func (t *Tooltip) pointerShowing(now time.Time) bool {
 
 func (u *Kit) HoverArea(gtx layout.Context, t *Tooltip, w layout.Widget) layout.Dimensions {
 	pressed, here := u.pinPressed(gtx, t), false
+	t.moved = false
+	if t.frame = u.Strokes.Frame; u.Away {
+		u.tipsBack, u.tipsBackKnown = true, false
+	}
 	for {
 		ev, ok := gtx.Event(pointer.Filter{Target: &t.Tag, Kinds: pointer.Enter | pointer.Leave | pointer.Move | pointer.Press | pointer.Cancel})
 		if !ok {
@@ -77,7 +92,13 @@ func (u *Kit) HoverArea(gtx layout.Context, t *Tooltip, w layout.Widget) layout.
 			continue
 		}
 		switch e.Kind {
-		case pointer.Enter, pointer.Move:
+		case pointer.Enter:
+			t.Hovering = false
+		case pointer.Move:
+			if !u.movedOver(gtx, &t.Tag, e) {
+				break
+			}
+			t.moved = true
 			if !t.Hovering && !t.pointerShowing(gtx.Now) {
 				t.Since = gtx.Now
 				switch {
@@ -88,6 +109,7 @@ func (u *Kit) HoverArea(gtx layout.Context, t *Tooltip, w layout.Widget) layout.
 				}
 			}
 			t.Hovering, t.LeftAt = true, time.Time{}
+			u.hovers(t)
 			t.Pos = e.Position
 		case pointer.Leave:
 			up := t.pointerShowing(gtx.Now)
@@ -128,6 +150,37 @@ func (u *Kit) HoverArea(gtx layout.Context, t *Tooltip, w layout.Widget) layout.
 		u.hoverTip = t
 	}
 	return dims
+}
+
+func (u *Kit) movedOver(gtx layout.Context, tag event.Tag, e pointer.Event) bool {
+	if e.Still || !u.tipsBack {
+		return !e.Still
+	}
+	origin, _ := gtx.Source.Origin(tag)
+	at := origin.Add(e.Position)
+	if !u.tipsBackKnown {
+		u.tipsBackAt, u.tipsBackKnown = at, true
+	}
+	if at == u.tipsBackAt {
+		return false
+	}
+	u.tipsBack = false
+	return true
+}
+
+func (u *Kit) hovers(t *Tooltip) {
+	if !slices.Contains(u.hovered, t) {
+		u.hovered = append(u.hovered, t)
+	}
+}
+
+func (u *Kit) endHovers() {
+	u.hovered = slices.DeleteFunc(u.hovered, func(t *Tooltip) bool {
+		if t.frame != u.Strokes.Frame {
+			t.Hovering, t.InBox = false, false
+		}
+		return !t.Hovering && !t.InBox
+	})
 }
 
 func (u *Kit) AimedAt(t *Tooltip, now time.Time) bool {
@@ -186,9 +239,51 @@ func (u *Kit) TooltipBox(gtx layout.Context, id string, anchor image.Point, plac
 		origin := u.PointerAt.Sub(pos).Round()
 		off = KeepInWindow(off, origin, dims.Size, anchor, place, u.WinSize, gtx.Dp(6))
 	}
+	if byPointer != nil {
+		var clear bool
+		if off, clear = u.offBalloons(gtx, byPointer, off, dims.Size, anchor, gtx.Dp(6)); !clear {
+			at.Stop()
+			return
+		}
+	}
 	op.Offset(off).Add(gtx.Ops)
 	box.Add(gtx.Ops)
 	Defer(gtx, at.Stop())
+}
+
+func (u *Kit) offBalloons(gtx layout.Context, t *Tooltip, off, size, anchor image.Point, gap int) (image.Point, bool) {
+	at, known := gtx.Source.Origin(&t.Tag)
+	if !known || len(u.TipsOff) == 0 {
+		return off, true
+	}
+	origin := at.Round()
+	box := image.Rectangle{Max: size}.Add(origin).Add(off)
+	widget := image.Rectangle{Max: anchor}.Add(origin)
+	var balloons image.Rectangle
+	under := false
+	for _, r := range u.TipsOff {
+		if widget.Overlaps(r) {
+			return off, true
+		}
+		balloons, under = balloons.Union(r), under || box.Overlaps(r)
+	}
+	if !under {
+		return off, true
+	}
+	if widget.Min.Y < balloons.Max.Y && widget.Max.Y > balloons.Min.Y {
+		return off, false
+	}
+	win := image.Rectangle{Max: u.WinSize}
+	for _, to := range []image.Point{
+		{X: balloons.Min.X - gap - size.X, Y: box.Min.Y},
+		{X: box.Min.X, Y: min(balloons.Min.Y, widget.Min.Y) - gap - size.Y},
+		{X: box.Min.X, Y: balloons.Max.Y + gap},
+	} {
+		if r := (image.Rectangle{Max: size}).Add(to); r.In(win) && !r.Overlaps(widget) {
+			return to.Sub(origin), true
+		}
+	}
+	return off, false
 }
 
 type TipProbe struct {
@@ -219,9 +314,6 @@ func (u *Kit) TipProbeAt(gtx layout.Context, id string, anchor image.Point) (f32
 	event.Op(gtx.Ops, tag)
 	area.Pop()
 	pass.Pop()
-	if !p.Known {
-		gtx.Execute(op.InvalidateCmd{})
-	}
 	return p.Pos, p.Known
 }
 
@@ -263,6 +355,7 @@ func (u *Kit) StickyTooltipBox(gtx layout.Context, t *Tooltip, id string, anchor
 			switch e.Kind {
 			case pointer.Enter, pointer.Move:
 				t.InBox = true
+				u.hovers(t)
 			default:
 				t.InBox = false
 				t.LeftAt = gtx.Now

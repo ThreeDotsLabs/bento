@@ -7,6 +7,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -35,7 +36,7 @@ func (u *UI) moveIgnoredBlock(spec *uiview.ConfirmSpec, ms moveSheet, f core.Mov
 		}
 	}
 	spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: moveIgnoredModeRow, Kind: "Ignored", Name: "Files git ignores", Prose: true,
-		What: "bento remembers this choice for " + space.Name + "'s moves to " + to, Segments: segs, SegmentIDs: ids, Segment: on})
+		What: "remembered for " + space.Name + "'s next move to " + to, Segments: segs, SegmentIDs: ids, Segment: on})
 	spec.OnSegment = func(row, seg string) {
 		if row != moveIgnoredModeRow {
 			return
@@ -73,13 +74,9 @@ func (u *UI) moveIgnoredBlock(spec *uiview.ConfirmSpec, ms moveSheet, f core.Mov
 		stays := u.state.PlaceName(from.RemEnv)
 		for i := range spec.Rows {
 			if r := &spec.Rows[i]; r.Tick && strings.HasPrefix(r.Id, "move-ignored:") && r.Greyed == "" {
-				var size string
-				for _, w := range m.words {
-					if w.id == r.Id {
-						size = w.size
-					}
-				}
-				r.On, r.Greyed, r.Warn, r.Kind = false, ignoredNoneWhy(stays, size), false, goesKind(false)
+				r.On, r.Greyed, r.WhyAbove, r.Warn = false, ignoredNoneWhy(stays), true, false
+				r.Cells = slices.Clone(r.Cells)
+				r.Cells[0] = asksheet.Cell{Text: goesKind(false), Dim: true}
 			}
 		}
 		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-ignored-none", Kind: goesKind(false), Prose: true,
@@ -285,10 +282,4 @@ func (m movedIgnored) asideTick(row *uiview.ConfirmRow, rows []uiview.ConfirmRow
 	}
 }
 
-func ignoredNoneWhy(from, size string) string {
-	why := "Stays in the folder on " + from + ": None is picked"
-	if size == "" {
-		return why
-	}
-	return why + " · " + size
-}
+func ignoredNoneWhy(from string) string { return "Stays in the folder on " + from + ": None is picked" }

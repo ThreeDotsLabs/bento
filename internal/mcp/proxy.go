@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/httppool"
 	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
@@ -159,7 +160,7 @@ func (p *Proxy) client(t Target) *http.Client {
 	if p.HTTP != nil {
 		return p.HTTP
 	}
-	return http.DefaultClient
+	return &http.Client{Transport: httppool.PassThrough()}
 }
 
 type OutOfReach struct{ Words string }

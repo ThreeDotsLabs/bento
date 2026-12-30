@@ -36,8 +36,10 @@ import (
 const (
 	linesPad             unit.Dp = 12
 	linesPadEdge         unit.Dp = 6
-	linesHeadPad         unit.Dp = 3
-	linesHeadGap         unit.Dp = 4
+	linesHeadPad         unit.Dp = 1
+	linesHeadGap         unit.Dp = 10
+	linesKindRow         unit.Dp = 26
+	linesKindBar         unit.Dp = 6
 	linesRowHeight       unit.Dp = 22
 	linesBarHeight       unit.Dp = 10
 	linesBarNarrow       unit.Dp = 6
@@ -61,10 +63,8 @@ const (
 )
 
 const (
-	linesButtonGap       unit.Dp = 6
-	linesButtonBar       unit.Dp = 120
-	linesButtonBarHeight unit.Dp = 8
-	linesButtonUnder     unit.Dp = 6
+	linesButtonGap   unit.Dp = 6
+	linesButtonUnder unit.Dp = 6
 )
 
 const (
@@ -116,23 +116,20 @@ type ChangedLines struct {
 	cursor      string
 	tips        map[string]*kit.Tooltip
 
-	key        linesKey
-	counted    bool
-	failed     bool
-	sum        review.Summary
-	rows       []linesRow
-	builtAll   bool
-	built      bool
-	letters    int
-	figures    []linesFigure
-	also       string
-	longest    int
-	none       string
-	whole      []linesPart
-	wholeLines []int
-	wholeSpans []barSpan
-	head       linesHead
-	ids        linesIDs
+	key      linesKey
+	counted  bool
+	failed   bool
+	sum      review.Summary
+	rows     []linesRow
+	builtAll bool
+	built    bool
+	letters  int
+	figures  []linesFigure
+	also     string
+	longest  int
+	none     string
+	head     linesHead
+	ids      linesIDs
 
 	shown map[string]float64
 	at    time.Time
@@ -171,9 +168,11 @@ type linesPart struct {
 }
 
 type linesFigure struct {
-	label, number string
-	id, tipID     string
-	tip           string
+	label, number  string
+	id, tipID      string
+	tip            string
+	added, deleted int
+	share          float32
 }
 
 func (b *ChangedLines) LanguageSlots() map[string]int {
@@ -230,11 +229,6 @@ func (b *ChangedLines) build(in LinesIn) {
 	b.built, b.builtAll = true, b.all
 	b.figures = linesFigures(in.ID, s)
 	b.also = linesAlso(s)
-	b.whole = linesParts("tooltip:"+in.ID+":fold:", linesWhole(s), s)
-	b.wholeLines = b.wholeLines[:0]
-	for _, p := range b.whole {
-		b.wholeLines = append(b.wholeLines, p.lines)
-	}
 	b.rows = b.rowsFor(in, s, b.all)
 	b.letters = linesLetters(b.rows)
 	if len(s.Rest) > 0 {
@@ -389,14 +383,15 @@ func (n *linesNode) flat(depth int, into []linesItem) []linesItem {
 
 func linesFigures(id string, s review.Summary) []linesFigure {
 	var out []linesFigure
-	add := func(key, label string, n int, tip string) {
+	add := func(key, label string, n, deleted int, tip string) {
 		if n > 0 {
-			out = append(out, linesFigure{label: label, number: Thousands(n), id: id + ":" + key, tipID: "tooltip:" + id + ":" + key, tip: tip})
+			out = append(out, linesFigure{label: label, number: Thousands(n), id: id + ":" + key, tipID: "tooltip:" + id + ":" + key, tip: tip,
+				added: n - deleted, deleted: deleted, share: float32(n) / float32(s.Lines())})
 		}
 	}
-	add("code", "Code", s.Code, "Written, and not a test: "+counted(s.Code, "line", "lines"))
-	add("tests", "Tests", s.Tests, "Tests and fixtures: "+counted(s.Tests, "line", "lines"))
-	add("generated", "Generated", s.Generated, "Generated, lock files and vendored: "+counted(s.Generated, "line", "lines")+" in "+counted(s.GeneratedFiles, "file", "files"))
+	add("code", "Code", s.Code, s.CodeDeleted, "Written, and not a test: "+counted(s.Code, "line", "lines"))
+	add("tests", "Tests", s.Tests, s.TestsDeleted, "Tests and fixtures: "+counted(s.Tests, "line", "lines"))
+	add("generated", "Generated", s.Generated, s.GeneratedDeleted, "Generated, lock files and vendored: "+counted(s.Generated, "line", "lines")+" in "+counted(s.GeneratedFiles, "file", "files"))
 	return out
 }
 
@@ -508,25 +503,6 @@ func linesParts(at string, r review.SummaryRow, s review.Summary) []linesPart {
 			tip: linesMadeTitle(r.Made) + ": " + counted(r.Generated, "line", "lines") + linesShare(r.Generated, total) + linesMadeSplit(r.Made)})
 	}
 	return parts
-}
-
-func linesWhole(s review.Summary) review.SummaryRow {
-	r := review.SummaryRow{Files: s.Files, Added: s.Added, Deleted: s.Deleted, Generated: s.Generated}
-	for _, rows := range [2][]review.SummaryRow{s.Rows, s.Rest} {
-		for i := range rows {
-			m := rows[i].Made
-			r.Made.Generated, r.Made.Lock, r.Made.Vendored = r.Made.Generated+m.Generated, r.Made.Lock+m.Lock, r.Made.Vendored+m.Vendored
-		}
-	}
-	for _, l := range s.Languages {
-		if l.Written > 0 {
-			r.Parts = append(r.Parts, review.SummaryPart{Language: l.Name, Slot: l.Slot, Lines: l.Written})
-		}
-	}
-	if s.Other.Written > 0 {
-		r.Parts = append(r.Parts, review.SummaryPart{Slot: linesOther, Lines: s.Other.Written})
-	}
-	return r
 }
 
 func linesMadeTitle(m review.SummaryMade) string {
@@ -809,13 +785,66 @@ func (b *ChangedLines) failedRead(u *ShipView, gtx layout.Context, in LinesIn) l
 }
 
 func (b *ChangedLines) first(u *ShipView, gtx layout.Context, in LinesIn) layout.Dimensions {
-	width, pad := gtx.Constraints.Max.X, gtx.Dp(linesHeadPad)
+	width, y := gtx.Constraints.Max.X, gtx.Dp(linesHeadPad)
+	narrow := linesIsNarrow(gtx)
 	return u.Area(b.idsOf(in.ID).figures, func(gtx layout.Context) layout.Dimensions {
-		at := op.Offset(image.Pt(0, pad)).Push(gtx.Ops)
-		d := b.figuresOf(u, gtx, in)
-		at.Pop()
-		return layout.Dimensions{Size: image.Pt(width, d.Size.Y+2*pad)}
+		gtx.Constraints.Min = image.Point{}
+		for i := range b.figures {
+			at := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
+			y += b.kind(u, gtx, &b.figures[i], width, narrow)
+			at.Pop()
+		}
+		if b.also != "" {
+			at := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
+			y += u.Area(in.ID+":also", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, b.also).Layout)(gtx).Size.Y
+			at.Pop()
+		}
+		return layout.Dimensions{Size: image.Pt(width, y+gtx.Dp(linesHeadPad))}
 	})(gtx)
+}
+
+func (b *ChangedLines) kind(u *ShipView, gtx layout.Context, f *linesFigure, width int, narrow bool) int {
+	h, barH := gtx.Dp(linesKindRow), gtx.Dp(linesKindBar)
+	gap := gtx.Dp(linesColumnGap)
+	nameW, statsW := b.nameWidth(u, gtx, width), gtx.Dp(linesStatsWidth)
+	x, track, barY := nameW+gap, width-nameW-statsW-2*gap, (h-barH)/2
+	line := h
+	if narrow {
+		x, track, barY = 0, width, h-gtx.Dp(linesNarrowBar)
+		h = barY + barH + gtx.Dp(linesNarrowBelow)
+	}
+	gtx.Constraints = layout.Exact(image.Pt(width, h))
+	u.Tipped(gtx, f.tipID, f.tip, u.Area(f.id, func(gtx layout.Context) layout.Dimensions {
+		midAt(gtx, 0, line, false, u.Label(theme.FontUI, theme.TextSize, theme.Text, f.label).Layout)
+		midAt(gtx, width, line, true, func(gtx layout.Context) layout.Dimensions { return u.linesStats(gtx, f.added, f.deleted) })
+		if track > 0 {
+			r, bar := gtx.Dp(linesPartRadius), image.Rect(x, barY, x+track, barY+barH)
+			kit.FillRoundRectAt(gtx, bar, theme.Mix(linesGround(), theme.Text, 0.07), r)
+			bar.Max.X = x + min(max(int(float32(track)*f.share), 2*r), track)
+			kit.FillRoundRectAt(gtx, bar, theme.TextDim, r)
+		}
+		return layout.Dimensions{Size: gtx.Constraints.Max}
+	}))
+	return h
+}
+
+func (u *ShipView) linesStats(gtx layout.Context, added, deleted int) layout.Dimensions {
+	x, h, base := 0, 0, 0
+	say := func(n int, sign string, ink color.NRGBA) {
+		if n == 0 {
+			return
+		}
+		if x > 0 {
+			x += gtx.Dp(theme.PadSmall)
+		}
+		at := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
+		d := u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, ink, sign+Thousands(n)).Layout(gtx)
+		at.Pop()
+		x, h, base = x+d.Size.X, d.Size.Y, d.Baseline
+	}
+	say(added, "+", theme.StatusColor(core.Done))
+	say(deleted, "−", theme.Danger)
+	return layout.Dimensions{Size: image.Pt(x, h), Baseline: base}
 }
 
 func (b *ChangedLines) figuresOf(u *ShipView, gtx layout.Context, in LinesIn) layout.Dimensions {
@@ -862,33 +891,51 @@ func (b *ChangedLines) idsOf(id string) *linesIDs {
 }
 
 type linesHead struct {
-	size  LinesSize
-	none  string
-	words string
-	made  bool
+	size           LinesSize
+	none           string
+	added, deleted string
+	files          string
+	words          string
+	made           bool
 }
 
-func (b *ChangedLines) headWords(size LinesSize, none string) string {
-	h := &b.head
+func (h *linesHead) say(size LinesSize, none string) {
 	if h.made && h.size == size && h.none == none {
-		return h.words
+		return
 	}
-	w := "+" + Thousands(size.Added) + " −" + Thousands(size.Deleted) + " · " + kit.Plural(size.Files, "file", "files")
+	*h = linesHead{size: size, none: none, made: true, added: "+" + Thousands(size.Added), deleted: "−" + Thousands(size.Deleted),
+		files: "in " + kit.Plural(size.Files, "file", "files")}
 	if none != "" {
-		w += " · " + none
+		h.files += " · " + none
 	}
-	*h = linesHead{size: size, none: none, words: w, made: true}
-	return w
+	h.words = h.added + " " + h.deleted + " " + h.files
 }
 
-type linesBar int
-
-const (
-	linesNoButton linesBar = iota - 1
-	linesBarNone
-	linesBarEmpty
-	linesBarWhole
-)
+func (h *linesHead) draw(u *ShipView, gtx layout.Context, ink color.NRGBA) layout.Dimensions {
+	gtx.Constraints.Min = image.Point{}
+	return kit.LabelledBox(h.words, func(gtx layout.Context) layout.Dimensions {
+		added, deleted := theme.StatusColor(core.Done), theme.Danger
+		if h.size.Added == 0 {
+			added = theme.TextDim
+		}
+		if h.size.Deleted == 0 {
+			deleted = theme.TextDim
+		}
+		x, gap := 0, gtx.Dp(5)
+		var d layout.Dimensions
+		say := func(ink color.NRGBA, words string) {
+			at := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
+			d = u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, ink, words).Layout(gtx)
+			at.Pop()
+			x += d.Size.X + gap
+		}
+		say(added, h.added)
+		say(deleted, h.deleted)
+		say(ink, h.files)
+		d.Size.X = x - gap
+		return d
+	})(gtx)
+}
 
 func (b *ChangedLines) Head(u *ShipView, gtx layout.Context, in LinesIn) layout.Dimensions {
 	if b.fold.Clicked(gtx) && in.SetFolded != nil {
@@ -898,13 +945,8 @@ func (b *ChangedLines) Head(u *ShipView, gtx layout.Context, in LinesIn) layout.
 	if in.Figures {
 		return layout.Dimensions{}
 	}
-	size, none, bar := in.Size, "", linesBarWhole
-	switch {
-	case !in.Read && in.Err != "":
-		bar = linesBarNone
-	case !in.Read:
-		bar = linesBarEmpty
-	default:
+	size, none, button := in.Size, "", in.SetFolded != nil
+	if in.Read {
 		s, ok := b.count(in)
 		if in.Counted {
 			if !ok || s.Files == 0 {
@@ -914,21 +956,21 @@ func (b *ChangedLines) Head(u *ShipView, gtx layout.Context, in LinesIn) layout.
 		}
 		switch {
 		case !ok || s.Files == 0:
-			bar = linesNoButton
+			button = false
 		case s.Lines() == 0:
-			bar, none = linesNoButton, b.none
+			button, none = false, b.none
 		default:
 			b.build(in)
 		}
 	}
-	words := b.headWords(size, none)
-	if bar == linesNoButton || in.SetFolded == nil {
-		return u.Area(b.idsOf(in.ID).size, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, words).Layout)(gtx)
+	b.head.say(size, none)
+	if !button {
+		return u.Area(b.idsOf(in.ID).size, func(gtx layout.Context) layout.Dimensions { return b.head.draw(u, gtx, theme.TextDim) })(gtx)
 	}
-	return b.button(u, gtx, in, words, bar)
+	return b.button(u, gtx, in)
 }
 
-func (b *ChangedLines) button(u *ShipView, gtx layout.Context, in LinesIn, words string, bar linesBar) layout.Dimensions {
+func (b *ChangedLines) button(u *ShipView, gtx layout.Context, in LinesIn) layout.Dimensions {
 	ids := b.idsOf(in.ID)
 	c, open := u.For(&b.fold, in.FoldOf), !in.Folded
 	r := kit.ButtonRadius(gtx)
@@ -941,19 +983,14 @@ func (b *ChangedLines) button(u *ShipView, gtx layout.Context, in LinesIn, words
 				ink = theme.Text
 			}
 			t := u.Tip(ids.fold)
-			onPart := false
 			m := op.Record(gtx.Ops)
 			d := u.HoverArea(gtx, t, func(gtx layout.Context) layout.Dimensions {
-				return kit.ButtonInset(kit.ButtonSmall).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					d, on := b.buttonBody(u, gtx, in, words, bar, ink)
-					onPart = on
-					return d
-				})
+				return kit.ButtonInset(kit.ButtonSmall).Layout(gtx, func(gtx layout.Context) layout.Dimensions { return b.buttonBody(u, gtx, in, ink) })
 			})
 			call := m.Stop()
 			kit.PlainFace(gtx, d.Size, over, held)
 			call.Add(gtx.Ops)
-			if t.Showing(gtx.Now) && !onPart {
+			if t.Showing(gtx.Now) {
 				u.TipWithBox(gtx, ids.fold, LinesFoldLabel(in.Folded), u.KeyOf(in.FoldOf), kit.TipBelow, d.Size)
 			}
 			return d
@@ -961,10 +998,10 @@ func (b *ChangedLines) button(u *ShipView, gtx layout.Context, in LinesIn, words
 	})
 }
 
-func (b *ChangedLines) buttonBody(u *ShipView, gtx layout.Context, in LinesIn, words string, bar linesBar, ink color.NRGBA) (layout.Dimensions, bool) {
+func (b *ChangedLines) buttonBody(u *ShipView, gtx layout.Context, in LinesIn, ink color.NRGBA) layout.Dimensions {
 	gtx.Constraints.Min = image.Point{}
 	m := op.Record(gtx.Ops)
-	wd := u.Label(theme.FontUI, theme.TextSizeSmall, ink, words).Layout(gtx)
+	wd := b.head.draw(u, gtx, ink)
 	said := m.Stop()
 	side, gap := gtx.Dp(theme.IconChevron), gtx.Dp(linesButtonGap)
 	h := max(wd.Size.Y, side)
@@ -981,49 +1018,7 @@ func (b *ChangedLines) buttonBody(u *ShipView, gtx layout.Context, in LinesIn, w
 	at = op.Offset(image.Pt(x, top)).Push(gtx.Ops)
 	said.Add(gtx.Ops)
 	at.Pop()
-	x += wd.Size.X
-	on := false
-	if bar != linesBarNone {
-		x += gap
-		w := gtx.Dp(linesButtonBar)
-		at = op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
-		on = b.wholeBar(u, gtx, bar, w, h)
-		at.Pop()
-		x += w
-	}
-	return layout.Dimensions{Size: image.Pt(x, h), Baseline: h - top - wd.Size.Y + wd.Baseline}, on
-}
-
-func (b *ChangedLines) wholeBar(u *ShipView, gtx layout.Context, bar linesBar, w, h int) bool {
-	barH := gtx.Dp(linesButtonBarHeight)
-	y := (h - barH) / 2
-	if bar == linesBarEmpty {
-		u.Strokes.Rrect(gtx, image.Rect(0, y, w, y+barH), gtx.Dp(linesPartRadius), 1, theme.BorderLight)
-		return false
-	}
-	b.wholeSpans = barSpans(b.wholeSpans, b.wholeLines, w, gtx.Dp(linesPartGap), gtx.Dp(linesPartMin))
-	on := false
-	for i, sp := range b.wholeSpans {
-		if sp.X0 >= w {
-			break
-		}
-		p := &b.whole[i]
-		end := w
-		if i+1 < len(b.wholeSpans) {
-			end = min(b.wholeSpans[i+1].X0, w)
-		}
-		part := image.Rect(0, y, min(sp.X1, w)-sp.X0, y+barH)
-		at := op.Offset(image.Pt(sp.X0, 0)).Push(gtx.Ops)
-		pgtx := gtx
-		pgtx.Constraints = layout.Exact(image.Pt(end-sp.X0, h))
-		u.TippedNow(pgtx, p.tipID, p.tip, func(gtx layout.Context) layout.Dimensions {
-			drawPart(gtx, part, p.slot)
-			return layout.Dimensions{Size: gtx.Constraints.Max}
-		})
-		at.Pop()
-		on = on || u.Tip(p.tipID).Hovering
-	}
-	return on
+	return layout.Dimensions{Size: image.Pt(x+wd.Size.X, h), Baseline: h - top - wd.Size.Y + wd.Baseline}
 }
 
 func (b *ChangedLines) press(u *ShipView, gtx layout.Context, c *gesture.Click, id string, door, on, keyed bool, pressed func(), body layout.Widget) layout.Dimensions {
@@ -1387,7 +1382,7 @@ func (b *ChangedLines) rowWide(u *ShipView, gtx layout.Context, r *linesRow, fra
 	u.Tipped(sgtx, r.statsTipID, r.tip, func(gtx layout.Context) layout.Dimensions {
 		return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min = image.Point{}
-			return u.Stats(r.row.Added, r.row.Deleted)(gtx)
+			return u.linesStats(gtx, r.row.Added, r.row.Deleted)
 		})
 	})
 	at.Pop()
@@ -1418,7 +1413,7 @@ func (b *ChangedLines) rowNarrow(u *ShipView, gtx layout.Context, r *linesRow, f
 	m := op.Record(gtx.Ops)
 	sgtx := gtx
 	sgtx.Constraints.Min = image.Point{}
-	stats := u.Stats(r.row.Added, r.row.Deleted)(sgtx)
+	stats := u.linesStats(sgtx, r.row.Added, r.row.Deleted)
 	call := m.Stop()
 	nameW := max(width-stats.Size.X-gtx.Dp(theme.Pad), 0)
 

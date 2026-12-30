@@ -151,7 +151,13 @@ func (a *App) HostState(worktreeID core.ID) forge.HostState {
 	if host == "" {
 		host = sp.ForgeHost
 	}
-	return a.hostState(host)
+	st := a.hostState(host)
+	if st.Host == "" {
+		a.pulls.mu.Lock()
+		st.Nowhere = a.pulls.space(sp.ID).nowhere
+		a.pulls.mu.Unlock()
+	}
+	return st
 }
 
 func (a *App) hostState(host string) forge.HostState {

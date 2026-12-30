@@ -129,7 +129,7 @@ func (u *UI) creationShown(key string) bool {
 
 func (u *UI) reopenSheet(k keptSheet, draft bool) {
 	sp, ok := u.state.Space(k.f.space)
-	if !ok || sp.NoGit || len(sp.Worktrees) == 0 {
+	if !ok || len(sp.Worktrees) == 0 {
 		return
 	}
 	f := k.f
@@ -140,6 +140,7 @@ func (u *UI) reopenSheet(k keptSheet, draft bool) {
 	}
 	u.askTaskRepo(f, sp)
 	f.again, f.draft = !draft, ""
+	f.saving = taskSaving{}
 	if draft {
 		f.draft = sp.TaskDraft
 		f.text.SetText(sp.TaskDraft)

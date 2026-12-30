@@ -191,7 +191,7 @@ func (a *App) remEnvTermRoad(pane core.ID, h core.RemEnv, g termGrid, waitFresh 
 	}
 	if pane != "" && waitFresh == nil {
 		road.reach = func(ctx context.Context, err error) (func(), error) { return a.reachWait(ctx, h, pane, err) }
-		road.knownDown = func() bool { return a.reachKnownDown(h.ID) }
+		road.knownDown = func() bool { return a.reachTold(h.ID) }
 	}
 	if stops != nil {
 		road.neverRan = stops.neverRan
@@ -253,7 +253,10 @@ type termRoad struct {
 const keptSizeWait = 250 * time.Millisecond
 
 func (a *App) keptTerminal(road termRoad, cols, rows int, create func(ctx context.Context, api remenv.API, screen io.Writer, cols, rows int) (string, error), kept func(id string), link linkSaid) *term.Session {
-	s, _ := a.keptTerminalOr(road, cols, rows, create, kept, link)
+	s, err := a.keptTerminalOr(road, cols, rows, create, kept, link)
+	if err != nil {
+		a.lookDidntStart(road.pane, err)
+	}
 	return s
 }
 
@@ -907,7 +910,7 @@ func (a *App) closeRemEnvPaneTermOn(h core.RemEnv, paneID core.ID) (ended func()
 		return func() {}
 	}
 	_, kept := a.State.RemEnv(h.ID)
-	if kept && a.reachKnownDown(h.ID) {
+	if kept && a.reachTold(h.ID) {
 		a.reachCloseLater(h, pt.term)
 		return func() {}
 	}

@@ -511,11 +511,20 @@ func AllSpacesFoldItems(u *WindowView) []menus.MenuItem {
 			anyOpen = true
 		}
 	}
+	foldedWhy, openWhy, none := "", "", ""
+	switch {
+	case len(spaces) == 0:
+		none = uiview.NoSpaceWhy
+	case !anyOpen:
+		foldedWhy = "Every space is folded already"
+	case !anyFolded:
+		openWhy = "Every space is open already"
+	}
 	return []menus.MenuItem{
-		{Id: "spaces-fold-all", Label: "Collapse All Spaces", Hint: u.Hint(keymap.CollapseAll), Of: keymap.CollapseAll, Disabled: !anyOpen, Action: func() {
+		{Id: "spaces-fold-all", Label: "Collapse All Spaces", Hint: u.Hint(keymap.CollapseAll), Of: keymap.CollapseAll, Disabled: !anyOpen, Line: none, Why: foldedWhy, Action: func() {
 			u.Sink().Push(core.SetSpacesCollapsed{Collapsed: true})
 		}},
-		{Id: "spaces-open-all", Label: "Expand All Spaces", Hint: u.Hint(keymap.ExpandAll), Of: keymap.ExpandAll, Disabled: !anyFolded, Action: func() {
+		{Id: "spaces-open-all", Label: "Expand All Spaces", Hint: u.Hint(keymap.ExpandAll), Of: keymap.ExpandAll, Disabled: !anyFolded, Line: none, Why: openWhy, Action: func() {
 			u.Sink().Push(core.SetSpacesCollapsed{Collapsed: false})
 		}},
 	}
@@ -757,7 +766,7 @@ func (v *SpacesView) layoutWorktreeRow(u *WindowView, gtx layout.Context, r uivi
 								return layout.Inset{Right: theme.PadSmall}.Layout(gtx, kit.LabelledBox(kind+"-spinner:"+name, u.Loader(theme.StatusColor(core.Working), uiview.LoaderSmall)))
 							})
 							if running && st.pushTip.Showing(gtx.Now) && u.Modal() == "" {
-								u.TooltipBox(gtx, "tooltip:"+kind+":"+name, dims.Size, kit.TipRight, 360, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, PushLine(op, gtx.Now)).Layout)
+								u.TooltipBox(gtx, "tooltip:"+kind+":"+name, dims.Size, kit.TipRight, 360, u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.Text, PushLine(op, gtx.Now)).Layout)
 							}
 							return dims
 						}),
@@ -1254,6 +1263,7 @@ const (
 	underHold
 	underFrom
 	underTrouble
+	underStuck
 )
 
 func (u *WindowView) agentUnderKind(ag *core.Agent, shown core.Status, said agentSaid) (agentUnder, core.RowUnder) {
@@ -1263,7 +1273,7 @@ func (u *WindowView) agentUnderKind(ag *core.Agent, shown core.Status, said agen
 
 var underKinds = map[core.UnderKind]agentUnder{core.UnderNone: underNone, core.UnderWait: underWait,
 	core.UnderPreparing: underPreparing, core.UnderAccount: underAccount, core.UnderSaid: underSaid, core.UnderHold: underHold, core.UnderFrom: underFrom,
-	core.UnderTrouble: underTrouble}
+	core.UnderTrouble: underTrouble, core.UnderStuck: underStuck}
 
 func (u *WindowView) accountWords(ag *core.Agent) string {
 	if len(u.State().Settings.Accounts) == 0 && len(u.State().AccountUsage) == 0 {
@@ -1284,6 +1294,8 @@ func (u *WindowView) drawUnder(gtx layout.Context, ag *core.Agent, kind agentUnd
 	switch kind {
 	case underWait:
 		return u.agentWaitLine(gtx, ag, under.Wait, tip)
+	case underStuck:
+		return u.agentLineIn(gtx, ag, under.Word, theme.StatusColor(core.Blocked))
 	case underPreparing:
 		return u.agentPreparingLine(gtx, ag, under.Text)
 	case underAccount:
@@ -1445,7 +1457,7 @@ func (d *agentLinesDraw) title(u *WindowView, gtx layout.Context) layout.Dimensi
 						return layout.Dimensions{}
 					}
 					return layout.Inset{Left: theme.PadSmall}.Layout(gtx, kit.LabelledBox("agent-picked:"+string(ag.ID),
-						u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextFaint, word).Layout))
+						u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, word).Layout))
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					dims, whole := u.agentPlace(gtx, a.r, a.space, st.agentIDsOf(ag.ID).place)
@@ -1996,7 +2008,7 @@ func (v *SpacesView) comingRow(u *WindowView, gtx layout.Context, st *RowState, 
 				return layout.Inset{Right: theme.PadSmall}.Layout(gtx, kit.LabelledBox("create-spinner:"+name, u.Loader(theme.StatusColor(core.Working), uiview.LoaderSmall)))
 			})
 			if st.pushTip.Showing(gtx.Now) && u.Modal() == "" {
-				u.TooltipBox(gtx, "tooltip:create:"+name, dims.Size, kit.TipRight, 360, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, PushLine(n, gtx.Now)).Layout)
+				u.TooltipBox(gtx, "tooltip:create:"+name, dims.Size, kit.TipRight, 360, u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.Text, PushLine(n, gtx.Now)).Layout)
 			}
 			return dims
 		}),
@@ -2090,7 +2102,8 @@ func (v *SpacesView) scratchRowBody(u *WindowView, gtx layout.Context, st *RowSt
 const interruptedSecondLine unit.Dp = 16
 
 func (v *AgentsView) interruptedLine(u *WindowView, gtx layout.Context) layout.Dimensions {
-	total, left := 0, 0
+	total, left, off := 0, 0, ""
+	var resumes []*core.Agent
 	by := ": Bento's daemon stopped"
 	agents := u.State().Agents
 	for i := range agents {
@@ -2112,12 +2125,17 @@ func (v *AgentsView) interruptedLine(u *WindowView, gtx layout.Context) layout.D
 		}
 		if !ag.Resuming {
 			left++
+			if why := u.State().ResumeOff(ag); why == "" {
+				resumes = append(resumes, ag)
+			} else if off == "" {
+				off = why
+			}
 		}
 	}
 	if total == 0 {
 		return layout.Dimensions{}
 	}
-	if left > 0 && v.resumeAll.Clicked(gtx) {
+	if len(resumes) > 0 && v.resumeAll.Clicked(gtx) {
 		u.Sink().Push(core.ResumeInterrupted{})
 	}
 	if left > 0 && v.markAllIdle.Clicked(gtx) {
@@ -2132,11 +2150,14 @@ func (v *AgentsView) interruptedLine(u *WindowView, gtx layout.Context) layout.D
 			if left == 0 {
 				return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "resuming…").Layout(gtx)
 			}
+			if len(resumes) == 0 {
+				return u.SmallDisabledButton(gtx, "agents:resume-all", "Resume All", off)
+			}
 			dims := u.HoverArea(gtx, &v.resumeAllTip, func(gtx layout.Context) layout.Dimensions {
 				return u.SmallButton(gtx, &v.resumeAll, "agents:resume-all", "Resume All", true)
 			})
 			if v.resumeAllTip.Showing(gtx.Now) && u.Modal() == "" {
-				u.TooltipBox(gtx, "tooltip:agents-resume-all", dims.Size, kit.TipBelow, 280, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, u.ResumeTip()+" of each").Layout)
+				u.TooltipBox(gtx, "tooltip:agents-resume-all", dims.Size, kit.TipBelow, 280, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, uiview.UpperFirst(u.State().ResumeAllSays(resumes))).Layout)
 			}
 			return dims
 		}),

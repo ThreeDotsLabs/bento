@@ -140,6 +140,13 @@ func (a *App) tokenWords(src forge.TokenSource) string {
 	return "bento's sign-in"
 }
 
+func (a *App) tokenSentence(src forge.TokenSource) string {
+	if src == forge.SourceEnv {
+		return "The GitHub token in " + a.tokenWords(src)
+	}
+	return a.tokenWords(src)
+}
+
 func (a *App) star(now time.Time) {
 	auth := a.GitHubAuth()
 	c, ok := a.starClient(a.currentToken())
@@ -160,9 +167,9 @@ func (a *App) star(now time.Time) {
 					Kind: core.StarDoneKind, Title: "Starred bento as @" + auth.Login, Info: true, Until: now.Add(DoneNoticeFor),
 					Actions: []core.NoticeAction{{Label: "Undo", Cmd: core.UnstarBento{}}}}})
 			case errors.Is(err, forge.ErrUnauthorized):
-				a.apply(now, core.OpenStarPage{}, core.AddNotice{Notice: starLine(a.tokenWords(auth.Source)+" has expired, so the page opened in your browser", now)})
+				a.apply(now, core.OpenStarPage{}, core.AddNotice{Notice: starLine(a.tokenSentence(auth.Source)+" has expired, so the page opened in your browser", now)})
 			case errors.As(err, &fe) && fe.Status == 403:
-				a.apply(now, core.OpenStarPage{}, core.AddNotice{Notice: starLine(a.tokenWords(auth.Source)+" can't star repositories, so the page opened in your browser", now)})
+				a.apply(now, core.OpenStarPage{}, core.AddNotice{Notice: starLine(a.tokenSentence(auth.Source)+" can't star repositories, so the page opened in your browser", now)})
 			default:
 				a.apply(now, core.AddNotice{Notice: core.Notice{Kind: core.StarDoneKind, Title: "Couldn't reach GitHub",
 					Body:  "Nothing was starred on " + core.StarRepo + ". Retry when you're online; Help › Star bento on GitHub… stays.",

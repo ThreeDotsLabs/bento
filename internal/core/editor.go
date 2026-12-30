@@ -136,6 +136,7 @@ func (p Pane) WrapsIn(s EditorSettings) bool {
 
 const (
 	MDRendered = "rendered"
+	MDLive     = "live"
 	MDSplit    = "split"
 	MDSource   = "source"
 )
@@ -215,7 +216,7 @@ func (s *EditorSettings) markdownReading() error {
 	return nil
 }
 
-var MDViews = []string{MDSource, MDSplit, MDRendered}
+var MDViews = []string{MDSource, MDSplit, MDLive, MDRendered}
 
 func (s EditorSettings) MarkdownOpensIn() string {
 	if s.MarkdownView == "" {
@@ -423,9 +424,9 @@ func (a *applier) applyEditor(cmd Command) error {
 		return a.navJump(c)
 	case SetEditorView:
 		switch c.View {
-		case MDSource, MDSplit, MDRendered:
+		case MDSource, MDSplit, MDLive, MDRendered:
 		default:
-			return ValidationError{fmt.Sprintf("editor view %q: want source, split or rendered", c.View)}
+			return ValidationError{fmt.Sprintf("editor view %q: want source, split, live or rendered", c.View)}
 		}
 		_, _, pane, ok := a.s.Pane(c.PaneID)
 		if !ok || pane.Kind != PaneEditor {

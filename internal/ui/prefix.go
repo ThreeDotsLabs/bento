@@ -121,15 +121,22 @@ func (u *UI) lastPane() {
 	}
 }
 
-func (u *UI) sendPrefix() {
+func (u *UI) prefixTerminal() uiview.Terminal {
 	tab, ok := u.state.ActiveTab()
 	if u.focusArea == uiview.AreaTerminal {
 		tab, ok = u.state.TerminalTabActive()
 	}
-	if !ok || len(tab.Panes) == 0 {
-		return
+	if !ok || len(tab.Panes) == 0 || u.shells == nil {
+		return nil
 	}
-	if t := u.shells(tab.Active().ID); t != nil {
+	if p := tab.Active(); core.Splittable(p.Kind) {
+		return u.shells(p.ID)
+	}
+	return nil
+}
+
+func (u *UI) sendPrefix() {
+	if t := u.prefixTerminal(); t != nil {
 		uiview.SendPrefixTo(u.Km(), t)
 	}
 }

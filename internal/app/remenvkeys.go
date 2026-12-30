@@ -310,7 +310,7 @@ func (a *App) HandOverRemEnvKey(id, account core.ID) {
 	a.background(func() {
 		defer cancel()
 		err := func() error {
-			api, release, err := a.remEnvAPI(h)
+			api, release, err := a.remEnvAPIAsked(h)
 			if err != nil {
 				return err
 			}
@@ -359,7 +359,7 @@ func (a *App) TakeBackRemEnvKey(id, account core.ID) {
 		var err error
 		revoked := false
 		if h.Revision != 0 {
-			api, release, aerr := a.remEnvAPI(h)
+			api, release, aerr := a.remEnvAPIAsked(h)
 			if err = aerr; err == nil {
 				revoked, err = api.ForgetKey(ctx, remEnvKeyID(account))
 				release()

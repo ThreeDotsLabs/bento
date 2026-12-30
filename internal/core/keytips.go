@@ -30,6 +30,7 @@ func (a *applier) setKeysAs(c SetKeysAs) error {
 
 func (a *applier) setKeyTips(c SetKeyTips) error {
 	a.s.Settings.KeyTipsOff = !c.On
+	a.ownSwitchMoved(SuggestKeyTip)
 	a.emit(SettingsChanged{})
 	if !c.FromTip || c.On {
 		return nil

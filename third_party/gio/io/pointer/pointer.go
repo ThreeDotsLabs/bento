@@ -41,6 +41,10 @@ type Event struct {
 	// Modifiers is the set of active modifiers when
 	// the mouse button was pressed.
 	Modifiers key.Modifiers
+	// Still says a Move that brought the pointer to no other place in
+	// the window: where it was already, or the first the window hears
+	// of it (bento: BENTO.md, A Move that moved nothing).
+	Still bool
 }
 
 // PassOp sets the pass-through mode. InputOps added while the pass-through

@@ -31,6 +31,7 @@ type relayHand struct {
 	Told     []handHook                `json:"told,omitempty"`
 	Dropped  int                       `json:"dropped,omitempty"`
 	Desk     *deskHand                 `json:"desk,omitempty"`
+	Lid      *lidHand                  `json:"lid,omitempty"`
 	Live     *int                      `json:"live,omitempty"`
 	Cut      []string                  `json:"cut,omitempty"`
 	Services []helper.KeptService      `json:"services,omitempty"`
@@ -230,6 +231,7 @@ func (r *relay) freeze(successor bool) (remenvserver.Frozen, error) {
 	if r.desk != nil {
 		st.Desk = r.desk.hand()
 	}
+	st.Lid = r.lid.hand()
 	for _, kh := range r.told.Hooks() {
 		if hook, ok := maskHook(kh.Raw, byToken); ok {
 			st.Told = append(st.Told, hook)
@@ -320,7 +322,7 @@ func resumeRelay(state, secrets []byte, kept map[string][]byte) (*relay, error) 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.told.Drop(st.Dropped)
-	r.handedDesk = st.Desk
+	r.handedDesk, r.handedLid = st.Desk, st.Lid
 	r.since = st.Since
 	r.cut = st.Cut
 	r.services = st.Services

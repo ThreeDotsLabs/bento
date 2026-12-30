@@ -432,7 +432,7 @@ func (ToggleZoom) isCommand()  {}
 func (s *State) tabOfPane(paneID ID) (*Space, *Worktree, *Tab) {
 	at, ok := s.idxPane(paneID)
 	if !ok {
-		return nil, nil, nil
+		return s.tryTabOfPane(paneID)
 	}
 	wt := &s.Spaces[at.sp].Worktrees[at.wt]
 	return &s.Spaces[at.sp], wt, &wt.Tabs[at.tab]
@@ -553,6 +553,8 @@ func (a *applier) closePane(c ClosePane) error {
 		return NotFoundError{"pane", c.PaneID}
 	}
 	exited := a.exitedOf(c)
+	a.exit = exited
+	defer func() { a.exit = nil }()
 	if len(t.Panes) <= 1 {
 		id := t.ID
 		if err := a.closeTabsOf(h, func(x Tab) bool { return x.ID == id }, c.Now); err != nil {
@@ -576,7 +578,7 @@ func (a *applier) closePane(c ClosePane) error {
 	entry.TabID = a.s.newID("tab")
 	entry.FromTabID, entry.LayoutPath, entry.SplitDir, entry.SplitRatio = t.ID, was.path, was.dir, was.ratio
 	ev := PaneClosed{TabID: t.ID, PaneID: pane.ID, AgentID: pane.AgentID}
-	closed := closedTab{tab: Tab{ID: entry.TabID, Title: entry.Title}, agent: entry.Kind == PaneAgent}
+	closed := closedTab{tab: Tab{ID: entry.TabID, Title: entry.Title}, agent: entry.Kind == PaneAgent, pane: true}
 	if grace > 0 {
 		entry.ParkedUntil = a.now.Add(grace)
 		ev.Parked = true
@@ -592,6 +594,12 @@ func (a *applier) closePane(c ClosePane) error {
 		}
 	}
 	a.keepCardNames(t, pane.ID)
+	if !movesAway(&pane) {
+		of := func(ag Agent) bool { return ag.PaneID == pane.ID }
+		closed.waited = a.waitedFor(of)
+		a.tasksToDraft(of)
+		a.commentsToBatch(of)
+	}
 	a.removeAgents(func(ag Agent) bool { return ag.PaneID == pane.ID })
 
 	if active, _ := t.ActivePane(); active.ID == pane.ID {
@@ -615,6 +623,8 @@ func (a *applier) closePane(c ClosePane) error {
 	a.emit(ev)
 	if ev.Parked {
 		a.closeBalloon(h, []closedTab{closed}, entry.ParkedUntil, 1)
+	} else {
+		a.sayWent(h, entry.Title, "the pane", closed.waited)
 	}
 	a.exitBalloon(h, entry.TabID, exited)
 	a.retitle(t)

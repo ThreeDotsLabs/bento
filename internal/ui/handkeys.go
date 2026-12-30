@@ -9,39 +9,36 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 )
 
-func (u *UI) pressEntry(items []menus.MenuItem, id, name, why string) {
+func pressEntry(items []menus.MenuItem, id, name, why string) (run func(), no core.Notice) {
 	if it, ok := menus.Find(items, id); ok && !it.Disabled && it.Action != nil {
-		it.Action()
-		return
+		return it.Action, core.Notice{}
 	}
-	u.sink.Push(core.AddNotice{Notice: core.Notice{Title: name, Body: why}})
+	return nil, core.Notice{Title: name, Body: why}
 }
 
-func (u *UI) commitGitKey(a keymap.Action, wt core.Worktree) {
+func (u *UI) commitGitKey(a keymap.Action, wt core.Worktree) (run func(), no core.Notice) {
 	files := u.SelectedCommitFiles(wt)
 	switch a {
 	case keymap.AddToGit:
-		u.pressEntry(u.GitItems(wt, "", files), "add-to-git", "Add to Git", "No unversioned file selected in the Commit tree")
+		return pressEntry(u.GitItems(wt, "", files), "add-to-git", "Add to Git", "No unversioned file selected in the Commit tree")
 	case keymap.KeepOnDisk:
-		u.pressEntry(u.GitItems(wt, "", files), "keep-on-disk", "Keep on Disk", "No new file selected in the Commit tree: Keep on Disk only applies to files added to Git.")
-	case keymap.AddToGitignore, keymap.IgnoreForMe:
-		var paths []string
-		for _, f := range files {
-			if f.Kind == gitdiff.Untracked {
-				paths = append(paths, f.Path)
-			}
-		}
-		id, name := "add-to-gitignore", "Add to .gitignore"
-		if a == keymap.IgnoreForMe {
-			id, name = "ignore-for-me", "Ignore for Me"
-		}
-		why := "No unversioned file selected in the Commit tree: only a file git doesn't track yet is ignored"
-		if len(paths) == 0 {
-			u.sink.Push(core.AddNotice{Notice: core.Notice{Title: name, Body: why}})
-			return
-		}
-		u.pressEntry(u.IgnoreItems(wt, paths), id, name, why)
+		return pressEntry(u.GitItems(wt, "", files), "keep-on-disk", "Keep on Disk", "No new file selected in the Commit tree: Keep on Disk only applies to files added to Git.")
 	}
+	var paths []string
+	for _, f := range files {
+		if f.Kind == gitdiff.Untracked {
+			paths = append(paths, f.Path)
+		}
+	}
+	id, name := "add-to-gitignore", "Add to .gitignore"
+	if a == keymap.IgnoreForMe {
+		id, name = "ignore-for-me", "Ignore for Me"
+	}
+	var items []menus.MenuItem
+	if len(paths) > 0 {
+		items = u.IgnoreItems(wt, paths)
+	}
+	return pressEntry(items, id, name, "No unversioned file selected in the Commit tree: only a file git doesn't track yet is ignored")
 }
 
 func (u *UI) MoveToAccountItem(ag core.Agent) menus.MenuItem {
@@ -61,29 +58,34 @@ func (u *UI) MoveToAccountItem(ag core.Agent) menus.MenuItem {
 	return item
 }
 
-func (u *UI) moveToAccountKey() {
+func (u *UI) moveToAccountKey() (run func(), no core.Notice) {
+	const name = "Move to Account"
+	if len(u.SelectedAgents()) > 0 {
+		return func() { u.OpenSelectionAccounts() }, core.Notice{}
+	}
 	ag, _, ok := u.ActiveAgent()
 	if !ok {
-		u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "Move to Account", Body: "No agent in view: open an agent's tab first"}})
-		return
+		return nil, core.Notice{Title: name, Body: NoAgentInView}
 	}
 	item := u.MoveToAccountItem(ag)
-	u.pressEntry([]menus.MenuItem{item}, item.Id, "Move to Account", item.Line)
+	return pressEntry([]menus.MenuItem{item}, item.Id, name, item.Line)
 }
 
-func (u *UI) removeWhenMergedKey(sp core.Space, wt core.Worktree) {
-	if w := wt.RemoveOnMerge; w != nil {
-		u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "Remove When Merged", Body: wt.DisplayName() + " goes when " + w.WaitWords() + " already: Keep It in its menu calls it off"}})
-		return
+func (u *UI) removeWhenMergedKey(sp core.Space, wt core.Worktree) (run func(), no core.Notice) {
+	const name = "Remove When Merged"
+	switch w := wt.RemoveOnMerge; {
+	case wt.Removing:
+		return nil, core.Notice{Title: name, Body: beingRemoved(wt)}
+	case w != nil:
+		return nil, core.Notice{Title: name, Body: wt.DisplayName() + " goes when " + w.WaitWords() + " already: Keep It in its menu calls it off"}
 	}
 	item := u.RemoveWhenMergedItem(sp, wt)
-	u.pressEntry([]menus.MenuItem{item}, item.Id, "Remove When Merged", item.Line)
+	return pressEntry([]menus.MenuItem{item}, item.Id, name, item.Line)
 }
 
-func (u *UI) updateKey(a keymap.Action, sp core.Space, wt core.Worktree) {
+func (u *UI) updateKey(a keymap.Action, sp core.Space, wt core.Worktree) (run func(), no core.Notice) {
 	if a == keymap.Update {
-		u.updateRowKey(sp, wt)
-		return
+		return u.updateRowKey(sp, wt)
 	}
 	fb, _ := u.FreshnessOf(wt.ID)
 	byKey := map[keymap.Action]struct{ id, name, why string }{
@@ -99,23 +101,21 @@ func (u *UI) updateKey(a keymap.Action, sp core.Space, wt core.Worktree) {
 		}
 		byKey.why = cmp.Or(remEnvWhy, it.Line, byKey.why)
 	}
-	u.pressEntry(items, byKey.id, byKey.name, byKey.why)
+	return pressEntry(items, byKey.id, byKey.name, byKey.why)
 }
 
-func (u *UI) updateRowKey(sp core.Space, wt core.Worktree) {
+func (u *UI) updateRowKey(sp core.Space, wt core.Worktree) (run func(), no core.Notice) {
+	unread := core.Notice{Title: "Update from Main", Body: "bento reads no freshness for this window"}
 	if sel := u.SelectedWorktrees(); len(sel) > 0 {
 		item, ok := u.SelectionUpdateItem(sel)
 		if !ok {
-			u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "Update from Main", Body: "bento reads no freshness for this window"}})
-			return
+			return nil, unread
 		}
-		u.pressEntry([]menus.MenuItem{item}, item.Id, item.Label, "Nothing to update: "+item.Hint)
-		return
+		return pressEntry([]menus.MenuItem{item}, item.Id, item.Label, "Nothing to update: "+item.Hint)
 	}
 	if u.fresh == nil {
-		u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "Update from Main", Body: "bento reads no freshness for this window"}})
-		return
+		return nil, unread
 	}
 	item := u.updateItem(sp, wt)
-	u.pressEntry([]menus.MenuItem{item}, item.Id, item.Label, item.Line)
+	return pressEntry([]menus.MenuItem{item}, item.Id, item.Label, item.Line)
 }

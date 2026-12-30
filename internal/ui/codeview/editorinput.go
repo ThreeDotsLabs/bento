@@ -35,6 +35,7 @@ func (v *EditorPane) handleInput(u *CodeView, gtx layout.Context, st *EditorStat
 		gtx.Execute(clipboard.ReadCmd{Tag: tag})
 	}
 	mods := key.ModCtrl | key.ModAlt | key.ModShift | key.ModSuper | key.ModCommand
+	u.StartPointed(&st.hand)
 	for {
 		ev, ok := gtx.Event(
 			key.FocusFilter{Target: tag},
@@ -70,6 +71,10 @@ func (v *EditorPane) handleInput(u *CodeView, gtx layout.Context, st *EditorStat
 			if st.locked() {
 				continue
 			}
+			if st.liveOn() {
+				v.liveType(u, st, e.Text, gtx.Now)
+				continue
+			}
 			if st.Rendered {
 				v.readOnlyNudge(u, st)
 				continue
@@ -81,6 +86,9 @@ func (v *EditorPane) handleInput(u *CodeView, gtx layout.Context, st *EditorStat
 			v.typeText(u, st, e.Text, gtx.Now)
 		case key.Event:
 			u.SeenKey(e)
+			if st.liveOn() {
+				st.live.seenKey(gtx, e)
+			}
 			if e.State != key.Press {
 				if e.Name == key.NameAlt {
 					v.altArmed = false
@@ -95,11 +103,13 @@ func (v *EditorPane) handleInput(u *CodeView, gtx layout.Context, st *EditorStat
 			st.plus.over = false
 			v.handleKey(u, gtx, st, wt, e)
 		case transfer.DataEvent:
-			if st.Rendered || st.locked() {
+			if st.Rendered && !st.liveOn() || st.locked() {
 				continue
 			}
 			if b, err := io.ReadAll(e.Open()); err == nil {
-				if !v.vimPasted(u, gtx, st, string(b)) {
+				if st.liveOn() {
+					v.livePaste(u, st, string(b), gtx.Now)
+				} else if !v.vimPasted(u, gtx, st, string(b)) {
 					v.paste(u, st, string(b), gtx.Now)
 				}
 			}
@@ -130,6 +140,10 @@ func (v *EditorPane) handleKey(u *CodeView, gtx layout.Context, st *EditorState,
 		if a, ok := u.MatchInText(e, EditorScopes(st)...); !ok || a != keymap.EditorShowDocs {
 			st.closeDocs()
 		}
+	}
+	if st.liveOn() {
+		v.handleLiveKey(u, gtx, st, wt, e)
+		return
 	}
 	if st.Rendered {
 		v.handleRenderedKey(u, gtx, st, wt, e)
@@ -241,13 +255,7 @@ func (v *EditorPane) handleKey(u *CodeView, gtx layout.Context, st *EditorState,
 			v.newline(u, st, gtx.Now)
 		}
 	case key.NameTab:
-		if shift {
-			v.indent(u, st, -1, gtx.Now)
-		} else if v.anyRangeSelected(st) || v.mdSmartLists(u, st) && mdAllInItems(st.Buf, st.Sels) {
-			v.indent(u, st, 1, gtx.Now)
-		} else {
-			v.insert(u, st, "\t", gtx.Now)
-		}
+		v.tab(u, st, shift, gtx.Now)
 	case key.NameEscape:
 		v.escape(u, gtx, st)
 	case "Z":
@@ -288,7 +296,13 @@ func (v *EditorPane) RunAction(u *CodeView, gtx layout.Context, st *EditorState,
 		v.sayBlocked(u, st, a)
 		return true
 	}
-	docSide := st.docFocused && st.Doc != nil && u.mdView(st) == core.MDSplit
+	if st.liveOn() && v.liveAction(u, gtx, st, a) {
+		return true
+	}
+	if st.Rendered && !st.liveOn() && v.needsSource(st, a) {
+		return true
+	}
+	docSide := u.zoomsReading(st)
 	switch a {
 	case keymap.EditCopy:
 		if docSide {
@@ -325,6 +339,9 @@ func (v *EditorPane) RunAction(u *CodeView, gtx layout.Context, st *EditorState,
 	case keymap.EditorFindPrev:
 		v.stepFind(u, gtx, st, -1)
 	case keymap.EditorGotoLine:
+		if st.Rendered {
+			u.setMDView(st, st.sourceLayout())
+		}
 		u.OpenGotoLine()
 	case keymap.EditorZoomIn:
 		u.zoom(docSide, 1)
@@ -354,6 +371,10 @@ func (v *EditorPane) RunAction(u *CodeView, gtx layout.Context, st *EditorState,
 	case keymap.EditorShrinkSel:
 		v.shrinkSelection(st)
 	case keymap.EditorCommentLines:
+		if st.Rendered {
+			st.Doc.commentOnMDHover(u, wt)
+			return true
+		}
 		u.commentOnEditorLines(st, wt)
 	case keymap.EditorShowDocs:
 		v.showDocs(u, st)
@@ -362,15 +383,15 @@ func (v *EditorPane) RunAction(u *CodeView, gtx layout.Context, st *EditorState,
 	case keymap.EditorReformatFile:
 		v.reformat(u, st, true)
 	case keymap.EditorRollbackLines:
-		if !st.Rendered {
-			v.rollbackHere(u, st, now)
-		}
+		v.rollbackHere(u, st, now)
 	case keymap.EditorAnnotate:
 		v.toggleBlame(u, st)
-	case keymap.EditorNextChange:
-		v.stepChange(gtx, st, 1)
-	case keymap.EditorPrevChange:
-		v.stepChange(gtx, st, -1)
+	case keymap.EditorNextChange, keymap.EditorPrevChange:
+		dir := 1
+		if a == keymap.EditorPrevChange {
+			dir = -1
+		}
+		v.stepChange(gtx, st, dir)
 	case keymap.EditorDeclaration:
 		v.navigate(u, st, lang.Definition, st.Caret(), false)
 	case keymap.EditorImplementation:
@@ -394,6 +415,17 @@ func (v *EditorPane) RunAction(u *CodeView, gtx layout.Context, st *EditorState,
 			return true
 		}
 		v.markdownStyle(u, st, a, now)
+	case keymap.MarkdownCopyPlain:
+		if !IsMarkdownPath(st.Path) {
+			return true
+		}
+		if docSide || st.Rendered {
+			if st.Doc != nil && st.Doc.MdSelectedText() != "" {
+				u.SetPendingCopy(st.Doc.MdSelectedText())
+			}
+			return true
+		}
+		v.copyPlain(u, st)
 	case keymap.MarkdownTask:
 		if docSide || !IsMarkdownPath(st.Path) || st.Buf == nil {
 			return true
@@ -415,6 +447,13 @@ func EditorScopes(st *EditorState) []keymap.Scope {
 
 func (v *EditorPane) escNext(u *CodeView, st *EditorState) EscStep {
 	switch {
+	case st.liveOn():
+		switch {
+		case st.Find.Open:
+			return EscFind
+		case st.LiveSelection() && v.anyRangeSelected(st):
+			return EscSelection
+		}
 	case st.Rendered:
 		if st.Doc != nil && st.Doc.Md.TextSel.On {
 			return EscSelection
@@ -543,6 +582,9 @@ func (st *EditorState) setSelections(sels []buffer.Selection) {
 }
 
 func (st *EditorState) SelectAll() {
+	if st.liveOn() {
+		st.live.placed = true
+	}
 	st.Sels = []buffer.Selection{{Anchor: buffer.Pos{}, Head: st.Buf.EndPos(), Goal: -1}}
 	st.Primary = 0
 }
@@ -903,6 +945,17 @@ func (v *EditorPane) paste(u *CodeView, st *EditorState, text string, now time.T
 	st.Buf.BreakUndo()
 }
 
+func (v *EditorPane) tab(u *CodeView, st *EditorState, back bool, now time.Time) {
+	switch {
+	case back:
+		v.indent(u, st, -1, now)
+	case v.anyRangeSelected(st), v.mdSmartLists(u, st) && mdAllInItems(st.Buf, st.Sels):
+		v.indent(u, st, 1, now)
+	default:
+		v.insert(u, st, "\t", now)
+	}
+}
+
 func (v *EditorPane) newline(u *CodeView, st *EditorState, now time.Time) {
 	edits := make([]buffer.Edit, len(st.Sels))
 	var inList []bool
@@ -1161,6 +1214,13 @@ func (v *EditorPane) moveLines(u *CodeView, st *EditorState, dir int, now time.T
 	v.applyEdits(u, st, []buffer.Edit{edit}, buffer.KindOther, now)
 	s.Anchor.Line += dir
 	s.Head.Line += dir
+	end := st.Buf.EndPos()
+	if end.Less(s.Anchor) {
+		s.Anchor = end
+	}
+	if end.Less(s.Head) {
+		s.Head = end
+	}
 	st.setSelections([]buffer.Selection{s})
 	st.Buf.SetSelectionsAfter(st.Sels)
 }
@@ -1337,6 +1397,9 @@ func (v *EditorPane) Copy(u *CodeView, st *EditorState) {
 	if st.Buf == nil {
 		return
 	}
+	if st.LiveSelection() {
+		st.live.ready()
+	}
 	if t := v.selectedText(st); t != "" {
 		u.SetPendingCopy(t)
 	}
@@ -1504,10 +1567,12 @@ func (st *EditorState) ladderPos() buffer.Pos {
 }
 
 func (v *EditorPane) handlePointer(u *CodeView, gtx layout.Context, st *EditorState, e pointer.Event) {
+	if u.PointedBy(gtx, &st.Tag, &st.hand, e) {
+		st.pointerMoved(e.Position.Round(), gtx.Now)
+	}
 	switch e.Kind {
 	case pointer.Move, pointer.Enter:
 		st.plusMoved(e.Position.Round())
-		st.pointerMoved(e.Position.Round(), gtx.Now)
 	case pointer.Leave:
 		st.probe.on = false
 		st.plus.over = false

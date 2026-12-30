@@ -94,13 +94,14 @@ var newSpaceChoose = [...]func(*reportpb.Usage){
 func (u *SettingsView) countNewSpaceChoose(end uiview.ChooseEnd) { u.CountUse(newSpaceChoose[end]) }
 
 func newSpaceUntouched(d SettingsDialog) bool {
-	if d.PathField().Text() != newSpacePrefill || strings.TrimSpace(d.NameField().Text()) != "" {
+	dr := d.Draft()
+	if strings.TrimSpace(d.PathField().Text()) != "" || strings.TrimSpace(d.NameField().Text()) != "" {
 		return false
 	}
-	if dr := d.Draft(); dr != nil && (dr.picked || dr.link != "") {
+	if dr != nil && (dr.picked || dr.link != "") {
 		return false
 	}
-	return !d.Agent().edited()
+	return !d.Agent().edited() || dr != nil && dr.agentRan != ""
 }
 
 func (u *SettingsView) conciergeOpened(way func(*reportpb.Usage)) {

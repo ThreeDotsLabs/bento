@@ -124,6 +124,7 @@ var Policy = map[string]Rule{
 	"stop_forwarding":    atOnce(ReachOwn),
 	"sleep_agents":       atOnce(ReachOwn),
 	"request_mcp_server": atOnce(ReachOwn),
+	"check_sandbox":      atOnce(ReachSeen),
 
 	"request_approval": ownedCard,
 	"withdraw_card":    ownedCard,

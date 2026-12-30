@@ -39,10 +39,15 @@ func (u *UI) keysIntroWords() (body string, buttons []core.NoticeAction) {
 
 func (u *UI) keysIntroNotice() core.Notice {
 	body, buttons := u.keysIntroWords()
-	return core.Notice{Kind: core.KeysIntroKind, Title: keysIntroTitle, Body: body, Info: true, NoNotNow: true, Actions: buttons}
+	return core.Notice{Kind: core.KeysIntroKind, Suggestion: core.SuggestKeysIntro, Title: keysIntroTitle, Body: body, Info: true, Line: core.NoticeLinePlain, NoNotNow: true, Actions: buttons}
 }
 
 func (u *UI) keysIntroKnown() bool { return u.KeysHeld }
+
+func (u *UI) keysIntroUsed() bool {
+	t := u.keys.Tally()
+	return slices.ContainsFunc(append([]keymap.Action{keymap.SearchEverywhere}, keysListActions...), func(a keymap.Action) bool { return t.Of(a).Count > 0 })
+}
 
 func (u *UI) knowsKeys(a keymap.Action) {
 	if u.keysIntro.on && (a == keymap.SearchEverywhere || slices.Contains(keysListActions, a)) {
@@ -94,25 +99,27 @@ func (u *UI) keysIntroFrame(gtx layout.Context) {
 		u.WakeAt(due)
 		return
 	}
-	i.asked = true
+	if u.suggestionAhead(gtx.Now, core.SuggestKeysIntro) || !u.suggestionMoment(gtx, core.SuggestKeysIntro) {
+		return
+	}
+	if u.keysIntroUsed() {
+		u.sink.Push(core.KeysIntroSeen{})
+		return
+	}
+	i.asked, u.suggestSent = true, gtx.Now
 	u.sink.Push(core.AddNotice{Notice: u.keysIntroNotice()})
 }
 
-func (u *UI) runKeyAction(a keymap.Action) {
+func (u *UI) RunKeyAction(a keymap.Action) {
 	u.CountAction(a, analytics.Click)
 	switch a {
 	case keymap.SearchEverywhere:
 		u.openSearch()
 	case keymap.KeyboardShortcuts:
 		u.openKeyboardShortcuts()
-	}
-}
-
-func (u *UI) isKeysIntro(id string) bool {
-	for _, n := range u.state.Notices {
-		if n.Kind == core.KeysIntroKind && id == "notice:"+string(n.ID) {
-			return true
+	case keymap.ToggleOverview:
+		if !u.OverviewOpen() {
+			u.ToggleOverview()
 		}
 	}
-	return false
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"path"
+	"slices"
 
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
@@ -49,6 +50,13 @@ func (v *DiffPane) blameRev(u *CodeView, wt core.Worktree) (rev string, byOld, o
 	if v.Pr == 0 && !v.Branch {
 		return "", true, !u.State().Settings.ChangesStaged
 	}
+	if v.branchOnDisk() && v.loose(u, wt) {
+		if v.Listed == core.BranchUncommitted || u.Branches() == nil {
+			return "", true, true
+		}
+		info, ok := u.Branches().BranchInfo(wt.ID)
+		return info.Point.MergeBase, true, ok
+	}
 	heads, has := u.EditorSrc().(diffHeadSource)
 	if !has {
 		return "", false, false
@@ -61,12 +69,48 @@ func (v *DiffPane) blameRev(u *CodeView, wt core.Worktree) (rev string, byOld, o
 	return rev, false, ok
 }
 
-func (v *DiffPane) canBlame(u *CodeView, wt core.Worktree, sel string) bool {
-	_, byOld, ok := v.blameRev(u, wt)
-	if !ok {
+func (v *DiffPane) loose(u *CodeView, wt core.Worktree) bool {
+	if v.Listed == core.BranchUncommitted {
+		return true
+	}
+	if u.Changes() == nil {
 		return false
 	}
-	return !byOld || !u.EditorSrc().Untracked(wt.ID, sel)
+	ch, _ := u.Changes().Changes(wt.ID)
+	return slices.ContainsFunc(ch.Files, func(f gitdiff.File) bool { return f.Path == v.Path || f.OldPath == v.Path })
+}
+
+func (v *DiffPane) canBlame(u *CodeView, wt core.Worktree, sel string) bool {
+	return v.blameWhy(u, wt, sel) == ""
+}
+
+func (v *DiffPane) blameWhy(u *CodeView, wt core.Worktree, sel string) string {
+	_, byOld, ok := v.blameRev(u, wt)
+	switch {
+	case v.Diff.Binary:
+		return "A binary file has no lines to annotate"
+	case !ok && v.doc == nil && v.ownChanges() && u.State().Settings.ChangesStaged:
+		return "The diff shows staged and unstaged changes apart: choose Show Changes in the Commit window's View Options first"
+	case !ok && v.doc == nil && v.Commit == "" && v.scope.All() && (v.Pr != 0 || v.Branch):
+		return "The commits of this diff aren't read yet"
+	case !ok:
+		return "git has no history of what this diff shows"
+	case byOld && u.EditorSrc().Untracked(wt.ID, sel):
+		return notTracked(sel)
+	case byOld && v.branchOnDisk() && newFileDiff(v.Diff):
+		return "The branch added this file: its base has no lines to annotate"
+	}
+	return ""
+}
+
+func noCommitWhy(have, read bool) string {
+	switch {
+	case have:
+		return ""
+	case !read:
+		return "reading the history"
+	}
+	return "not committed yet"
 }
 
 func (v *DiffPane) toggleBlame(u *CodeView) {
@@ -242,12 +286,13 @@ func (v *DiffPane) layoutBlame(u *CodeView, gtx layout.Context, wt core.Worktree
 		})
 	}, func() []menus.MenuItem {
 		c, line, have := commitAt(bv.menuRow)
+		why := noCommitWhy(have, ok)
 		items := []menus.MenuItem{
-			{Id: "blame-show-diff", Label: "Show Commit Diff", Disabled: !have, Action: func() { u.showCommitOf(wt, sel, c, line) }},
-			{Id: "blame-copy-hash", Label: "Copy Commit Hash", Disabled: !have, Action: func() { u.SetPendingCopy(c.Hash) }},
+			menus.MenuItem{Id: "blame-show-diff", Label: "Show Commit Diff", Action: func() { u.showCommitOf(wt, sel, c, line) }}.Unless(why),
+			menus.MenuItem{Id: "blame-copy-hash", Label: "Copy Commit Hash", Action: func() { u.SetPendingCopy(c.Hash) }}.Unless(why),
 		}
 		if u.commitURL(wt, "x") != "" {
-			items = append(items, menus.MenuItem{Id: "blame-open-web", Label: uiview.OpenOn(uiview.WordsOf(u.Pulls(), wt.ID)), Disabled: !have, Action: func() { u.openCommitOnWeb(wt, c.Hash) }})
+			items = append(items, menus.MenuItem{Id: "blame-open-web", Label: uiview.OpenOn(uiview.WordsOf(u.Pulls(), wt.ID)), Action: func() { u.openCommitOnWeb(wt, c.Hash) }}.Unless(why))
 		}
 		return append(items, menus.Separator(), menus.MenuItem{Id: "blame-close", Label: "Close Annotations", Action: func() { bv.on = false }})
 	})

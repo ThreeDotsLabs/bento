@@ -17,7 +17,7 @@ import (
 )
 
 func (u *UI) searchEntry(it search.SearchItem, words []*fuzzy.Filter) uiview.SwitcherEntry {
-	e := uiview.SwitcherEntry{Id: it.Id, Label: it.Title, Detail: it.Detail}
+	e := uiview.SwitcherEntry{Id: it.Id, Label: it.Title, Detail: it.Detail, End: it.Keys}
 	switch it.Kind {
 	case search.SearchTab:
 		if c, ok := it.Cmd.(core.SelectTab); ok {
@@ -27,9 +27,14 @@ func (u *UI) searchEntry(it search.SearchItem, words []*fuzzy.Filter) uiview.Swi
 		}
 	case search.SearchAgent:
 		e.Detail = "agent · " + it.Detail
+		id := core.ID(strings.TrimPrefix(it.Id, "set:agent:"))
 		if c, ok := it.Cmd.(core.FocusAgent); ok {
-			if ag, ok := u.state.Agent(c.ID); ok {
-				e.Dot, e.Status = true, u.state.AgentStatus(&ag)
+			id = c.ID
+		}
+		if ag, ok := u.state.Agent(id); ok {
+			e.Dot, e.Status = true, u.state.AgentStatus(&ag)
+			if _, _, pane, ok := u.state.Pane(ag.PaneID); ok {
+				e.Tile = &uiview.TabTile{Agent: u.tabAgentKind(pane)}
 			}
 		}
 	case search.SearchWorktree:
@@ -52,6 +57,9 @@ func (u *UI) searchEntry(it search.SearchItem, words []*fuzzy.Filter) uiview.Swi
 		e.Strip = func(_ *kit.IconSet, gtx layout.Context, c kit.Colour) layout.Dimensions {
 			return kit.ConciergeMark(gtx, gtx.Constraints.Max.X, c)
 		}
+	}
+	if how, ok := strings.CutPrefix(it.Id, "menu:bell:mute-"); ok && how != "settings" && how != "state" {
+		e.Label, e.Detail = "Mute Notifications "+strings.ToLower(it.Title[:1])+it.Title[1:], ""
 	}
 	if it.Off {
 		e.Dim = true

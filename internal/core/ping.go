@@ -18,7 +18,10 @@ const (
 	PingMute
 	PingShell
 	PingChange
+	PingSlept
 )
+
+const ComputerSleptPingID ID = "computer-slept"
 
 func (k PingKind) String() string {
 	switch k {
@@ -42,6 +45,8 @@ func (k PingKind) String() string {
 		return "shell"
 	case PingChange:
 		return "change"
+	case PingSlept:
+		return "slept"
 	}
 	return "unknown"
 }
@@ -191,6 +196,12 @@ func (a *applier) applyPing(cmd Command) error {
 	case OpenNotificationSettings:
 		a.emit(NotificationSettingsRequested{})
 		return nil
+	case TurnOnNotifications:
+		a.emit(NotificationsTurnOnRequested{})
+		return nil
+	case SetNotifyPermission:
+		a.s.NotifyPermission = c.To
+		return nil
 	}
 	return ErrUnknownCommand
 }
@@ -286,6 +297,32 @@ func (s *State) viewedPing(p Ping, tabID ID, pr PRKey) bool {
 	if p.AgentID == "" {
 		return false
 	}
+	if p.Kind == PingApproval {
+		if card, ok := s.Card(p.CardID); ok && s.ShowsShip(tabID, &card) {
+			return true
+		}
+	}
 	ag := s.agent(p.AgentID)
 	return ag != nil && ag.TabID == tabID && (!p.HoldAsks || !p.At.After(s.SeenSince))
 }
+
+type NotifyPermission uint8
+
+const (
+	NotifyNoQuestion NotifyPermission = iota
+	NotifyNotAsked
+	NotifyDenied
+	NotifyAllowed
+)
+
+type SetNotifyPermission struct{ To NotifyPermission }
+
+type TurnOnNotifications struct{}
+
+const TurnOnNotificationsLabel = "Turn On Notifications"
+
+type NotificationsTurnOnRequested struct{}
+
+func (SetNotifyPermission) isCommand()        {}
+func (TurnOnNotifications) isCommand()        {}
+func (NotificationsTurnOnRequested) isEvent() {}

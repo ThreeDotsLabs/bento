@@ -51,6 +51,7 @@ var (
 	Shadow                     color.NRGBA
 	BlockedTint                color.NRGBA
 	WarnTint                   color.NRGBA
+	InfoTint, InfoEdge         color.NRGBA
 	Caution, CautionInk        color.NRGBA
 	Well, Hair                 color.NRGBA
 
@@ -72,6 +73,7 @@ var (
 	SyntaxFunction                                    color.NRGBA
 	SyntaxType                                        color.NRGBA
 	SyntaxNamespace                                   color.NRGBA
+	Pick, PickText                                    color.NRGBA
 	PROpen                                            color.NRGBA
 	PRMerged                                          color.NRGBA
 	PRDraft                                           color.NRGBA
@@ -105,12 +107,14 @@ type palette struct {
 	text, textDim, textFaint, textOnAccent                   color.NRGBA
 	accent, danger, promptCursor, cursorBlock, textSelection color.NRGBA
 	overlay, shadow, blockedTint, warnTint                   color.NRGBA
+	infoTint, infoEdge                                       color.NRGBA
 	caution, cautionInk, well, hair                          color.NRGBA
 	diffAddBg, diffDelBg, diffAddSoft, diffDelSoft           color.NRGBA
 	diffAddSel, diffAddWord, diffDelWord                     color.NRGBA
 	syntaxText, syntaxKeyword, syntaxString, syntaxComment   color.NRGBA
 	syntaxNumber, syntaxFunction, syntaxType                 color.NRGBA
 	syntaxNamespace                                          color.NRGBA
+	pick, pickText                                           color.NRGBA
 	blocked, working, done, interrupted                      color.NRGBA
 	blockedPeak, donePeak, batchPeak                         color.NRGBA
 	prMerged, prDraft, treeModified, treeAdded, checkWeak    color.NRGBA
@@ -130,11 +134,13 @@ var darkPalette = palette{
 	text: rgb(0xd8dde5), textDim: rgb(0x99a2ae), textFaint: rgb(0x6c7684), textOnAccent: rgb(0x1c1f24),
 	accent: rgb(0x74ade8), danger: rgb(0xe06c75), promptCursor: rgb(0x74ade8), cursorBlock: rgb(0x4a6a94),
 	textSelection: rgb(0x33435a), overlay: color.NRGBA{A: 0x66}, shadow: color.NRGBA{A: 0x12}, blockedTint: rgb(0x2c2325), warnTint: rgb(0x2f2b22),
+	infoTint: rgb(0x232c3a), infoEdge: rgb(0x344459),
 	caution: rgb(0xe5c07b), cautionInk: rgb(0x1c1f24), well: rgb(0x24272d), hair: rgb(0x33373e),
 	diffAddBg: rgb(0x243228), diffDelBg: rgb(0x3a2629), diffAddSoft: rgb(0x1f2a22), diffDelSoft: rgb(0x2d2224),
 	diffAddSel: rgb(0x2b4a36), diffAddWord: rgb(0x346341), diffDelWord: rgb(0x6a3439),
 	syntaxText: rgb(0xbcbec4), syntaxKeyword: rgb(0xc678dd), syntaxString: rgb(0x98c379), syntaxComment: rgb(0x6c7684),
 	syntaxNumber: rgb(0xd19a66), syntaxFunction: rgb(0x61afef), syntaxType: rgb(0xe5c07b), syntaxNamespace: rgb(0x56b6c2),
+	pick: rgb(0x1a4e49), pickText: rgb(0x7fd1c7),
 	blocked: rgb(0xe06c75), working: rgb(0xe5c07b), done: rgb(0x98c379), interrupted: rgb(0xf0883e),
 	blockedPeak: rgb(0xffaab2), donePeak: rgb(0xc8ff8a), batchPeak: rgb(0xfff3cc),
 	prMerged: rgb(0xc678dd), prDraft: rgb(0x99a2ae), treeModified: rgb(0x6c9fe6), treeAdded: rgb(0x8dc46b), indentGuide: rgb(0x343a43),
@@ -165,11 +171,13 @@ var lightPalette = palette{
 	text: rgb(0x1f2328), textDim: rgb(0x59636e), textFaint: rgb(0x808995), textOnAccent: rgb(0xffffff),
 	accent: rgb(0x2f6fd0), danger: rgb(0xcf222e), promptCursor: rgb(0x2f6fd0), cursorBlock: rgb(0xa9c5ef),
 	textSelection: rgb(0xcfe0fa), overlay: color.NRGBA{A: 0x40}, shadow: color.NRGBA{A: 0x06}, blockedTint: rgb(0xfcf0f1), warnTint: rgb(0xfff8e5),
+	infoTint: rgb(0xeaf2fd), infoEdge: rgb(0xc5d8f3),
 	caution: rgb(0xd29922), cautionInk: rgb(0x1c1f24), well: rgb(0xf4f5f7), hair: rgb(0xe4e7eb),
 	diffAddBg: rgb(0xe7f5eb), diffDelBg: rgb(0xfcebea), diffAddSoft: rgb(0xf3faf5), diffDelSoft: rgb(0xfdf5f4),
 	diffAddSel: rgb(0xc9ead3), diffAddWord: rgb(0xaee6bd), diffDelWord: rgb(0xf8c4c0),
 	syntaxText: rgb(0x1f2328), syntaxKeyword: rgb(0xa626a4), syntaxString: rgb(0x3c7d3a), syntaxComment: rgb(0x7a828c),
 	syntaxNumber: rgb(0x986801), syntaxFunction: rgb(0x3a6ed6), syntaxType: rgb(0xa35e00), syntaxNamespace: rgb(0x0b7c8c),
+	pick: rgb(0xb5e6e6), pickText: rgb(0x0f6b63),
 	blocked: rgb(0xcf222e), working: rgb(0x9a6700), done: rgb(0x1a7f37), interrupted: rgb(0xbc4c00),
 	blockedPeak: rgb(0x8a0f19), donePeak: rgb(0x0e5424), batchPeak: rgb(0x5e3f00),
 	prMerged: rgb(0x8250df), prDraft: rgb(0x59636e), treeModified: rgb(0x0a50c2), treeAdded: rgb(0x067d17), indentGuide: rgb(0xe6e9ed),
@@ -240,6 +248,7 @@ func Set(m Mode) {
 	Text, TextDim, TextFaint, TextOnAccent = p.text, p.textDim, p.textFaint, p.textOnAccent
 	Accent, Danger, PromptCursor, CursorBlock, TextSelection = p.accent, p.danger, p.promptCursor, p.cursorBlock, p.textSelection
 	Overlay, Shadow, BlockedTint, WarnTint = p.overlay, p.shadow, p.blockedTint, p.warnTint
+	InfoTint, InfoEdge = p.infoTint, p.infoEdge
 	Caution, CautionInk, Well, Hair = p.caution, p.cautionInk, p.well, p.hair
 	if moreContrast {
 		TextFaint, TextDim = TextDim, Mix(TextDim, Text, 0.5)
@@ -261,6 +270,7 @@ func Set(m Mode) {
 	SyntaxText, SyntaxKeyword, SyntaxString, SyntaxComment = p.syntaxText, p.syntaxKeyword, p.syntaxString, p.syntaxComment
 	SyntaxNumber, SyntaxFunction, SyntaxType = p.syntaxNumber, p.syntaxFunction, p.syntaxType
 	SyntaxNamespace = p.syntaxNamespace
+	Pick, PickText = p.pick, p.pickText
 	PROpen, PRMerged, PRDraft, PRClosed = p.done, p.prMerged, p.prDraft, p.danger
 	TreeModified, TreeAdded, IndentGuide = p.treeModified, p.treeAdded, p.indentGuide
 	BlameHeat = p.blameHeat

@@ -354,6 +354,7 @@ func (a *App) restartLogs(paneID core.ID) {
 			a.OnOutput()
 		}
 	}
+	a.looksAgain(paneID)
 }
 
 func (a *App) followLogsAgain(wtID core.ID, file, service string) {

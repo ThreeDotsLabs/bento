@@ -1,21 +1,21 @@
 # Usage analytics: what Bento sends and how to turn it off
 
-> What does Bento send to the people who make it? Here is every part of a usage report with an example, what a report never holds, where to read your own reports, and the switch and variables that turn them off.
+> What Bento sends in usage reports, what is never included, how to inspect your local reports, and how to turn analytics off.
 
 Page: https://bento.threedots.tech/docs/reference/analytics/
 
-Bento counts how many times you use each of its parts and sends the counts to Three Dots Labs, who make Bento. Sending is on until you turn it off.
+Bento counts how often you use its features and sends those counts to Three Dots Labs, the makers of Bento. Reporting is on by default until you turn it off.
 
-| Question                                               | Short answer                                                                                                                                                         |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [What does Bento send?](#what-a-report-holds)          | How many times each thing happened in Bento since the previous report, facts about the computer rounded down, and places in Bento’s own code where something failed. |
-| [What does it never send?](#what-a-report-never-holds) | Text: code, prompts, file paths, names. The report format has no field that can hold text.                                                                           |
-| [How do I see it?](#see-a-report-yourself)             | Settings › Analytics shows what Bento has counted so far and the last report. Every report of the last 7 days is a text file in `~/.config/bento/analytics/reports`. |
-| [How do I turn it off?](#turn-analytics-off)           | Switch off **Share usage counts** in Settings › Analytics, or start Bento with `DO_NOT_TRACK=1`.                                                                     |
+| Question                                               | Short answer                                                                                                                                            |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [What does Bento send?](#what-a-report-holds)          | Event counts since the previous report, rounded machine specs, and source locations in Bento’s own code where errors occurred.                          |
+| [What does it never send?](#what-a-report-never-holds) | Text of any kind: no code, prompts, file paths, or names. The report schema has no text fields.                                                         |
+| [How do I see it?](#see-a-report-yourself)             | Settings › Analytics shows current counts and the last report sent. Reports from the last 7 days are also saved in `~/.config/bento/analytics/reports`. |
+| [How do I turn it off?](#turn-analytics-off)           | Turn off **Share usage counts** in Settings › Analytics, or start Bento with `DO_NOT_TRACK=1`.                                                          |
 
 ## What a report holds {#what-a-report-holds}
 
-A report says how many times each thing happened since the report before, never in what order. This is one as Bento keeps it in `~/.config/bento/analytics`.
+Each report records how many times events occurred since the previous report, without timestamps or ordering. Here is an example as saved in `~/.config/bento/analytics`:
 
 reports/2026-09-15/100000-41b03c9d22e70f77-1.txt
 
@@ -62,49 +62,49 @@ bento_problems {
 first_frame_drawn: true
 ```
 
-Bento sends the numbers alone. The words after `#` are notes in your copy: the name a number stands for, or the range a rounded number covers.
+Bento sends only the numeric values. The comments after `#` are annotations in your local copy showing what each enum value or rounded range represents.
 
-| Part of the report                                 | What it holds                                                                                                                                                                                                                                                 |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `install_id`                                       | 16 random bytes that Bento makes the first time sharing is on. Nothing from your computer goes into them: no file, key or sign-in.                                                                                                                            |
-| `launch_id`, `part`, `sent_at`, `trigger`          | A random number made at each launch, the report’s number within that launch, your computer’s clock, and [why the report went](#when-a-report-goes).                                                                                                           |
-| `bento_version`, `os`                              | Bento’s version, and macOS, Linux or Windows as a number. A build from source sends `local: true` in place of a version.                                                                                                                                      |
-| `environment.machine`                              | The system’s version without its patch number, the CPU’s architecture, and one core’s speed as a step of a fixed series. Memory and cores go rounded down to a power of two: 36 GB is sent as 32.                                                             |
-| `environment.linux` Linux only                     | The distribution’s family, Wayland or X11, and the desktop, each as a number from a fixed list.                                                                                                                                                               |
-| `environment.agents`, `container_engines`, `tools` | The agent programs installed, with versions without the patch number, and the container engines that answer. Whether `gh` and `glab` are installed, your shell, and the language servers Bento looked for.                                                    |
-| `environment.setup`                                | How many spaces (the repositories and folders open in Bento) and remote environments you have, rounded down to a power of two, and how many worktrees and open agents. The kinds of agent account and sandbox network in use, never which account or address. |
-| `onboarding`                                       | Two times in seconds, sent once per install: how long the first demo ran, and how long the install took from its first launch to its first working agent.                                                                                                     |
-| `bento_problems`                                   | Places in Bento’s own source code where something failed or crashed: a line, and the file as FNV-1a (32 bits) of its path in Bento’s repository. `3467641342` in the example is `internal/app/accounts_keys.go`.                                              |
-| `settings_in_use`                                  | In the daily report: the switches and choices in Settings that change how Bento works, each only where it differs from Bento’s default.                                                                                                                       |
-| `by_you`, `by_concierge`, `by_agents`, `by_bento`  | Counters in 26 areas such as agents, sign-in, sandboxes and shipping. Bento keeps them apart by who did the thing: you, the Concierge (Bento’s own assistant), agents in tabs through Bento’s tools, or Bento itself.                                         |
-| `actions`                                          | How many times you ran each of Bento’s actions, by the way you reached it: shortcut, menu, Find Action or click.                                                                                                                                              |
-| `timings`                                          | How long things such as an app start, an agent start or a clone took, as counts in six buckets from under one second to over two minutes.                                                                                                                     |
-| `languages`                                        | How many files you edited, committed or marked reviewed in each of 35 common languages. Bento tells the language from the file’s name and sends the count.                                                                                                    |
-| `first_frame_drawn`                                | Whether Bento’s window had drawn when the report was made.                                                                                                                                                                                                    |
+| Field                                              | What it contains                                                                                                                                                                                                                             |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `install_id`                                       | 16 random bytes generated the first time analytics are enabled. It is not derived from anything on your machine (no files, keys, or sign-ins).                                                                                               |
+| `launch_id`, `part`, `sent_at`, `trigger`          | A random ID per launch, the report sequence number for that launch, your system clock time, and [what triggered the report](#when-a-report-goes).                                                                                            |
+| `bento_version`, `os`                              | Bento’s version and OS (macOS, Linux, or Windows as an enum). Builds from source send `local: true` instead of a version.                                                                                                                    |
+| `environment.machine`                              | OS version without the patch number, CPU architecture, and single-core speed bucketed into fixed steps. RAM and core counts are rounded down to a power of two (for example, 36 GB is sent as 32).                                           |
+| `environment.linux` Linux only                     | Distribution family, Wayland or X11, and desktop environment, each encoded as an enum.                                                                                                                                                       |
+| `environment.agents`, `container_engines`, `tools` | Installed agent programs (versions without patch numbers), responding container engines, whether `gh` and `glab` are installed, your shell, and detected language servers.                                                                   |
+| `environment.setup`                                | Number of spaces (repositories or folders open in Bento) and remote environments rounded down to a power of two, plus counts of worktrees and open agents. Account types and sandbox network modes in use, never account names or addresses. |
+| `onboarding`                                       | Durations in seconds, each sent once per install: how long the initial demo ran, and how long it took from first launch to the first working agent and to the first pull request Bento opened.                                               |
+| `bento_problems`                                   | Locations in Bento’s own source code where an error or crash occurred: line number and a 32-bit FNV-1a hash of the repository file path (`3467641342` in the example is `internal/app/accounts_keys.go`).                                    |
+| `settings_in_use`                                  | Included in daily reports: toggles and choices in Settings that differ from Bento’s defaults.                                                                                                                                                |
+| `by_you`, `by_concierge`, `by_agents`, `by_bento`  | Feature counters across 28 areas (such as agents, sign-in, sandboxes, and shipping), separated by actor: you, the Concierge (Bento’s built-in assistant), agents using Bento’s tools, or Bento itself.                                       |
+| `actions`                                          | How many times each Bento action was triggered, grouped by input method: shortcut, menu, Find Action, or click.                                                                                                                              |
+| `timings`                                          | Duration counts for operations like app startup, agent startup, or cloning, grouped into six buckets from under 1 second to over 2 minutes.                                                                                                  |
+| `languages`                                        | How many files you edited, committed, or marked reviewed across 35 common languages, detected by file extension.                                                                                                                             |
+| `first_frame_drawn`                                | Whether Bento’s window had rendered its first frame when the report was created.                                                                                                                                                             |
 
-Bento leaves out every zero, so a report lists only what happened. The example went before anything was counted, which is why it has no counters, actions, timings or languages.
+Zero values are omitted, so a report only includes fields with activity. The example above was sent before any counters incremented, so it has no action, timing, or language sections.
 
 ## What a report never holds {#what-a-report-never-holds}
 
-* Text of any kind: code, prompts, file paths, or the names of repositories, branches and spaces. The format has no `string` field, its only `bytes` field is `install_id`, and a test in Bento’s build fails when someone adds one.
-* What you type, copy, paste or scroll. Bento counts its own actions and leaves copying, pasting, selecting and scrolling out of them.
-* A language outside the list of 35. Bento counts that file as `LANGUAGE_OTHER`, because a rare language could say who sent the report.
-* The chip’s name, or an exact size of the computer.
-* A setting that is a look, a name, a path or a number you typed, such as a font.
-* Your IP address. [It stops at Cloudflare](#where-a-report-goes), which passes on the country.
-* An account, a token or a cookie. The request that carries a report has none.
-* How you use anything outside Bento: an agent you run in another terminal, your chats, or other apps on the same account.
+* Text of any kind: no code, prompts, file paths, or repository, branch, or space names. The schema has no `string` fields (the only `bytes` field is `install_id`), and a build test fails if one is added.
+* What you type, copy, paste, or scroll. Bento counts its own actions and excludes copying, pasting, selecting, and scrolling.
+* Languages outside the list of 35. Unlisted languages are grouped under `LANGUAGE_OTHER` so a rare language can’t identify a user.
+* CPU model names or exact hardware specs.
+* Cosmetic or free-text settings such as fonts, custom names, paths, or typed numbers.
+* Your IP address. [Cloudflare strips it](#where-a-report-goes) and only forwards your country code.
+* Accounts, tokens, or cookies. Report requests carry no authentication headers.
+* Anything outside Bento, such as agents run in another terminal, your chats, or other apps sharing the same account.
 
 ## See a report yourself {#see-a-report-yourself}
 
 ![Settings › Analytics with Share usage counts on. Under Transparency, The last report sent is picked, and the box shows the report's first lines with a balloon beside each number that stands for something, such as 32–63 GB · rounded down, never the exact number beside memory_gb: 32.](/assets/docs/shots/reference/analytics/last-report.webp)
 
-* In Settings › Analytics (`Cmd+,` opens Settings, Ctrl+, on Linux), **Counted so far** shows what Bento has counted since it started. **The last report sent** shows the last report, and a balloon beside a number says what it stands for.
-* On the row **What was sent**, **Show in Finder** opens the folder with every report of the last 7 days (on Linux the button names your file manager). Each report is there as it was sent (`.binpb`) and as text (`.txt`).
-* The format is the public protobuf schema [`proto/bento/reports/v1`](https://github.com/ThreeDotsLabs/bento/tree/main/proto/bento/reports/v1), which **Open the Report Format…** opens. Since Bento 0.2.0, each [release](https://github.com/ThreeDotsLabs/bento/releases) also carries it compiled, as `report-format.binpb`.
-* The code is public too: [`internal/analytics`](https://github.com/ThreeDotsLabs/bento/tree/main/internal/analytics) counts and builds a report, [`internal/adapters/reportsend`](https://github.com/ThreeDotsLabs/bento/tree/main/internal/adapters/reportsend) sends it, and [`backend/analytics`](https://github.com/ThreeDotsLabs/bento/tree/main/backend/analytics) is the server.
+* In Settings › Analytics (`Cmd+,` on macOS, Ctrl+, on Linux), **Counted so far** shows events counted in the current session. **The last report sent** shows the most recent report with inline labels explaining each encoded value.
+* On the **What was sent** row, **Show in Finder** (or your Linux file manager) opens the folder containing all reports from the last 7 days, saved both in wire format (`.binpb`) and readable text (`.txt`).
+* The schema is public in [`proto/bento/reports/v1`](https://github.com/ThreeDotsLabs/bento/tree/main/proto/bento/reports/v1), which **Open the Report Format…** opens. Since Bento 0.2.0, each [release](https://github.com/ThreeDotsLabs/bento/releases) also includes the compiled descriptor as `report-format.binpb`.
+* The implementation is public as well: [`internal/analytics`](https://github.com/ThreeDotsLabs/bento/tree/main/internal/analytics) builds reports, [`internal/adapters/reportsend`](https://github.com/ThreeDotsLabs/bento/tree/main/internal/adapters/reportsend) sends them, and [`backend/analytics`](https://github.com/ThreeDotsLabs/bento/tree/main/backend/analytics) is the collector server.
 
-To decode a report with the public schema yourself, run [`buf`](https://buf.build/docs/cli/installation/) on a `.binpb` from that folder:
+To decode a `.binpb` report yourself using the public schema, run [`buf`](https://buf.build/docs/cli/installation/):
 
 ```sh
 # Any .binpb from ~/.config/bento/analytics/reports
@@ -117,40 +117,40 @@ git clone https://github.com/ThreeDotsLabs/bento.git && cd bento &&
 
 ## Turn analytics off {#turn-analytics-off}
 
-Switch off **Share usage counts** in Settings › Analytics ([`analytics.share`](/docs/reference/settings/#analytics.share), on by default). Bento stops counting at once and deletes `~/.config/bento/analytics`: the install id, the counts and the stored reports.
+Turn off **Share usage counts** in Settings › Analytics ([`analytics.share`](/docs/reference/settings/#analytics.share), on by default). Bento stops counting immediately and deletes `~/.config/bento/analytics`, including the install ID, current counts, and saved reports.
 
-* Switching it on again makes a new install id.
-* When an agent or the Concierge proposes a change to this switch, the change waits for your approval, whatever the space allows.
+* Turning it back on generates a new random install ID.
+* If an agent or the Concierge proposes changing this setting, it always requires your approval regardless of space permissions.
 
-Three environment variables turn counting and sending off for one run of Bento, whatever the switch says. They delete nothing that is already on disk.
+Three environment variables disable counting and sending for a single Bento run without deleting existing files on disk:
 
-| Variable          | Off when it is                                                          |
-| ----------------- | ----------------------------------------------------------------------- |
-| `DO_NOT_TRACK`    | Anything but empty, `0` or `false`.                                     |
-| `BENTO_ANALYTICS` | `0`.                                                                    |
-| `CI`              | Anything but empty, `0` or `false`: Bento sends nothing on CI machines. |
+| Variable          | Disables analytics when                                                        |
+| ----------------- | ------------------------------------------------------------------------------ |
+| `DO_NOT_TRACK`    | Set to anything other than empty, `0`, or `false`.                             |
+| `BENTO_ANALYTICS` | Set to `0`.                                                                    |
+| `CI`              | Set to anything other than empty, `0`, or `false` (Bento sends nothing in CI). |
 
-* Bento reads them once, as it starts. The switch’s row then names the variable: “`DO_NOT_TRACK` is set where bento started: nothing is counted or sent while it is.”
-* A Bento opened from the Dock or Finder on macOS doesn’t start in your shell, so a variable your shell profile exports doesn’t reach it. Use the switch there.
+* Bento checks these variables once at startup. When one is active, the toggle displays a note such as “`DO_NOT_TRACK` is set where bento started: nothing is counted or sent while it is.”
+* Opening Bento from the Dock or Finder on macOS does not load your shell profile, so shell environment variables won’t apply there. Use the Settings toggle instead.
 
-The agent programs send their own telemetry, and this switch doesn’t change that. **Ask agents not to track** ([`analytics.ask_not_to_track`](/docs/reference/settings/#analytics.ask_not_to_track), off by default) sets `DO_NOT_TRACK=1` and the agents’ own opt-outs for the sessions Bento starts afterwards.
+Agent programs have their own telemetry, which this toggle doesn’t affect. Enabling **Ask agents not to track** ([`analytics.ask_not_to_track`](/docs/reference/settings/#analytics.ask_not_to_track), off by default) sets `DO_NOT_TRACK=1` and each agent’s own opt-out variables for sessions Bento starts afterward.
 
 ## When a report goes {#when-a-report-goes}
 
-| `trigger` | Its name                  | Bento makes the report                                                                      |
-| --------- | ------------------------- | ------------------------------------------------------------------------------------------- |
-| `2`       | `TRIGGER_QUIT`            | When you quit Bento.                                                                        |
-| `1`       | `TRIGGER_DAILY`           | Once a day while Bento runs. It also carries `environment` and `settings_in_use`.           |
-| `3`       | `TRIGGER_FAILURE`         | Half a minute after something failed.                                                       |
-| `4`       | `TRIGGER_ONBOARDING_DONE` | When the install’s first agent finishes its first turn.                                     |
-| `5`       | `TRIGGER_UNEXPECTED_QUIT` | At the next start after Bento crashed or was force-quit, with what that launch had counted. |
+| `trigger` | Name                      | When Bento sends it                                                                    |
+| --------- | ------------------------- | -------------------------------------------------------------------------------------- |
+| `2`       | `TRIGGER_QUIT`            | When you quit Bento.                                                                   |
+| `1`       | `TRIGGER_DAILY`           | Once a day while Bento is running (also includes `environment` and `settings_in_use`). |
+| `3`       | `TRIGGER_FAILURE`         | 30 seconds after an error occurs.                                                      |
+| `4`       | `TRIGGER_ONBOARDING_DONE` | When your first agent finishes its first turn after installation.                      |
+| `5`       | `TRIGGER_UNEXPECTED_QUIT` | On the next launch after a crash or force-quit, carrying the counts from that session. |
 
-`environment` also goes with the first report of each launch. When the server can’t take a report, Bento keeps it in `~/.config/bento/analytics/queue` and tries again for a week.
+`environment` is also included with the first report of each launch. If the server is unreachable, Bento queues the report in `~/.config/bento/analytics/queue` and retries for up to a week.
 
 ## Where a report goes {#where-a-report-goes}
 
-1. Bento sends the report in one HTTPS `POST` to `https://bento.threedots.tech/a/bento.reports.v1.ReportService/SendReport`.
-2. Cloudflare receives the request, limits each IP address to 100 requests in 10 seconds, and passes the report on with the country it saw and without the address.
-3. The server reads the report with the format of the Bento version that sent it, drops every field that format doesn’t name, and stores the rest with the two letters of your country and the time the report arrived.
+1. Bento sends the report in a single HTTPS `POST` to `https://bento.threedots.tech/a/bento.reports.v1.ReportService/SendReport`.
+2. Cloudflare receives the request, rate-limits each IP address to 100 requests per 10 seconds, strips the IP address, and forwards the report along with the country code.
+3. The server decodes the report using the schema for that Bento version, drops any unknown fields, and stores the result with the two-letter country code and arrival timestamp.
 
-A report from a build from source has no published format, so the server stores it as sent, apart from the reports of releases.
+Reports from local builds from source don’t have a published schema, so the server stores them separately from release reports.

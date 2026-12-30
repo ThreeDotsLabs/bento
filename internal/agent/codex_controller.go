@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/junegunn/go-shellwords"
 )
 
@@ -149,4 +151,15 @@ func CodexCommandLine(args []string) string {
 		line += " " + shellQuote(a)
 	}
 	return line
+}
+
+func (l Launch) InMacSandbox(codexState string) Launch {
+	if l.Kind() != core.AgentCodex {
+		return l
+	}
+	env := slices.DeleteFunc(slices.Clone(l.Key.Env), func(kv string) bool { return strings.HasPrefix(kv, "CODEX_HOME=") })
+	l.Key.Env = append(env, "CODEX_HOME="+codexState)
+	l.PrivateCodexHome = codexState
+	l.CodexMCP = append(slices.Clone(l.CodexMCP), `sandbox_mode="danger-full-access"`)
+	return l
 }

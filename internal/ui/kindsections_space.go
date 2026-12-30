@@ -24,7 +24,7 @@ import (
 
 func (u *UI) rowField(gtx layout.Context, x *uiview.RowView, f uiview.ParamField) layout.Dimensions {
 	if x.KindW > 0 && x.R != nil && !core.IsGitHubMarkdown(x.It.Kind, f.Key) {
-		mono := f.Key == core.TabParamCommand || f.Key == core.RunParamCommand || f.Key == core.GitParamMessage
+		mono := f.Key == core.TabParamCommand || f.Key == core.RunParamCommand
 		return u.LookPlainText(gtx, x.Card, x.It, x.R, f.Key, x.Id+":"+f.Key, mono)
 	}
 	ed, editable := u.FieldOf(x.Card, x.It, x.R, f.Key, f.Multi)
@@ -49,6 +49,14 @@ type spaceFileRead struct {
 	was, now       spacefile.Config
 	err            error
 	asks           []core.TeamChange
+	allowStays     string
+	standing       standingSandbox
+}
+
+type standingSandbox struct {
+	runs   core.SandboxType
+	docker core.DockerAccess
+	edits  core.EditsMode
 }
 
 func (u *UI) spaceFileOfRow(it core.ApprovalItem) *spaceFileRead {
@@ -56,15 +64,18 @@ func (u *UI) spaceFileOfRow(it core.ApprovalItem) *spaceFileRead {
 	if u.spaceFiles == nil {
 		u.spaceFiles = map[core.ID]*spaceFileRead{}
 	}
+	sp, _ := u.state.Space(core.ID(it.Param("space")))
+	standing := standingSandbox{sp.Sandbox.Type, sp.Sandbox.Docker, sp.Sandbox.Edits}
 	r, ok := u.spaceFiles[it.ID]
-	if ok && r.rel == rel && r.old == old && r.next == next {
+	if ok && r.rel == rel && r.old == old && r.next == next && r.standing == standing {
 		return r
 	}
-	r = &spaceFileRead{rel: rel, old: old, next: next}
+	r = &spaceFileRead{rel: rel, old: old, next: next, standing: standing}
 	r.fd, r.diffed = gitdiff.DiffTexts(rel, old, next)
 	r.was, _ = spacefile.Parse(rel, []byte(old))
 	r.now, r.err = spacefile.Parse(rel, []byte(next))
 	r.asks = spacesettings.FileAsks([]byte(old), []byte(next), it.Param("file") == "mine")
+	r.allowStays = spacesettings.StandingAllowFileLine(sp, []byte(old), []byte(next), it.Param("file") == "mine")
 	u.spaceFiles[it.ID] = r
 	return r
 }
@@ -73,10 +84,10 @@ var spaceFileSections = []rowSection{
 	{name: "diff", opened: true, full: func(u *UI, gtx layout.Context, x *uiview.RowView) layout.Dimensions {
 		f := u.spaceFileOfRow(x.It)
 		rel, next, fd := f.rel, f.next, f.fd
-		head := rel + " · " + shipview.TextDiffStat(fd)
+		said := shipview.TextDiffStat(fd)
 		if !f.diffed {
 			fd = gitdiff.AddedText(rel, next)
-			head = rel + " · the two texts are too far apart to compare: the new text, whole"
+			said = "the two texts are too far apart to compare: the new text, whole"
 		}
 		diff := func(gtx layout.Context) layout.Dimensions {
 			d := u.cardDiffOf(x.Id + ":diff")
@@ -91,7 +102,7 @@ var spaceFileSections = []rowSection{
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: 4}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, head).Layout)
+				return layout.Inset{Bottom: 4}.Layout(gtx, u.fileSays(rel, said))
 			}),
 			layout.Rigid(diff),
 		)
@@ -101,12 +112,12 @@ var spaceFileSections = []rowSection{
 		if f.err != nil {
 			return []uiview.MergeLine{uiview.WarnLine("parse", "Allows", "the new text doesn't read: "+f.err.Error())}
 		}
-		if len(f.asks) == 0 {
+		if len(f.asks) == 0 && f.allowStays == "" {
 			return []uiview.MergeLine{uiview.OkLine("none", "Allows", "nothing of it would ask for an Allow: nothing runs on your Mac or loosens the sandbox")}
 		}
-		space, sb, remote := u.spaceFilePlace(x.It, f.asks)
+		sp, sb, remote := u.spaceFilePlace(x.It, f.asks)
 		lines := make([]uiview.MergeLine, 0, len(f.asks))
-		for i, pr := range spacesettings.PromptRows(space, f.asks, sb, remote) {
+		for i, pr := range spacesettings.PromptRowsIn(sp, f.asks, sb, remote) {
 			var name, value string
 			if pr.Fold != spacesettings.FoldNone {
 				name, value = pr.Kind, spacesettings.FoldNames(pr)
@@ -117,13 +128,16 @@ var spaceFileSections = []rowSection{
 					value = spacesettings.PromptValueOf(c.Key, c.Now)
 				}
 			}
-			text := oswords.Say(value + " · " + spacesettings.PromptGroupTitle(pr.Group, space, sb) + ": " + pr.Sub)
+			text := oswords.Say(value + " · " + spacesettings.PromptGroupTitle(pr.Group, sp.Name, sb) + ": " + pr.Sub)
 			line := uiview.FactLine("ask:"+uiview.Itoa(i), name, text)
 			if pr.Fold == spacesettings.FoldNone || pr.Caution {
 				line = uiview.WarnLine("ask:"+uiview.Itoa(i), name, text)
 			}
 			line.Max = utf8.RuneCountInString(line.Text)
 			lines = append(lines, line)
+		}
+		if f.allowStays != "" {
+			lines = append(lines, uiview.WarnLine("ask:edits", sandbox.OptEdits.Name(), f.allowStays))
 		}
 		return lines
 	}},
@@ -176,15 +190,15 @@ var spaceFileSections = []rowSection{
 	}},
 }
 
-func (u *UI) spaceFilePlace(it core.ApprovalItem, asks []core.TeamChange) (space string, sb core.SandboxType, remote string) {
+func (u *UI) spaceFilePlace(it core.ApprovalItem, asks []core.TeamChange) (sp core.Space, sb core.SandboxType, remote string) {
 	sp, ok := u.state.Space(core.ID(it.Param("space")))
 	if !ok {
-		return "its space", spacesettings.PromptSandbox(asks, core.SandboxNone), ""
+		return core.Space{Name: "its space"}, spacesettings.PromptSandbox(asks, core.SandboxNone), ""
 	}
 	if h, ok := u.state.RemEnv(sp.NewWorktreesOn); ok {
 		remote = h.Name
 	}
-	return sp.Name, spacesettings.PromptSandbox(asks, sp.Sandbox.Type), remote
+	return sp, spacesettings.PromptSandbox(asks, sp.Sandbox.Type), remote
 }
 
 func secretNames(sb core.Sandbox) []string {
@@ -291,6 +305,13 @@ func changeKindWord(k gitdiff.Kind) string {
 	return "changed"
 }
 
+func (u *UI) fileSays(path, said string) layout.Widget {
+	if said != "" {
+		said = " · " + said
+	}
+	return kit.OneLine(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, path), u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, said))
+}
+
 func (u *UI) movedFiles(gtx layout.Context, x *uiview.RowView) layout.Dimensions {
 	paths := movedPaths(x.It)
 	wt := core.ID(x.It.Param("worktree"))
@@ -305,11 +326,11 @@ func (u *UI) movedFiles(gtx layout.Context, x *uiview.RowView) layout.Dimensions
 			return layout.Inset{Bottom: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						head := p
+						stat := ""
 						if ok {
-							head += " · " + shipview.TextDiffStat(fd)
+							stat = shipview.TextDiffStat(fd)
 						}
-						return layout.Inset{Bottom: 2}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, head).Layout)
+						return layout.Inset{Bottom: 2}.Layout(gtx, u.fileSays(p, stat))
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if !ok {

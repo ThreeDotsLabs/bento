@@ -43,7 +43,7 @@ func (u *SettingsView) terminalRows(b *PageRows) {
 		return u.LookTrack(gtx, "settings:font", fontIDs, fonts, on, kit.ArrowChooses, func(i int) { s.termFont.Value = fonts[i] })
 	}
 	b.Row(u.macRow("terminal.font", LookRow{ID: "settings:font", Label: "Font", Control: font}),
-		"The typeface used by terminal tabs. Both are bundled.")
+		"The typeface used by terminal tabs, the editor and the diff. Both are bundled.")
 	size := func(gtx layout.Context) layout.Dimensions {
 		def := strconv.FormatFloat(float64(u.TerminalFontSize()), 'f', -1, 64)
 		return u.Stepper(gtx, "settings:font-size", &s.termSize, def, 1, core.MinTerminalFontSize, core.MaxTerminalFontSize, "points")
@@ -69,14 +69,14 @@ func (u *SettingsView) terminalRows(b *PageRows) {
 		return u.LookTrack(gtx, "settings:weight", weightIDs, weights, on, kit.ArrowChooses, func(i int) { s.termWeight.Value = weights[i] })
 	}
 	b.Row(u.macRow("terminal.weight", LookRow{ID: "settings:weight", Label: "Weight", Control: weight}),
-		"How heavy plain and bold text are. Regular is Ghostty's: bold cells in Bold.")
+		"How heavy plain and bold text are. Regular draws bold cells in Bold.")
 	var thIDs, thWords []string
 	for th := theme.MinThickness; th <= theme.MaxThickness; th++ {
 		thIDs = append(thIDs, strconv.Itoa(th))
 		thWords = append(thWords, thicknessLabel(th))
 	}
 	b.Row(u.macRow("terminal.thickness", LookRow{ID: "settings:thickness", Label: "Thickness", Control: u.enumTrack("settings:thickness", &s.termThickness, thIDs, thWords), Line: "The editor and the diff follow it."}),
-		"Font stroke thickness in 0.1 steps (matches Ghostty).")
+		"Each step makes the strokes a tenth heavier or lighter. 0 is the default.")
 	b.InGroup(func(gtx layout.Context) layout.Dimensions {
 		return u.LookRowView(gtx, LookRow{ID: "settings:font-preview", Label: "Sample", Grey: " ", LineW: func(layout.Context) layout.Dimensions { return layout.Dimensions{} },
 			Control: func(gtx layout.Context) layout.Dimensions {
@@ -140,7 +140,7 @@ func thicknessID(th int) string { return fmt.Sprintf("settings:thickness:%d", th
 func thicknessLabel(th int) string {
 	switch {
 	case th == 0:
-		return "Ghostty"
+		return "0"
 	case th > 0:
 		return fmt.Sprintf("+%d", th)
 	}
@@ -181,7 +181,7 @@ func (u *SettingsView) terminalSample(gtx layout.Context) layout.Dimensions {
 	rect := image.Rect(0, 0, w, h)
 	defer clip.UniformRRect(rect, gtx.Dp(theme.Radius)).Push(gtx.Ops).Pop()
 	paint.FillShape(gtx.Ops, sc.BG, clip.Rect(rect).Op())
-	var run uiview.CellRun
+	run := uiview.CellRun{Ligatures: true}
 	for i, line := range sampleLines {
 		f := plain
 		if line.bold {

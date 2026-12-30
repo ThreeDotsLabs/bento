@@ -170,7 +170,7 @@ func (u *UI) remEnvGroupAsk(g core.RemEnvUpdateGroup, anchor core.Notice) askshe
 
 func (u *UI) remEnvOfferRow(ask string, n core.Notice) asksheet.Row {
 	r := u.remEnvGroups.row(n.ID)
-	row := asksheet.Row{ID: "server:" + n.RemEnvName, Value: n.RemEnvName, Mono: true, Sub: n.RemEnvLine,
+	row := asksheet.Row{ID: "server:" + n.RemEnvName, Value: n.RemEnvName, Sub: n.RemEnvLine,
 		Check: asksheet.Check{Click: &r.tick, On: !n.Unticked}, Faint: n.Unticked}
 	if why := u.offerOff(n); why != "" {
 		row.Check, row.Tick, row.TickGreyed, row.Faint = asksheet.Check{}, &widget.Bool{}, why, true

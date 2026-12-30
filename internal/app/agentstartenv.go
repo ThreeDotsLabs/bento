@@ -44,6 +44,7 @@ func agentStartEnvOf(in agentStartEnvIn) agentStartEnv {
 	e.Container = sandbox.ContainerEnv(in.sb, in.facts)
 	e.Bento = []string{
 		"BENTO_PANE_ID=" + string(in.pane),
+		sandbox.InsideEnv + "=1",
 		"BENTO_SESSION_ID=" + in.session,
 		"BENTO_AGENT=" + in.agent.Name(),
 		"BROWSER=" + sandbox.HelperDir + "/" + mcp.BrowserShim,

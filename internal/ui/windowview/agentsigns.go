@@ -1,7 +1,6 @@
 package windowview
 
 import (
-	"fmt"
 	"image"
 	"time"
 
@@ -43,7 +42,11 @@ func (u *WindowView) agentStartingMark(gtx layout.Context, st *RowState, ag core
 	})
 	if _, _, pane, ok := u.State().Pane(ag.PaneID); ok && st.startTip.Showing(gtx.Now) && u.Modal() == "" {
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Truncate(time.Second).Add(time.Second)})
-		u.TooltipBox(gtx, "tooltip:"+id, dims.Size, kit.TipRight, 280, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, StartingTip(pane, gtx.Now)).Layout)
+		words := StartingTip(pane, gtx.Now)
+		if st := u.State().TaskStageOf(pane.ID); st.For != "" {
+			words = st.Words()
+		}
+		u.TooltipBox(gtx, "tooltip:"+id, dims.Size, kit.TipRight, 280, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, words).Layout)
 	}
 	return dims
 }
@@ -63,6 +66,13 @@ func StartingTip(pane core.Pane, now time.Time) string {
 	return words + " · " + core.WaitClockOf(now.Sub(pane.Starting.Began))
 }
 
+func (u *WindowView) outboxSign(ag *core.Agent) string {
+	if len(ag.Outbox) == 0 {
+		return ""
+	}
+	return u.OutboxSays(*ag, u.Now()).Count
+}
+
 func (u *WindowView) agentSigns(gtx layout.Context, s agentSignsOf) layout.Dimensions {
 	st, ag := s.st, s.ag
 	starting := u.agentStarting(ag)
@@ -73,15 +83,9 @@ func (u *WindowView) agentSigns(gtx layout.Context, s agentSignsOf) layout.Dimen
 			return dims
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if len(ag.Outbox) == 0 || starting {
+			text := u.outboxSign(ag)
+			if text == "" || starting {
 				return layout.Dimensions{}
-			}
-			text := fmt.Sprintf("%d queued", len(ag.Outbox))
-			if ag.Held() {
-				text = fmt.Sprintf("%d held", len(ag.Outbox))
-			}
-			if _, _, p, ok := u.State().Pane(ag.PaneID); ok && uiview.NotTyped(p) {
-				text = fmt.Sprintf("%d not typed", len(ag.Outbox))
 			}
 			s.signed = true
 			return layout.Inset{Left: agentSignGap, Right: agentSignGap}.Layout(gtx, u.Area(st.agentIDsOf(ag.ID).outbox, u.Label(theme.FontUI, theme.TextSizeNote, theme.StatusColor(core.Working), text).Layout))

@@ -8,7 +8,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-const PlacesPlaceholder = "Type to find · a card, a tab, what you did"
+const PlacesPlaceholder = "Find a card, a tab, or what you did"
 
 const backHoldRepeat = 100 * time.Millisecond
 

@@ -112,6 +112,7 @@ func updateHold(name, from string) core.QuitHold {
 		Sentence: name + " is updating from " + from,
 		Of:       "the update of " + name + " from " + from,
 		NowLine:  openRebaseNowLine(name),
+		Cut:      "Can leave a rebase open",
 		Tier:     core.TierQuiet,
 	}
 }
@@ -141,16 +142,18 @@ func createHold(name, place string) core.QuitHold {
 		Sentence: name + " is being created on " + place,
 		Of:       "the creation of " + name,
 		NowLine:  "git may still finish creating " + name + " after bento closes; when bento opens again it says whether the worktree is there",
+		Cut:      "May still be created",
 		Tier:     core.TierQuiet,
 	}
 }
 
 func hookHold(name, kind, place string) core.QuitHold {
 	return core.QuitHold{
-		Name: name, What: "running its " + kind + " script on " + place,
+		Name: name, What: "running the " + kind + " script on " + place,
 		Sentence: "The " + kind + " script of " + name + " is running on " + place,
 		Of:       "the " + kind + " script of " + name,
 		NowLine:  "the script is cut; the next start says so",
+		Cut:      "Stops part-way",
 		Tier:     core.TierAsk, Limit: core.MoveHoldLimit,
 	}
 }
@@ -161,6 +164,7 @@ func removeHold(name, place string, keep bool) core.QuitHold {
 		Sentence: name + " is being set aside on " + place,
 		Of:       "setting " + name + " aside",
 		NowLine:  "the removal is undone at the next start, and says so",
+		Cut:      "Undone at the next start",
 		Tier:     core.TierQuiet,
 	}
 	if !keep {
@@ -176,6 +180,7 @@ func deleteHold(name string) core.QuitHold {
 		Sentence: name + " is being deleted",
 		Of:       "the deletion of " + name,
 		NowLine:  "what isn't deleted yet stays in bento's trash until Delete Now again, or 7 days after " + name + " went there",
+		Cut:      "The rest stays in the trash",
 		Tier:     core.TierQuiet,
 	}
 }
@@ -187,6 +192,7 @@ func (a *App) HoldQuitWhileBrewInstalls() (leave func(failed string)) {
 		Sentence: "bento is installing its update",
 		Of:       "the install of bento's update",
 		NowLine:  "brew is stopped in the middle: the app can be left half replaced",
+		Cut:      "Can leave the app half replaced",
 		Tier:     core.TierAsk, Limit: core.MoveHoldLimit,
 	})
 	return q.leave
@@ -199,6 +205,7 @@ func (a *App) HoldQuitWhileAppSwaps() (leave func(failed string)) {
 		Sentence: "bento is installing its update",
 		Of:       "the install of bento's update",
 		NowLine:  "the app is stopped in the middle of being replaced: it can be left missing",
+		Cut:      "Can leave the app missing",
 		Tier:     core.TierAsk, Limit: core.MoveHoldLimit,
 	})
 	return q.leave
@@ -210,6 +217,7 @@ func serverRemovalHold(place string) core.QuitHold {
 		Sentence: "bento is removing its server from " + place,
 		Of:       "the removal of bento's server from " + place,
 		NowLine:  "the agents there are already ended; the next start says how far it got",
+		Cut:      "Stops part-way",
 		Tier:     core.TierAsk, Limit: core.MoveHoldLimit,
 	}
 }
@@ -237,6 +245,7 @@ func bringMainHold(branch, place string) core.QuitHold {
 		Sentence: branch + " on " + place + " is coming to " + core.ThisMac,
 		Of:       "bringing " + branch + " on " + place + " to " + core.ThisMac,
 		NowLine:  mainCutNowLine(branch, core.ThisMac),
+		Cut:      "Stops part-way",
 		Tier:     core.TierQuiet,
 	}
 }
@@ -247,6 +256,7 @@ func useMacMainHold(branch, place string) core.QuitHold {
 		Sentence: branch + " on " + place + " is moving to " + core.ThisMac + "'s " + branch,
 		Of:       "moving " + branch + " on " + place + " to " + core.ThisMac + "'s",
 		NowLine:  mainCutNowLine(branch, place),
+		Cut:      "Stops part-way",
 		Tier:     core.TierQuiet,
 	}
 }
@@ -274,6 +284,7 @@ func changesHold(from, to string) core.QuitHold {
 		Sentence: "Changes are moving from " + from + " to " + to,
 		Of:       "the move of changes from " + from + " to " + to,
 		NowLine:  "they can be in both worktrees after: nothing is lost",
+		Cut:      "Can be in both worktrees",
 		Tier:     core.TierQuiet,
 	}
 }
@@ -284,6 +295,7 @@ func cardRowHold(who string, agent core.ID, row string) core.QuitHold {
 		Sentence: possessive(who) + " card is running " + row,
 		Of:       possessive(who) + " " + row,
 		NowLine:  "it may have gone through: the card comes back as Interrupted and you check",
+		Cut:      "May have gone through",
 		Tier:     core.TierQuiet,
 	}
 }
@@ -314,6 +326,7 @@ func landHold(name, base string) core.QuitHold {
 		Sentence: name + " is landing on " + base,
 		Of:       "the landing of " + name + " on " + base,
 		NowLine:  openRebaseNowLine(name),
+		Cut:      "Can leave a rebase open",
 		Tier:     core.TierQuiet,
 	}
 }

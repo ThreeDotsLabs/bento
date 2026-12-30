@@ -16,7 +16,7 @@ import (
 func (u *UI) remEnvRunRow(ask string, n core.Notice) asksheet.Row {
 	r := u.remEnvGroups.row(n.ID)
 	id := ask + ":row:server:" + n.RemEnvName
-	row := asksheet.Row{ID: "server:" + n.RemEnvName, Value: n.RemEnvName, Mono: true}
+	row := asksheet.Row{ID: "server:" + n.RemEnvName, Value: n.RemEnvName}
 	p := n.Progress
 	switch {
 	case p == nil:
@@ -32,7 +32,7 @@ func (u *UI) remEnvRunRow(ask string, n core.Notice) asksheet.Row {
 	case p.Running && p.Cancel != nil:
 		row.Mark, row.Sub = asksheet.MarkWaits, n.Body
 		if s, ok := p.Current(); ok {
-			row.Aside = s.Name + " · " + uiview.StepTime(u.now.Sub(s.Start))
+			row.Aside, row.AsideRuns = s.Name+" · "+uiview.StepTime(u.now.Sub(s.Start)), true
 		}
 		var btns []layout.Widget
 		if p.Output != "" {
@@ -49,7 +49,7 @@ func (u *UI) remEnvRunRow(ask string, n core.Notice) asksheet.Row {
 		})
 		row.Below = u.remEnvOutputUnder(n, r, u.remEnvRowButtons(id, btns...))
 	case p.Running:
-		row.Mark = asksheet.MarkWaits
+		row.Mark = asksheet.MarkRuns
 		if s, ok := p.Current(); ok {
 			row.Aside = strings.TrimSuffix(s.Name, " to "+n.RemEnvName) + "…"
 			if s.Sub != "" {

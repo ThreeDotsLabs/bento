@@ -79,9 +79,16 @@ func (v *AgentsView) helperLine(u *WindowView, gtx layout.Context) layout.Dimens
 	return v.helperMenu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
 		return u.Area("agents:helper-silent", line)(gtx)
 	}, func() []menus.MenuItem {
+		why := ""
+		switch {
+		case hs.Ending:
+			why = "ending"
+		case hs.Trying:
+			why = "trying"
+		}
 		return []menus.MenuItem{
-			{Id: "helper-try-again", Label: "Try Again", Disabled: busy, Action: func() { u.Sink().Push(core.RetryHelper{}) }},
-			{Id: "helper-end", Label: "End Daemon…", Disabled: busy, Action: func() { u.Sink().Push(core.AskEndHelper{Open: true}) }},
+			menus.MenuItem{Id: "helper-try-again", Label: "Try Again", Action: func() { u.Sink().Push(core.RetryHelper{}) }}.Unless(why),
+			menus.MenuItem{Id: "helper-end", Label: "End Daemon…", Action: func() { u.Sink().Push(core.AskEndHelper{Open: true}) }}.Unless(why),
 		}
 	})
 }

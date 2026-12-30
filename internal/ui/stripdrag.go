@@ -2,7 +2,6 @@ package ui
 
 import (
 	"image"
-	"image/color"
 	"math"
 
 	"gioui.org/f32"
@@ -244,7 +243,7 @@ func (u *UI) layoutDropPreview(gtx layout.Context, id uiview.ToolWindowID, t dro
 	labelRect(gtx, r, "drop-preview:"+dockKeys[t.k])
 	edge := gtx.Dp(2)
 	if closed {
-		dashedRect(gtx, r, theme.Accent, edge)
+		kit.DashedRect(gtx, r, theme.Accent, edge)
 		return
 	}
 	in := r.Inset(edge)
@@ -252,23 +251,6 @@ func (u *UI) layoutDropPreview(gtx layout.Context, id uiview.ToolWindowID, t dro
 	kit.FillRectAt(gtx, image.Rect(r.Min.X, in.Max.Y, r.Max.X, r.Max.Y), theme.Accent)
 	kit.FillRectAt(gtx, image.Rect(r.Min.X, in.Min.Y, in.Min.X, in.Max.Y), theme.Accent)
 	kit.FillRectAt(gtx, image.Rect(in.Max.X, in.Min.Y, r.Max.X, in.Max.Y), theme.Accent)
-}
-
-func dashedRect(gtx layout.Context, r image.Rectangle, c color.NRGBA, w int) {
-	if w <= 0 || r.Dx() < 2*w || r.Dy() < 2*w {
-		return
-	}
-	dash, gap := 3*w, 2*w
-	for x := r.Min.X; x < r.Max.X; x += dash + gap {
-		e := min(x+dash, r.Max.X)
-		kit.FillRectAt(gtx, image.Rect(x, r.Min.Y, e, r.Min.Y+w), c)
-		kit.FillRectAt(gtx, image.Rect(x, r.Max.Y-w, e, r.Max.Y), c)
-	}
-	for y := r.Min.Y + w; y < r.Max.Y-w; y += dash + gap {
-		e := min(y+dash, r.Max.Y-w)
-		kit.FillRectAt(gtx, image.Rect(r.Min.X, y, r.Min.X+w, e), c)
-		kit.FillRectAt(gtx, image.Rect(r.Max.X-w, y, r.Max.X, e), c)
-	}
 }
 
 func labelRect(gtx layout.Context, r image.Rectangle, name string) {

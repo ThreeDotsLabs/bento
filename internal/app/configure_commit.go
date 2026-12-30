@@ -266,7 +266,7 @@ func readTeamFile(fsys files.FS, dir string) ([]byte, error) {
 	return b, nil
 }
 
-var errTeamFileMoved = stepError{err: analytics.WrapFailure(fmt.Errorf("%s changed since it was staged: nothing was committed", core.TeamFile), func(u *reportpb.Usage) { u.Shipping.CommitFailed.FilesChangedSince++ }), noRetry: true,
+var errTeamFileMoved = stepError{err: analytics.WrapFailure(fmt.Errorf("%s changed since the card was made: nothing was committed", core.TeamFile), func(u *reportpb.Usage) { u.Shipping.CommitFailed.FilesChangedSince++ }), noRetry: true,
 	retryWhy: "a retry would commit what the card didn't show", stageAgain: "the commit again: it reads the file anew, and the card shows what changed"}
 
 func (a *App) commitTeamChange(now time.Time, wt core.Worktree, it core.ApprovalItem, done rowDone) {

@@ -50,6 +50,7 @@ type editorFiles struct {
 	roots         map[core.ID][]string
 	due           map[core.ID]time.Time
 	synced        time.Time
+	refsDue       map[core.ID]time.Time
 	starting      map[core.ID]bool
 	applying      map[core.ID]bool
 	pending       map[core.ID][]filelist.Change
@@ -212,6 +213,7 @@ func (a *App) SaveFile(wt core.ID, path, text string) {
 			a.editor.mu.Unlock()
 			if err == nil {
 				a.apply(a.now(), core.UserEditedFile{WorktreeID: wt, Path: path})
+				a.turnEdited(wt, "", path)
 			}
 			a.readDirty(wt)
 			a.refreshIfLoaded(wt)
@@ -396,10 +398,14 @@ func (a *App) FileList(wt core.ID) (paths []string, version uint64, ok bool) {
 			a.editor.mu.Unlock()
 			return nil, 0, false
 		}
-		l = filelist.New(a.Files, dir)
-		if a.noGitAt(wt) {
-			l = filelist.NewFolder(a.Files, dir)
+		listOf := a.World.FileList
+		if listOf == nil {
+			listOf = filelist.New
 		}
+		if a.noGitAt(wt) {
+			listOf = filelist.NewFolder
+		}
+		l = listOf(a.Files, dir)
 		a.editor.lists[wt] = l
 	}
 	listed := a.editor.listed[wt]
@@ -735,7 +741,7 @@ func (a *App) watchEvents(spaceID core.ID, batch []fswatch.Event) {
 	sort.Slice(roots, func(i, j int) bool { return len(roots[i].root) > len(roots[j].root) })
 	changed := map[core.ID][]string{}
 	listChanges := map[core.ID][]filelist.Change{}
-	gitTouched := map[core.ID]bool{}
+	gitTouched, refTouched := map[core.ID]bool{}, map[core.ID]bool{}
 	rescan := map[core.ID]bool{}
 	worktreesTouched := false
 	for _, ev := range batch {
@@ -750,6 +756,9 @@ func (a *App) watchEvents(spaceID core.ID, batch []fswatch.Event) {
 			}
 			if rel == ".git" || strings.HasPrefix(rel, ".git/") {
 				gitTouched[r.id] = true
+				for _, id := range worktreesOnRef(sp, r.id, rel) {
+					refTouched[id] = true
+				}
 				a.plantedEvent(spaceID, rel)
 				if isWorktreeEntry(rel) {
 					worktreesTouched = true
@@ -771,7 +780,7 @@ func (a *App) watchEvents(spaceID core.ID, batch []fswatch.Event) {
 	}
 	a.spaceFilesTouched(sp, changed, rescan)
 	if a.editor.due == nil {
-		a.editor.due = map[core.ID]time.Time{}
+		a.editor.due, a.editor.refsDue = map[core.ID]time.Time{}, map[core.ID]time.Time{}
 	}
 	if len(changed) > 0 {
 		a.langFilesChanged(spaceID, changed)
@@ -787,12 +796,32 @@ func (a *App) watchEvents(spaceID core.ID, batch []fswatch.Event) {
 	for id := range gitTouched {
 		a.editor.due[id] = now.Add(WatchCoalesce)
 	}
+	for id := range refTouched {
+		a.editor.refsDue[id] = now.Add(WatchCoalesce)
+	}
 	for id := range rescan {
 		a.refreshFileList(id)
 		a.recheckFiles(id, nil)
 		a.checkPlacedFiles(id, nil)
 		a.editor.due[id] = now.Add(WatchCoalesce)
 	}
+}
+
+func worktreesOnRef(sp core.Space, main core.ID, rel string) (ids []core.ID) {
+	branch, ok := strings.CutPrefix(rel, ".git/refs/heads/")
+	if !ok {
+		at, remote := strings.CutPrefix(rel, ".git/refs/remotes/")
+		if _, branch, ok = strings.Cut(at, "/"); !remote || !ok {
+			return nil
+		}
+	}
+	at := slices.IndexFunc(sp.Worktrees, func(wt core.Worktree) bool { return wt.ID == main })
+	for i := range sp.Worktrees {
+		if wt := &sp.Worktrees[i]; at >= 0 && wt.Branch == branch && wt.RemEnv == sp.Worktrees[at].RemEnv {
+			ids = append(ids, wt.ID)
+		}
+	}
+	return ids
 }
 
 func (a *App) checkPlacedFiles(id core.ID, paths []string) {
@@ -873,15 +902,26 @@ func (a *App) tickWatch(now time.Time) {
 		a.refreshIfLoaded(id)
 		a.rereadSoon(id)
 		a.refreshFileList(id)
+		delete(a.editor.refsDue, id)
+	}
+	for id, due := range a.editor.refsDue {
+		if now.Before(due) {
+			continue
+		}
+		delete(a.editor.refsDue, id)
+		a.staleIfLoaded(id)
+		a.rereadSoon(id)
 	}
 }
 
 func (a *App) nextWatchWake() (time.Time, bool) {
 	var t time.Time
 	ok := false
-	for _, due := range a.editor.due {
-		if !ok || due.Before(t) {
-			t, ok = due, true
+	for _, scheduled := range []map[core.ID]time.Time{a.editor.due, a.editor.refsDue} {
+		for _, due := range scheduled {
+			if !ok || due.Before(t) {
+				t, ok = due, true
+			}
 		}
 	}
 	if due, wake := a.worktreeWatchWake(); wake && (!ok || due.Before(t)) {

@@ -182,6 +182,7 @@ func (m MoveSpec) Sheet() uiview.ConfirmSpec {
 	if m.Stop {
 		c.Message = "Stopping the VM also stops these tabs mid-turn. Restarting a tab starts the VM again and resumes agent sessions."
 		c.Action = "Stop the VM"
+		c.Restores = true
 		return c
 	}
 	why := fmt.Sprintf("%s is separate from %s. Restarting resumes agent sessions; shell tabs stop and wait so nothing restarts automatically.", m.from.Name(), m.To.Name())
@@ -191,6 +192,6 @@ func (m MoveSpec) Sheet() uiview.ConfirmSpec {
 	c.Message, c.Action = why, "Restart Them in "+m.To.Name()
 	c.Safe = true
 	c.Other = "Keep Them Running Until They Stop"
-	c.OtherLine = fmt.Sprintf("They stay in the %s, their tabs saying what they lack. New tabs start in %s, and the %s stops once the last of them has finished.", m.from.Name(), m.To.Name(), m.from.Name())
+	c.OtherLine = fmt.Sprintf("They stay in the %s, with a restart banner on their tabs. New tabs start in %s, and the %s stops once the last of them has finished.", m.from.Name(), m.To.Name(), m.from.Name())
 	return c
 }

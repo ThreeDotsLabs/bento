@@ -338,7 +338,8 @@ func (u *SettingsView) ownFileLines(o *ownSheet, rr OwnReleaseRead, files map[to
 					if !ok {
 						return u.Label(theme.FontUI, theme.TextSizeSmall, SbRed(), "no file in "+rr.Tag+" for "+string(pl)).Layout(gtx)
 					}
-					return u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, a.Name+" · "+sizeWords(a.Size)).Layout(gtx)
+					return kit.OneLine(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, a.Name),
+						u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, " · "+sizeWords(a.Size)))(gtx)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					word := "Change"
@@ -370,23 +371,29 @@ func (u *SettingsView) ownFileLines(o *ownSheet, rr OwnReleaseRead, files map[to
 func (u *SettingsView) choiceList(id string, items []string, idOf, words func(string) string) layout.Widget {
 	w := &u.Settings.Win.Sp
 	return func(gtx layout.Context) layout.Dimensions {
-		return u.Area(id, u.rowBox(func(gtx layout.Context) layout.Dimensions {
-			return layout.UniformInset(8).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return u.Area(id, func(gtx layout.Context) layout.Dimensions {
+			return InWell(gtx, wellAlone, func(gtx layout.Context) layout.Dimensions {
 				var rows []layout.FlexChild
 				for i, it := range items {
 					if i == 12 {
-						rows = append(rows, layout.Rigid(u.says(strconv.Itoa(len(items)-12)+" more", theme.TextDim)))
+						rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.UniformInset(8).Layout(gtx, u.says(strconv.Itoa(len(items)-12)+" more", theme.TextDim))
+						}))
 						break
 					}
 					rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return u.Link(gtx, w.Click(idOf(it)), idOf(it), words(it))
+						return u.ClickRow(gtx, w.Click(idOf(it)), idOf(it), false, LookLine, func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								l := u.Label(theme.FontMono, theme.TextSizeNote, theme.Text, words(it))
+								l.MaxLines = 1
+								return l.Layout(gtx)
+							})
 						})
 					}))
 				}
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 			})
-		}))(gtx)
+		})(gtx)
 	}
 }
 
@@ -578,11 +585,11 @@ func (u *SettingsView) candidateLines(ar OwnAddressRead, mac bool) []layout.Widg
 			continue
 		}
 		c, ok := ar.Platforms[pl]
-		text, ink := "not found at the pattern's addresses", SbRed()
+		file, said, ink, mark := "", "not found at the pattern's addresses", SbRed(), kit.StepFailed
 		if ok && c.Found {
-			text, ink = path.Base(c.URL)+" ✓", uiview.SbGreen()
+			file, said, ink, mark = path.Base(c.URL), "", uiview.SbGreen(), kit.StepDone
 			if c.Size > 0 {
-				text = path.Base(c.URL) + " · " + sizeWords(c.Size) + " ✓"
+				said = " · " + sizeWords(c.Size)
 			}
 		}
 		out = append(out, u.Area("own-candidate:"+string(pl), func(gtx layout.Context) layout.Dimensions {
@@ -591,7 +598,10 @@ func (u *SettingsView) candidateLines(ar OwnAddressRead, mac bool) []layout.Widg
 					gtx.Constraints.Min.X = gtx.Dp(96)
 					return u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, string(pl)).Layout(gtx)
 				}),
-				layout.Flexed(1, u.Label(theme.FontMono, theme.TextSizeSmall, ink, text).Layout),
+				layout.Rigid(u.StepMarkOn(theme.TextSizeSmall, mark)),
+				kit.Hspace(6),
+				layout.Flexed(1, kit.OneLine(u.Label(theme.FontMono, theme.TextSizeSmall, ink, file),
+					u.Label(theme.FontUI, theme.TextSizeSmall, ink, said))),
 			)
 		}))
 	}
@@ -813,7 +823,7 @@ func (u *SettingsView) insideTree(o *ownSheet, in []OwnEntry, files bool) layout
 			if depth > 2 || !e.Dir && !files && depth > 0 {
 				continue
 			}
-			name := path.Base(e.Path)
+			name, said := path.Base(e.Path), ""
 			if e.Dir {
 				name += "/"
 				var execs []string
@@ -829,7 +839,7 @@ func (u *SettingsView) insideTree(o *ownSheet, in []OwnEntry, files bool) layout
 					name += " · " + strings.Join(execs, ", ") + " (executables)"
 				}
 			} else if e.ScriptHead != "" {
-				name += " · a script, " + e.ScriptHead
+				said = " · a script, " + e.ScriptHead
 			}
 			on := e.Path == o.binPath || !e.Dir && path.Dir(e.Path) == o.binPath && files
 			id := "btn:own-folder:" + e.Path
@@ -837,9 +847,10 @@ func (u *SettingsView) insideTree(o *ownSheet, in []OwnEntry, files bool) layout
 				gtx.Constraints.Min.X = 0
 				return layout.Inset{Left: unit.Dp(14 * depth), Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					if !e.Dir && !files {
-						return u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, name).Layout(gtx)
+						return kit.OneLine(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, name),
+							u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, said))(gtx)
 					}
-					return u.Chip(gtx, w.Click(id), id, name, on)
+					return u.Chip(gtx, w.Click(id), id, name+said, on)
 				})
 			}))
 		}
@@ -963,7 +974,7 @@ func (u *SettingsView) triedLines(gtx layout.Context, p *SpacePage, r OwnFilesRe
 	}
 	f := p.D.Sandbox()
 	st := &u.Settings.Win.Sp.tools
-	text := "bento's image lacks " + r.TriedMissing + ". "
+	text := "bento's image doesn't include " + r.TriedMissing + ". "
 	if r.TriedPackage == "" {
 		lines = append(lines, u.Area("own-tried-missing", u.says(text+r.TriedWhy+".", theme.TextDim)))
 		return lines

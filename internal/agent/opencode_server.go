@@ -3,6 +3,7 @@ package agent
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -486,6 +487,9 @@ func (s *OpencodeServer) openSession(ctx context.Context) error {
 	if fallback != nil && info.Model != nil && (l.Resume || l.ForkFrom != "") && s.listsModel(info.Model.ProviderID+"/"+info.Model.ID) {
 		hasModel = false
 	}
+	if l.Effort != "" && l.Model == "" && !l.Restricted && (l.Resume || l.ForkFrom != "") && info.Model != nil && info.Model.ID != "" {
+		model, hasModel = s.atEffort(map[string]any{"providerID": info.Model.ProviderID, "id": info.Model.ID}, info.Model.Variant), true
+	}
 	if ref := goesOnModel(model, hasModel, info); fallback == nil && ref != nil && !l.Restricted && (l.Resume || l.ForkFrom != "") {
 		if miss, lacks := s.lacksModel(ctx, ref); lacks {
 			if to, ok := s.placeModel(ctx, l.FallbackModels); ok {
@@ -966,14 +970,19 @@ func (s *OpencodeServer) startModel(ctx context.Context) (ref map[string]any, ok
 		return nil, false
 	}
 	if variant == "" && l.Effort != "" {
-		s.mu.Lock()
-		info := s.models[fmt.Sprint(ref["providerID"], "/", ref["id"])]
-		s.mu.Unlock()
-		if v := OpencodeVariant(l.Effort, info.variantIDs()); v != "" {
-			ref["variant"] = v
-		}
+		ref = s.atEffort(ref, "")
 	}
 	return ref, true
+}
+
+func (s *OpencodeServer) atEffort(ref map[string]any, own string) map[string]any {
+	s.mu.Lock()
+	info := s.models[fmt.Sprint(ref["providerID"], "/", ref["id"])]
+	s.mu.Unlock()
+	if v := cmp.Or(OpencodeVariant(s.launch.Effort, info.variantIDs()), own); v != "" {
+		ref["variant"] = v
+	}
+	return ref
 }
 
 type opencodeData struct {

@@ -115,6 +115,9 @@ func (u *UI) layoutFreshHint(gtx layout.Context, anchor image.Point, f core.Fres
 	if u.state.Settings.Freshness.HintDone || h.drawn || u.dirtyHint.drawn || u.Modal() != "" {
 		return
 	}
+	if _, up := u.shipCardInFront(); up {
+		return
+	}
 	h.drawn = true
 	if h.ok.Clicked(gtx) {
 		u.sink.Push(core.DismissFreshnessHint{})
@@ -279,7 +282,7 @@ func (u *UI) askFixConflicts(n core.Notice, ask core.AskFixConflicts) {
 		Cmd:    core.FixConflictsWithAgent{WorktreeID: wt.ID, Task: ask.Task},
 		Also:   []core.Command{core.DismissNotice{ID: n.ID}},
 	}, func(ag core.Agent) (core.Command, string) {
-		return core.QueuePrompt{AgentID: ag.ID, Text: ask.Task, At: u.Now()}, ask.Task
+		return core.QueuePrompt{AgentID: ag.ID, Text: ask.Task, At: u.Now(), Bentos: true}, ask.Task
 	}))
 }
 
@@ -470,7 +473,7 @@ func (u *UI) freshLines(f core.Freshness, now time.Time) []kit.TipLine {
 		}
 		lines = append(lines, kit.TipLine{Text: head, C: theme.Text})
 		if !f.OldestMissing.IsZero() {
-			lines = append(lines, kit.TipLine{Text: "The oldest commit it lacks is " + age(now, f.OldestMissing) + " old.", C: theme.TextDim})
+			lines = append(lines, kit.TipLine{Text: "The oldest missing commit is " + age(now, f.OldestMissing) + " old.", C: theme.TextDim})
 		}
 		if f.PR != nil && !f.PR.HeadMatches {
 			lines = append(lines, kit.TipLine{Text: fmt.Sprintf("#%d was merged; commits came after it.", f.PR.Number), C: theme.TextDim})

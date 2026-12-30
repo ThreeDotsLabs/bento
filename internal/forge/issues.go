@@ -33,9 +33,10 @@ type Label struct {
 }
 
 type IssueList struct {
-	Total   int
-	Enabled bool
-	Issues  []IssueSummary
+	Total    int
+	Enabled  bool
+	Issues   []IssueSummary
+	ListedAt time.Time
 }
 
 type IssueState string

@@ -36,6 +36,8 @@ type Label struct {
 	// LineHeightScale applies a scaling factor to the LineHeight. If zero, a
 	// sensible default will be used.
 	LineHeightScale float32
+	// NoLigatures is text.Parameters.NoLigatures (bento).
+	NoLigatures bool
 }
 
 // Layout the label with the given shaper, font, size, text, and material.
@@ -68,6 +70,7 @@ func (l Label) LayoutDetailed(gtx layout.Context, lt *text.Shaper, font font.Fon
 		Locale:          gtx.Locale,
 		LineHeight:      lineHeight,
 		LineHeightScale: l.LineHeightScale,
+		NoLigatures:     l.NoLigatures,
 	}, txt)
 	m := op.Record(gtx.Ops)
 	viewport := image.Rectangle{Max: cs.Max}

@@ -172,8 +172,8 @@ func (it *removeItem) failure() error {
 		return nil
 	}
 	if it.asked != "" {
-		return stepError{err: fmt.Errorf("bento asks the user first (%s): nothing is removed until they answer", it.asked),
-			noRetry: true, retryWhy: "the user answers the question",
+		return stepError{err: fmt.Errorf("nothing is removed yet: bento asks first about %s", it.asked),
+			noRetry: true, retryWhy: "bento's question is open",
 			stageAgain: "nothing: the user decides in bento's question; commit or move the files first if they should stay"}
 	}
 	switch it.stop {
@@ -427,6 +427,15 @@ func (r *removeRun) endedNotice(n core.Notice, now time.Time) core.Notice {
 				DeleteBranch: d.deleteBranch, BranchSet: true}}})
 		}
 		done.Retry = core.RemoveWorktrees{IDs: ids(failed), DeleteBranch: first.deleteBranch, Undoable: first.undoable || first.shown != nil}
+	}
+	var waited []core.OutboxItem
+	for _, it := range r.items {
+		if it.state == core.StepDone {
+			waited = append(waited, it.waited...)
+		}
+	}
+	if went := core.WaitingWentSays(waited); went != "" {
+		done.Body = strings.TrimSpace(done.Body + " " + strings.ToUpper(went[:1]) + went[1:] + ".")
 	}
 	return done
 }

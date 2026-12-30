@@ -5,6 +5,7 @@ import (
 	"image/color"
 
 	"gioui.org/layout"
+	"gioui.org/unit"
 
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
@@ -95,13 +96,30 @@ func SurfaceEdge() color.NRGBA {
 }
 
 func GroupFill() color.NRGBA {
+	if LookDark() {
+		return theme.Mix(theme.Popup, theme.Text, groupStepDark)
+	}
 	return theme.Mix(theme.Popup, theme.Text, groupStep)
 }
 
-const groupStep = 0.065
+const (
+	groupStep     = 0.05
+	groupStepDark = 0.045
+)
 
 func GroupHair() color.NRGBA {
 	return theme.Mix(GroupFill(), theme.Text, 0.10)
+}
+
+func GroupFillOn(gtx layout.Context) color.NRGBA {
+	if IsOnPane(gtx) {
+		return theme.Surface
+	}
+	return GroupFill()
+}
+
+func GroupHairOn(gtx layout.Context) color.NRGBA {
+	return theme.Mix(GroupFillOn(gtx), theme.Text, 0.10)
 }
 
 func PaneColumnFill() color.NRGBA {
@@ -110,4 +128,41 @@ func PaneColumnFill() color.NRGBA {
 
 func RowContentInset(gtx layout.Context) int {
 	return gtx.Dp(4)
+}
+
+func tileCorner(side int) int { return side / 4 }
+
+func (u *Kit) Monogram(gtx layout.Context, name string, side unit.Dp) layout.Dimensions {
+	px := gtx.Dp(side)
+	size := image.Pt(px, px)
+	tone := SpaceTileColour(name)
+	fill := theme.Mix(GroupFill(), tone, 0.34)
+	FillRoundRect(gtx, size, fill, tileCorner(px))
+	g := gtx
+	g.Constraints = layout.Exact(size)
+	layout.Center.Layout(g, func(gtx layout.Context) layout.Dimensions {
+		return u.Label(theme.FontUIBold, theme.TextSizeNote, ReadableOn(tone, fill), SpaceTileLetters(name)).Layout(gtx)
+	})
+	return layout.Dimensions{Size: size}
+}
+
+func IconTile(gtx layout.Context, icon string, side unit.Dp) layout.Dimensions {
+	px := gtx.Dp(side)
+	size := image.Pt(px, px)
+	FillRoundRect(gtx, size, theme.Mix(GroupFill(), theme.Text, 0.08), tileCorner(px))
+	if NamedIcon == nil {
+		return layout.Dimensions{Size: size}
+	}
+	ic := NamedIcon(icon)
+	if ic == nil {
+		return layout.Dimensions{Size: size}
+	}
+	g := gtx
+	in := px * 9 / 16
+	g.Constraints = layout.Exact(size)
+	layout.Center.Layout(g, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints = layout.Exact(image.Pt(in, in))
+		return DrawIcon(gtx, ic, theme.TextDim)
+	})
+	return layout.Dimensions{Size: size}
 }

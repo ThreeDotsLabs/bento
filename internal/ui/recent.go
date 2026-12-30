@@ -8,10 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
-	"gioui.org/op/clip"
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
@@ -22,12 +20,9 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
-	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/windowview"
 )
-
-const recentVisibleRows = 15
 
 func (u *UI) openRecentTabs() {
 	entries := u.recentEntries()
@@ -53,7 +48,7 @@ func (u *UI) clickRecentTabs(gtx layout.Context) {
 	}
 	u.ShareClick(keymap.RecentTabs)
 	u.actionHow = analytics.Click
-	u.doAction(gtx, keymap.RecentTabs)
+	u.doOrSayWhy(gtx, keymap.RecentTabs)
 }
 
 func (u *UI) recentButton(gtx layout.Context, c *kit.ActionClick) layout.Dimensions {
@@ -67,7 +62,7 @@ func (u *UI) recentButton(gtx layout.Context, c *kit.ActionClick) layout.Dimensi
 	return dims
 }
 
-const recentPlaceholder = "Type to filter · title, space, worktree, path · Space first for a number"
+const RecentPlaceholder = "Type to filter · title, space, worktree, path · Space first for a number"
 
 func (p *popupState) recentNumberHint() string {
 	if p.Query.Text() == "" {
@@ -93,7 +88,8 @@ func (p *popupState) clearRecentQuery() bool {
 		return false
 	}
 	p.Query.SetText("")
-	p.Entries, p.Selected, p.Scroll = p.recentAll, 0, 0
+	p.Entries, p.Selected = p.recentAll, 0
+	p.Rows.Restart()
 	return true
 }
 
@@ -111,7 +107,7 @@ entries:
 		e.LabelMarks, e.DetailMarks = nil, nil
 		for _, w := range words {
 			label, detail := windowview.InOneWord(w, e.Label), windowview.InOneWord(w, e.Detail)
-			if len(label)+len(detail) == 0 {
+			if len(label)+len(detail) == 0 && len(windowview.InOneWord(w, e.End)) == 0 && len(windowview.InOneWord(w, e.File)) == 0 {
 				continue entries
 			}
 			e.LabelMarks = append(e.LabelMarks, label...)
@@ -335,14 +331,13 @@ func (u *UI) setAsideEntry(f core.SetAsideFolder) uiview.SwitcherEntry {
 		by += ", with " + core.NamesAndMore(f.Left, 2) + " in it"
 	}
 	return uiview.SwitcherEntry{
-		Id:      "set-aside:" + string(id),
-		Label:   f.Branch + "'s old folder",
-		Detail:  "on " + u.state.PlaceName(f.RemEnv) + ", " + by + ", " + setAsideLeft(u.now.Sub(f.At)) + keymap.Spell(" · ↩ restores it"),
-		Tab:     true,
-		Dim:     true,
-		Dot:     true,
-		NoAgent: true,
-		Open:    func() { u.sink.Push(core.RestoreSetAside{ID: id}) },
+		Id:     "set-aside:" + string(id),
+		Label:  f.Branch + "'s old folder",
+		Detail: "on " + u.state.PlaceName(f.RemEnv) + ", " + by + ", " + setAsideLeft(u.now.Sub(f.At)) + keymap.Spell(" · ↩ restores it"),
+		Tab:    true,
+		Dim:    true,
+		Glyph:  u.trashGlyph(),
+		Open:   func() { u.sink.Push(core.RestoreSetAside{ID: id}) },
 	}
 }
 
@@ -350,11 +345,10 @@ func (u *UI) recentRemovedRow(n int) uiview.SwitcherEntry {
 	return uiview.SwitcherEntry{
 		Id:       recentRemovedID,
 		Label:    settingsview.RemovedWorktreesLabel,
-		Detail:   strconv.Itoa(n) + " waiting",
+		Detail:   strconv.Itoa(n) + " can be restored",
 		Tab:      true,
 		Dim:      true,
-		Dot:      true,
-		NoAgent:  true,
+		Glyph:    u.trashGlyph(),
 		OwnFocus: true,
 		Open:     u.OpenRemovedWorktrees,
 	}
@@ -371,7 +365,7 @@ func (u *UI) askDeleteNow(r core.RemovedWorktree, place string) {
 		if !ok || now.Trash != r.Trash {
 			return a.Rows
 		}
-		return append([]remEnvAskRow{{Head: "Folder", Text: now.Trash}}, keptInItRows(now)...)
+		return keptInItRows(now)
 	}
 	u.askRemEnv(a)
 }
@@ -379,23 +373,24 @@ func (u *UI) askDeleteNow(r core.RemovedWorktree, place string) {
 func deleteNowAsk(r core.RemovedWorktree, place string, sink *uiview.Sink) remEnvAsk {
 	id := r.Worktree.ID
 	until := r.KeptUntil.Local().Format("Jan 2")
-	message := "Until " + until + " Restore brings them back. After Delete Now nothing does."
+	message := "Nothing brings them back after this. Restore works until " + until + "."
 	if r.Unregistered {
-		message = "Until " + until + " the folder stays at " + r.Trash + ". After Delete Now nothing brings it back."
+		message = "Nothing brings the folder back after this. If you leave it, it stays until " + until + "."
 	}
 	return remEnvAsk{
 		Title:   "Delete " + r.Worktree.DisplayName() + "'s files on " + place + " now?",
 		Message: message,
-		Rows:    append([]remEnvAskRow{{Head: "Folder", Text: r.Trash}}, keptInItRows(r)...),
+		Rows:    keptInItRows(r),
+		Details: []remEnvAskRow{{Head: "Folder", Text: r.Trash}},
 		Action:  "Delete Now",
-		Wide:    true,
+		ForGood: true,
 		Do:      func() { sink.Push(core.DeleteKeptNow{ID: id, Trash: r.Trash}) },
 	}
 }
 
 func keptInItRows(r core.RemovedWorktree) []remEnvAskRow {
 	l := r.Look
-	subs, files := submoduleLines(l.Submodules, l.Files, "", "")
+	subs, files := submoduleLines(l.Submodules, l.Files)
 	var in []string
 	if len(files) > 0 {
 		lines, _ := askLines("file", files, statusPath)
@@ -418,9 +413,9 @@ func keptInItRows(r core.RemovedWorktree) []remEnvAskRow {
 		in = append(in, "Ignored by git: "+strings.Join(lines, ", "))
 	}
 	if len(in) == 0 {
-		return []remEnvAskRow{{Head: "In it", Text: heldWords(r.Held)}}
+		return []remEnvAskRow{{Head: "Deletes", Text: heldWords(r.Held)}}
 	}
-	rows := []remEnvAskRow{{Head: "In it", Text: strings.Join(in, "\n")}}
+	rows := []remEnvAskRow{{Head: "Deletes", Text: strings.Join(in, "\n")}}
 	switch n := len(l.Commits); {
 	case n == 0 || l.Stay == "" || r.Unregistered:
 	case r.StayGone:
@@ -577,13 +572,6 @@ func recentPlace(sp core.Space, wt core.Worktree) string {
 	return sp.Name + " / " + wt.DisplayName()
 }
 
-func closedWord(d string, closed bool) string {
-	if closed {
-		return "closed · " + d
-	}
-	return d
-}
-
 func (u *UI) layoutRecentTabs(gtx layout.Context) {
 	p := &u.popup
 	if !p.Focused {
@@ -621,9 +609,9 @@ func (u *UI) layoutRecentTabs(gtx layout.Context) {
 		case e.Name == key.NameUpArrow, e.Name == key.NameTab:
 			p.Selected = (p.Selected - 1 + n) % n
 		case e.Name == key.NamePageDown:
-			p.Selected = min(p.Selected+recentVisibleRows, n-1)
+			p.Selected = min(p.Selected+p.Rows.Page(), n-1)
 		case e.Name == key.NamePageUp:
-			p.Selected = max(p.Selected-recentVisibleRows, 0)
+			p.Selected = max(p.Selected-p.Rows.Page(), 0)
 		case e.Name == key.NameReturn:
 			u.activateRecentTab()
 			return
@@ -637,7 +625,8 @@ func (u *UI) layoutRecentTabs(gtx layout.Context) {
 		switch ev.(type) {
 		case widget.ChangeEvent:
 			p.Entries = filterRecent(p.recentAll, p.Query.Text())
-			p.Selected, p.Scroll = 0, 0
+			p.Selected = 0
+			p.Rows.Restart()
 			n = len(p.Entries)
 		case widget.SubmitEvent:
 			u.activateRecentTab()
@@ -654,62 +643,52 @@ func (u *UI) layoutRecentTabs(gtx layout.Context) {
 			return
 		}
 	}
-	p.Scroll = kit.ScrollToShow(p.Scroll, p.Selected, recentVisibleRows, n)
-
-	u.Overlay(gtx, layout.N, 120, 640, "popup:recent", func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.Tag)
-		var idx []int
-		for i := p.Scroll; i < min(p.Scroll+recentVisibleRows, n); i++ {
-			idx = append(idx, i)
-		}
-		title, hint, footer := "Recent tabs", recentPlaceholder, p.recentFooter()
-		if p.places {
-			title, hint = "Recent", windowview.PlacesPlaceholder
-		}
-		if n > recentVisibleRows {
-			title += fmt.Sprintf(" · tab %d of %d", p.Selected+1, n)
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return kit.SmallIconColour(gtx, u.icons.Search, theme.IconInline, theme.TextDim)
-						}),
-						kit.Hspace(theme.Pad),
-						layout.Flexed(1, u.Area("field:recent", func(gtx layout.Context) layout.Dimensions {
-							return u.Editor(&p.Query, hint).Layout(gtx)
-						})),
-					)
-				})
-			}),
-			layout.Rigid(kit.Hline(theme.BorderLight)),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if n == 0 {
-					msg := "no tabs yet"
-					switch {
-					case p.places && len(p.recentAll) > 0:
-						msg = "no place matches"
-					case p.places:
-						msg = "no places yet"
-					case len(p.recentAll) > 0:
-						msg = "no tabs match"
-					}
-					return layout.Inset{Left: 12, Top: 10, Bottom: 10}.Layout(gtx,
-						kit.Labelled("recent:empty", u.Label(theme.FontUI, theme.TextSize, theme.TextDim, msg).Layout))
-				}
-				return u.PopupColumn(gtx, "recent:", title, idx)
-			}),
-			layout.Rigid(kit.Hline(theme.BorderLight)),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.FootKeysOf(gtx, "recent", footer)
-				})
-			}),
-		)
+	title, hint, footer := "Recent tabs", RecentPlaceholder, p.recentFooter()
+	if p.places {
+		title, hint = "Recent", windowview.PlacesPlaceholder
+	}
+	if p.Rows.Longer(n) {
+		title += fmt.Sprintf(" · tab %d of %d", p.Selected+1, n)
+	}
+	u.ListPopup(gtx, kit.ListPopup{
+		ID:  "popup:recent",
+		Tag: &p.Tag,
+		Head: func(gtx layout.Context) layout.Dimensions {
+			return u.ListField(gtx, u.icons.Search, u.Area("field:recent", kit.ListEditor(u.Editor(&p.Query, hint))))
+		},
+		Rows: func(gtx layout.Context) layout.Dimensions {
+			if n == 0 {
+				says, way := p.recentEmpty()
+				return u.ListEmpty(gtx, "recent:empty", says, way)
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.ListTitle(gtx, kit.LabelledBox("recent-title", u.ListTitleWords(title).Layout))
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return u.entryRows(gtx, "recent:") }),
+			)
+		},
+		Foot: func(gtx layout.Context) layout.Dimensions { return u.ListFoot(gtx, "recent", footer) },
 	})
 }
+
+func (p *popupState) recentEmpty() (says, way string) {
+	switch {
+	case p.places && len(p.recentAll) > 0:
+		return noneMatches("place", p.Query.Text()), clearsTheField
+	case p.places:
+		return "You haven't been anywhere yet.", ""
+	case len(p.recentAll) > 0:
+		return noneMatches("recent tab", p.Query.Text()), clearsTheField
+	}
+	return "No tab was open yet.", ""
+}
+
+func noneMatches(what, query string) string {
+	return "No " + what + " matches “" + strings.TrimSpace(query) + "”."
+}
+
+const clearsTheField = "Esc clears the filter"
 
 func (u *UI) activateRecentTab() {
 	p := &u.popup
@@ -757,4 +736,11 @@ func (u *UI) openRecentEntry(e uiview.SwitcherEntry) {
 
 func (p *popupState) recentFooter() []kit.FootKey {
 	return []kit.FootKey{{ID: "digits", Keys: p.recentNumberHint(), Word: "Open"}}
+}
+
+func closedWord(d string, closed bool) string {
+	if closed {
+		return "closed · " + d
+	}
+	return d
 }

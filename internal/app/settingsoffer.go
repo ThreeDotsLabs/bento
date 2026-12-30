@@ -86,7 +86,11 @@ func (a *App) offerChangesLocked(where string, k backKind, macPath string, macV,
 	o := offers[where]
 	news := offerNews{where: where, kind: k}
 	if o == nil {
-		o = &settingsOffer{ID: core.ID("offer-" + strconv.FormatInt(time.Now().UnixNano(), 36)), Where: where, File: k.file, Target: macPath}
+		id := core.ID("offer-" + strconv.FormatInt(time.Now().UnixNano(), 36))
+		for offerNamed(offers, id) != nil {
+			id += "x"
+		}
+		o = &settingsOffer{ID: id, Where: where, File: k.file, Target: macPath}
 	}
 	o.Target = macPath
 	before := len(o.Keys)
@@ -250,6 +254,15 @@ func (a *App) useOffer(id core.ID) {
 			}
 		})
 	})
+}
+
+func offerNamed(offers map[string]*settingsOffer, id core.ID) *settingsOffer {
+	for _, o := range offers {
+		if o.ID == id {
+			return o
+		}
+	}
+	return nil
 }
 
 func (a *App) writeOffer(id core.ID) ([]core.SettingsChange, error) {

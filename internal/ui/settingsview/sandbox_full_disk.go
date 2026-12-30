@@ -128,7 +128,7 @@ func (u *SettingsView) fullDiskParts(paneID core.ID, d sandbox.FullDisk) layout.
 					gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(120), gtx.Dp(120)
 					return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, name).Layout(gtx)
 				}),
-				layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, text).Layout),
+				layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, text).Layout),
 			)
 		})
 	}

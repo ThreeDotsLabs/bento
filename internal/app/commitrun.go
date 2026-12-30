@@ -225,6 +225,13 @@ func (a *App) commit(now time.Time, ev core.CommitRequested) {
 		a.commitsAfterSaves[ev.WorktreeID] = ev
 		return
 	}
+	if ev.Typed && !a.changesFresh(ev.WorktreeID) {
+		a.refreshThen(ev.WorktreeID, func() {
+			defer a.acting(analytics.You)()
+			a.commitThen(a.now(), ev, nil)
+		})
+		return
+	}
 	a.commitThen(now, ev, nil)
 }
 
@@ -394,7 +401,12 @@ func (a *App) commitWith(now time.Time, ev core.CommitRequested, step gitdiff.Se
 				a.Analytics.Committed(staged)
 				if step == nil {
 					a.count(committedBy(ev))
-					a.committed(now, wt.ID, ev, files, shelf, oid)
+					if ev.Typed {
+						a.apply(now, core.TypedCommitMade{WorktreeID: wt.ID, Sentence: ev.Sentence, OID: oid, Files: files})
+						a.readFreshness(wt.ID)
+					} else {
+						a.committed(now, wt.ID, ev, files, shelf, oid)
+					}
 				}
 				then(oid, nil)
 			case res.Cancelled:
@@ -409,6 +421,9 @@ func (a *App) commitWith(now time.Time, ev core.CommitRequested, step gitdiff.Se
 				failed := run.progress(false, wt.ID)
 				run.mu.Unlock()
 				a.apply(now, core.SetCommitRun{WorktreeID: wt.ID, Run: failed})
+				if ev.Typed {
+					a.apply(now, core.TypedCommitRefused{WorktreeID: wt.ID, Message: ev.Message})
+				}
 				err := commitFailure(res, dir, rewrote...)
 				if step == nil {
 					a.Analytics.Error(a.actorCtx(), err)

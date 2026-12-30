@@ -8,9 +8,11 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"syscall"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/computerawake"
 	"github.com/ThreeDotsLabs/bento/internal/adapters/machelper"
 	"github.com/ThreeDotsLabs/bento/internal/app"
 	"github.com/ThreeDotsLabs/bento/internal/helper"
@@ -89,6 +91,14 @@ func helperCommand(args []string) int {
 	served := make(chan error, 1)
 	go func() {
 		o := machelper.Options{Dir: *dir, Program: exe, Log: lg, Desk: desk, Build: build, Args: base, Handover: handed}
+		if runtime.GOOS == "darwin" {
+			marks := ""
+			if *state != "" {
+				marks = filepath.Dir(*state)
+			}
+			o.ClearLid = func() error { return computerawake.ClearLid(macFiles, marks) }
+			o.HoldIdle = computerawake.HoldIdle
+		}
 		if *state != "" {
 			o.KeepSignIn = app.SignInKeeper(macFiles, app.RealPrograms(macFiles), filepath.Dir(*state))
 			o.ReadKey = app.KeyReader(macFiles, app.RealPrograms(macFiles), filepath.Dir(*state))

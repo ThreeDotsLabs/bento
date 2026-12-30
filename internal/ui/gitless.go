@@ -21,7 +21,7 @@ func (u *UI) NeedsGitAt(wt core.ID, it menus.MenuItem) menus.MenuItem {
 var gitChords = map[keymap.Action]bool{
 	keymap.NewWorktree: true, keymap.MoveChanges: true, keymap.RemoveWorktree: true,
 	keymap.CreatePullRequest: true, keymap.RefreshPulls: true, keymap.OpenOnGitHub: true,
-	keymap.CommitAndPush: true, keymap.ShipStart: true,
+	keymap.CommitNow: true, keymap.CommitAndPush: true, keymap.ShipStart: true,
 	keymap.ShipAsk: true, keymap.Push: true, keymap.RollbackSelected: true,
 	keymap.RefreshChanges: true, keymap.EditorAnnotate: true,
 	keymap.Commit: true, keymap.ToggleCommit: true, keymap.ToggleBranch: true, keymap.BranchChanges: true, keymap.BranchHistory: true, keymap.TogglePullRequests: true,

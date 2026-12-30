@@ -69,6 +69,7 @@ type sandboxStart struct {
 	wt                                   core.Worktree
 	sb                                   core.Sandbox
 	command, commandFrom                 string
+	noAsking                             bool
 	toolsAt                              map[string]string
 	integ                                string
 	hook                                 bool
@@ -95,6 +96,7 @@ type sandboxStart struct {
 	hookURL, toolsURL, macHook, bootBase string
 	settings                             core.SandboxSettings
 	engines                              []core.EngineFact
+	try                                  bool
 	noTrack                              bool
 	mcpLeftOut                           bool
 	mcp                                  struct {
@@ -282,7 +284,7 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 		settings:   a.startSettings(paneID), det: a.sbx.detection, detected: a.sbx.detected, fallback: a.sbx.fallback[paneID],
 		diskOK: a.sbx.diskOK[paneID], vmAnswer: a.sbx.vmAnswer[paneID], noTrack: a.State.Settings.AskNotToTrack,
 		mounted: a.mountedVolumes(), engines: slices.Clone(a.State.Engines),
-		helperKept: a.helperKeepsContainer(paneID),
+		helperKept: a.helperKeepsContainer(paneID), try: a.trying(paneID),
 	}
 	s.cols, s.rows = a.startSize(paneID)
 	s.forkOf(p)
@@ -322,6 +324,9 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 		s.pending, s.concierge = a.pendingWorktreeFor(sp, wt, paneID)
 		s.mode = s.pending.mode
 		a.holdTask(s)
+	}
+	if kind == sandbox.KindAgent {
+		s.command, s.noAsking = agentWords(sp.Sandbox, sandbox.PlaceOf(sb), s.agentKind(), s.command, s.mode)
 	}
 	if a.hooks != nil {
 		host, _ := a.bentoInContainer(s.sb)
@@ -935,6 +940,18 @@ func (a *App) sandboxStartGated(s *sandboxStart) bool {
 	return true
 }
 
+func (a *App) startAgainAsking(now time.Time, s *sandboxStart) {
+	if a.sbx.tasks[s.paneID] == s {
+		delete(a.sbx.tasks, s.paneID)
+		pw := s.pending
+		pw.grants, pw.pane = nil, s.paneID
+		a.pendTask(string(s.sp.ID)+"\x00"+s.wt.Branch, pw)
+	}
+	s.trace.Finish(errorString("its space went back to asking before edits and commands: it starts again"))
+	delete(a.sbx.starting, s.paneID)
+	a.startAgent(now, s.paneID, s.resume)
+}
+
 func (a *App) finishSandboxStart(s *sandboxStart, plan sandbox.Plan, id string, eng sandbox.Engine, bootTok string, locked bool, ps core.PaneSandbox) {
 	now := a.now()
 	_, _, _, alive := a.State.Pane(s.paneID)
@@ -945,6 +962,12 @@ func (a *App) finishSandboxStart(s *sandboxStart, plan sandbox.Plan, id string, 
 		s.trace.Finish(errorString("the pane closed or restarted before its sandbox was ready"))
 		return
 	}
+	if a.asksByNow(s.paneID, sandbox.PlaceOf(s.sb), s.noAsking) {
+		a.dropBoot(bootTok)
+		a.removeContainer(sandboxContainer{id: id, engine: eng, worktree: s.worktree, locked: locked, pane: s.paneID})
+		a.startAgainAsking(now, s)
+		return
+	}
 	a.ranAfterStop(s.paneID)
 	opts := a.sandboxTerminal(s, plan, id, eng)
 	a.awaitBoot(s)
@@ -953,6 +976,7 @@ func (a *App) finishSandboxStart(s *sandboxStart, plan sandbox.Plan, id string, 
 	} else if s.kept != nil {
 		a.helperRun.setServer(s.paneID, "")
 	}
+	a.recordStart(s.paneID, sandbox.PlaceOf(s.sb), s.noAsking)
 	t, run, err := a.startSandboxedOrKept(s, opts)
 	if err != nil {
 		a.abandonStart(s.paneID, err.Error())
@@ -1075,7 +1099,7 @@ func (s *sandboxStart) lastEngine() (core.EngineFact, bool) {
 }
 
 func (s *sandboxStart) joinsEngineWait(down engineDown) bool {
-	if down.key == "" || s.kind != sandbox.KindAgent && s.kind != sandbox.KindShell {
+	if s.try || down.key == "" || s.kind != sandbox.KindAgent && s.kind != sandbox.KindShell {
 		return false
 	}
 	if s.resume {
@@ -1155,6 +1179,9 @@ func (a *App) engineNow(ctx context.Context, s *sandboxStart) (sandbox.Engine, d
 func (a *App) engineFound(ctx context.Context, s *sandboxStart) (detect.Engine, detect.Detection, bool) {
 	if !s.detected {
 		det := a.sandboxDetect()(ctx)
+		if det.Unheard() {
+			det.Engines = a.sandboxEnginesPatiently()(ctx)
+		}
 		e, ok := det.Engine(s.settings.Engine)
 		return e, det, ok
 	}
@@ -1163,6 +1190,9 @@ func (a *App) engineFound(ctx context.Context, s *sandboxStart) (detect.Engine, 
 		return e, det, true
 	}
 	det.Engines = a.sandboxEngines()(ctx)
+	if det.Unheard() {
+		det.Engines = a.sandboxEnginesPatiently()(ctx)
+	}
 	e, ok := det.Engine(s.settings.Engine)
 	if ok {
 		a.post(func() { a.sbx.detection.Engines = det.Engines })
@@ -1581,7 +1611,7 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 		}
 		f.OpencodeCarried = a.opencodeCarriedOf(s.sp.ID)
 		if s.ocDeclared, err = carryOpencodeSettings(a.Files, s.ocSettings, f.OpencodeCarried, s.sb.Home); err != nil {
-			return f, fileFailed(noMacFolders, err)
+			return f, fileFailed("bento couldn't keep OpenCode's settings for this space", err)
 		}
 		s.ocSettings = nil
 	case !sandbox.ClaudeAgent(f.Agent):
@@ -1754,7 +1784,7 @@ func (a *App) sandboxBoot(ctx context.Context, s *sandboxStart, main string, f s
 		}
 	}
 	if s.kind == sandbox.KindAgent && !sandbox.ClaudeAgent(s.agentKind()) && s.agentKind() != core.AgentCodex {
-		inv := agent.Invocation{Kind: s.agentKind(), From: agent.Provenance{Command: s.commandFrom, Words: s.command, Sandbox: "its sandbox", Asked: s.mcp.out.asked}}
+		inv := agent.Invocation{Kind: s.agentKind(), From: agent.Provenance{Command: s.commandFrom, Words: s.command, Sandbox: "its sandbox", Asked: s.mcp.out.asked, NoAsking: s.noAsking}}
 		if s.agentKind() == core.AgentOpencode {
 			if err := a.opencodeBoot(s, &b); err != nil {
 				return b, nil, err
@@ -1785,6 +1815,9 @@ func (a *App) sandboxBoot(ctx context.Context, s *sandboxStart, main string, f s
 		if s.agentKind() == core.AgentCodex {
 			flags = agent.SandboxCodexFlags(s.key, s.hookURL, s.toolsURL, s.mcp.out.servers, s.effort, s.model, s.noTrack)
 		}
+		if s.noAsking {
+			flags = agent.NoWarning(flags)
+		}
 		b.Agent = sandbox.BootAgent{Kind: s.agentKind().Name(), Argv: argv, Flags: flags, SessionID: s.sessionID, Resume: s.resume, MustResume: s.mustResume, ForkFrom: s.forkFrom}
 		if s.agentKind() != core.AgentCodex && len(f.Conversations) > 0 {
 			b.Agent.FormerProjects = sandbox.FormerProjects(s.sb.Home)
@@ -1804,7 +1837,9 @@ func (a *App) sandboxBoot(ctx context.Context, s *sandboxStart, main string, f s
 		}
 		secrets, transport := bootNames(s, b)
 		inv := sandboxInvocation(argv, flags, s.sessionID, s.resume, s.command, s.commandFrom, s.mcp.out.asked, secrets, transport)
-		inv.From.Effort, inv.From.Model = s.effortFrom, s.model
+		inv.From.Effort, inv.From.Model, inv.From.NoAsking = s.effortFrom, s.model, s.noAsking
+		inv.HookURL = s.hookURL
+		inv = inv.WithServers(b.Agent.MCPConfig, s.toolsURL)
 		inv.Env = core.NoTrackEnv(s.noTrack)
 		lines := agent.Explain(inv)
 		a.post(func() { a.setPaneCommand(s.paneID, lines, inv.Wrapped) })
@@ -2255,6 +2290,9 @@ func (a *App) sweepFirstSight(eng sandbox.Engine) {
 	}
 	for _, c := range a.State.ClosedSpaces {
 		anyPane(c.Space, func(p core.Pane) bool { known[string(p.ID)] = true; return false })
+	}
+	for i := range a.State.Tries {
+		known[string(a.State.Tries[i].PaneID())] = true
 	}
 	keptPanes, _ := a.keptSandboxes()
 	keep := func(c sandbox.Container) bool {

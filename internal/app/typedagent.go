@@ -11,6 +11,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/shellinteg"
 )
 
@@ -97,6 +98,7 @@ func (a *App) typedStart(ctx context.Context, pane core.ID, req agent.TypedReque
 		}
 	}
 	sb := a.typedSandbox(sp, p)
+	at, known := typedStartPlace(p, there != nil)
 	if req.Program != "" && (there != nil || sb.On()) {
 		done(agent.TypedLaunch{Plain: true, Note: req.Program + " runs as typed: a launch script starts as bento's agent only in a shell on this Mac without a sandbox"}, nil)
 		return
@@ -126,14 +128,20 @@ func (a *App) typedStart(ctx context.Context, pane core.ID, req agent.TypedReque
 		}
 	}
 	cfg, _ := a.agentConfig(sp)
-	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: cmpOr(req.Program, kind.Name()), SessionID: core.NewSessionID(), PaneID: pane, Dir: dir, UserSettings: a.UserSettings, Shell: a.Shell, NoTrack: a.State.Settings.AskNotToTrack, Hooks: a.hookTransport()}
+	typed, noAsking := req, false
+	if known {
+		req.Args, noAsking = agentArgs(sp.Sandbox, at, kind, req.Args, "")
+		a.recordStart(pane, at, noAsking)
+	}
+	oc.Auto = oc.Auto || noAsking
+	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: cmpOr(req.Program, kind.Name()), NoAsking: noAsking, SessionID: core.NewSessionID(), PaneID: pane, Dir: dir, UserSettings: a.UserSettings, Shell: a.Shell, NoTrack: a.State.Settings.AskNotToTrack, Hooks: a.hookTransport()}
 	if !typedFlag(req.Args, "--effort") && p.AgentPick == "" && cfg.Effort != "" && a.State.AgentTypeOf(cfg.Command) == kind {
 		l.Effort, l.EffortFrom = cfg.Effort, core.EffortFromSpace
 	}
 	userArgs := req.Args
 	if kind == core.AgentClaude {
 		if l.Effort != "" && !a.effort.known {
-			if _, known := a.claudeHelp(l.Command, func() { a.typedStart(ctx, pane, req, done, ahead) }); !known {
+			if _, known := a.claudeHelp(l.Command, func() { a.typedStart(ctx, pane, typed, done, ahead) }); !known {
 				return
 			}
 		}
@@ -155,7 +163,7 @@ func (a *App) typedStart(ctx context.Context, pane core.ID, req agent.TypedReque
 	}
 	home := ""
 	if acc, ok := a.startsOn(pane, kind, false); ok && kind == core.AgentClaude {
-		h, ready, err := a.planHome(pane, acc, kind, func() { a.typedStart(ctx, pane, req, done, ahead) })
+		h, ready, err := a.planHome(pane, acc, kind, func() { a.typedStart(ctx, pane, typed, done, ahead) })
 		if !ready {
 			return
 		}
@@ -189,7 +197,7 @@ func (a *App) typedStart(ctx context.Context, pane core.ID, req agent.TypedReque
 		wtPath := expandHome(a.Files, wt.Path)
 		a.background(func() {
 			read := a.readMCPAhead(kind, dir, wtPath)
-			a.post(func() { a.typedStart(ctx, pane, req, done, read) })
+			a.post(func() { a.typedStart(ctx, pane, typed, done, read) })
 		})
 		return
 	}
@@ -232,6 +240,9 @@ func (a *App) typedStart(ctx context.Context, pane core.ID, req agent.TypedReque
 		}
 		answer(l)
 		return
+	}
+	if l.NoAsking {
+		l.CodexMCP = append(l.CodexMCP, `sandbox_mode="danger-full-access"`)
 	}
 	done(l.Typed(userArgs), nil)
 }
@@ -348,7 +359,18 @@ func (a *App) typedSandbox(sp core.Space, p core.Pane) core.Sandbox {
 	if !p.InSandbox {
 		return core.Sandbox{}
 	}
-	return a.paneSandbox(sp, p)
+	sb := a.paneSandbox(sp, p)
+	if t, known := startedType(p); known && t != core.SandboxNone {
+		return sandbox.Pick(sb, t, a.State.Sandboxing.UsualNetwork)
+	}
+	return sb
+}
+
+func typedStartPlace(p core.Pane, there bool) (at sandbox.Place, known bool) {
+	if !p.InSandbox && !there {
+		return sandbox.Place{}, true
+	}
+	return p.StartedPlace()
 }
 
 func (a *App) typedScope(sp core.Space, sb core.Sandbox) toolScope {
@@ -394,6 +416,9 @@ func (a *App) typedInContainer(pane core.ID, sp core.Space, wt core.Worktree, sb
 		repo.Strict = repo.Strict || outside
 		a.post(func() {
 			flags := sandboxAgentFlags(key.Ask, nil, nil, repo, "", false, toolsURL, nil, l.Effort, l.Model, line)
+			if l.NoAsking {
+				flags = agent.NoWarning(flags)
+			}
 			t.Argv = append(append(t.Argv, flags...), userArgs...)
 			done(t, nil)
 		})

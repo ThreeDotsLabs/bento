@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
@@ -107,7 +108,23 @@ func (a *App) conciergeWaitsOn(id core.ID) bool {
 type signInLook struct {
 	at      time.Time
 	why     string
+	unread  bool
 	looking bool
+}
+
+func (a *App) ReadsSignIns() bool { return a.ClaudeSignIns != nil }
+
+func (a *App) SignInLooked(id core.ID) bool {
+	if _, own := core.OwnProviderSignInOf(id); own {
+		_, known := a.providerSignedIn()
+		return known
+	}
+	acc, ok := a.State.Account(id)
+	if !ok || !acc.BrowserSignIn() {
+		return true
+	}
+	l := a.signInLooks[id]
+	return l != nil && !l.at.IsZero()
 }
 
 func (a *App) SignInProblem(id core.ID) string {
@@ -131,13 +148,25 @@ func (a *App) SignInProblem(id core.ID) string {
 		a.background(func() {
 			err := a.signInWorks(acc)
 			a.post(func() {
-				l.looking, l.at, l.why = false, a.clock(), ""
-				if isSignInMissing(err) {
+				l.looking, l.at, l.why, l.unread = false, a.clock(), "", false
+				if unread := (signInUnread{}); errors.As(err, &unread) {
+					l.why, l.unread = err.Error(), true
+				} else if isSignInMissing(err) {
 					l.why = err.Error()
 				}
 				a.signInChanged()
 			})
 		})
 	}
+	if l.unread {
+		return ""
+	}
 	return l.why
+}
+
+func (a *App) SignInUnread(id core.ID) string {
+	if l := a.signInLooks[id]; l != nil && l.unread {
+		return l.why
+	}
+	return ""
 }

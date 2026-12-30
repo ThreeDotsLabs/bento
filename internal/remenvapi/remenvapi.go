@@ -218,6 +218,10 @@ const HelperRenewal = "helper:renewal"
 
 const HelperRenewsAlways = "helper:renews-always"
 
+const HelperLid = "helper:lid"
+
+const HelperAwakeHandOver = "helper:awake-hand-over"
+
 const HelperMCP = "helper:mcp"
 
 const HelperUsage = "helper:usage"
@@ -418,7 +422,7 @@ func ClientOptions() grpc.DialOption {
 }
 
 var (
-	HelperClientFrames = []string{"kept_states", "kept_keys", "kept_allowances", "relay_kept", "usage_took", "kept_services", "quitting"}
+	HelperClientFrames = []string{"kept_states", "kept_keys", "kept_allowances", "relay_kept", "usage_took", "kept_services", "quitting", "lid_held", "awake_hand_over"}
 	HelperOpens        = []string{"relay"}
 	HelperServerFrames = []string{"usage", "key_refused"}
 	RemEnvClientFrames = []string{"open", "input", "resize", "close", "hook_reply", "ask_post", "ask_end", "asks_open", "ask_answer", "state"}

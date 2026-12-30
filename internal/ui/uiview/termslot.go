@@ -36,6 +36,7 @@ const (
 	SlotHoldAsk
 	SlotScript
 	SlotRolling
+	SlotTurnBar
 	SlotKinds
 )
 
@@ -90,11 +91,18 @@ func (k SlotKind) Key() string {
 		return "script"
 	case SlotRolling:
 		return "rolling"
+	case SlotTurnBar:
+		return "turn-bar"
 	}
 	return "sandbox"
 }
 
 type PaneSlot struct {
+	Over                   int
+	Side                   int
+	Cut                    string
+	KeyedFolded            bool
+	TurnBar                bool
 	Open                   SlotKind
 	Opened                 bool
 	Names                  [SlotKinds]widget.Clickable
@@ -110,6 +118,7 @@ type PaneSlot struct {
 	Details                core.ID
 	Ready                  bool
 	Run                    PaneRun
+	Front                  SlotKind
 }
 
 type SlotView struct {
@@ -119,8 +128,6 @@ type SlotView struct {
 	IconInk        color.NRGBA
 	IconTip        string
 	Loading        bool
-	Mark           string
-	MarkInk        color.NRGBA
 	After, AfterID string
 	TextID         string
 	Text           string
@@ -128,6 +135,8 @@ type SlotView struct {
 	Bold           bool
 	Press          *widget.Clickable
 	Opened         bool
+	Wraps          bool
+	Fixed          string
 	Note           string
 	NoteInk        color.NRGBA
 	Tag            string
@@ -147,6 +156,7 @@ type SlotView struct {
 	Menu           func() []menus.MenuItem
 	MenuID         string
 	Keeps          bool
+	FoldsActions   bool
 }
 
 const InSheetWords = "Shown larger above"

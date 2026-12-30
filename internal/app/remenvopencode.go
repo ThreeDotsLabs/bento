@@ -113,14 +113,20 @@ func (a *App) startRemEnvOpencode(now time.Time, paneID core.ID, wt core.Worktre
 			launch.Command = words
 		}
 	}
+	kept := launch
+	kept.Command, kept.NoAsking = startedWords(p, launch.AgentKind, launch.Command)
+	at := sandbox.RemEnvPlace(sp.Sandbox)
+	asking := launch.Command
+	launch.Command, launch.NoAsking = agentWords(sp.Sandbox, at, launch.AgentKind, launch.Command, mode)
 	envIn := agentStartEnvIn{kind: sandbox.KindAgent, agent: core.AgentOpencode, pane: paneID, session: p.SessionID, sb: sp.Sandbox,
 		noTrack: a.State.Settings.AskNotToTrack}
 	if acc, _, ok := a.State.AccountFor(paneID, core.AgentOpencode); ok {
 		envIn.gets = acc.AgentGets()
 	}
 	if receiver != nil {
-		launch.DecidePermission = receiver.DecidePermission
+		launch.DecidePermission, kept.DecidePermission = receiver.DecidePermission, receiver.DecidePermission
 		launch.Instructions = a.opencodeInstructions(paneID)
+		kept.Instructions = launch.Instructions
 	}
 	link := a.RemEnvs.Link
 	program := a.remEnvOpencodeProgram(h)
@@ -160,14 +166,14 @@ func (a *App) startRemEnvOpencode(now time.Time, paneID core.ID, wt core.Worktre
 				s.pasteMac, s.pasteInside = remenv.RemEnvPath(string(h.ID), path.Join(agentCfg, "bento-paste")), remenv.AgentPasteDir
 			}
 		})
-		id := ""
+		id, opens := "", launch
 		if had != "" {
 			runs, err := a.keptRuns(ctx, api, h, paneID, had, cols, rows)
 			if err != nil {
 				return "", err
 			}
 			if runs {
-				id = had
+				id, opens = had, kept
 			} else {
 				if run, err = a.remEnvStartAfresh(ctx, paneID, h, core.AgentOpencode, &sp, wt.Branch); err != nil {
 					return "", err
@@ -258,8 +264,12 @@ func (a *App) startRemEnvOpencode(now time.Time, paneID core.ID, wt core.Worktre
 			if err := a.freshenRemEnvKeys(ctx, api, h, freshen); err != nil {
 				return "", err
 			}
-			if err := a.startGateThere(ctx, paneID); err != nil {
+			asks, err := a.startGateThere(ctx, paneID, core.StartedIn{StartPlace: at, NoAsking: launch.NoAsking})
+			if err != nil {
 				return "", err
+			}
+			if asks {
+				opens.Command, opens.NoAsking = asking, false
 			}
 			run.enter(core.StepContainerStarting, "")
 			started := run.call("start", "starting the container")
@@ -291,7 +301,7 @@ func (a *App) startRemEnvOpencode(now time.Time, paneID core.ID, wt core.Worktre
 		a.post(func() {
 			sess := mine
 			a.background(func() {
-				a.startRemEnvOpencodeControl(h, paneID, id, launch, spec.OpencodePassword, remote, sess, ended)
+				a.startRemEnvOpencodeControl(h, paneID, id, opens, spec.OpencodePassword, remote, sess, ended)
 			})
 		})
 		return id, nil

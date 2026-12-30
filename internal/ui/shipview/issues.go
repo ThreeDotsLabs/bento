@@ -61,6 +61,10 @@ func issuesTabWhy(list forge.IssueList, state string, repo forge.Repo, w forge.W
 	return ""
 }
 
+func issuesUnread(list forge.IssueList, state string) bool {
+	return state != "" && state != "reading" && !list.Enabled && len(list.Issues) == 0
+}
+
 func (v *PullsView) newIssueButton(u *ShipView, gtx layout.Context, wt core.Worktree, hasWT bool) layout.Dimensions {
 	if v.Issues.newIssue.Clicked(gtx) && hasWT {
 		u.ShareClick(keymap.NewIssue)
@@ -71,7 +75,8 @@ func (v *PullsView) newIssueButton(u *ShipView, gtx layout.Context, wt core.Work
 	})
 }
 
-func (v *PullsView) layoutIssues(u *ShipView, gtx layout.Context, wt core.Worktree, auth forge.AuthState, repo forge.Repo, viewer string) layout.Dimensions {
+func (v *PullsView) layoutIssues(u *ShipView, gtx layout.Context, wt core.Worktree, auth forge.AuthState, pulls forge.PRList) layout.Dimensions {
+	repo, viewer := pulls.Repo, pulls.Viewer
 	iv := &v.Issues
 	iv.Frame = v.Frame
 	iv.List.Axis = layout.Vertical
@@ -128,10 +133,13 @@ func (v *PullsView) layoutIssues(u *ShipView, gtx layout.Context, wt core.Worktr
 		switch {
 		case state == "reading":
 			return u.LoadingHint(gtx, "Reading issues…", kit.Load{What: u.WordsOf(wt.ID).Site + " is listing the issues", Op: "load/issues"})
-		case state != "" && len(list.Issues) == 0:
-			return u.Area("issues:error", func(gtx layout.Context) layout.Dimensions {
-				return layout.UniformInset(theme.Pad).Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, uiview.UpperFirst(state)).Layout)
-			})(gtx)
+		case issuesUnread(list, state):
+			return layout.UniformInset(theme.Pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(u.listError("issues:error", uiview.UpperFirst(state))),
+					layout.Rigid(v.retryButton(u, pulls.Loading, kit.Load{What: u.WordsOf(wt.ID).Site + " is listing the issues", Op: "load/issues"})),
+				)
+			})
 		}
 		issues := list.Issues
 		if iv.filter == issuesMine {
@@ -152,13 +160,16 @@ func (v *PullsView) layoutIssues(u *ShipView, gtx layout.Context, wt core.Worktr
 			return v.issueRow(u, gtx, wt, repo.String(), issues[i])
 		})
 	}
+	if issuesUnread(open, openState) && issuesUnread(list, state) {
+		return body(gtx)
+	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(chips),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if state == "" || len(list.Issues) == 0 || state == "reading" {
+			if state == "" || state == "reading" || issuesUnread(list, state) {
 				return layout.Dimensions{}
 			}
-			return layout.Inset{Left: theme.Pad, Right: theme.Pad, Bottom: theme.PadSmall}.Layout(gtx, u.Area("issues:error", u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, uiview.UpperFirst(state)).Layout))
+			return layout.Inset{Left: theme.Pad, Right: theme.Pad, Bottom: theme.PadSmall}.Layout(gtx, u.listError("issues:error", uiview.UpperFirst(state)))
 		}),
 		layout.Rigid(kit.Hline(theme.Border)),
 		layout.Flexed(1, body),
@@ -199,8 +210,13 @@ func closedWords(reason string) string {
 	return "closed"
 }
 
-func IssueLink(repo string, n int) string {
-	return fmt.Sprintf("https://github.com/%s/issues/%d", repo, n)
+func (u *ShipView) issueLink(wt core.Worktree, n int) string {
+	list, _ := u.Pulls().PullRequests(wt.ID)
+	repo := list.Repo
+	if !repo.Kind.Known() {
+		repo.Kind = u.HostOf(wt.ID).Kind
+	}
+	return repo.IssueURL(n)
 }
 
 func (u *ShipView) issueInFrontIs(repo string, n int) bool {
@@ -221,7 +237,7 @@ func (v *PullsView) issueRow(u *ShipView, gtx layout.Context, wt core.Worktree, 
 	r := v.Issues.row(i.Number)
 	link := i.URL
 	if link == "" {
-		link = IssueLink(repo, i.Number)
+		link = u.issueLink(wt, i.Number)
 	}
 	if r.click.Clicked(gtx) {
 		u.Sink().Push(core.OpenGitHubLink{Link: link})
@@ -247,7 +263,7 @@ func (v *PullsView) issueRow(u *ShipView, gtx layout.Context, wt core.Worktree, 
 							}
 							return uiview.Ago(gtx.Now, i.Updated)
 						}, i)
-						return u.Area(id+":meta", u.Label(theme.FontMono, theme.TextSizeMono, kit.RowInk(gtx, theme.TextFaint), meta).Layout)(gtx)
+						return u.Area(id+":meta", u.Label(theme.FontUI, theme.TextSizeNote, kit.RowInk(gtx, theme.TextFaint), meta).Layout)(gtx)
 					}),
 				)
 			})
@@ -258,7 +274,7 @@ func (v *PullsView) issueRow(u *ShipView, gtx layout.Context, wt core.Worktree, 
 func (u *ShipView) IssueMenuItems(wt core.Worktree, repo string, i forge.IssueSummary) []menus.MenuItem {
 	link := i.URL
 	if link == "" {
-		link = IssueLink(repo, i.Number)
+		link = u.issueLink(wt, i.Number)
 	}
 	w := u.WordsOf(wt.ID)
 	sp, _ := u.DockSpace()

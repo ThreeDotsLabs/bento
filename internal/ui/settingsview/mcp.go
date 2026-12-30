@@ -1,15 +1,17 @@
 package settingsview
 
 import (
+	"io"
+	"strconv"
 	"strings"
 	"time"
 
-	"gioui.org/font"
+	"gioui.org/io/clipboard"
 	"gioui.org/layout"
-	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/search"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -160,6 +162,7 @@ type mcpLogView struct {
 	builtAt         time.Time
 	builtW          bool
 	open            []widget.Clickable
+	copy            widget.Clickable
 }
 
 func (u *SettingsView) OpenMCPCalls(wt, agent core.ID) {
@@ -177,7 +180,7 @@ func (u *SettingsView) mcpLogTitle() string {
 		who = ag.Name
 	}
 	if wt, ok := u.State().Worktree(v.worktree); ok {
-		return "MCP calls of " + who + " · " + wt.DisplayName()
+		return "MCP calls of " + who + " in " + wt.DisplayName()
 	}
 	return "MCP calls of " + who
 }
@@ -204,7 +207,49 @@ func (v *mcpLogView) rows(c *mcpCalls) []mcp.Entry {
 	return v.shown
 }
 
-var mcpLogColumns = [...]unit.Dp{52, 190, 0, 260}
+var mcpLogCols = []Col{{Head: "When", W: 48}, {Head: "Server", W: 100}, {Head: "Tool", W: 150}, {Head: "With", Flex: 1}, {Head: "Outcome", W: 168}}
+
+func mcpOutcomeInk(e mcp.Entry) kit.Colour {
+	switch {
+	case e.Write && e.Decision == mcp.DecisionRejected, e.Error != "" && e.Error != e.Decision:
+		return theme.Danger
+	case e.Write && e.Decision != "" && !e.OK:
+		return theme.Batch
+	case e.Write:
+		return theme.Text
+	}
+	return theme.TextDim
+}
+
+func (u *SettingsView) McpCallsSays() string {
+	v := &u.Mcpv.log
+	c := u.CallsOf(v.worktree, u.Now())
+	if c.err != nil {
+		return "The log didn't read: " + c.err.Error()
+	}
+	total := 0
+	for _, e := range c.Entries {
+		if v.agent == "" || e.Agent == string(v.agent) {
+			total++
+		}
+	}
+	if n := len(v.rows(c)); n != total {
+		return strconv.Itoa(n) + " of " + kit.Plural(total, "call", "calls") + "."
+	}
+	return kit.Plural(total, "call", "calls") + "."
+}
+
+func (u *SettingsView) McpCallsCopy(gtx layout.Context) layout.Dimensions {
+	v := &u.Mcpv.log
+	if v.copy.Clicked(gtx) {
+		var b strings.Builder
+		for _, e := range v.shown {
+			b.WriteString(strings.Join([]string{e.At.In(gtx.Now.Location()).Format("2006-01-02 15:04:05"), e.Server, e.Tool, e.Args, McpHappened(e)}, "\t") + "\n")
+		}
+		gtx.Execute(clipboard.WriteCmd{Type: "text/plain", Data: io.NopCloser(strings.NewReader(b.String()))})
+	}
+	return asksheet.FootButton(u.MenusOf(), asksheet.Button{Click: &v.copy, ID: "btn:mcp-calls-copy", Label: "Copy All"})(gtx)
+}
 
 func (u *SettingsView) McpCallsBody(gtx layout.Context) layout.Dimensions {
 	v := &u.Mcpv.log
@@ -224,125 +269,76 @@ func (u *SettingsView) McpCallsBody(gtx layout.Context) layout.Dimensions {
 			}
 		}
 	}
-	total := 0
-	for _, e := range c.Entries {
-		if v.agent == "" || e.Agent == string(v.agent) {
-			total++
-		}
+	empty := ""
+	switch {
+	case c.at.IsZero() && c.reading:
+		empty = "Reading the log…"
+	case len(rows) == 0 && v.writesOnly:
+		empty = "No writes yet: reads are under All."
+	case len(rows) == 0:
+		empty = "No calls yet. Every call through bento's proxy, or that claude asked about, comes here."
 	}
-	small := func(f fontStyle, ink kit.Colour, s string) layout.Widget {
-		l := u.Label(f.font(), theme.TextSizeNote, ink, s)
-		l.MaxLines = 1
-		return l.Layout
-	}
-	cells := func(gtx layout.Context, ws ...layout.Widget) layout.Dimensions {
-		children := make([]layout.FlexChild, 0, 2*len(ws))
-		for i, w := range ws {
-			w, width := w, mcpLogColumns[i]
-			if width == 0 {
-				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					return w(gtx)
-				}))
-			} else {
-				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					px := min(gtx.Dp(width), gtx.Constraints.Max.X)
-					gtx.Constraints.Min.X, gtx.Constraints.Max.X = px, px
-					return w(gtx)
-				}))
-			}
-			if i < len(ws)-1 {
-				children = append(children, kit.Hspace(theme.Pad))
-			}
-		}
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, children...)
-	}
-	count := kit.Plural(total, "call", "calls") + " · the last 500 of each agent are kept, until the worktree goes"
-	if c.err != nil {
-		count = "The log didn't read: " + c.err.Error()
-	}
-	list := func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y-gtx.Dp(160), gtx.Dp(460))
-		gtx.Constraints.Min.Y = gtx.Constraints.Max.Y
-		switch {
-		case c.at.IsZero() && c.reading:
-			return u.EmptyHint(gtx, "Reading the log…")
-		case len(rows) == 0 && v.writesOnly:
-			return u.EmptyHint(gtx, "No writes yet: reads are under All.")
-		case len(rows) == 0:
-			return u.EmptyHint(gtx, "No calls yet. Every call through bento's proxy, or that claude asked about, comes here.")
-		}
-		return u.MaterialList(gtx, &v.list, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
-			e := rows[i]
-			row := func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 3, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					ink := theme.TextDim
-					if e.Error != "" && !e.Write {
-						ink = theme.Danger
-					}
-					return cells(gtx,
-						small(fontRegular, theme.TextDim, e.At.In(gtx.Now.Location()).Format("15:04")),
-						small(fontMedium, theme.Text, e.Server+" · "+e.Tool),
-						small(fontRegular, theme.TextDim, e.Args),
-						small(fontRegular, ink, McpHappened(e)),
-					)
-				})
-			}
-			if e.Card == "" {
-				return row(gtx)
-			}
-			if _, ok := u.State().Card(core.ID(e.Card)); !ok {
-				return row(gtx)
-			}
-			return u.ClickRow(gtx, &v.open[i], "mcp-call:"+e.Card, false, 24, row)
-		})
+	on := 0
+	if v.writesOnly {
+		on = 1
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, u.Area("mcp-calls-count", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, count).Layout)),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					on := 0
-					if v.writesOnly {
-						on = 1
-					}
-					return u.SegmentedSmall(gtx, "mcp-calls-filter", []*widget.Clickable{&v.filter[0], &v.filter[1]}, []string{"All", "Writes only"}, []string{"all", "writes"}, on)
-				}),
-			)
+			gtx.Constraints.Min.X = 0
+			return u.Segmented(gtx, "mcp-calls-filter", []*widget.Clickable{&v.filter[0], &v.filter[1]}, []string{"All", "Writes only"}, []string{"all", "writes"}, on)
 		}),
-		kit.Vspace(10),
+		kit.Vspace(12),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Max.X -= gtx.Dp(mcpScrollbar)
-			return cells(gtx,
-				small(fontMedium, theme.TextDim, "Time"),
-				small(fontMedium, theme.TextDim, "Tool"),
-				small(fontMedium, theme.TextDim, "Arguments, redacted before saving"),
-				small(fontMedium, theme.TextDim, "What happened"),
-			)
+			gtx.Constraints.Max.Y = min(max(0, gtx.Constraints.Max.Y-gtx.Dp(56)), gtx.Dp(460))
+			if empty != "" {
+				return asksheet.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.Y = gtx.Dp(72)
+					return u.EmptyHint(gtx, empty)
+				})
+			}
+			return asksheet.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.tableHeads(gtx, mcpLogCols) }),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.OverlayList(gtx, &v.list, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions { return asksheet.Hair(gtx, false) }),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.mcpCallRow(gtx, i, rows[i]) }),
+							)
+						})
+					}),
+				)
+			})
 		}),
-		kit.Vspace(4),
-		layout.Rigid(kit.Hline(theme.Border)),
-		layout.Rigid(list),
-		layout.Rigid(kit.Hline(theme.Border)),
 		kit.Vspace(8),
-		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Answers are never kept. A write's decision comes from its card; a row whose card is still here opens it.").Layout),
+		layout.Rigid(u.Area("mcp-calls-count", u.NoteColour("bento takes keys out before it writes a call down, and never keeps the answers. The last 500 calls of each agent stay until the worktree goes. A row whose card is still here opens that card.", theme.TextDim))),
 	)
 }
 
-const mcpScrollbar unit.Dp = 10
-
-type fontStyle uint8
-
-const (
-	fontRegular fontStyle = iota
-	fontMedium
-)
-
-func (f fontStyle) font() font.Font {
-	if f == fontMedium {
-		return theme.FontUIMedium
+func (u *SettingsView) mcpCallRow(gtx layout.Context, i int, e mcp.Entry) layout.Dimensions {
+	cells := []string{e.At.In(gtx.Now.Location()).Format("15:04"), e.Server, e.Tool, e.Args, uiview.UpperFirst(McpHappened(e))}
+	row := func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: 3, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return tableLine(gtx, mcpLogCols, 24, nil, func(gtx layout.Context, i int) layout.Dimensions {
+				ink := theme.Text
+				switch i {
+				case 0, 3:
+					ink = theme.TextDim
+				case 4:
+					ink = mcpOutcomeInk(e)
+				}
+				l := u.Label(theme.FontUI, theme.TextSizeNote, ink, cells[i])
+				l.MaxLines, l.LineHeightScale = 0, theme.Leading
+				return l.Layout(gtx)
+			})
+		})
 	}
-	return theme.FontUI
+	if _, ok := u.State().Card(core.ID(e.Card)); e.Card == "" || !ok {
+		return row(gtx)
+	}
+	return u.RingedRow(gtx, &u.Mcpv.log.open[i], false, func(gtx layout.Context) layout.Dimensions {
+		return u.Mcpv.log.open[i].Layout(gtx, kit.Labelled("mcp-call:"+e.Card, row))
+	})
 }
 
 func (u *SettingsView) McpActions() []search.SearchItem {

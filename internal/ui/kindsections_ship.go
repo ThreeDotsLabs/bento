@@ -7,11 +7,15 @@ import (
 
 var commitStepSections = []rowSection{{name: "files"}, {name: "diff"}, {name: "message"}}
 
-var pushStepSections = []rowSection{{name: "target"}}
+func canRun(_ *UI, _ core.ApprovalCard, it core.ApprovalItem) bool { return it.Cannot == "" }
+
+var newBranchStepSections = []rowSection{{name: "name"}}
+
+var pushStepSections = []rowSection{{name: "target", shows: canRun}}
 
 var pullStepSections = []rowSection{{name: "target"}}
 
-var prStepSections = []rowSection{{name: "route"}, {name: "text"}, {name: "holds"}}
+var prStepSections = []rowSection{{name: "route", shows: canRun}, {name: "text", shows: canRun}, {name: "holds", shows: canRun}}
 
 var replyStepSections = []rowSection{{name: "replies"}}
 

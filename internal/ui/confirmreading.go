@@ -27,6 +27,10 @@ func (u *UI) confirmRowReading(d *dialogState, row *asksheet.Row, rid string, r 
 		}
 		row.Read, row.Sub = u.confirmReadLines(d, rid, said, r.Wait), ""
 	}
+	if len(r.Names) > 0 {
+		u.confirmNames(d, row, rid, r)
+		return
+	}
 	if len(r.Under) == 0 {
 		return
 	}
@@ -211,7 +215,13 @@ func (d *dialogState) rowLink(id string) *widget.Clickable {
 }
 
 func (u *UI) updateConfirmRowLinks(gtx layout.Context, d *dialogState) bool {
-	for _, r := range d.confirm.Rows {
+	for _, r := range append(listRows(d.confirm.List), d.confirm.Rows...) {
+		if r.Block != nil && r.Block.Do != nil {
+			r.Link, r.LinkDo = r.Block.Action, r.Block.Do
+		}
+		if len(r.Names) > 0 {
+			r.Link, r.LinkDo = "Show Names ›", func() { d.unfoldNames(r.Id) }
+		}
 		if r.Link == "" || r.LinkDo == nil {
 			continue
 		}

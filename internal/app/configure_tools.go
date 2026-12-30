@@ -425,9 +425,16 @@ func (a *App) spaceChange(sp core.Space, key, side string, value any, hasValue b
 		}
 		return core.SettingChange{}, fmt.Errorf("%s is kept by bento on this Mac, not in a file: %s", key, hint)
 	}
+	if side == string(core.SideTeam) && r.Files&spacesettings.InTeam == 0 {
+		return core.SettingChange{}, fmt.Errorf("%s is the user's own, never the team's: omit side", key)
+	}
 	ch := core.SettingChange{Key: key, SpaceID: sp.ID, SpaceName: sp.Name, Side: core.ChangeSide(side), Label: spacesettings.Name(key), Why: why}
 	set := a.SpaceSettings(sp.Path)
 	team, you := set.Sides()
+	if key == editsKey && allowEnded(sp) && spacefile.SameValue(you[key], string(core.EditsAllow)) {
+		you = maps.Clone(you)
+		you[key] = "ask"
+	}
 	teamText, onTeam := team[key]
 	yourText, yours := you[key]
 	old := ""
@@ -575,6 +582,9 @@ func (a *App) accountByName(space core.ID, name string) (core.Account, bool) {
 }
 
 func (a *App) atOnce(ch core.SettingChange) bool {
+	if sp, ok := a.State.Space(ch.SpaceID); ok && spacesettings.WakesAllow(sp, ch) {
+		return false
+	}
 	return loosensNothing(ch) && !a.State.Settings.Concierge.AskFirst()
 }
 
@@ -669,6 +679,9 @@ func (a *App) writeSettingChange(now time.Time, ch core.SettingChange) error {
 		}
 		return nil
 	}
+	if why := sandbox.AllowWhy(sp.Sandbox); allowsEdits(ch) && why != "" {
+		return errors.New(oswords.Say(why))
+	}
 	team := ch.Side == core.SideTeam
 	var cmd core.Command = core.WriteSpaceSetting{SpaceID: sp.ID, Key: ch.Key, Text: ch.Value, Team: team}
 	if strings.TrimSpace(ch.Value) == "" {
@@ -732,6 +745,7 @@ func (a *App) proposeSettings(now time.Time, caller concierge.Caller, t concierg
 		}
 		changes = append(changes, ch)
 	}
+	slices.SortStableFunc(changes, func(x, y core.SettingChange) int { return cmp.Compare(btoi(allowsEdits(x)), btoi(allowsEdits(y))) })
 	for i := range changes {
 		if changes[i].Key == spacesettings.GitHubWritesKey {
 			changes[i].Own = strings.Join(a.owned.of(changes[i].SpaceID), ",")
@@ -740,6 +754,11 @@ func (a *App) proposeSettings(now time.Time, caller concierge.Caller, t concierg
 	withSandbox := map[int]bool{}
 	for i, ch := range changes {
 		changes[i], withSandbox[i] = a.judgeCommand(caller.ID, ch, changes)
+		edits, err := a.judgeEdits(caller.ID, changes[i], changes)
+		if err != nil {
+			return nil, err
+		}
+		changes[i] = edits
 	}
 	stage := make([]bool, len(changes))
 	staged := map[string]bool{}
@@ -755,6 +774,7 @@ func (a *App) proposeSettings(now time.Time, caller concierge.Caller, t concierg
 		if stage[i] {
 			row := settingRow(ch)
 			a.ownRepoFacts(&row, ch)
+			a.waitForEditsTick(caller.ID, &row, ch, changes)
 			rows = append(rows, row)
 		}
 	}
@@ -802,6 +822,8 @@ func (a *App) proposeSettings(now time.Time, caller concierge.Caller, t concierg
 			note = "it loosens: " + strings.TrimSuffix(ch.Lets, ".") + "; staged for the user's approval"
 		}
 		switch {
+		case allowsEdits(ch):
+			note = "a row of its own the user ticks: say it is there, unticked, and never ask them to tick it; it loosens: " + strings.TrimSuffix(ch.Lets, ".") + "; staged for the user's approval"
 		case ch.Secret:
 			note = "a secret: the card has an empty field the user pastes the value into (Keychain); never ask for it in the chat"
 		case strings.HasPrefix(ch.Key, "keymap.shortcuts."):
@@ -957,6 +979,7 @@ type settingRowOut struct {
 	NotWith     map[string]string  `json:"not_with,omitempty"`
 	Changeable  *bool              `json:"changeable,omitempty"`
 	Name        string             `json:"name,omitempty"`
+	Now         string             `json:"now,omitempty"`
 	Suggested   string             `json:"suggested,omitempty"`
 }
 
@@ -1096,6 +1119,9 @@ func (a *App) appRowOut(r appsettings.Row, key string, fresh *core.State, full b
 	}
 	if v == "" {
 		o.ValueLabel = "the default"
+	}
+	if key == appsettings.ComputerAwakeKey && a.State.ComputerAwake.Known {
+		o.Now = a.State.ComputerAwakeForAgents(a.now())
 	}
 	if !full {
 		return o
@@ -1359,7 +1385,14 @@ func (a *App) getSettings(caller concierge.Caller, raw json.RawMessage, draft *d
 				}
 				continue
 			}
+			ended := v.Key == editsKey && allowEnded(sp)
+			if ended {
+				v.Text = "ask"
+			}
 			o := withApplies(spaceRowOut(set, v, filtered), sp.Sandbox.Type, !sp.NoGit, filtered)
+			if ended && filtered && sandbox.AllowWhy(sp.Sandbox) == "" {
+				o.Help = sandbox.AllowLeftWords(*sp.AllowGiven, sp.Sandbox.Type) + " " + o.Help
+			}
 			if v.Key == "icon" && filtered {
 				o.Suggested = iconSuggested(a.State, sp)
 			}
@@ -1749,12 +1782,13 @@ func (a *App) configureAccounts() any {
 }
 
 func isLink(s string) bool {
-	s = strings.TrimSpace(s)
-	if strings.Contains(s, "://") {
-		return true
-	}
-	at, colon, slash := strings.Index(s, "@"), strings.Index(s, ":"), strings.Index(s, "/")
-	return at > 0 && colon > at && (slash < 0 || slash > colon)
+	_, link := forge.PlaceTyped(s)
+	return link
+}
+
+func placeTyped(s string) string {
+	place, _ := forge.PlaceTyped(s)
+	return strings.TrimRight(place, "/")
 }
 
 func (a *App) onDisk(dir string) bool {

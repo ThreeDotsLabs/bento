@@ -40,7 +40,7 @@ func (u *SettingsView) agentsRows(b *PageRows) {
 	b.Row(u.macRow("agents.sleep_after", LookRow{ID: "settings:sleep-after", Label: "Idle agents sleep after", Control: u.enumPopUp("settings:sleep-after", &s.sleepAfter, sleep)}),
 		fmt.Sprintf("Stops idle background agents (and their containers) after this delay, keeping the %d most recent awake unless memory is low. Typing in a sleeping tab resumes it.", keepAwake()))
 
-	b.Group("restart", "After Bento restarts", nil)
+	b.Group("restart", "When bento quits", nil)
 	after := []popItem{
 		{id: "mark", words: "Waits, marked Interrupted"},
 		{id: "resume", words: "Is resumed at once", caution: true},
@@ -73,13 +73,26 @@ func (u *SettingsView) agentsRows(b *PageRows) {
 	}
 
 	if waits := u.HelperWaitsWords(); waits != "" {
-		b.Row(LookRow{ID: "settings:helper-waits", Label: "Daemon update", Control: u.Area("settings:helper-waits-words", u.Label(theme.FontUI, theme.TextSize, theme.Batch, waits).Layout)},
+		b.Row(LookRow{ID: "settings:helper-waits", Label: "Daemon update", Control: func(gtx layout.Context) layout.Dimensions {
+			if s.helperUpdateNow.Clicked(gtx) {
+				u.AskUpdateHelperNow()
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, u.Area("settings:helper-waits-words", u.Label(theme.FontUI, theme.TextSize, theme.Batch, waits).Layout)),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return u.rowButton(gtx, &s.helperUpdateNow, "btn:helper-update-now", "Update Now…")
+					})
+				}),
+			)
+		}},
 			"An older bento daemon can't hand off its tabs to this version: replacing it restarts kept agent and shell tabs, so When Idle waits until all agents are idle.")
 	}
 
 	u.daemonRows(b)
+	u.awakeRows(b)
 
-	b.Group("agent-tabs", "Agent tabs", nil)
+	b.Group("agent-tabs", "In a tab", nil)
 	stop := LookRow{ID: "settings:close-interrupt", Label: "Stop a working agent when its tab closes", Control: u.boolSwitch("settings:close-interrupt", &s.closeInterrupt)}
 	if !s.closeInterrupt.Value {
 		stop.Line = "When off, the agent continues in the background."
@@ -88,10 +101,10 @@ func (u *SettingsView) agentsRows(b *PageRows) {
 	b.Row(u.macRow("tabs.agent_titles", LookRow{ID: "settings:fixed-agent-titles", Label: "Name agent tabs after the agent", Control: u.boolSwitch("settings:fixed-agent-titles", &s.fixedAgent)}),
 		"Shows the agent name (e.g., claude, codex) instead of the session title.")
 
-	b.Group("overview", "Overview", nil)
+	b.Group("overview", "After a send from the Overview", nil)
 	b.Row(u.macRow("overview.send_pause", LookRow{ID: "settings:send-pause", Label: "Card stays after a send", Control: u.pausePopUp("settings:send-pause", &s.sendPause)}),
 		"Keeps the Overview card open briefly after sending, so you can add more. Typing or clicking keeps it open; 0 closes it immediately.")
-	b.Row(u.macRow("overview.working_pause", LookRow{ID: "settings:working-pause", Label: "…while the agent works", Control: u.pausePopUp("settings:working-pause", &s.workingPause), Line: "Claude queues what you send while it works."}),
+	b.Row(u.macRow("overview.working_pause", LookRow{ID: "settings:working-pause", Label: "After a send to a working agent", Control: u.pausePopUp("settings:working-pause", &s.workingPause), Line: "claude queues what you send while it works."}),
 		"")
 }
 
@@ -110,15 +123,15 @@ func (u *SettingsView) pausePopUp(id string, staged *time.Duration) layout.Widge
 }
 
 func (u *SettingsView) resumePromptField(gtx layout.Context) layout.Dimensions {
-	gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(260))
+	gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(520))
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	return u.lookEditor(gtx, "settings:resume-prompt", &u.Settings.resumePrompt, core.DefaultResumePrompt, true)
+	return u.textAreaField("settings:resume-prompt", "", &u.Settings.resumePrompt, core.DefaultResumePrompt)(gtx)
 }
 
 func (u *SettingsView) daemonRows(b *PageRows) {
 	r := u.DaemonRow()
-	b.Group("background", "In the background", nil)
-	row := LookRow{ID: "settings:daemon", Label: "Bento's daemon", Says: r.Value}
+	b.Place("background")
+	row := LookRow{ID: "settings:daemon", Label: "bento's daemon", Says: r.Value}
 	if r.Amber {
 		amber := theme.Caution
 		row.SaysInk = &amber
@@ -135,7 +148,7 @@ func (u *SettingsView) daemonRows(b *PageRows) {
 				if r.Meta == "" {
 					return layout.Dimensions{}
 				}
-				return layout.Inset{Top: 2}.Layout(gtx, u.Area("settings:daemon-meta", u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, r.Meta).Layout))
+				return layout.Inset{Top: 2}.Layout(gtx, u.Area("settings:daemon-meta", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, r.Meta).Layout))
 			}),
 		)
 	}

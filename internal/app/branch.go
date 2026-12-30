@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,16 +22,21 @@ type branchEntry struct {
 	busy         bool
 	again        bool
 	changes      gitdiff.Changes
+	tally        *gitdiff.Tally
 	insights     review.Insights
 	rank         *rankInput
 	rankedGen    int
 	bases        []string
 	diffs        map[string]gitdiff.FileDiff
 	reading      map[string]bool
+	failed       map[string]*failedRead
 	baseFiles    map[string]baseFile
 	readingBase  map[string]bool
 	checking     bool
+	noBase       bool
 	head, remote string
+	all          allList
+	disk         diskList
 }
 
 type branchCache struct {
@@ -53,9 +60,11 @@ func (a *App) BranchInfo(wt core.ID) (gitdiff.BranchInfo, bool) {
 	if a.noGitAt(wt) {
 		return gitdiff.BranchInfo{}, false
 	}
+	st := a.diskStatusOf(wt)
 	a.branches.mu.Lock()
 	e := a.branches.get(wt)
 	info, loaded, start := e.info, e.loaded, !e.loaded && !e.busy
+	e.tellDisk(st, &info)
 	a.branches.mu.Unlock()
 	if start {
 		a.readBranch(wt)
@@ -63,14 +72,22 @@ func (a *App) BranchInfo(wt core.ID) (gitdiff.BranchInfo, bool) {
 	return info, loaded
 }
 
-func (a *App) BranchChanges(wt core.ID) (gitdiff.Changes, bool) {
+func (a *App) BranchChanges(wt core.ID, list core.BranchList) (gitdiff.Changes, bool) {
+	if list.OnDisk() {
+		l, ok := a.branchOnDisk(wt, list)
+		return l.changes, ok
+	}
 	a.branches.mu.Lock()
 	defer a.branches.mu.Unlock()
 	e := a.branches.get(wt)
-	return e.changes, e.loaded && e.info.Err == "" && !e.info.IsBase
+	return e.changes, e.loaded && e.info.Err == ""
 }
 
-func (a *App) BranchInsights(wt core.ID) (review.Insights, bool) {
+func (a *App) BranchInsights(wt core.ID, list core.BranchList) (review.Insights, bool) {
+	if list.OnDisk() {
+		l, ok := a.branchOnDisk(wt, list)
+		return l.insights, ok
+	}
 	a.branches.mu.Lock()
 	defer a.branches.mu.Unlock()
 	e := a.branches.get(wt)
@@ -83,7 +100,10 @@ func (a *App) BranchBases(wt core.ID) []string {
 	return a.branches.get(wt).bases
 }
 
-func (a *App) BranchDiff(wt core.ID, path string) (gitdiff.FileDiff, bool) {
+func (a *App) BranchDiff(wt core.ID, list core.BranchList, path string) (gitdiff.FileDiff, bool) {
+	if list.OnDisk() {
+		return a.branchDiskDiff(wt, list, path)
+	}
 	dir, ok := a.worktreeDir(wt)
 	if !ok {
 		return gitdiff.FileDiff{}, false
@@ -91,22 +111,33 @@ func (a *App) BranchDiff(wt core.ID, path string) (gitdiff.FileDiff, bool) {
 	a.branches.mu.Lock()
 	e := a.branches.get(wt)
 	d, have := e.diffs[path]
-	start := !have && !e.reading[path] && e.loaded && e.info.Err == "" && !e.info.IsBase
+	last := e.failed[path]
+	start := !have && !e.reading[path] && e.loaded && e.info.Err == "" && e.info.Point.Ref != "" && !a.stillFailed(last, e.key, dir)
 	if start {
 		e.reading[path] = true
 	}
 	key, point := e.key, e.info.Point
 	a.branches.mu.Unlock()
 	if start {
+		read := a.startViewRead(key, dir, last)
 		a.background(func() {
 			d, err := gitdiff.RangeDiff(context.Background(), a.gitAt(dir), point.MergeBase, point.Head, path)
 			a.post(func() {
+				failed := a.viewReadFailed(read, err)
 				a.branches.mu.Lock()
 				defer a.branches.mu.Unlock()
 				e := a.branches.get(wt)
 				delete(e.reading, path)
-				if err == nil && e.key == key {
+				switch {
+				case e.key != key:
+				case err == nil:
 					e.diffs[path] = d
+					delete(e.failed, path)
+				default:
+					if e.failed == nil {
+						e.failed = map[string]*failedRead{}
+					}
+					e.failed[path] = failed
 				}
 			})
 		})
@@ -123,6 +154,14 @@ type baseFile struct {
 const maxBaseFile = 4 << 20
 
 func (a *App) BranchBaseFile(wt core.ID, path string) (text string, missing, ok bool) {
+	return a.forkFile(wt, path, false)
+}
+
+func (a *App) BranchForkText(wt core.ID, path string) (text string, missing, ok bool) {
+	return a.forkFile(wt, path, true)
+}
+
+func (a *App) forkFile(wt core.ID, path string, onBase bool) (text string, missing, ok bool) {
 	if a.noGitAt(wt) {
 		return "", false, false
 	}
@@ -140,9 +179,14 @@ func (a *App) BranchBaseFile(wt core.ID, path string) (text string, missing, ok 
 		}
 		return "", false, false
 	}
-	if e.info.Err != "" || e.info.IsBase {
+	if e.info.Err != "" || e.info.IsBase && !onBase {
 		a.branches.mu.Unlock()
 		return "", false, false
+	}
+	if e.info.Point.Ref == "" {
+		a.branches.mu.Unlock()
+		text, ok := a.HeadText(wt, path)
+		return text, false, ok
 	}
 	f, have := e.baseFiles[path]
 	start := !have && !e.readingBase[path]
@@ -192,7 +236,7 @@ func (a *App) readBranch(wtID core.ID) {
 	e.busy = true
 	a.branches.mu.Unlock()
 	dir := expandHome(a.Files, wt.Path)
-	chosen := wt.PR.Branch.Base
+	chosen, local := wt.PR.Branch.Base, wt.PR.Branch.BaseLocal
 	root := ""
 	if sp, _, ok := a.worktreeOf(wtID); ok {
 		root = sp.Path
@@ -213,15 +257,16 @@ func (a *App) readBranch(wtID core.ID) {
 		ctx, r := context.Background(), a.gitAt(dir)
 		head, _ := gitdiff.Head(ctx, r)
 		remote := gitdiff.RemoteHead(ctx, r, pushTarget(wt, wt.Branch))
+		info.IsBase = wt.Branch != "" && wt.Branch == strings.TrimPrefix(base, "origin/")
+		info.Local = local && !info.IsBase
+		info.HasLocal, info.HasOrigin = gitdiff.Copies(ctx, r, def)
+		p, err := branchPoint(ctx, r, info)
+		noBase := errors.As(err, new(gitdiff.NoBaseError))
 		switch {
-		case wt.Branch == base:
-			info.IsBase = true
+		case err != nil && !info.IsBase:
+			info.Err = upperFirst(gitWhy("", err))
+		case p.Ref == "":
 		default:
-			p, err := gitdiff.BranchBase(ctx, r, base)
-			if err != nil {
-				info.Err = upperFirst(gitWhy("", err))
-				break
-			}
 			info.Point = p
 			info.Commits, _ = gitdiff.CommitsAhead(ctx, r, p.MergeBase, p.Head)
 			ch, err = gitdiff.RangeChanges(ctx, r, p.MergeBase, p.Head)
@@ -229,20 +274,13 @@ func (a *App) readBranch(wtID core.ID) {
 				info.Err = upperFirst(gitWhy("", err))
 				break
 			}
-			info.Files = len(ch.Files)
-			for _, f := range ch.Files {
-				if f.Added > 0 {
-					info.Added += f.Added
-				}
-				if f.Deleted > 0 {
-					info.Deleted += f.Deleted
-				}
-			}
+			t := ch.Tally()
+			info.Files, info.Added, info.Deleted = t.Files, t.Added, t.Deleted
 			info.OnRemote, info.Pushed = remote != "", remote != "" && remote == p.Head
 			in = rankRange(a.Files, ctx, r, dir, ch, p.MergeBase, p.Head)
 			ins = in.rank(setup)
 		}
-		key := info.Base + "\x00" + info.Point.MergeBase + "\x00" + info.Point.Head + "\x00" + info.Err
+		key := info.Base + "\x00" + info.Point.Ref + "\x00" + info.Point.MergeBase + "\x00" + info.Point.Head + "\x00" + info.Err
 		a.post(func() {
 			a.branches.mu.Lock()
 			e := a.branches.get(wtID)
@@ -250,22 +288,42 @@ func (a *App) readBranch(wtID core.ID) {
 			if e.key != key {
 				e.diffs = map[string]gitdiff.FileDiff{}
 				e.reading = map[string]bool{}
+				e.failed = nil
 				e.baseFiles = map[string]baseFile{}
 				e.readingBase = map[string]bool{}
 			}
-			e.key, e.info, e.loaded, e.changes, e.insights, e.bases = key, info, true, ch, ins, bases
+			if e.loaded && (e.info.Base != info.Base || e.info.Point.Ref != info.Point.Ref) {
+				e.dropAll()
+			}
+			t := ch.Tally()
+			e.key, e.info, e.loaded, e.changes, e.tally, e.insights, e.bases = key, info, true, ch, &t, ins, bases
 			e.rank, e.head, e.remote, e.rankedGen = in, head, remote, gen
+			e.noBase = noBase
+			e.all.recount.wanted++
+			e.disk.recount.wanted++
 			again := e.again
 			e.again = false
 			a.branches.mu.Unlock()
 			if again {
 				a.readBranch(wtID)
+			} else {
+				a.readBranchDisk(wtID)
 			}
 			if gen < a.rankGen {
 				a.rerank(root)
 			}
 		})
 	})
+}
+
+func branchPoint(ctx context.Context, r git.Facts, info gitdiff.BranchInfo) (gitdiff.BranchPoint, error) {
+	switch {
+	case info.IsBase:
+		return gitdiff.OriginPoint(ctx, r, strings.TrimPrefix(info.Base, "origin/"))
+	case info.Local:
+		return gitdiff.LocalPoint(ctx, r, info.Base)
+	}
+	return gitdiff.BranchBase(ctx, r, info.Base)
 }
 
 func rankRange(fsys files.FS, ctx context.Context, r git.Repo, dir string, ch gitdiff.Changes, base, head string) *rankInput {
@@ -291,7 +349,7 @@ func (a *App) checkBranch(wtID core.ID) {
 		return
 	}
 	e.checking = true
-	info, lastHead, lastRemote := e.info, e.head, e.remote
+	info, noBase, lastHead, lastRemote := e.info, e.noBase, e.head, e.remote
 	a.branches.mu.Unlock()
 	dir := expandHome(a.Files, wt.Path)
 	a.background(func() {
@@ -300,10 +358,12 @@ func (a *App) checkBranch(wtID core.ID) {
 		if head, err := gitdiff.Head(ctx, r); err == nil && head != lastHead {
 			moved = true
 		}
-		if !info.IsBase && info.Err == "" {
-			if p, err := gitdiff.BranchBase(ctx, r, info.Base); err == nil && p.MergeBase != info.Point.MergeBase {
-				moved = true
-			}
+		p, err := branchPoint(ctx, r, info)
+		switch {
+		case err == nil && (noBase || p.Ref != info.Point.Ref || p.MergeBase != info.Point.MergeBase):
+			moved = true
+		case errors.As(err, new(gitdiff.NoBaseError)) && !noBase:
+			moved = true
 		}
 		if gitdiff.RemoteHead(ctx, r, pushTarget(wt, wt.Branch)) != lastRemote {
 			moved = true

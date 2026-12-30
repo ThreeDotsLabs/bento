@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -109,86 +110,73 @@ static CFTypeRef cmdBufferBlitEncoder(CFTypeRef cmdBufRef) {
 	}
 }
 
-static void renderEncEnd(CFTypeRef renderEncRef) {
+// renderCmd is one call of a render pass, recorded in Go and replayed
+// with the others by renderEncReplay: one call into C a pass instead of
+// one a draw. On the main thread, which runs Go under AppKit's C, Go's
+// tracer unwinds every call into C the slow way (2.8 us each), and a
+// frame made a thousand.
+enum {
+	renderCmdViewport,
+	renderCmdFragmentTexture,
+	renderCmdFragmentSampler,
+	renderCmdVertexBuffer,
+	renderCmdFragmentBuffer,
+	renderCmdVertexBytes,
+	renderCmdFragmentBytes,
+	renderCmdPipeline,
+	renderCmdDraw,
+	renderCmdDrawIndexed,
+};
+
+typedef struct {
+	int op;
+	CFTypeRef obj;
+	// a, b and c are the call's numbers in its order; bytes are at a in
+	// renderEncReplay's bytes, b long.
+	NSUInteger a, b, c;
+	MTLViewport viewport;
+} renderCmd;
+
+// renderEncReplay makes the pass's calls on the encoder and ends it.
+static void renderEncReplay(CFTypeRef renderEncRef, const renderCmd *cmds, NSUInteger n, const uint8_t *bytes) {
 	@autoreleasepool {
 		id<MTLRenderCommandEncoder> enc = (__bridge id<MTLRenderCommandEncoder>)renderEncRef;
+		for (NSUInteger i = 0; i < n; i++) {
+			const renderCmd *c = &cmds[i];
+			switch (c->op) {
+			case renderCmdViewport:
+				[enc setViewport:c->viewport];
+				break;
+			case renderCmdFragmentTexture:
+				[enc setFragmentTexture:(__bridge id<MTLTexture>)c->obj atIndex:c->a];
+				break;
+			case renderCmdFragmentSampler:
+				[enc setFragmentSamplerState:(__bridge id<MTLSamplerState>)c->obj atIndex:c->a];
+				break;
+			case renderCmdVertexBuffer:
+				[enc setVertexBuffer:(__bridge id<MTLBuffer>)c->obj offset:c->b atIndex:c->a];
+				break;
+			case renderCmdFragmentBuffer:
+				[enc setFragmentBuffer:(__bridge id<MTLBuffer>)c->obj offset:c->b atIndex:c->a];
+				break;
+			case renderCmdVertexBytes:
+				[enc setVertexBytes:bytes + c->a length:c->b atIndex:c->c];
+				break;
+			case renderCmdFragmentBytes:
+				[enc setFragmentBytes:bytes + c->a length:c->b atIndex:c->c];
+				break;
+			case renderCmdPipeline:
+				[enc setRenderPipelineState:(__bridge id<MTLRenderPipelineState>)c->obj];
+				break;
+			case renderCmdDraw:
+				[enc drawPrimitives:(MTLPrimitiveType)c->a vertexStart:c->b vertexCount:c->c];
+				break;
+			case renderCmdDrawIndexed:
+				[enc drawIndexedPrimitives:(MTLPrimitiveType)c->a indexCount:c->c indexType:MTLIndexTypeUInt16 indexBuffer:(__bridge id<MTLBuffer>)c->obj indexBufferOffset:c->b];
+				break;
+			}
+		}
 		[enc endEncoding];
-	}
-}
-
-static void renderEncViewport(CFTypeRef renderEncRef, MTLViewport viewport) {
-	@autoreleasepool {
-		id<MTLRenderCommandEncoder> enc = (__bridge id<MTLRenderCommandEncoder>)renderEncRef;
-		[enc setViewport:viewport];
-	}
-}
-
-static void renderEncSetFragmentTexture(CFTypeRef renderEncRef, NSUInteger index, CFTypeRef texRef) {
-	@autoreleasepool {
-		id<MTLRenderCommandEncoder> enc = (__bridge id<MTLRenderCommandEncoder>)renderEncRef;
-		id<MTLTexture> tex = (__bridge id<MTLTexture>)texRef;
-		[enc setFragmentTexture:tex atIndex:index];
-	}
-}
-
-static void renderEncSetFragmentSamplerState(CFTypeRef renderEncRef, NSUInteger index, CFTypeRef samplerRef) {
-	@autoreleasepool {
-		id<MTLRenderCommandEncoder> enc = (__bridge id<MTLRenderCommandEncoder>)renderEncRef;
-		id<MTLSamplerState> sampler = (__bridge id<MTLSamplerState>)samplerRef;
-		[enc setFragmentSamplerState:sampler atIndex:index];
-	}
-}
-
-static void renderEncSetVertexBuffer(CFTypeRef renderEncRef, CFTypeRef bufRef, NSUInteger idx, NSUInteger offset) {
-	@autoreleasepool {
-		id<MTLRenderCommandEncoder> enc = (__bridge id<MTLRenderCommandEncoder>)renderEncRef;
-		id<MTLBuffer> buf = (__bridge id<MTLBuffer>)bufRef;
-		[enc setVertexBuffer:buf offset:offset atIndex:idx];
-	}
-}
-
-static void renderEncSetFragmentBuffer(CFTypeRef renderEncRef, CFTypeRef bufRef, NSUInteger idx, NSUInteger offset) {
-	@autoreleasepool {
-		id<MTLRenderCommandEncoder> enc = (__bridge id<MTLRenderCommandEncoder>)renderEncRef;
-		id<MTLBuffer> buf = (__bridge id<MTLBuffer>)bufRef;
-		[enc setFragmentBuffer:buf offset:offset atIndex:idx];
-	}
-}
-
-static void renderEncSetFragmentBytes(CFTypeRef renderEncRef, const void *bytes, NSUInteger length, NSUInteger idx) {
-	@autoreleasepool {
-		id<MTLRenderCommandEncoder> enc = (__bridge id<MTLRenderCommandEncoder>)renderEncRef;
-		[enc setFragmentBytes:bytes length:length atIndex:idx];
-	}
-}
-
-static void renderEncSetVertexBytes(CFTypeRef renderEncRef, const void *bytes, NSUInteger length, NSUInteger idx) {
-	@autoreleasepool {
-		id<MTLRenderCommandEncoder> enc = (__bridge id<MTLRenderCommandEncoder>)renderEncRef;
-		[enc setVertexBytes:bytes length:length atIndex:idx];
-	}
-}
-
-static void renderEncSetRenderPipelineState(CFTypeRef renderEncRef, CFTypeRef pipeRef) {
-	@autoreleasepool {
-		id<MTLRenderCommandEncoder> enc = (__bridge id<MTLRenderCommandEncoder>)renderEncRef;
-		id<MTLRenderPipelineState> pipe = (__bridge id<MTLRenderPipelineState>)pipeRef;
-		[enc setRenderPipelineState:pipe];
-	}
-}
-
-static void renderEncDrawPrimitives(CFTypeRef renderEncRef, MTLPrimitiveType type, NSUInteger start, NSUInteger count) {
-	@autoreleasepool {
-		id<MTLRenderCommandEncoder> enc = (__bridge id<MTLRenderCommandEncoder>)renderEncRef;
-		[enc drawPrimitives:type vertexStart:start vertexCount:count];
-	}
-}
-
-static void renderEncDrawIndexedPrimitives(CFTypeRef renderEncRef, MTLPrimitiveType type, CFTypeRef bufRef, NSUInteger offset, NSUInteger count) {
-	@autoreleasepool {
-		id<MTLRenderCommandEncoder> enc = (__bridge id<MTLRenderCommandEncoder>)renderEncRef;
-		id<MTLBuffer> buf = (__bridge id<MTLBuffer>)bufRef;
-		[enc drawIndexedPrimitives:type indexCount:count indexType:MTLIndexTypeUInt16 indexBuffer:buf indexBufferOffset:offset];
 	}
 }
 
@@ -444,8 +432,12 @@ type Backend struct {
 	cmdBuffer     C.CFTypeRef
 	lastCmdBuffer C.CFTypeRef
 	renderEnc     C.CFTypeRef
-	computeEnc    C.CFTypeRef
-	blitEnc       C.CFTypeRef
+	// cmds and bytes are the render pass's calls so far, for
+	// renderEncReplay at its end (record).
+	cmds       []C.renderCmd
+	bytes      []byte
+	computeEnc C.CFTypeRef
+	blitEnc    C.CFTypeRef
 
 	prog     *Program
 	topology C.MTLPrimitiveType
@@ -863,14 +855,14 @@ func (b *Backend) Viewport(x, y, width, height int) {
 	if enc == 0 {
 		panic("no active render pass")
 	}
-	C.renderEncViewport(enc, C.MTLViewport{
+	b.record(C.renderCmd{op: C.renderCmdViewport, viewport: C.MTLViewport{
 		originX: C.double(x),
 		originY: C.double(y),
 		width:   C.double(width),
 		height:  C.double(height),
 		znear:   0.0,
 		zfar:    1.0,
-	})
+	}})
 }
 
 func (b *Backend) DrawArrays(off, count int) {
@@ -878,7 +870,7 @@ func (b *Backend) DrawArrays(off, count int) {
 	if enc == 0 {
 		panic("no active render pass")
 	}
-	C.renderEncDrawPrimitives(enc, b.topology, C.NSUInteger(off), C.NSUInteger(count))
+	b.record(C.renderCmd{op: C.renderCmdDraw, a: C.NSUInteger(b.topology), b: C.NSUInteger(off), c: C.NSUInteger(count)})
 }
 
 func (b *Backend) DrawElements(off, count int) {
@@ -886,7 +878,7 @@ func (b *Backend) DrawElements(off, count int) {
 	if enc == 0 {
 		panic("no active render pass")
 	}
-	C.renderEncDrawIndexedPrimitives(enc, b.topology, b.indexBuf.buffer, C.NSUInteger(off), C.NSUInteger(count))
+	b.record(C.renderCmd{op: C.renderCmdDrawIndexed, obj: b.indexBuf.buffer, a: C.NSUInteger(b.topology), b: C.NSUInteger(off), c: C.NSUInteger(count)})
 }
 
 func primitiveFor(mode driver.Topology) C.MTLPrimitiveType {
@@ -1012,8 +1004,8 @@ func (b *Backend) PrepareTexture(tex driver.Texture) {}
 func (b *Backend) BindTexture(unit int, tex driver.Texture) {
 	t := tex.(*Texture)
 	if enc := b.renderEnc; enc != 0 {
-		C.renderEncSetFragmentTexture(enc, C.NSUInteger(unit), t.texture)
-		C.renderEncSetFragmentSamplerState(enc, C.NSUInteger(unit), t.sampler)
+		b.record(C.renderCmd{op: C.renderCmdFragmentTexture, obj: t.texture, a: C.NSUInteger(unit)})
+		b.record(C.renderCmd{op: C.renderCmdFragmentSampler, obj: t.sampler, a: C.NSUInteger(unit)})
 	} else if enc := b.computeEnc; enc != 0 {
 		C.computeEncSetTexture(enc, C.NSUInteger(unit), t.texture)
 	} else {
@@ -1037,7 +1029,7 @@ func (b *Backend) BindPipeline(pipe driver.Pipeline) {
 	if enc == 0 {
 		panic("no active render pass")
 	}
-	C.renderEncSetRenderPipelineState(enc, p.pipeline)
+	b.record(C.renderCmd{op: C.renderCmdPipeline, obj: p.pipeline})
 	b.topology = p.topology
 }
 
@@ -1082,11 +1074,12 @@ func (b *Backend) BindUniforms(buf driver.Buffer) {
 		panic("no active render pass")
 	}
 	if bf.buffer != 0 {
-		C.renderEncSetVertexBuffer(enc, bf.buffer, uniformBufferIndex, 0)
-		C.renderEncSetFragmentBuffer(enc, bf.buffer, uniformBufferIndex, 0)
+		b.record(C.renderCmd{op: C.renderCmdVertexBuffer, obj: bf.buffer, a: uniformBufferIndex})
+		b.record(C.renderCmd{op: C.renderCmdFragmentBuffer, obj: bf.buffer, a: uniformBufferIndex})
 	} else if bf.size > 0 {
-		C.renderEncSetVertexBytes(enc, unsafe.Pointer(unsafe.SliceData(bf.store)), C.NSUInteger(bf.size), uniformBufferIndex)
-		C.renderEncSetFragmentBytes(enc, unsafe.Pointer(unsafe.SliceData(bf.store)), C.NSUInteger(bf.size), uniformBufferIndex)
+		at := b.keepBytes(bf.store[:bf.size])
+		b.record(C.renderCmd{op: C.renderCmdVertexBytes, a: at, b: C.NSUInteger(bf.size), c: uniformBufferIndex})
+		b.record(C.renderCmd{op: C.renderCmdFragmentBytes, a: at, b: C.NSUInteger(bf.size), c: uniformBufferIndex})
 	}
 }
 
@@ -1097,9 +1090,10 @@ func (b *Backend) BindVertexBuffer(buf driver.Buffer, offset int) {
 		panic("no active render pass")
 	}
 	if bf.buffer != 0 {
-		C.renderEncSetVertexBuffer(enc, bf.buffer, attributeBufferIndex, C.NSUInteger(offset))
+		b.record(C.renderCmd{op: C.renderCmdVertexBuffer, obj: bf.buffer, a: attributeBufferIndex, b: C.NSUInteger(offset)})
 	} else if n := bf.size - offset; n > 0 {
-		C.renderEncSetVertexBytes(enc, unsafe.Pointer(&bf.store[offset]), C.NSUInteger(n), attributeBufferIndex)
+		at := b.keepBytes(bf.store[offset : offset+n])
+		b.record(C.renderCmd{op: C.renderCmdVertexBytes, a: at, b: C.NSUInteger(n), c: attributeBufferIndex})
 	}
 }
 
@@ -1208,9 +1202,46 @@ func (b *Backend) EndRenderPass() {
 	if b.renderEnc == 0 {
 		panic("no active render pass")
 	}
-	C.renderEncEnd(b.renderEnc)
+	var cmds *C.renderCmd
+	if len(b.cmds) > 0 {
+		cmds = &b.cmds[0]
+	}
+	var bytes *C.uint8_t
+	if len(b.bytes) > 0 {
+		bytes = (*C.uint8_t)(unsafe.Pointer(&b.bytes[0]))
+	}
+	C.renderEncReplay(b.renderEnc, cmds, C.NSUInteger(len(b.cmds)), bytes)
+	renderCrossings.Add(1)
+	b.cmds, b.bytes = b.cmds[:0], b.bytes[:0]
 	C.CFRelease(b.renderEnc)
 	b.renderEnc = 0
+}
+
+// record keeps one call of the render pass for its end.
+func (b *Backend) record(c C.renderCmd) {
+	b.cmds = append(b.cmds, c)
+	renderCalls.Add(1)
+}
+
+// keepBytes copies data for a recorded call and returns where it is:
+// Metal copied bytes at the call, and the buffer they came from changes
+// before the pass ends. Each starts 16 bytes in, as a uniform's float4
+// does.
+func (b *Backend) keepBytes(data []byte) C.NSUInteger {
+	at := (len(b.bytes) + 15) &^ 15
+	b.bytes = append(b.bytes[:len(b.bytes)], make([]byte, at-len(b.bytes))...)
+	b.bytes = append(b.bytes, data...)
+	return C.NSUInteger(at)
+}
+
+// renderCalls counts the render passes' calls, renderCrossings the calls
+// into C that made them: for a test (RenderCallsForTest).
+var renderCalls, renderCrossings atomic.Int64
+
+// RenderCallsForTest is how many calls render passes made so far, and
+// in how many calls into C.
+func RenderCallsForTest() (calls, crossings int64) {
+	return renderCalls.Load(), renderCrossings.Load()
 }
 
 func (b *Backend) endEncoder() {

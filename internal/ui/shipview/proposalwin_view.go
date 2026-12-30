@@ -2,6 +2,7 @@ package shipview
 
 import (
 	"image"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -66,7 +67,9 @@ func (u *ShipView) approveProposal(card core.ApprovalCard, gtx layout.Context) {
 	if card.Blocked() != "" || u.proposalDeaf(card, gtx.Now) || pv.Answered == card.ID {
 		return
 	}
-	u.Sink().Push(core.ApproveCard{CardID: card.ID, At: gtx.Now})
+	if !u.ApproveCard(core.ApproveCard{CardID: card.ID, At: gtx.Now}) {
+		return
+	}
 	pv.Answered = card.ID
 }
 
@@ -94,7 +97,6 @@ func (u *ShipView) ProposalInput(gtx layout.Context, card core.ApprovalCard) {
 	for i, p := range u.ProposalPages(card) {
 		if i < len(pv.PageBtns) && pv.PageBtns[i].Clicked(gtx) {
 			u.showProposalPage(p)
-			u.landOnFirstChange(card, p)
 		}
 	}
 	if pv.Seen == nil {
@@ -109,11 +111,7 @@ func (u *ShipView) landOnFirstChange(card core.ApprovalCard, p uiview.ProposalPa
 		if !ok || it.Off || PageOfChange(ch).Key() != p.Key() {
 			continue
 		}
-		if p.Space == "" {
-			u.ShipProposalWin().LandApp = ch.Key
-		} else {
-			u.ShipSetSpaceJump(uiview.SpaceJump{Pending: true, Space: p.Space, Tab: p.Tab, Key: ch.Key})
-		}
+		u.ShipSetSpaceJump(uiview.SpaceJump{Pending: true, Space: p.Space, Tab: p.Tab, Key: ch.Key})
 		return
 	}
 }
@@ -286,19 +284,25 @@ func (u *ShipView) ProposalNavRow(gtx layout.Context, p uiview.ProposalPage, i i
 	}
 	return u.ClickRow(gtx, &pv.PageBtns[i], "proposal-page:"+p.Key(), on, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: left, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			mark, ink := kit.Plural(p.N, "change", "changes"), theme.TextDim
+			mark := kit.Plural(p.N, "change", "changes")
 			if p.Commit != "" {
 				mark = kit.Plural(p.N, "file", "files")
 			}
-			if pv.Seen[p.Key()] && !on {
-				mark, ink = "✓", uiview.SbGreen()
-			}
-			if p.Fresh && p.N == 0 && !(pv.Seen[p.Key()] && !on) {
+			seen := pv.Seen[p.Key()] && !on
+			if p.Fresh && p.N == 0 && !seen {
 				mark = ""
+			}
+			said := u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, mark).Layout
+			if seen {
+				said = kit.LabelledBox("seen", u.StepMarkOn(theme.TextSizeSmall, kit.StepDone))
 			}
 			room := gtx.Constraints.Max.X
 			if mark != "" {
-				room -= u.TextWidth(gtx, theme.FontUIMedium, theme.TextSizeSmall, mark) + gtx.Dp(6)
+				g := gtx
+				g.Constraints.Min = image.Point{}
+				m := op.Record(gtx.Ops)
+				room -= said(g).Size.X + gtx.Dp(6)
+				m.Stop()
 			}
 			tag := func(gtx layout.Context) layout.Dimensions {
 				return u.Area("proposal-page-new:"+p.Key(), func(gtx layout.Context) layout.Dimensions { return u.CardTag(gtx, "new", theme.Accent) })(gtx)
@@ -325,7 +329,7 @@ func (u *ShipView) ProposalNavRow(gtx layout.Context, p uiview.ProposalPage, i i
 				}),
 				layout.Flexed(1, layout.Spacer{}.Layout),
 				kit.Hspace(6),
-				layout.Rigid(u.Area("proposal-page-mark:"+p.Key(), u.Label(theme.FontUIMedium, theme.TextSizeSmall, ink, mark).Layout)),
+				layout.Rigid(u.Area("proposal-page-mark:"+p.Key(), said)),
 			)
 		})
 	})
@@ -362,7 +366,8 @@ func (u *ShipView) ProposalRowLines(gtx layout.Context, card core.ApprovalCard, 
 	words := uiview.SettingWords{}
 	{
 		var w uiview.SettingRowWidgets
-		words = *w.WordsFor(ch)
+		onCard, _ := spacesettings.ChangeOnCard(u.State(), card, it)
+		words = *w.WordsFor(onCard)
 	}
 	useIt, ask, useThis, again := pv.Link("use-it:"+id), pv.Link("ask:"+id), pv.Link("use-this:"+id), pv.Link("again:"+id)
 	if useIt.Clicked(gtx) && yours {
@@ -408,9 +413,9 @@ func (u *ShipView) ProposalRowLines(gtx layout.Context, card core.ApprovalCard, 
 	case it.Problem != "":
 		out = append(out, line("proposal-problem:"+id, uiview.UpperFirst(it.Problem), theme.Danger, nil, "", ""))
 	case changed:
-		out = append(out, line("proposal-since:"+id, "changed since the proposal: now "+since, theme.Danger, again, "btn:read-again-row:"+id, "Read Again"))
+		out = append(out, line("proposal-since:"+id, "Changed since the proposal: now "+since, theme.Danger, again, "btn:read-again-row:"+id, "Read Again"))
 	case hasNewer:
-		out = append(out, line("proposal-newer:"+id, "the Concierge proposed something else: "+uiview.ChangeValueLabel(ch, newer)+" · your value stays", theme.TextDim, useThis, "btn:use-this:"+id, "Use This"))
+		out = append(out, line("proposal-newer:"+id, "The Concierge proposed something else: "+uiview.ChangeValueLabel(ch, newer)+". Your value stays.", theme.TextDim, useThis, "btn:use-this:"+id, "Use This"))
 	case words.Yours != "":
 		out = append(out, line("proposal-yours-stays:"+id, words.Yours, theme.TextDim, nil, "", ""))
 	case yours && (it.ByUser || it.Param(proposalAddedParam) == "true"):
@@ -423,16 +428,16 @@ func (u *ShipView) ProposalRowLines(gtx layout.Context, card core.ApprovalCard, 
 		}
 		out = append(out, line("proposal-yours:"+id, u.CardCallee(card)+" proposed "+was, theme.TextDim, useIt, "btn:use-it:"+id, use))
 	case words.Loosens != "":
-		lets := strings.TrimPrefix(words.Loosens, "⚠ loosens · ")
+		lets := strings.TrimPrefix(words.Loosens, uiview.LoosensWord)
 		out = append(out, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 2}.Layout(gtx, u.Area("proposal-loosens:"+id, func(gtx layout.Context) layout.Dimensions {
 				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, uiview.UpperFirst(lets))
-				l.MaxLines = 3
+				l.MaxLines = 0
 				return l.Layout(gtx)
 			}))
 		}))
 	case words.Tightens != "":
-		out = append(out, line("proposal-tightens:"+id, words.Tightens, theme.TextDim, nil, "", ""))
+		out = append(out, line("proposal-tightens:"+id, tighterWords(words.Tightens), theme.TextDim, nil, "", ""))
 	case effect && ch.Effect != "":
 		out = append(out, line("proposal-effect:"+id, ch.Effect, theme.TextDim, nil, "", ""))
 	}
@@ -482,7 +487,8 @@ func (u *ShipView) AppProposalRow(gtx layout.Context, card core.ApprovalCard, it
 func (u *ShipView) ProposalFoot(gtx layout.Context, card core.ApprovalCard) layout.Dimensions {
 	return layout.Inset{Left: 16, Right: 16, Top: 8, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Flexed(1, layout.Spacer{}.Layout),
+			layout.Flexed(1, u.Area("proposal-foot", u.NoteColour("Close changes nothing: the proposal waits on its card.", theme.TextDim))),
+			kit.Hspace(12),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.Button(gtx, u.ShipSettingsClose(), "btn:settings-close", "Close", false)
 			}),
@@ -623,65 +629,36 @@ func (u *ShipView) FirstProposalPage(card core.ApprovalCard, space core.ID, tab 
 }
 
 func (u *ShipView) GetsView(gtx layout.Context, space string, now, after spacesettings.Tldr, fresh bool) layout.Dimensions {
-	col := func(id, title, mark string, ink kit.Colour, was, will []spacesettings.TldrItem) layout.FlexChild {
-		has := func(items []spacesettings.TldrItem, text string) bool {
-			for _, it := range items {
-				if it.Text == text {
-					return true
-				}
-			}
-			return false
+	has := func(items []spacesettings.TldrItem, text string) bool {
+		return slices.ContainsFunc(items, func(it spacesettings.TldrItem) bool { return it.Text == text })
+	}
+	col := func(id, title string, was, will []spacesettings.TldrItem, gainWidens, lossWidens bool) uiview.GetsCol {
+		items := uiview.GetsItems("proposal-gets:"+id+":", will, nil)
+		for i := range items {
+			items[i].New = !fresh && !has(was, items[i].Text)
+			items[i].Caution = items[i].New && gainWidens
 		}
-		return layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			children := []layout.FlexChild{layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeNote, ink, mark+" "+title).Layout), kit.Vspace(4)}
-			for _, it := range will {
-				text, c := it.Text, theme.Text
-				if !fresh && !has(was, it.Text) {
-					text, c = "+ "+it.Text, uiview.SbGreen()
-				}
-				children = append(children, layout.Rigid(u.Area("proposal-gets:"+id+":"+it.Text, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUI, theme.TextSizeSmall, c, text)
-					l.MaxLines = 2
-					return layout.Inset{Bottom: 4}.Layout(gtx, l.Layout)
-				})))
+		for _, it := range was {
+			if !has(will, it.Text) {
+				items = append(items, uiview.GetsItem{ID: "proposal-gets-lost:" + id + ":" + it.Text, Text: it.Text, Gone: true, Caution: lossWidens})
 			}
-			for _, it := range was {
-				if has(will, it.Text) {
-					continue
-				}
-				children = append(children, layout.Rigid(u.Area("proposal-gets-lost:"+id+":"+it.Text, func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Bottom: 4}.Layout(gtx, u.Struck(it.Text, theme.Danger))
-				})))
-			}
-			if len(will) == 0 && len(was) == 0 {
-				children = append(children, layout.Rigid(u.NoteColour("Nothing", theme.TextDim)))
-			}
-			return layout.Inset{Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-			})
-		})
+		}
+		return uiview.GetsCol{Head: "proposal-gets-head:" + id, Title: title, Items: items}
 	}
-	title, sub := "What agents in "+space+" get", "after you approve, the changes marked"
-	if fresh {
-		title, sub = "What agents in "+space+" will get", "once you approve"
-	}
+	title := "What agents in " + space + " get after you approve"
 	return u.Area("proposal-gets", func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, theme.Text, title).Layout),
+			kit.Vspace(8),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-					layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, theme.Text, title).Layout),
-					kit.Hspace(8),
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, sub).Layout),
-				)
-			}),
-			kit.Vspace(6),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.CodeBox(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-						col("can", "Can", "✓", uiview.SbGreen(), now.Can, after.Can),
-						col("asks", "Asks you first", "?", uiview.SbAmber(), now.Asks, after.Asks),
-						col("cant", "Can't", "✕", theme.Danger, now.Cant, after.Cant),
-					)
+				return asksheet.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: 16, Right: 16, Top: 12, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return uiview.GetsColumns(u.Kit, gtx, []uiview.GetsCol{
+							col("can", "Can", now.Can, after.Can, true, false),
+							col("asks", "Asks you first", now.Asks, after.Asks, false, false),
+							col("cant", "Can't", now.Cant, after.Cant, false, true),
+						}, false)
+					})
 				})
 			}),
 		)
@@ -690,7 +667,7 @@ func (u *ShipView) GetsView(gtx layout.Context, space string, now, after spacese
 
 func (u *ShipView) CompareView(gtx layout.Context, card core.ApprovalCard) layout.Dimensions {
 	at := u.ShownPageKey()
-	var rows []core.ApprovalItem
+	var rows []changeOnPage
 	var page uiview.ProposalPage
 	for _, it := range card.Items {
 		ch, ok := core.SettingChangeOf(it)
@@ -698,7 +675,9 @@ func (u *ShipView) CompareView(gtx layout.Context, card core.ApprovalCard) layou
 			continue
 		}
 		if p := PageOfChange(ch); p.Key() == at {
-			rows, page = append(rows, it), p
+			onCard, _ := spacesettings.ChangeOnCard(u.State(), card, it)
+			var w uiview.SettingRowWidgets
+			rows, page = append(rows, changeOnPage{it: it, ch: onCard, words: *w.WordsFor(onCard)}), p
 		}
 	}
 	all := 0
@@ -716,60 +695,52 @@ func (u *ShipView) CompareView(gtx layout.Context, card core.ApprovalCard) layou
 		}
 	}
 	same := max(0, all-len(rows))
-	head := func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-			layout.Flexed(1, u.Label(theme.FontUIBold, theme.TextSizeNote, theme.TextDim, "Now").Layout),
-			layout.Flexed(1, u.Label(theme.FontUIBold, theme.TextSizeNote, theme.TextDim, "After you approve").Layout),
-		)
-	}
-	children := []layout.FlexChild{layout.Rigid(u.Area("proposal-compare-head", head)), kit.Vspace(6), layout.Rigid(kit.Hline(theme.Border))}
-	for _, it := range rows {
-		ch, _ := core.SettingChangeOf(it)
-		var w uiview.SettingRowWidgets
-		words := *w.WordsFor(ch)
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 10, Bottom: 10}.Layout(gtx, u.Area("compare-row:"+ch.Key, func(gtx layout.Context) layout.Dimensions {
-				side := func(value string, after bool) layout.Widget {
-					return func(gtx layout.Context) layout.Dimensions {
-						lines := []layout.FlexChild{
-							layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, words.Label).Layout),
-							kit.Vspace(3),
+	group := func(gtx layout.Context) layout.Dimensions {
+		narrow := gtx.Constraints.Max.X < gtx.Dp(nowAfterNarrow)
+		var children []layout.FlexChild
+		nowW := u.nowWidth(gtx, rows)
+		if !narrow {
+			children = append(children, layout.Rigid(u.Area("proposal-compare-head", func(gtx layout.Context) layout.Dimensions { return u.nowAfterHead(gtx, nowW) })))
+		}
+		for i, r := range rows {
+			children = append(children, layout.Rigid(u.Area("compare-row:"+r.ch.Key, func(gtx layout.Context) layout.Dimensions {
+				lines := []layout.FlexChild{
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if i == 0 {
+							return layout.Dimensions{}
 						}
-						if after {
-							lines = append(lines, layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeNote, theme.Text, value).Layout))
-							if words.Loosens != "" {
-								lines = append(lines, kit.Vspace(3), layout.Rigid(u.NoteColour(words.Loosens, theme.Batch)))
-							}
-							if ch.Effect != "" {
-								lines = append(lines, kit.Vspace(3), layout.Rigid(u.NoteColour(ch.Effect, theme.TextDim)))
-							}
-							if words.Why != "" {
-								lines = append(lines, kit.Vspace(3), layout.Rigid(u.NoteColour(words.Why, theme.TextDim)))
-							}
-						} else {
-							lines = append(lines, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, value).Layout))
-						}
-						return layout.Inset{Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
-						})
-					}
+						return asksheet.Hair(gtx, false)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.nowAfterRow(gtx, card, r, narrow, nowW, nil) }),
 				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-					layout.Flexed(1, side(words.Old, false)),
-					layout.Flexed(1, side(words.Now, true)),
-				)
-			}))
-		}), layout.Rigid(kit.Hline(theme.Border)))
+				for _, says := range []string{r.ch.Effect, r.words.Why} {
+					if says == "" {
+						continue
+					}
+					lines = append(lines, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: asksheet.RowPadX(), Right: asksheet.RowPadX(), Bottom: 8}.Layout(gtx,
+							u.NoteColour(strings.TrimSuffix(uiview.UpperFirst(says), ".")+".", theme.TextDim))
+					}))
+				}
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
+			})))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	}
+	children := []layout.FlexChild{
+		layout.Rigid(u.Area("settings-compare-title", u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, page.Name).Layout)),
+		kit.Vspace(12),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return asksheet.Group(gtx, group) }),
 	}
 	if same > 0 {
-		children = append(children, kit.Vspace(10), layout.Rigid(u.Area("compare-fold", u.NoteColour("› "+kit.Plural(same, "row", "rows")+" on this page unchanged · Compare off shows them", theme.TextDim))))
+		words := "The page's other " + strconv.Itoa(same) + " rows don't change."
+		if same == 1 {
+			words = "The page's other row doesn't change."
+		}
+		children = append(children, kit.Vspace(12), layout.Rigid(u.Area("compare-fold", u.NoteColour(words+" Turn Compare off in the proposal's ⋯ to see them.", theme.TextDim))))
 	}
-	title := page.Name
 	return layout.UniformInset(unit.Dp(20)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, append([]layout.FlexChild{
-			layout.Rigid(u.Area("settings-compare-title", u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, title).Layout)),
-			kit.Vspace(12),
-		}, children...)...)
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
 }
 

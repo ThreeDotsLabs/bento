@@ -100,7 +100,15 @@ func mdMergeEdits(changes []mdChange) []buffer.Edit {
 		edits = append(edits, changes[i].edits...)
 	}
 	sort.SliceStable(edits, func(i, j int) bool { return edits[i].Range.Start.Less(edits[j].Range.Start) })
-	return edits
+	out := edits[:0]
+	for _, e := range edits {
+		if n := len(out); n > 0 && e.Text == "" && out[n-1].Text == "" && out[n-1].Range.End == e.Range.Start {
+			out[n-1].Range.End = e.Range.End
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 func mdEditsClash(a, b buffer.Range) bool {

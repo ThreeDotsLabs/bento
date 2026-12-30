@@ -58,7 +58,10 @@ func (u *UI) sendGuardedOf(verb string, of func(*codeview.EditorState) bool, do 
 }
 
 func (u *UI) DeleteItem(id string, hint keymap.Action, wt core.ID, paths []string, open func()) menus.MenuItem {
-	it := menus.MenuItem{Id: id, Label: "Delete", Hint: u.Hint(hint), Of: hint, Danger: true, Disabled: len(paths) == 0, Action: open}
+	it := menus.MenuItem{Id: id, Label: "Delete", Hint: u.Hint(hint), Of: hint, Danger: true, Action: open}
+	if len(paths) == 0 {
+		it = it.Unless("not on disk")
+	}
 	return greyOnRemEnv(it, u.state.RemEnvFileWhy(core.FileOpDelete, wt, wt))
 }
 
@@ -73,37 +76,63 @@ func (u *UI) DeleteCommitFiles(wt core.Worktree, files []gitdiff.File) {
 	u.trashFiles(wt.ID, paths, nil, after)
 }
 
-func (u *UI) deleteSelectedCommitFiles(wt core.Worktree) {
+func (u *UI) commitFilesToDelete(wt core.Worktree) []gitdiff.File {
 	if u.Commit.Sel.Active(string(wt.ID)) {
-		u.DeleteCommitFiles(wt, shipview.FilesOf(u.Commit.SelectedRows(wt)))
-		return
+		return shipview.FilesOf(u.Commit.SelectedRows(wt))
 	}
 	for _, r := range u.Commit.Rows {
 		if r.Kind == shipview.RowFile && r.Path == wt.Changes.Selected {
-			u.DeleteCommitFiles(wt, []gitdiff.File{r.File})
-			return
+			return []gitdiff.File{r.File}
 		}
 		if r.Kind != shipview.RowFile && r.Id == wt.Changes.Selected {
-			u.DeleteCommitFiles(wt, r.Files)
-			return
+			return r.Files
 		}
 	}
+	return nil
+}
+
+func (u *UI) deleteSelectedCommitFiles(wt core.Worktree) {
+	u.DeleteCommitFiles(wt, u.commitFilesToDelete(wt))
+}
+
+func (u *UI) deletableTree() *shipview.PullsView {
+	for _, v := range []*shipview.PullsView{u.Review(), &u.Br} {
+		if v.BranchFilesDeletable() {
+			return v
+		}
+	}
+	return nil
+}
+
+func (u *UI) deleteTreeFilesWhy(wt core.ID, files []uiview.PrFileRow) string {
+	if u.deletableTree() == nil {
+		return "These files are another branch's: only this worktree's own are deleted here"
+	}
+	if len(u.DeletableFiles(wt, rowFiles(files))) == 0 {
+		return "What is selected in the Branch tree is deleted already"
+	}
+	return ""
+}
+
+func rowFiles(files []uiview.PrFileRow) []gitdiff.File {
+	out := make([]gitdiff.File, len(files))
+	for i, f := range files {
+		out[i] = f.File
+		out[i].Path = f.Path
+	}
+	return out
+}
+
+func (u *UI) DeletableFiles(wt core.ID, files []gitdiff.File) []string {
+	return slices.DeleteFunc(shipview.OnDisk(files), func(p string) bool { return u.goneFromDisk(wt, p) })
 }
 
 func (u *UI) DeleteTreeFiles(wt core.Worktree, files []uiview.PrFileRow) {
-	v := u.Review()
-	if !v.BranchFilesDeletable() {
-		v = &u.Br
-	}
-	if !v.BranchFilesDeletable() {
+	v := u.deletableTree()
+	if v == nil {
 		return
 	}
-	gf := make([]gitdiff.File, len(files))
-	for i, f := range files {
-		gf[i] = f.File
-		gf[i].Path = f.Path
-	}
-	paths := shipview.OnDisk(gf)
+	paths := u.DeletableFiles(wt.ID, rowFiles(files))
 	var after core.Command
 	if slices.Contains(paths, v.Src.Selected(wt)) {
 		for _, f := range v.Files {

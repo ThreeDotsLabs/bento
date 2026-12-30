@@ -6,6 +6,12 @@ import (
 	"time"
 )
 
+const (
+	RemovingAlready   = "the worktree is already being removed"
+	GoneRemoval       = goneWhy + "; close its tabs instead"
+	MainCheckoutStays = "the main checkout cannot be removed; close the space instead"
+)
+
 const RemoveKind = "remove-worktree"
 
 const (
@@ -207,16 +213,16 @@ func (a *applier) removeWorktree(c RemoveWorktree) error {
 		return NotFoundError{"worktree", c.ID}
 	}
 	if wt.Removing {
-		return ValidationError{"the worktree is already being removed"}
+		return ValidationError{RemovingAlready}
 	}
 	if wt.Gone {
-		return ValidationError{goneWhy + "; close its tabs instead"}
+		return ValidationError{GoneRemoval}
 	}
 	if err := a.s.moveHoldsRefused(c.ID); err != nil {
 		return err
 	}
 	if sp.Worktrees[0].ID == c.ID && len(sp.Worktrees) > 1 {
-		return ValidationError{"the main checkout cannot be removed; close the space instead"}
+		return ValidationError{MainCheckoutStays}
 	}
 	staying := 0
 	for i := range sp.Worktrees {
@@ -288,6 +294,7 @@ func (a *applier) forgetWorktree(id ID) []ID {
 	a.forgetRecent(func(r RecentTab) bool { return r.WorktreeID == id })
 	a.forgetNav(func(p NavPlace) bool { return p.WorktreeID == id })
 	a.forgetShips(id)
+	delete(a.s.ShipAsks, id)
 	return agents
 }
 

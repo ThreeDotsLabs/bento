@@ -341,20 +341,33 @@ func (u *UI) notifMenu(now time.Time) []menus.MenuItem {
 		}
 	}
 	off := st.PRNotifyOff
+	var allOff, noneShown, noneUnread, noEarlier string
+	if off {
+		allOff = "all are off"
+	}
+	if len(u.ShownPings()) == 0 {
+		noneShown = "none showing"
+	}
+	if len(u.state.PRNews) == 0 {
+		noneUnread = "none unread"
+	}
+	if !u.anyDealt() {
+		noEarlier = "nothing earlier"
+	}
 	items := []menus.MenuItem{{Id: "history-mute", Label: "Mute Notifications", Sub: u.muteChoice(now)}}
 	items = append(items, menus.Separator(),
 		menus.MenuItem{Id: "history-pr", Label: "Notify Me About My Pull Requests", Ticked: !off, Action: set(func(c *core.SetPRNotify) { c.On = !c.On })},
-		menus.MenuItem{Id: "history-pr-comments", Label: "Comments", Ticked: !st.PRCommentsOff, Disabled: off, Action: set(func(c *core.SetPRNotify) { c.Comments = !c.Comments })},
-		menus.MenuItem{Id: "history-pr-reviews", Label: "Reviews", Ticked: !st.PRReviewsOff, Disabled: off, Action: set(func(c *core.SetPRNotify) { c.Reviews = !c.Reviews })},
-		menus.MenuItem{Id: "history-pr-checks", Label: "Checks Failed on the Branch", Ticked: !st.PRChecksOff, Disabled: off, Action: set(func(c *core.SetPRNotify) { c.Checks = !c.Checks })},
-		menus.MenuItem{Id: "history-pr-checks-pass", Label: "Checks Passed on the Branch", Ticked: !st.PRChecksPassOff, Disabled: off, Action: set(func(c *core.SetPRNotify) { c.ChecksPass = !c.ChecksPass })},
-		menus.MenuItem{Id: "history-pr-after-merge", Label: "Checks After the Merge", Ticked: !st.PRAfterMergeOff, Disabled: off, Action: set(func(c *core.SetPRNotify) { c.AfterMerge = !c.AfterMerge })},
-		menus.MenuItem{Id: "history-pr-after-push", Label: "Checks After a Push to the Default Branch", Ticked: !st.PRAfterPushOff, Disabled: off, Action: set(func(c *core.SetPRNotify) { c.AfterPush = !c.AfterPush })},
-		menus.MenuItem{Id: "history-pr-review-requests", Label: "Review Requested from You", Ticked: !st.PRReviewAskOff, Disabled: off, Action: set(func(c *core.SetPRNotify) { c.ReviewRequests = !c.ReviewRequests })},
+		menus.MenuItem{Id: "history-pr-comments", Label: "Comments", Ticked: !st.PRCommentsOff, Action: set(func(c *core.SetPRNotify) { c.Comments = !c.Comments })}.Unless(allOff),
+		menus.MenuItem{Id: "history-pr-reviews", Label: "Reviews", Ticked: !st.PRReviewsOff, Action: set(func(c *core.SetPRNotify) { c.Reviews = !c.Reviews })}.Unless(allOff),
+		menus.MenuItem{Id: "history-pr-checks", Label: "Checks Failed on the Branch", Ticked: !st.PRChecksOff, Action: set(func(c *core.SetPRNotify) { c.Checks = !c.Checks })}.Unless(allOff),
+		menus.MenuItem{Id: "history-pr-checks-pass", Label: "Checks Passed on the Branch", Ticked: !st.PRChecksPassOff, Action: set(func(c *core.SetPRNotify) { c.ChecksPass = !c.ChecksPass })}.Unless(allOff),
+		menus.MenuItem{Id: "history-pr-after-merge", Label: "Checks After the Merge", Ticked: !st.PRAfterMergeOff, Action: set(func(c *core.SetPRNotify) { c.AfterMerge = !c.AfterMerge })}.Unless(allOff),
+		menus.MenuItem{Id: "history-pr-after-push", Label: "Checks After a Push to the Default Branch", Ticked: !st.PRAfterPushOff, Action: set(func(c *core.SetPRNotify) { c.AfterPush = !c.AfterPush })}.Unless(allOff),
+		menus.MenuItem{Id: "history-pr-review-requests", Label: "Review Requested from You", Ticked: !st.PRReviewAskOff, Action: set(func(c *core.SetPRNotify) { c.ReviewRequests = !c.ReviewRequests })}.Unless(allOff),
 		menus.Separator(),
-		menus.MenuItem{Id: "history-dismiss-notices", Label: "Dismiss All Notifications", Hint: u.Hint(keymap.DismissAllNotifications), Of: keymap.DismissAllNotifications, Disabled: len(u.ShownPings()) == 0, Action: func() { u.DismissAllPings(now) }},
-		menus.MenuItem{Id: "history-read-all", Label: "Mark All Pull Requests as Read", Disabled: len(u.state.PRNews) == 0, Action: func() { u.sink.Push(core.ReadAllPRs{}) }},
-		menus.MenuItem{Id: "history-clear-earlier", Label: "Clear Earlier", Disabled: !u.anyDealt(), Action: func() { u.sink.Push(core.ClearHistory{Dealt: true}) }},
+		menus.MenuItem{Id: "history-dismiss-notices", Label: "Dismiss All Notifications", Hint: u.Hint(keymap.DismissAllNotifications), Of: keymap.DismissAllNotifications, Action: func() { u.DismissAllPings(now) }}.Unless(noneShown),
+		menus.MenuItem{Id: "history-read-all", Label: "Mark All Pull Requests as Read", Action: func() { u.sink.Push(core.ReadAllPRs{}) }}.Unless(noneUnread),
+		menus.MenuItem{Id: "history-clear-earlier", Label: "Clear Earlier", Action: func() { u.sink.Push(core.ClearHistory{Dealt: true}) }}.Unless(noEarlier),
 		menus.Separator(),
 		menus.MenuItem{Id: "history-settings", Label: "Notification Settings…", Action: func() {
 			u.ClosePopup()
@@ -743,7 +756,7 @@ func (u *UI) notifCard(gtx layout.Context, card []core.HistoryEntry, b *notifBut
 		beside = e.Where
 	}
 	title := u.Label(theme.FontUIBold, theme.TextSize, theme.Text, e.Title)
-	title.MaxLines = 1
+	title.MaxLines = 2
 	litNow := false
 	if lit := e.At.Add(notifLit); gtx.Now.Before(lit) {
 		litNow = true
@@ -771,16 +784,17 @@ func (u *UI) notifCard(gtx layout.Context, card []core.HistoryEntry, b *notifBut
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		lines := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.notifIcon(gtx, e, false) }),
+				first := u.firstLine(gtx)
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					layout.Rigid(first(func(gtx layout.Context) layout.Dimensions { return u.notifIcon(gtx, e, false) })),
 					kit.Hspace(8),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Max.X = max(gtx.Constraints.Max.X-gtx.Dp(110), 0)
 						return title.Layout(gtx)
 					}),
 					kit.Hspace(6),
-					layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, beside).Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					layout.Flexed(1, first(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, beside).Layout)),
+					layout.Rigid(first(func(gtx layout.Context) layout.Dimensions {
 						m := op.Record(gtx.Ops)
 						age := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, notifAge(gtx.Now, e.At)).Layout(gtx)
 						ageCall := m.Stop()
@@ -801,7 +815,7 @@ func (u *UI) notifCard(gtx layout.Context, card []core.HistoryEntry, b *notifBut
 						call.Add(gtx.Ops)
 						t.Pop()
 						return layout.Dimensions{Size: slot}
-					}),
+					})),
 				)
 			}),
 		}
@@ -1115,6 +1129,24 @@ func (u *UI) notifEntryOpen(gtx layout.Context, e core.HistoryEntry, b *notifBut
 	})
 }
 
+func (u *UI) firstLine(gtx layout.Context) func(layout.Widget) layout.Widget {
+	m := op.Record(gtx.Ops)
+	line := u.Label(theme.FontUIBold, theme.TextSize, theme.Text, "X").Layout(gtx).Size.Y
+	m.Stop()
+	return func(w layout.Widget) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = 0
+			m := op.Record(gtx.Ops)
+			dims := w(gtx)
+			call := m.Stop()
+			defer op.Offset(image.Pt(0, max(line-dims.Size.Y, 0)/2)).Push(gtx.Ops).Pop()
+			call.Add(gtx.Ops)
+			dims.Size.Y = max(dims.Size.Y, line)
+			return dims
+		}
+	}
+}
+
 func (u *UI) notifIcon(gtx layout.Context, e core.HistoryEntry, dim bool) layout.Dimensions {
 	switch {
 	case e.Kind == core.PingPR && dim:
@@ -1196,8 +1228,8 @@ func (u *UI) notifBell(gtx layout.Context, c *widget.Clickable) layout.Dimension
 	if muted {
 		kit.LabelledBox("notifications:muted", func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} })(gtx)
 	}
-	if n := u.settingsWaiting; n > 0 && u.SettingsOpen() {
-		u.bellCount(gtx, dims.Size, n)
+	if u.waitWords() != "" {
+		u.bellCount(gtx, dims.Size, u.balloonsWaiting)
 		return dims
 	}
 	if state == "" {

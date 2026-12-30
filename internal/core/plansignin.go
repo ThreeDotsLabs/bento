@@ -134,8 +134,14 @@ func (a *applier) applyPlanSignIns(cmd Command) error {
 		return a.signInNewPlan(c)
 	case SignInForStart:
 		w, ok := a.s.SignInWaitOf(c.PaneID)
+		if ag := a.s.agentByPane(c.PaneID); !ok && ag != nil && a.s.refusedSignIn(ag) {
+			w, ok = StartSignIn{Account: ag.Refused.Account, Place: ag.Refused.Place}, true
+		}
 		if !ok {
 			return ValidationError{"this start waits for no sign-in"}
+		}
+		if acc, known := a.s.Account(w.Account); known && !acc.SignsInItself() {
+			return a.signInAgain(SignInAgain{AccountID: acc.ID})
 		}
 		return a.signInPlan(SignInPlan{Account: w.Account, Place: w.Place, Asker: AskedForStart, Pane: c.PaneID})
 	case SignOutPlan:

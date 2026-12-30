@@ -221,6 +221,41 @@ func (u *SettingsView) BarPrimary(paneID core.ID) bool {
 	return false
 }
 
+func (u *SettingsView) BarTakesReturn(paneID core.ID) bool {
+	if u.AskTakesReturn(paneID) {
+		return true
+	}
+	if paneID == core.CallerConcierge {
+		return u.McpWaitOf(paneID) != uiview.McpWaitNone
+	}
+	_, _, pane, ok := u.State().Pane(paneID)
+	if !ok {
+		return false
+	}
+	home := uiview.PromptPane
+	if u.OverviewInside() && u.State().InFront() == paneID {
+		home = uiview.PromptOverview
+	}
+	if u.PaneAskCount(paneID, home) > 0 {
+		return false
+	}
+	ag, hasAgent := u.State().AgentForPane(paneID)
+	urg, _ := u.SlotBars(u.Now(), pane, ag, hasAgent)
+	var buf [uiview.SlotKinds]uiview.SlotKind
+	order := u.RowOrder(pane, ag, urg, buf[:0])
+	if len(order) == 0 {
+		return false
+	}
+	switch order[0] {
+	case uiview.SlotSignIn:
+		_, ok := u.SignInOf(paneID)
+		return ok
+	case uiview.SlotHold:
+		return u.HoldBarTakesReturn(pane, ag)
+	}
+	return false
+}
+
 func (u *SettingsView) PromptInFront(paneID core.ID) bool {
 	if paneID == core.CallerConcierge {
 		return u.McpWaitOf(paneID) == uiview.McpWaitPrompt

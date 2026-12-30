@@ -86,11 +86,13 @@ func (u *SettingsView) otherSpacesSection(gtx layout.Context, p *SpacePage) {
 		p.InGroup(otherQuiet(u, "other-spaces:off", uiview.PossessiveOf(name)+" agents don't use bento's MCP, so they know nothing of your other spaces: turn "+spacesettings.ToolsLabel+" on above."), otherSpacesKey)
 		return
 	}
-	legend := u.LevelLegend("other-spaces:legend", [][2]string{{"Knows", "its name and repository"}, {"Sees", "its rows of your Agents list, no code"}, {"Reads", "its code, never changing it"}}, "")
+	legend := u.LevelLegend("other-spaces:legend", [][2]string{{"Off", "they see it only if you mention it"}, {"Knows", "its name and repository"}, {"Sees", "its rows of your Agents list, no code"}, {"Reads", "its code, never changing it"}}, "")
 	p.Add(0, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(legend),
+			kit.Vspace(4),
 			layout.Rigid(u.Area("other-spaces:sub", u.NoteColour("An agent here can always ask you to start an agent in a space you name.", theme.TextDim))),
+			kit.Vspace(8),
 		)
 	})
 	if !f.Sb.Contains() {
@@ -225,7 +227,6 @@ func (u *SettingsView) otherRowView(gtx layout.Context, p *SpacePage, r otherRow
 	switch {
 	case r.grey:
 	case r.id != "every" && r.reach.Hidden():
-		lineText = "Hidden: they only see it if you mention it."
 	case r.id != "every" && sandbox.Rank(r.space.Sandbox) < sandbox.Rank(f.Sb):
 		lineText = fmt.Sprintf("A request for an agent here reaches you as a prompt to start yourself: %s agents run %s, looser than %s %s.", uiview.PossessiveOf(r.name), core.RunsWords(r.space.Sandbox), uiview.PossessiveOf(home), f.Sb.Type.Name())
 	case r.reach.Read:
@@ -256,17 +257,6 @@ func (u *SettingsView) otherRowView(gtx layout.Context, p *SpacePage, r otherRow
 				}),
 			)
 		},
-	}
-	if r.id != "every" && r.reach.Hidden() {
-		row.LineW = func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-				layout.Rigid(u.Area("other-spaces:hidden:"+r.id, u.NoteColour(lineText, theme.TextDim))),
-				kit.Hspace(10),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.moreLink(gtx, show, "btn:other-spaces-show:"+r.id, showWords)
-				}),
-			)
-		}
 	}
 	if r.own && !r.grey {
 		row.Word = func(gtx layout.Context) layout.Dimensions {
@@ -422,6 +412,7 @@ func PeekWords(row core.AgentRow) map[string]string {
 		return fmt.Sprintf("%d %s", n, uiview.Plural3(n, one, many))
 	}
 	out["Subagents"], out["Shells"], out["Queued"] = count(row.Subagents, "subagent", "subagents"), count(row.Shells, "shell", "shells"), count(row.Queued, "queued", "queued")
+	out["Kept"] = count(row.Kept, "kept", "kept")
 	if row.Held {
 		out["Held"] = "held"
 	}
@@ -456,7 +447,7 @@ func (u *SettingsView) peekRow(gtx layout.Context, id string, row core.AgentRow)
 		}
 	}
 	signs := []string{}
-	for _, k := range []string{"Subagents", "Shells", "Queued", "Held", "RemoteEnvironment", "RemoteLinkDown", "UsageShare", "Working"} {
+	for _, k := range []string{"Subagents", "Shells", "Queued", "Held", "Kept", "RemoteEnvironment", "RemoteLinkDown", "UsageShare", "Working"} {
 		w := words[k]
 		if k == "RemoteLinkDown" && w != "" && words["NotReached"] != "" {
 			if !strings.HasPrefix(words["NotReached"], ":") {

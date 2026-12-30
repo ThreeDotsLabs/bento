@@ -23,14 +23,13 @@ func (u *UI) feedbackSignedOut(gtx layout.Context) layout.Dimensions {
 		return layout.Rigid(u.Area(feedbackID+":"+id, l.Layout))
 	}
 	children := []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, kit.LabelledBox(feedbackID+":title", u.Label(theme.FontUIBold, theme.TextSizeStopLine, theme.Text, "Share feedback on GitHub").Layout)),
-				layout.Rigid(u.feedbackClose),
-			)
-		}),
-		kit.Vspace(6),
-		words("signed-out", "Reports are public issues on "+core.FeedbackRepo+". You need a GitHub account.", true),
+		layout.Rigid(kit.LabelledBox(feedbackID+":signed-out", func(gtx layout.Context) layout.Dimensions {
+			var closes layout.Widget
+			if u.feedbackBare() {
+				closes = u.feedbackClose
+			}
+			return u.TabHeadView(gtx, kit.TabHead{ID: feedbackID, Title: "Share feedback on GitHub", Lead: "Reports are public issues on " + core.FeedbackRepo + ". You need a GitHub account.", Actions: closes})
+		})),
 		kit.Vspace(16),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -53,7 +52,7 @@ func (u *UI) feedbackSignedOut(gtx layout.Context) layout.Dimensions {
 	if v.clipboarded {
 		children = append(children, kit.Vspace(8), layout.Rigid(u.feedbackClipboard))
 	}
-	children = append(children, kit.Vspace(18), layout.Rigid(u.feedbackRows))
+	children = append(children, kit.Vspace(kit.TabSectionGap), layout.Rigid(u.feedbackRows))
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 

@@ -7,4 +7,6 @@ const (
 	NotifyAllowed
 	NotifyDenied
 	NotifyPending
+	NotifyRefused
+	NotifyNoBundle
 )

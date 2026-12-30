@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -102,12 +103,10 @@ func (c *Client) do(req *http.Request) (int, []byte, http.Header, error) {
 	c.authorize(req)
 	req.Header.Set("Accept", "application/json")
 	start := time.Now()
-	resp, err := c.http().Do(req)
-	if err != nil {
+	resp, raw, err := forge.Exchange(c.http(), req, 32<<20)
+	if resp == nil {
 		return 0, nil, nil, unreached(req.Context(), c.Machine, err, start)
 	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
 		return resp.StatusCode, nil, resp.Header, fmt.Errorf("reading GitLab's answer: %w", err)
 	}
@@ -171,41 +170,73 @@ func (c *Client) restRaw(ctx context.Context, path string) (int, []byte, error) 
 }
 
 func (c *Client) graphQL(ctx context.Context, query string, vars map[string]any, out any) error {
+	if strings.HasPrefix(query, "mutation") {
+		_, err := c.graphQLOnce(ctx, query, vars, out)
+		return err
+	}
+	for {
+		dropped := lacks.at(c.base())
+		undefined, err := c.graphQLOnce(ctx, without(query, dropped), vars, out)
+		if !canDrop(undefined, dropped) {
+			return err
+		}
+		lacks.add(c.base(), undefined)
+	}
+}
+
+func (c *Client) graphQLOnce(ctx context.Context, query string, vars map[string]any, out any) (undefined []string, err error) {
 	body, err := json.Marshal(map[string]any{"query": query, "variables": vars})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base()+"/api/graphql", bytes.NewReader(body))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	_, raw, err := c.send(req)
+	_, raw, err := c.send(forge.ReadsOnly(req, query))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var envelope struct {
 		Data   json.RawMessage `json:"data"`
 		Errors []struct {
-			Message string `json:"message"`
+			Message    string `json:"message"`
+			Extensions struct {
+				Code  string `json:"code"`
+				Type  string `json:"typeName"`
+				Field string `json:"fieldName"`
+			} `json:"extensions"`
 		} `json:"errors"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return fmt.Errorf("GitLab's GraphQL answer: %w", err)
+		return nil, fmt.Errorf("GitLab's GraphQL answer: %w", err)
 	}
 	hasData := len(envelope.Data) > 0 && string(envelope.Data) != "null"
 	if hasData && out != nil {
 		if err := json.Unmarshal(envelope.Data, out); err != nil {
-			return fmt.Errorf("GitLab's GraphQL answer: %w", err)
+			return nil, fmt.Errorf("GitLab's GraphQL answer: %w", err)
 		}
 	}
 	if len(envelope.Errors) > 0 {
-		return &forge.Error{Host: "GitLab", Message: envelope.Errors[0].Message, Said: true}
+		var said []string
+		for _, e := range envelope.Errors {
+			if !slices.Contains(said, e.Message) {
+				said = append(said, e.Message)
+			}
+			if e.Extensions.Code == "undefinedField" {
+				undefined = append(undefined, e.Extensions.Type+"."+e.Extensions.Field)
+			}
+		}
+		if len(undefined) < len(envelope.Errors) {
+			undefined = nil
+		}
+		return undefined, &forge.Error{Host: "GitLab", Message: strings.Join(said, "; "), Said: true}
 	}
 	if !hasData {
-		return &forge.Error{Host: "GitLab", Message: "GitLab answered without data"}
+		return nil, &forge.Error{Host: "GitLab", Message: "GitLab answered without data"}
 	}
-	return nil
+	return nil, nil
 }
 
 func mutationErrors(what string, errs []string) error {

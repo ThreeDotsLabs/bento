@@ -125,9 +125,9 @@ type branchOwnError struct {
 
 func (e branchOwnError) Error() string {
 	if e.waited {
-		return e.branch + " on " + e.place + " has commits of its own that the agent's branch lacks: nothing moved and nothing there was overwritten, and the agent goes on working, never stopped; move it on another branch, such as " + e.besideBranch()
+		return e.branch + " on " + e.place + " has commits not on the agent's branch: nothing moved and nothing there was overwritten, and the agent goes on working, never stopped; move it on another branch, such as " + e.besideBranch()
 	}
-	return e.branch + " on " + e.place + " has commits of its own that the agent's branch lacks: nothing there was overwritten; move it on another branch, such as " + e.besideBranch()
+	return e.branch + " on " + e.place + " has commits not on the agent's branch: nothing there was overwritten; move it on another branch, such as " + e.besideBranch()
 }
 
 func (e branchOwnError) besideBranch() string { return cmp.Or(e.beside, e.branch+"-2") }
@@ -335,9 +335,9 @@ func (a *App) moveFailedNotice(run *continueRun, name, where, to string, err err
 				Body:    own.branch + " is checked out in " + own.held + ": bento doesn't replace it there. " + goesOn,
 				Actions: []core.NoticeAction{{Label: "Move on " + beside.Branch, Cmd: beside}}}
 		}
-		body := own.branch + " on " + own.place + " has commits " + name + "'s branch lacks: nothing was overwritten, " + goesOn
+		body := own.branch + " on " + own.place + " has commits not on " + name + "'s branch: nothing was overwritten, " + goesOn
 		if own.waited {
-			body = own.branch + " on " + own.place + " has commits " + name + "'s branch lacks: nothing moved and nothing was overwritten. " + goesOn
+			body = own.branch + " on " + own.place + " has commits not on " + name + "'s branch: nothing moved and nothing was overwritten. " + goesOn
 		}
 		return core.Notice{Title: core.MoveFailedTitle(name, to, true) + " yet",
 			Body:    body,
@@ -2252,25 +2252,52 @@ func (e copyStopped) Unwrap() error { return e.err }
 
 const ignoredToldEvery = 250 * time.Millisecond
 
-func (a *App) copyIgnored(s continueSide, plan []gitdiff.Wrote) error {
-	var total int64
-	for _, p := range s.ignored {
-		n, _, _ := gitdiff.SizeUpTo(a.Files, filepath.Join(s.src, strings.TrimSuffix(p, "/")), 1<<62)
-		total += n
+func (a *App) ignoredSize(s continueSide, keys []string) int64 {
+	size := func(paths []string) (total int64) {
+		for _, p := range paths {
+			n, _, _ := gitdiff.SizeUpTo(a.Files, filepath.Join(s.src, strings.TrimSuffix(p, "/")), 1<<62)
+			total += n
+		}
+		return total
 	}
-	var c ignoredCopy
+	return max(size(s.ignored)-size(keys), 0)
+}
+
+func (a *App) ignoredTold(s continueSide, verb string, total int64) func(done int64) {
+	if total <= 0 {
+		return func(int64) {}
+	}
+	var told time.Time
+	tell := func(done int64) {
+		now := a.now()
+		if now.Sub(told) < ignoredToldEvery && done < total {
+			return
+		}
+		told = now
+		words := "0"
+		if done > 0 {
+			words = core.SizeWords(done)
+		}
+		s.steps.stepSent(stepIgnored(s), plural(len(s.ignored), "file", "files")+" · "+verb+words+" of "+core.SizeWords(total), done, total)
+	}
+	tell(0)
+	return tell
+}
+
+func (a *App) ignoredRead(s continueSide, total int64) func(size int64) {
+	tell := a.ignoredTold(s, "read ", total)
+	var done int64
+	return func(size int64) {
+		done += size
+		tell(done)
+	}
+}
+
+func (a *App) copyIgnored(s continueSide, plan []gitdiff.Wrote, total int64) error {
+	c := ignoredCopy{on: a.ignoredTold(s, "", total)}
 	ctx := s.ctx
 	if ctx == nil {
 		ctx = context.Background()
-	}
-	if total > 0 {
-		var told time.Time
-		c.on = func(copied int64) {
-			if now := a.now(); now.Sub(told) >= ignoredToldEvery || copied >= total {
-				told = now
-				s.steps.stepSent(stepIgnored(s), plural(len(s.ignored), "file", "files")+" · "+core.SizeWords(copied)+" of "+core.SizeWords(total), copied, total)
-			}
-		}
 	}
 	if s.record != nil && len(plan) > 0 {
 		var saved time.Time

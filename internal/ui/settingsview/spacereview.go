@@ -435,7 +435,8 @@ func (u *SettingsView) spaceReviewBody(gtx layout.Context, d SettingsDialog) lay
 		}
 	}
 	add(0, u.lookHeading("space-section:review-patterns", "Files that need less review", nil))
-	add(0, func(gtx layout.Context) layout.Dimensions {
+	bare := len(shown) == 0 && filter == "" && f.source == ""
+	filterLine := func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -462,8 +463,11 @@ func (u *SettingsView) spaceReviewBody(gtx layout.Context, d SettingsDialog) lay
 				}),
 			)
 		})
-	})
-	add(1, padded(8, 2, u.patternHeader))
+	}
+	if !bare {
+		add(0, filterLine)
+		add(1, padded(8, 2, u.patternHeader))
+	}
 	for _, r := range shown {
 		r := r
 		add(1, padded(3, 3, func(gtx layout.Context) layout.Dimensions {
@@ -471,13 +475,17 @@ func (u *SettingsView) spaceReviewBody(gtx layout.Context, d SettingsDialog) lay
 		}))
 	}
 	if hiddenAttrs+hiddenBuiltin > 0 {
-		add(1, padded(4, 4, func(gtx layout.Context) layout.Dimensions {
+		pad, more := unit.Dp(4), "more "
+		if bare {
+			pad, more = lookRowPadY, ""
+		}
+		add(1, padded(pad, pad, func(gtx layout.Context) layout.Dimensions {
 			var parts []string
 			if hiddenAttrs > 0 {
-				parts = append(parts, fmt.Sprintf("%d more from .gitattributes", hiddenAttrs))
+				parts = append(parts, fmt.Sprintf("%d %sfrom .gitattributes", hiddenAttrs, more))
 			}
 			if hiddenBuiltin > 0 {
-				parts = append(parts, fmt.Sprintf("%d more built-in (lock files, *.pb.go, *.gen.go, vendor/, …)", hiddenBuiltin))
+				parts = append(parts, fmt.Sprintf("%d %sbuilt-in (lock files, *.pb.go, *.gen.go, vendor/, …)", hiddenBuiltin, more))
 			}
 			return u.RingedLine(gtx, &f.more, func(gtx layout.Context) layout.Dimensions {
 				return f.more.Layout(gtx, kit.LabelledBox("space-review:more", func(gtx layout.Context) layout.Dimensions {
@@ -486,7 +494,7 @@ func (u *SettingsView) spaceReviewBody(gtx layout.Context, d SettingsDialog) lay
 							return uiview.SmallIcon(gtx, u.Icons().Collapsed, theme.IconChevron)
 						}),
 						kit.Hspace(6),
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, strings.Join(parts, " · ")).Layout),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, strings.Join(parts, ", ")).Layout),
 					)
 				}))
 			})
@@ -501,19 +509,18 @@ func (u *SettingsView) spaceReviewBody(gtx layout.Context, d SettingsDialog) lay
 			line = u.Area("space-review:verdict", u.NoteColour(f.verdict(u, p), theme.Text))
 		}
 		return u.LookRowView(gtx, LookRow{ID: "space-review:test-row", Label: "Test a path", LineW: line, Control: fieldAs(420, func(gtx layout.Context) layout.Dimensions {
-			return u.lookEditor(gtx, "space-review:test", &f.Test, "acorn/backend/…/models.go", true)
+			return u.lookEditor(gtx, "space-review:test", &f.Test, "acorn/backend/…/models.go", kit.FieldCode)
 		})})
 	})
 	u.spaceRulesItems(gtx, f, add)
 	add(0, func(gtx layout.Context) layout.Dimensions { return u.spaceReviewFooter(gtx, f) })
 
-	h := min(gtx.Constraints.Max.Y, gtx.Dp(560))
-	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
+	gtx.Constraints.Min.Y = gtx.Constraints.Max.Y
+	defer u.scrollEdge(gtx, &f.list.List, pageWall)
 	return u.PageList(gtx, &f.list, len(items), func(gtx layout.Context, i int) layout.Dimensions {
-		return layout.Inset{Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return InWell(gtx, wellOf(wells, i), items[i])
-		})
+		gtx.Constraints.Max.X -= gtx.Dp(pageGutter)
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return InWell(gtx, wellOf(wells, i), items[i])
 	})
 }
 
@@ -522,7 +529,7 @@ const (
 	colIs    = 150
 	colFrom  = 110
 	colFiles = 64
-	colX     = 24
+	colX     = 40
 )
 
 func (u *SettingsView) patternHeader(gtx layout.Context) layout.Dimensions {
@@ -536,7 +543,12 @@ func (u *SettingsView) patternHeader(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(layout.Spacer{Width: colTick}.Layout),
 			layout.Flexed(1, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "Pattern").Layout),
-			h("It is", colIs), h("From", colFrom), h("Files", colFiles), layout.Rigid(layout.Spacer{Width: colX}.Layout),
+			h("It is", colIs), h("From", colFrom),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(colFiles), gtx.Dp(colFiles)
+				return layout.E.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "Files").Layout)
+			}),
+			layout.Rigid(layout.Spacer{Width: colX}.Layout),
 		)
 	})
 }
@@ -574,6 +586,7 @@ func (u *SettingsView) patternTableRow(gtx layout.Context, f *SpaceReviewForm, r
 	fixed := func(w int, content layout.Widget) layout.FlexChild { return fixedAt(layout.W, w, content) }
 	return u.Area("space-pattern:"+string(r.From)+":"+r.Glob, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: 3, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = gtx.Dp(kit.ControlSmall.Height())
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				fixed(colTick, func(gtx layout.Context) layout.Dimensions {
 					return u.TickBox(&st.tick, "space-pattern-tick:"+r.Glob, !off, kit.WordsElsewhere()).Layout(gtx)
@@ -612,7 +625,7 @@ func (u *SettingsView) patternTableRow(gtx layout.Context, f *SpaceReviewForm, r
 							text = fmt.Sprintf("%d", m.Count)
 						}
 					}
-					return u.Area("space-pattern-count:"+r.Glob+":"+text, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, text).Layout)(gtx)
+					return u.Area("space-pattern-count:"+r.Glob+":"+text, u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, text).Layout)(gtx)
 				}),
 				fixed(colX, func(gtx layout.Context) layout.Dimensions {
 					if !r.own {
@@ -640,6 +653,8 @@ func (u *SettingsView) sourceWordOf(gtx layout.Context, from review.Source) layo
 	return kit.LabelledBox("badge:"+string(from), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, word).Layout)(gtx)
 }
 
+const patternHelp = "** is any folders, * any part of a name. A ! before it: always review."
+
 func (u *SettingsView) addPatternRow(gtx layout.Context, f *SpaceReviewForm) layout.Dimensions {
 	text := strings.TrimSpace(f.AddGlob.Text())
 	g, err := review.ParseGlob(text)
@@ -652,7 +667,7 @@ func (u *SettingsView) addPatternRow(gtx layout.Context, f *SpaceReviewForm) lay
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return u.lookEditor(gtx, "space-review:add-glob", &f.AddGlob, "Add a pattern: **/index-raw.md", true)
+					return u.lookEditor(gtx, "space-review:add-glob", &f.AddGlob, "Add a pattern: **/index-raw.md", kit.FieldCodeAsked)
 				}),
 				kit.Hspace(8),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -678,7 +693,7 @@ func (u *SettingsView) addPatternRow(gtx layout.Context, f *SpaceReviewForm) lay
 	}
 	switch {
 	case text == "":
-		children = append(children, kit.Vspace(4), layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "** any directories · * within a name · ! always review").Layout))
+		children = append(children, kit.Vspace(4), layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, patternHelp).Layout))
 	case err != nil:
 		children = append(children, kit.Vspace(4), layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.Danger, uiview.Capitalise(err.Error())).Layout))
 	default:
@@ -700,14 +715,14 @@ func (u *SettingsView) liveMatches(gtx layout.Context, f *SpaceReviewForm, g rev
 	here := review.CountMatches(g, u.ChangeFiles(), 0).Count
 	summary := "Matches " + kit.Plural(m.Count, "tracked file", "tracked files")
 	if here > 0 {
-		summary += fmt.Sprintf(" · %d in the change that is open", here)
+		summary += fmt.Sprintf(", %d of them in the change that is open", here)
 	}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, summary).Layout),
 				layout.Flexed(1, layout.Spacer{}.Layout),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "** any directories · * within a name · ! always review").Layout),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, patternHelp).Layout),
 			)
 		}),
 	}
@@ -805,9 +820,20 @@ func (u *SettingsView) spaceRulesItems(gtx layout.Context, f *SpaceReviewForm, a
 		}))
 	}
 	if !any {
-		add(3, func(gtx layout.Context) layout.Dimensions {
-			return u.LookRowView(gtx, LookRow{ID: "space-rules:none", Label: "Every rule", Control: u.PlainValue("as in Settings › Review", true)})
-		})
+		link := u.Settings.Win.Sp.Click("btn:space-rules-settings")
+		if link.Clicked(gtx) {
+			u.OpenSettingsAt(uiview.PageReview)
+			return
+		}
+		add(3, inGroupRow(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, u.Area("space-rules:none", u.NoteColour("No rules of its own. It follows your settings for every space.", theme.TextDim))),
+				kit.Hspace(12),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.moreLink(gtx, link, "btn:space-rules-settings", "Review")
+				}),
+			)
+		}))
 	}
 }
 

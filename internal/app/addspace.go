@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -35,6 +34,21 @@ func (a *App) newSpaceSeen() newSpaceSeen {
 }
 
 func (a *App) readNewSpaceFacts(ctx context.Context, typed, dir string, seen newSpaceSeen) (core.NewSpaceFacts, error) {
+	type read struct {
+		facts core.NewSpaceFacts
+		err   error
+	}
+	got, ok := answersIn("reading a folder to add", folderLookFor, func() read {
+		f, err := a.newSpaceFacts(ctx, typed, dir, seen)
+		return read{f, err}
+	})
+	if !ok {
+		return core.NewSpaceFacts{}, folderSilent(typed)
+	}
+	return got.facts, got.err
+}
+
+func (a *App) newSpaceFacts(ctx context.Context, typed, dir string, seen newSpaceSeen) (core.NewSpaceFacts, error) {
 	repo, err := a.Worktrees.Inspect(dir)
 	missing := errors.Is(err, worktree.ErrMissing)
 	switch {
@@ -44,12 +58,14 @@ func (a *App) readNewSpaceFacts(ctx context.Context, typed, dir string, seen new
 		return core.NewSpaceFacts{}, folderIsFile(typed)
 	case err != nil:
 		return core.NewSpaceFacts{}, err
+	case worktree.IsHome(a.Files, dir, repo.Real):
+		return core.NewSpaceFacts{}, errHomeNoProject
 	}
 	det := seen.det
 	if !seen.detected && seen.settings.DefaultType != core.SandboxNone {
 		det = a.sandboxDetect()(ctx)
 	}
-	f := core.NewSpaceFacts{Folder: dir, Root: repo.Root, Branch: repo.Branch, Git: repo.Git, Create: missing, Inside: repo.Inside}
+	f := core.NewSpaceFacts{Folder: dir, Root: repo.Root, Branch: repo.Branch, Git: repo.Git, Create: missing, Inside: repo.Inside, Real: repo.Real}
 	f.Sandbox = sandbox.NewSpaceSandbox(seen.settings, func(t core.SandboxType) bool {
 		return det.Runs(t, seen.settings.Engine)
 	})
@@ -110,6 +126,9 @@ func (a *App) addSpace(ctx context.Context, caller concierge.Caller, t concierge
 	var refused error
 	var name string
 	if err := a.onLoop(ctx, func() {
+		if refused = a.inBentoAlready(typed, f.At()); refused != nil {
+			return
+		}
 		name = a.freeSpaceName(cmp.Or(strings.TrimSpace(args.Name), filepath.Base(dir)), "")
 		p := map[string]string{
 			core.UseParamPick: "folder:" + typed, core.UseParamPath: typed,
@@ -142,62 +161,38 @@ func (a *App) addSpace(ctx context.Context, caller concierge.Caller, t concierge
 	return out, nil
 }
 
-func (a *App) freeSpaceName(base, repo string) string {
-	if _, taken := a.State.SpaceByName(base); taken {
-		if owner, _, ok := strings.Cut(repo, "/"); ok {
-			base = owner + "-" + base
-		}
-	}
-	name := base
-	for i := 2; ; i++ {
-		if _, taken := a.State.SpaceByName(name); !taken {
-			return name
-		}
-		name = fmt.Sprintf("%s-%d", base, i)
-	}
-}
+func (a *App) freeSpaceName(base, repo string) string { return a.State.FreeSpaceName(base, repo) }
 
 func (a *App) addSpaceAt(it core.ApprovalItem, path, repo string, done func(core.ID, error)) {
 	dir := filepath.Clean(expandPath(a.Files, path))
-	if sp, ok := a.State.SpaceAtFolder(dir, a.expand); ok {
-		done(sp.ID, nil)
-		return
-	}
 	by, who := a.changeByNow(), cmp.Or(a.actor, analytics.Bento)
 	add := func(f core.NewSpaceFacts) {
 		defer a.actAs(by)()
 		defer a.acting(who)()
-		if sp, ok := a.State.SpaceAtFolder(f.Root, a.expand); ok {
+		cmd := core.NewSpace{Name: cmp.Or(it.Param(core.UseParamName), filepath.Base(dir)), Path: f.Root, Branch: f.Branch, NoGit: !f.Git, Sandbox: f.Sandbox, SandboxForProject: f.ForProject,
+			NoTab: repo != "" || f.Create || a.State.NoAgentFor(it)}
+		if sp, _, held := a.State.FolderHeld(f.At(), a.expand); held && repo != "" {
 			done(sp.ID, nil)
 			return
 		}
-		name := it.Param(core.UseParamName)
-		if name == "" || a.spaceNamed(name) {
-			name = a.freeSpaceName(cmp.Or(name, filepath.Base(dir)), repo)
-		}
-		cmd := core.NewSpace{Name: name, Path: f.Root, Branch: f.Branch, NoGit: !f.Git, Sandbox: f.Sandbox, SandboxForProject: f.ForProject, NoTab: repo != "" || a.State.NoAgentFor(it)}
-		if err := a.Dispatch(a.now(), cmd); err != nil {
-			done("", analytics.WrapFailure(err, func(u *reportpb.Usage) { u.NewSpace.AddFailed.Other++ }))
+		placed, err := a.addFolder(a.now(), folderAdd{at: f.At(), cmd: cmd, repo: repo})
+		if err != nil || placed.there {
+			done(placed.space.ID, err)
 			return
 		}
-		sp, ok := a.State.SpaceByName(name)
-		if !ok {
-			done("", errors.New("the space was not added"))
-			return
-		}
-		a.countSpaceAdded(sp, false)
+		sp := placed.space
 		a.writeNewSpaceAgent(sp.Path, func() { done(sp.ID, nil) })
 	}
-	if f, ok := it.NewSpaceFactsOf(dir); ok {
-		if !f.Create {
-			add(f)
-			return
-		}
+	if sp, _, held := a.State.FolderHeld(core.FolderAt{Path: dir}, a.expand); held {
+		add(core.NewSpaceFacts{Root: dir, Git: !sp.NoGit})
+		return
+	}
+	if f, ok := it.NewSpaceFactsOf(dir); ok && f.Create {
 		a.background(func() {
-			err := a.Files.MkdirAll(dir, 0o755)
+			_, err := a.folderForSpace(path, dir, true)
 			a.post(func() {
 				if err != nil {
-					done("", fmt.Errorf("couldn't create %s: %w", path, err))
+					done("", err)
 					return
 				}
 				add(f)
@@ -205,16 +200,21 @@ func (a *App) addSpaceAt(it core.ApprovalItem, path, repo string, done func(core
 		})
 		return
 	}
+	staged, ok := it.NewSpaceFactsOf(dir)
 	seen := a.newSpaceSeen()
 	a.background(func() {
 		f, err := a.readNewSpaceFacts(context.Background(), path, dir, seen)
 		if err == nil && f.Create {
-			err = folderMissing(path)
+			err = folderNotThere(path)
 		}
 		a.post(func() {
 			if err != nil {
 				done("", err)
 				return
+			}
+			if ok {
+				staged.Real = f.Real
+				f = staged
 			}
 			add(f)
 		})
@@ -222,19 +222,14 @@ func (a *App) addSpaceAt(it core.ApprovalItem, path, repo string, done func(core
 }
 
 func (a *App) addClonedSpace(now time.Time, path, repo string, f core.NewSpaceFacts) (core.ID, error) {
-	if sp, ok := a.State.SpaceAtFolder(filepath.Clean(expandPath(a.Files, path)), a.expand); ok {
+	dir := filepath.Clean(expandPath(a.Files, path))
+	at := core.FolderAt{Path: dir, Real: f.Real, Git: true}
+	if sp, _, held := a.State.FolderHeld(at, a.expand); held {
 		return sp.ID, nil
 	}
-	name := a.freeSpaceName(filepath.Base(expandPath(a.Files, path)), repo)
-	if err := a.Dispatch(now, core.NewSpace{Name: name, Path: path, Sandbox: f.Sandbox, SandboxForProject: f.ForProject, NoTab: true}); err != nil {
-		return "", analytics.WrapFailure(err, func(u *reportpb.Usage) { u.NewSpace.AddFailed.Other++ })
-	}
-	sp, ok := a.State.SpaceByName(name)
-	if !ok {
-		return "", errors.New("the space was not added")
-	}
-	a.countSpaceAdded(sp, true)
-	return sp.ID, nil
+	placed, err := a.addFolder(now, folderAdd{at: at, repo: repo, cloned: true,
+		cmd: core.NewSpace{Name: filepath.Base(dir), Path: path, Sandbox: f.Sandbox, SandboxForProject: f.ForProject, NoTab: true}})
+	return placed.space.ID, err
 }
 
 func folderMissing(typed string) error {
@@ -276,18 +271,9 @@ func (a *App) spaceNamed(name string) bool {
 }
 
 func (a *App) writeNewSpaceAgent(path string, then func()) {
-	if !a.State.NewSpaceAgentNow().Known() {
-		then()
-		return
-	}
-	dir := expandPath(a.Files, path)
-	a.background(func() {
-		cfg, err := filedConfig(a.Files, dir)
-		a.post(func() {
-			if c := a.newSpaceCommand(cfg); err == nil && c != "" {
-				_ = a.saveSpaceConfig(core.SpaceConfigSaveRequested{Path: path, Command: c, CommandOnly: true})
-			}
-			then()
-		})
-	})
+	a.writeProjectAgent(path, a.State.NewSpaceAgentNow(), then)
+}
+
+func (a *App) countFirstTaskLink() {
+	a.count(func(u *reportpb.Usage) { u.NewSpace.FirstTask.FromLink++ })
 }

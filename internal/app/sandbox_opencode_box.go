@@ -234,7 +234,7 @@ func (c *boxControl) set(srv io.Closer, ctx context.Context) bool {
 
 func (a *App) attachBoxOpencode(s *sandboxStart, sess *session, id string, eng sandbox.Engine) {
 	paneID := s.paneID
-	l := agent.Launch{Files: a.Files, PaneID: paneID, AgentKind: core.AgentOpencode, Command: cmp.Or(s.command, "opencode"), Dir: s.startDir,
+	l := agent.Launch{Files: a.Files, PaneID: paneID, AgentKind: core.AgentOpencode, Command: cmp.Or(s.command, "opencode"), NoAsking: s.noAsking, Dir: s.startDir,
 		SessionID: s.sessionID, Resume: s.resume, ForkFrom: s.forkFrom, Model: a.opencodeStartModel(s.model, s.resume || s.forkFrom != ""), Effort: s.effort,
 		FallbackModels: a.opencodeFallbackModels(paneID), SignInsFirst: s.opencodeSignIns}
 	if s.forkFrom != "" {

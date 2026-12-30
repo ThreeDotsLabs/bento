@@ -250,9 +250,7 @@ func (u *UI) runWorkflowBody(gtx layout.Context) layout.Dimensions {
 	w, picked := pickedWorkflow(flows, f.workflow.Ed.Text())
 	say := func(id, text string, ink kit.Colour) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeSmall, ink, text)
-			l.MaxLines = 0
-			return layout.Inset{Top: 6}.Layout(gtx, kit.LabelledBox(id, l.Layout))
+			return layout.Inset{Top: 6}.Layout(gtx, u.Area(id, u.NoteColour(text, ink)))
 		})
 	}
 	children := []layout.FlexChild{
@@ -272,7 +270,7 @@ func (u *UI) runWorkflowBody(gtx layout.Context) layout.Dimensions {
 	}
 	if picked {
 		if len(w.Inputs) > 0 {
-			children = append(children, kit.Vspace(14), layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeNote, theme.TextDim, "Inputs, as "+w.File()+" on "+ref+" declares them").Layout))
+			children = append(children, kit.Vspace(14), layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.TextDim, "What "+w.File()+" asks for on "+ref).Layout))
 		}
 		for _, in := range w.Inputs {
 			label := in.Name
@@ -284,16 +282,17 @@ func (u *UI) runWorkflowBody(gtx layout.Context) layout.Dimensions {
 			case f.bools[in.Name] != nil:
 				text := in.Name
 				if in.Description != "" {
-					text += ": " + in.Description
+					text = in.Description + " (" + in.Name + ")"
 				}
 				children = append(children, layout.Rigid(u.Checkbox("checkbox:input-"+in.Name, f.bools[in.Name], text)))
 			case f.choices[in.Name] != nil:
+				f.choices[in.Name].HintWords = true
 				children = append(children, layout.Rigid(u.ComboField("input-"+in.Name, label, f.choices[in.Name], in.Description)))
 			case f.text[in.Name] != nil:
-				children = append(children, layout.Rigid(u.Field("field:input-"+in.Name, label, f.text[in.Name], in.Description, false)))
+				children = append(children, layout.Rigid(u.FieldFor("field:input-"+in.Name, label, f.text[in.Name], in.Description, kit.FieldCodeAsked)))
 			}
 		}
-		children = append(children, say("run-workflow:note", "Runs on "+u.WordsOf(f.wt.ID).Site+" as you from "+ref+". Nothing on this Mac changes.", theme.TextDim))
+		children = append(children, say("run-workflow:note", "Runs on "+u.WordsOf(f.wt.ID).Site+" as you from "+ref+".", theme.TextDim))
 	}
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.Refusal(gtx, "run-workflow", &f.run) })

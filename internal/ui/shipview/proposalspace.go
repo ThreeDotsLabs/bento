@@ -293,7 +293,9 @@ func (u *ShipView) ProposedRunsLines(gtx layout.Context, card core.ApprovalCard,
 		lines = append(lines, layout.Rigid(u.Area("new-space-proposal:runs", u.NoteColour(text, theme.TextDim))))
 	}
 	if runs == core.SandboxNone {
-		lines = append(lines, kit.Vspace(3), layout.Rigid(u.Area("new-space-proposal:runs-loosens", u.NoteColour("⚠ loosens · agents in "+name+" run as you: they can read your whole home folder, your keys included", theme.Batch))))
+		lines = append(lines, kit.Vspace(3), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.CautionBefore(gtx, "new-space-proposal:runs-loosens", u.Area("new-space-proposal:runs-loosens", u.NoteColour(uiview.LoosensWord+"agents in "+name+" run as you: they can read your whole home folder, your keys included", theme.Batch)))
+		}))
 	}
 	if why := row.Param(core.UseParamWhy); why != "" && !yours {
 		lines = append(lines, kit.Vspace(3), layout.Rigid(u.Area("new-space-proposal:why", u.NoteColour("why: "+why, theme.TextDim))))

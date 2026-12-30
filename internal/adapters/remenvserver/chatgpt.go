@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/chatgptauth"
+	"github.com/ThreeDotsLabs/bento/internal/httppool"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi/remenvv1"
 )
@@ -65,7 +66,7 @@ func (s *Server) chatgptAccess(ctx context.Context, device, account string, forc
 	return k.key, k.accountID, nil
 }
 
-var modelClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var modelClient = &http.Client{Transport: httppool.PassThrough(), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 var (
 	chatgptBase = "https://chatgpt.com/backend-api/codex"

@@ -7,8 +7,12 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
+const RemEnvsIntro = "A computer you reach with ssh. Agents run there in Docker and keep working when this Mac sleeps."
+
 func appPageHelp(p uiview.SettingsPage) []string {
 	switch p {
+	case uiview.PageRemEnvs:
+		return []string{RemEnvsIntro}
 	case uiview.PageHistory:
 		return []string{HistoryPageHelp}
 	case uiview.PageGitHub:

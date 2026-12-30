@@ -41,13 +41,10 @@ func (a *App) openOutputTab(now time.Time, ev core.OutputTabRequested) {
 	if name == "" {
 		name = "output"
 	}
-	path := filepath.Join(dir, name+now.Format("-20060102-150405")+".log")
+	pattern := name + now.Format("-20060102-150405") + "-*.log"
 	body, line := outputAsRead(text)
 	a.background(func() {
-		err := a.Files.MkdirAll(dir, 0o755)
-		if err == nil {
-			err = a.Files.WriteFile(path, []byte(body), 0o444)
-		}
+		path, err := writeOutput(a.Files, dir, pattern, body)
 		sweepOutput(a.Files, dir)
 		a.post(func() {
 			now := a.now()
@@ -86,6 +83,24 @@ func (a *App) openOutputInTerminal(now time.Time, wtID core.ID, title, text stri
 				func(time.Time, func()) {}, nil)
 		})
 	})
+}
+
+func writeOutput(fsys files.FS, dir, pattern, body string) (string, error) {
+	if err := fsys.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	f, err := fsys.CreateTemp(dir, pattern)
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write([]byte(body))
+	if err == nil {
+		err = f.Chmod(0o444)
+	}
+	if err1 := f.Close(); err == nil {
+		err = err1
+	}
+	return f.Name(), err
 }
 
 func sweepOutput(fsys files.FS, dir string) {

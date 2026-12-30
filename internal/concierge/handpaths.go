@@ -20,6 +20,7 @@ const (
 
 var KeysThatSetARow = map[keymap.Action]string{
 	keymap.CycleAppearance:     "appearance",
+	keymap.KeepComputerAwake:   "computer.keep_awake",
 	keymap.SecureKeyboardEntry: "terminal.secure_keyboard_entry",
 	keymap.ZoomInterfaceIn:     "interface.zoom",
 	keymap.ZoomInterfaceOut:    "interface.zoom",
@@ -55,7 +56,7 @@ var ToolHands = map[string]HandPath{
 	"list_spaces":              {Keys: []keymap.Action{keymap.ToggleSpaces}},
 	"list_worktrees":           {Keys: []keymap.Action{keymap.ToggleSpaces, keymap.CopyWorktreePath, keymap.ToggleTerminalWindow, keymap.ShowRemovedWorktrees}, Menus: []string{"copy-path", "removed-worktrees"}},
 	"list_agents":              {Keys: []keymap.Action{keymap.ToggleAgents, keymap.FilterAgents}},
-	"get_agent":                {Keys: []keymap.Action{keymap.AgentInfo, keymap.AgentInfoInEditor, keymap.CopyAgentPath}, Menus: []string{"agent-info", "copy-agent-path", "outbox-bar-check"}},
+	"get_agent":                {Keys: []keymap.Action{keymap.AgentInfo, keymap.AgentInfoInEditor, keymap.CopyAgentPath}, Menus: []string{"agent-info", "copy-agent-path", "outbox-check:"}},
 	"get_changes":              {Keys: []keymap.Action{keymap.ToggleCommit, keymap.ShowDiff, keymap.RefreshChanges}, Menus: []string{"show-diff"}},
 	"list_pull_requests":       {Keys: []keymap.Action{keymap.TogglePullRequests, keymap.RefreshPulls}},
 	"get_pull_request":         {Keys: []keymap.Action{keymap.OpenConversation}, Menus: []string{"worktree-open-pr"}},
@@ -84,6 +85,7 @@ var ToolHands = map[string]HandPath{
 	"check_mac":             {Keys: []keymap.Action{keymap.Settings}},
 	"search_tools":          {Keys: []keymap.Action{keymap.SpaceSettings}, Menus: []string{"title-space-settings"}},
 	"check_space_settings":  {Keys: []keymap.Action{keymap.SpaceSettings}, Menus: []string{"title-space-settings"}},
+	"check_sandbox":         {Keys: []keymap.Action{keymap.SpaceSettings}, Menus: []string{"btn:sandbox-try:"}},
 	"get_tool_source":       {Keys: []keymap.Action{keymap.SpaceSettings}, Menus: []string{"btn:tool-source:"}},
 	"list_tool_suggestions": {Keys: []keymap.Action{keymap.SpaceSettings}, Menus: []string{"title-space-settings"}},
 	"get_card":              {Keys: []keymap.Action{keymap.NextBlocked, keymap.ShipShow}},
@@ -133,6 +135,7 @@ var ToolHands = map[string]HandPath{
 		Menus: []string{"agent-restart", "agents-restart", "agent-restart-fresh", "agents-restart-fresh", "agent-restart-unsandboxed", "resume-agent", "mark-agent-idle", "agents-resume", "agents-mark-idle",
 			"btn:start-retry:",
 			"helper-try-again", "helper-end",
+			"btn:helper-update-now",
 			"engine-start", "engine-try-again", "engine-dont-start", "btn:engine-start:",
 			"engine-restart",
 			"reach-try-again", "btn:reach-primary:", "btn:reach-try:",
@@ -144,8 +147,8 @@ var ToolHands = map[string]HandPath{
 	"send_prompts": {Keys: []keymap.Action{keymap.SendBatch, keymap.CommentOnLines, keymap.EditorCommentLines, keymap.Outbox, keymap.ShipAsk},
 		Menus: []string{"diff-send-batch", "diff-comment", "editor-comment", "worktree-ask-ship"}},
 	"send_pull_request": {Keys: []keymap.Action{keymap.SendPRToAgent}, Menus: []string{"worktree-send-pr"}},
-	"run_on_mac": {Keys: []keymap.Action{keymap.RunToggle, keymap.TerminalRerun, keymap.ToggleCompose, keymap.NewShellTab},
-		Menus: []string{"run", "space-run", "compose-up", "compose-start", "compose-stop", "compose-restart", "compose-down", "Update & Restart", "new-shell-tab"}},
+	"run_on_mac": {Keys: []keymap.Action{keymap.RunToggle, keymap.TerminalRerun, keymap.ToggleCompose, keymap.NewShellTab, keymap.InstallBentoCommand},
+		Menus: []string{"run", "space-run", "compose-up", "compose-start", "compose-stop", "compose-restart", "compose-down", "Update & Restart", "Install the bento Command…", "new-shell-tab"}},
 	"mark": {Keys: []keymap.Action{keymap.MarkAgentUnread, keymap.OverviewDone, keymap.OverviewDoneAll},
 		Menus: []string{"pr-read", "pr-mute", "pr-unmute", "mark-agent-unread", "overview-done", "worktree-pr-suggest-on", "worktree-pr-suggest-off", "history-clear-earlier", "history-read-all"}},
 

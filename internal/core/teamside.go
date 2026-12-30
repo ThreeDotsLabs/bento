@@ -240,7 +240,7 @@ func TeamCommitMessage(card ApprovalCard, space ID) string {
 	}
 	subject := "space: " + andList(parts)
 	if len([]rune(subject)) > 72 {
-		subject = "space: " + joinClauses(clauses)
+		subject = "space: " + joinClauses(clauses, len(clauses), 0)
 	}
 	if why := card.Reason(); why != "" {
 		return subject + "\n\n" + why

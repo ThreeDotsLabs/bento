@@ -22,7 +22,18 @@ func (v *PullsView) layoutReview(u *ShipView, gtx layout.Context, wt core.Worktr
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(head),
 		layout.Rigid(kit.Hline(theme.Border)),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.layoutCommits(u, gtx, wt, src, d) }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if src.Branch && !v.hasCommitsRow() {
+				return layout.Dimensions{}
+			}
+			return v.layoutCommits(u, gtx, wt, src, d)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !src.Branch {
+				return layout.Dimensions{}
+			}
+			return v.listSwitch(u, gtx, wt)
+		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.filesRow(u, gtx) }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.progress(u, gtx) }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.filterRow(u, gtx) }),

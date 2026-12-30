@@ -170,6 +170,7 @@ func (s *State) parked(tabID ID, now time.Time) bool {
 
 type closedTab struct {
 	tab         Tab
+	pane        bool
 	agent       bool
 	working     bool
 	interrupted bool
@@ -177,6 +178,8 @@ type closedTab struct {
 	readers     []string
 	moving      string
 	moves       bool
+	held        bool
+	waited      []OutboxItem
 }
 
 func canPark(t Tab) bool {
@@ -212,6 +215,9 @@ func (a *applier) closeBalloon(h TabHome, closed []closedTab, until time.Time, i
 			n.Actions = n.Actions[:1]
 		case c.moving != "":
 			n.Body += " · " + c.moving
+		case c.held:
+			n.Body += " · it hadn't started yet"
+			n.Actions = n.Actions[:1]
 		case c.interrupted && c.activity != "":
 			n.Body += " · was " + lowerFirst(c.activity) + ", interrupted"
 		case c.interrupted:
@@ -276,6 +282,17 @@ func (a *applier) closeBalloon(h TabHome, closed []closedTab, until time.Time, i
 			n.Title += " and hid the Terminal window"
 			n.Body = strings.Join(parts, ", ") + " · " + a.s.terminalReopenLine()
 		}
+	}
+	var waited []OutboxItem
+	for _, c := range closed {
+		waited = append(waited, c.waited...)
+	}
+	what := "the tab"
+	if len(closed) == 1 && closed[0].pane {
+		what = "the pane"
+	}
+	for _, says := range closedSays(waited, "went with "+what) {
+		n.Body += " · " + says
 	}
 	n.ID = a.s.newID("notice")
 	a.s.Notices = append(a.s.Notices, n)

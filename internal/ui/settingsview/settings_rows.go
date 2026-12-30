@@ -22,6 +22,12 @@ import (
 )
 
 type pageUI interface {
+	ThingView(gtx layout.Context, t Thing) layout.Dimensions
+	TableHead(gtx layout.Context, cols []Col) layout.Dimensions
+	TableRowView(gtx layout.Context, cols []Col, r TableRow) layout.Dimensions
+	HeroView(gtx layout.Context, h Hero) layout.Dimensions
+	NoticeView(gtx layout.Context, n kit.Notice) layout.Dimensions
+	FoldRowView(gtx layout.Context, c *widget.Clickable, open bool, r LookRow) layout.Dimensions
 	Label(f font.Font, size unit.Sp, c color.NRGBA, s string) material.LabelStyle
 	Area(id string, w layout.Widget) layout.Widget
 	NoteColour(text string, c kit.Colour) layout.Widget
@@ -60,10 +66,39 @@ type PageRows struct {
 }
 
 type pageRow struct {
-	top  unit.Dp
-	w    layout.Widget
-	well int
-	look *LookRow
+	top   unit.Dp
+	w     layout.Widget
+	well  int
+	look  *LookRow
+	close closeKind
+}
+
+type closeKind uint8
+
+const (
+	notClose closeKind = iota
+	closeFact
+	closeTable
+)
+
+func hairOver(before, now closeKind) bool { return now != closeFact || now != before }
+
+const closeEnd unit.Dp = 6
+
+func closeRow(now closeKind, first, last bool, w layout.Widget) layout.Widget {
+	if now != closeFact || !first && !last {
+		return w
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		in := layout.Inset{}
+		if first {
+			in.Top = closeEnd
+		}
+		if last {
+			in.Bottom = closeEnd
+		}
+		return in.Layout(gtx, w)
+	}
 }
 
 type pageSection struct {
@@ -85,6 +120,7 @@ type SettingEntry struct {
 	tab         uiview.SpaceTab
 	Setting     string
 	value       string
+	says        string
 	source      spacesettings.Source
 }
 
@@ -126,6 +162,10 @@ func (b *PageRows) GroupWithLead(id, title, lead string, right layout.Widget) {
 	b.Entries[len(b.Entries)-1].hint = oswords.Say(lead)
 }
 
+func (b *PageRows) Place(id string) {
+	b.sections = append(b.sections, pageSection{id: id, row: len(b.rows)})
+}
+
 func (b *PageRows) Foot(id, text string) {
 	b.InGroup(func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -133,8 +173,10 @@ func (b *PageRows) Foot(id, text string) {
 	})
 }
 
+const sectionGap unit.Dp = 28
+
 func (b *PageRows) group(id, title string, right layout.Widget, heading func(id, title string, right layout.Widget) layout.Widget) {
-	top := unit.Dp(18)
+	top := sectionGap
 	if len(b.rows) == 0 {
 		top = 0
 	}
@@ -155,11 +197,60 @@ func (b *PageRows) group(id, title string, right layout.Widget, heading func(id,
 func (b *PageRows) Row(r LookRow, help string) {
 	b.InGroup(func(gtx layout.Context) layout.Dimensions { return b.u.lookRow(gtx, r) })
 	b.rows[len(b.rows)-1].look = &r
+	if r.Fact {
+		b.rows[len(b.rows)-1].close = closeFact
+	}
 	label := r.Label
 	if r.Named != "" {
 		label = r.Named
 	}
 	b.found(r.ID, label, strings.TrimSpace(r.Says+" "+strings.TrimSpace(r.Line+" "+help)))
+}
+
+func (b *PageRows) Thing(t Thing, named, help string) {
+	b.InGroup(func(gtx layout.Context) layout.Dimensions { return b.u.ThingView(gtx, t) })
+	b.found(t.ID, kit.CmpOr(named, t.Name), strings.TrimSpace(strings.Join([]string{t.Beside, t.State, t.Line, help}, " ")))
+}
+
+func (b *PageRows) Table(cols []Col, rows []TableRow, help string) {
+	add := func(w layout.Widget) {
+		b.InGroup(w)
+		b.rows[len(b.rows)-1].close = closeTable
+	}
+	add(func(gtx layout.Context) layout.Dimensions { return b.u.TableHead(gtx, cols) })
+	for _, r := range rows {
+		add(func(gtx layout.Context) layout.Dimensions { return b.u.TableRowView(gtx, cols, r) })
+		b.found(kit.CmpOr(r.Find, r.ID), kit.CmpOr(r.Named, r.Cells[0]), strings.TrimSpace(strings.Join(r.Cells[1:], " ")+" "+r.Line+" "+help))
+	}
+}
+
+func (b *PageRows) Hero(h Hero) {
+	b.wells++
+	b.well = b.wells
+	b.InGroup(func(gtx layout.Context) layout.Dimensions { return b.u.HeroView(gtx, h) })
+	b.wells++
+	b.well = b.wells
+}
+
+const noticeGap unit.Dp = 12
+
+func (b *PageRows) Notice(n kit.Notice) {
+	top := noticeGap
+	if len(b.rows) == 0 {
+		top = 0
+	}
+	b.OnPage(top, func(gtx layout.Context) layout.Dimensions { return b.u.NoticeView(gtx, n) })
+	b.found(n.ID, n.Title, strings.TrimSpace(n.Text+" "+n.Raw))
+	b.next = noticeGap
+}
+
+func (b *PageRows) Fold(c *widget.Clickable, open bool, id, name, says, help string) {
+	r := LookRow{ID: id, Label: name}
+	if says != "" {
+		r.Control = b.u.Area(id+":says", b.u.NoteColour(says, theme.TextDim))
+	}
+	b.InGroup(func(gtx layout.Context) layout.Dimensions { return b.u.FoldRowView(gtx, c, open, r) })
+	b.found("press-row:"+id, name, strings.TrimSpace(says+" "+help))
 }
 
 func (b *PageRows) Press(r PressRow, help string) {
@@ -374,8 +465,9 @@ func (u *SettingsView) LayoutRows(gtx layout.Context, b *PageRows) layout.Dimens
 			wells = append(wells, b.rows[i].well)
 		}
 	}
+	defer u.scrollEdge(gtx, &l.List, pageWall)
 	return u.PageList(gtx, l, len(rows), func(gtx layout.Context, k int) layout.Dimensions {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X - gtx.Dp(12)
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X - gtx.Dp(pageGutter)
 		gtx.Constraints.Max.X = gtx.Constraints.Min.X
 		i := rows[k]
 		r := b.rows[i]
@@ -389,12 +481,25 @@ func (u *SettingsView) LayoutRows(gtx layout.Context, b *PageRows) layout.Dimens
 			}
 		}
 		part := wellOf(wells, k)
-		return layout.Inset{Top: r.top}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		end := unit.Dp(0)
+		if k == len(rows)-1 {
+			end = pageEnd
+		}
+		return layout.Inset{Top: r.top, Bottom: end}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			at := func(k int) closeKind {
+				if k < 0 || k >= len(rows) || wells[k] != wells[min(max(0, k), len(rows)-1)] {
+					return notClose
+				}
+				return b.rows[rows[k]].close
+			}
+			first, last := part == wellFirst || part == wellAlone, part == wellLast || part == wellAlone
+			w = closeRow(r.close, first || at(k-1) != r.close, last || at(k+1) != r.close, w)
+			haired := first || hairOver(at(k-1), r.close)
 			row := func(gtx layout.Context) layout.Dimensions {
 				if i != marked {
-					return InWell(gtx, part, w)
+					return inWell(gtx, part, haired, w)
 				}
-				return u.landedRow(gtx, func(gtx layout.Context) layout.Dimensions { return InWell(gtx, part, w) }, alpha)
+				return u.landedRow(gtx, part, w, alpha)
 			}
 			if s.landed.page == b.Page && i == s.landed.row {
 				return u.TabRegion(gtx, landedRegion, row)
@@ -416,9 +521,14 @@ func (u *SettingsView) proposalLookRow(gtx layout.Context, card core.ApprovalCar
 	return u.Area("proposal-row:"+ch.Key, func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, r) })(gtx)
 }
 
-func (u *SettingsView) landedRow(gtx layout.Context, w layout.Widget, alpha float32) layout.Dimensions {
+const (
+	landedPadX unit.Dp = 6
+	landedPadY unit.Dp = 4
+)
+
+func (u *SettingsView) landedRow(gtx layout.Context, part wellPart, w layout.Widget, alpha float32) layout.Dimensions {
 	m := op.Record(gtx.Ops)
-	dims := w(gtx)
+	dims := InWell(gtx, part, w)
 	call := m.Stop()
 	area := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
 	semantic.LabelOp("settings:landed").Add(gtx.Ops)
@@ -426,6 +536,18 @@ func (u *SettingsView) landedRow(gtx layout.Context, w layout.Widget, alpha floa
 	area.Pop()
 	ink := kit.RingInk()
 	ink.A = uint8(float32(ink.A) * alpha)
-	u.Strokes.Band(gtx, image.Rectangle{Max: dims.Size}, gtx.Dp(8), max(1, gtx.Dp(kit.RingWidth)), ink)
+	at := image.Rectangle{Max: dims.Size}
+	if part == notInWell {
+		at.Min = image.Pt(-gtx.Dp(landedPadX), -gtx.Dp(landedPadY))
+		at.Max.X += gtx.Dp(landedPadX)
+		if on, _ := gtx.Values[kit.PictureKey].(bool); !on {
+			m := op.Record(gtx.Ops)
+			defer func() { op.Defer(gtx.Ops, m.Stop()) }()
+		}
+	}
+	ring := clip.Rect(at).Push(gtx.Ops)
+	semantic.LabelOp("settings:landed-ring").Add(gtx.Ops)
+	ring.Pop()
+	u.Strokes.Band(gtx, at, gtx.Dp(8), max(1, gtx.Dp(kit.RingWidth)), ink)
 	return dims
 }

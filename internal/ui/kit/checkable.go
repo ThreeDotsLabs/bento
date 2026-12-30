@@ -74,51 +74,40 @@ func (u *Kit) checkableOf(th *material.Theme, label string, round bool) Checkabl
 		Color:     th.Palette.Fg,
 		IconColor: th.Palette.ContrastBg,
 		TextSize:  th.TextSize * 14.0 / 16.0,
-		Size:      26,
+		Size:      ControlRegular.Height(),
 		shaper:    th.Shaper,
 	}
 	c.Font.Typeface = th.Face
 	return c
 }
 
+const CheckWords = MarkSize + 8
+
 func (c *Checkable) layout(gtx layout.Context, tag event.Tag, checked, some, hovered, focused bool) layout.Dimensions {
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Stack{Alignment: layout.Center}.Layout(gtx,
-				layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-					size := gtx.Dp(c.Size) * 4 / 3
-					return layout.Dimensions{Size: image.Point{X: size, Y: size}}
-				}),
-				layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-					return layout.UniformInset(2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						size := gtx.Dp(c.Size)
-						face := gtx.Dp(MarkSize)
-						st := op.Offset(image.Pt((size-face)/2, (size-face)/2)).Push(gtx.Ops)
-						if c.round {
-							c.kit.RadioFaceOver(gtx, checked, hovered, !gtx.Enabled())
-						} else {
-							c.kit.checkFace(gtx, nil, checked, some, hovered, !gtx.Enabled())
-						}
-						st.Pop()
-						if focused {
-							box := image.Rect((size-face)/2, (size-face)/2, (size+face)/2, (size+face)/2)
-							r := gtx.Dp(4)
-							if c.round {
-								r = face / 2
-							}
-							c.kit.Ring(gtx, tag, box, r)
-						}
-						return layout.Dimensions{Size: image.Point{X: size, Y: size}}
-					})
-				}),
-			)
+			face, h := gtx.Dp(MarkSize), gtx.Dp(max(c.Size, MarkSize))
+			top := (h - face) / 2
+			st := op.Offset(image.Pt(0, top)).Push(gtx.Ops)
+			if c.round {
+				c.kit.RadioFaceOver(gtx, checked, hovered, !gtx.Enabled())
+			} else {
+				c.kit.checkFace(gtx, nil, checked, some, hovered, !gtx.Enabled())
+			}
+			st.Pop()
+			if focused {
+				r := gtx.Dp(4)
+				if c.round {
+					r = face / 2
+				}
+				c.kit.Ring(gtx, tag, image.Rect(0, top, face, top+face), r)
+			}
+			return layout.Dimensions{Size: image.Pt(gtx.Dp(CheckWords), h)}
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.UniformInset(2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				colMacro := op.Record(gtx.Ops)
-				paint.ColorOp{Color: c.Color}.Add(gtx.Ops)
-				return widget.Label{}.Layout(gtx, c.shaper, c.Font, c.TextSize, c.Label, colMacro.Stop())
-			})
+			colMacro := op.Record(gtx.Ops)
+			paint.ColorOp{Color: c.Color}.Add(gtx.Ops)
+			return widget.Label{}.Layout(gtx, c.shaper, c.Font, c.TextSize, c.Label, colMacro.Stop())
 		}),
 	)
 }

@@ -74,7 +74,7 @@ func (st *ovStack) layout(u *WindowView, gtx layout.Context, v *OverviewView) {
 	asks, results, cut, failed := count.Asks, count.Finished, count.Interrupted, count.Failed
 	resumable := 0
 	for _, c := range v.deckNow {
-		if ag, ok := u.State().Agent(c.AgentID); ok && c.Turn.Why == core.ResultCut && uiview.Resumable(u.State(), ag) {
+		if ag, ok := u.State().Agent(c.AgentID); ok && c.Turn.Why == core.ResultCut && uiview.ResumesNow(u.State(), ag) {
 			resumable++
 		}
 	}

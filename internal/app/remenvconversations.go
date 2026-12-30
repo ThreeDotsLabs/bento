@@ -103,7 +103,7 @@ func (a *App) readRemEnvConversations(ctx context.Context, h core.RemEnv, copies
 	if err != nil {
 		return nil, false, nil, err
 	}
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		return nil, false, nil, err
 	}

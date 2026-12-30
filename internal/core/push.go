@@ -11,6 +11,7 @@ import (
 const PushKind = "push"
 
 type NoticeProgress struct {
+	Agent            ID
 	Line             string
 	Percent          int
 	LineSince        time.Time
@@ -38,11 +39,16 @@ func (p NoticeProgress) Total(now time.Time) time.Duration {
 
 func (p NoticeProgress) Current() (ProgressStep, bool) {
 	for _, s := range p.Steps {
-		if s.State == StepNow || s.State == StepFailed {
+		if s.UnderWay() || s.State == StepFailed {
 			return s, true
 		}
 	}
 	return ProgressStep{}, false
+}
+
+func (p NoticeProgress) WaitsForYou() bool {
+	cur, ok := p.Current()
+	return ok && p.Running && cur.State == StepWaitsForYou
 }
 
 func (p NoticeProgress) Failed() bool {
@@ -65,6 +71,7 @@ const (
 
 type ProgressStep struct {
 	Kind, Name, Sub   string
+	Asks              string
 	State             StepState
 	Start, End        time.Time
 	Line              string
@@ -81,12 +88,14 @@ type ProgressStep struct {
 
 type UsualOf func(kind string) (typical, forecast time.Duration)
 
+func (s ProgressStep) UnderWay() bool { return s.State == StepNow || s.State == StepWaitsForYou }
+
 func (s ProgressStep) Took(now time.Time) time.Duration {
 	switch {
 	case s.Start.IsZero():
 		return 0
 	case !s.End.IsZero():
-		return s.End.Sub(s.Start)
+		return max(s.End.Sub(s.Start), 0)
 	}
 	return max(now.Sub(s.Start), 0)
 }
@@ -112,6 +121,7 @@ type NoticeAction struct {
 	Beside          bool
 	Count           string
 	Lead            bool
+	Key             string
 	Off             string
 	Line            string
 }
@@ -303,6 +313,15 @@ func (a *applier) applyPush(cmd Command) error {
 		return ValidationError{"send to agent is run by the view"}
 	case AskForcePush:
 		return ValidationError{"a forced push is confirmed in the view"}
+	case InstallBentoCommand:
+		if c.Link == "" {
+			return ValidationError{"no place for the bento command"}
+		}
+		a.emit(BentoCommandAsked{Link: c.Link})
+		return nil
+	case OpenDocs:
+		a.emit(OpenURLRequested{DocsURL(c.Path)})
+		return nil
 	case OpenURL:
 		if c.URL == "" {
 			return ValidationError{"no URL to open"}

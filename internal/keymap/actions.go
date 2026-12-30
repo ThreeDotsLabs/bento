@@ -153,9 +153,12 @@ const (
 	ForwardingPanel         Action = "nav.forwarding"
 	ShareFeedback           Action = "help.shareFeedback"
 	WhatsNew                Action = "help.whatsNew"
+	BentoDocs               Action = "help.bentoDocs"
+	InstallBentoCommand     Action = "help.installBentoCommand"
 	WriteFeedbackOnGitHub   Action = "help.writeFeedbackOnGitHub"
 	Settings                Action = "nav.settings"
 	CycleAppearance         Action = "view.cycleAppearance"
+	KeepComputerAwake       Action = "view.keepComputerAwake"
 	SecureKeyboardEntry     Action = "view.secureKeyboardEntry"
 	TurnOffSecureInput      Action = "view.turnOffSecureInput"
 	TerminalCopy            Action = "term.copy"
@@ -299,6 +302,7 @@ const (
 	MarkdownCode         Action = "markdown.code"
 	MarkdownLink         Action = "markdown.link"
 	MarkdownTask         Action = "markdown.task"
+	MarkdownCopyPlain    Action = "markdown.copyPlain"
 	Prefix               Action = "keys.prefix"
 	LastPane             Action = "nav.lastPane"
 	NavigateBack         Action = "nav.back"
@@ -520,9 +524,12 @@ var Actions = []Info{
 	{ForwardingPanel, forward.PanelName, "Navigation", Global},
 	{ShareFeedback, "Share Feedback…", "Navigation", Global},
 	{WhatsNew, "What's New", "Navigation", Global},
+	{BentoDocs, "bento Docs", "Navigation", Global},
+	{InstallBentoCommand, "Install the bento Command…", "Navigation", Global},
 	{WriteFeedbackOnGitHub, "Write Feedback on GitHub", "Navigation", Global},
 	{Settings, "Settings…", "Navigation", Global},
 	{CycleAppearance, "Cycle Appearance", "Navigation", Global},
+	{KeepComputerAwake, "Keep This Mac Awake While Agents Work", "Navigation", Global},
 	{SecureKeyboardEntry, "Secure Keyboard Entry", "Navigation", Global},
 	{TurnOffSecureInput, "Turn Off Secure Input Now", "Navigation", Global},
 
@@ -582,7 +589,7 @@ var Actions = []Info{
 	{ShipNextStep, "Ship: Next Step", "Ship", Ship},
 	{ShipPreviousStep, "Ship: Previous Step", "Ship", Ship},
 	{ShipStart, "Ship…", "Ship", Global},
-	{ShipAsk, "Ask the Agent to Ship…", "Ship", Global},
+	{ShipAsk, "Ask the Agent to Ship", "Ship", Global},
 	{ShipShow, "Ship: Show", "Ship", Global},
 	{ShipReword, "Ship: Reword Commit…", "Ship", Global},
 	{ShipUndoCommit, "Ship: Undo Commit", "Ship", Global},
@@ -700,6 +707,7 @@ var Actions = []Info{
 	{MarkdownCode, "Code", "Markdown", Markdown},
 	{MarkdownLink, "Create Link", "Markdown", Markdown},
 	{MarkdownTask, "Toggle Task", "Markdown", Markdown},
+	{MarkdownCopyPlain, "Copy as Plain Text", "Markdown", Markdown},
 }
 
 const (

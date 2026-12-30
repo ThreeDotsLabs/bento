@@ -142,7 +142,7 @@ func (a *App) startRemEnvOwnType(now time.Time, paneID core.ID, wt core.Worktree
 		run.enter(stepVolumes, "")
 		a.withSpaceEnv(hello.Capabilities, envIn, &start)
 		run.enter(stepContainer, "")
-		if err := a.startGateThere(ctx, paneID); err != nil {
+		if _, err := a.startGateThere(ctx, paneID, core.StartedIn{StartPlace: sandbox.RemEnvPlace(sp.Sandbox)}); err != nil {
 			return "", err
 		}
 		run.enter(core.StepContainerStarting, "")

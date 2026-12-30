@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"image"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -19,11 +20,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/computerawake"
 	"github.com/ThreeDotsLabs/bento/internal/adapters/machelper"
 	"github.com/ThreeDotsLabs/bento/internal/adapters/macports"
 	"github.com/ThreeDotsLabs/bento/internal/adapters/selfupdate"
 	"github.com/ThreeDotsLabs/bento/internal/adapters/sshremenv"
 	"github.com/ThreeDotsLabs/bento/internal/helper"
+	"github.com/ThreeDotsLabs/bento/internal/httppool"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi/serverbin"
 
@@ -46,6 +49,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/appmenu"
 	"github.com/ThreeDotsLabs/bento/internal/appview"
 	"github.com/ThreeDotsLabs/bento/internal/closeguard"
+	awake "github.com/ThreeDotsLabs/bento/internal/computerawake"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/ctrltab"
@@ -73,6 +77,7 @@ import (
 func init() { core.MacCores = runtime.NumCPU() }
 
 func main() {
+	httppool.CheckHealth()
 	if err := leaveAppImage(); err != nil {
 		log.Print(err)
 	}
@@ -114,6 +119,11 @@ func main() {
 			os.Args = os.Args[:1]
 		case machelper.Command, machelper.OldCommand:
 			os.Exit(helperCommand(os.Args[2:]))
+		case computerawake.Command:
+			if err := computerawake.Serve(os.Stdin, os.Stdout, os.Getenv, awake.Lease); err != nil {
+				log.Fatal(err)
+			}
+			return
 		case "sandbox-attach":
 			os.Exit(sandboxAttach(os.Args[2:]))
 		case "verify-run":
@@ -142,6 +152,13 @@ func main() {
 	flag.BoolVar(&profiling, "profile", false, "record a CPU profile every 10 minutes, each followed by a heap snapshot, into "+osdirs.LogShown("profiles")+" (a build from source records both without it); on macOS Go's CPU profiler can end bento, go.dev/issue/52672")
 	flag.BoolVar(&forceUpdate, "force-update", false, "offer the latest release even when this build is that version, to try the update itself (a release build)")
 	flag.Parse()
+	if flag.NArg() > 0 {
+		if flag.NArg() > 1 {
+			fmt.Fprintln(os.Stderr, "usage: bento [folder]")
+			os.Exit(2)
+		}
+		os.Exit(openFolderCommand(flag.Arg(0), *statePath, os.Stdout, os.Stderr, realOpenWorld()))
+	}
 	if exe, err := os.Executable(); err == nil {
 		gitcmd.SetLendProgram(exe)
 	}
@@ -241,6 +258,10 @@ func profileByDefault(sourceDir string) bool {
 	return sourceDir != ""
 }
 
+func fullCommandLog(sourceDir string) bool {
+	return sourceDir != ""
+}
+
 const (
 	phaseFonts      = "Fonts"
 	phaseState      = "State"
@@ -280,9 +301,16 @@ func run(statePath string) error {
 		sampler.Store().Usual().SetFile(macFiles, file)
 	}
 	mainProbe := perf.NewMainThread()
+	var traceFreezes func(io.Writer) error
+	if macFiles.Getenv("BENTO_NO_FLIGHT_RECORDER") == "" {
+		write, stopRecording := perf.StartFlightRecorder()
+		defer stopRecording()
+		traceFreezes = write
+	}
 	watchdog := perf.NewWatchdog(perf.WatchdogConfig{
 		Files:  macFiles,
 		Meters: meters, Store: sampler.Store(), Sources: sources, Dir: freezeDir, Main: mainProbe, GC: perf.ReadGC, Froze: froze,
+		Trace: traceFreezes, Shown: shownLately,
 	})
 	recording.End()
 	perfCtx, stopPerf := context.WithCancel(context.Background())
@@ -384,6 +412,17 @@ func run(statePath string) error {
 		w.Invalidate()
 		return true
 	}
+	opens := make(chan *openHanded, 4)
+	hooks.OnOpen = func(claim, folder string) (string, int, bool) {
+		if claim != claimLine {
+			return "", 0, false
+		}
+		a, ok := handOver(opens, folder, w.Invalidate)
+		if ok {
+			w.Perform(system.ActionRaise)
+		}
+		return a.Line, a.Code, true
+	}
 	clicks := make(chan string, 16)
 
 	var systemDark atomic.Bool
@@ -463,16 +502,21 @@ func run(statePath string) error {
 		newSpaceChosen                 atomic.Bool
 		secureToggled, secureOffChosen atomic.Bool
 		secureMenu                     struct{ ticked, held, set bool }
+		awakeToggled                   atomic.Bool
+		awakeMenu                      struct{ ticked, set bool }
 		win                            *live.Window
 		watchAsked                     atomic.Bool
 		setUpChosen                    atomic.Bool
 		setUpWhy                       = "-"
+		commandOffered                 bool
 		fullscreen                     bool
 		focused                        = true
 		scrollAtOnce                   bool
 		keysChosen                     atomic.Bool
 		feedbackChosen                 atomic.Bool
 		whatsNewChosen                 atomic.Bool
+		docsChosen                     atomic.Bool
+		commandChosen                  atomic.Bool
 		starChosen                     atomic.Bool
 	)
 	var (
@@ -649,8 +693,16 @@ func run(statePath string) error {
 				secureOffChosen.Store(true)
 				w.Invalidate()
 			})
+			appmenu.AddKeepAwake(core.ComputerAwakeTitle, func() {
+				awakeToggled.Store(true)
+				w.Invalidate()
+			})
 			appmenu.AddUndo(func() {
 				undoChosen.Store(true)
+				w.Invalidate()
+			})
+			appmenu.AddInstallCommand(func() {
+				commandChosen.Store(true)
 				w.Invalidate()
 			})
 			appmenu.AddHelp(func() {
@@ -667,6 +719,10 @@ func run(statePath string) error {
 			})
 			appmenu.AddWhatsNew(func() {
 				whatsNewChosen.Store(true)
+				w.Invalidate()
+			})
+			appmenu.AddDocs(func() {
+				docsChosen.Store(true)
 				w.Invalidate()
 			})
 			appmenu.AddShareFeedback(func() {
@@ -790,7 +846,11 @@ func run(statePath string) error {
 						}
 					}
 					a.RestartBento = restart
+					if a.DirWritable != nil {
+						view.SetBentoCommand(a.BentoCommand)
+					}
 					a.SecureInput = secureinput.Mac(w.Invalidate)
+					a.ComputerAwake = computerawake.New(macFiles, filepath.Dir(statePath))
 					quitHolds.Store(true)
 					view.SetWindowFocused(focused)
 					a.Unsaved = view.UnsavedIn
@@ -867,6 +927,7 @@ func run(statePath string) error {
 				}
 			}
 			crash.Guard("opening a notification", func() { openClicked(now, a, view, clicks) })
+			crash.Guard("opening a folder from a terminal", func() { openHandedFolders(now, a, win, opens) })
 			screen := view.Screen()
 			if !focused {
 				screen += " · " + perf.ScreenUnfocused
@@ -925,6 +986,11 @@ func run(statePath string) error {
 			if secureToggled.Swap(false) && secureinput.Supported {
 				_ = a.Dispatch(now, core.SetSecureKeyboardEntry{On: !a.State.Settings.SecureKeyboardEntry})
 			}
+			if awakeToggled.Swap(false) {
+				view.CountMenuBar(keymap.KeepComputerAwake, false)
+				on := !a.State.Settings.ComputerAwake.On
+				_ = a.Dispatch(now, core.SetComputerAwake{On: &on})
+			}
 			if secureOffChosen.Swap(false) && a.State.SecureInput.Held {
 				_ = a.Dispatch(now, core.TurnOffSecureInput{})
 			}
@@ -940,6 +1006,16 @@ func run(statePath string) error {
 			}
 			if whatsNewChosen.Swap(false) {
 				view.OpenWhatsNewFromHelp()
+			}
+			if commandChosen.Swap(false) {
+				view.InstallBentoCommandFromMenu()
+			}
+			if missing := a.BentoCommandMissing(); missing != commandOffered {
+				commandOffered = missing
+				appmenu.ShowInstallCommand(missing)
+			}
+			if docsChosen.Swap(false) {
+				view.OpenDocsFromHelp()
 			}
 			appmenu.SetShareFeedbackDraft(a.State.FeedbackWaits())
 			if starChosen.Swap(false) {
@@ -983,6 +1059,10 @@ func run(statePath string) error {
 					why = secureinput.Why
 				}
 				appmenu.SetSecureInput(t, h, why)
+			}
+			if on := a.State.Settings.ComputerAwake.On; !awakeMenu.set || on != awakeMenu.ticked {
+				awakeMenu.ticked, awakeMenu.set = on, true
+				appmenu.SetKeepAwake(on)
 			}
 			typepace.SetQuiet(a.State.PaneAtPrompt(a.State.SecureInput.KeysIn))
 			if key := cmp.Or(a.State.Settings.Appearance, core.AppearanceAuto); key != ticked {
@@ -1159,6 +1239,7 @@ func load(ctx context.Context, rec *telemetry.Recorder, w *gioapp.Window, hooks 
 	world.RemEnvs = remEnvsCfg
 	world.Forwards = app.ForwardsConfig{Mac: macports.Mac{}}
 	a := app.NewFrom(st, state, hooks, world)
+	a.FullCommandLog = fullCommandLog(sourceDir)
 	ssh.Asker = a
 	a.WindowMayOpen = windowMayOpen
 	a.Agents = agentrun.New(func() agentrun.Config {
@@ -1192,7 +1273,7 @@ func load(ctx context.Context, rec *telemetry.Recorder, w *gioapp.Window, hooks 
 	a.GitHubAuth()
 	view, err := timed(ctx, rec, phaseView, func() (*ui.UI, error) {
 		view := appview.New(th, a, sink)
-		view.SetNotifyState(func() ui.NotifyState { return notifyState(a.Toaster) })
+		view.SetNotifyState(func() (ui.NotifyState, string) { return notifyState(a.Toaster) })
 		view.SetPicker(desktop.picker())
 		view.SetFinderInvalidate(w.Invalidate)
 		gioapp.FileDrag = func(e gioapp.FileDragEvent) gioapp.FileDragAnswer {
@@ -1306,20 +1387,25 @@ func typedAgent(args []string) int {
 	return 127
 }
 
-func notifyState(t notify.Toaster) ui.NotifyState {
+func notifyState(t notify.Toaster) (state ui.NotifyState, why string) {
 	native, ok := t.(*notify.NativeToaster)
 	if !ok {
-		return ui.NotifyFallback
+		if runtime.GOOS == "darwin" {
+			return ui.NotifyNoBundle, ""
+		}
+		return ui.NotifyFallback, ""
 	}
 	switch native.Permission() {
-	case notify.PermissionGranted:
-		return ui.NotifyAllowed
+	case notify.PermissionGranted, notify.PermissionNotNeeded:
+		return ui.NotifyAllowed, ""
 	case notify.PermissionDenied:
-		return ui.NotifyDenied
-	case notify.PermissionPending:
-		return ui.NotifyPending
+		return ui.NotifyDenied, ""
+	case notify.PermissionNotAsked, notify.PermissionPending:
+		return ui.NotifyPending, ""
+	case notify.PermissionRefused:
+		return ui.NotifyRefused, native.PermissionWhy()
 	}
-	return ui.NotifyFallback
+	return ui.NotifyFallback, ""
 }
 
 func openClicked(now time.Time, a *app.App, view *ui.UI, clicks <-chan string) {
@@ -1327,6 +1413,21 @@ func openClicked(now time.Time, a *app.App, view *ui.UI, clicks <-chan string) {
 		select {
 		case id := <-clicks:
 			view.OpenNotification(a.ToastClicked(now, id))
+		default:
+			return
+		}
+	}
+}
+
+func openHandedFolders(now time.Time, a *app.App, win *live.Window, opens <-chan *openHanded) {
+	for {
+		select {
+		case o := <-opens:
+			if !o.take() {
+				continue
+			}
+			win.GiveWay(now)
+			a.OpenFolder(now, o.folder, win.User.Modal() != "", func(ans app.OpenAnswer) { o.answer <- ans })
 		default:
 			return
 		}
@@ -1351,4 +1452,19 @@ func terminalColours(m theme.Mode) term.Colours {
 
 func zoomedTitleBar(z int) unit.Dp {
 	return unit.Dp(float32(theme.TitleBarHeight) * float32(z) / 100)
+}
+
+const shownFrames = 12
+
+func shownLately() []time.Duration {
+	ago := gioapp.ShownLately(shownFrames)
+	out := make([]time.Duration, 0, len(ago))
+	for _, s := range ago {
+		if s < 0 {
+			out = append(out, perf.ShownNever)
+			continue
+		}
+		out = append(out, time.Duration(s*float64(time.Second)))
+	}
+	return out
 }

@@ -3,15 +3,12 @@ package settingsview
 import (
 	"fmt"
 	"image"
-	"image/color"
 	"strings"
 	"time"
 
 	"gioui.org/unit"
 
 	"gioui.org/layout"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -42,9 +39,10 @@ type accountsPage struct {
 	outputLinks  map[string]*widget.Clickable
 	outputBoxes  map[string]*testOutputBoxState
 
-	joined, inPanel bool
+	joined bool
 
 	more             widget.Clickable
+	mend             widget.Clickable
 	moreMenu         menus.Menu
 	renaming         bool
 	focusName        bool
@@ -208,10 +206,6 @@ const accountDetailMin unit.Dp = 360
 
 const accountListW unit.Dp = 320
 
-const accountPanelR unit.Dp = 8
-
-func AccountPanelFill() color.NRGBA { return theme.Well }
-
 func (u *SettingsView) accountsPageBody(gtx layout.Context) layout.Dimensions {
 	p := &u.Settings.acc
 	detail := func(gtx layout.Context) layout.Dimensions {
@@ -246,7 +240,7 @@ func (u *SettingsView) accountsPageBody(gtx layout.Context) layout.Dimensions {
 			if !p.groupTop {
 				return layout.Dimensions{}
 			}
-			return layout.Inset{Bottom: 12}.Layout(gtx, u.newAgentsGroup)
+			return layout.Inset{Bottom: 24}.Layout(gtx, u.newAgentsGroup)
 		}),
 		layout.Flexed(1, panes),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -261,14 +255,7 @@ func (u *SettingsView) accountsPageBody(gtx layout.Context) layout.Dimensions {
 func (u *SettingsView) accountPanel(w layout.Widget) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min = gtx.Constraints.Max
-		r := gtx.Dp(accountPanelR)
-		rr := clip.RRect{Rect: image.Rectangle{Max: gtx.Constraints.Max}, NE: r, SE: r, SW: r, NW: r}
-		paint.FillShape(gtx.Ops, AccountPanelFill(), rr.Op(gtx.Ops))
-		u.Settings.acc.inPanel = true
-		u.Area("account-panel", func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 14, Left: 16, Bottom: 6, Right: 4}.Layout(gtx, w)
-		})(gtx)
-		u.Settings.acc.inPanel = false
+		u.Area("account-panel", w)(gtx)
 		return layout.Dimensions{Size: gtx.Constraints.Max}
 	}
 }
@@ -276,8 +263,9 @@ func (u *SettingsView) accountPanel(w layout.Widget) layout.Widget {
 func (u *SettingsView) pageScrolled(gtx layout.Context, l *widget.List, w layout.Widget) layout.Dimensions {
 	l.Axis = layout.Vertical
 	gtx.Constraints.Min.Y = 0
+	defer u.goesOn(gtx, "account-panel:goes-on", &l.List, image.Pt(gtx.Constraints.Max.X-gtx.Dp(12), gtx.Constraints.Max.Y), theme.Popup)
 	return u.MaterialList(gtx, l, 1, func(gtx layout.Context, _ int) layout.Dimensions {
-		return layout.Inset{Right: 10}.Layout(gtx, w)
+		return layout.Inset{Right: 12, Bottom: 12}.Layout(gtx, w)
 	})
 }
 

@@ -191,12 +191,31 @@ type OutboxItem struct {
 	Note        bool          `json:"note,omitempty"`
 	Now         bool          `json:"now,omitempty"`
 	Forced      bool          `json:"forced,omitempty"`
+	Typed       time.Time     `json:"typed,omitzero"`
+	TypedAs     string        `json:"typedAs,omitempty"`
+	Reported    time.Time     `json:"reported,omitzero"`
+	Sends       int           `json:"sends,omitempty"`
 	PR          int           `json:"pr,omitempty"`
 	ByOthers    bool          `json:"byOthers,omitempty"`
 	Resume      bool          `json:"resume,omitempty"`
 	FirstTask   bool          `json:"firstTask,omitempty"`
+	Offered     Offered       `json:"offered,omitempty"`
+	Partway     bool          `json:"partway,omitempty"`
+	Bentos      bool          `json:"bentos,omitempty"`
+	Ship        bool          `json:"ship,omitempty"`
 	Created     time.Time     `json:"created"`
 	Delivering  bool          `json:"-"`
+	Written     bool          `json:"written,omitempty"`
+	Reading     bool          `json:"-"`
+	Goes        bool          `json:"-"`
+}
+
+func (it OutboxItem) BentosWords() bool {
+	return it.Bentos || it.CardID != "" || it.Late || it.Note || it.Resume || it.PR != 0 || len(it.ThreadIDs) > 0
+}
+
+func (it OutboxItem) ownLine() bool {
+	return it.Resume || it.Note || it.Bentos && it.ByOthers
 }
 
 func OutboxNoun(items []OutboxItem) (one, many string) {
@@ -340,9 +359,24 @@ type CloseUnsaved struct{}
 type RemoveOutboxItem struct {
 	AgentID ID
 	ItemID  ID
+	Unsent  bool
 }
 
-type SendOutboxNow struct{ AgentID ID }
+type RestoreOutboxItem struct {
+	AgentID ID
+	Item    OutboxItem
+	At      int
+}
+
+type SendOutboxNow struct {
+	AgentID, Item ID
+	All           bool
+}
+
+type RetextShipAsk struct {
+	AgentID, ItemID ID
+	Text            string
+}
 
 type SetAgentUnsent struct {
 	AgentID ID
@@ -352,9 +386,14 @@ type SetAgentUnsent struct {
 type OutboxDelivered struct {
 	AgentID ID
 	ItemIDs []ID
+	Early   string
 }
 
 type OutboxDelivering struct {
+	AgentID, ItemID ID
+}
+
+type OutboxWriting struct {
 	AgentID, ItemID ID
 }
 
@@ -386,13 +425,32 @@ type HookCheck struct {
 const SilentAfter = 30 * time.Second
 
 func (ag Agent) Silent(now time.Time) bool {
-	return !ag.Ready && ag.StartAsks == "" && !ag.StartedAt.IsZero() && now.Sub(ag.StartedAt) >= SilentAfter
+	return !ag.Ready && ag.StartAsks == "" && !ag.StartedAt.IsZero() && now.Sub(ag.SilentFrom()) >= SilentAfter
+}
+
+func (ag Agent) SilentFrom() time.Time {
+	if ag.AnsweredAt.After(ag.StartedAt) {
+		return ag.AnsweredAt
+	}
+	return ag.StartedAt
+}
+
+func (ag Agent) HeldFrom() time.Time {
+	from := ag.SilentFrom()
+	for i := range ag.Outbox {
+		if it := &ag.Outbox[i]; it.WaitsForWord() && it.Typed.After(from) {
+			from = it.Typed
+		}
+	}
+	return from
 }
 
 type HookCheckRequested struct {
 	AgentID, PaneID ID
 	Started         time.Time
 }
+
+type AgentHoldsTask struct{ AgentID ID }
 
 type AgentStartAsks struct {
 	AgentID ID
@@ -440,14 +498,18 @@ func (RestoreThreads) isCommand()      {}
 func (RestoreDraft) isCommand()        {}
 func (CloseUnsaved) isCommand()        {}
 func (RemoveOutboxItem) isCommand()    {}
+func (RestoreOutboxItem) isCommand()   {}
+func (RetextShipAsk) isCommand()       {}
 func (SendOutboxNow) isCommand()       {}
 func (SetAgentUnsent) isCommand()      {}
 func (OutboxDelivered) isCommand()     {}
 func (OutboxDelivering) isCommand()    {}
+func (OutboxWriting) isCommand()       {}
 func (AgentSetActivity) isCommand()    {}
 func (AgentSetRunning) isCommand()     {}
 func (AgentReady) isCommand()          {}
 func (AgentStartAsks) isCommand()      {}
+func (AgentHoldsTask) isCommand()      {}
 func (CheckHooks) isCommand()          {}
 func (HookChecked) isCommand()         {}
 func (AgentEdited) isCommand()         {}
@@ -924,14 +986,42 @@ func (a *applier) applyReview(cmd Command) error {
 		if ag == nil {
 			return NotFoundError{"agent", c.AgentID}
 		}
-		for _, it := range ag.Outbox {
-			if it.ID == c.ItemID {
-				a.backToBatch(it.WorktreeID, it.ThreadIDs)
-				a.unsentPR(ag, it)
-			}
+		i := slices.IndexFunc(ag.Outbox, func(it OutboxItem) bool { return it.ID == c.ItemID })
+		if i < 0 {
+			return nil
 		}
-		ag.Outbox = slices.DeleteFunc(ag.Outbox, func(it OutboxItem) bool { return it.ID == c.ItemID })
+		it := ag.Outbox[i]
+		a.unsentPR(ag, it)
+		ag.Outbox = slices.Delete(slices.Clone(ag.Outbox), i, i+1)
+		a.shipAskTakenOut(ag, c.ItemID)
+		switch {
+		case it.isTask() && a.taskToDraft(ag.SpaceID, it):
+		case len(it.ThreadIDs) > 0:
+			a.itemToBatch(it)
+		case it.Ship || it.ownLine() || c.Unsent:
+		default:
+			a.messageRemoved(ag, it, i)
+		}
+		a.emit(OutboxChanged{ag.ID})
 		return nil
+	case RestoreOutboxItem:
+		ag := a.s.agent(c.AgentID)
+		if ag == nil {
+			return NotFoundError{"agent", c.AgentID}
+		}
+		if slices.ContainsFunc(ag.Outbox, func(it OutboxItem) bool { return it.ID == c.Item.ID }) {
+			return nil
+		}
+		it := c.Item
+		it.untyped()
+		it.Delivering = false
+		ag.Outbox = slices.Insert(slices.Clone(ag.Outbox), min(c.At, len(ag.Outbox)), it)
+		a.emit(OutboxChanged{ag.ID})
+		return nil
+	case RetextShipAsk:
+		return a.retextShipAsk(c)
+	case ShipAskReads:
+		return a.shipAskReads(c)
 	case SetAgentUnsent:
 		ag := a.s.agent(c.AgentID)
 		if ag == nil {
@@ -951,11 +1041,43 @@ func (a *applier) applyReview(cmd Command) error {
 		if ag == nil {
 			return NotFoundError{"agent", c.AgentID}
 		}
-		for i := range ag.Outbox {
-			ag.Outbox[i].Now, ag.Outbox[i].Forced = true, true
+		if why := a.s.SendNowWaits(ag, c.Item, a.now); why != "" {
+			return ValidationError{Msg: why}
 		}
+		ag.sendNow(c.Item, c.All)
 		ag.OutboxHeld = false
 		a.emit(OutboxChanged{ag.ID})
+		return nil
+	case OutboxNotSent:
+		ag := a.s.agent(c.AgentID)
+		if ag == nil {
+			return NotFoundError{"agent", c.AgentID}
+		}
+		for i := range ag.Outbox {
+			ag.Outbox[i].Forced, ag.Outbox[i].Goes = false, false
+			if c.Unwritten != "" && ag.Outbox[i].ID == c.Unwritten {
+				ag.Outbox[i].Written = false
+			}
+		}
+		return nil
+	case AgentMissedTask:
+		ag := a.s.agent(c.AgentID)
+		if ag == nil {
+			return NotFoundError{"agent", c.AgentID}
+		}
+		a.missedTask(ag, a.now.Add(1))
+		return nil
+	case OutboxWriting:
+		ag := a.s.agent(c.AgentID)
+		if ag == nil {
+			return NotFoundError{"agent", c.AgentID}
+		}
+		for i := range ag.Outbox {
+			if ag.Outbox[i].ID == c.ItemID {
+				ag.Outbox[i].Written = true
+				a.emit(PaneChanged{ag.PaneID})
+			}
+		}
 		return nil
 	case OutboxDelivering:
 		ag := a.s.agent(c.AgentID)
@@ -973,17 +1095,10 @@ func (a *applier) applyReview(cmd Command) error {
 		if ag == nil {
 			return NotFoundError{"agent", c.AgentID}
 		}
-		for _, it := range ag.Outbox {
-			if slices.Contains(c.ItemIDs, it.ID) {
-				a.setThreadStates(it.WorktreeID, it.ThreadIDs, ThreadSent, ag.ID)
-				noteOthersPrompt(ag, it)
-				if card := a.s.card(it.CardID); card != nil {
-					card.Delivered = true
-					a.emit(ApprovalsChanged{card.ID})
-				}
-			}
+		if a.typedEarly(ag, c) {
+			return nil
 		}
-		ag.Outbox = slices.DeleteFunc(ag.Outbox, func(it OutboxItem) bool { return slices.Contains(c.ItemIDs, it.ID) })
+		a.outboxDelivered(ag, c.ItemIDs)
 		return nil
 	case AgentSetRunning:
 		ag := a.s.agent(c.AgentID)
@@ -1036,6 +1151,14 @@ func (a *applier) applyReview(cmd Command) error {
 		ag.HookCheck = HookCheck{Done: true, Err: c.Err}
 		a.emit(PaneChanged{ag.PaneID})
 		return nil
+	case AgentHoldsTask:
+		ag := a.s.agent(c.AgentID)
+		if ag == nil {
+			return NotFoundError{"agent", c.AgentID}
+		}
+		ag.TaskHeldAt = now
+		a.emit(PaneChanged{ag.PaneID})
+		return nil
 	case AgentStartAsks:
 		ag := a.s.agent(c.AgentID)
 		if ag == nil {
@@ -1056,6 +1179,12 @@ func (a *applier) applyReview(cmd Command) error {
 		}
 		a.startAsks(ag, "", now)
 		ag.Ready = true
+		for i := range ag.Outbox {
+			if ag.Outbox[i].WaitsForWord() {
+				ag.Outbox[i].Reported = now
+			}
+		}
+		a.ranIn(ag)
 		a.rewakeReady(ag)
 		a.emit(PaneChanged{ag.PaneID})
 		a.engineAgentUp(ag)
@@ -1303,6 +1432,10 @@ func (a *applier) threadsFollowStatus(ag *Agent, from, to Status) {
 				switch {
 				case to == Working && t.State == ThreadSent:
 					t.State, changed = ThreadWorking, true
+				case to == Done && ag.Refused != nil:
+					if t.State == ThreadWorking {
+						t.State, changed = ThreadSent, true
+					}
 				case to == Done && (t.State == ThreadSent || t.State == ThreadWorking):
 					t.State, changed = ThreadDone, true
 					done = append(done, t.ID)
@@ -1552,6 +1685,7 @@ func (a *applier) moveOutbox(from, to ID) {
 	var kept []OutboxItem
 	for _, it := range src.Outbox {
 		if it.Movable() {
+			it.untyped()
 			dst.Outbox = append(dst.Outbox, it)
 			if h, ok := a.s.PRHandled[it.WorktreeID]; ok && it.PR > 0 && h.Number == it.PR && h.To == from {
 				h.To = to
@@ -1562,6 +1696,7 @@ func (a *applier) moveOutbox(from, to ID) {
 		}
 	}
 	src.Outbox = kept
+	a.shipAskMoves(src, dst, true)
 	a.emit(OutboxChanged{src.ID})
 	a.emit(OutboxChanged{dst.ID})
 }
@@ -1571,7 +1706,7 @@ func (a *applier) startAsks(ag *Agent, what string, now time.Time) {
 	case what != "":
 		ag.StartAsks, ag.Prompting, ag.Activity, ag.ActivityAt = what, true, "Asks "+what, now
 	case ag.StartAsks != "":
-		ag.StartAsks, ag.Prompting, ag.Activity = "", false, ""
+		ag.StartAsks, ag.Prompting, ag.Activity, ag.AnsweredAt = "", false, "", now
 	default:
 		return
 	}

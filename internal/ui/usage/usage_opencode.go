@@ -27,7 +27,7 @@ func (u *Usage) opencodeAccountRows(ag core.Agent) []AccountRow {
 		heading := p.Display() + " models"
 		if p == inUse {
 			_, model, _ := strings.Cut(ag.Model, "/")
-			heading += " · " + model + " in use"
+			heading += ", " + model + " in use"
 		}
 		first := true
 		add := func(r AccountRow) {

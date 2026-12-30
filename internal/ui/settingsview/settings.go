@@ -71,7 +71,7 @@ type SettingsState struct {
 	askNotToTrack                                                                                           widget.Bool
 	analyticsView                                                                                           analyticsView
 	BetaOn                                                                                                  []widget.Bool
-	notifyOS, notifyTest                                                                                    widget.Clickable
+	notifyOS, notifyTest, notifyAsk                                                                         widget.Clickable
 	notifySent                                                                                              rowResult
 	prOn, prComments, prBots, prReviews, prChecks, prWeak, prPass, prAfter, prAfterPass, prAfterPush, prAsk widget.Bool
 	prSound                                                                                                 widget.Editor
@@ -81,6 +81,7 @@ type SettingsState struct {
 	cleanExitClose                                                                                          widget.Bool
 	closeInterrupt                                                                                          widget.Bool
 	macRollingNow                                                                                           widget.Clickable
+	helperUpdateNow                                                                                         widget.Clickable
 	pushCheck, pushReuse, pushOutput                                                                        widget.Bool
 	removeBackground                                                                                        widget.Bool
 	lastPlace                                                                                               widget.Bool
@@ -98,6 +99,7 @@ type SettingsState struct {
 	copyOnSelect                                                                                            widget.Bool
 	securePrompts                                                                                           widget.Bool
 	secureKeyboardEntry                                                                                     widget.Bool
+	awake                                                                                                   awakeSwitches
 	localCommands, commandLog                                                                               widget.Bool
 	termFont                                                                                                widget.Enum
 	termWeight                                                                                              widget.Enum
@@ -164,7 +166,6 @@ func (u *SettingsView) SeedSettingsForm(state *core.State) {
 	u.Settings.lastPlace.Value = !st.LastPlaceOff
 	u.Settings.afterRestart.Value = afterRestartKey(st.AfterRestart)
 	u.Settings.sleepAfter.Value = core.SleepAfterKey(st.SleepAfterFor())
-	u.Settings.resumePrompt.SingleLine = true
 	u.Settings.resumePrompt.SetText(st.ResumePromptText())
 	u.Settings.fixedShell.Value, u.Settings.fixedAgent.Value = st.FixedShellTitles, st.FixedAgentTitles
 	u.Settings.feedbackIcon.Value = !st.FeedbackIconOff
@@ -180,6 +181,7 @@ func (u *SettingsView) SeedSettingsForm(state *core.State) {
 	u.Settings.copyOnSelect.Value = !st.NoCopyOnSelect
 	u.Settings.securePrompts.Value = !st.NoSecurePrompts
 	u.Settings.secureKeyboardEntry.Value = st.SecureKeyboardEntry
+	u.Settings.awake.load(st.ComputerAwake)
 	u.Settings.localCommands.Value, u.Settings.commandLog.Value = !st.NoLocalCommands, !st.NoCommandLog
 	u.Settings.termFont.Value = string(theme.MonoFamily(st.TerminalFont))
 	switch u.Settings.liveMode.Value = st.LiveChanges; {
@@ -220,6 +222,7 @@ func (u *SettingsView) SeedSettingsForm(state *core.State) {
 	u.Settings.Usage.Budgets.seed(st)
 	u.Settings.review.seed(st.Review)
 	u.Settings.concierge.seed(st.Concierge)
+	u.Settings.concierge.suggestions.Value = !st.Suggestions.Off
 	u.Settings.fresh.seed(st.Freshness)
 	u.Settings.views.seed(state)
 	u.Settings.sb.seed(state.Sandboxing)
@@ -259,20 +262,18 @@ func (u *SettingsView) debugPage(gtx layout.Context) layout.Dimensions {
 
 func (u *SettingsView) startupTab(gtx layout.Context) layout.Dimensions {
 	s := &u.Settings
-	summary := "No startup trace: this view was created without one."
+	summary := "bento has no record of this start."
 	if s.flame != nil {
 		tl := s.flame.tl
-		summary = fmt.Sprintf("Ready in %s · %d spans", telemetry.FormatDuration(tl.Duration()), len(tl.Spans))
+		summary = fmt.Sprintf("Ready in %s, in %d steps", telemetry.FormatDuration(tl.Duration()), len(tl.Spans))
 		for _, sp := range tl.Spans {
 			if sp.Name == "Window" {
-				summary += " · window shown after " + telemetry.FormatDuration(sp.End)
+				summary += ". The window showed after " + telemetry.FormatDuration(sp.End)
 			}
 		}
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "Startup").Layout),
-		kit.Vspace(4),
-		layout.Rigid(u.Area("debug:summary", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, summary).Layout)),
+		layout.Rigid(u.Area("debug:summary", u.NoteColour(strings.TrimSuffix(summary, ".")+".", theme.TextDim))),
 		kit.Vspace(16),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if s.flame == nil {
@@ -319,7 +320,7 @@ func (s *SettingsState) terminalCommands(st core.Settings) []core.Command {
 		out = append(out, core.SetSecureKeyboardEntry{On: s.secureKeyboardEntry.Value})
 	}
 	family := s.termFont.Value
-	if family == string(theme.Mono) {
+	if family == string(theme.DefaultMono) {
 		family = ""
 	}
 	if family != st.TerminalFont {
@@ -444,14 +445,15 @@ func (u *SettingsView) LayoutSettingsDialog(gtx layout.Context) layout.Dimension
 		band = m.Stop()
 		size.Y = min(size.Y+bd.Size.Y, gtx.Constraints.Max.Y-gtx.Dp(40))
 		s.Win.bandH = bd.Size.Y
+	} else {
+		s.Win.bandH = 0
 	}
 	gtx.Constraints = layout.Exact(size)
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(u.settingsTitleBar),
-		layout.Rigid(kit.Hline(settingsLine())),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if !bandShown {
-				return layout.Dimensions{}
+				return kit.Hline(settingsLine())(gtx)
 			}
 			band.Add(gtx.Ops)
 			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, s.Win.bandH)}
@@ -560,11 +562,11 @@ func (u *SettingsView) appPage(gtx layout.Context) layout.Dimensions {
 	case uiview.PageRemovedWorktrees:
 		return u.RemovedWorktreesPage(gtx)
 	case uiview.PageDebug:
-		return u.debugPage(gtx)
+		return inPage(gtx, func(gtx layout.Context) layout.Dimensions { return u.debugPage(gtx) })
 	case uiview.PageSandboxing:
 		return u.sandboxingPage(gtx)
 	case uiview.PageAccounts:
-		return u.accountsPage(gtx)
+		return inPage(gtx, func(gtx layout.Context) layout.Dimensions { return u.accountsPage(gtx) })
 	case uiview.PageSpaces:
 		return u.spacesPage(gtx)
 	case uiview.PageMCP:
@@ -641,6 +643,15 @@ func closeCommandOf(st core.Settings) core.SetCloseSettings {
 
 func (u *SettingsView) proposalSheet(gtx layout.Context, card core.ApprovalCard) layout.Dimensions {
 	a := u.ProposalAsk(card)
+	var word func(gtx layout.Context, ch core.SettingChange, yours bool) layout.Dimensions
+	if d := u.ShownDialog(); d.Kind() == uiview.DialogSpaceSettings && !rebuiltPage(d.SpaceTab()) {
+		word = func(gtx layout.Context, ch core.SettingChange, yours bool) layout.Dimensions {
+			return u.proposalWordMenu(gtx, ch, yours, yours)
+		}
+	}
+	if a.Well = u.ProposalNowAfter(card, word); a.Well != nil {
+		a.Caution = false
+	}
 	a.Dots = append(a.Dots, asksheet.Item{ID: proposalDotKeys, Label: "Choose with the Keyboard", Hint: keymap.Spell("⇧⌘↩")})
 	u.proposalKeys(gtx, &a)
 	a.Lit = u.Settings.Win.propKeys

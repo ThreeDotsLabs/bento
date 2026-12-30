@@ -990,6 +990,7 @@ func (a *applier) agentWentOn(c AgentWentOn) error {
 				nag.Outbox = append(nag.Outbox, it)
 			}
 			ag.Outbox = kept
+			a.shipAskMoves(ag, nag, false)
 		}
 	}
 	if nag := a.s.agentByPane(next.Pane); nag != nil && !ag.WakeDraft.Empty() && nag.WakeDraft.Empty() {
@@ -999,6 +1000,9 @@ func (a *applier) agentWentOn(c AgentWentOn) error {
 	}
 	if next.Moves && next.Pane != "" && a.s.pane(next.Pane) != nil {
 		a.keepMovedPlace(c.PaneID, next.Pane, a.movedInFront(c.PaneID))
+		if nag := a.s.agentByPane(next.Pane); nag != nil {
+			a.moveUsage(ag, nag)
+		}
 	}
 	p.ContinueNext = nil
 	if err := a.closePane(ClosePane{PaneID: c.PaneID, Now: true}); err != nil {
@@ -1010,6 +1014,9 @@ func (a *applier) agentWentOn(c AgentWentOn) error {
 		if next.Moves {
 			a.s.Recent = slices.Delete(a.s.Recent, i, i+1)
 		}
+	}
+	if next.Moves {
+		a.judgeUsage(a.now)
 	}
 	return nil
 }
@@ -1080,11 +1087,19 @@ func (a *applier) openContinueOn(c OpenContinue, p *Pane, ag *Agent) error {
 		np.Fork = &ForkOf{Session: next.Session, Dir: c.Dir, From: a.s.agentTitle(ag)}
 	}
 	np.AgentRan, np.AgentPick, np.Effort = kind, p.AgentPick, cmp.Or(next.Effort, p.Effort)
+	if f, _ := FactsOf(kind); !f.ConversationHoldsModel {
+		np.Model = p.Model
+	}
 	if from, _, _, ok := a.s.Pane(p.ID); ok && toSpace != nil && from.ID == toSpace.ID {
 		np.AccountPick, np.ProviderPicks = p.AccountPick, maps.Clone(p.ProviderPicks)
 	}
 	if next.Moves {
 		np.MovingFrom = p.ID
+		if p.Renamed && strings.TrimSpace(c.Title) == "" {
+			t := &target.Tabs[len(target.Tabs)-1]
+			t.Title, t.Renamed = p.Name, true
+			np.Name, np.Renamed = p.Name, true
+		}
 	}
 	nag := &a.s.Agents[len(a.s.Agents)-1]
 	a.noteAgent(nag, strings.TrimSpace(c.Note), "", a.now)

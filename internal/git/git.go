@@ -218,6 +218,7 @@ type Changes interface {
 type StatusOptions struct {
 	Untracked bool
 	Lines     bool
+	Programs  *Programs
 }
 
 type Status struct {
@@ -258,6 +259,7 @@ type DiffOptions struct {
 	IgnoreWhitespace bool
 	Context          int
 	Renames          bool
+	Untracked        bool
 }
 
 type FileDiff struct {
@@ -390,6 +392,7 @@ type Remotes interface {
 	RemoteURLs(ctx context.Context, remote string) (push, fetch string, err error)
 	SetUpstream(ctx context.Context, branch, remote string, merge Ref) error
 	CreateRemote(ctx context.Context, name, url string) error
+	SaveIdentity(ctx context.Context, name, email string) error
 }
 
 type Refspec struct {

@@ -14,10 +14,10 @@ const OutputLines = 8
 
 type Output struct {
 	Text   string
+	Cmd    string
 	Failed bool
 	Ended  bool
 	Open   *core.OpenOutputTab
-	Well   bool
 }
 
 type OutputState struct {

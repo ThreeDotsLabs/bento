@@ -1,13 +1,24 @@
 package uiview
 
 import (
+	"strings"
+
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/widget"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 )
 
 func SubmitHint() string { return keymap.Chord{Mods: keymap.Shortcut(), Name: key.NameReturn}.String() }
+
+func SuggestionWords(body, newWorktree string) string {
+	if newWorktree == "" {
+		body = strings.ReplaceAll(body, core.NewWorktreeKey+", or ", "")
+	}
+	return strings.NewReplacer(core.StartAndOpenKey, keymap.Spell("⌘Return"), core.NewWorktreeKey, newWorktree).Replace(body)
+}
 
 func SubmitChord(gtx layout.Context, ed *widget.Editor) (pressed, alt bool) {
 	for {

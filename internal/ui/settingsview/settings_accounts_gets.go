@@ -60,7 +60,7 @@ func getsRowNote(name string) string {
 	if core.EnvClassOf(name) != core.EnvBentoSets {
 		return ""
 	}
-	return "Bento sets " + name + " for the agent itself, so agents don't get this value: remove it to save the account."
+	return "bento sets " + name + " for the agent itself, so agents don't get this value: remove it to save the account."
 }
 
 func planGetsNote(a core.Account) string {
@@ -265,7 +265,7 @@ func (u *SettingsView) agentGetsSheet(gtx layout.Context) layout.Dimensions {
 							kit.Hspace(8),
 							layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "is").Layout),
 							kit.Hspace(8),
-							layout.Flexed(1, u.Field("field:gets-value:"+uiview.Itoa(i), "", &r.value, "value", a.Project())),
+							layout.Flexed(1, u.FieldFor("field:gets-value:"+uiview.Itoa(i), "", &r.value, "value", kit.FieldCodeAsked)),
 							kit.Hspace(8),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								if a.Project() {
@@ -319,7 +319,7 @@ func (u *SettingsView) agentGetsSheet(gtx layout.Context) layout.Dimensions {
 		if !shown {
 			return layout.Dimensions{}
 		}
-		return u.testOutputBox(gtx, "account-status:"+string(a.ID), a.ID, t, false)
+		return u.testOutputBox(gtx, "account-status:"+string(a.ID), a.ID, t)
 	}))
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,

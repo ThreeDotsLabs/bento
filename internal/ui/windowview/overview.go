@@ -102,6 +102,7 @@ type OvShown struct {
 	Rect   image.Rectangle
 	rested bool
 	Scan   string
+	stuck  string
 }
 
 func (s *OvShown) status() core.Status {
@@ -346,6 +347,7 @@ func (u *WindowView) OvResolve(s *OvShown) bool {
 		s.It.Turn = u.State().TurnOf(ag)
 		s.It.Waits = s.It.Turn.Kind == core.TurnAsk && (s.It.Turn.For != core.WaitNone || s.It.Turn.Read)
 		s.It.For = s.It.Turn.For
+		s.stuck = u.State().StuckWords(ag)
 	}
 	if s.Agent != nil && len(u.State().ShipScans) > 0 {
 		s.Scan, _ = u.State().AgentScan(*s.Agent)
@@ -1267,15 +1269,7 @@ func (v *OverviewView) closeAgent(u *WindowView, id core.ID) {
 }
 
 func (v *OverviewView) doneWithAllFinished(u *WindowView) {
-	var results []core.AgentResult
-	for _, c := range v.deckNow {
-		if c.Turn.Kind != core.TurnResult {
-			continue
-		}
-		if r, ok := u.State().ResultOf(c.AgentID); ok {
-			results = append(results, r)
-		}
-	}
+	results := v.finished(u)
 	if len(results) == 0 {
 		return
 	}
@@ -1287,6 +1281,19 @@ func (v *OverviewView) doneWithAllFinished(u *WindowView) {
 		text:  "Returned to the board. Pending asks stay in the stack.",
 		undo:  true,
 	})
+}
+
+func (v *OverviewView) finished(u *WindowView) []core.AgentResult {
+	var results []core.AgentResult
+	for _, c := range v.deckNow {
+		if c.Turn.Kind != core.TurnResult {
+			continue
+		}
+		if r, ok := u.State().ResultOf(c.AgentID); ok {
+			results = append(results, r)
+		}
+	}
+	return results
 }
 
 func (v *OverviewView) Scopes(u *WindowView) []keymap.Scope {

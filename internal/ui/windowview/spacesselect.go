@@ -3,6 +3,7 @@ package windowview
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -393,44 +395,43 @@ func updateNotice(what string, sel, on []uiview.Selected, now time.Time) core.No
 	}
 }
 
+var removeCols = []asksheet.Col{{Head: "Worktree"}, {Head: "Agents", W: 96}, {Head: "Uncommitted", W: 96}, {Head: "Not in main", W: 84}}
+
 func (u *WindowView) removeRows(sel []uiview.Selected, stays map[core.ID]bool) []uiview.ConfirmRow {
-	spaces := map[core.ID]bool{}
-	for _, s := range sel {
-		spaces[s.Sp.ID] = true
-	}
 	var rows []uiview.ConfirmRow
-	for i, s := range sel {
-		if i == uiview.ConfirmRowsMax {
-			rows = append(rows, uiview.ConfirmRow{Id: "more", Name: fmt.Sprintf("and %d more", len(sel)-i), Prose: true})
-			break
-		}
-		name := u.State().OnPlace(s.Wt)
-		if len(spaces) > 1 {
-			name = s.Sp.Name + " › " + name
-		}
-		row := uiview.ConfirmRow{Id: s.Sp.Name + "/" + s.Wt.DisplayName(), Kind: name}
+	for _, s := range sel {
+		row := uiview.ConfirmRow{Id: s.Sp.Name + "/" + s.Wt.DisplayName(), Name: s.Wt.DisplayName(), Prose: true,
+			What: s.Sp.Name + ", on " + u.State().PlaceName(s.Wt.RemEnv)}
+		stay := ""
 		switch {
 		case stays[s.Wt.ID] && mainCheckout(s.Sp, s.Wt):
-			row.Stays, row.Name = true, "the main checkout stays"
+			stay = "The main checkout stays."
 		case stays[s.Wt.ID]:
-			row.Stays, row.Name = true, "stays: a space keeps one worktree"
+			stay = "Stays: a space keeps one worktree."
 		case u.State().MoveHolds(s.Wt.ID) != "":
-			row.Stays, row.Name = true, "stays: "+u.State().MoveHolds(s.Wt.ID)
+			stay = "Stays: " + u.State().MoveHolds(s.Wt.ID) + "."
 		case u.State().PlaceSilentWhy(s.Wt.ID) != "":
-			row.Stays, row.Name = true, "stays: "+u.State().PlaceSilentWhy(s.Wt.ID)
-		default:
-			var loses, unread bool
-			row.Name, loses, unread = u.goesWith(s.Wt)
-			row.Tick, row.On, row.Lost = true, !loses && !unread, loses
-			row.Cmd = core.RemoveWorktree{ID: s.Wt.ID, KeepDefaults: true, Undoable: true}
+			stay = "Stays: " + u.State().PlaceSilentWhy(s.Wt.ID) + "."
 		}
-		row.Prose = true
+		if stay != "" {
+			row.Stays, row.What, row.Cells = true, stay, []asksheet.Cell{}
+			rows = append(rows, row)
+			continue
+		}
+		var unread bool
+		row.Cells, row.Lost, unread = u.goesWith(s.Wt)
+		if says := core.WaitingGoesSays(u.State().WaitingIn(s.Wt), "it"); says != "" {
+			row.What, row.Lost = row.What+". "+uiview.UpperFirst(says)+".", true
+		}
+		row.Tick, row.On = true, !unread
+		row.Cmd = core.RemoveWorktree{ID: s.Wt.ID, KeepDefaults: true, Undoable: true}
 		rows = append(rows, row)
 	}
 	return rows
 }
 
-func (u *WindowView) goesWith(wt core.Worktree) (what string, warn, unread bool) {
+func (u *WindowView) goesWith(wt core.Worktree) (cells []asksheet.Cell, loses, unread bool) {
+	none := asksheet.Cell{Text: "none", Dim: true}
 	agents, shells := 0, 0
 	for _, t := range wt.Tabs {
 		for _, p := range t.Panes {
@@ -442,36 +443,34 @@ func (u *WindowView) goesWith(wt core.Worktree) (what string, warn, unread bool)
 			}
 		}
 	}
-	var tabs []string
-	if agents > 0 {
-		tabs = append(tabs, kit.Plural(agents, "agent", "agents"))
+	tabs := none
+	switch {
+	case agents > 0 && shells > 0:
+		tabs = asksheet.Cell{Text: fmt.Sprintf("%d, and %s", agents, pick(shells, "a shell", kit.Plural(shells, "shell", "shells")))}
+	case agents > 0:
+		tabs = asksheet.Cell{Text: fmt.Sprint(agents)}
+	case shells > 0:
+		tabs = asksheet.Cell{Text: kit.Plural(shells, "shell", "shells")}
+	case len(wt.Tabs) > 0:
+		tabs = asksheet.Cell{Text: kit.Plural(len(wt.Tabs), "tab", "tabs"), Dim: true}
 	}
-	if shells > 0 {
-		tabs = append(tabs, kit.Plural(shells, "shell", "shells"))
-	}
-	parts := []string{"no tabs"}
-	if len(tabs) > 0 {
-		parts = []string{strings.Join(tabs, ", ")}
-	} else if len(wt.Tabs) > 0 {
-		parts = []string{kit.Plural(len(wt.Tabs), "tab", "tabs")}
-	}
+	files := none
 	switch d, ok := u.DirtyRead(wt.ID); {
 	case !ok:
-		parts = append(parts, "bento hasn't read its files yet")
-		unread = true
+		files, unread = asksheet.Cell{Text: "Reading…", Dim: true}, true
 	case d.Files > 0:
-		parts = append(parts, kit.Plural(d.Files, "uncommitted file", "uncommitted files"))
-		warn = true
+		files, loses = asksheet.Cell{Text: kit.Plural(d.Files, "file", "files"), Lost: true}, true
 	}
+	commits := none
 	if f, ok := u.FreshnessOf(wt.ID); ok && !f.IsBase {
 		switch {
 		case f.State() == core.FreshMerged:
-			parts = append(parts, "merged")
+			commits = asksheet.Cell{Text: "merged", Dim: true}
 		case f.Ahead > 0:
-			parts = append(parts, kit.Plural(f.Ahead, "commit not in main", "commits not in main"))
+			commits = asksheet.Cell{Text: kit.Plural(f.Ahead, "commit", "commits")}
 		}
 	}
-	return strings.Join(parts, " · "), warn, unread
+	return []asksheet.Cell{tabs, files, commits}, loses, unread
 }
 
 func (u *WindowView) ConfirmRemoveWorktrees(title string, sel []uiview.Selected) {
@@ -495,18 +494,31 @@ func (u *WindowView) ConfirmRemoveWorktrees(title string, sel []uiview.Selected)
 	}
 	n := len(remove)
 	if title == "" {
-		title = pick(n, "Remove this worktree?", "Remove these worktrees?")
+		title = pick(n, "Remove "+remove[0].Wt.DisplayName()+"?", fmt.Sprintf("Remove %d worktrees?", n))
+	} else {
+		title = title[:1] + strings.ToLower(title[1:]) + "?"
+	}
+	rows := u.removeRows(sel, stays)
+	message := pick(n, "Its files wait 7 days in Removed Worktrees. Its tabs close.", "Their files wait 7 days in Removed Worktrees. Their tabs close.")
+	if slices.ContainsFunc(rows, func(r uiview.ConfirmRow) bool { return r.Lost }) {
+		message += " bento asks again about one with uncommitted files."
 	}
 	u.OpenConfirm(uiview.ConfirmSpec{
 		Title:   title,
-		Message: pick(n, "Its tabs and agents will be closed and the checkout removed from disk.", "Their tabs and agents will be closed and the checkouts removed from disk."),
-		Rows:    u.removeRows(sel, stays),
+		Message: message,
+		Cols:    removeCols,
+		Rows:    rows,
+		Live:    func() []uiview.ConfirmRow { return u.removeRows(sel, stays) },
+		Wide:    true,
 		Count: func(n int) string {
-			return pick(n, "Remove 1 Worktree", fmt.Sprintf("Remove %d Worktrees", n))
+			return map[bool]string{true: "Remove 1 Worktree", false: fmt.Sprintf("Remove %d Worktrees", n)}[n == 1]
 		},
-		None:   "Tick a worktree to remove it.",
-		Branch: true,
-		Do:     func() { u.SaveBuffers(tabs, ids) },
+		Action:      "Remove Worktrees",
+		None:        "Tick a worktree to remove it.",
+		Restores:    true,
+		Branch:      true,
+		BranchUnder: "Restore brings them back with the files.",
+		Do:          func() { u.SaveBuffers(tabs, ids) },
 	})
 }
 
@@ -518,6 +530,10 @@ func (u *WindowView) ConfirmList(gtx layout.Context, rows []uiview.ConfirmRow) l
 				return layout.Inset{Top: 6, Bottom: 2}.Layout(gtx, kit.LabelledBox("confirm:"+r.Id, u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.TextDim, r.Name).Layout))
 			}
 			name, what := theme.Text, theme.TextDim
+			face, size := theme.FontMono, theme.TextSizeMono
+			if r.Prose {
+				face, size = theme.FontUI, theme.TextSize
+			}
 			if r.Stays {
 				name = theme.TextFaint
 			}
@@ -526,7 +542,7 @@ func (u *WindowView) ConfirmList(gtx layout.Context, rows []uiview.ConfirmRow) l
 			}
 			return layout.Inset{Top: 2, Bottom: 2}.Layout(gtx, kit.LabelledBox("confirm:row:"+r.Id, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-					layout.Rigid(u.Label(theme.FontMono, theme.TextSizeMono, name, r.Name).Layout),
+					layout.Rigid(u.Label(face, size, name, r.Name).Layout),
 					kit.Hspace(12),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						l := u.Label(theme.FontUI, theme.TextSizeSmall, what, r.What)

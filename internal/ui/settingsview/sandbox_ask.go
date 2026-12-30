@@ -90,9 +90,9 @@ func sandboxStartTitle(space string, pending []core.GrantItem) string {
 		parts = append(parts, p)
 	}
 	if len(parts) == 0 {
-		return space + "'s sandbox wants to start"
+		return core.Possessive(space) + " sandbox wants to start"
 	}
-	return space + "'s sandbox wants to " + joinAnd(parts)
+	return core.Possessive(space) + " sandbox wants to " + joinAnd(parts)
 }
 
 func grantPhrase(g core.GrantItem) string {

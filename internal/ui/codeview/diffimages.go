@@ -20,7 +20,7 @@ import (
 )
 
 type ImageSource interface {
-	DiffImages(wt core.ID, pr int, branch bool, path, version string) (old, neu diffimage.Picture, ok bool)
+	DiffImages(wt core.ID, pr int, branch bool, list core.BranchList, path, version string) (old, neu diffimage.Picture, ok bool)
 	FileImage(wt core.ID, path, version string) (pic diffimage.Picture, ok bool)
 }
 
@@ -95,7 +95,7 @@ func (iv *ImageView) Current(gtx layout.Context, p diffimage.Picture) image.Imag
 }
 
 func (v *DiffPane) layoutImages(u *CodeView, gtx layout.Context, wt core.Worktree, sel string, version string) layout.Dimensions {
-	old, neu, ok := u.Images.DiffImages(wt.ID, v.Pr, v.Branch, sel, version)
+	old, neu, ok := u.Images.DiffImages(wt.ID, v.Pr, v.Branch, v.Listed, sel, version)
 	if !ok {
 		return u.LoadingHint(gtx, "Reading the images…", u.readLoad(wt.ID, "git is reading", "the images", "load/diff-images"))
 	}
@@ -194,7 +194,7 @@ func (iv *ImageView) pane(u *CodeView, gtx layout.Context, i int, title, caption
 					layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.TextDim, title).Layout),
 					kit.Hspace(theme.Pad),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Area("image-caption:"+caption, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, caption).Layout)(gtx)
+						return u.Area("image-caption:"+caption, u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, caption).Layout)(gtx)
 					}),
 				)
 			}),

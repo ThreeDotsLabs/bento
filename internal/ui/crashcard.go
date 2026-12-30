@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"gioui.org/widget"
@@ -93,7 +94,7 @@ func (u *UI) layoutCrashCard(gtx layout.Context, name string, c *crashCard) layo
 			kit.Vspace(12),
 		}
 		if narrow {
-			children = append(children, layout.Rigid(u.monoWrapped(c.rep.Origin)))
+			children = append(children, layout.Rigid(u.factWrapped(theme.FontMono, c.rep.Origin)))
 		} else {
 			children = append(children,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -153,7 +154,7 @@ func (u *UI) layoutCrashCard(gtx layout.Context, name string, c *crashCard) layo
 
 func (u *UI) crashTitle(gtx layout.Context, title string, size unit.Sp) layout.Dimensions {
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.WarningTriangle(gtx, gtx.Dp(16)) }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.FailMark(gtx, gtx.Dp(16)) }),
 		kit.Hspace(theme.Pad),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			l := u.Label(theme.FontUIBold, size, theme.Text, title)
@@ -169,14 +170,14 @@ func (u *UI) wrapped(c color.NRGBA, s string) layout.Widget {
 	return l.Layout
 }
 
-func (u *UI) monoWrapped(s string) layout.Widget {
-	l := u.Label(theme.FontMono, theme.TextSizeNote, theme.Text, s)
+func (u *UI) factWrapped(face font.Font, s string) layout.Widget {
+	l := u.Label(face, theme.TextSizeNote, theme.Text, s)
 	l.MaxLines = 0
 	return l.Layout
 }
 
 func (u *UI) crashFacts(gtx layout.Context, origin, screen, when string) layout.Dimensions {
-	fact := func(k, v string) layout.FlexChild {
+	fact := func(k, v string, face font.Font) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if v == "" {
 				return layout.Dimensions{}
@@ -187,16 +188,16 @@ func (u *UI) crashFacts(gtx layout.Context, origin, screen, when string) layout.
 						gtx.Constraints.Min.X = gtx.Dp(84)
 						return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, k).Layout(gtx)
 					}),
-					layout.Flexed(1, kit.LabelledBox("crash-fact:"+k, u.monoWrapped(v))),
+					layout.Flexed(1, kit.LabelledBox("crash-fact:"+k, u.factWrapped(face, v))),
 				)
 			})
 		})
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		fact("Started in", origin),
-		fact("On screen", screen),
-		fact("When", when),
-		fact("Version", u.crash.Version),
+		fact("Started in", origin, theme.FontMono),
+		fact("On screen", screen, theme.FontUI),
+		fact("When", when, theme.FontUI),
+		fact("Version", u.crash.Version, theme.FontMono),
 	)
 }
 
@@ -216,7 +217,7 @@ func (u *UI) crashDetails(gtx layout.Context, name string, c *crashCard) layout.
 		for i, f := range frames {
 			if i == crashFramesShown {
 				more := fmt.Sprintf("… %d more in the report", len(frames)-i)
-				children = append(children, layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, more).Layout))
+				children = append(children, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, more).Layout))
 				break
 			}
 			colour := theme.TextDim

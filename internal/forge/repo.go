@@ -20,6 +20,22 @@ func (r Repo) String() string { return r.Owner + "/" + r.Name }
 
 func (r Repo) URL() string { return "https://" + r.Host + "/" + r.Owner + "/" + r.Name }
 
+func (r Repo) IssueURL(n int) string { return r.page("issues", n) }
+
+func (r Repo) PullURL(n int) string {
+	if r.Kind == KindGitLab {
+		return r.page("merge_requests", n)
+	}
+	return r.page("pull", n)
+}
+
+func (r Repo) page(of string, n int) string {
+	if r.Kind == KindGitLab {
+		of = "-/" + of
+	}
+	return r.URL() + "/" + of + "/" + strconv.Itoa(n)
+}
+
 type Error struct {
 	Host        string
 	Status      int

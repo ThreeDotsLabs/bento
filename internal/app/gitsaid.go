@@ -327,15 +327,70 @@ func noPasswordWords(host string) string {
 	return oswords.Say("git on this Mac has no password for ") + host
 }
 
-func pushNoPasswordNext(out string, signedIn bool) string {
-	switch host := gitcmd.NoPasswordHost(out); {
-	case host == "":
+type signInTrouble uint8
+
+const (
+	signInFine signInTrouble = iota
+	signInNone
+	signInRefusedPassword
+	signInSSHKey
+	signInSSO
+	signInNoAccess
+)
+
+var (
+	sshKeyTurnedDown = regexp.MustCompile(`(?i)permission denied \((?:publickey|password|keyboard-interactive)`)
+	ssoLine          = regexp.MustCompile(`(?i)enabled or enforced SAML SSO`)
+	noAccessLine     = regexp.MustCompile(`(?i)permission to \S+ denied to |the requested url returned error: 403`)
+)
+
+func signInTroubleOf(out string) (signInTrouble, string) {
+	if host := gitcmd.NoPasswordHost(out); host != "" {
+		return signInNone, host
+	}
+	if host := gitcmd.RefusedHost(out); host != "" {
+		return signInRefusedPassword, host
+	}
+	switch {
+	case ssoLine.MatchString(out):
+		return signInSSO, ""
+	case noAccessLine.MatchString(out):
+		return signInNoAccess, ""
+	case sshKeyTurnedDown.MatchString(out):
+		return signInSSHKey, ""
+	}
+	return signInFine, ""
+}
+
+func pushSignInWay(out string) core.StopWay {
+	switch trouble, host := signInTroubleOf(out); {
+	case trouble == signInFine, trouble == signInNoAccess:
 		return ""
 	case gitcmd.LentSpent(out):
+		return ""
+	case trouble == signInSSO:
+		return core.StopWaySSO
+	case trouble == signInSSHKey, trouble == signInRefusedPassword, host != gitcmd.LentHost:
+		return core.StopWayTerminal
+	}
+	return core.StopWaySignIn
+}
+
+func pushSignInNext(out string, signedIn bool) string {
+	switch trouble, host := signInTroubleOf(out); {
+	case trouble == signInFine:
+		return ""
+	case trouble == signInSSO:
+		return "The organization's single sign-on blocks git's sign-in: authorise it on GitHub, then Retry."
+	case trouble == signInNoAccess:
+		return "The account git uses has no write access there. Retry once it has."
+	case trouble == signInSSHKey:
+		return "In a terminal, ssh can ask for the key's passphrase."
+	case gitcmd.LentSpent(out):
 		return "Git LFS asked for a GitHub password after the push had used bento's sign-in, which works once per push. Run gh auth setup-git in a terminal to give git its own sign-in for github.com, then Retry."
-	case host == gitcmd.LentHost && signedIn:
+	case trouble == signInNone && host == gitcmd.LentHost && signedIn:
 		return "Retry pushes with bento's GitHub sign-in."
-	case host == gitcmd.LentHost:
+	case trouble == signInNone && host == gitcmd.LentHost:
 		return "Sign in to GitHub in bento, and Retry pushes with that sign-in."
 	default:
 		return "git needs a password or a token for " + host + ": a credential helper, or one push in a terminal, where git asks for it."

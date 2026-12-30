@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/httppool"
 	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
@@ -34,7 +35,7 @@ func (e *Unreached) Unwrap() error { return e.Err }
 
 func (e *Unreached) TimedOut() bool {
 	var t interface{ Timeout() bool }
-	return errors.Is(e.Err, context.DeadlineExceeded) || (errors.As(e.Err, &t) && t.Timeout())
+	return httppool.Lost(e.Err) || errors.Is(e.Err, context.DeadlineExceeded) || (errors.As(e.Err, &t) && t.Timeout())
 }
 
 func NotAnswered(ctx context.Context, host, from string, err error, start time.Time) error {

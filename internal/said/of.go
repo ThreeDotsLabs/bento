@@ -185,6 +185,8 @@ func goWords(segs []string) (string, int) {
 		return "the connection ended", 1
 	case last == "context deadline exceeded", last == "i/o timeout", last == "deadline exceeded":
 		return "it didn't answer in time", 1
+	case last == "client connection lost" && before(1) == "http2":
+		return "it didn't answer in time", 2
 	case last == "context canceled":
 		return "it was cancelled", 1
 	case exitText.MatchString(last):

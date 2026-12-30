@@ -75,6 +75,8 @@ func (s AgentSchedule) Named() string {
 type ScheduledJob struct {
 	ID   string    `json:"id"`
 	Ends time.Time `json:"ends,omitzero"`
+	Next time.Time `json:"next,omitzero"`
+	Cron string    `json:"cron,omitempty"`
 }
 
 const ScheduleGrace = 5 * time.Minute
@@ -97,7 +99,7 @@ func (sc AgentSchedule) Until(now time.Time) AgentSchedule {
 
 func (sc AgentSchedule) Equal(o AgentSchedule) bool {
 	return sc.Wakeup.Equal(o.Wakeup) && sc.Called == o.Called && slices.EqualFunc(sc.Jobs, o.Jobs, func(x, y ScheduledJob) bool {
-		return x.ID == y.ID && x.Ends.Equal(y.Ends)
+		return x.ID == y.ID && x.Ends.Equal(y.Ends) && x.Next.Equal(y.Next) && x.Cron == y.Cron
 	})
 }
 
@@ -134,7 +136,7 @@ func (s *State) SleepBlocker(paneID ID) string {
 	case s.moveLeftRefuses(paneID) != "":
 		return s.moveLeftRefuses(paneID)
 	case ag.Asleep:
-		return "it's asleep"
+		return asleepAlready
 	case p.HeldCommand != "" || p.StartError != "":
 		return "it isn't running"
 	case p.StartUnderway(), p.Starting.Active() && !p.Starting.Waiting():
@@ -157,6 +159,17 @@ func (s *State) SleepBlocker(paneID ID) string {
 		return "it goes on with its interrupted turn"
 	}
 	return ""
+}
+
+const asleepAlready = "it's asleep"
+
+func (s *State) SleepRefused(paneID ID) string {
+	why := s.SleepBlocker(paneID)
+	ag := s.agentByPane(paneID)
+	if why == "" || why == asleepAlready || ag == nil {
+		return ""
+	}
+	return s.agentTitle(ag) + " can't sleep now: " + why
 }
 
 func BackgroundWork(ag Agent) string {
@@ -215,19 +228,24 @@ func (a *applier) applyAgentSleep(cmd Command) error {
 	case SleepAgents:
 		var slept []ID
 		for _, id := range c.PaneIDs {
-			why := a.s.SleepBlocker(id)
-			if why != "" {
-				if c.Auto || why == "it's asleep" {
-					continue
+			switch why := a.s.SleepBlocker(id); {
+			case why == "":
+				if !slices.Contains(slept, id) {
+					slept = append(slept, id)
 				}
-				return ValidationError{a.s.agentTitle(a.s.agentByPane(id)) + " can't sleep now: " + why}
+			case c.Auto || why == asleepAlready:
+			case a.s.agentByPane(id) == nil:
+				return NotFoundError{"agent", id}
+			default:
+				return ValidationError{a.s.SleepRefused(id)}
 			}
+		}
+		for _, id := range slept {
 			ag := a.s.agentByPane(id)
 			ag.Asleep, ag.AsleepAt = true, a.now
 			ag.SleptByHelper = false
 			ag.Ready = false
 			ag.Schedule = AgentSchedule{}
-			slept = append(slept, id)
 			a.emit(PaneChanged{id})
 		}
 		if len(slept) > 0 {

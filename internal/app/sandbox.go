@@ -168,6 +168,15 @@ func (a *App) sandboxEngines() func(ctx context.Context) []detect.Engine {
 	return func(ctx context.Context) []detect.Engine { return detect.Engines(ctx, detect.Options{Files: a.Files}) }
 }
 
+func (a *App) sandboxEnginesPatiently() func(ctx context.Context) []detect.Engine {
+	if a.Sandbox.Detect != nil {
+		return a.sandboxEngines()
+	}
+	return func(ctx context.Context) []detect.Engine {
+		return detect.Engines(ctx, detect.Options{Files: a.Files, Timeout: detect.Patient})
+	}
+}
+
 func (a *App) SandboxDetection() (detect.Detection, bool) {
 	if !a.sbx.detected && !a.sbx.detecting {
 		a.RefreshSandboxDetection()
@@ -180,13 +189,37 @@ func (a *App) RefreshSandboxDetection() {
 		return
 	}
 	a.sbx.detecting = true
-	find := a.sandboxDetect()
+	find, patiently := a.sandboxDetect(), a.sandboxEnginesPatiently()
+	before := a.sbx.detection.Engines
 	a.background(func() {
 		d := find(context.Background())
+		d.Engines = detect.KeepHeard(d.Engines, before)
+		if d.Unheard() {
+			first := d
+			a.post(func() { a.sbx.detection, a.sbx.detected = first, true })
+			d.Engines = patiently(context.Background())
+		}
 		a.post(func() {
 			a.sbx.detection, a.sbx.detected, a.sbx.detecting = d, true, false
 		})
 	})
+}
+
+func (a *App) tickSandboxRuns(now time.Time) {
+	if !a.sbx.detected && !a.State.SuggestionWaits(core.SuggestSandbox) && !(a.ConciergeShown && a.State.SuggestionListed(core.SuggestSandbox)) {
+		return
+	}
+	d, ok := a.SandboxDetection()
+	if !ok {
+		return
+	}
+	to := core.SandboxRunsNowhere
+	if d.Mac.Available || len(d.Engines) > 0 || d.Lima.Installed {
+		to = core.SandboxRunsHere
+	}
+	if to != a.State.SandboxRuns {
+		a.apply(now, core.SetSandboxRuns{To: to})
+	}
 }
 
 func (a *App) SandboxPlanText(spaceID, worktreeID core.ID) string {

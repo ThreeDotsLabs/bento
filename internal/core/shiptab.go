@@ -22,7 +22,7 @@ func ShipStepView(k ApprovalKind) string {
 	switch k {
 	case KindCommit:
 		return ShipViewChanges
-	case KindPull, KindPush, KindOpenPR, KindShipReply:
+	case KindNewBranch, KindPull, KindPush, KindOpenPR, KindShipReply:
 		return ShipViewPR
 	case KindMergeOn:
 		return ShipViewMerge
@@ -87,7 +87,12 @@ type OpenShip struct {
 	CardID     ID
 }
 
-type ShipWorktree struct{ WorktreeID ID }
+type ShipWorktree struct {
+	WorktreeID ID
+	IfLeft     bool
+}
+
+type ShipLookRequested struct{ WorktreeID ID }
 
 type ShipDraftRequested struct{ WorktreeID ID }
 
@@ -100,6 +105,7 @@ func (OpenShip) isCommand()         {}
 func (ShipWorktree) isCommand()     {}
 func (ShipDraftFailed) isCommand()  {}
 func (ShipDraftRequested) isEvent() {}
+func (ShipLookRequested) isEvent()  {}
 
 func ShipCaller(wt ID) ID { return "ship:" + wt }
 
@@ -149,6 +155,19 @@ func shipTabOf(wt *Worktree) *Tab {
 	return nil
 }
 
+func (s *State) ShowsShip(tabID ID, card *ApprovalCard) bool {
+	wt := card.ShipFor()
+	if wt == "" || tabID == "" {
+		return false
+	}
+	_, w := s.worktree(wt)
+	if w == nil {
+		return false
+	}
+	t := shipTabOf(w)
+	return t != nil && t.ID == tabID
+}
+
 func (a *applier) openShip(c OpenShip, land bool) error {
 	sp, wt := a.s.worktree(c.WorktreeID)
 	if wt == nil {
@@ -159,6 +178,7 @@ func (a *applier) openShip(c OpenShip, land bool) error {
 	}
 	view, has := "", false
 	if card, ok := a.s.ShipShown(wt.ID); ok && land {
+		a.shipSaysUncommitted(card)
 		view, has = shipPaneView(a.s.ShipFirstView(card)), true
 	}
 	if tab := shipTabOf(wt); tab != nil {
@@ -186,7 +206,17 @@ func (a *applier) shipViewFromStart(card *ApprovalCard) {
 	}
 	if t := shipTabOf(wt); t != nil {
 		t.only().View = shipPaneView(a.s.ShipFirstView(*card))
+		a.shipSaysUncommitted(*card)
 	}
+}
+
+func (a *applier) shipSaysUncommitted(card ApprovalCard) {
+	f := &a.s.Settings.Freshness
+	if f.DirtyHintDone || !slices.ContainsFunc(card.Items, func(it ApprovalItem) bool { return it.Kind == KindCommit }) {
+		return
+	}
+	f.DirtyHintDone = true
+	a.emit(SettingsChanged{})
 }
 
 func (a *applier) addShipTab(sp *Space, wt *Worktree, id ID, view string) {
@@ -225,12 +255,28 @@ func (s *State) upgradeShipViews() {
 	}
 }
 
+func (c ApprovalCard) CannotNow() bool {
+	return c.Open() && IsShipCaller(c.Caller) && slices.ContainsFunc(c.Items, func(it ApprovalItem) bool { return it.CannotNow })
+}
+
 func (a *applier) shipWorktree(c ShipWorktree) error {
+	if _, open := a.s.ShipCardOf(c.WorktreeID); c.IfLeft && !open {
+		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		a.emit(ShipLookRequested{WorktreeID: c.WorktreeID})
+		return nil
+	}
 	if err := a.openShip(OpenShip{WorktreeID: c.WorktreeID}, true); err != nil {
 		return err
 	}
-	if _, open := a.s.ShipCardOf(c.WorktreeID); open {
+	if card, open := a.s.ShipCardOf(c.WorktreeID); open && !card.CannotNow() {
 		return nil
+	}
+	if _, wt := a.s.worktree(c.WorktreeID); wt != nil {
+		if err := a.shipByHand(wt); err != nil {
+			return err
+		}
 	}
 	if a.s.ShipDrafts == nil {
 		a.s.ShipDrafts = map[ID]bool{}

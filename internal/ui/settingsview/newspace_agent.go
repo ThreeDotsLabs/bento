@@ -73,11 +73,11 @@ func (u *SettingsView) newSpaceAgentStart(f *AgentForm, teamFile bool, sb core.S
 			}
 		}
 		word := agentWordOf(s, team)
-		line := "From " + spacefile.SharedName + ". Pick another agent"
+		line := "From " + spacefile.SharedName + ". " + core.NotOnThisMacSentence + " Pick another agent."
 		if core.AgentInstallLine(word) != "" {
-			line += ", or install " + teamName
+			line = "From " + spacefile.SharedName + ". Pick another agent, or install " + teamName + "."
 		}
-		return newSpaceAgentState{command: team, face: teamName + " — " + core.NotOnThisMac, line: line + ".", why: newSpaceAgentMissing, install: offerInstall(word)}
+		return newSpaceAgentState{command: team, face: teamName, line: line, why: newSpaceAgentMissing, install: offerInstall(word)}
 	}
 	switch pick.Why {
 	case core.AgentPickLooking:
@@ -98,7 +98,7 @@ func (u *SettingsView) newSpaceAgentStart(f *AgentForm, teamFile bool, sb core.S
 		}
 		if len(here) == 0 && !sb.BringsAgent() && s.AgentsFoundKnown {
 			first := string(core.BuiltInAgents[0])
-			return newSpaceAgentState{command: first, face: s.AgentWordName(first) + " — " + core.NotOnThisMac, why: newSpaceAgentMissing, install: offerInstall(first)}
+			return newSpaceAgentState{command: first, face: s.AgentWordName(first), why: newSpaceAgentMissing, install: offerInstall(first)}
 		}
 		return newSpaceAgentState{face: "Pick an agent", line: line, why: newSpacePickAgent}
 	}
@@ -107,8 +107,12 @@ func (u *SettingsView) newSpaceAgentStart(f *AgentForm, teamFile bool, sb core.S
 		line = "The only agent on this Mac, the " + core.NewSpaceAgentLabel + " while nobody picks one."
 	}
 	if here, known := installed(pick.Word); known && !here {
-		line += " " + mine + " isn't on this Mac any more: pick another, or install it."
-		return newSpaceAgentState{command: pick.Word, face: mine + " — " + core.NotOnThisMac, line: line, why: newSpaceAgentMissing, install: offerInstall(pick.Word)}
+		if offerInstall(pick.Word) != "" {
+			line += " Pick another, or install it."
+		} else {
+			line += " " + core.NotOnThisMacSentence + " Pick another agent."
+		}
+		return newSpaceAgentState{command: pick.Word, face: mine, line: line, why: newSpaceAgentMissing, install: offerInstall(pick.Word)}
 	}
 	if missing := s.MissingAgents(); len(missing) > 0 && !sb.BringsAgent() {
 		line += " " + strings.Join(missing, ", ") + ": " + core.NotOnThisMac + "."
@@ -150,10 +154,12 @@ func (u *SettingsView) followNewSpaceAgent(d SettingsDialog) newSpaceAgentState 
 		st.install = ""
 		word := agentWordOf(u.State(), cmd)
 		if fd, known := u.State().FoundAgentOf(word); known && !fd.Installed() && !sb.BringsAgent() {
-			st.face, st.why, st.install = st.face+" — "+core.NotOnThisMac, newSpaceAgentMissing, offerInstall(word)
-			if st.install != "" {
-				st.line = ""
+			st.why, st.install, st.line = newSpaceAgentMissing, offerInstall(word), ""
+			if st.install == "" {
+				st.line = core.NotOnThisMacSentence + " Pick another agent."
 			}
+		} else if dr.agentRan != "" {
+			st.line = "The agent that last ran in this folder."
 		}
 		return u.withInstall(st)
 	}
@@ -193,7 +199,7 @@ func (u *SettingsView) withInstall(st newSpaceAgentState) newSpaceAgentState {
 	}
 	name := s.AgentWordName(st.install)
 	if in, ok := s.AgentInstallOf(st.install); ok && in.Running {
-		st.face, st.why = name+" — installing…", "Installing "+name+"…"
+		st.face, st.why = core.InstallingAgent(name), core.InstallWaits(name)
 		return st
 	}
 	if _, ok := u.dockerForAgent(); ok {
@@ -221,6 +227,12 @@ func (u *SettingsView) dockerForAgent() (why string, ok bool) {
 	return "", true
 }
 
+func (dr *NewSpaceDraft) pickAgent() { dr.agentPicked, dr.agentRan = true, "" }
+
+func (dr *NewSpaceDraft) agentIsPicked() bool { return dr.agentPicked && dr.agentRan == "" }
+
+func (dr *NewSpaceDraft) asksAgent() bool { return dr.more || dr.agentIsPicked() }
+
 func (u *SettingsView) setDraftAgent(f *AgentForm, command string) {
 	if command == "" {
 		command = f.Cfg.Agent.Command
@@ -232,8 +244,10 @@ func (u *SettingsView) setDraftAgent(f *AgentForm, command string) {
 	}
 }
 
+const agentInstallRoom = 73
+
 func (u *SettingsView) draftAgentRow(d SettingsDialog, st newSpaceAgentState) (control, line layout.Widget) {
-	dr, f, s, sb := d.Draft(), d.Agent(), u.State(), d.Sandbox().Sb.Type
+	dr := d.Draft()
 	control = func(gtx layout.Context) layout.Dimensions {
 		dr.agentMenu.Corner = lookFieldRadius
 		dr.agentMenu.Area.Activation = pointer.ButtonPrimary
@@ -242,46 +256,20 @@ func (u *SettingsView) draftAgentRow(d SettingsDialog, st newSpaceAgentState) (c
 		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(320))
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return dr.agentMenu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
-			border := theme.BorderLight
-			if st.why != "" {
-				border = theme.Accent
-			}
 			return u.Area("new-space-agent", func(gtx layout.Context) layout.Dimensions {
-				return u.widePopUpFace(gtx, border, st.face)
+				return u.widePopUpFace(gtx, theme.BorderLight, st.face)
 			})(gtx)
-		}, func() []menus.MenuItem {
-			var items []menus.MenuItem
-			cmd := strings.TrimSpace(f.Cmd.Text())
-			if st.command != "" && agentFace(s, st.command) == st.command {
-				items = append(items, menus.MenuItem{Id: "new-space-agent:files", Label: st.command, Hint: "runs " + s.AgentTypeName(s.AgentTypeOf(st.command)), Radio: true, Ticked: cmd == st.command,
-					Action: func() { dr.agentPicked = true; u.setDraftAgent(f, st.command) }})
-			}
-			for _, c := range s.AgentCandidates() {
-				fd, known := s.FoundAgentOf(c.Word)
-				hint, off := "", false
-				switch {
-				case known && !fd.Installed() && sb.BringsAgent():
-					hint = BringsAgentHint
-				case known && !fd.Installed():
-					hint, off = core.NotOnThisMac, core.AgentInstallLine(c.Word) == ""
-				case strings.TrimSpace(fd.Version) != "":
-					hint = strings.TrimSpace(versionWord(fd.Version))
-				}
-				if !c.BuiltIn && !off {
-					hint = strings.TrimSpace(hint + " · your agent type")
-				}
-				items = append(items, menus.MenuItem{Id: "new-space-agent:" + c.Word, Label: c.Name, Hint: strings.TrimPrefix(hint, "· "), Radio: true, Disabled: off,
-					Ticked: (st.why == "" || dr.agentPicked) && cmd == c.Word,
-					Action: func() { dr.agentPicked = true; u.setDraftAgent(f, c.Word) }})
-			}
-			return items
-		})
+		}, func() []menus.MenuItem { return u.draftAgentItems(d, st) })
 	}
-	text := u.Area("setting-line:new-space-agent", u.NoteColour(st.line, theme.TextDim))
-	if st.install == "" {
-		return control, text
+	ink := theme.TextDim
+	if st.why != "" && st.why != newSpaceAgentLooking {
+		ink = StateWaits()
 	}
+	text := u.Area("setting-line:new-space-agent", u.NoteColour(st.line, ink))
 	line = func(gtx layout.Context) layout.Dimensions {
+		if st.install == "" {
+			return dr.agentRoom.layout(gtx, st.why == newSpaceAgentLooking, agentInstallRoom, text)
+		}
 		var kids []layout.FlexChild
 		if st.line != "" {
 			kids = append(kids, layout.Rigid(text), kit.Vspace(6))
@@ -290,6 +278,35 @@ func (u *SettingsView) draftAgentRow(d SettingsDialog, st newSpaceAgentState) (c
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
 	}
 	return control, line
+}
+
+func (u *SettingsView) draftAgentItems(d SettingsDialog, st newSpaceAgentState) []menus.MenuItem {
+	dr, f, s, sb := d.Draft(), d.Agent(), u.State(), d.Sandbox().Sb.Type
+	var items []menus.MenuItem
+	cmd := strings.TrimSpace(f.Cmd.Text())
+	if st.command != "" && agentFace(s, st.command) == st.command {
+		items = append(items, menus.MenuItem{Id: "new-space-agent:files", Label: st.command, Hint: "runs " + s.AgentTypeName(s.AgentTypeOf(st.command)), Radio: true, Ticked: cmd == st.command,
+			Action: func() { dr.pickAgent(); u.setDraftAgent(f, st.command) }})
+	}
+	for _, c := range s.AgentCandidates() {
+		fd, known := s.FoundAgentOf(c.Word)
+		hint, off := "", false
+		switch {
+		case known && !fd.Installed() && sb.BringsAgent():
+			hint = BringsAgentHint
+		case known && !fd.Installed():
+			hint, off = core.NotOnThisMac, core.AgentInstallLine(c.Word) == ""
+		case strings.TrimSpace(fd.Version) != "":
+			hint = strings.TrimSpace(versionWord(fd.Version))
+		}
+		if !c.BuiltIn && !off {
+			hint = strings.TrimSpace(hint + " · your agent type")
+		}
+		items = append(items, menus.MenuItem{Id: "new-space-agent:" + c.Word, Label: c.Name, Hint: strings.TrimPrefix(hint, "· "), Radio: true, Disabled: off,
+			Ticked: (st.why == "" || dr.agentPicked) && cmd == c.Word,
+			Action: func() { dr.pickAgent(); u.setDraftAgent(f, c.Word) }})
+	}
+	return items
 }
 
 func (u *SettingsView) agentInstallBlock(gtx layout.Context, d SettingsDialog, word string) layout.Dimensions {
@@ -306,23 +323,26 @@ func (u *SettingsView) agentInstallBlock(gtx layout.Context, d SettingsDialog, w
 	}
 	dockerWhy, docker := u.dockerForAgent()
 	if dr.useDocker.Clicked(gtx) && docker && dockerWhy == "" {
-		dr.agentPicked = true
+		dr.pickAgent()
 		u.setDraftAgent(d.Agent(), word)
 		u.pickDraftCard(d, core.SandboxDocker)
 		u.CountUse(func(c *reportpb.Usage) { c.NewSpace.UseDockerForAgent++ })
 	}
 	note := func(id, text string, ink color.NRGBA) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeNote, ink, text)
-			l.MaxLines = 0
-			return u.Area(id, l.Layout)(gtx)
-		})
+		return layout.Rigid(u.Area(id, u.NoteColour(text, ink)))
 	}
 	button := func(label string) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = 0
 			if busy && other.Word != word {
-				return u.SmallDisabledButton(gtx, "btn:new-space-install", label, "Wait for "+s.AgentWordName(other.Word)+" to finish installing")
+				why := core.InstallWaits(s.AgentWordName(other.Word))
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.SmallDisabledButton(gtx, "btn:new-space-install", label, why)
+					}),
+					kit.Hspace(10),
+					layout.Flexed(1, u.Area("new-space-install-waits", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, why).Layout)),
+				)
 			}
 			return u.SmallButton(gtx, &dr.installGo, "btn:new-space-install", label, true)
 		})
@@ -332,18 +352,24 @@ func (u *SettingsView) agentInstallBlock(gtx layout.Context, d SettingsDialog, w
 		return u.InstallLine(gtx, &dr.installCopy, "new-space-install-line", core.AgentInstallLine(word))
 	})
 	output := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return u.InstallOutput(gtx, "new-space-install-output", in.Output)
+		return u.InstallOutput(gtx, &dr.installCopyOutput, "new-space-install-output", in.Output)
 	})
 	var kids []layout.FlexChild
 	switch {
 	case ran && in.Running:
 		kids = append(kids, output)
 	case ran && in.End == core.AgentInstallFailed:
-		kids = append(kids, note("new-space-install-why", in.Why, theme.Danger), kit.Vspace(6))
-		if strings.TrimSpace(in.Output) != "" {
-			kids = append(kids, output, kit.Vspace(6))
+		kids = append(kids, note("new-space-install-why", in.Why, theme.Danger), kit.Vspace(8), button("Try Again"))
+		if docker {
+			kids = append(kids, kit.Vspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.useDockerLine(gtx, dr, dockerWhy)
+			}))
+			docker = false
 		}
-		kids = append(kids, installLine, kit.Vspace(6), button("Try Again"))
+		kids = append(kids, kit.Vspace(12), installLine)
+		if strings.TrimSpace(in.Output) != "" {
+			kids = append(kids, kit.Vspace(8), output)
+		}
 	case ran && in.End == core.AgentInstallNotFound:
 		kids = append(kids, note("new-space-install-why", in.Why, uiview.SbAmber()), kit.Vspace(6),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -363,18 +389,25 @@ func (u *SettingsView) agentInstallBlock(gtx layout.Context, d SettingsDialog, w
 }
 
 func (u *SettingsView) useDockerLine(gtx layout.Context, dr *NewSpaceDraft, why string) layout.Dimensions {
-	lead := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Or run it in Docker: bento downloads it there · ")
+	button := u.smallButton(&dr.useDocker, "btn:new-space-use-docker", "Use Docker")
 	if why != "" {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-			layout.Rigid(lead.Layout),
-			layout.Rigid(u.Area("btn:new-space-use-docker", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextFaint, "Use Docker").Layout)),
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, " ("+why+")").Layout),
-		)
+		button = func(gtx layout.Context) layout.Dimensions {
+			return u.disabledRowButton(gtx, "btn:new-space-use-docker", "Use Docker")
+		}
 	}
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-		layout.Rigid(lead.Layout),
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.LinkSized(gtx, &dr.useDocker, "btn:new-space-use-docker", "Use Docker", theme.TextSizeNote)
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Or run it in Docker, where bento downloads it:").Layout),
+				kit.Hspace(8),
+				layout.Rigid(button),
+			)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if why == "" {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Top: 4}.Layout(gtx, u.Area("new-space-use-docker:why", u.NoteColour(uiview.UpperFirst(why)+".", theme.TextDim)))
 		}),
 	)
 }
@@ -390,7 +423,7 @@ func versionWord(v string) string {
 
 func (u *SettingsView) firstSpaceAgent(d SettingsDialog) core.Command {
 	s := u.State()
-	if strings.TrimSpace(s.Settings.NewSpaceAgent) != "" {
+	if !d.Draft().asksAgent() || strings.TrimSpace(s.Settings.NewSpaceAgent) != "" {
 		return nil
 	}
 	word := agentWordOf(s, d.Agent().Values().Command)
@@ -400,11 +433,12 @@ func (u *SettingsView) firstSpaceAgent(d SettingsDialog) core.Command {
 	return core.SetNewSpaceAgent{Word: word}
 }
 
-func (u *SettingsView) noAgentAccount(why string) (control, line layout.Widget) {
+func (u *SettingsView) noAgentAccount(f *AgentForm, why string) (control, line layout.Widget) {
 	control = func(gtx layout.Context) layout.Dimensions {
 		return u.Area("space-account", func(gtx layout.Context) layout.Dimensions {
 			return u.lookField(gtx, theme.Border, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Dp(220)
+				def, _ := u.State().DefaultAccount(u.State().AgentTypeOf(f.Values().Command))
+				gtx.Constraints.Min.X = u.TextWidth(gtx, theme.FontUI, theme.TextSize, uiview.DefaultAccount+" · "+def.Name) + gtx.Dp(8+14)
 				return u.Label(theme.FontUI, theme.TextSize, theme.TextFaint, "—").Layout(gtx)
 			})
 		})(gtx)

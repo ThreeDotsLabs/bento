@@ -19,9 +19,9 @@ const (
 func (s Source) Pill() string {
 	switch s {
 	case Team:
-		return "team"
+		return "the team"
 	case You, ThisMac:
-		return "local"
+		return "only you"
 	}
 	return "Default"
 }
@@ -205,6 +205,7 @@ var Rows = []Row{
 	{Key: "sandbox.ports", Label: "Listed ports", Help: "Sandbox ports forwarded to localhost when they start listening.", Files: InFiles, Effect: WhenItListens, Class: AsksIfLooser, change: grows},
 	{Key: "sandbox.docker", Label: "Docker inside", AgentHelp: "Whether agents can reach a Docker engine.", Files: InFiles, Default: "none", Effect: NewAgents, Class: AsksIfLooser, change: ranked("none", "socket")},
 	{Key: "sandbox.allow-sudo", Label: "Root (sudo)", Help: "Allows sudo inside the container (never on your Mac).", Files: InFiles, Default: "false", Effect: NewAgents, Class: AsksIfLooser, change: onLooser},
+	{Key: "sandbox.edits-and-commands", Label: "Edits and commands", Help: "Whether agents in this space's sandbox ask before each edit and command.", AgentHelp: "ask, or allow: Claude Code, Codex and OpenCode in the space's sandbox edit files and run commands without asking, now and later. The user's own (space.local.yml), never the team's. Holds only for agents that start in the space's sandbox. Propose allow only when the user's own words ask for it, or, when you are the Concierge, in the call that sets up a sandbox they asked you for; its row always waits unticked, for the user's own tick.", Files: InYou, Default: "ask", Effect: NewAgents, Class: AsksIfLooser, change: ranked("ask", "allow")},
 	{Key: "sandbox.git", Label: "Git", Help: "In the main checkout and worktrees.", AgentHelp: "Git access in the main checkout and worktrees: hidden, read-only, or commit.", Files: InFiles, Default: "read-only", Effect: NewAgents, Class: AsksIfLooser, change: ranked("hidden", "read-only", "commit")},
 	{Key: "sandbox.worktrees", Label: "Other worktrees", AgentHelp: "Access to the space's other worktrees: hidden, read, or write.", Files: InFiles, Default: "hidden", Effect: NewAgents, Class: AsksIfLooser, change: ranked("hidden", "read", "write")},
 	{Key: "sandbox.home", Label: "Home config", Help: "How ~/.claude (or ~/.codex) is shared with agents.", AgentHelp: "Values: live (read-only), shared (one-time copy), or none.", Files: InFiles, Default: "live", Effect: NewAgents, Class: AsksIfLooser, change: ranked("none", "shared", "live")},

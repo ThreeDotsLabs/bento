@@ -336,7 +336,7 @@ func (u *SettingsView) repoChanges(gtx layout.Context, p *SpacePage, m *repoMem,
 	}
 	rowOf := func(c core.TeamChange) asksheet.Row {
 		r := asksheet.Row{ID: c.Key, Kind: kit.CmpOr(c.Label, spacesettings.Name(c.Key)), Value: promptValue(c.Now), Mono: c.Now != "",
-			Sub: promptSub(sp.Name, c, sb, remote), SubCaution: spacesettings.PromptCaution(c)}
+			Sub: promptSub(sp, cs, c, sb, remote), SubCaution: spacesettings.PromptCaution(c)}
 		if c.Was != "" {
 			r.Aside = "was " + promptValue(c.Was)
 		}
@@ -346,7 +346,7 @@ func (u *SettingsView) repoChanges(gtx layout.Context, p *SpacePage, m *repoMem,
 		byGroup[g] = append(byGroup[g], r)
 		all = append(all, r)
 	}
-	for _, pr := range spacesettings.PromptRows(sp.Name, cs, sb, remote) {
+	for _, pr := range spacesettings.PromptRowsIn(sp, cs, sb, remote) {
 		g := pr.Group
 		for _, c := range pr.Changes {
 			keys[g] = append(keys[g], c.Key)
@@ -667,12 +667,10 @@ func (u *SettingsView) repoTrustGroup(gtx layout.Context, p *SpacePage) {
 			}
 			return dims
 		}, "overview.repo-trust-ask")
-	} else {
-		p.Heading("repo-trust", "Repository", "")
 	}
-	line := "Bento asks you before space.yml can change anything on your Mac"
+	line := "bento asks you before space.yml can change anything on your Mac."
 	if tr.Trusted {
-		line = "Since " + dayWords(now, tr.Since) + " · changes apply without asking"
+		line = "Since " + dayWords(now, tr.Since) + ", changes of space.yml apply without asking."
 		if l := tr.Last; l != nil {
 			last := ""
 			switch {
@@ -683,31 +681,28 @@ func (u *SettingsView) repoTrustGroup(gtx layout.Context, p *SpacePage) {
 			default:
 				last = dayWords(now, l.At)
 			}
-			line += " · last change " + last
+			line += " Last change: " + last + "."
 		}
 	}
+	var mark layout.Widget
+	if tr.Trusted {
+		mark = func(gtx layout.Context) layout.Dimensions {
+			return u.Caution(gtx, "repo-trust", kit.CautionSizeSmall)
+		}
+	}
+	top := p.lookGroup()
 	p.InGroup(u.Area("repo-trust", func(gtx layout.Context) layout.Dimensions {
-		return u.LookRowView(gtx, LookRow{ID: "repo-trust", Label: "space.yml",
+		return u.LookRowView(gtx, LookRow{ID: "repo-trust", Label: "Repository", Before: mark,
 			Control: func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						if tr.Trusted {
-							return u.CautionBefore(gtx, "repo-trust", u.Area("repo-trust:state", u.Label(theme.FontUI, theme.TextSize, theme.Text, "Trusted").Layout))
-						}
-						return u.Area("repo-trust:state", u.Label(theme.FontUI, theme.TextSize, theme.Text, "Restricted").Layout)(gtx)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							if tr.Trusted {
-								return u.SmallButton(gtx, revoke, "btn:repo-revoke-trust", "Revoke", false)
-							}
-							return u.SmallButton(gtx, trust, "btn:repo-trust", "Trust…", false)
-						})
-					}),
-				)
+				state, button := "Restricted", u.smallButton(trust, "btn:repo-trust", "Trust…")
+				if tr.Trusted {
+					state, button = "Trusted", u.smallButton(revoke, "btn:repo-revoke-trust", "Revoke")
+				}
+				return flowOnLine(gtx, 10, 4, u.Area("repo-trust:state", u.Label(theme.FontUI, theme.TextSize, theme.Text, state).Layout), button)
 			},
 			LineW: u.Area("repo-trust:line", u.NoteColour(line, theme.TextDim))})
 	}), core.RepoTrustKey)
+	p.Items[len(p.Items)-1].Top = top
 }
 
 func (u *SettingsView) repoFindings(gtx layout.Context, p *SpacePage) {
@@ -720,14 +715,14 @@ func (u *SettingsView) repoFindings(gtx layout.Context, p *SpacePage) {
 		if copyFix.Clicked(gtx) && f.Fix != "" {
 			u.SetPendingCopy(f.Fix)
 		}
-		text := sp.Name + "'s repository tracks " + f.Path + ", so Bento doesn't read it"
+		text := sp.Name + "'s repository tracks " + f.Path + ", so bento doesn't read it"
 		line := "That file is for one person's settings. To make it yours again: " + f.Fix + ", then commit."
 		btn, label := copyFix, "Copy the Command"
 		if f.Fix == "" {
-			text = "Bento doesn't read " + f.Path + ": git couldn't say whose it is"
+			text = "bento doesn't read " + f.Path + ": git couldn't say whose it is"
 			line, btn = f.Why, nil
 		}
-		p.Add(4, func(gtx layout.Context) layout.Dimensions {
+		p.Add(overNotice(p), func(gtx layout.Context) layout.Dimensions {
 			return u.repoFinding(gtx, "repo-finding:local", text, line, btn, "btn:repo-local-copy", label)
 		}, "overview.local-finding")
 	}
@@ -738,14 +733,14 @@ func (u *SettingsView) repoFindings(gtx layout.Context, p *SpacePage) {
 		}
 		good := p.S.LastGood()
 		text, line := problemWords(sp, *pr, good, rec, now)
-		p.Add(4, func(gtx layout.Context) layout.Dimensions {
+		p.Add(overNotice(p), func(gtx layout.Context) layout.Dimensions {
 			return u.repoFinding(gtx, "overview:problem", text, line, open, "btn:space-file-open-error", "Open in Editor")
 		}, "overview.problem")
 	}
 	if key := p.S.File.Closed; key != "" {
-		text := "Bento keeps all of " + sp.Name + "'s space.yml out: it couldn't keep " + spacesettings.Name(key) + " out alone"
+		text := "bento keeps all of " + sp.Name + "'s space.yml out: it couldn't keep " + spacesettings.Name(key) + " out alone"
 		line := "The values in use before this version stay in use · " + key
-		p.Add(4, func(gtx layout.Context) layout.Dimensions {
+		p.Add(overNotice(p), func(gtx layout.Context) layout.Dimensions {
 			return u.repoFinding(gtx, "repo-finding:closed", text, line, nil, "", "")
 		}, "overview.closed")
 	}
@@ -771,8 +766,8 @@ func (u *SettingsView) repoFindings(gtx layout.Context, p *SpacePage) {
 				u.OpenInBento(path, k.Line)
 			}
 			line := rest + " · line " + strconv.Itoa(k.Line) + " of " + k.Path
-			p.Add(4, func(gtx layout.Context) layout.Dimensions {
-				return u.repoFinding(gtx, "overview-ignored:"+k.Key, "This Bento doesn't know "+k.Key, line, c, "link:open-ignored:"+k.Key, "Open in Editor")
+			p.Add(overNotice(p), func(gtx layout.Context) layout.Dimensions {
+				return u.repoFinding(gtx, "overview-ignored:"+k.Key, "This bento doesn't know "+k.Key, line, c, "link:open-ignored:"+k.Key, "Open in Editor")
 			}, unknownKey(k))
 		}
 	}
@@ -805,40 +800,9 @@ func problemWords(sp core.Space, pr spacefile.Problem, good bool, rec *core.Repo
 }
 
 func (u *SettingsView) repoFinding(gtx layout.Context, id, text, line string, btn *widget.Clickable, btnID, label string) layout.Dimensions {
-	return u.Area(id, func(gtx layout.Context) layout.Dimensions {
-		return layout.Background{}.Layout(gtx,
-			func(gtx layout.Context) layout.Dimensions {
-				kit.NoticeFace(gtx, gtx.Constraints.Min, uiview.SbAmber())
-				return layout.Dimensions{Size: gtx.Constraints.Min}
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return layout.UniformInset(10).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return u.CautionBefore(gtx, id, u.Area(id+":text", func(gtx layout.Context) layout.Dimensions {
-										l := u.Label(theme.FontUIBold, theme.TextSize, theme.Text, text)
-										l.MaxLines = 0
-										return l.Layout(gtx)
-									}))
-								}),
-								kit.Vspace(3),
-								layout.Rigid(u.Area(id+":line", u.NoteColour(line, theme.TextDim))),
-							)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if btn == nil {
-								return layout.Dimensions{}
-							}
-							return layout.Inset{Left: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return u.Button(gtx, btn, btnID, label, false)
-							})
-						}),
-					)
-				})
-			},
-		)
-	})(gtx)
+	n := kit.Notice{ID: id, TitleID: id + ":text", TextID: id + ":line", Kind: kit.NoticeBad, Title: text, Text: line}
+	if btn != nil {
+		n.Actions = func(gtx layout.Context) layout.Dimensions { return u.Button(gtx, btn, btnID, label, false) }
+	}
+	return u.NoticeView(gtx, n)
 }

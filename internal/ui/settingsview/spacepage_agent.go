@@ -64,27 +64,31 @@ func (u *SettingsView) AgentPage(gtx layout.Context, p *SpacePage) {
 			if !f.Shared.Value && strings.TrimSpace(f.Cfg.Project.Command) != "" {
 				placeholder = f.Cfg.Project.Command
 			}
-			return u.lookEditor(gtx, "field:agent-command", &f.Cmd, placeholder, true)
+			return u.lookEditor(gtx, "field:agent-command", &f.Cmd, placeholder, kit.FieldCode)
 		})})
-	dirHelp := "Relative to each worktree's root."
+	dirHelp := "A folder of the worktree, from its root."
+	if dir := strings.TrimSpace(f.Dir.Ed.Text()); dir == "" || dir == spaceconfig.DefaultDir {
+		dirHelp = "The worktree's own folder."
+	}
 	var dirWrong layout.Widget
 	if f.dirErr != "" {
 		dirHelp, dirWrong = "", u.Area("setting-line:agent.dir", u.NoteColour(f.dirErr, theme.Danger))
 	}
 	p.Row(uiview.SetRow{Key: "agent.dir", Label: "Starts in", Help: dirHelp, More: dirWrong, Control: fieldAs(320, func(gtx layout.Context) layout.Dimensions {
 		f.Dir.Invalid = f.dirErr != ""
+		f.takeDirs(u)
 		return u.ComboRow("agent-dir", &f.Dir, spaceconfig.DefaultDir)(gtx)
 	})})
 	if f.SpaceID != "" {
-		p.Row(uiview.SetRow{Key: "agent.effort", Label: "Effort", Help: "New agents start at it unless their start picks one.",
+		p.Row(uiview.SetRow{Key: "agent.effort", Label: "Effort", Help: "For new agents whose start picks none.",
 			Control: fieldAs(260, u.spaceEffortWidget(f, kind))})
-		p.Row(uiview.SetRow{Key: "run", Label: "Run", Help: "The tab strip's Run starts it on your Mac, in the active worktree. Empty: no button.",
+		p.Row(uiview.SetRow{Key: "run", Label: "Run", Help: "What Run in the tab strip starts on your Mac, in the active worktree. Leave it empty for no button.",
 			Control: fieldAs(420, func(gtx layout.Context) layout.Dimensions {
-				return u.lookEditor(gtx, "field:run-command", &f.Run, "go run ./cmd/app", true)
+				return u.lookEditor(gtx, "field:run-command", &f.Run, "go run ./cmd/app", kit.FieldCode)
 			})})
-		p.Row(uiview.SetRow{Key: "run-name", Label: "Run is called", Help: "Its name in menus. Empty: the command.",
+		p.Row(uiview.SetRow{Key: "run-name", Label: "Run is called",
 			Control: fieldAs(420, func(gtx layout.Context) layout.Dimensions {
-				return u.lookEditor(gtx, "field:run-name", &f.RunName, "Build and run", true)
+				return u.lookEditor(gtx, "field:run-name", &f.RunName, kit.CmpOr(strings.TrimSpace(f.Run.Text()), "Build and run"), kit.FieldWords)
 			})})
 		u.serversItGet(gtx, p, kind)
 		line := core.AgentToolsLine(sp.Name)
@@ -104,7 +108,7 @@ func (u *SettingsView) AgentPage(gtx layout.Context, p *SpacePage) {
 	switch f.SpaceID {
 	case "":
 	case core.DraftSpaceID:
-		p.Text("agent-line:draft", "The full command line appears after creating "+sp.Name+" under Settings › "+sp.Name+" › Agent.")
+		p.Text("agent-line:draft", "The whole line a new agent runs shows here once "+sp.Name+" exists.")
 	default:
 		where := "on your Mac"
 		if sp.Sandbox.On() {
@@ -337,7 +341,7 @@ func (u *SettingsView) variablesTable(gtx layout.Context, p *SpacePage, kind cor
 	}
 	p.Heading("variables", "Variables", "")
 	if !sb.On() {
-		p.Text("variables:mac", "Agents on your Mac get your shell's variables; these reach agents in a sandbox.")
+		p.Text("variables:mac", "Agents on your Mac get your shell's variables. These reach agents in a sandbox.")
 		p.NewGroup()
 	}
 	for i := range sb.Env {
@@ -373,7 +377,7 @@ func (u *SettingsView) variablesTable(gtx layout.Context, p *SpacePage, kind cor
 							return u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "your Mac's, as your shell has it").Layout(gtx)
 						}
 						return fieldAs(320, func(gtx layout.Context) layout.Dimensions {
-							return u.lookEditor(gtx, "field:var-value:"+name, ed, "", true)
+							return u.lookEditor(gtx, "field:var-value:"+name, ed, "", kit.FieldCode)
 						})(gtx)
 					}),
 					kit.Hspace(8),
@@ -387,14 +391,6 @@ func (u *SettingsView) variablesTable(gtx layout.Context, p *SpacePage, kind cor
 			}
 			return u.Area("variable:"+name, func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, row) })(gtx)
 		}, key)
-	}
-	for _, l := range bentos {
-		name, value, _ := strings.Cut(l.Text, "=")
-		why := kit.CmpOr(l.Why, "bento's")
-		p.InGroup(u.Area("variable:"+name, func(gtx layout.Context) layout.Dimensions {
-			return u.LookRowView(gtx, LookRow{ID: "variable:" + name, Label: name, Mono: true, Line: "bento's: " + why,
-				Control: u.DimMono(value)})
-		}))
 	}
 	nameEd, valueEd := w.editor("var-new-name"), w.editor("var-new-value")
 	add := w.Click("btn:var-add")
@@ -418,12 +414,12 @@ func (u *SettingsView) variablesTable(gtx layout.Context, p *SpacePage, kind cor
 	}
 	p.InGroup(inGroupRow(labelColumn(
 		func(gtx layout.Context) layout.Dimensions {
-			return u.lookEditor(gtx, "field:var-new-name", nameEd, "NAME", true)
+			return u.lookEditor(gtx, "field:var-new-name", nameEd, "NAME", kit.FieldCode)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, fieldAs(320, func(gtx layout.Context) layout.Dimensions {
-					return u.lookEditor(gtx, "field:var-new-value", valueEd, oswords.Say("its value; empty: your Mac's"), true)
+					return u.lookEditor(gtx, "field:var-new-value", valueEd, oswords.Say("your Mac's"), kit.FieldCodeAsked)
 				})),
 				kit.Hspace(8),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -432,6 +428,20 @@ func (u *SettingsView) variablesTable(gtx layout.Context, p *SpacePage, kind cor
 			)
 		},
 	)), "sandbox.env.*")
+	if len(bentos) == 0 {
+		return
+	}
+	if !u.foldRow(gtx, p, "agent-variables", "bento's own", kit.Plural(len(bentos), "variable", "variables")+" agents get for bento's tools", theme.TextDim, nil) {
+		return
+	}
+	for _, l := range bentos {
+		name, value, _ := strings.Cut(l.Text, "=")
+		why := strings.TrimSuffix(kit.CmpOr(l.Why, "bento's"), ".")
+		p.InGroup(u.Area("variable:"+name, func(gtx layout.Context) layout.Dimensions {
+			return u.LookRowView(gtx, LookRow{ID: "variable:" + name, Label: name, Mono: true, Line: uiview.UpperFirst(why) + ".",
+				Control: u.DimMono(value)})
+		}))
+	}
 }
 
 func (u *SettingsView) serversItGet(gtx layout.Context, p *SpacePage, kind core.AgentKind) {
@@ -459,7 +469,7 @@ func (u *SettingsView) serversItGet(gtx layout.Context, p *SpacePage, kind core.
 			layout.Rigid(u.Area("agent-servers", u.PlainValue(what, len(servers) == 0))),
 			kit.Hspace(10),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.moreLink(gtx, link, "btn:agent-servers", "Tools and Permissions")
+				return u.moreLink(gtx, link, "btn:agent-servers", uiview.SpaceTabName(uiview.SpaceTabMCP))
 			}),
 		)
 	}})

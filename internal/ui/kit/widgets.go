@@ -29,6 +29,7 @@ func StyledLabel(th *theme.Theme, f font.Font, size unit.Sp, c color.NRGBA, s st
 	l.Font = f
 	l.Color = c
 	l.MaxLines = 1
+	l.NoLigatures = theme.IsMono(f)
 	return l
 }
 

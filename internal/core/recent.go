@@ -216,6 +216,7 @@ func (a *applier) reopenClosed(id ID) error {
 	if err != nil {
 		return err
 	}
+	defer a.keptBack(h, entry)
 	i := a.s.recentIndex(id)
 	tab := Tab{ID: entry.TabID, Title: entry.Title, Renamed: entry.Renamed}
 	parked := a.s.parked(id, a.now)

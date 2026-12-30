@@ -83,7 +83,7 @@ func (u *UI) MoveToastWords(pane core.Pane) MoveToastWords {
 		}
 		var all []string
 		if len(names) > 0 {
-			all = append(all, strings.Join(names, ", ")+"'s turn")
+			all = append(all, strings.Join(capped(names, 3), ", ")+"'s turn")
 		}
 		all = append(all, onYou...)
 		w.Foot = "Waits for " + strings.Join(all, ", ") + ": a worktree moves whole, so its files go once every agent in it stopped. Typing waits till then; Cancel stops it."
@@ -99,7 +99,7 @@ func (u *UI) MoveToastWords(pane core.Pane) MoveToastWords {
 		if pc.Cancelled && pc.Goes {
 			w.Title = core.MoveCancelledTitle(agent, to)
 		}
-		w.Foot = agent + " goes on on " + u.state.MoveFrom(*pc) + " as it was, and takes typing again."
+		w.Foot = agent + " stays on " + u.state.MoveFrom(*pc) + " as it was, and takes typing again."
 		switch {
 		case pc.RunsAgain:
 			w.Foot = core.MoveRunsAgainWords(agent, u.state.MoveFrom(*pc))
@@ -195,14 +195,14 @@ func (u *UI) MoveToast(gtx layout.Context, pane core.Pane) layout.Dimensions {
 	if linkDown && pane.ContinueNext != nil && goes[2].Clicked(gtx) {
 		u.sink.Push(core.TryMoveLink{PaneID: pane.ID})
 	}
-	mark, ink := u.Spinner(theme.Accent), theme.Text
+	mark := u.Spinner(theme.Accent)
 	switch {
 	case stopped && pc.Cancelled:
 		mark = uiview.SbIcon(u.SbIcons().Cross, theme.TextDim, 18)
 	case stopped:
-		mark, ink = uiview.SbIcon(u.SbIcons().Cross, settingsview.SbRed(), 18), settingsview.SbRed()
+		mark = uiview.SbIcon(u.SbIcons().Cross, settingsview.SbRed(), 18)
 	case nowState == core.MoveNowOwnerSilent:
-		mark = u.Label(theme.FontUIBold, theme.TextSize, uiview.SbAmber(), "•").Layout
+		mark = kit.WaitsDot
 	}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -213,7 +213,7 @@ func (u *UI) MoveToast(gtx layout.Context, pane core.Pane) layout.Dimensions {
 				}),
 				kit.Hspace(10),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUIBold, theme.TextSizeTitle, ink, w.Title)
+					l := u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, w.Title)
 					l.MaxLines = 2
 					return kit.LabelledBox("move-toast-title", l.Layout)(gtx)
 				}),
@@ -221,14 +221,14 @@ func (u *UI) MoveToast(gtx layout.Context, pane core.Pane) layout.Dimensions {
 					if began.IsZero() || stopped {
 						return layout.Dimensions{}
 					}
-					return kit.LabelledBox("move-toast-clock", u.Label(theme.FontMono, theme.TextSize, theme.Text, settingsview.ClockText(gtx.Now.Sub(began))).Layout)(gtx)
+					return kit.LabelledBox("move-toast-clock", u.Label(theme.Digits(theme.FontUI), theme.TextSize, theme.Text, settingsview.ClockText(gtx.Now.Sub(began))).Layout)(gtx)
 				}),
 			)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: 28, Top: 2, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, w.Sub)
-				l.MaxLines = 2
+				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, w.Sub)
+				l.MaxLines, l.LineHeightScale = 2, theme.Leading
 				return kit.LabelledBox("move-toast-sub", l.Layout)(gtx)
 			})
 		}),
@@ -254,15 +254,15 @@ func (u *UI) MoveToast(gtx layout.Context, pane core.Pane) layout.Dimensions {
 	children = append(children,
 		kit.Vspace(4),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, w.Foot)
-			l.MaxLines = 0
+			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, w.Foot)
+			l.MaxLines, l.LineHeightScale = 0, theme.Leading
 			return kit.LabelledBox("move-toast-foot", l.Layout)(gtx)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if len(waitsFor) == 0 {
 				return layout.Dimensions{}
 			}
-			return layout.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return toastButtons(gtx, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = 0
 				label := "Interrupt " + cmpOr(waitsFor[0].Name, string(core.AgentClaude))
 				if len(waitsFor) > 1 {
@@ -275,7 +275,7 @@ func (u *UI) MoveToast(gtx layout.Context, pane core.Pane) layout.Dimensions {
 			if !waits {
 				return layout.Dimensions{}
 			}
-			return layout.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return toastButtons(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X = 0
@@ -321,7 +321,7 @@ func (u *UI) MoveToast(gtx layout.Context, pane core.Pane) layout.Dimensions {
 			if len(btns) == 0 {
 				return layout.Dimensions{}
 			}
-			return layout.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return toastButtons(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, btns...)
 			})
 		}),
@@ -330,8 +330,8 @@ func (u *UI) MoveToast(gtx layout.Context, pane core.Pane) layout.Dimensions {
 				return layout.Dimensions{}
 			}
 			return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, core.MoveStopGoesOnWords(agentName))
-				l.MaxLines = 0
+				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, core.MoveStopGoesOnWords(agentName))
+				l.MaxLines, l.LineHeightScale = 0, theme.Leading
 				return kit.LabelledBox("move-toast-stop-move-line", l.Layout)(gtx)
 			})
 		}),
@@ -346,23 +346,32 @@ func (u *UI) MoveToast(gtx layout.Context, pane core.Pane) layout.Dimensions {
 			case u.grantWaits(newAg.PaneID):
 				id, label, primary = "move-toast-question", "Show the Question", true
 			}
-			return layout.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = 0
+			return toastButtons(gtx, func(gtx layout.Context) layout.Dimensions {
 				if !stopped || pc.Cancelled {
 					return u.BalloonButton(gtx, click, bid, id, label, primary)
 				}
 				fl := core.FeedbackFailure{Kind: core.FailureMove, Sentence: w.Title, Output: w.Foot}
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.FeedbackAbout(gtx, "move:"+string(pane.ID), fl) }),
+					kit.Hspace(8),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return u.BalloonButton(gtx, click, bid, id, label, primary)
 					}),
-					kit.Hspace(8),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.FeedbackAbout(gtx, "move:"+string(pane.ID), fl) }),
 				)
 			})
 		}),
 	)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+func toastButtons(gtx layout.Context, buttons layout.Widget) layout.Dimensions {
+	return layout.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min = image.Point{}
+			return buttons(gtx)
+		})
+	})
 }
 
 func (u *UI) startStepCounted(st core.StartStep, newPane core.ID) core.StartStep {

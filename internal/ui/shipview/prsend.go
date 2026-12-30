@@ -10,7 +10,6 @@ import (
 
 	"gioui.org/io/event"
 	"gioui.org/io/key"
-	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -244,7 +243,7 @@ func (u *ShipView) PrSendGo(wt core.ID, ps *uiview.PrSend) bool {
 		u.Sink().Push(core.NewTab{WorktreeID: wt, Kind: core.PaneAgent, Prompt: text})
 	} else {
 		sent.Agent = t.Agent
-		q := core.QueuePrompt{AgentID: t.Agent, Text: text, At: u.Now(), Now: u.SendMode() == core.SendNow}
+		q := core.QueuePrompt{AgentID: t.Agent, Text: text, At: u.Now(), Now: u.SendMode() == core.SendNow, Bentos: ps.From.One}
 		if !ps.From.One {
 			q.PR = ps.From.Number
 		}
@@ -271,7 +270,7 @@ func (u *ShipView) UnsendPR(wt core.ID, send uiview.PrSent) (undone, copied bool
 	if i < 0 || ag.Outbox[i].Delivering {
 		return false, false
 	}
-	u.Sink().Push(core.RemoveOutboxItem{AgentID: ag.ID, ItemID: ag.Outbox[i].ID})
+	u.Sink().Push(core.RemoveOutboxItem{AgentID: ag.ID, ItemID: ag.Outbox[i].ID, Unsent: true})
 	if send.Answered {
 		u.Sink().Push(core.UnhandlePR{WorktreeID: wt, Was: send.Was})
 	}
@@ -330,18 +329,7 @@ func (u *ShipView) PrSendButton(gtx layout.Context, wt core.Worktree, ps *uiview
 	if !t.NewAgent {
 		return u.SplitChordButton(gtx, &ps.Send, &ps.SendArrow, &ps.SendMenu, id, u.TargetLead(t), label, u.Hint(keymap.ShipApprove), items)
 	}
-	ps.SendMenu.Area.Activation = pointer.ButtonPrimary
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.ChordButton(gtx, &ps.Send, id, label, u.Hint(keymap.ShipApprove), true)
-		}),
-		kit.Hspace(2),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return ps.SendMenu.Layout(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.IconButton(gtx, &ps.SendArrow, id+"-menu", u.Icons().Dropdown, ps.SendMenu.Area.Active(), 24)
-			}, items)
-		}),
-	)
+	return u.SplitWith(gtx, uiview.Split{Main: &ps.Send, Arrow: &ps.SendArrow, Menu: &ps.SendMenu, ID: id, Label: label, Hint: u.Hint(keymap.ShipApprove), Primary: true, Items: items})
 }
 
 func (u *ShipView) prSendKeys(gtx layout.Context, wt core.ID, ps *uiview.PrSend, folds bool) {
@@ -683,7 +671,7 @@ func (u *ShipView) prSendUnread(gtx layout.Context, wt core.ID, ps *uiview.PrSen
 				return layout.Dimensions{}
 			}
 			return layout.Inset{Left: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.LinkSized(gtx, signIn, "pr-send:sign-in", u.signInLabel(wt), theme.TextSizeSmall)
+				return u.LinkSized(gtx, signIn, "pr-send:sign-in", u.SignInLabelOf(wt), theme.TextSizeSmall)
 			})
 		}),
 	)
@@ -755,13 +743,12 @@ func (u *ShipView) prSendPostRow(gtx layout.Context, wt core.Worktree, ps *uivie
 				layout.Rigid(head),
 				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, " on ").Layout),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					text := where
+					ago := ""
 					if s := uiview.Ago(gtx.Now, p.At); s != "" && !p.At.IsZero() {
-						text += " · " + s
+						ago = " · " + s
 					}
-					l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, text)
-					l.MaxLines = 1
-					return u.Area(id, l.Layout)(gtx)
+					return u.Area(id, kit.OneLine(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, where),
+						u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, ago)))(gtx)
 				}),
 				layout.Rigid(note),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {

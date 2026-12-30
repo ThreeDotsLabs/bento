@@ -91,7 +91,7 @@ func (a *App) convSizeFound(ctx context.Context, c convAt) (int64, bool, error) 
 	var most int64
 	found := false
 	if c.remEnv.ID != "" {
-		api, release, err := a.remEnvAPIWithin(ctx, c.remEnv)
+		api, release, err := a.remEnvAPIWithin(ctx, c.remEnv, a.remEnvAPI)
 		if err != nil {
 			return 0, false, err
 		}
@@ -158,10 +158,10 @@ func (a *App) targetRuns(ctx context.Context, wt core.Worktree, o stopOwner, oth
 		return listed != "" && (at == wt.Path || at == expandHome(a.Files, wt.Path))
 	}
 	if h, ok := a.State.RemEnv(wt.RemEnv); ok {
-		if a.reachKnownDown(h.ID) {
+		if a.reachTold(h.ID) {
 			return false, errors.New(h.Name + " isn't reached")
 		}
-		got, release, err := a.remEnvAPIWithin(ctx, h)
+		got, release, err := a.remEnvAPIWithin(ctx, h, a.remEnvAPI)
 		if err != nil {
 			return false, err
 		}

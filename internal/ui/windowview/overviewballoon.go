@@ -146,16 +146,19 @@ func (b *ovBalloons) notice(u *WindowView, n ovBalloonNote) {
 }
 
 func (b *ovBalloons) pinNewest(u *WindowView, v *OverviewView) {
+	if pick := b.toPin(); pick != nil {
+		b.togglePin(u, pick)
+	}
+}
+
+func (b *ovBalloons) toPin() *ovBalloon {
 	var pick *ovBalloon
 	for _, x := range b.Shown {
 		if x.kind == ovSent && (pick == nil || x.hovered) {
 			pick = x
 		}
 	}
-	if pick == nil {
-		return
-	}
-	b.togglePin(u, pick)
+	return pick
 }
 
 func (b *ovBalloons) togglePin(u *WindowView, x *ovBalloon) {
@@ -536,17 +539,21 @@ func shipBalloonWords(u *WindowView, c core.ApprovalCard, since time.Duration) (
 func (b *ovBalloons) shipSteps(u *WindowView, gtx layout.Context, c core.ApprovalCard) layout.Dimensions {
 	var rows []layout.FlexChild
 	for _, it := range c.Items {
-		if !it.Kind.Ships() || it.Off {
+		if !it.Kind.Ships() || it.Off || it.LeavesOpen() {
 			continue
 		}
-		mark, ink, words := "·", theme.TextFaint, uiview.ShipStepName(it)
+		state, words := kit.StepToCome.Name(), uiview.ShipStepName(it)
+		mark := u.StepMarkOn(theme.TextSizeNote, kit.StepToCome)
 		switch it.Result {
 		case core.ResultDone:
-			mark, ink, words = "✓", theme.StatusColor(core.Done), uiview.ShipDone(it)
+			state, words = kit.StepDone.Name(), uiview.ShipDone(it)
+			mark = u.StepMarkOn(theme.TextSizeNote, kit.StepDone)
 		case core.ResultRunning:
-			mark, ink, words = "●", theme.StatusColor(core.Working), strings.TrimSuffix(uiview.ShipRunning(it), "…")
+			state, words = "running", strings.TrimSuffix(uiview.ShipRunning(it), "…")
+			mark = u.OnLine(theme.TextSizeNote, kit.StepMarkSize, u.Loader(theme.StatusColor(core.Working), kit.LoaderSize{Box: kit.StepMarkSize, Text: theme.TextSizeNote}))
 		case core.ResultFailed:
-			mark, ink, words = "✕", theme.StatusColor(core.Blocked), uiview.ShipStepName(it)+" did not happen"
+			state, words = kit.StepFailed.Name(), uiview.ShipStepName(it)+" did not happen"
+			mark = u.StepMarkOn(theme.TextSizeNote, kit.StepFailed)
 		}
 		text := theme.Text
 		if it.Result == core.ResultPending {
@@ -558,13 +565,13 @@ func (b *ovBalloons) shipSteps(u *WindowView, gtx layout.Context, c core.Approva
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.X = gtx.Dp(16)
-					return u.Label(theme.FontUIMedium, theme.TextSizeNote, ink, mark).Layout(gtx)
+					gtx.Constraints.Min.X = gtx.Dp(19)
+					return mark(gtx)
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					l := u.Label(theme.FontUI, theme.TextSizeNote, text, words)
 					l.MaxLines = 1
-					return u.Area("overview-ship-step:"+mark+" "+words, l.Layout)(gtx)
+					return u.Area("overview-ship-step:"+state+":"+words, l.Layout)(gtx)
 				}),
 			)
 		}))

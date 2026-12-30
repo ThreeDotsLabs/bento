@@ -607,7 +607,7 @@ func (u *SettingsView) addTestRow() layout.FlexChild {
 				if !ok {
 					return layout.Dimensions{}
 				}
-				return u.testOutputBox(gtx, "account-test:draft", "draft", t, false)
+				return u.testOutputBox(gtx, "account-test:draft", "draft", t)
 			}),
 		)
 	})
@@ -815,7 +815,7 @@ func (u *SettingsView) addGatewayBody() []layout.FlexChild {
 		body = append(body, kit.Vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Top: 1, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.WarningTriangle(gtx, gtx.Dp(13)) })
+					return layout.Inset{Top: 1, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.FailMark(gtx, gtx.Dp(13)) })
 				}),
 				layout.Flexed(1, u.detailNoteInk("Through a gateway Claude Code has no plan limits to show, and Remote Control and claude.ai connectors don't work. bento shows what your agents spent.", uiview.SbAmber())),
 			)
@@ -978,6 +978,7 @@ func (u *SettingsView) modelCombo(gtx layout.Context, c *kit.Combo, ids []string
 }
 
 func (u *SettingsView) modelRow(name, id string, c *kit.Combo) layout.Widget {
+	c.HintWords = true
 	return func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -999,6 +1000,7 @@ func (u *SettingsView) moreRows(gtx layout.Context, f *modelForm, id string, ids
 		}
 	}
 	add := &f.add
+	add.HintWords = true
 	u.modelCombo(gtx, add, ids, byID, got, codex)
 	if add.Picked {
 		f.addMore(strings.TrimSpace(add.Ed.Text()), byID)

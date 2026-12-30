@@ -1,6 +1,7 @@
 package search
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -27,35 +28,43 @@ const (
 	SearchLink
 	SearchSetting
 	SearchCommit
+	SearchHost
 )
 
 type SearchItem struct {
-	Kind     SearchKind
-	Id       string
-	Title    string
-	Detail   string
-	Cmd      core.Command
-	Action   keymap.Action
-	Sentence string
-	Setting  *core.SettingChange
-	Steps    []core.TypedStep
-	Runs     []func()
-	Lines    []CommandLine
-	Ask      *AgentAsk
-	Names    []CommandName
-	Task     string
-	Agent    *AskedAgent
-	Counts   []StatusCount
-	Score    int
-	Whole    bool
-	About    string
-	Partial  bool
-	Covers   keymap.Action
-	InView   bool
-	Of       keymap.Action
-	Ticked   bool
-	Off      bool
-	Why      string
+	Kind       SearchKind
+	Id         string
+	Title      string
+	Right      string
+	Detail     string
+	Keys       string
+	Cmd        core.Command
+	Action     keymap.Action
+	Sentence   string
+	Does       string
+	Setting    *core.SettingChange
+	Steps      []core.TypedStep
+	Runs       []func()
+	Lines      []CommandLine
+	Ask        *AgentAsk
+	Names      []CommandName
+	Task       string
+	Uses, Said []CommandName
+	Files      string
+	Opens      string
+	Agent      *AskedAgent
+	Counts     []StatusCount
+	Score      int
+	Whole      bool
+	About      string
+	Partial    bool
+	Covers     keymap.Action
+	InView     bool
+	Of         keymap.Action
+	Ticked     bool
+	Name       string
+	Off        bool
+	Why        string
 }
 
 func (u *Search) SearchIndex() []SearchItem {
@@ -96,26 +105,26 @@ func (u *Search) SearchIndex() []SearchItem {
 		if info.ID == keymap.SpaceSettingsInSpaces {
 			continue
 		}
-		it := SearchItem{Kind: SearchAction, Id: "action:" + string(info.ID), Title: info.Label, Detail: km.Hint(info.ID), Action: info.ID}
+		it := SearchItem{Kind: SearchAction, Id: "action:" + string(info.ID), Title: info.Label, Keys: km.Hint(info.ID), Action: info.ID}
 		if named[info.Label] > 1 {
 			it.About = info.Group
-			it.Detail = strings.TrimSpace(info.Group + "  " + it.Detail)
+			it.Detail = info.Group
 		}
 		if sp, ok := u.State().Space(u.State().ActiveSpaceID); ok && info.ID == keymap.SpaceSettings {
 			it.Title = uiview.SpaceSettingsName(sp) + "…"
 		}
 		if why := u.ActionWhy(info.ID); why != "" {
-			it.Detail, it.Off, it.Why = why, true, why
+			it.Detail, it.Keys, it.Off, it.Why = why, "", true, why
 		}
 		if info.ID == keymap.SetUpWithConcierge {
 			if why := u.SetUpWhy(); why != "" {
-				it.Detail = why
+				it.Detail, it.Keys = why, ""
 			}
 		}
 		if info.ID == keymap.NewAgentTab {
 			sp, _ := u.State().Space(u.State().ActiveSpaceID)
 			it.Title = u.NewAgentTabLabel(sp)
-			it.Detail = strings.TrimSpace(info.Label + " · the space's agent " + km.Hint(info.ID))
+			it.Detail = info.Label + " · the space's agent"
 		}
 		items = append(items, it)
 	}
@@ -176,9 +185,12 @@ func SearchRank(items []SearchItem, query string) []SearchItem {
 			continue
 		}
 		s, ok := kit.MatchScore(strings.ToLower(it.Title), q)
+		if !ok && it.Name != "" {
+			s, ok = kit.MatchScore(strings.ToLower(it.Name), q)
+		}
 		it.Whole = ok
 		if !ok {
-			s2, ok2 := kit.MatchScore(strings.ToLower(it.Detail), q)
+			s2, ok2 := kit.MatchScore(strings.ToLower(strings.TrimSpace(it.Detail+"  "+it.Keys)), q)
 			s, ok = s2/2, ok2
 		}
 		loose := !ok
@@ -214,6 +226,39 @@ func SearchRank(items []SearchItem, query string) []SearchItem {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score })
 	return out
+}
+
+func Named(items []SearchItem, query string) int {
+	i := slices.IndexFunc(items, func(it SearchItem) bool { return isNamed(it.Title, query) })
+	if i < 0 {
+		i = slices.IndexFunc(items, func(it SearchItem) bool { return isNamed(it.Name, query) })
+	}
+	return i
+}
+
+func isNamed(name, query string) bool {
+	plain := func(s string) string { return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "…")) }
+	return plain(query) != "" && strings.EqualFold(plain(name), plain(query))
+}
+
+func StartsAsAction(items []SearchItem, query string) (SearchItem, bool) {
+	q := strings.ToLower(strings.TrimSpace(query))
+	var best SearchItem
+	for _, it := range items {
+		name := actionName(it)
+		if it.Kind == SearchAction && it.Action != "" && strings.Contains(name, " ") && strings.HasPrefix(q, name+" ") && len(name) > len(actionName(best)) {
+			best = it
+		}
+	}
+	return best, best.Id != ""
+}
+
+func CutsTheName(list, action SearchItem) bool {
+	return list.Id == "command:not-run" && strings.Contains(actionName(action), " and ")
+}
+
+func actionName(it SearchItem) string {
+	return strings.ToLower(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(it.Title), "…")))
 }
 
 var SearchAround = map[string]bool{

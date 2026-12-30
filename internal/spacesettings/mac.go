@@ -179,7 +179,7 @@ func ParseGitHubReads(text string) ([]core.GitHubGrantRow, error) {
 		if repo == "" {
 			return nil, fmt.Errorf("mac.github-reads row %d has no repo", i+1)
 		}
-		if repo != core.EveryOtherRepo && repo != core.SearchesRow {
+		if !(core.GitHubGrantRow{Repo: repo}).EveryOther() && repo != core.SearchesRow {
 			owner, name, ok := strings.Cut(repo, "/")
 			if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
 				return nil, fmt.Errorf("mac.github-reads row %d: %q is no repository: owner/name, owner/*, * or searches", i+1, repo)
@@ -218,23 +218,31 @@ func areaWords() string {
 	return strings.Join(out, ", ")
 }
 
+func repoRowWords(repo string) string {
+	switch repo {
+	case core.EveryOtherRepo:
+		return "every other repo"
+	case core.EveryOtherPublic:
+		return "every other public repo"
+	case core.EveryOtherPrivate:
+		return "every other private repo"
+	case core.SearchesRow:
+		return "searches across GitHub"
+	}
+	return core.RepoWords(repo)
+}
+
 func githubReadsWords(text string) string {
 	rows, err := ParseGitHubReads(text)
 	if err != nil {
 		return text
 	}
 	if len(rows) == 0 {
-		return "every area asks"
+		return "this space's repos and public ones without asking, others ask"
 	}
 	parts := make([]string, 0, len(rows))
 	for _, r := range rows {
-		name := r.Repo
-		switch name {
-		case core.EveryOtherRepo:
-			name = "every other repo"
-		case core.SearchesRow:
-			name = "searches across GitHub"
-		}
+		name := repoRowWords(r.Repo)
 		var yes, no []string
 		for _, a := range core.GitHubAreas {
 			switch r.Areas[a] {

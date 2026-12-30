@@ -371,7 +371,7 @@ func (a *App) bringMemoryFromRemEnv(ctx context.Context, h core.RemEnv, c remEnv
 	if err != nil {
 		return err
 	}
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		return err
 	}
@@ -385,13 +385,46 @@ func (a *App) bringMemoryFromRemEnv(ctx context.Context, h core.RemEnv, c remEnv
 }
 
 func (a *App) sameThere(ctx context.Context, api remoteFiles, m *macFolder, p, mac string) (bool, error) {
-	there, err := readRemote(ctx, api, p)
+	f, err := m.Open(mac)
 	if err != nil {
 		return false, err
 	}
-	here, err := m.ReadFile(mac)
-	if err != nil {
-		return false, err
+	defer f.Close()
+	var here []byte
+	var at int64
+	for {
+		there, total, err := api.ReadFileAt(ctx, p, at)
+		if err != nil {
+			return false, err
+		}
+		heardFrom(ctx)
+		if cap(here) < len(there) {
+			here = make([]byte, len(there))
+		}
+		here = here[:len(there)]
+		if _, err := io.ReadFull(f, here); errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
+		if !bytes.Equal(there, here) {
+			return false, nil
+		}
+		at += int64(len(there))
+		if len(there) == 0 || at >= total {
+			return macEnded(f)
+		}
 	}
-	return sha256.Sum256(there) == sha256.Sum256(here), nil
+}
+
+func macEnded(f io.Reader) (bool, error) {
+	var one [1]byte
+	n, err := f.Read(one[:])
+	if n > 0 {
+		return false, nil
+	}
+	if errors.Is(err, io.EOF) {
+		return true, nil
+	}
+	return false, err
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/lang"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -124,18 +125,17 @@ func (u *SettingsView) formatSaveRows(b *PageRows, f *uiview.EditorSettingsForm)
 		if open {
 			ic = u.Icons().Expanded
 		}
-		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.Ringed(gtx, &fs.fold, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
-					return fs.fold.Layout(gtx, u.Area("settings:editor-format-fold", func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return uiview.SmallIcon(gtx, ic, theme.IconChevron) }),
-							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.Accent, "Choose Languages ("+strconv.Itoa(len(order))+")").Layout))
-					}))
-				})
-			}),
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, keymap.Spell(" · when you press ⌘S, close or leave the file, and before Commit and Push")).Layout),
-		)
+		fold := func(gtx layout.Context) layout.Dimensions {
+			return u.Ringed(gtx, &fs.fold, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
+				return fs.fold.Layout(gtx, u.Area("settings:editor-format-fold", func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return uiview.SmallIcon(gtx, ic, theme.IconChevron) }),
+						kit.Hspace(4),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.Accent, "Choose Languages ("+strconv.Itoa(len(order))+")").Layout))
+				}))
+			})
+		}
+		return stacked(4, u.NoteColour(keymap.Spell("When you press ⌘S, close or leave the file, and before Commit and Push."), theme.TextDim), fold)(gtx)
 	}
 	b.Row(LookRow{ID: "settings:editor-format", Label: "Format on save", Says: says, LineW: toggle},
 		"Formats a file with its language server's formatter when it is saved; not while you pause typing.")
@@ -154,14 +154,14 @@ func (u *SettingsView) formatSaveRows(b *PageRows, f *uiview.EditorSettingsForm)
 		row := LookRow{ID: id, Label: lang.GroupName(fl.l), Named: label, Indent: true}
 		switch {
 		case said && formatter == "":
-			row.Grey = lang.TitleOf(fl.l.Server) + " doesn't format " + lang.GroupName(fl.l) + " files"
+			row.Grey = lang.TitleOf(fl.l.Server) + " doesn't format " + lang.GroupName(fl.l) + " files."
 		default:
-			row.Sub = strings.TrimPrefix(formatter+", through ", ", through ") + lang.TitleOf(fl.l.Server)
+			row.Line = strings.TrimPrefix(formatter+", through ", ", through ") + lang.TitleOf(fl.l.Server) + "."
 			if len(fl.spaces) > 0 {
-				row.Sub += " · in " + strings.Join(fl.spaces, ", ")
+				row.Line += " Used in " + strings.Join(fl.spaces, ", ") + "."
 			}
+			row.Line = strings.TrimSpace(row.Line + " " + lang.FormatterNoteOf(fl.l.Server))
 			row.Control = u.boolSwitch(id, v)
-			row.Line = lang.FormatterNoteOf(fl.l.Server)
 		}
 		b.Row(u.macRow("editor.format_on_save."+fl.l.ID, row), appsettings.FormatRowHelp(fl.l))
 	}

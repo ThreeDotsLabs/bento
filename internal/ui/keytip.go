@@ -1,7 +1,7 @@
 package ui
 
 import (
-	"time"
+	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -14,31 +14,20 @@ func (u *UI) maybeKeyTip(a keymap.Action) {
 	if !keytally.Tip(u.keys.Tally(), a, m) {
 		return
 	}
-	if err := u.keys.Change(func(t *keytally.Tally) { keytally.Tipped(t, a, u.now) }); err != nil {
-		u.keysErr = err
-	}
-	u.sink.Push(core.AddNotice{Notice: keyTipNotice(km, a, u.now)})
+	u.offerKeyTip(km, a)
 }
 
 func (u *UI) keyTipCovered() bool {
-	if u.Modal() != "" || u.state.DemoPlaying {
-		return true
-	}
-	for _, n := range u.state.Notices {
-		if !n.Hidden {
-			return true
-		}
-	}
-	return false
+	return u.Modal() != "" || u.state.DemoPlaying || u.balloonUp(core.SuggestKeyTip)
 }
 
-func keyTipNotice(km keymap.Keymap, a keymap.Action, now time.Time) core.Notice {
+func keyTipNotice(km keymap.Keymap, a keymap.Action) core.Notice {
 	info, _ := keymap.Lookup(a)
-	n := core.Notice{Kind: core.KeyTipNotice, Info: true, Until: now.Add(core.KeyTipFor),
-		Title:   info.Label + " is " + km.Hint(a),
-		Actions: []core.NoticeAction{{Label: "Turn Off Key Tips", Cmd: core.SetKeyTips{On: false, FromTip: true}}}}
+	n := core.Notice{Kind: core.KeyTipNotice, Info: true, Line: core.NoticeLinePlain,
+		Title:   "Next time, press " + km.Hint(a) + " for " + strings.TrimSuffix(info.Label, "…"),
+		Actions: []core.NoticeAction{{Label: "Turn Off Key Tips", InDots: true, Cmd: core.SetKeyTips{On: false, FromTip: true}}}}
 	if k := km.Hint(keymap.KeyboardShortcuts); k != "" {
-		n.Body = "See all shortcuts anytime: " + k
+		n.Body = k + " lists every key"
 	}
 	return n
 }

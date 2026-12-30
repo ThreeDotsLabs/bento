@@ -26,6 +26,8 @@ func BusyKeys(c Command) []string {
 		return []string{fmt.Sprintf("create-pr:%s", c.WorktreeID)}
 	case RequestCommit:
 		return []string{fmt.Sprintf("commit:%s", c.WorktreeID)}
+	case CommitTyped:
+		return BusyKeys(RequestCommit{WorktreeID: c.WorktreeID})
 	case ConfirmPush:
 		return []string{PushBusyKey(c.WorktreeID)}
 	case RefreshWorktrees:

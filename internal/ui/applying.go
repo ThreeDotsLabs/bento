@@ -175,6 +175,9 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 		}
 		if holds {
 			detail = waitWords
+			if len(card.Items) == 1 {
+				detail = strings.TrimPrefix(waitWords, u.CardTitle(card)+" · ")
+			}
 		}
 	case core.ResultPending:
 		glyph, glyphInk, titleInk = u.icons.Todo, theme.TextFaint, theme.TextDim
@@ -267,7 +270,7 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 				if took == "" {
 					return layout.Dimensions{}
 				}
-				return layout.Inset{Left: 8}.Layout(gtx, u.Area(id+":took", u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, took).Layout))
+				return layout.Inset{Left: 8}.Layout(gtx, u.Area(id+":took", u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, took).Layout))
 			}),
 		)
 	}
@@ -320,16 +323,16 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 	if waits {
 		under = append(under, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				links := []layout.FlexChild{}
+				buttons := []layout.FlexChild{}
 				if engine != "" {
-					links = append(links, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.LinkSized(gtx, &r.Engine, id+":start-engine", "Start "+engine, theme.TextSizeSmall)
+					buttons = append(buttons, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.SmallButton(gtx, &r.Engine, id+":start-engine", "Start "+engine, false)
 					}), kit.Hspace(theme.Pad))
 				}
-				links = append(links, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.LinkSized(gtx, &r.Again, id+":try-again", "Try Again", theme.TextSizeSmall)
+				buttons = append(buttons, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.SmallButton(gtx, &r.Again, id+":try-again", "Try Again", false)
 				}))
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, links...)
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, buttons...)
 			})
 		}))
 	}
@@ -351,10 +354,10 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 						links = append(links, kit.Hspace(theme.Pad))
 					}
 					links = append(links, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.LinkSized(gtx, &r.Retry, id+":retry", "Retry From Here", theme.TextSizeSmall)
+						return u.SmallButton(gtx, &r.Retry, id+":retry", "Retry From Here", false)
 					}))
 				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, links...)
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, links...)
 			})
 		}))
 	}
@@ -380,9 +383,9 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 	}
 	if output != "" {
 		open := r.OutputOpen != nil && *r.OutputOpen
-		label := "▸ Show output"
+		label := "Show the Whole Log"
 		if open {
-			label = "▾ Hide output"
+			label = "Hide the Log"
 		}
 		under = append(under, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -490,7 +493,7 @@ func (u *UI) rowStatus(gtx layout.Context, c *widget.Clickable) layout.Dimension
 					layout.Rigid(u.Loader(theme.StatusColor(core.Working), uiview.LoaderSmall)),
 					kit.Hspace(theme.PadSmall),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text)
+						l := u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, text)
 						l.MaxLines = 1
 						return u.Area("status:applying:text", l.Layout)(gtx)
 					}),
@@ -527,7 +530,7 @@ func (u *UI) ApplyingLine(gtx layout.Context, card core.ApprovalCard) layout.Dim
 				layout.Rigid(u.Loader(theme.Accent, uiview.LoaderRegular)),
 				kit.Hspace(8),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, text)
+					l := u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.Text, text)
 					l.MaxLines = 1
 					return u.Area(id, l.Layout)(gtx)
 				}),

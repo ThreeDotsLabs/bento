@@ -16,7 +16,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
-const moveIntoRows = 4
+const moveIntoRows = 6
 
 func (u *UI) openMoveInto(wt core.Worktree, only []string) {
 	u.openMoveChanges(wt, only)
@@ -115,7 +115,7 @@ func (u *UI) moveIntoForm(gtx layout.Context, d *dialogState, src core.Worktree,
 	}
 	u.moveIntoKeys(gtx, f, targets)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(kit.LabelledBox("move:into-label", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Into").Layout)),
+		layout.Rigid(kit.LabelledBox("move:into-label", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Into").Layout)),
 		kit.Vspace(4),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if len(targets) == 0 {
@@ -135,8 +135,8 @@ func (u *UI) moveIntoForm(gtx layout.Context, d *dialogState, src core.Worktree,
 			if text == "" {
 				return layout.Dimensions{}
 			}
-			l := u.Label(theme.FontUI, theme.TextSizeSmall, ink, text)
-			l.MaxLines = 0
+			l := u.Label(theme.FontUI, theme.TextSizeNote, ink, text)
+			l.MaxLines, l.LineHeightScale = 0, theme.Leading
 			return layout.Inset{Top: 6}.Layout(gtx, kit.LabelledBox("move:into-note", l.Layout))
 		}),
 	)
@@ -216,14 +216,17 @@ func (u *UI) moveTargetRow(gtx layout.Context, f *moveForm, wt core.Worktree) la
 				kit.Hspace(theme.Pad),
 				layout.Rigid(u.DotWidget(status, words == "no agent")),
 				kit.Hspace(theme.PadSmall),
-				layout.Rigid(kit.LabelledBox("move-into-agent:"+wt.DisplayName(), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, words).Layout)),
+				layout.Rigid(kit.LabelledBox("move-into-agent:"+wt.DisplayName(), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, words).Layout)),
 			)
 		})
 	})
 }
 
 func (u *UI) MoveIntoFilesItem(id string, wt core.Worktree, paths []string) menus.MenuItem {
-	item := menus.MenuItem{Id: id, Label: "Move to Another Worktree…", Disabled: len(paths) == 0, Action: func() { u.openMoveInto(wt, paths) }}
+	item := menus.MenuItem{Id: id, Label: "Move to Another Worktree…", Action: func() { u.openMoveInto(wt, paths) }}
+	if len(paths) == 0 {
+		item = item.Unless("no files")
+	}
 	u.moveIntoOff(&item, wt)
 	return item
 }

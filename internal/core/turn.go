@@ -60,6 +60,18 @@ func (s *State) TurnOf(ag *Agent) Turn {
 	if r, ok := s.mcpRequestOf(ag.PaneID); ok {
 		return Turn{Kind: TurnAsk, Read: true, Since: r.At}
 	}
+	if _, since, ok := s.TaskStopped(ag); ok {
+		return Turn{Kind: TurnAsk, Since: since}
+	}
+	if _, ok := s.RefusedTurn(ag); ok {
+		return Turn{Kind: TurnAsk, Since: ag.Refused.At}
+	}
+	if s.TaskHeld(ag) {
+		return Turn{Kind: TurnAsk, Since: ag.HeldFrom()}
+	}
+	if since, ok := s.KeptNeedsUser(ag); ok {
+		return Turn{Kind: TurnAsk, Since: since}
+	}
 	if ag.ResultAt.IsZero() {
 		return Turn{}
 	}
@@ -286,6 +298,9 @@ func (a *applier) doneWith(ag *Agent) {
 }
 
 func (a *applier) noteTurn(ag *Agent, to Status) {
+	if to != Idle {
+		ag.TaskTaken = nil
+	}
 	switch {
 	case to == ag.Status:
 	case to == Done, to == Interrupted:
@@ -321,8 +336,11 @@ func noteOthersPrompt(ag *Agent, it OutboxItem) {
 
 func takeOthersPrompt(ag *Agent, prompt string) bool {
 	prompt = strings.TrimSpace(prompt)
-	i := slices.Index(ag.OthersPrompts, prompt)
-	if prompt == "" || i < 0 {
+	if prompt == "" {
+		return false
+	}
+	i := slices.IndexFunc(ag.OthersPrompts, func(o string) bool { return SamePrompt(o, prompt) })
+	if i < 0 {
 		return false
 	}
 	ag.OthersPrompts = slices.Delete(ag.OthersPrompts, i, i+1)

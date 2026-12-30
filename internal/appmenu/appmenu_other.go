@@ -36,6 +36,12 @@ func addShareFeedback() {}
 
 func addWhatsNew() {}
 
+func addDocs() {}
+
+func addInstallCommand() {}
+
+func showInstallCommand(bool) {}
+
 func setShareFeedback(string) {}
 
 func addStar() {}
@@ -43,3 +49,7 @@ func addStar() {}
 func addSecure() {}
 
 func setSecure(bool, bool, string) {}
+
+func addAwake(string) {}
+
+func setAwake(bool) {}

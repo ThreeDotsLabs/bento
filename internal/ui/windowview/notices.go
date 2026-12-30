@@ -7,6 +7,7 @@ const (
 	NoticeWideWidth   unit.Dp = 460
 	NoticeWidestWidth unit.Dp = 540
 	NoticeUpdateWidth unit.Dp = 600
+	NoticeGroupWidth  unit.Dp = 600
 	NoticeGap         unit.Dp = 8
 	NoticeEdge        unit.Dp = 12
 	CornerEdge        unit.Dp = 18

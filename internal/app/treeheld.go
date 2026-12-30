@@ -4,8 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
-	"strconv"
-	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
 )
@@ -107,8 +105,8 @@ func moveOutTo(fsys files.FS, r files.Root, name, dir string) (string, error) {
 	if _, err := r.Lstat(name); err != nil {
 		return "", err
 	}
-	dir = filepath.Join(dir, strconv.FormatInt(time.Now().UnixNano(), 36))
-	if err := fsys.MkdirAll(dir, 0o700); err != nil {
+	dir, err := trashFolder(fsys, dir)
+	if err != nil {
 		return "", err
 	}
 	to := filepath.Join(dir, filepath.Base(name))

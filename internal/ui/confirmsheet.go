@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"image"
 	"image/color"
+	"path"
 	"slices"
 	"strconv"
+	"strings"
 
 	"gioui.org/font"
 	"gioui.org/io/event"
@@ -15,7 +17,6 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
-	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -28,8 +29,6 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-const confirmSheetTop = asksheet.SheetTop
-
 const confirmSheetWidth unit.Dp = 560
 
 func (d *dialogState) sheetConfirm() bool {
@@ -41,14 +40,23 @@ func (d *dialogState) sheetSpec() uiview.ConfirmSpec {
 		return d.move.Sheet()
 	}
 	c := d.confirm
+	if c.Live != nil {
+		c.Rows = c.Live()
+	}
 	if c.Reword != nil {
 		words := c.Reword(d.tickedOn())
+		if w, ok := words[uiview.ConfirmMessageRow]; ok {
+			c.Message = w.What
+		}
 		c.Rows = slices.Clone(c.Rows)
 		for i := range c.Rows {
 			if w, ok := words[c.Rows[i].Id]; ok {
 				c.Rows[i].Name, c.Rows[i].What = w.Name, w.What
 				if w.Kind != "" {
 					c.Rows[i].Kind = w.Kind
+				}
+				if w.Cells != nil {
+					c.Rows[i].Cells = w.Cells
 				}
 			}
 		}
@@ -57,6 +65,9 @@ func (d *dialogState) sheetSpec() uiview.ConfirmSpec {
 }
 
 func (u *UI) updateConfirmChoice(gtx layout.Context, d *dialogState) bool {
+	if d.more.Clicked(gtx) {
+		d.details = !d.details
+	}
 	if d.confirm.LinkDo != nil && d.link.Clicked(gtx) {
 		do := d.confirm.LinkDo
 		u.CloseDialog()
@@ -157,17 +168,30 @@ func (d *dialogState) confirmTicked(c uiview.ConfirmSpec) (n int, loses bool) {
 	return n, loses
 }
 
-func (d *dialogState) confirmRed(c uiview.ConfirmSpec) bool {
+type loss uint8
+
+const (
+	losesNothing loss = iota
+	losesForNow
+	losesForGood
+)
+
+func (d *dialogState) confirmLoses(c uiview.ConfirmSpec) loss {
+	if c.Restores {
+		return losesForNow
+	}
 	if !c.Warns() {
-		return false
+		return losesNothing
 	}
 	for _, r := range c.Rows {
 		if r.Tick {
-			_, loses := d.confirmTicked(c)
-			return loses
+			if _, loses := d.confirmTicked(c); !loses {
+				return losesNothing
+			}
+			break
 		}
 	}
-	return true
+	return losesForGood
 }
 
 func (d *dialogState) confirmNeeds(c uiview.ConfirmSpec) string {
@@ -199,7 +223,10 @@ func (d *dialogState) confirmAction(c uiview.ConfirmSpec) (string, bool) {
 		return c.Action, true
 	}
 	n, _ := d.confirmTicked(c)
-	return cmp.Or(c.Count(n), c.Action), n > 0
+	if n == 0 {
+		return c.Action, false
+	}
+	return cmp.Or(c.Count(n), c.Action), true
 }
 
 func (d *dialogState) confirmTicks(c uiview.ConfirmSpec) {
@@ -209,27 +236,39 @@ func (d *dialogState) confirmTicks(c uiview.ConfirmSpec) {
 			n++
 		}
 	}
-	if len(d.ticks) == n {
-		return
+	fresh := len(d.ticks) != n
+	if fresh {
+		d.ticks, d.ticksSet = make([]widget.Bool, n), make([]bool, n)
 	}
-	d.ticks = make([]widget.Bool, n)
 	i := 0
 	for _, r := range c.Rows {
-		if r.Tick {
-			d.ticks[i].Value = r.On
-			i++
+		if !r.Tick {
+			continue
 		}
+		if fresh || c.Live != nil && r.On && !d.ticksSet[i] && !d.ticks[i].Value {
+			d.ticks[i].Value, d.ticksSet[i] = r.On, r.On
+		}
+		i++
 	}
 }
 
 func (u *UI) confirmRowStops(d *dialogState, targets []event.Tag) []event.Tag {
-	if d.kind != uiview.DialogConfirm || d.confirm.Native || d.confirm.OtherBeside {
+	if d.kind != uiview.DialogConfirm || d.confirm.Native {
+		return targets
+	}
+	if d.confirm.OtherBeside && !slices.ContainsFunc(d.confirm.Rows, func(r uiview.ConfirmRow) bool { return len(r.Names) > 1 }) {
 		return targets
 	}
 	ticks := make([]event.Tag, 0, len(d.ticks)+1)
 	c := d.sheetSpec()
-	tick := 0
+	tick, blocked := 0, false
 	for _, r := range c.Rows {
+		if r.Block != nil && !r.Left && !blocked {
+			if blocked = true; r.Block.Do != nil {
+				ticks = append(ticks, d.rowLink(r.Id))
+			}
+			continue
+		}
 		switch {
 		case r.Left:
 		case len(r.Segments) > 0:
@@ -244,7 +283,7 @@ func (u *UI) confirmRowStops(d *dialogState, targets []event.Tag) []event.Tag {
 		if r.Tick {
 			tick++
 		}
-		if !r.Left && r.Link != "" && r.LinkDo != nil {
+		if !r.Left && (r.Link != "" && r.LinkDo != nil || len(r.Names) > 0) {
 			ticks = append(ticks, d.rowLink(r.Id))
 		}
 	}
@@ -276,13 +315,17 @@ func (u *UI) confirmRowStops(d *dialogState, targets []event.Tag) []event.Tag {
 
 func (u *UI) confirmAsk(d *dialogState, c uiview.ConfirmSpec) asksheet.Ask {
 	id := d.id()
-	a := asksheet.Ask{ID: id, Title: c.Title, Fact: c.Message, Caution: c.Widens}
+	a := asksheet.Ask{ID: id, Title: c.Title, Fact: c.Message, Caution: c.Widens, Cols: c.Cols}
+	said := c.Sentences
+	if said == nil {
+		said = func(s string) string { return s }
+	}
 	if len(d.choices) != len(c.Choices) {
 		d.choices = make([]widget.Clickable, len(c.Choices))
 	}
 	var choices []asksheet.Row
 	for i, ch := range c.Choices {
-		choices = append(choices, asksheet.Row{ID: "choice:" + ch.Id, Value: ch.Name, Sub: ch.What, SubCaution: ch.Warn,
+		choices = append(choices, asksheet.Row{ID: "choice:" + ch.Id, Value: ch.Name, Sub: said(ch.What), SubCaution: ch.Warn,
 			Radio: asksheet.Check{Click: &d.choices[i], On: i == d.choice}})
 	}
 	if c.ChoicesAfter == "" {
@@ -292,47 +335,67 @@ func (u *UI) confirmAsk(d *dialogState, c uiview.ConfirmSpec) asksheet.Ask {
 	if c.Quoted != "" {
 		rows = append(rows, uiview.ConfirmRow{Id: "quote", Kind: "Task", Name: c.Quoted, Prose: true})
 	}
+	if d.details {
+		rows = append(rows, c.Details...)
+	}
 	if c.Branch {
-		branch := uiview.ConfirmRow{Id: "branch", Kind: "Branch", Name: c.BranchName, What: "delete it too"}
+		branch := uiview.ConfirmRow{Id: "branch", Name: "Delete the branch " + c.BranchName + " too", Prose: true}
 		if c.BranchName == "" {
-			branch = uiview.ConfirmRow{Id: "branch", Kind: "Branches", Name: "of the ticked worktrees", Prose: true, What: "delete them too"}
+			branch.Name = "Delete their branches too"
 		}
 		rows = append(rows, branch)
 	}
 	tick := 0
+	group := ""
+	under := false
 	for i := range rows {
 		r := rows[i]
+		if r.Block != nil && a.Band == nil && !r.Left {
+			a.Band = u.confirmBand(d, id, r)
+			group = cmp.Or(r.Group, group)
+			continue
+		}
 		if r.Left {
 			if r.Tick {
 				tick++
 			}
 			continue
 		}
-		row := asksheet.Row{ID: r.Id, Kind: r.Kind, KindLost: r.Lost, KindAccent: r.KindAccent, Value: r.Name, Mono: !r.Prose, Sub: r.What, Caution: r.Warn}
+		row := asksheet.Row{ID: r.Id, Kind: r.Kind, KindLost: r.Lost, KindAccent: r.KindAccent, Value: r.Name, Mono: !r.Prose, Sub: said(r.What), Caution: r.Warn, Cells: r.Cells, Count: r.Count, Undecided: true,
+			Head: cmp.Or(r.Group, group), Apart: r.Apart}
+		group = ""
 		if r.Lost {
 			u.AddDangerID(id + ":row:" + r.Id + ":kind")
 		}
 		switch {
+		case r.Stays:
+			row.Faint = true
 		case r.Tick && r.Greyed != "":
-			row.Faint, row.Sub, row.TickGreyed = true, r.Greyed, r.Greyed
+			row.Faint, row.Sub, row.TickGreyed, row.Option = true, said(r.Greyed), said(r.Greyed), r.Option
+			if r.WhyAbove {
+				row.Sub = ""
+			}
 			tick++
 		case r.Tick:
 			if tick < len(d.ticks) {
-				row.Tick = &d.ticks[tick]
+				row.Tick, row.Option = &d.ticks[tick], r.Option
 			}
 			tick++
 		case r.Greyed != "":
-			row.Faint, row.Sub = true, r.Greyed
+			row.Faint, row.Sub = true, said(r.Greyed)
 		case r.Id == "branch" && c.Branch:
 			row.Tick = &d.deleteBranch
 			row.Option = true
-			row.Aside, row.Sub = r.What, ""
-			if r.Id == "branch" {
-				row.Sub = c.BranchUnder
-			}
+			row.Sub = c.BranchUnder
 		}
 		if len(r.Lines) > 0 {
 			row.Field = u.confirmLines(id+":row:"+r.Id, r)
+		}
+		if r.Files || r.Commits {
+			row.HeadLost, row.Apart = r.Lost, true
+			under = true
+		} else if under {
+			row.Apart, under = true, false
 		}
 		if len(r.Segments) > 0 {
 			row.Field = u.confirmSegments(d, id+":row:"+r.Id, r)
@@ -347,10 +410,20 @@ func (u *UI) confirmAsk(d *dialogState, c uiview.ConfirmSpec) asksheet.Ask {
 		d.times = make([]widget.Clickable, len(c.Times))
 	}
 	for i, t := range c.Times {
-		a.Rows = append(a.Rows, asksheet.Row{ID: "time:" + t.Id, Value: t.Name, Sub: t.What, SubCaution: t.Warn,
+		a.Rows = append(a.Rows, asksheet.Row{ID: "time:" + t.Id, Value: t.Name, Sub: said(t.What), SubCaution: t.Warn,
+			Head:  map[bool]string{true: "When"}[i == 0],
 			Radio: asksheet.Check{Click: &d.times[i], On: i == d.time}})
 	}
 	return a
+}
+
+func (u *UI) confirmBand(d *dialogState, id string, r uiview.ConfirmRow) *kit.Notice {
+	b := r.Block
+	n := kit.Notice{ID: id + ":block:" + r.Id, Kind: kit.NoticeBad, Title: b.Title, Text: b.Text, Raw: b.Raw}
+	if b.Action != "" && b.Do != nil {
+		n.Actions = u.boxAnswer(asksheet.Button{Click: d.rowLink(r.Id), ID: "btn:confirm-mend", Label: b.Action})
+	}
+	return &n
 }
 
 func listRows(list []uiview.ConfirmRow) []uiview.ConfirmRow {
@@ -383,13 +456,34 @@ func (u *UI) confirmLines(id string, r uiview.ConfirmRow) layout.Widget {
 			if i < len(r.LineIds) && r.LineIds[i] != "" {
 				lid = id + ":" + r.LineIds[i]
 			}
+			if (r.Files || r.Commits) && !strings.HasSuffix(lid, ":more") {
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Top: 3, Bottom: 3}.Layout(gtx, u.Area(lid, func(gtx layout.Context) layout.Dimensions {
+						if r.Commits {
+							return u.commitLine(gtx, line)
+						}
+						end := ""
+						if i < len(r.LineEnds) {
+							end = r.LineEnds[i]
+						}
+						return u.fileLine(gtx, lid, line, end)
+					}))
+				}))
+				continue
+			}
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				f, size := sheetValueFont, theme.TextSizeMono
-				if r.Prose && !r.LinesMono {
+				f, size, ink := sheetValueFont, theme.TextSizeMono, theme.Text
+				switch {
+				case strings.HasSuffix(lid, ":more"):
+					f, size, ink = theme.FontUI, theme.TextSizeNote, theme.TextDim
+				case r.Prose && !r.LinesMono:
 					f, size = theme.FontUIMedium, theme.TextSize
 				}
-				l := u.Label(f, size, theme.Text, line)
-				l.MaxLines = 0
+				l := u.Label(f, size, ink, line)
+				l.MaxLines, l.LineHeightScale = 0, theme.Leading
+				if r.Files {
+					return layout.Inset{Left: theme.IconInline + 8, Top: 3}.Layout(gtx, u.Area(lid, l.Layout))
+				}
 				return u.Area(lid, l.Layout)(gtx)
 			}))
 		}
@@ -397,178 +491,140 @@ func (u *UI) confirmLines(id string, r uiview.ConfirmRow) layout.Widget {
 	}
 }
 
+func (u *UI) fileLine(gtx layout.Context, id, p, end string) layout.Dimensions {
+	dir, name := path.Split(strings.TrimSuffix(p, "/"))
+	if strings.HasSuffix(p, "/") {
+		name += "/"
+	}
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(u.FileIcon(id, p, theme.IconInline)),
+		kit.Hspace(8),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := u.Label(theme.FontUI, theme.TextSize, theme.Text, name)
+					l.MaxLines = 1
+					return l.Layout(gtx)
+				}),
+				kit.Hspace(8),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					if dir == "" {
+						return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
+					}
+					l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, strings.TrimSuffix(dir, "/"))
+					l.MaxLines = 1
+					return l.Layout(gtx)
+				}),
+			)
+		}),
+		kit.Hspace(12),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if end == "" {
+				return layout.Dimensions{}
+			}
+			return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, end).Layout(gtx)
+		}),
+	)
+}
+
+func (u *UI) commitLine(gtx layout.Context, line string) layout.Dimensions {
+	hash, subject, ok := strings.Cut(line, " ")
+	if !ok {
+		hash, subject = "", line
+	}
+	return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUI, theme.TextSize, theme.Text, subject)
+			l.MaxLines = 1
+			return l.Layout(gtx)
+		}),
+		kit.Hspace(12),
+		layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, hash).Layout),
+	)
+}
+
 var sheetValueFont = font.Font{Typeface: theme.FontMono.Typeface, Weight: font.Medium}
 
 func (u *UI) layoutConfirmSheet(gtx layout.Context, d *dialogState) {
 	c := d.sheetSpec()
 	d.confirmTicks(c)
-	win := gtx.Constraints.Max
-	w := gtx.Dp(confirmSheetWidth)
+	w := confirmSheetWidth
 	if c.Wide || d.kind == uiview.DialogSandboxMove {
-		w = gtx.Dp(asksheet.MaxWidth)
+		w = asksheet.MaxWidth
 	}
-	w = min(w, win.X-gtx.Dp(32))
-	top := gtx.Dp(confirmSheetTop)
-	room := max(win.Y-top-gtx.Dp(20), gtx.Dp(160))
 	a := u.confirmAsk(d, c)
-	defer op.Offset(image.Pt((win.X-w)/2, top)).Push(gtx.Ops).Pop()
-	gtx.Constraints = layout.Constraints{Min: image.Pt(w, 0), Max: image.Pt(w, room)}
-	asksheet.Frame(&u.Kit, gtx, func(gtx layout.Context) layout.Dimensions {
-		return kit.Labelled("dialog:"+d.id(), func(gtx layout.Context) layout.Dimensions {
-			defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-			event.Op(gtx.Ops, &d.tag)
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			m := op.Record(gtx.Ops)
-			fg := gtx
-			fg.Constraints.Min.Y = 0
-			foot := layout.Inset{Top: theme.Pad + theme.PadSmall}.Layout(fg, func(gtx layout.Context) layout.Dimensions { return u.confirmFoot(gtx, d, c) })
-			footC := m.Stop()
-			rows := gtx
-			rows.Constraints.Min.Y = 0
-			rows.Constraints.Max.Y = max(gtx.Constraints.Max.Y-foot.Size.Y, gtx.Dp(80))
-			d.bodyList.Axis = layout.Vertical
-			body := u.MaterialList(rows, &d.bodyList, 1, func(gtx layout.Context, _ int) layout.Dimensions {
-				dims, _ := d.sheet.Layout(u.MenusOf(), gtx, &a)
-				return dims
-			})
-			func() {
-				defer op.Offset(image.Pt(0, body.Size.Y)).Push(gtx.Ops).Pop()
-				footC.Add(gtx.Ops)
-			}()
-			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, body.Size.Y+foot.Size.Y)}
-		})(gtx)
-	})
-}
-
-func (u *UI) confirmFoot(gtx layout.Context, d *dialogState, c uiview.ConfirmSpec) layout.Dimensions {
-	if !c.OtherBeside || c.Other == "" {
-		return u.confirmButtons(gtx, d, c)
-	}
-	return layout.Flex{Axis: layout.Vertical, Alignment: layout.End}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.confirmButtons(gtx, d, c) }),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if c.OtherLine == "" {
-				return layout.Dimensions{}
-			}
-			right := gtx.Metric.PxToDp(d.okWidth + gtx.Dp(8))
-			return layout.Inset{Top: 6, Right: right}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, c.OtherLine)
-				l.MaxLines = 2
-				l.Alignment = text.End
-				return u.Area("confirm:other-line", l.Layout)(gtx)
-			})
-		}),
-	)
+	a.Answers = func(gtx layout.Context) layout.Dimensions { return u.confirmButtons(gtx, d, c) }
+	u.layoutBox(gtx, asksheet.Box{ID: "dialog:" + d.id(), Width: w, Place: asksheet.Hung, Tag: &d.tag}, &d.sheet, &a)
 }
 
 func (u *UI) confirmButtons(gtx layout.Context, d *dialogState, c uiview.ConfirmSpec) layout.Dimensions {
 	label, ready := d.confirmAction(c)
-	destructive := d.destructive()
 	okChord, cancelChord := keymap.Spell("↩"), keymap.Spell("Esc")
-	if destructive {
+	if d.destructive() {
 		okChord, cancelChord = keymap.Spell("⌘↩"), keymap.Spell("↩")
 	}
-	kind := kit.ButtonPrimary
-	if d.confirmRed(c) {
+	kind, lost := kit.ButtonPrimary, false
+	switch d.confirmLoses(c) {
+	case losesForGood:
 		kind = kit.ButtonDanger
-		u.AddDangerID("btn:ok")
+	case losesForNow:
+		kind, lost = kit.ButtonPlain, true
 	}
-	return u.confirmButtonsRow(gtx, d, c, ready, label, okChord, cancelChord, kind)
-}
-
-func (u *UI) confirmButtonsRow(gtx layout.Context, d *dialogState, c uiview.ConfirmSpec, ready bool, label, okChord, cancelChord string, kind kit.ButtonKind) layout.Dimensions {
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			why := func(gtx layout.Context) layout.Dimensions {
-				none := d.confirmNone(c)
-				if ready && c.FootLine != "" {
-					return layout.Inset{Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, c.FootLine)
-						l.MaxLines = 2
-						return u.Area("confirm:foot-line", l.Layout)(gtx)
-					})
-				}
-				if ready || none == "" {
-					return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
-				}
-				if c.NoneWaitsForRows && c.Off {
-					none = cmp.Or(core.RowsReadFoot(label, rowsRead(c.Rows)), none)
-				}
-				return layout.Inset{Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, none)
-					l.MaxLines = 2
-					return u.Area("confirm:why", l.Layout)(gtx)
-				})
-			}
-			if c.Link == "" {
-				return why(gtx)
-			}
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.Link(gtx, &d.link, "confirm:link", c.Link)
-					})
-				}),
-				layout.Flexed(1, why),
-			)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.ButtonWith(gtx, &d.cancel, "btn:cancel", kit.ButtonPlain, kit.ButtonRegular, chordContent(u, "Cancel", cancelChord, kit.ButtonPlain))
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !c.OtherBeside || c.Other == "" || !ready {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.ButtonWith(gtx, &d.other, "btn:other", kit.ButtonPlain, kit.ButtonRegular, chordContent(u, c.Other, "", kit.ButtonPlain))
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			var dims layout.Dimensions
-			switch {
-			case !ready:
-				dims = u.DisabledButton(gtx, "btn:ok", label, d.confirmNone(c))
-			case c.Other != "" && !c.OtherBeside:
-				dims = u.splitButton(gtx, d, label, okChord, kind, []menus.MenuItem{{Id: "confirm-other", Label: c.Other, Line: c.OtherLine, Action: func() { d.pickOther = true }}})
-			default:
-				dims = u.ButtonWith(gtx, &d.ok, "btn:ok", kind, kit.ButtonRegular, chordContent(u, label, okChord, kind))
-			}
-			d.okWidth = dims.Size.X
-			return dims
-		}),
-	)
-}
-
-func chordContent(u *UI, label, chord string, kind kit.ButtonKind) func(color.NRGBA) layout.Widget {
-	return func(ink color.NRGBA) layout.Widget {
-		if chord == "" {
-			return u.Label(theme.FontUIMedium, theme.TextSize, ink, label).Layout
+	ok := asksheet.Button{Click: &d.ok, ID: "btn:ok", Label: label, Chord: okChord, Kind: kind, Lost: lost}
+	if !ready {
+		ok.Off = cmp.Or(d.confirmNone(c), c.Title)
+	}
+	var left, other layout.Widget
+	switch {
+	case c.Link != "":
+		left = func(gtx layout.Context) layout.Dimensions { return u.Link(gtx, &d.link, "confirm:link", c.Link) }
+	case len(c.Details) > 0:
+		more := asksheet.Button{Click: &d.more, ID: "btn:confirm-details", Label: "Details"}
+		if d.details {
+			more.Label = "Hide Details"
 		}
-		key := theme.TextDim
-		if kind != kit.ButtonPlain {
-			key = theme.Mix(ink, theme.Accent, 0.3)
-			if kind == kit.ButtonDanger {
-				key = theme.Mix(ink, theme.Danger, 0.3)
-			}
-		}
-		return func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-				layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, ink, label).Layout),
-				kit.Hspace(7),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, key, chord).Layout),
-			)
+		left = u.boxAnswer(more)
+	}
+	if c.OtherBeside && c.Other != "" && ready {
+		other = u.boxAnswer(asksheet.Button{Click: &d.other, ID: "btn:other", Label: c.Other})
+	}
+	named := u.boxAnswer(ok)
+	if ready && c.Other != "" && !c.OtherBeside {
+		named = func(gtx layout.Context) layout.Dimensions {
+			return u.splitButton(gtx, d, ok, []menus.MenuItem{{Id: "confirm-other", Label: c.Other, Line: c.OtherLine, Action: func() { d.pickOther = true }}})
 		}
 	}
+	return asksheet.FootRow(gtx, left, u.confirmFootWords(d, c, label, ready),
+		u.boxAnswer(asksheet.Button{Click: &d.cancel, ID: "btn:cancel", Label: "Cancel", Chord: cancelChord}), other, named)
 }
 
-func (u *UI) splitButton(gtx layout.Context, d *dialogState, label, chord string, kind kit.ButtonKind, items []menus.MenuItem) layout.Dimensions {
+func (u *UI) confirmFootWords(d *dialogState, c uiview.ConfirmSpec, label string, ready bool) layout.Widget {
+	id, words := "confirm:foot-line", c.FootLine
+	switch {
+	case !ready && slices.ContainsFunc(c.Rows, func(r uiview.ConfirmRow) bool { return r.Block != nil && !r.Left }):
+		return nil
+	case !ready:
+		id, words = "confirm:why", d.confirmNone(c)
+		if words != "" && c.NoneWaitsForRows && c.Off {
+			words = cmp.Or(core.RowsReadFoot(label, rowsRead(c.Rows)), words)
+		}
+	default:
+	}
+	if words == "" && c.OtherBeside && c.Other != "" {
+		id, words = "confirm:other-line", c.OtherLine
+	}
+	if words == "" {
+		return nil
+	}
+	return u.Area(id, u.NoteColour(words, theme.TextDim))
+}
+
+func (u *UI) splitButton(gtx layout.Context, d *dialogState, b asksheet.Button, items []menus.MenuItem) layout.Dimensions {
+	kind := b.Kind
 	ink := kit.ButtonInk(kind)
 	gtx.Constraints.Min = image.Point{}
 	rec := op.Record(gtx.Ops)
-	ld := kit.ButtonInset(kit.ButtonRegular).Layout(gtx, chordContent(u, label, chord, kind)(ink))
+	ld := kit.ButtonInset(kit.ButtonRegular).Layout(gtx, asksheet.ButtonWords(u.MenusOf(), b)(ink))
 	lcall := rec.Stop()
 	h := ld.Size.Y
 	aw := gtx.Dp(26)
@@ -599,8 +655,11 @@ func (u *UI) splitButton(gtx layout.Context, d *dialogState, label, chord string
 		paint.ColorOp{Color: c}.Add(gtx.Ops)
 		paint.PaintOp{}.Add(gtx.Ops)
 	}
-	if kind == kit.ButtonPrimary {
+	switch kind {
+	case kit.ButtonPrimary:
 		u.PrimaryIDs = append(u.PrimaryIDs, "btn:ok")
+	case kit.ButtonDanger:
+		u.AddDangerID("btn:ok")
 	}
 	u.Ringed(gtx, &d.ok, r, func(gtx layout.Context) layout.Dimensions {
 		return d.ok.Layout(gtx, kit.Labelled("btn:ok", func(gtx layout.Context) layout.Dimensions {

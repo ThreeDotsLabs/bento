@@ -38,6 +38,9 @@ type SettingsView struct {
 	ConciergeSrc ConciergeSource
 	langOrder    LangOrderSource
 	SbTabs       map[core.ID]*uiview.SandboxTab
+	startMores   map[core.ID]*startMore
+	plans        map[core.ID]*planMem
+	tryBtns      map[core.ID]*tryButtons
 	repoMems     map[core.ID]*repoMem
 	fileBand     fileBandState
 	CreateListSt CreateListState
@@ -61,14 +64,17 @@ type Host interface {
 	AskForceRolling(place, pane core.ID)
 	RollingNowOff(place core.ID) string
 	HelperWaitsWords() string
+	AskUpdateHelperNow()
 	DaemonRow() core.DaemonRow
 	SecureInputHere() bool
 	HasModelMark(model string) bool
 	ModelMark(gtx layout.Context, model string, size unit.Dp, c kit.Colour) layout.Dimensions
+	ProgramMark(gtx layout.Context, kind core.AgentKind, size unit.Dp) layout.Dimensions
 	WakeBoxOpen(pane core.ID, auto bool) bool
 	BudgetPlaceName(owner core.BudgetOwner) string
 	BudgetRows(owner core.BudgetOwner) []menus.MenuItem
 	HoldBarPrimary(pane core.Pane, ag core.Agent) bool
+	HoldBarTakesReturn(pane core.Pane, ag core.Agent) bool
 	MenusOf() *menus.Menus
 	AccountsSrc() uiview.AccountsSource
 	ActiveAgent() (core.Agent, string, bool)
@@ -87,6 +93,7 @@ type Host interface {
 	AskPressDeafFor(pane core.ID, now time.Time) bool
 	AskInPlace(gtx layout.Context, pane core.Pane, home uiview.PromptHome) layout.Dimensions
 	AskPrimary(pane core.ID, home uiview.PromptHome) bool
+	AskTakesReturn(pane core.ID) bool
 	AskShown(pane core.ID, home uiview.PromptHome) bool
 	BarCard(caller core.ID) (core.ApprovalCard, bool)
 	Beta(f core.BetaFeature) bool
@@ -100,10 +107,12 @@ type Host interface {
 	OpenRemovedWorktrees()
 	OutputBox(gtx layout.Context, label string, o uiview.Output, st *uiview.OutputState) layout.Dimensions
 	SbRemEnvPlaces(gtx layout.Context, sp core.Space) []SbPlace
-	SbRemEnvRows(gtx layout.Context) []layout.Widget
+	SbRemEnvGroups(gtx layout.Context) []SbPlaceGroup
 	RemEnvsRows(b *PageRows)
 	RemEnvsFound(b *PageRows)
 	RemEnvsCrumbs() []CrumbPart
+	RemEnvsLead() (string, kit.Colour)
+	RemovedLead() (string, kit.Colour)
 	RemEnvsToList()
 	RemEnvTabRunning(id core.ID) string
 	BlockShut(pane core.ID, k core.BlockKind) (*widget.Clickable, string)
@@ -122,7 +131,7 @@ type Host interface {
 	CloseDialog()
 	ComboField(id string, label string, c *kit.Combo, hint string) layout.Widget
 	ComboRow(id string, c *kit.Combo, hint string) layout.Widget
-	RowField(id string, ed *widget.Editor, hint string, readOnly bool) layout.Widget
+	RowField(id string, ed *widget.Editor, hint string, holds kit.FieldText) layout.Widget
 	PathRowField(id string, ed *widget.Editor, hint string, o uiview.PathOpts) layout.Widget
 	PathFieldLabelled(id, label string, ed *widget.Editor, hint string, o uiview.PathOpts) layout.Widget
 	FinderOverField(key string, over bool) bool
@@ -142,6 +151,7 @@ type Host interface {
 	DisabledButton(gtx layout.Context, id string, label string, why string) layout.Dimensions
 	SmallDisabledButton(gtx layout.Context, id string, label string, why string) layout.Dimensions
 	MoveOutButton(gtx layout.Context, pane core.ID) layout.Dimensions
+	MoveOutItems(pane core.ID) []menus.MenuItem
 	StartOutShown(pane core.ID) bool
 	CancelStartSheet(pane core.ID)
 	RemEnvBusySince(id core.ID) string
@@ -156,6 +166,7 @@ type Host interface {
 	EffectWords(sp core.Space, eff spacesettings.Effect, keys []string) (string, kit.Colour)
 	EmptyHint(gtx layout.Context, s string) layout.Dimensions
 	Field(id string, label string, ed *widget.Editor, hint string, readOnly bool) layout.Widget
+	FieldFor(id string, label string, ed *widget.Editor, hint string, holds kit.FieldText) layout.Widget
 	FieldOf(card core.ApprovalCard, it core.ApprovalItem, r *uiview.ApprovalRow, key string, multi bool) (ed *widget.Editor, editable bool)
 	FlushProposal(card core.ApprovalCard, cmds []core.Command)
 	FocusArea() uiview.FocusArea
@@ -168,6 +179,7 @@ type Host interface {
 	InProposal() bool
 	InfoShownFor(pane core.ID) bool
 	InspectRepoAt(path string) (worktree.Repo, error)
+	ReadBehind(read func())
 	InstallLangServer(langID string)
 	CheckLangServer(langID string)
 	LangDownloads() []lang.Download
@@ -202,7 +214,7 @@ type Host interface {
 	CountUse(f func(*reportpb.Usage))
 	AnalyticsOffBy() string
 	AnalyticsDir() string
-	NotifyState() func() NotifyState
+	NotifyState() func() (NotifyState, string)
 	Now() time.Time
 	OpenAgentInfo(pane core.ID)
 	AskRestartUnsandboxed(pane core.ID)
@@ -234,6 +246,7 @@ type Host interface {
 	UndoAnsweredProposal(now time.Time) bool
 	ProposalPressed(gtx layout.Context, card core.ApprovalCard, press asksheet.Press)
 	ProposalNote(gtx layout.Context, card core.ApprovalCard) layout.Dimensions
+	ProposalNowAfter(card core.ApprovalCard, word func(gtx layout.Context, ch core.SettingChange, yours bool) layout.Dimensions) layout.Widget
 	ProposalChangesAt(card core.ApprovalCard, space core.ID, keys []string) []core.ApprovalItem
 	ProposalCommitPage(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem) layout.Dimensions
 	ProposalFoot(gtx layout.Context, card core.ApprovalCard) layout.Dimensions
@@ -256,7 +269,10 @@ type Host interface {
 	RadioButton(gtx layout.Context, c *widget.Clickable, id string, label string, note string, on bool) layout.Dimensions
 	RadioDot(gtx layout.Context, on bool) layout.Dimensions
 	ReduceMotion() bool
+	Modal() string
 	RefocusConcierge()
+	ConciergeKeysAsked() bool
+	SuggestionsKey() string
 	RefreshInstalledAgents()
 	NoteAgentInstallDrawn(word string)
 	ReposKnown() bool
@@ -282,6 +298,7 @@ type Host interface {
 	SetUpSpaceWithConcierge(space string)
 	SetUpNewSpaceWithConcierge(words string)
 	SetUpWhy() string
+	AskSuggested(id string, ask core.ConciergeType)
 	ShowKeyboardShortcuts()
 	SetFocusArea(a uiview.FocusArea)
 	SetLastToolWindow(w uiview.ToolWindowID)
@@ -299,6 +316,8 @@ type Host interface {
 	SignInPress(c *uiview.SignInControls, v uiview.SignInView, now time.Time)
 	SignInState(gtx layout.Context, id string, v uiview.SignInView) layout.Dimensions
 	SignInProblem(id core.ID) string
+	SignInUnread(id core.ID) string
+	ReadsSignIns() bool
 	OwnSignIns(id core.ID) []core.ProviderConnection
 	SignInViewOf(url string, name string, now time.Time) uiview.SignInView
 	Sink() *uiview.Sink
@@ -311,7 +330,6 @@ type Host interface {
 	SpaceCfgReads() func(read func())
 	SpaceConfig() SpaceConfigSource
 	SpaceConfigOf(sp core.Space, now time.Time) spaceconfig.Config
-	SpaceProposalChanges(d SettingsDialog, sp core.Space) layout.Widget
 	SpaceSettings() uiview.SpaceSettingsSource
 	SpaceTeamWaitLine(gtx layout.Context, d SettingsDialog, sp core.Space) layout.Dimensions
 	SpaceWaiting(sp core.Space) []uiview.WaitingUse
@@ -334,7 +352,7 @@ type Host interface {
 	ToolWindowSub(gtx layout.Context, title string, sub layout.Widget, area uiview.FocusArea, toolbar layout.Widget, content layout.Widget) layout.Dimensions
 	WaitingProposal() (core.ApprovalCard, bool)
 	WalkConciergeAsks(gtx layout.Context) (asked int, folded bool)
-	WarningTriangle(gtx layout.Context, size int) layout.Dimensions
+	FailMark(gtx layout.Context, size int) layout.Dimensions
 	WhileSettingsButton() *widget.Clickable
 	WithStateOver(st *core.State, fn func())
 }

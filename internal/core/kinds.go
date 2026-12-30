@@ -15,7 +15,7 @@ var approvalKinds = []ApprovalKind{
 	KindUpdateIssue, KindOpenIssue, KindShareFeedback, KindStarBento,
 	KindOpenTab, KindInterrupt, KindCloseSpace, KindMark, KindRunOnMac, KindRestore, KindAddRemEnv, KindRemoveRemEnv, KindUpdateRemEnv, KindSetRemEnvFolder, KindRemoveRemEnvServer,
 	KindSpaceFile, KindReviewRule, KindSetSetting, KindChangeSetting, KindPermission, KindTool, KindTakeBack, KindFolderRead,
-	KindCommit, KindPull, KindPush, KindOpenPR, KindShipReply, KindMergeOn,
+	KindNewBranch, KindCommit, KindPull, KindPush, KindOpenPR, KindShipReply, KindMergeOn,
 	KindMCPCall,
 }
 
@@ -82,6 +82,7 @@ var (
 		KindTool:               "the tool and its hashes are written to the space's file on this Mac; its files are downloaded at a start from the addresses the row shows, and nothing of the card is sent",
 		KindTakeBack:           "nothing is sent: a grant is taken back in bento, from its holder's next call",
 		KindFolderRead:         "nothing is sent: the Concierge may read a folder on this Mac, as the card says",
+		KindNewBranch:          "a branch is made in the worktree's repository: its push is a step of its own",
 		KindCommit:             "the commit's message is the worktree's draft (Changes.Message), drawn by the Commit form of the Changes step",
 		KindPush:               "a push sends commits, which the commit step and the Changes tree show, and no text of its own",
 		KindPull:               "a pull rebases onto commits already on the remote, which its step lists, and writes no text of its own",

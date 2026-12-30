@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 func (s *State) CardSentence(c ApprovalCard, who, login string) (string, bool) {
@@ -13,7 +14,7 @@ func (s *State) CardSentence(c ApprovalCard, who, login string) (string, bool) {
 	_, start := c.StartRow()
 	var allows []string
 	for _, it := range c.Items {
-		if it.Off {
+		if it.Off && !c.OnlyAllowsEdits() {
 			continue
 		}
 		ticked++
@@ -57,31 +58,53 @@ func (s *State) CardSentence(c ApprovalCard, who, login string) (string, bool) {
 		}
 		return who + " wants " + s
 	}
-	var parts []string
-	if len(widening) > 0 {
-		w := widening[0].wide
-		if n := len(widening) - 1; n > 0 {
-			w += ", and " + counted(n, "1 more change that widens", "%d more changes that widen")
+	say := func(nOwn, nRest int) string {
+		var parts []string
+		if len(widening) > 0 {
+			w := widening[0].wide
+			if n := len(widening) - 1; n > 0 {
+				w += ", and " + counted(n, "1 more change that widens", "%d more changes that widen")
+			}
+			parts = append(parts, w)
 		}
-		parts = append(parts, w)
+		for _, o := range owns[:nOwn] {
+			parts = append(parts, o.own)
+		}
+		if len(rest)+len(owns)-nOwn > 0 {
+			parts = append(parts, "to "+joinClauses(rest, nRest, len(owns)-nOwn))
+		}
+		var b strings.Builder
+		b.WriteString(strings.Join(parts, ", and "))
+		if login != "" && slices.ContainsFunc(append(slices.Clone(widening), rest...), func(cl clause) bool { return cl.asWhom }) {
+			b.WriteString(" as " + login)
+		}
+		if teamOnly(c) {
+			b.WriteString(", for the team")
+		}
+		return wants(b.String())
 	}
-	for _, o := range owns {
-		parts = append(parts, o.own)
+	nOwn, nRest := len(owns), max(len(rest), 1)
+	title := say(nOwn, nRest)
+	least := 1
+	if len(widening)+len(owns) == 0 {
+		least = 2
 	}
-	if len(rest) > 0 {
-		parts = append(parts, "to "+joinClauses(rest))
-	}
-	var b strings.Builder
-	b.WriteString(strings.Join(parts, ", and "))
-	if login != "" && slices.ContainsFunc(append(slices.Clone(widening), rest...), func(cl clause) bool { return cl.asWhom }) {
-		b.WriteString(" as " + login)
-	}
-	if teamOnly(c) {
-		b.WriteString(", for the team")
+	for utf8.RuneCountInString(title) > titleRunes && (nRest > least || nOwn > 0) {
+		switch {
+		case nRest > least:
+			nRest--
+		case nOwn == 1 && len(widening) == 0:
+			return title, slices.ContainsFunc(rest, func(cl clause) bool { return cl.widens })
+		default:
+			nOwn--
+		}
+		title = say(nOwn, nRest)
 	}
 	widens := len(widening) > 0 || slices.ContainsFunc(rest, func(cl clause) bool { return cl.widens })
-	return wants(b.String()), widens
+	return title, widens
 }
+
+const titleRunes = 120
 
 type clause struct {
 	verb              string
@@ -104,7 +127,7 @@ func (cl clause) object() string {
 	return counted(max(cl.n, 1), cl.one, cl.many)
 }
 
-func joinClauses(cs []clause) string {
+func joinClauses(cs []clause, most, more int) string {
 	var merged []clause
 	for _, c := range cs {
 		c.n = 1
@@ -115,6 +138,17 @@ func joinClauses(cs []clause) string {
 			continue
 		}
 		merged = append(merged, c)
+	}
+	if len(merged) > most || more > 0 {
+		keep := min(len(merged), most-1)
+		for _, m := range merged[keep:] {
+			more += m.n
+		}
+		merged = merged[:keep]
+		if len(merged) == 0 {
+			return "make " + counted(more, "1 more change", "%d more changes")
+		}
+		merged = append(merged, clause{verb: "make", one: "1 more change", many: "%d more changes", n: more})
 	}
 	same := true
 	for _, m := range merged {
@@ -246,13 +280,19 @@ func SettingAdds(ch SettingChange) bool { return ch.Old == "" && ch.Value != "" 
 
 func settingClause(ch SettingChange) clause {
 	cl := clause{verb: "change", one: "a setting", many: "%d settings", single: ch.Label, n: 1}
+	entry := false
 	for _, e := range entryNouns {
 		if strings.HasPrefix(ch.Key, e.prefix) {
-			cl.one, cl.many, cl.single = e.one, e.many, ""
+			cl.one, cl.many, cl.single, entry = e.one, e.many, "", true
 		}
 	}
+	if noun, _, ok := SettingNoun(ch.Key); ok && !entry && !ch.ThisMac() {
+		cl.single = noun
+	}
 	switch {
-	case SettingAdds(ch):
+	case SettingAdds(ch) && !entry && !ch.ThisMac():
+		cl.verb = "set"
+	case SettingAdds(ch) && (entry || strings.HasPrefix(ch.Key, MacAccountKeyPrefix)):
 		cl.verb = "add"
 	case ch.Value == "" && ch.Old != "" && cl.single == "":
 		cl.verb = "remove"
@@ -266,6 +306,9 @@ func settingClause(ch SettingChange) clause {
 		cl.where = "from " + ch.SpaceName
 	default:
 		cl.where = "in " + ch.SpaceName
+	}
+	if how, _, ok := runsInWords(ch); ok {
+		cl.own = "agents in " + ch.SpaceName + " to run " + how
 	}
 	switch {
 	case ch.Key == RepoTrustKey:
@@ -294,6 +337,8 @@ func settingClause(ch SettingChange) clause {
 		if ch.Looser() {
 			cl.wide = "to " + cl.verb + " " + cl.single + " " + cl.where + ", whose key bento gets on your Mac, as you"
 		}
+	case ch.Reach == ReachOutside && cl.own != "":
+		cl.wide = cl.own + ", outside its space"
 	case ch.Reach == ReachOutside:
 		cl.wide = "to " + cl.verb + " " + cl.object() + " " + cl.where + ", outside its space"
 	case ch.Reach == ReachEvery:
@@ -366,6 +411,8 @@ func (s *State) rowClause(it ApprovalItem) clause {
 	case KindReview:
 		cl = n("post", "a review", "%d reviews")
 		cl.where, cl.asWhom = "on "+w.SiteName(), true
+	case KindNewBranch:
+		cl = clause{verb: "make", one: "a new branch", many: "%d new branches"}
 	case KindCommit:
 		cl = clause{verb: "commit"}
 	case KindPull:
@@ -380,7 +427,7 @@ func (s *State) rowClause(it ApprovalItem) clause {
 	case KindShipReply:
 		cl = clause{verb: "reply", asWhom: true}
 	case KindMergeOn:
-		if MergeWhen(it.Param("when")) == MergeLeave {
+		if it.LeavesOpen() {
 			cl = clause{verb: "leave", one: "the " + w.PR() + " open", many: "the " + w.PRs() + " open"}
 		} else {
 			cl = clause{verb: "merge", asWhom: true}
@@ -598,6 +645,8 @@ func (k ApprovalKind) Word() string {
 		return "Review again"
 	case KindMoveChanges:
 		return "Move changes"
+	case KindNewBranch:
+		return "New Branch"
 	case KindCommit:
 		return "Commit"
 	case KindPush:

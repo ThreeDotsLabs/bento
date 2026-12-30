@@ -56,6 +56,10 @@ func (a *App) startKeptServer(now time.Time, paneID core.ID, l agent.Launch, st 
 			return
 		}
 		kept, password, err := agent.KeptServerLaunch(l, self, dir)
+		var lines []core.CommandLine
+		if err == nil {
+			lines = agent.ExplainKept(l, kept.Invocation(agent.Provenance{Command: core.CommandFromAgents}))
+		}
 		a.post(func() {
 			if a.codexStarts[paneID] != run {
 				return
@@ -70,8 +74,7 @@ func (a *App) startKeptServer(now time.Time, paneID core.ID, l agent.Launch, st 
 				return
 			}
 			kept.ArgsDir = a.keptArgsDir(paneID)
-			resolved := kept.Resolve(agent.Provenance{Command: core.CommandFromAgents})
-			a.setPaneCommand(paneID, agent.Explain(resolved.Invocation), resolved.Invocation.Wrapped)
+			a.setPaneCommand(paneID, lines, false)
 			a.helperRun.setServer(paneID, password)
 			a.startHelperAgent(now, paneID, kept, st.tok, st.rel, st.resume, st.noEffort, st.sessionID, st.fromConcierge, st.pending)
 			if st.after != nil {
@@ -116,7 +119,8 @@ func (a *App) attachKeptServerAgain(paneID core.ID) {
 		}
 	}
 	kind := a.keptKind(paneID)
-	l := agent.Launch{Files: a.Files, PaneID: paneID, AgentKind: kind, Command: kind.Name(), SessionID: p.SessionID, Resume: true, Dir: expandPath(a.Files, wt.Path)}
+	words, noAsking := startedWords(p, kind, kind.Name())
+	l := agent.Launch{Files: a.Files, PaneID: paneID, AgentKind: kind, Command: words, NoAsking: noAsking, SessionID: p.SessionID, Resume: true, Dir: expandPath(a.Files, wt.Path)}
 	if a.hooks != nil {
 		l.DecidePermission = a.hooks.DecidePermission
 		l.Instructions = a.opencodeInstructions(paneID)

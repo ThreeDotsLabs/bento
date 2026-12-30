@@ -97,6 +97,11 @@ func mergeBase(ctx context.Context, r git.Facts, a, b git.Oid) (git.Oid, error) 
 
 func rangeOf(ctx context.Context, r git.Facts, base, head string) (from, to git.Oid, err error) {
 	ids, err := resolve(ctx, r, base, head)
+	if first, ok := strings.CutSuffix(base, "^"); ok && errors.Is(err, git.ErrNotFound) {
+		if at, ferr := resolve(ctx, r, first, head); ferr == nil {
+			return emptyTree, at[1], nil
+		}
+	}
 	if err != nil {
 		return "", "", err
 	}

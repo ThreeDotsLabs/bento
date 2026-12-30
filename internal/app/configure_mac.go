@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
@@ -36,7 +38,7 @@ func (a *App) readDraftRows(ctx context.Context, caller concierge.Caller, raw js
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
-	typed := strings.TrimRight(strings.TrimSpace(args.Folder), "/")
+	typed := placeTyped(args.Folder)
 	if caller.Agent() && (typed != "" || strings.TrimSpace(args.Runs) != "") {
 		return nil, errors.New("folder is the Concierge's: pass space for your space's rows")
 	}
@@ -129,6 +131,13 @@ type macOut struct {
 	Concierge    string          `json:"concierge"`
 	Where        string          `json:"where"`
 	Next         string          `json:"next,omitempty"`
+	Folders      []macFolderOut  `json:"folders"`
+}
+
+type macFolderOut struct {
+	Path  string `json:"path"`
+	Agent string `json:"agent"`
+	Last  string `json:"last_ran"`
 }
 
 type macSandboxOut struct {
@@ -165,7 +174,9 @@ func (a *App) checkMac(ctx context.Context, caller concierge.Caller) (any, error
 	var runsOn, next string
 	var auth AuthState
 	var gitlabs []forge.HostSignIn
+	var spaces []core.Space
 	if err := a.onLoop(ctx, func() {
+		spaces = slices.Clone(a.State.Spaces)
 		auth = a.GitHubAuth()
 		gitlabs = a.GitLabSignIns()
 		seen = a.newSpaceSeen()
@@ -217,7 +228,18 @@ func (a *App) checkMac(ctx context.Context, caller concierge.Caller) (any, error
 		}
 		out.GitLab = append(out.GitLab, g)
 	}
+	out.Folders = a.macFolders(spaces)
 	return out, nil
+}
+
+func (a *App) macFolders(spaces []core.Space) []macFolderOut {
+	skip := a.ranFoldersSkip()
+	found := agent.RanFolders(agent.FolderReading{Files: a.Files, Query: a.sqliteQuery})
+	out := []macFolderOut{}
+	for _, f := range core.RanFoldersShown(core.RanFoldersThere(found, a.projectPlace, skip), spaces) {
+		out = append(out, macFolderOut{Path: f.Path, Agent: string(f.Agent), Last: f.At.UTC().Format(time.RFC3339)})
+	}
+	return out
 }
 
 func sandboxDetail(det detect.Detection, t core.SandboxType, engine string) string {

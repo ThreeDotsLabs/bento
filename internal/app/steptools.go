@@ -143,6 +143,12 @@ func (a *App) stepRowsOf(caller core.ID, args shipArgs, rows []core.ApprovalItem
 		held = card.Next
 	}
 	for i := range rows {
+		if rows[i].Kind == core.KindNewBranch {
+			if j := slices.IndexFunc(held, func(o core.ApprovalItem) bool { return o.Kind == core.KindNewBranch }); j >= 0 {
+				rows[i].Replaces = held[j].CallerRef()
+			}
+			continue
+		}
 		rows[i].Replaces, rows[i].After = args.step.Ref, args.step.After
 		if rows[i].Kind == core.KindCommit && args.step.Ref == "" &&
 			slices.ContainsFunc(held, func(o core.ApprovalItem) bool { return o.Kind == core.KindCommit && o.Ref == core.RefCommit }) {

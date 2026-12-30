@@ -114,6 +114,9 @@ func (c ApprovalCard) Blocked() string {
 	if _, only := c.HandRows(); only {
 		return HandOnlyBlocked
 	}
+	if c.OnlyAllowsEdits() && c.Ticked() == 0 {
+		return "Edits and commands isn't ticked: only your tick allows it"
+	}
 	if c.Ticked() == 0 {
 		return "nothing is ticked"
 	}
@@ -209,6 +212,8 @@ func (k ApprovalKind) Verb(n int) string {
 		one, many = "Re-request Review", "Re-request %d Reviews"
 	case KindMoveChanges:
 		one, many = "Move Changes", "Move %d Changes"
+	case KindNewBranch:
+		one, many = "New Branch", "New Branch"
 	case KindCommit:
 		one, many = "Commit", "Commit"
 	case KindPush:
@@ -321,6 +326,8 @@ func (c ApprovalCard) ShortActionLabel() string {
 			return c.ActionLabel()
 		}
 		return fmt.Sprintf("Run %d Steps", c.ShipStepCount())
+	case c.Ticked() == 1 && slices.ContainsFunc(c.Items, func(it ApprovalItem) bool { return !it.Off && AllowsEdits(it) }):
+		return allowEditsVerb
 	case len(c.actionWords()) <= 1:
 		return c.ActionLabel()
 	}
@@ -380,7 +387,7 @@ func (c ApprovalCard) shipActionWords() []string {
 				say(it.Kind.Verb(1))
 			}
 		case KindMergeOn:
-			if MergeWhen(it.Param("when")) != MergeLeave {
+			if !it.LeavesOpen() {
 				say(it.Verb)
 			}
 		default:
@@ -395,15 +402,16 @@ func (c ApprovalCard) actionWords() []string {
 		return c.postsActionWords()
 	}
 	type verb struct {
-		kind ApprovalKind
-		text string
-		n    int
+		kind   ApprovalKind
+		text   string
+		n      int
+		change SettingChange
 	}
 	var verbs []verb
 	for _, it := range c.Items {
 		switch i := slices.IndexFunc(verbs, func(v verb) bool { return v.text == "" && v.kind == it.Kind }); {
 		case it.Off, it.Result == ResultDone:
-		case it.Kind == KindMergeOn && MergeWhen(it.Param("when")) == MergeLeave:
+		case it.LeavesOpen():
 		case TeamAllows(it):
 			if !slices.ContainsFunc(verbs, func(x verb) bool { return x.text == TeamAllowVerb }) {
 				verbs = append(verbs, verb{text: TeamAllowVerb})
@@ -442,7 +450,8 @@ func (c ApprovalCard) actionWords() []string {
 		case i >= 0:
 			verbs[i].n++
 		default:
-			verbs = append(verbs, verb{kind: it.Kind, n: 1})
+			ch, _ := SettingChangeOf(it)
+			verbs = append(verbs, verb{kind: it.Kind, n: 1, change: ch})
 		}
 	}
 	if c.addsOnly() {
@@ -455,7 +464,11 @@ func (c ApprovalCard) actionWords() []string {
 	words := make([]string, len(verbs))
 	for i, v := range verbs {
 		words[i] = v.text
-		if v.text == "" {
+		switch one := v.n == 1 && (v.kind == KindChangeSetting || v.kind == kindAddSetting); {
+		case v.text != "":
+		case one:
+			words[i] = settingButton(v.change)
+		default:
 			words[i] = v.kind.Verb(v.n)
 		}
 	}
@@ -602,6 +615,25 @@ type InterruptCaller struct {
 
 const ConciergeInterruptedTitle = "You interrupted the Concierge · this card waits for its next proposal or your decision"
 
+func (it ApprovalItem) SSOPage() string {
+	if it.Step == nil {
+		return ""
+	}
+	owner, _, ok := strings.Cut(cmp.Or(it.Step.BaseRepo, it.Step.HeadRepo), "/")
+	if !ok || owner == "" {
+		return ""
+	}
+	return "https://github.com/orgs/" + owner + "/sso"
+}
+
+type StopWay string
+
+const (
+	StopWaySignIn   StopWay = "sign_in"
+	StopWayTerminal StopWay = "terminal"
+	StopWaySSO      StopWay = "sso"
+)
+
 type SetApprovalResult struct {
 	CardID, ItemID ID
 	Result         ApprovalResult
@@ -612,6 +644,7 @@ type SetApprovalResult struct {
 	Facts          string
 	NoRetry        bool
 	RetryWhy       string
+	Way            StopWay
 	StageAgain     string
 	At             time.Time
 }
@@ -785,6 +818,9 @@ func (a *applier) applyCards(cmd Command) error {
 		}
 		if !c.Off && it.Kind == KindFolderRead && it.Problem != "" && len(card.Items) > 1 {
 			return ValidationError{it.Problem}
+		}
+		if !c.Off && it.Cannot != "" {
+			return ValidationError{it.Cannot}
 		}
 		if c.Off {
 			a.untick(card, it.RefOf(), "")
@@ -1082,12 +1118,12 @@ func (a *applier) applyCards(cmd Command) error {
 		if c.Result == ResultDone {
 			fillOpenedNumber(card, *it)
 		}
-		it.FailFacts, it.NoRetry, it.RetryWhy, it.StageAgain = "", false, "", ""
+		it.FailFacts, it.NoRetry, it.RetryWhy, it.StageAgain, it.Way = "", false, "", "", ""
 		if c.Result == ResultFailed || c.Result == ResultCancelled || IsCommand(*it) {
 			it.Output = KeepOutput(strings.TrimSpace(c.Output))
 		}
 		if c.Result == ResultFailed {
-			it.FailFacts = strings.TrimSpace(c.Facts)
+			it.FailFacts, it.Way = strings.TrimSpace(c.Facts), c.Way
 			it.NoRetry, it.RetryWhy, it.StageAgain = c.NoRetry, strings.TrimSpace(c.RetryWhy), strings.TrimSpace(c.StageAgain)
 		}
 		if it.Progress != nil {
@@ -1162,7 +1198,7 @@ func (a *applier) applyCards(cmd Command) error {
 			switch it.Result {
 			case ResultFailed, ResultNotRun, ResultInterrupted, ResultCancelled:
 				it.Result, it.Error, it.Note, it.Out, it.Output, it.Progress, it.FailFacts = ResultPending, "", "", nil, "", nil, ""
-				it.NoRetry, it.RetryWhy, it.StageAgain = false, "", ""
+				it.NoRetry, it.RetryWhy, it.StageAgain, it.Way = false, "", "", ""
 			}
 		}
 		card.StopAfter = ""
@@ -1309,11 +1345,14 @@ func (a *applier) untick(card *ApprovalCard, ref, why string) {
 	}
 	card.Items[i].Off, card.Items[i].OffWhy = true, why
 	title := card.Items[i].Title
-	for j := range card.Items {
+	for j := range slices.Backward(card.Items) {
 		if n, ok := needs(card.Items[j], ref); ok && !card.Items[j].Off {
 			why := "Needs " + title
 			if n.Why != "" {
 				why += ": " + n.Why
+			}
+			if ref == RefBranch {
+				why = n.Why
 			}
 			a.untick(card, card.Items[j].RefOf(), why)
 		}
@@ -1322,7 +1361,7 @@ func (a *applier) untick(card *ApprovalCard, ref, why string) {
 
 func (a *applier) tick(card *ApprovalCard, ref string) {
 	i := card.itemByRef(ref)
-	if i < 0 {
+	if i < 0 || card.Items[i].Cannot != "" {
 		return
 	}
 	card.Items[i].Off, card.Items[i].OffWhy = false, ""
@@ -1361,7 +1400,7 @@ func (a *applier) runNext(card *ApprovalCard, at time.Time) {
 		return
 	}
 	card.State, card.Until, card.Delivered = CardDone, at.Add(CardDoneFor), false
-	if _, failed, _ := card.Counts(); failed > 0 || card.IsShip() || a.s.waitsInTab(card) {
+	if card.Unsettled() > 0 || card.IsShip() || a.s.waitsInTab(card) {
 		card.Until = time.Time{}
 	}
 	a.emit(ApprovalsChanged{card.ID})
@@ -1483,6 +1522,7 @@ func (a *applier) stageApproval(c StageApproval) error {
 	card.Stale, card.InterruptedByUser = "", false
 	card.Items, card.Next = pullBeforePush(card.Items), pullBeforePush(card.Next)
 	a.shipStaged(card)
+	a.shipAskStaged(card.ShipFor(), c.Caller)
 	if fresh {
 		a.shipViewFromStart(card)
 	}
@@ -1502,10 +1542,14 @@ func (a *applier) newItem(card *ApprovalCard, it ApprovalItem) ApprovalItem {
 	if it.TickWhy != "" {
 		it.Off, it.OffWhy = true, it.TickWhy
 	}
+	if it.Cannot != "" {
+		it.Off, it.OffWhy = true, it.Cannot
+	}
 	return it
 }
 
 func (a *applier) settleLoneTicks() {
+	defer a.settleEditsVerb()
 	for i := range a.s.Approvals {
 		c := &a.s.Approvals[i]
 		if !c.Open() {
@@ -1515,13 +1559,54 @@ func (a *applier) settleLoneTicks() {
 		for j := range c.Items {
 			it := &c.Items[j]
 			switch {
-			case lone && it.TickWhy != "" && !ByHand(*it) && it.Off && it.OffWhy == it.TickWhy:
+			case lone && it.TickWhy != "" && !ByHand(*it) && !AllowsEdits(*it) && it.Off && it.OffWhy == it.TickWhy:
 				it.Off, it.OffWhy, it.Alone = false, "", true
 			case !lone && it.Alone:
 				it.Off, it.OffWhy, it.Alone = true, it.TickWhy, false
 			}
 		}
 	}
+}
+
+func AllowsEdits(it ApprovalItem) bool {
+	ch, ok := SettingChangeOf(it)
+	return ok && ch.Key == EditsAndCommandsKey && ch.Looser()
+}
+
+func (c ApprovalCard) OnlyAllowsEdits() bool {
+	return len(c.Items) == 1 && AllowsEdits(c.Items[0])
+}
+
+const allowEditsVerb = "Allow Edits and Commands"
+
+func (a *applier) settleEditsVerb() {
+	for i := range a.s.Approvals {
+		c := &a.s.Approvals[i]
+		if !c.Open() {
+			continue
+		}
+		for j := range c.Items {
+			it := &c.Items[j]
+			if !AllowsEdits(*it) {
+				continue
+			}
+			it.Verb = ""
+			ch, _ := SettingChangeOf(*it)
+			if sp, ok := a.s.Space(ch.SpaceID); ok && !it.Off && c.Ticked() == 1 {
+				it.Verb = allowEditsVerb + " in " + sp.Name + "'s " + sandboxTitle(sp.Sandbox.Type)
+			}
+		}
+	}
+}
+
+func sandboxTitle(t SandboxType) string {
+	switch t {
+	case SandboxMac:
+		return "Mac Sandbox"
+	case SandboxVM:
+		return "Private VM"
+	}
+	return "Docker Sandbox"
 }
 
 func (a *applier) forgetFinished(caller ID, ship bool) {
@@ -1838,7 +1923,7 @@ func (a *applier) cardsTurnEnded(ag *Agent) {
 			continue
 		}
 		card.TakenBack = false
-		ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: TakenBackMessage(*card), Created: a.now})
+		ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: TakenBackMessage(*card), ByOthers: true, Bentos: true, Created: a.now})
 		a.emit(OutboxChanged{ag.ID})
 	}
 	for i := range a.s.Approvals {
@@ -2024,13 +2109,13 @@ func CardOutcome(card ApprovalCard) (gone, detail, url string) {
 		if card.Edited {
 			gone = "Approved with your edits"
 		}
-		if _, failed, _ := card.Counts(); failed > 0 {
+		if failed := card.Unsettled(); failed > 0 {
 			gone += fmt.Sprintf(" · %d failed", failed)
 		}
 	}
 	var parts []string
 	for _, it := range card.Items {
-		if it.Result == ResultRejected {
+		if it.Result == ResultRejected || !it.Listed() {
 			continue
 		}
 		r := string(it.Result)

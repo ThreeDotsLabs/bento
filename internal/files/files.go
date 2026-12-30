@@ -255,6 +255,10 @@ type ManyReader interface {
 	ReadMany(names []string, maxSize int64) (reads []Read, ok bool)
 }
 
+type HeadReader interface {
+	ReadHeads(names []string, most int64) (reads []Read, ok bool)
+}
+
 type Read struct {
 	Name     string
 	Data     []byte

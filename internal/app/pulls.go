@@ -93,6 +93,7 @@ type spacePulls struct {
 	again                                     bool
 	byNumber                                  map[int]*prEntry
 	host                                      string
+	nowhere                                   bool
 	hot                                       bool
 	reviewers                                 []string
 	reviewersK                                bool
@@ -102,6 +103,7 @@ type spacePulls struct {
 	mergedWanted, mergedLoaded, mergedLoading bool
 	dispatch                                  map[string]*dispatchRead
 	issues                                    map[forge.IssueState]*issuesRead
+	numbered                                  map[numberKey]forge.NumberRead
 }
 
 type dispatchRead struct {
@@ -188,6 +190,18 @@ func (a *App) GitHubAuth() AuthState {
 	return st
 }
 
+func (a *App) recheckGitHub() {
+	a.pulls.mu.Lock()
+	start := a.pulls.token != "" && !a.pulls.checking
+	if start {
+		a.pulls.checking = true
+	}
+	a.pulls.mu.Unlock()
+	if start {
+		a.checkToken()
+	}
+}
+
 func (a *App) checkToken() {
 	find := a.GitHub.FindToken
 	if find == nil {
@@ -231,6 +245,91 @@ func (a *App) checkToken() {
 			}
 		})
 	})
+}
+
+const gitHubRejected = "GitHub rejected the token. Sign in again."
+
+func (p *pullsCache) githubRejected() {
+	p.token, p.auth = "", AuthState{Checked: true, Err: gitHubRejected}
+}
+
+func (h *hostSignIn) tokenRejected(host string) bool {
+	if h.auth.Source == gitlab.SourceGlab && !h.relooked {
+		h.token, h.auth, h.relooked = "", AuthState{}, true
+		return true
+	}
+	h.token, h.auth = "", AuthState{Checked: true, Err: host + " rejected the token."}
+	return false
+}
+
+func (a *App) hostSignInEnded(it core.ApprovalItem, r *rowResult) {
+	var fe *forge.Error
+	if r.Err != nil && errors.As(r.Err, &fe) && fe.SAML {
+		r.Way = core.StopWaySSO
+		return
+	}
+	var none signedOut
+	if errors.As(r.Err, &none) {
+		r.Way = core.StopWaySignIn
+		return
+	}
+	if r.Err == nil || r.Cancelled || !errors.Is(r.Err, forge.ErrUnauthorized) {
+		return
+	}
+	sp, ok := a.spaceOfRow(it)
+	if !ok {
+		return
+	}
+	f := a.forgeForSpace(sp)
+	r.Way = core.StopWaySignIn
+	words, host := gitHubRejected, "GitHub"
+	if f.isOther() {
+		words, host = f.Host+" rejected the token.", f.Host
+	}
+	r.Err = hostRefusal{words: words, title: words, host: host, err: r.Err}
+	a.forgetSignIn(f)
+}
+
+func (a *App) forgetSignIn(f resolvedForge) {
+	if !f.isOther() {
+		a.pulls.mu.Lock()
+		a.pulls.githubRejected()
+		a.pulls.mu.Unlock()
+		return
+	}
+	a.pulls.mu.Lock()
+	relook := a.pulls.host(f.Host).tokenRejected(f.Host)
+	a.pulls.mu.Unlock()
+	if relook {
+		_ = a.forgeForHost(f.Host).Token()
+	}
+}
+
+func (a *App) spaceOfRow(it core.ApprovalItem) (core.ID, bool) {
+	id := core.ID(it.Param("worktree"))
+	if it.Step != nil && it.Step.Worktree != "" {
+		id = it.Step.Worktree
+	}
+	sp, _, ok := a.worktreeOf(id)
+	return sp.ID, ok
+}
+
+const signInLookFor = 30 * time.Second
+
+func (a *App) tokenOnceLooked(ctx context.Context, f resolvedForge) string {
+	ctx, cancel := context.WithTimeout(ctx, signInLookFor)
+	defer cancel()
+	for {
+		looked := f.Auth().Checked
+		if token := f.Token(); token != "" || looked {
+			return token
+		}
+		select {
+		case <-ctx.Done():
+			return ""
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 func (a *App) currentToken() string {
@@ -322,7 +421,7 @@ func (a *App) pollLogin(gen int, c forge.API, dc forge.DeviceCode) {
 			a.pulls.token = tok
 			a.pulls.mu.Unlock()
 			a.Analytics.CountBy(analytics.You, func(u *reportpb.Usage) { u.CodeHostSignIn.SignedIn.Github++ })
-			a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Signed in to GitHub", Body: "as " + login, Info: true}})
+			a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Signed in to GitHub", Body: "as " + login, Info: true, Row: a.signedInRow("github.com")}})
 			a.refreshAllPulls()
 			a.readAllMerged()
 			a.startSignedIn(login)
@@ -434,6 +533,20 @@ func (a *App) PullRequests(wt core.ID) (PRList, bool) {
 	return list, loaded
 }
 
+func (a *App) KnownPullRequests(wt core.ID) (PRList, bool) {
+	sp, _, ok := a.spaceOfWorktree(wt)
+	if !ok {
+		return PRList{}, false
+	}
+	a.pulls.mu.Lock()
+	defer a.pulls.mu.Unlock()
+	s, ok := a.pulls.bySpace[sp.ID]
+	if !ok {
+		return PRList{}, false
+	}
+	return s.list, s.loaded
+}
+
 func (a *App) PRForBranch(wt core.ID) (forge.PR, bool) {
 	sp, w, ok := a.spaceOfWorktree(wt)
 	if !ok {
@@ -505,6 +618,7 @@ func (a *App) refreshPulls(spaceID core.ID) {
 			if c, err = f.ClientWithToken(token); err == nil {
 				list.Info, list.PRs, list.Viewer, err = c.ListPRs(ctx, repo)
 				if err == nil {
+					list.WasRead = true
 					gradeChecks(ctx, c, repo, list.PRs)
 					news = readPRNews(ctx, c, repo, mem, list)
 				}
@@ -579,27 +693,26 @@ func (a *App) pullsRead(spaceID core.ID, list PRList, err error, news *prRead) {
 		s.list.ReadAt = list.ReadAt
 	} else {
 		s.list, s.loaded = list, true
+		if err == nil {
+			s.list.ListedAt = list.ReadAt
+		}
 	}
 	if list.Repo.Host != "" {
 		s.host = list.Repo.Host
 	}
+	s.nowhere = err != nil && list.Repo.Host == ""
 	unauthorized := errors.Is(err, forge.ErrUnauthorized)
 	relook := ""
 	other := a.forgeFor(list.Repo).isOther()
 	switch {
 	case unauthorized && other:
-		h := a.pulls.host(list.Repo.Host)
-		if h.auth.Source == gitlab.SourceGlab && !h.relooked {
-			h.token, h.auth, h.relooked = "", AuthState{}, true
+		if a.pulls.host(list.Repo.Host).tokenRejected(list.Repo.Host) {
 			relook = list.Repo.Host
-			break
 		}
-		h.token, h.auth = "", AuthState{Checked: true, Err: list.Repo.Host + " rejected the token."}
 	case err == nil && other:
 		a.pulls.host(list.Repo.Host).relooked = false
 	case unauthorized:
-		a.pulls.token = ""
-		a.pulls.auth = AuthState{Checked: true, Err: "GitHub rejected the token. Sign in again."}
+		a.pulls.githubRejected()
 	}
 	branches := map[string]bool{}
 	if sp, ok := a.State.Space(spaceID); ok {
@@ -617,7 +730,9 @@ func (a *App) pullsRead(spaceID core.ID, list PRList, err error, news *prRead) {
 		_ = a.forgeForHost(relook).Token()
 	}
 	if err == nil {
+		a.readMergesUnread(a.now(), spaceID)
 		a.setPRWaits(spaceID, list.PRs)
+		a.sawPRs(spaceID, list)
 		open := map[string]int{}
 		for _, pr := range list.PRs {
 			open[pr.HeadRef] = pr.Number
@@ -719,6 +834,19 @@ func (a *App) readMerged(spaceID core.ID) {
 			s.merged, s.mergedErr = prs, ""
 		})
 	})
+}
+
+func (a *App) sawPRs(spaceID core.ID, list PRList) {
+	sp, ok := a.State.Space(spaceID)
+	if !ok {
+		return
+	}
+	for i := range sp.Worktrees {
+		w := &sp.Worktrees[i]
+		if _, open := list.OfWork(w.Branch, w.PushTo().Here()); open && w.PR.Had != w.Branch {
+			a.apply(a.now(), core.SawPR{WorktreeID: w.ID})
+		}
+	}
 }
 
 func (a *App) prSettled(spaceID core.ID, heads map[string]bool, now time.Time) {
@@ -1674,8 +1802,12 @@ func readPRDefaults(ctx context.Context, r git.Repo, branch string, target gitdi
 	if info.Base == "" {
 		info.Base = "main"
 	}
+	owner := ""
+	if (core.PushTarget{Remote: target.Remote}).Here() {
+		owner = list.Repo.Owner
+	}
 	for _, pr := range list.PRs {
-		if pr.HeadRef == branch {
+		if pr.HeadIs(branch, owner) {
 			info.Existing = pr.Number
 		}
 	}
@@ -1749,8 +1881,9 @@ func (a *App) createPRThen(now time.Time, req core.CreatePR, then func(number in
 		}
 		return err
 	}
-	run := func(now time.Time) {
-		if req.Push {
+	var run func(now time.Time, looked bool)
+	run = func(now time.Time, looked bool) {
+		if req.Push && !looked {
 			a.createStep(now, wt.ID, CreateStepPush, core.StepDone, "Pushed")
 		}
 		if a.createCancelled(wt.ID) {
@@ -1765,9 +1898,22 @@ func (a *App) createPRThen(now time.Time, req core.CreatePR, then func(number in
 		if list.Repo.Host != "" || list.Repo.Kind.Known() {
 			token = a.forgeFor(list.Repo).TokenOr(ghToken)
 		}
+		if f := a.forgeForHost(cmp.Or(list.Repo.Host, "github.com")); token == "" && !f.Auth().Checked {
+			if looked {
+				fail(failed(signedOut("bento is still looking for the " + f.Words().Site + " sign-in on " + oswords.Say("this Mac") + ". Try again in a moment, or sign in here.")))
+				return
+			}
+			a.background(func() {
+				a.tokenOnceLooked(context.Background(), f)
+				a.post(func() { run(a.now(), true) })
+			})
+			return
+		}
 		if token == "" {
 			fail(failed(signedOut(a.notSignedIn(list.Repo.Host))))
-			a.apply(now, core.AddNotice{Notice: a.signInNotice(list.Repo.Host)})
+			if then == nil {
+				a.apply(now, core.AddNotice{Notice: a.signInNotice(list.Repo.Host)})
+			}
 			return
 		}
 		dir := expandHome(a.Files, sp.Path)
@@ -1847,7 +1993,11 @@ func (a *App) createPRThen(now time.Time, req core.CreatePR, then func(number in
 				}
 				a.createEnd(wt.ID)
 				finish(false)
+				if req.Head == "" || req.Head == wt.Branch {
+					a.apply(now, core.SawPR{WorktreeID: wt.ID})
+				}
 				a.count(func(u *reportpb.Usage) { u.CodeHost.PullRequests.Created.Ok++ })
+				a.Analytics.PullRequestOpened()
 				a.apply(now, core.DropPRDraft{WorktreeID: wt.ID})
 				if then != nil {
 					if len(missing) > 0 {
@@ -1879,7 +2029,7 @@ func (a *App) createPRThen(now time.Time, req core.CreatePR, then func(number in
 		})
 	}
 	if req.Push {
-		a.runPush(now, wt.ID, pushOptions{forPR: true}, run, func(time.Time) {
+		a.runPush(now, wt.ID, pushOptions{forPR: true}, func(now time.Time) { run(now, false) }, func(time.Time) {
 			if a.createCancelled(wt.ID) {
 				fail(errors.New(core.PRCreateCancelled))
 				return
@@ -1888,7 +2038,7 @@ func (a *App) createPRThen(now time.Time, req core.CreatePR, then func(number in
 		})
 		return
 	}
-	run(now)
+	run(now, false)
 }
 
 func (a *App) OpenURL(url string) {

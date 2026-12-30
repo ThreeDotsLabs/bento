@@ -79,6 +79,8 @@ func lastWords(hours int) string {
 	return fmt.Sprintf("in the last %d hours", hours)
 }
 
+const sentenceNames = 3
+
 func namesUpTo(names []string, show int) string {
 	if len(names) <= show {
 		return andList(names)
@@ -477,7 +479,7 @@ func (a *applier) paceNotice(id UsageRuleID, account ID, agents []ID, now time.T
 	notNow := NoticeAction{Label: "Not Now", Cmd: NotNow{}, Quiet: true}
 	if len(live) != 1 {
 		n.Title = fmt.Sprintf("%d agents each used %s of the week %s", len(live), partOfWeek(rule.Percent), withinWords(rule.Hours))
-		n.Body = "on " + a.s.accountName(account) + ": " + strings.Join(names, ", ") + "."
+		n.Body = "on " + a.s.accountName(account) + ": " + namesUpTo(names, sentenceNames) + "."
 		if _, tightest, ok := a.s.largestPart(account, now, func(l UsageLimit) float64 { return l.Percent }); ok {
 			if full, says := a.s.likelyFull(account, tightest, now); says {
 				n.Body += " " + upperFirst(full) + "."

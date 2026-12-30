@@ -95,7 +95,7 @@ func place(w World, sentence string, c Call) (Call, string, []Place) {
 		c.Prompt = ""
 	}
 	if c.Action == "new_worktree" {
-		c.Branch, c.Worktree = c.Worktree, ""
+		c.Branch, c.Worktree = strings.Trim(c.Worktree, "\"'`\u201c\u201d\u201e"), ""
 	}
 	out := c
 	if c.Action == "none" || c.Action == "show" || c.Action == "several" {

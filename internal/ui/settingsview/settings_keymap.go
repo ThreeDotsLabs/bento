@@ -10,6 +10,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -107,62 +108,56 @@ func (u *SettingsView) keymapPage(gtx layout.Context, km keymap.Keymap) layout.D
 		return layout.Dimensions{}
 	}
 	query := strings.ToLower(strings.TrimSpace(s.search.Text()))
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			preset := func(gtx layout.Context) layout.Dimensions {
-				return s.presetMenu.Layout(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.Ringed(gtx, &s.presetBtn, gtx.Dp(theme.Radius), u.presetFace)
-				}, presetItems)
-			}
-			reset := u.smallButton(&s.resetAll, "settings:reset-all", "Reset All to Default")
-			row := LookRow{ID: "settings:preset", Label: "Keymap", Control: besides(preset, reset)}
-			if was := s.presetWas; was != nil {
-				row.LineW = func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, u.Area("keymap:preset-lost", u.NoteColour(presetLost(s.preset, was.lost), theme.Text))),
-						kit.Hspace(8),
-						layout.Rigid(u.smallButton(&s.presetBack, "keymap:preset-undo", "Undo")),
-					)
-				}
-			}
-			return InWell(gtx, wellAlone, func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, row) })
-		}),
-		kit.Vspace(8),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			tips := u.macRow("keymap.key_tips", LookRow{ID: "settings:key-tips", Label: "Key tips", Line: keymap.KeyTipsLine,
-				Control: u.boolSwitch("settings:key-tips", &s.views.keyTips)})
-			return InWell(gtx, wellAlone, func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, tips) })
-		}),
-		kit.Vspace(8),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			held := u.macRow("keymap.held_keys", LookRow{ID: "settings:held-keys", Label: keymap.HeldKeysLabel(), Line: keymap.HeldKeysLine(),
-				Control: u.boolSwitch("settings:held-keys", &s.views.heldKeys)})
-			return InWell(gtx, wellAlone, func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, held) })
-		}),
-		kit.Vspace(8),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			keys := u.keysAsRow()
-			return InWell(gtx, wellAlone, func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, keys) })
-		}),
-		kit.Vspace(14),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	return u.keymapRows(gtx, km, query, presetItems)
+}
+
+func (u *SettingsView) keymapHead(gtx layout.Context, km keymap.Keymap, presetItems []menus.MenuItem) layout.Dimensions {
+	s := &u.Settings
+	preset := func(gtx layout.Context) layout.Dimensions {
+		return s.presetMenu.Layout(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
+			return u.Ringed(gtx, &s.presetBtn, gtx.Dp(theme.Radius), u.presetFace)
+		}, presetItems)
+	}
+	reset := u.smallButton(&s.resetAll, "settings:reset-all", "Reset All to Default")
+	row := LookRow{ID: "settings:preset", Label: "Keymap", Control: besides(preset, reset)}
+	if was := s.presetWas; was != nil {
+		row.LineW = func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(320))
-					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					return u.lookEditor(gtx, "settings:search", &s.search, "Search actions", false)
-				}),
-				layout.Flexed(1, layout.Spacer{}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.LinkSized(gtx, &s.keysList, "keymap:keys-list", keysListLink(km), theme.TextSizeNote)
-				}),
+				layout.Flexed(1, u.Area("keymap:preset-lost", u.NoteColour(presetLost(s.preset, was.lost), theme.Text))),
+				kit.Hspace(8),
+				layout.Rigid(u.smallButton(&s.presetBack, "keymap:preset-undo", "Undo")),
 			)
-		}),
-		kit.Vspace(8),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return u.keymapRows(gtx, km, query)
-		}),
-	)
+		}
+	}
+	rows := []LookRow{
+		row,
+		u.macRow("keymap.key_tips", LookRow{ID: "settings:key-tips", Label: "Key tips", Line: keymap.KeyTipsLine,
+			Control: u.boolSwitch("settings:key-tips", &s.views.keyTips)}),
+		u.macRow("keymap.held_keys", LookRow{ID: "settings:held-keys", Label: keymap.HeldKeysLabel(), Line: keymap.HeldKeysLine(),
+			Control: u.boolSwitch("settings:held-keys", &s.views.heldKeys)}),
+		u.keysAsRow(),
+	}
+	children := make([]layout.FlexChild, 0, len(rows)+2)
+	wells := []int{1, 1, 1, 1}
+	for i, r := range rows {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return InWellAt(gtx, wells, i, func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, r) })
+		}))
+	}
+	children = append(children, kit.Vspace(16), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(320))
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				return u.lookEditor(gtx, "settings:search", &s.search, "Search actions", kit.FieldWords)
+			}),
+			layout.Flexed(1, layout.Spacer{}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.LinkSized(gtx, &s.keysList, "keymap:keys-list", keysListLink(km), theme.TextSizeNote)
+			}),
+		)
+	}))
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
 func keysListLink(km keymap.Keymap) string {
@@ -179,14 +174,14 @@ func (u *SettingsView) OpenKeymapOn(find string) {
 	u.Settings.search.SetCaret(len(find), len(find))
 }
 
-func (u *SettingsView) keymapRows(gtx layout.Context, km keymap.Keymap, query string) layout.Dimensions {
+func (u *SettingsView) keymapRows(gtx layout.Context, km keymap.Keymap, query string, presetItems []menus.MenuItem) layout.Dimensions {
 	s := &u.Settings
 	type line struct {
 		group string
 		info  keymap.Info
 	}
-	var lines []line
-	for _, group := range keymap.Groups() {
+	lines, wells := []line{{}}, []int{0}
+	for i, group := range keymap.Groups() {
 		var matched []keymap.Info
 		for _, info := range keymap.InGroup(group) {
 			if query == "" || strings.Contains(strings.ToLower(info.Label), query) || strings.Contains(strings.ToLower(km.Hint(info.ID)), query) {
@@ -196,37 +191,45 @@ func (u *SettingsView) keymapRows(gtx layout.Context, km keymap.Keymap, query st
 		if len(matched) == 0 {
 			continue
 		}
-		lines = append(lines, line{group: group})
+		lines, wells = append(lines, line{group: group}), append(wells, 0)
 		for _, info := range matched {
-			lines = append(lines, line{info: info})
+			lines, wells = append(lines, line{info: info}), append(wells, i+1)
 		}
 	}
-	return layout.Background{}.Layout(gtx,
-		func(gtx layout.Context) layout.Dimensions {
-			kit.GroupFace(gtx, gtx.Constraints.Min)
-			return layout.Dimensions{Size: gtx.Constraints.Min}
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min = gtx.Constraints.Max
-			height := gtx.Constraints.Max.Y
-			next, y := s.list.Position.First, -s.list.Position.Offset
-			return kit.LayoutList(gtx, &s.list.List, len(lines), func(gtx layout.Context, i int) layout.Dimensions {
-				l := lines[i]
-				var dims layout.Dimensions
-				if l.group != "" {
-					dims = layout.Inset{Left: 14, Top: 10, Bottom: 2}.Layout(gtx, u.Label(theme.FontUIBold, theme.TextSizeNote, theme.TextDim, l.group).Layout)
-				} else {
-					over := i == next && y+gtx.Dp(theme.MenuRowHeight)+gtx.Dp(captureHeight) > height
-					dims = u.keymapRow(gtx, km, l.info, over)
-				}
-				if i == next {
-					next, y = next+1, y+dims.Size.Y
-				}
-				return dims
+	gtx.Constraints.Min = gtx.Constraints.Max
+	height := gtx.Constraints.Max.Y
+	next, y := s.list.Position.First, -s.list.Position.Offset
+	defer u.scrollEdge(gtx, &s.list.List, pageWall)
+	return u.PageList(gtx, &s.list, len(lines), func(gtx layout.Context, i int) layout.Dimensions {
+		gtx.Constraints.Max.X -= gtx.Dp(pageGutter)
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		l := lines[i]
+		var dims layout.Dimensions
+		switch {
+		case i == 0:
+			dims = u.keymapHead(gtx, km, presetItems)
+		case l.group != "":
+			dims = layout.Inset{Top: 20}.Layout(gtx, u.lookHeading("keymap-group:"+l.group, l.group, nil))
+		default:
+			over := i == next && y+gtx.Dp(keymapRowH)+gtx.Dp(captureHeight) > height
+			end := unit.Dp(0)
+			if i == len(lines)-1 {
+				end = pageEnd
+			}
+			dims = layout.Inset{Bottom: end}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return InWellAt(gtx, wells, i, func(gtx layout.Context) layout.Dimensions { return u.keymapRow(gtx, km, l.info, over) })
 			})
-		},
-	)
+		}
+		if i == next {
+			next, y = next+1, y+dims.Size.Y
+		}
+		return dims
+	})
 }
+
+const keymapRowH = tableRowH
+
+const keymapScopeW unit.Dp = 128
 
 const captureHeight = 230
 
@@ -247,21 +250,18 @@ func (u *SettingsView) keymapRow(gtx layout.Context, km keymap.Keymap, info keym
 		d := w(g)
 		return m.Stop(), d
 	}
-	scopeCall, scope := measure(func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.X = gtx.Dp(70)
-		return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, info.Scope.String()).Layout(gtx)
-	})
 	chordCall, chordDims := measure(func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.X = gtx.Dp(80)
-		return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			if orphan {
-				return u.Area("keymap-orphan:"+string(info.ID), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "needs Prefix Key").Layout)(gtx)
+		if orphan {
+			return u.Area("keymap-orphan:"+string(info.ID), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Needs Prefix Key").Layout)(gtx)
+		}
+		if chord == "" {
+			ink := theme.TextFaint
+			if r.cell.Hovered() {
+				ink = theme.Accent
 			}
-			if chord == "" {
-				return u.Label(theme.FontUI, theme.TextSize, theme.TextFaint, "—").Layout(gtx)
-			}
-			return u.Keycap(gtx, chord)
-		})
+			return u.Area("keymap-set:"+string(info.ID), u.Label(theme.FontUI, theme.TextSizeNote, ink, "Set…").Layout)(gtx)
+		}
+		return u.Keycap(gtx, chord)
 	})
 	var wordCall op.CallOp
 	var word layout.Dimensions
@@ -272,26 +272,48 @@ func (u *SettingsView) keymapRow(gtx layout.Context, km keymap.Keymap, info keym
 			})
 		}))
 	}
-	gap := gtx.Dp(12)
-	dims := u.ClickRow(gtx, &r.cell, "keymap-row:"+string(info.ID), capturing, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: 14, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, info.Label).Layout),
-				layout.Flexed(1, layout.Spacer{}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if !modified {
-						return layout.Dimensions{}
-					}
-					return layout.Dimensions{Size: image.Pt(word.Size.X+gap, 0)}
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { scopeCall.Add(gtx.Ops); return scope }),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { chordCall.Add(gtx.Ops); return chordDims }),
-			)
-		})
+	pad := gtx.Dp(lookRowPadX)
+	at := pad + (gtx.Constraints.Max.X-2*pad)*58/100
+	gap := gtx.Dp(8)
+	dims := u.ClickRow(gtx, &r.cell, "keymap-row:"+string(info.ID), capturing, keymapRowH, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				w := at - gap
+				gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
+				return layout.Inset{Left: lookRowPadX - theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					l := u.Label(theme.FontUI, theme.TextSize, theme.Text, info.Label)
+					l.MaxLines = 1
+					return l.Layout(gtx)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: image.Pt(gap, 0)}
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				chordCall.Add(gtx.Ops)
+				return chordDims
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !modified {
+					return layout.Dimensions{}
+				}
+				return layout.Dimensions{Size: image.Pt(gap+word.Size.X, 0)}
+			}),
+			layout.Flexed(1, layout.Spacer{}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				w := min(gtx.Dp(keymapScopeW), gtx.Constraints.Max.X)
+				gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
+				if info.Scope == keymap.Global {
+					return layout.Dimensions{Size: image.Pt(w, 0)}
+				}
+				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "In "+info.Scope.String())
+				l.MaxLines = 1
+				return l.Layout(gtx)
+			}),
+		)
 	})
 	if modified {
-		x := dims.Size.X - gtx.Dp(12) - chordDims.Size.X - scope.Size.X - gap - word.Size.X
-		st := op.Offset(image.Pt(x, (dims.Size.Y-word.Size.Y)/2)).Push(gtx.Ops)
+		st := op.Offset(image.Pt(at+chordDims.Size.X+gap, (dims.Size.Y-word.Size.Y)/2)).Push(gtx.Ops)
 		wordCall.Add(gtx.Ops)
 		st.Pop()
 	}

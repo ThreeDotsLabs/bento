@@ -1,60 +1,62 @@
 # Clean up finished worktrees
 
-> Merged worktrees pile up in the Spaces list. Remove one with a key or every merged one with a sentence, and Bento asks before work is lost.
+> Clean up merged worktrees in the Spaces list one at a time or all at once, while Bento prompts before removing any uncommitted work.
 
 Page: https://bento.threedots.tech/docs/use-cases/clean-up-worktrees/
 
-Bento dims a worktree once its branch is merged. Remove one with a key or all of them with one sentence. Bento asks before work is lost.
+Bento dims a worktree once its branch is merged. You can remove a single worktree with one shortcut or clean up all merged worktrees at once, and Bento always asks before removing uncommitted work.
 
 ## Find finished worktrees {#find-finished-worktrees}
 
 ![The Spaces list with bump-deps-052026 (#598) and fix/gochannel-block-publish-deadlock (#601) dim, and a ± on the row try-otel-tracing. The card of bump-deps-052026 reads Merged via #598 and offers Remove Worktree.](/assets/docs/shots/use-cases/clean-up-worktrees/spaces-merged.webp)
 
-Bento dims the two merged worktrees in Spaces, and the card of one names the pull request that merged it.
+Bento dims merged worktrees in Spaces, and hovering shows the pull request that merged them.
 
-A worktree is finished when its row in Spaces has:
+A worktree is ready to remove when its row in Spaces shows:
 
-* a dim name with the merged icon, the default of **Merged worktrees** in Settings › Worktrees
-* no **±** at its end, so nothing is uncommitted
-* an empty dot, so no agent runs there
+* a dimmed name with the merged icon (the default for **Merged worktrees** in Settings › Worktrees)
+* no **±** indicator at the end (no uncommitted changes)
+* an empty dot (no agent currently running)
 
 ## Remove one worktree {#remove-one-worktree}
 
-![The question Remove try-otel-tracing on This Mac? lists the worktree's folder and its uncommitted files, with the line 12 uncommitted files · kept 7 days in bento's trash. The branch's tick is off, and the buttons are Cancel and Remove try-otel-tracing on This Mac.](/assets/docs/shots/use-cases/clean-up-worktrees/removal-question.webp)
+![The question Remove try-otel-tracing on This Mac? says the worktree waits 7 days in Removed Worktrees and lists its 12 uncommitted files. The tick Delete the branch try-otel-tracing too is off, and the buttons are Details, Cancel and Remove try-otel-tracing.](/assets/docs/shots/use-cases/clean-up-worktrees/removal-question.webp)
 
-Before a removal that would take uncommitted files, Bento lists them and says how long it keeps them.
+If a worktree has uncommitted files, Bento lists them and shows how long they're kept in trash before removing it.
 
-In Spaces (`Cmd+1`, Ctrl+1 on Linux), move to the worktree’s row and press `Delete` (Delete on Linux). When nothing would be lost, Bento removes the worktree at once and keeps its branch.
+In Spaces (`Cmd+1`, Ctrl+1 on Linux), select the worktree and press `Delete` (Delete on Linux). If nothing would be lost, Bento removes the worktree immediately and keeps its git branch.
 
-**Undo** on the balloon brings the worktree back for 10 seconds. After that, Settings › Worktrees › Removed restores it for 7 days.
+An **Undo** notification stays available for 10 seconds to restore the worktree. After that, you can still restore it for 7 days from Settings › Worktrees › Removed.
 
-| In the worktree                                        | What Bento does                                                               |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------- |
-| Uncommitted files                                      | Asks first, lists them and says how long it keeps them.                       |
-| Commits not in the default branch                      | Asks first. They stay on the branch.                                          |
-| An ignored file only this worktree has, such as `.env` | Asks first.                                                                   |
-| An agent                                               | Closes its tab, even mid-turn. **Undo** brings it back with its conversation. |
-| The main checkout                                      | Never removes it.                                                             |
+| Condition                                                | What Bento does                                                                  |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Uncommitted files                                        | Asks first, lists the files, and shows how long they’re kept in trash.           |
+| Commits not in the default branch                        | Asks first; the commits remain on the branch.                                    |
+| An ignored file unique to this worktree (such as `.env`) | Asks first.                                                                      |
+| A running agent                                          | Closes its tab, even mid-turn. **Undo** restores it along with its conversation. |
+| The main checkout                                        | Never removes it.                                                                |
 
 ## Remove every merged worktree {#remove-every-merged-worktree}
 
-![The dialog Remove 3 Merged Worktrees: two watermill worktrees ticked, each no tabs · merged, and one in wild-workouts unticked with a red name and 2 uncommitted files. The button reads Remove 2 Worktrees.](/assets/docs/shots/use-cases/clean-up-worktrees/remove-merged.webp)
+![The dialog Remove 3 merged worktrees? is a table of three ticked worktrees with their agents, uncommitted files and merge state. trainer-calendar-export has 2 files in red. The button reads Remove 3 Worktrees.](/assets/docs/shots/use-cases/clean-up-worktrees/remove-merged.webp)
 
-One dialog lists the merged worktrees of every space, and the one with uncommitted files starts unticked.
+One dialog lists merged worktrees across all spaces, with uncommitted files in red.
 
 1. Press `Shift Shift` then type delete merged worktrees.
-2. Press `Return` on the first row, **Remove 3 Merged Worktrees**. With only one, Return removes it.
-3. Untick the rows to keep, then press **Remove 2 Worktrees**.
+2. Press `Return` on the first result, **Remove 3 Merged Worktrees** (if there is only one, Return removes it directly).
+3. Uncheck any worktrees you want to keep, then click **Remove 3 Worktrees**. The button counts the checked ones.
 
-The sentence covers every space. It finds nothing when **Merged worktrees** is set to **Leave as they are**.
+Bento asks again about each checked worktree that has uncommitted files.
+
+This searches across every space. It won’t find anything if **Merged worktrees** is set to **Leave as they are**.
 
 ## Ask the Concierge {#ask-the-concierge}
 
 ![A card titled The Concierge wants to remove 3 worktrees, with a ticked row for each. Two rows say no agent runs there, and the row for fix/gochannel-block-publish-deadlock says its tab closes and claude stops. The buttons are Discard and Remove 3 Worktrees.](/assets/docs/shots/use-cases/clean-up-worktrees/concierge-removes.webp)
 
-The Concierge's card has a row for each worktree, and each row says what goes with it.
+The Concierge lists each worktree on one card and notes whether an agent tab will be closed.
 
-The Concierge (`Opt+Cmd+C`, Ctrl+Alt+C on Linux) can also read each agent’s last message for work left open.
+The Concierge (`Opt+Cmd+C`, Ctrl+Alt+C on Linux) can also check each agent’s last message to make sure no work was left unfinished:
 
 Prompt · the ConciergeCopy
 
@@ -62,4 +64,4 @@ Prompt · the ConciergeCopy
 Audit the worktrees in every space: which are merged, have nothing uncommitted, and whose agent says it's done? Read each agent's last message. Give me a short list, then put the removals on one card; keep the branches.
 ```
 
-Every removal comes on one card. Untick the rows to keep, then press **Remove 3 Worktrees**.
+All proposed removals appear on a single card. Uncheck any rows you want to keep, then click **Remove 3 Worktrees**.

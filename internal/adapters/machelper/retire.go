@@ -57,6 +57,7 @@ func (r *relay) letGoHanded() {
 func (o Options) retired(rl *relay) func(children map[int]string, exits string) {
 	return func(children map[int]string, exits string) {
 		rl.letGoHanded()
+		rl.lid.retire()
 		if rl.desk != nil {
 			rl.desk.retire()
 		}

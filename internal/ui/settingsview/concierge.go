@@ -5,13 +5,15 @@ import (
 	"image"
 	"image/color"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
-	"gioui.org/op"
 	"gioui.org/text"
+	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
@@ -41,15 +43,18 @@ type ConciergeView struct {
 	hintsOpen, hintsFolded bool
 	closeHints             widget.Clickable
 	hintsList              widget.List
+	suggestions            suggestionList
 	tiles                  []widget.Clickable
-	dry                    op.Ops
 	cardFolded             core.ID
+	tryFolded              core.ID
 	permissions            widget.Clickable
 	retry                  widget.Clickable
 	openSettings           widget.Clickable
-	pickAgent              widget.Clickable
+	pickAgent              [maxAgentButtons]widget.Clickable
+	toAccounts             widget.Clickable
 	signIn, otherAccount   widget.Clickable
 	asking                 bool
+	suggested              *suggestedAsk
 	keep, withdraw         widget.Clickable
 }
 
@@ -61,6 +66,7 @@ func (u *SettingsView) cardWaits() bool {
 }
 
 func (u *SettingsView) newChat() {
+	u.Concierge.suggested = nil
 	if u.cardWaits() {
 		u.Concierge.asking = true
 		return
@@ -106,12 +112,11 @@ func (u *SettingsView) newChatAsk(gtx layout.Context) layout.Dimensions {
 }
 
 type hintGroup struct {
-	icon    func(ic kit.IconSet) *widget.Icon
-	title   string
-	line    string
-	example string
-	keys    string
-	setUp   bool
+	icon         func(ic kit.IconSet) *widget.Icon
+	say, example string
+	line         string
+	keys         string
+	setUp        bool
 }
 
 func HintLine(g hintGroup) string { return g.line }
@@ -129,20 +134,22 @@ func (u *SettingsView) ConciergeAsksWords() string {
 }
 
 var ConciergeHints = []hintGroup{
-	{icon: func(ic kit.IconSet) *widget.Icon { return ic.Spaces }, title: "Set up bento", line: "Tell it about your project; approve what it sets up.",
+	{icon: func(ic kit.IconSet) *widget.Icon { return ic.Settings }, say: "Set up bento with me", line: "Tell it about your project; approve what it sets up.",
 		example: core.SetUpMessage, setUp: true},
-	{icon: func(ic kit.IconSet) *widget.Icon { return ic.Pr }, title: "Start from an issue or PR", line: "Paste a link; it picks where and writes the instruction.",
-		keys: "a link in the chat"},
-	{icon: func(ic kit.IconSet) *widget.Icon { return ic.Branch }, title: "Split work into worktrees", line: "Paste a list; a worktree and an agent for each.",
-		example: "Split these into worktrees in … : "},
-	{icon: func(ic kit.IconSet) *widget.Icon { return ic.Settings }, title: "Change settings",
+	{icon: func(ic kit.IconSet) *widget.Icon { return ic.Link }, say: "Start on this issue or pull request", line: "It picks where and writes the instruction.",
+		keys: "pastes its link in the chat"},
+	{icon: func(ic kit.IconSet) *widget.Icon { return ic.Branch }, say: "Split this list into worktrees, an agent for each", line: "Paste the list after it.",
+		example: "Split this list into worktrees, an agent for each: "},
+	{icon: func(ic kit.IconSet) *widget.Icon { return ic.Pr }, say: "Which of my pull requests wait for an answer?", line: "It reads their threads and checks, and can reply.",
+		example: "Which of my pull requests wait for an answer?"},
+	{icon: func(ic kit.IconSet) *widget.Icon { return ic.Edit }, say: "Make the terminal's text 14",
 		line:    "Settings, spaces and MCP permissions; never Settings › Concierge.",
-		example: "Make the terminal font 14"},
-	{icon: func(ic kit.IconSet) *widget.Icon { return ic.Pr }, title: "Pull requests", line: "Read threads and checks, reply, create one.",
-		example: "Which of my PRs have unanswered comments?"},
-	{icon: func(ic kit.IconSet) *widget.Icon { return ic.Close }, title: "Tidy up", line: "Close tabs, rename, remove merged worktrees.",
-		example: "Close idle agent tabs"},
+		example: "Make the terminal's text 14"},
+	{icon: func(ic kit.IconSet) *widget.Icon { return ic.Trash }, say: "Close the agents that are idle", line: "It can also rename tabs and remove merged worktrees.",
+		example: "Close the agents that are idle"},
 }
+
+func (v *ConciergeView) SuggestionsKeyed() bool { return v.suggestions.keys }
 
 func (u *SettingsView) ShowConcierge() {
 	if u.ConciergeSrc == nil {
@@ -177,6 +184,7 @@ func (u *SettingsView) AskConcierge(text string) {
 func (u *SettingsView) ConciergeBody(gtx layout.Context) layout.Dimensions {
 	v := &u.Concierge
 	st := u.ConciergeSrc.Concierge()
+	u.suggestionKeys(gtx)
 	if v.hints.Clicked(gtx) || v.strip.Clicked(gtx) {
 		if u.hintsShown() {
 			u.closeHints()
@@ -198,7 +206,11 @@ func (u *SettingsView) ConciergeBody(gtx layout.Context) layout.Dimensions {
 	if v.withdraw.Clicked(gtx) && v.asking {
 		v.asking = false
 		u.Sink().Push(core.WithdrawCard{Caller: core.CallerConcierge, Why: newChatWithdraws, At: gtx.Now})
-		u.Sink().Push(core.RestartConcierge{Fresh: true})
+		if s := v.suggested; s != nil {
+			u.sendSuggested(*s)
+		} else {
+			u.Sink().Push(core.RestartConcierge{Fresh: true})
+		}
 		u.RefocusConcierge()
 	}
 	if v.asking && !u.cardWaits() {
@@ -208,7 +220,7 @@ func (u *SettingsView) ConciergeBody(gtx layout.Context) layout.Dimensions {
 		u.Sink().Push(core.RestartConcierge{})
 		u.RefocusConcierge()
 	}
-	if v.pickAgent.Clicked(gtx) {
+	if v.toAccounts.Clicked(gtx) {
 		u.OpenSettingsAt(uiview.PageAccounts)
 	}
 	if v.openSettings.Clicked(gtx) || v.permissions.Clicked(gtx) {
@@ -218,7 +230,7 @@ func (u *SettingsView) ConciergeBody(gtx layout.Context) layout.Dimensions {
 		if st := u.ConciergeSrc.Concierge(); st.SignInAccountID != "" {
 			cmd := core.Command(core.SignInAgain{AccountID: core.ID(st.SignInAccountID), From: core.SignInFromConcierge})
 			if acc, ok := u.State().Account(core.ID(st.SignInAccountID)); ok {
-				cmd = SignInCommand(acc, core.SignInFromConcierge)
+				cmd = SignInCommand(acc, core.SignInThisMac, core.SignInFromConcierge)
 			}
 			u.Sink().Push(cmd)
 		}
@@ -244,6 +256,12 @@ func (u *SettingsView) ConciergeBody(gtx layout.Context) layout.Dimensions {
 		v.cardFolded = card.ID
 		v.hintsOpen, v.hintsFolded = false, true
 	}
+	for i := range u.State().Tries {
+		if t := &u.State().Tries[i]; t.From == core.TryByCard && t.PaneID() != v.tryFolded {
+			v.tryFolded = t.PaneID()
+			v.hintsOpen, v.hintsFolded = false, true
+		}
+	}
 	if u.OverviewOpen() && u.State().InFront() == core.CallerConcierge {
 		return u.ToolWindow(gtx, "Concierge", uiview.AreaConcierge, u.conciergeToolbar, func(gtx layout.Context) layout.Dimensions {
 			return kit.LabelledBox("concierge:card-in-front", func(gtx layout.Context) layout.Dimensions {
@@ -260,6 +278,7 @@ func (u *SettingsView) ConciergeBody(gtx layout.Context) layout.Dimensions {
 	default:
 		children = append(children, layout.Rigid(u.hintsStrip), layout.Rigid(kit.Hline(theme.Border)))
 	}
+	children = append(children, u.suggestionRows()...)
 	if st.ManagedMCP {
 		children = append(children, layout.Rigid(u.conciergeManagedMCP), layout.Rigid(kit.Hline(theme.Border)))
 	}
@@ -275,7 +294,11 @@ func (u *SettingsView) ConciergeBody(gtx layout.Context) layout.Dimensions {
 	}
 	if card, ok := u.BarCard(core.CallerConcierge); ok && u.CardShown(card, gtx.Now) && !u.State().CardPreparing(card) {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !v.CardWhole {
+			switch {
+			case v.CardWhole:
+			case slices.ContainsFunc(card.Items, core.AllowsEdits):
+				gtx.Constraints.Max.Y = max(gtx.Constraints.Max.Y-gtx.Dp(120), gtx.Constraints.Max.Y*6/10)
+			default:
 				gtx.Constraints.Max.Y = gtx.Constraints.Max.Y * 6 / 10
 			}
 			if u.ConciergeFillsPane() {
@@ -286,6 +309,7 @@ func (u *SettingsView) ConciergeBody(gtx layout.Context) layout.Dimensions {
 			})
 		}))
 	}
+	children = append(children, u.conciergeTries()...)
 	u.PromptSee(core.CallerConcierge, uiview.PromptColumn)
 	asked, folded := u.WalkConciergeAsks(gtx)
 	if urg, n := u.conciergeAsks(); n > 0 {
@@ -445,8 +469,11 @@ func (u *SettingsView) conciergeToolbar(gtx layout.Context) layout.Dimensions {
 		{Id: "concierge-settings", Label: "Settings › Concierge…", Action: func() { u.OpenSettingsAt(uiview.PageConcierge) }},
 	}
 	_, waits := u.WaitingProposal()
-	items = append(items, menus.MenuItem{Id: "concierge-review-proposal", Label: "Review Proposal in Settings…", Hint: u.Hint(keymap.ReviewProposal), Of: keymap.ReviewProposal,
-		Disabled: !waits, Action: u.ReviewWaitingProposal})
+	noProposal := ""
+	if !waits {
+		noProposal = "no proposal waits"
+	}
+	items = append(items, menus.MenuItem{Id: "concierge-review-proposal", Label: "Review Proposal in Settings…", Hint: u.Hint(keymap.ReviewProposal), Of: keymap.ReviewProposal, Action: u.ReviewWaitingProposal}.Unless(noProposal))
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.IconButton(gtx, &v.hints, "btn:concierge-hints", u.Icons().Info, u.hintsShown(), 24)
@@ -516,8 +543,9 @@ func (u *SettingsView) closeHints() {
 }
 
 const (
-	hintsTwoColumns = 380
-	hintsChatRoom   = 160
+	hintRowH      unit.Dp = 36
+	hintsMost     unit.Dp = 620
+	hintsChatRoom         = 160
 )
 
 func (u *SettingsView) conciergeHints(gtx layout.Context) layout.Dimensions {
@@ -526,175 +554,122 @@ func (u *SettingsView) conciergeHints(gtx layout.Context) layout.Dimensions {
 	gtx.Constraints.Min.Y = 0
 	v.hintsList.Axis = layout.Vertical
 	return u.MaterialList(gtx, &v.hintsList, 1, func(gtx layout.Context, _ int) layout.Dimensions {
-		if u.ConciergeFillsPane() {
-			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(uiview.ConciergeCardWide))
-		}
-		return layout.Inset{Left: 14, Right: 14, Top: 10, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(hintsMost+2*theme.Pad))
+		return layout.Inset{Left: theme.Pad, Right: theme.Pad, Top: 12, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "What can the Concierge do?").Layout),
+						layout.Flexed(1, u.Area("concierge:hints-title", u.Label(theme.FontUIBold, theme.TextSizeDisplay, theme.Text, "What should happen?").Layout)),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return u.IconButton(gtx, &v.closeHints, "btn:concierge-hints-close", u.Icons().Close, false, 22)
 						}),
 					)
 				}),
-				kit.Vspace(10),
-				layout.Rigid(u.hintTiles),
-				kit.Vspace(10),
+				kit.Vspace(4),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-						layout.Flexed(1, u.Area("concierge:asks", func(gtx layout.Context) layout.Dimensions {
-							l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, u.ConciergeAsksWords())
-							l.MaxLines = 3
-							return l.Layout(gtx)
-						})),
-						kit.Hspace(8),
+						layout.Flexed(1, u.Area("concierge:asks", u.NoteColour(u.ConciergeAsksWords()+" It never changes its own settings.", theme.TextDim))),
+						kit.Hspace(theme.Pad),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return u.Link(gtx, &v.permissions, "concierge:permissions", "Permissions")
 						}),
 					)
+				}),
+				kit.Vspace(12),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					rows := make([]layout.FlexChild, len(ConciergeHints))
+					for i := range ConciergeHints {
+						rows[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.hintRow(gtx, i) })
+					}
+					return kit.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: 4, Right: 4, Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+						})
+					})
 				}),
 			)
 		})
 	})
 }
 
-func (u *SettingsView) hintTiles(gtx layout.Context) layout.Dimensions {
-	cols := 1
-	if gtx.Constraints.Max.X >= gtx.Dp(hintsTwoColumns) {
-		cols = 2
+func (u *SettingsView) tileWhy(i int) string {
+	if !ConciergeHints[i].setUp {
+		return ""
 	}
-	gap := gtx.Dp(8)
-	w := (gtx.Constraints.Max.X - gap*(cols-1)) / cols
-	n := len(ConciergeHints)
-	var rows []layout.FlexChild
-	for r := 0; r < n; r += cols {
-		r := r
-		if r > 0 {
-			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Dimensions{Size: image.Pt(0, gap)}
-			}))
-		}
-		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			h := 0
-			for i := r; i < min(r+cols, n); i++ {
-				h = max(h, u.tileHeight(gtx, i, w))
-			}
-			var cells []layout.FlexChild
-			for i := r; i < min(r+cols, n); i++ {
-				i := i
-				if i > r {
-					cells = append(cells, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Dimensions{Size: image.Pt(gap, 0)}
-					}))
-				}
-				cells = append(cells, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints = layout.Exact(image.Pt(w, h))
-					return u.hintTile(gtx, i)
-				}))
-			}
-			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, cells...)
-		}))
-	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+	return u.SetUpWhy()
 }
 
-func (u *SettingsView) tileHeight(gtx layout.Context, i, w int) int {
-	v := &u.Concierge
-	v.dry.Reset()
-	gtx.Ops = &v.dry
-	gtx.Constraints = layout.Constraints{Max: image.Pt(w, gtx.Constraints.Max.Y)}
-	return u.tileContent(gtx, i, "").Size.Y
-}
-
-func (u *SettingsView) hintTile(gtx layout.Context, i int) layout.Dimensions {
+func (u *SettingsView) hintRow(gtx layout.Context, i int) layout.Dimensions {
 	v := &u.Concierge
 	g := ConciergeHints[i]
 	id := fmt.Sprintf("concierge:tile:%d", i)
-	why := ""
-	if g.setUp {
-		why = u.SetUpWhy()
-	}
-	frame := func(gtx layout.Context, fill, edge color.NRGBA) layout.Dimensions {
-		size := gtx.Constraints.Min
-		kit.PlainFace(gtx, size, fill == theme.Hover, fill == theme.Pressed)
-		u.tileContent(gtx, i, why)
-		return layout.Dimensions{Size: size}
-	}
-	switch {
-	case g.keys != "":
-		return u.Area(id, func(gtx layout.Context) layout.Dimensions { return frame(gtx, theme.Bg, theme.Border) })(gtx)
-	case why != "":
-		return u.Tipped(gtx, "tooltip:"+id, why, u.Area(id+":disabled", func(gtx layout.Context) layout.Dimensions {
-			return frame(gtx, theme.Bg, theme.Border)
-		}))
-	}
-	c := &v.tiles[i]
-	return u.Ringed(gtx, c, gtx.Dp(6), func(gtx layout.Context) layout.Dimensions {
-		return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
-			held, over := u.Held(c, id), c.Hovered()
-			edge := theme.Border
-			if held || over {
-				edge = theme.BorderLight
-			}
-			return frame(gtx, kit.StateFill(theme.Bg, theme.Hover, theme.Pressed, held, over), edge)
-		}))
-	})
-}
-
-func (u *SettingsView) tileContent(gtx layout.Context, i int, why string) layout.Dimensions {
-	g := ConciergeHints[i]
-	gtx.Constraints.Min = image.Point{}
-	foot := func(gtx layout.Context) layout.Dimensions {
-		switch {
-		case g.keys != "":
-			return u.Area(fmt.Sprintf("concierge:keys:%d", i), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, u.Hint(keymap.TerminalPaste)+" "+g.keys).Layout)(gtx)
-		case why != "":
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextFaint, `"`+g.example+`"`).Layout),
-				kit.Vspace(2),
-				layout.Rigid(u.Area("concierge:set-up-why", u.NoteColour(why, uiview.SbAmber()))),
-			)
-		}
-		l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, `"`+strings.TrimSpace(g.example)+`"`)
-		l.MaxLines = 2
-		return l.Layout(gtx)
-	}
+	why := u.tileWhy(i)
 	ink := theme.Text
 	if why != "" {
 		ink = theme.TextDim
 	}
-	return layout.UniformInset(10).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						sz := gtx.Dp(22)
-						gtx.Constraints = layout.Exact(image.Pt(sz, sz))
-						kit.FillRoundRect(gtx, image.Pt(sz, sz), theme.SurfaceRaised, gtx.Dp(5))
-						return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return kit.SmallIconColour(gtx, g.icon(u.Icons()), 14, theme.Accent)
-						})
-					}),
-					kit.Hspace(8),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontUIBold, theme.TextSizeTitle, ink, g.title)
-						l.MaxLines = 2
-						return l.Layout(gtx)
-					}),
-				)
-			}),
-			kit.Vspace(4),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUI, theme.TextSize, theme.TextDim, g.line)
-				l.MaxLines = 4
-				return l.Layout(gtx)
-			}),
-			kit.Vspace(6),
-			layout.Rigid(foot),
-		)
+	row := func(fill kit.Colour) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return layout.Background{}.Layout(gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					kit.FillRoundRect(gtx, gtx.Constraints.Min, fill, gtx.Dp(6))
+					return layout.Dimensions{Size: gtx.Constraints.Min}
+				},
+				func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.Y = gtx.Dp(hintRowH)
+					return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return kit.SmallIconColour(gtx, g.icon(u.Icons()), 16, theme.TextDim)
+							}),
+							kit.Hspace(12),
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return u.hintWords(gtx, i, ink, why) }),
+						)
+					})
+				},
+			)
+		}
+	}
+	switch {
+	case g.keys != "":
+		return u.Tipped(gtx, "tooltip:"+id, g.line, u.Area(id, row(kit.Colour{})))
+	case why != "":
+		return u.Tipped(gtx, "tooltip:"+id, why, u.Area(id+":disabled", row(kit.Colour{})))
+	}
+	c := &v.tiles[i]
+	return u.Tipped(gtx, "tooltip:"+id, g.line, func(gtx layout.Context) layout.Dimensions {
+		return u.Ringed(gtx, c, gtx.Dp(6), func(gtx layout.Context) layout.Dimensions {
+			return c.Layout(gtx, kit.Labelled(id, row(kit.StateFill(kit.Colour{}, theme.Hover, theme.Pressed, u.Held(c, id), c.Hovered()))))
+		})
 	})
+}
+
+func (u *SettingsView) hintWords(gtx layout.Context, i int, ink kit.Colour, why string) layout.Dimensions {
+	g := ConciergeHints[i]
+	gtx.Constraints.Min.Y = 0
+	say := func(gtx layout.Context) layout.Dimensions {
+		l := u.Label(theme.FontUI, theme.TextSize, ink, g.say)
+		l.MaxLines = 2
+		return l.Layout(gtx)
+	}
+	switch {
+	case g.keys != "":
+		keys := func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Keycap(gtx, u.Hint(keymap.TerminalPaste)) }),
+				kit.Hspace(theme.PadSmall),
+				layout.Rigid(u.Area(fmt.Sprintf("concierge:keys:%d", i), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, g.keys).Layout)),
+			)
+		}
+		return uiview.FlowRow(gtx, 10, 2, say, keys)
+	case why != "":
+		return layout.Inset{Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(say), kit.Vspace(2),
+				layout.Rigid(u.Area("concierge:set-up-why", u.NoteColour(why, uiview.SbAmber()))))
+		})
+	}
+	return say(gtx)
 }
 
 func (u *SettingsView) ExampleChip(gtx layout.Context, c *widget.Clickable, id, text string) layout.Dimensions {
@@ -716,15 +691,24 @@ func (u *SettingsView) ExampleChip(gtx layout.Context, c *widget.Clickable, id, 
 func (u *SettingsView) conciergeChat(gtx layout.Context, st concierge.Status) layout.Dimensions {
 	v := &u.Concierge
 	kit.Fill(gtx, theme.Bg)
+	asks := false
 	state := func(title, line string, buttons ...layout.FlexChild) layout.Dimensions {
 		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(340))
 			children := []layout.FlexChild{
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.WarningTriangle(gtx, gtx.Dp(16)) }),
-				kit.Vspace(8),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if asks {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.FailMark(gtx, gtx.Dp(16)) })
+				}),
 				layout.Rigid(u.Area("concierge:state", u.Label(theme.FontUIBold, theme.TextSize, theme.Text, title).Layout)),
 				kit.Vspace(4),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, line).Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, line)
+					l.MaxLines, l.Alignment = 0, text.Middle
+					return u.Area("concierge:state-line", l.Layout)(gtx)
+				}),
 				kit.Vspace(10),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, buttons...)
@@ -732,6 +716,11 @@ func (u *SettingsView) conciergeChat(gtx layout.Context, st concierge.Status) la
 			}
 			return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx, children...)
 		})
+	}
+	takeKeys := func(c *widget.Clickable) {
+		if u.ConciergeKeysAsked() {
+			gtx.Execute(key.FocusCmd{Tag: c})
+		}
 	}
 	settingsBtn := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return u.Button(gtx, &v.openSettings, "btn:concierge-settings", "Settings › Concierge…", false)
@@ -741,25 +730,33 @@ func (u *SettingsView) conciergeChat(gtx layout.Context, st concierge.Status) la
 	})
 	switch st.State {
 	case concierge.NoSignIn:
+		takeKeys(&v.otherAccount)
 		return u.conciergeNoSignIn(gtx, st)
 	case concierge.NoAgent:
 		title, line := NoAgentWords(u.State())
-		return state(title, line, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.Button(gtx, &v.pickAgent, "btn:concierge-pick-agent", "Settings › Accounts…", true)
-		}))
+		asks = len(conciergeAgents(u.State())) > 0
+		if asks {
+			takeKeys(&v.pickAgent[0])
+		} else {
+			takeKeys(&v.toAccounts)
+		}
+		return state(title, line, layout.Rigid(u.conciergeAgentButtons))
 	case concierge.NotFound:
+		takeKeys(&v.openSettings)
 		title, line := NotFoundWords(st)
 		return state(title, line, settingsBtn, kit.Hspace(8), retryBtn)
 	case concierge.TooOld:
+		takeKeys(&v.openSettings)
 		return state(TooOldTitle(st), TooOldLine(st), settingsBtn, kit.Hspace(8), retryBtn)
 	case concierge.Failed:
+		takeKeys(&v.openSettings)
 		return state("The Concierge could not start", st.Detail, settingsBtn, kit.Hspace(8), retryBtn)
 	}
 	t := u.Shells()(core.CallerConcierge)
 	if t == nil {
 		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(520))
-			return u.UnderLoad(gtx, "concierge:start-wait", kit.Load{What: "bento is starting the Concierge's claude", Op: "concierge/start"}, layout.Inset{Left: theme.PadSmall, Right: theme.PadSmall},
+			return u.UnderLoad(gtx, "concierge:start-wait", kit.Load{What: "Its program is opening", Op: "concierge/start"}, layout.Inset{Left: theme.PadSmall, Right: theme.PadSmall},
 				func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: 12, Right: 12}.Layout(gtx, u.Area("concierge:state", u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "Starting the Concierge…").Layout))
 				})
@@ -884,6 +881,28 @@ func NotFoundWords(st concierge.Status) (title, line string) {
 	return "The Concierge needs " + orText(st.Provider, "its agent"), orText(st.Program, "its program") + " was not found: " + st.Detail
 }
 
+func ConciergeFailedWords(s *core.State, st concierge.Status) string {
+	switch st.State {
+	case concierge.NoSignIn:
+		title, _, _ := ConciergeNoSignInWords(st)
+		return title + "."
+	case concierge.NoAgent:
+		if len(conciergeAgents(s)) > 0 {
+			return ""
+		}
+		_, line := NoAgentWords(s)
+		return line
+	case concierge.NotFound:
+		_, line := NotFoundWords(st)
+		return line
+	case concierge.TooOld:
+		return TooOldTitle(st) + ". " + TooOldLine(st)
+	case concierge.Failed:
+		return st.Detail
+	}
+	return ""
+}
+
 func TooOldTitle(st concierge.Status) string {
 	return orText(st.Version, "This "+orText(st.Provider, "agent")) + " is too old"
 }
@@ -895,18 +914,42 @@ func TooOldLine(st concierge.Status) string {
 	return "The Concierge needs --tools to start with read-only tools, and will not start without them."
 }
 
-func NoAgentWords(s *core.State) (title, line string) {
-	var installed []string
+const maxAgentButtons = 8
+
+func conciergeAgents(s *core.State) []core.FoundAgent {
+	var out []core.FoundAgent
 	for _, f := range s.AgentsFound {
-		if f.Installed() {
-			installed = append(installed, s.AgentWordName(f.Word))
+		if f.Installed() && s.AgentWordKind(f.Word).RunsConcierge() && len(out) < maxAgentButtons {
+			out = append(out, f)
 		}
 	}
-	switch len(installed) {
-	case 0:
-		return "Install an agent", "bento runs Claude Code, Codex or OpenCode and found none on this Mac. Install one, then pick it in Settings › Accounts."
-	case 1:
-		return "Pick the agent you use", "This Mac has " + installed[0] + ". The Concierge runs the one you pick."
+	return out
+}
+
+func (u *SettingsView) conciergeAgentButtons(gtx layout.Context) layout.Dimensions {
+	v := &u.Concierge
+	agents := conciergeAgents(u.State())
+	if len(agents) == 0 {
+		return u.Button(gtx, &v.toAccounts, "btn:concierge-accounts", "Settings › Accounts…", true)
 	}
-	return "Pick the agent you use", "This Mac has " + strings.Join(installed[:len(installed)-1], ", ") + " and " + installed[len(installed)-1] + ". The Concierge runs the one you pick."
+	var ws []layout.Widget
+	for i, f := range agents {
+		c := &v.pickAgent[i]
+		if c.Clicked(gtx) {
+			u.Sink().Push(core.SetNewSpaceAgent{Word: f.Word})
+			u.RefocusConcierge()
+		}
+		ws = append(ws, func(gtx layout.Context) layout.Dimensions {
+			return u.Button(gtx, c, "btn:concierge-pick-agent:"+f.Word, u.State().AgentWordName(f.Word), false)
+		})
+	}
+	gtx.Constraints.Min.X = 0
+	return uiview.FlowRowMiddle(gtx, 8, 8, ws...)
+}
+
+func NoAgentWords(s *core.State) (title, line string) {
+	if len(conciergeAgents(s)) == 0 {
+		return "Install an agent", "bento runs Claude Code, Codex or OpenCode and found none on this Mac. Install one."
+	}
+	return "Which agent do you use?", "The Concierge and new spaces start on it. Settings › Accounts changes it later."
 }

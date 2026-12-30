@@ -74,16 +74,17 @@ func (u *SettingsView) spaceWorktreesBody(gtx layout.Context, d SettingsDialog) 
 	}
 	script := func(i int, id, name, when, value string) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
-			what := "nothing"
+			what := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "nothing").Layout
 			if value != "" {
-				what = worktree.ScriptName(value) + " · on your Mac: asks the first time, for its text"
+				what = kit.OneLine(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, worktree.ScriptName(value)),
+					u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, " · on your Mac: asks the first time, for its text"))
 			}
 			return layout.Inset{Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 							layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, name).Layout),
-							layout.Rigid(kit.LabelledBox(id, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, what).Layout)),
+							layout.Rigid(kit.LabelledBox(id, what)),
 							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, when).Layout),
 						)
 					}),

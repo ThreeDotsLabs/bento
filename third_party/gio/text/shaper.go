@@ -81,6 +81,11 @@ type Parameters struct {
 	// This is desirable for text editors (so that the whitespace can be selected), but is undesirable
 	// for ordinary display text.
 	DisableSpaceTrim bool
+
+	// NoLigatures shapes every character as its own glyph (bento): no two of
+	// them become one, or take shapes that only fit side by side, as "-->"
+	// does in a font for code.
+	NoLigatures bool
 }
 
 type FontFace = giofont.FontFace
@@ -399,6 +404,7 @@ func (l *Shaper) layoutParagraph(params Parameters, asStr string, asBytes []byte
 		str:             asStr,
 		lineHeight:      params.LineHeight,
 		lineHeightScale: params.LineHeightScale,
+		noLigatures:     params.NoLigatures,
 	}
 	if l, ok := l.layoutCache.Get(lk); ok {
 		return l

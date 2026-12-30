@@ -176,7 +176,7 @@ func (u *CodeView) videoMarks(gtx layout.Context, id string, length time.Duratio
 						return layout.Dimensions{Size: gtx.Constraints.Min}
 					},
 					func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: 4, Right: 4}.Layout(gtx, u.Area(id+":length", u.Label(theme.FontMono, theme.TextSizeSmall, videoInk, clock(length)).Layout))
+						return layout.Inset{Left: 4, Right: 4}.Layout(gtx, u.Area(id+":length", u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, videoInk, clock(length)).Layout))
 					},
 				)
 			})

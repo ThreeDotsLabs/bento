@@ -10,108 +10,79 @@ import (
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-func (u *SettingsView) SbGroupRow(id, name, when, problem string, again *widget.Clickable, againID string) layout.Widget {
+type SbPlaceGroup struct {
+	ID, Name string
+	When     string
+	Again    *widget.Clickable
+	AgainID  string
+	Rows     []layout.Widget
+}
+
+func (u *SettingsView) placeHead(g SbPlaceGroup) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(u.Area("sandboxes-place-group:"+id, u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, name).Layout)),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return layout.Dimensions{Size: gtx.Constraints.Min}
-			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if problem == "" {
+				if g.When == "" {
 					return layout.Dimensions{}
 				}
-				return layout.Inset{Right: 6}.Layout(gtx, u.Area("sandboxes-place-problem:"+id, u.Label(theme.FontUI, theme.TextSizeNote, SbRed(), problem+" ·").Layout))
+				return layout.Inset{Right: 10}.Layout(gtx, u.Area("sandboxes-place-checked:"+g.ID, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, g.When).Layout))
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if when == "" {
-					return layout.Dimensions{}
-				}
-				return layout.Inset{Right: 10}.Layout(gtx, u.Area("sandboxes-place-checked:"+id, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, when).Layout))
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.SmallButton(gtx, again, againID, "Check Again", false)
+				return u.SmallButton(gtx, g.Again, g.AgainID, "Check Again", false)
 			}),
 		)
 	}
 }
 
-func (u *SettingsView) SbPlaceRow(id string, t core.SandboxType, name, why, path, state string, ink color.NRGBA, faint bool) layout.Widget {
-	nameInk, whyInk := theme.Text, theme.TextDim
-	if faint {
+type SbRunner struct {
+	ID           string
+	Type         core.SandboxType
+	Name         string
+	Why, Path    string
+	State, Under string
+	Ink          color.NRGBA
+	Faint        bool
+}
+
+func (u *SettingsView) SbRunnerRow(r SbRunner) layout.Widget {
+	nameInk, whyInk, ink := theme.Text, theme.TextDim, r.Ink
+	if r.Faint {
 		nameInk, whyInk, ink = theme.TextFaint, theme.TextFaint, theme.TextFaint
 	}
-	icon := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: 3, Right: 8}.Layout(gtx, uiview.SbIcon(u.SbIcons().Types[t], whyInk, 14))
-	})
-	stateW := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: 1}.Layout(gtx, u.Area("runtime-state:"+id, u.Label(theme.FontUI, theme.TextSizeNote, ink, state).Layout))
-	})
-	words := func(gtx layout.Context) layout.Dimensions {
-		return u.Area("runtime-why:"+id, func(gtx layout.Context) layout.Dimensions {
-			return u.whyThenPath(gtx, id, why, path, whyInk)
-		})(gtx)
-	}
-	return u.Area("runtime:"+id, func(gtx layout.Context) layout.Dimensions {
-		if gtx.Constraints.Max.X < gtx.Dp(sbNameCol+sbSandboxCol+sbAgentsCol+sbLinesMin) {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-						icon,
-						layout.Flexed(1, u.Label(theme.FontUIMedium, theme.TextSize, nameInk, name).Layout),
-						stateW)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if why == "" && path == "" {
-						return layout.Dimensions{}
-					}
-					return layout.Inset{Top: 2, Left: 22}.Layout(gtx, words)
-				}))
-		}
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-			icon,
-			u.sbCol(sbNameCol-22, func(gtx layout.Context) layout.Dimensions {
-				return u.Label(theme.FontUIMedium, theme.TextSize, nameInk, name).Layout(gtx)
-			}),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 1, Right: 12}.Layout(gtx, words)
-			}),
-			stateW)
+	return u.Area("runtime:"+r.ID, func(gtx layout.Context) layout.Dimensions {
+		return u.sbRowView(gtx, sbRow{
+			Mark: func(gtx layout.Context) layout.Dimensions { return u.sbTypeMark(gtx, r.Type, whyInk) },
+			Words: func(gtx layout.Context) layout.Dimensions {
+				rows := []layout.FlexChild{layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, nameInk, r.Name).Layout)}
+				if r.Why != "" {
+					rows = append(rows, kit.Vspace(1), layout.Rigid(u.Area("runtime-why:"+r.ID, u.NoteColour(r.Why, whyInk))))
+				}
+				if r.Path != "" {
+					rows = append(rows, kit.Vspace(1), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.cutPath(gtx, r.ID, r.Path, whyInk, gtx.Constraints.Max.X)
+					}))
+				}
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+			},
+			State: func(gtx layout.Context) layout.Dimensions {
+				return u.StateWords(gtx, "runtime-state:"+r.ID, r.State, r.Under, ink)
+			},
+		})
 	})
 }
 
-func (u *SettingsView) whyThenPath(gtx layout.Context, id, why, path string, ink color.NRGBA) layout.Dimensions {
-	sentence := func(gtx layout.Context) layout.Dimensions {
-		l := u.Label(theme.FontUI, theme.TextSizeNote, ink, why)
-		l.MaxLines = 0
-		return l.Layout(gtx)
-	}
-	if path == "" {
-		return sentence(gtx)
-	}
-	if why == "" {
-		return u.cutPath(gtx, id, path, ink, gtx.Constraints.Max.X)
-	}
-	lead := u.Label(theme.FontUI, theme.TextSizeNote, ink, why+" · ")
-	m := op.Record(gtx.Ops)
-	g := gtx
-	g.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
-	w := lead.Layout(g).Size.X
-	m.Stop()
-	if room := gtx.Constraints.Max.X - w; room >= gtx.Dp(120) {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-			layout.Rigid(lead.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.cutPath(gtx, id, path, ink, room) }))
-	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(sentence),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.cutPath(gtx, id, path, ink, gtx.Constraints.Max.X)
-		}))
+func (u *SettingsView) sbTypeMark(gtx layout.Context, t core.SandboxType, ink color.NRGBA) layout.Dimensions {
+	px := gtx.Dp(thingTile)
+	size := image.Pt(px, px)
+	kit.FillRoundRect(gtx, size, theme.Mix(theme.Surface, theme.Text, 0.09), px/4)
+	gtx.Constraints = layout.Exact(size)
+	layout.Center.Layout(gtx, uiview.SbIcon(u.SbIcons().Types[t], ink, 16))
+	return layout.Dimensions{Size: size}
 }
 
 func (u *SettingsView) cutPath(gtx layout.Context, id, path string, ink color.NRGBA, room int) layout.Dimensions {
@@ -119,7 +90,7 @@ func (u *SettingsView) cutPath(gtx layout.Context, id, path string, ink color.NR
 		m := op.Record(gtx.Ops)
 		g := gtx
 		g.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
-		w := u.Label(theme.FontUI, theme.TextSizeNote, ink, s).Layout(g).Size.X
+		w := u.Label(theme.FontMono, theme.TextSizeNote, ink, s).Layout(g).Size.X
 		m.Stop()
 		return w
 	}
@@ -136,7 +107,7 @@ func (u *SettingsView) cutPath(gtx layout.Context, id, path string, ink color.NR
 		}
 		shown = CutMiddle(path, max(lo, 3))
 	}
-	return u.Area("runtime-path:"+id, u.Label(theme.FontUI, theme.TextSizeNote, ink, shown).Layout)(gtx)
+	return u.Area("runtime-path:"+id, u.Label(theme.FontMono, theme.TextSizeNote, ink, shown).Layout)(gtx)
 }
 
 func CutMiddle(s string, n int) string {
@@ -149,66 +120,63 @@ func CutMiddle(s string, n int) string {
 	return string(r[:head]) + "…" + string(r[len(r)-tail:])
 }
 
-func (u *SettingsView) macPlaceRows(gtx layout.Context, v *SandboxesView) []layout.Widget {
+func (u *SettingsView) macPlaceGroup(gtx layout.Context, v *SandboxesView) SbPlaceGroup {
 	if v.again.Clicked(gtx) && u.Sandbox() != nil {
 		u.Sandbox().RefreshSandboxDetection()
 	}
-	out := []layout.Widget{u.SbGroupRow("mac", "This Mac", u.checkedAgo(), "", &v.again, "btn:sandbox-check-again")}
-	row := func(id string, t core.SandboxType, name, why, state string, ink color.NRGBA, faint bool) {
-		out = append(out, u.SbPlaceRow(id, t, name, why, "", state, ink, faint))
-	}
+	out := SbPlaceGroup{ID: "mac", Name: "This Mac", When: u.checkedAgo(), Again: &v.again, AgainID: "btn:sandbox-check-again"}
+	row := func(r SbRunner) { out.Rows = append(out.Rows, u.SbRunnerRow(r)) }
+	fine := StateFine()
 	if u.Sandbox() == nil {
-		row("none", core.SandboxNone, "No sandbox", "", "Always available", theme.TextDim, false)
+		row(SbRunner{ID: "none", Type: core.SandboxNone, Name: "No sandbox", State: "Ready", Ink: fine})
 		return out
 	}
 	det, ok := u.Sandbox().SandboxDetection()
 	if !ok {
-		out = append(out, u.Area("sandboxes-looking", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Looking at what this Mac can run…").Layout))
+		out.Rows = append(out.Rows, u.Area("sandboxes-looking", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Looking at what this Mac can run…").Layout))
 		return out
 	}
+	mac := SbRunner{ID: "mac", Type: core.SandboxMac, Name: "Mac sandbox", Why: uiview.UpperFirst(det.Mac.Detail), State: "Not available", Ink: fine}
 	switch {
 	case !sandbox.OnThisOS(core.SandboxMac):
-		row("mac", core.SandboxMac, "Mac sandbox", sandbox.MacOnlyWords, "Not available", theme.TextDim, true)
+		mac.Why, mac.Faint = sandbox.MacOnlyWords, true
 	case det.Mac.Available:
-		detail := det.Mac.Detail
 		if !sandbox.Implemented(core.SandboxMac) {
-			detail = "not in this version yet"
+			mac.Why = "Not in this version yet"
 		}
-		row("mac", core.SandboxMac, "Mac sandbox", detail, "Available", theme.Text, false)
-	default:
-		row("mac", core.SandboxMac, "Mac sandbox", det.Mac.Detail, "Not available", theme.TextDim, false)
+		mac.State = "Ready"
 	}
+	row(mac)
 	if len(det.Engines) == 0 {
-		row("docker", core.SandboxDocker, "Docker", "install OrbStack or Docker Desktop", "Not found", theme.TextDim, false)
+		row(SbRunner{ID: "docker", Type: core.SandboxDocker, Name: "Docker", Why: "To use Docker, install OrbStack or Docker Desktop.", State: "Not found", Ink: fine})
 	}
 	chosen, up := det.Engine(u.State().Sandboxing.Engine)
-	down := theme.TextDim
+	down := fine
 	if !up {
 		down = SbRed()
 	}
 	for _, e := range det.Engines {
-		state, c := "Running · "+e.Version, theme.Text
+		r := SbRunner{ID: "docker:" + e.Name, Type: core.SandboxDocker, Name: e.Name, Path: strings.TrimPrefix(e.Endpoint, "unix://"), State: "Running", Under: e.Version, Ink: fine}
 		switch {
 		case e.TooOld:
-			state = "✕ Too old · needs " + sandboxMinDesktop()
+			r.State, r.Under, r.Ink = "Too old", e.Version+", needs "+sandboxMinDesktop(), SbRed()
 		case !e.Running && e.Err != "":
-			state, c = strings.ToUpper(e.Err[:1])+e.Err[1:], down
+			r.State, r.Under, r.Ink = uiview.UpperFirst(e.Err), "", down
 		case !e.Running:
-			state, c = "Not running", down
+			r.State, r.Under, r.Ink = "Not running", "", down
 		}
-		why := ""
 		if e.Endpoint == chosen.Endpoint && e.Usable() {
-			why = "used by bento"
+			r.Why = "Used by bento"
 		}
-		out = append(out, u.SbPlaceRow("docker:"+e.Name, core.SandboxDocker, e.Name, why, strings.TrimPrefix(e.Endpoint, "unix://"), state, c, false))
+		row(r)
 	}
 	if det.Lima.Installed {
-		row("vm", core.SandboxVM, "Private VM", "one VM per space with its own Docker, only the space's folders inside", "Ready · Lima", theme.Text, false)
+		row(SbRunner{ID: "vm", Type: core.SandboxVM, Name: "Private VM", Why: "One VM per space with its own Docker, only the space's folders inside.", State: "Ready", Under: "with Lima", Ink: fine})
 	} else {
-		row("vm", core.SandboxVM, "Private VM", "brew install lima: one VM per space with its own Docker", "Needs Lima", theme.TextDim, false)
+		row(SbRunner{ID: "vm", Type: core.SandboxVM, Name: "Private VM", Why: "One VM per space with its own Docker. To use it, brew install lima.", State: "Needs Lima", Ink: fine})
 	}
 	if det.AppleContainer.Installed {
-		row("apple-container", core.SandboxVM, "Apple container", "Docker can't run inside it", "Not supported yet", theme.TextDim, false)
+		row(SbRunner{ID: "apple-container", Type: core.SandboxVM, Name: "Apple container", Why: "Docker can't run inside it.", State: "Not supported yet", Ink: fine})
 	}
 	return out
 }

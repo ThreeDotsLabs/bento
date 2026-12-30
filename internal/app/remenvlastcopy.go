@@ -72,7 +72,7 @@ func (a *App) lastCopiesOn(h core.RemEnv) []remEnvCopy {
 
 func (a *App) machineCopies(ctx context.Context, h core.RemEnv, have []remEnvCopy) (out []remEnvCopy, fell int, err error) {
 	fell = -1
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		return nil, fell, err
 	}
@@ -196,7 +196,7 @@ type thereFile struct {
 func (a *App) lastCopy(ctx context.Context, h core.RemEnv, c remEnvCopy) (notCopied, error) {
 	c.byTheBytes = true
 	if c.volume != "" {
-		api, release, err := a.remEnvAPI(h)
+		api, release, err := a.remEnvAPIAsked(h)
 		if err != nil {
 			return notCopied{}, err
 		}
@@ -207,7 +207,7 @@ func (a *App) lastCopy(ctx context.Context, h core.RemEnv, c remEnvCopy) (notCop
 		}
 	}
 	src, project := c.source()
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		return notCopied{}, err
 	}

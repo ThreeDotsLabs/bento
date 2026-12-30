@@ -140,7 +140,7 @@ func rareWait(top, name string, isTop bool) bool {
 	if isTop {
 		return name == "Tools: first use"
 	}
-	return name == "build" || strings.HasPrefix(name, "image building ")
+	return name == "build" || strings.HasPrefix(name, "image building ") || name == toolsFirstUse
 }
 
 type waitLine struct {
@@ -533,6 +533,9 @@ func (a *App) startWaitsOn(pane core.ID) []string {
 	}
 	now := a.clock()
 	var out []string
+	if w, waits := a.State.SignInWaitOf(pane); waits {
+		out = append(out, a.State.NotSignedInWords(w))
+	}
 	for _, steps := range [][]core.StartStep{p.Sandbox.Steps, p.Starting.Steps} {
 		for _, st := range steps {
 			if st.State != core.StepNow {

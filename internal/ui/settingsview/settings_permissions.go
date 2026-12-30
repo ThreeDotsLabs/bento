@@ -1,6 +1,7 @@
 package settingsview
 
 import (
+	"image"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
@@ -28,7 +30,6 @@ type permsSettings struct {
 	addServer, addTool   string
 	addRule              core.MCPRule
 	serverMenu, toolMenu menus.Menu
-	serverBtn, toolBtn   widget.Clickable
 	addW                 uiview.PermRowW
 }
 
@@ -43,6 +44,7 @@ func (s *permsSettings) seed() {
 	}
 	s.addW.StateIDs[3] = "perms-state:settings-add:mixed"
 	for _, m := range []*menus.Menu{&s.serverMenu, &s.toolMenu} {
+		m.Corner = lookFieldRadius
 		m.Area.Activation = pointer.ButtonPrimary
 		m.Area.AbsolutePosition = true
 	}
@@ -243,7 +245,7 @@ func (u *SettingsView) permissionsPage(gtx layout.Context) layout.Dimensions {
 				s.edit(r.rule)
 			}
 		}
-		if w.Act.Clicked(gtx) {
+		if w.Act.Clicked(gtx) || s.revokeOf("rule:"+placeKey(r.rule)).Clicked(gtx) {
 			r.rule.Rule = core.MCPRuleMark
 			s.edit(r.rule)
 		}
@@ -272,8 +274,6 @@ func (u *SettingsView) permissionsPage(gtx layout.Context) layout.Dimensions {
 			s.addRule = permRules[i]
 		}
 	}
-	s.serverBtn.Clicked(gtx)
-	s.toolBtn.Clicked(gtx)
 	if s.addOK.Clicked(gtx) && s.addServer != "" && s.addTool != "" {
 		r := core.MCPToolRule{Server: s.addServer, Rule: s.addRule}
 		if g, ok := strings.CutPrefix(s.addTool, "group:"); ok {
@@ -293,21 +293,35 @@ func (u *SettingsView) permissionsRows(b *PageRows) {
 	s := &u.Settings.perms
 	s.seed()
 	b.Group("permissions-legend", "", nil)
-	b.OnPage(0, u.LevelLegend("settings:perms-legend", [][2]string{{"Allow", "without asking"}, {"Ask", "a prompt each time"}, {"Off", "never"}}, "A change holds from each agent's next call"))
+	b.OnPage(0, u.LevelLegend("settings:perms-legend", [][2]string{{"Allow", "without asking"}, {"Ask", "a prompt each time"}, {"Off", "never"}}, "A change holds from each agent's next call."))
 	add := func(gtx layout.Context) layout.Dimensions {
 		label := "Add a Rule…"
 		if s.adding {
-			label = "Hide"
+			label = "Cancel"
 		}
 		return u.SmallButton(gtx, &s.add, "link:perms-add-everywhere", label, false)
 	}
-	b.Group("permissions-everywhere", "Every agent in every space", add)
-	b.Entries[len(b.Entries)-1].hint = "Rules here hold in every space. A space's own rule for a tool, or for its group on the server, wins over them (its own MCP and permissions page). A prompt's Always Allow Everywhere sets one only for a tool its server marks as only reading, and for a read; here any tool can be set, a write with its warning."
+	b.GroupWithLead("permissions-everywhere", "MCP tools", "For every agent in every space. A space's own rule wins over one here.", add)
+	b.Entries[len(b.Entries)-1].hint = "Every agent in every space. Rules here hold in every space. A space's own rule for a tool, or for its group on the server, wins over them (its own MCP and permissions page). A prompt's Always Allow Everywhere sets one only for a tool its server marks as only reading, and for a read; here any tool can be set, a write with its warning."
 	b.Entry("link:perms-add-everywhere", "Add a rule for every space")
+	if s.adding {
+		b.InGroup(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 9, Bottom: 9, Left: lookRowPadX, Right: lookRowPadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				children := []layout.FlexChild{layout.Rigid(u.everywhereAddRow)}
+				if warn := u.everywhereWarning(s.addingRule()); warn != "" {
+					children = append(children, kit.Vspace(6), layout.Rigid(u.Area("settings:perm-add:warning", func(gtx layout.Context) layout.Dimensions {
+						return u.CautionBefore(gtx, "settings:perm-add", u.NoteColour(warn, theme.TextDim))
+					})))
+				}
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+			})
+		})
+	}
 	rows := s.everywhereRows(u.State())
 	if len(rows) == 0 && !s.adding {
-		b.InGroup(u.permsQuiet("settings:perms-none", "No rule yet: every tool asks as its server marks it."))
+		b.InGroup(u.permsQuiet("settings:perms-none", "No rule yet. Every tool asks as its server marks it."))
 	}
+	standing := u.State().StandingEverywhere()
 	for _, r := range rows {
 		w := s.rows[r.id]
 		if w == nil {
@@ -319,55 +333,42 @@ func (u *SettingsView) permissionsRows(b *PageRows) {
 			w.StateIDs[3] = "perms-state:" + r.id + ":mixed"
 			s.rows[r.id] = w
 		}
-		b.InGroup(u.everywhereRuleRow(r, w))
+		var grant *core.Standing
+		for i := range standing {
+			if x := standing[i].Ref; x.Scope == core.ScopeEverywhere && x.Read == nil && x.Server == r.saved.Server && x.Tool == r.saved.Tool {
+				grant = &standing[i]
+			}
+		}
+		b.InGroup(u.everywhereRuleRow(r, w, grant))
 		b.found(r.id, r.rule.Place(), "every space "+r.rule.Rule.Level())
 	}
-	if s.adding {
-		b.InGroup(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 9, Bottom: 9, Left: lookRowPadX, Right: lookRowPadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				children := []layout.FlexChild{layout.Rigid(u.everywhereAddRow)}
-				if warn := u.everywhereWarning(s.addingRule()); warn != "" {
-					children = append(children, kit.Vspace(4), layout.Rigid(u.Area("settings:perm-add:warning", func(gtx layout.Context) layout.Dimensions {
-						return u.CautionBefore(gtx, "settings:perm-add", u.NoteColour(warn, theme.TextDim))
-					})))
-				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-			})
-		})
-	}
 
-	standing := u.State().StandingEverywhere()
-	b.Group("permissions-standing", "Allowed in every space now", nil)
-	any := false
+	var reads, concierge []core.Standing
 	for _, g := range standing {
-		if g.Ref.Caller == core.CallerConcierge {
-			continue
+		switch {
+		case g.Ref.Caller == core.CallerConcierge:
+			concierge = append(concierge, g)
+		case g.Ref.Read != nil:
+			reads = append(reads, g)
 		}
-		any = true
-		u.standingRow(b, g)
 	}
-	if !any {
-		b.InGroup(u.permsQuiet("settings:perms-standing-none", "Nothing: Always Allow Everywhere on a prompt, for a read or a tool that only reads, is listed here with Revoke."))
-	}
-	b.Group("permissions-concierge", "The Concierge, until you quit bento", nil)
-	any = false
-	for _, g := range standing {
-		if g.Ref.Caller != core.CallerConcierge {
-			continue
+	if len(reads) > 0 {
+		b.GroupWithLead("permissions-standing", "Reads on GitHub", "Every agent in every space, without asking, until you revoke it.", nil)
+		for _, g := range reads {
+			u.standingRow(b, g)
 		}
-		any = true
-		u.standingRow(b, g)
 	}
-	if !any {
-		b.InGroup(u.permsQuiet("settings:perms-concierge-none", "Nothing: a read allowed to the Concierge until you quit bento, or a kind of its card it may do without one, is listed here with Revoke."))
+	if len(concierge) > 0 {
+		b.GroupWithLead("permissions-concierge", "The Concierge, without asking", "In every space it works in, until you quit bento.", nil)
+		for _, g := range concierge {
+			u.standingRow(b, g)
+		}
 	}
-	b.Group("permissions-folder-reads", "The Concierge, folders that are no space yet", nil)
-	reads := u.folderReads()
-	for _, r := range reads {
-		u.folderReadRow(b, r)
-	}
-	if len(reads) == 0 {
-		b.InGroup(u.permsQuiet("settings:perms-folder-reads-none", "Nothing: a folder you let the Concierge read on its read card, before it is a space, is listed here with Revoke, until it is a space or you close that conversation."))
+	if folders := u.folderReads(); len(folders) > 0 {
+		b.GroupWithLead("permissions-folder-reads", "Folders the Concierge reads", core.FolderReadWhat+". "+core.FolderReadNot, nil)
+		for _, r := range folders {
+			u.folderReadRow(b, r)
+		}
 	}
 	b.Group("permissions-spaces", "Each space's own", nil)
 	for _, sp := range u.State().Spaces {
@@ -376,19 +377,55 @@ func (u *SettingsView) permissionsRows(b *PageRows) {
 			c = &widget.Clickable{}
 			s.open[sp.ID] = c
 		}
-		row := LookRow{ID: "settings:perms-space:" + sp.Name, Label: sp.Name, Control: func(gtx layout.Context) layout.Dimensions {
-			return u.moreLink(gtx, c, "link:perms-space:"+sp.Name, "Tools and Permissions")
-		}}
-		b.InGroup(func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, row) })
-		b.found("link:perms-space:"+sp.Name, core.PermissionsPage(sp.Name), "What its agents may call and read, server by server, and its sessions' and tasks' answers.")
+		words := u.spaceToolWords(sp)
+		b.InGroup(func(gtx layout.Context) layout.Dimensions {
+			return u.spaceLinkRow(gtx, "settings:perms-space:"+sp.Name, "link:perms-space:"+sp.Name, sp.Name, words, "settings:perms-space:"+sp.Name+":words", "", c)
+		})
+		b.found("link:perms-space:"+sp.Name, core.PermissionsPage(sp.Name), words+". What its agents may call and read, server by server, and its sessions' and tasks' answers.")
 	}
 }
 
-func warnLine(u *SettingsView, id, warn string) layout.Widget {
-	if warn == "" {
-		return nil
+func (u *SettingsView) permissionsLead() (string, kit.Colour) {
+	s := &u.Settings.perms
+	s.seed()
+	tools, groups, reads, concierge := 0, 0, 0, 0
+	for _, r := range s.everywhereRows(u.State()) {
+		switch {
+		case r.rule.Rule != core.MCPRuleRuns:
+		case r.rule.Tool == "":
+			groups++
+		default:
+			tools++
+		}
 	}
-	return u.Area(id+":warning", u.NoteColour(warn, theme.TextDim))
+	for _, g := range u.State().StandingEverywhere() {
+		switch {
+		case g.Ref.Caller == core.CallerConcierge:
+			concierge++
+		case g.Ref.Read != nil:
+			reads++
+		}
+	}
+	var parts []string
+	for _, p := range []struct {
+		n         int
+		one, many string
+	}{
+		{tools, "tool", "tools"}, {groups, "group of tools", "groups of tools"}, {reads, "GitHub read", "GitHub reads"},
+		{concierge, "answer to the Concierge", "answers to the Concierge"}, {len(u.folderReads()), "folder", "folders"},
+	} {
+		if p.n > 0 {
+			parts = append(parts, kit.Plural(p.n, p.one, p.many))
+		}
+	}
+	switch n := len(parts); n {
+	case 0:
+		return "", theme.TextDim
+	case 1:
+		return parts[0] + " without asking.", theme.TextDim
+	default:
+		return strings.Join(parts[:n-1], ", ") + " and " + parts[n-1] + " without asking.", theme.TextDim
+	}
 }
 
 func (u *SettingsView) permsQuiet(id, text string) layout.Widget {
@@ -410,47 +447,99 @@ func (s *permsSettings) addingRule() core.MCPToolRule {
 	return r
 }
 
-func (u *SettingsView) everywhereRuleRow(r everywhereRow, w *uiview.PermRowW) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions {
-		var note *core.RuleNote
-		for i := range u.State().MCP.Notes {
-			n := &u.State().MCP.Notes[i]
-			if n.SpaceID == "" && n.Server == r.saved.Server && n.Tool == r.saved.Tool && (r.saved.Tool != "" || n.Group == r.saved.Group) {
-				note = n
-			}
-		}
-		head := "A rule of yours, for every space"
-		switch {
-		case r.rule.Rule != r.saved.Rule:
-			head = "Changed, not saved yet"
-		case note != nil:
-			head = "Set by you, " + note.Where + ", " + note.At.Format("2 Jan")
-		}
-		ps := core.PermSubject{Rule: r.rule.Rule, Server: r.rule.Server, Tool: r.rule.Tool, Group: r.rule.Group, Kept: core.KeptSettings}
-		warn := u.everywhereWarning(r.rule)
-		row := LookRow{ID: r.id, Label: r.rule.Place(), Caution: warn != "", LineW: warnLine(u, r.id, warn),
-			Control: func(gtx layout.Context) layout.Dimensions {
-				return u.permSegs(gtx, w, segOf(r.rule.Rule), func(i int) string {
-					ps.Rule = permRules[i]
-					pw := core.PermissionWords(ps)
-					return pw.Line() + " " + uiview.Capitalise(pw.Not) + "."
-				})
-			},
-			Word: func(gtx layout.Context) layout.Dimensions {
-				return u.sourceWord(gtx, "word:"+r.id, "perms-tag:"+r.id+":you", "", func() []menus.MenuItem {
-					s := &u.Settings.perms
-					rule := r.rule
-					return []menus.MenuItem{
-						menuHead("perms-word-head:"+r.id, head),
-						{Id: "btn:perms-remove:" + r.id, Label: "Remove Rule", Line: "back to " + core.MCPServerWords(r.rule.Server) + "'s mark", Action: func() {
-							rule.Rule = core.MCPRuleMark
-							s.edit(rule)
-						}},
-					}
-				})
-			}}
-		return u.Area(r.id, func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, row) })(gtx)
+func (u *SettingsView) everywhereState(r core.MCPToolRule) (string, kit.Colour) {
+	if r.Rule != core.MCPRuleRuns {
+		return "", StateFine()
 	}
+	mark := u.toolMark(r.Server, r.Tool)
+	if r.Tool == "" {
+		mark = core.MarkNone
+		if r.Group == core.GroupReadOnly {
+			mark = core.MarkReadOnly
+		}
+	}
+	switch {
+	case mark == core.MarkReadOnly || u.everywhereWarning(r) == "":
+		return "Reads", StateFine()
+	case mark == core.MarkUnknown:
+		return "May write", StateWaits()
+	}
+	return "Can write", StateWaits()
+}
+
+func (u *SettingsView) everywhereRuleRow(r everywhereRow, w *uiview.PermRowW, grant *core.Standing) layout.Widget {
+	s := &u.Settings.perms
+	var note *core.RuleNote
+	for i := range u.State().MCP.Notes {
+		n := &u.State().MCP.Notes[i]
+		if n.SpaceID == "" && n.Server == r.saved.Server && n.Tool == r.saved.Tool && (r.saved.Tool != "" || n.Group == r.saved.Group) {
+			note = n
+		}
+	}
+	head := "A rule of yours, for every space"
+	switch {
+	case r.rule.Rule != r.saved.Rule:
+		head = "Changed, not saved yet"
+	case note != nil:
+		head = "Set by you, " + note.Where + ", " + note.At.Format("2 Jan")
+	}
+	ps := core.PermSubject{Rule: r.rule.Rule, Server: r.rule.Server, Tool: r.rule.Tool, Group: r.rule.Group, Kept: core.KeptSettings}
+	track := func(gtx layout.Context) layout.Dimensions {
+		return u.permSegs(gtx, w, segOf(r.rule.Rule), func(i int) string {
+			ps.Rule = permRules[i]
+			pw := core.PermissionWords(ps)
+			return pw.Line() + " " + uiview.Capitalise(pw.Not) + "."
+		})
+	}
+	mark := func(gtx layout.Context) layout.Dimensions {
+		return u.sourceWord(gtx, "word:"+r.id, "perms-tag:"+r.id+":you", "", func() []menus.MenuItem {
+			rule := r.rule
+			return []menus.MenuItem{
+				menuHead("perms-word-head:"+r.id, head),
+				{Id: "btn:perms-remove:" + r.id, Label: "Remove Rule", Line: "back to " + core.MCPServerWords(r.rule.Server) + "'s mark", Action: func() {
+					rule.Rule = core.MCPRuleMark
+					s.edit(rule)
+				}},
+			}
+		})
+	}
+	revoke := func(gtx layout.Context) layout.Dimensions {
+		k := "rule:" + placeKey(r.rule)
+		if grant != nil {
+			k = StandingKey(*grant)
+		}
+		if r.rule.Rule == core.MCPRuleRuns {
+			return u.RevokeButton(gtx, s.revokeOf(k), "btn:perms-revoke:"+k)
+		}
+		m := op.Record(gtx.Ops)
+		d := u.ButtonLabel(kit.ButtonSmall, kit.RevokeWord)(theme.Text)(gtx.Disabled())
+		m.Stop()
+		in := kit.ButtonInset(kit.ButtonSmall)
+		return layout.Dimensions{Size: image.Pt(d.Size.X+gtx.Dp(in.Left)+gtx.Dp(in.Right), d.Size.Y)}
+	}
+	server := core.MCPServerWords(r.rule.Server)
+	t := Thing{ID: r.id, Tile: u.Monogram(server), Name: r.rule.Tool, Beside: server, Actions: controls(mark, track, revoke)}
+	if r.rule.Tool == "" {
+		t.Name = r.rule.Place()
+	}
+	if note != nil && r.rule.Rule == r.saved.Rule {
+		t.Beside += ", set by you " + note.Where + " on " + note.At.Format("2 Jan")
+	}
+	t.State, t.Ink = u.everywhereState(r.rule)
+	t.Caution = r.rule.Rule == core.MCPRuleRuns
+	if warn := u.everywhereWarning(r.rule); warn != "" {
+		t.LineW = u.Area(r.id+":warning", u.NoteColour(warn, theme.TextDim))
+	}
+	return u.Area(r.id, func(gtx layout.Context) layout.Dimensions { return u.ThingView(gtx, t) })
+}
+
+func (s *permsSettings) revokeOf(k string) *widget.Clickable {
+	c := s.revoke[k]
+	if c == nil {
+		c = &widget.Clickable{}
+		s.revoke[k] = c
+	}
+	return c
 }
 
 func (u *SettingsView) everywhereAddRow(gtx layout.Context) layout.Dimensions {
@@ -467,18 +556,14 @@ func (u *SettingsView) everywhereAddRow(gtx layout.Context) layout.Dimensions {
 	return u.Area("settings:perm-add", func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.serverMenu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.DropButton(gtx, &s.serverBtn, "btn:perms-add-server", nil, core.MCPServerWords(serverLabel), s.serverMenu.Area.Active())
-				}, func() []menus.MenuItem { return u.everywhereServerItems(names) })
+				return s.serverMenu.LayoutLazy(u.MenusOf(), gtx, u.addRulePopUp("btn:perms-add-server", core.MCPServerWords(serverLabel)), func() []menus.MenuItem { return u.everywhereServerItems(names) })
 			}),
 			kit.Hspace(theme.PadSmall),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if s.addServer == "" {
 					return u.DisabledButton(gtx, "btn:perms-add-tool", toolLabel, "Choose a server first: its tools are listed here")
 				}
-				return s.toolMenu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.DropButton(gtx, &s.toolBtn, "btn:perms-add-tool", nil, toolLabel, s.toolMenu.Area.Active())
-				}, func() []menus.MenuItem { return u.everywhereToolItems(uses[s.addServer].space, uses[s.addServer].use) })
+				return s.toolMenu.LayoutLazy(u.MenusOf(), gtx, u.addRulePopUp("btn:perms-add-tool", toolLabel), func() []menus.MenuItem { return u.everywhereToolItems(uses[s.addServer].space, uses[s.addServer].use) })
 			}),
 			kit.Hspace(theme.Pad),
 			layout.Flexed(1, layout.Spacer{}.Layout),
@@ -498,6 +583,14 @@ func (u *SettingsView) everywhereAddRow(gtx layout.Context) layout.Dimensions {
 			}),
 		)
 	})(gtx)
+}
+
+func (u *SettingsView) addRulePopUp(id, words string) layout.Widget {
+	return u.Area(id, func(gtx layout.Context) layout.Dimensions {
+		w := min(gtx.Constraints.Max.X, gtx.Dp(180))
+		gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
+		return u.widePopUpFace(gtx, theme.BorderLight, words)
+	})
 }
 
 func (u *SettingsView) everywhereServerItems(names []string) []menus.MenuItem {
@@ -533,22 +626,22 @@ func (u *SettingsView) everywhereToolItems(space core.ID, x mcp.Use) []menus.Men
 func (u *SettingsView) standingRow(b *PageRows, g core.Standing) {
 	s := &u.Settings.perms
 	k := StandingKey(g)
-	c := s.revoke[k]
-	if c == nil {
-		c = &widget.Clickable{}
-		s.revoke[k] = c
-	}
 	says, line := GrantWords(g, false)
-	id := "settings:perm-standing:" + k
+	t := Thing{ID: "settings:perm-standing:" + k, Tile: u.IconMark("robot"), Name: strings.TrimSuffix(says, " without asking"), Line: uiview.Sentence(g.Words.SetBy),
+		Caution: GrantWider(g),
+		Actions: func(gtx layout.Context) layout.Dimensions {
+			return u.RevokeButton(gtx, s.revokeOf(k), "btn:perms-revoke:"+k)
+		}}
 	if g.Ref.Read != nil {
-		id = "settings:perm-read:" + githubGrantKey(*g.Ref.Read)
+		t.ID, t.Tile = "settings:perm-read:"+githubGrantKey(*g.Ref.Read), u.IconMark("github-logo")
 	}
-	b.InGroup(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: 4, Bottom: 4, Left: lookRowPadX, Right: lookRowPadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return u.GrantRowView(gtx, kit.GrantRow{Id: id, RevokeID: "btn:perms-revoke:" + k, Says: says, Line: line, Wider: GrantWider(g), Revoke: c})
-		})
-	})
-	b.found(id, says, line)
+	for _, x := range askKinds {
+		if g.Ref.Kind != "" && x.kind == g.Ref.Kind {
+			t.Name, t.Tile = x.says, u.IconMark(x.icon)
+		}
+	}
+	b.InGroup(u.Area(t.ID, func(gtx layout.Context) layout.Dimensions { return u.ThingView(gtx, t) }))
+	b.found(t.ID, says, line)
 }
 
 func (u *SettingsView) folderReads() []core.FolderRead {
@@ -560,19 +653,14 @@ func folderReadKey(r core.FolderRead) string { return "folder:" + r.Path }
 func (u *SettingsView) folderReadRow(b *PageRows, r core.FolderRead) {
 	s := &u.Settings.perms
 	k := folderReadKey(r)
-	c := s.revoke[k]
-	if c == nil {
-		c = &widget.Clickable{}
-		s.revoke[k] = c
-	}
 	shown := kit.CmpOr(r.Shown, r.Path)
-	says := "The Concierge (" + u.State().ConciergeKind().Display() + ") reads " + shown
-	line := core.FolderReadWhat + " · " + core.FolderReadWhere(shown) + " · until " + core.FolderReadUntil(shown, filepath.Base(r.Path)) + " · " + core.FolderReadNot
 	id := "settings:perm-folder-read:" + r.Path
-	b.InGroup(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: 4, Bottom: 4, Left: lookRowPadX, Right: lookRowPadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return u.GrantRowView(gtx, kit.GrantRow{Id: id, RevokeID: "btn:perms-revoke:" + k, Says: says, Line: line, Wider: true, Revoke: c})
-		})
-	})
-	b.found(id, says, line)
+	t := Thing{ID: id, Tile: u.IconMark("folder"), Name: shown,
+		Line:    "Until " + core.FolderReadUntil(shown, filepath.Base(r.Path)) + ". With the folders inside it, but not through a symlink that points outside.",
+		Caution: true,
+		Actions: func(gtx layout.Context) layout.Dimensions {
+			return u.RevokeButton(gtx, s.revokeOf(k), "btn:perms-revoke:"+k)
+		}}
+	b.InGroup(u.Area(id, func(gtx layout.Context) layout.Dimensions { return u.ThingView(gtx, t) }))
+	b.found(id, "The Concierge ("+u.State().ConciergeKind().Display()+") reads "+shown, core.FolderReadWhat+". "+t.Line+" "+core.FolderReadNot)
 }

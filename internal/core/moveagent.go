@@ -463,6 +463,8 @@ func MoveBesideOldWorktree(branch, from string) (name, what string) {
 
 func MoveStepWords(k ApprovalKind) string {
 	switch k {
+	case KindNewBranch:
+		return "a new branch"
 	case KindCommit:
 		return "a commit"
 	case KindPush:
@@ -679,7 +681,7 @@ func (a *applier) goOnAfterMove(c GoOnAfterMove) error {
 	if slices.ContainsFunc(ag.Outbox, func(o OutboxItem) bool { return o.Text == text }) {
 		return nil
 	}
-	ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: text, ByOthers: true, Created: a.now})
+	ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: text, ByOthers: true, Bentos: true, Created: a.now})
 	ag.OutboxHeld = false
 	a.emit(OutboxChanged{ag.ID})
 	if p := a.s.pane(ag.PaneID); p != nil && p.StartErrorStopped && p.StopLeft == nil {

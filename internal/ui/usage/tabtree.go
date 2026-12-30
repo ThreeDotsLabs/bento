@@ -23,14 +23,16 @@ type treeCols struct {
 	part, bar, hour, today, budget int
 }
 
-const treeRowHeight unit.Dp = 26
+const treeRowHeight unit.Dp = 30
+
+const treePad unit.Dp = 14
 
 const treeNameRoom unit.Dp = 220
 
 const treeBudgetWide unit.Dp = 240
 
 func treeColsOf(gtx layout.Context, w int, lately bool) treeCols {
-	c := treeCols{part: gtx.Dp(230), bar: gtx.Dp(160), hour: gtx.Dp(80), today: gtx.Dp(70), budget: gtx.Dp(treeBudgetWide)}
+	c := treeCols{part: gtx.Dp(236), bar: gtx.Dp(160), hour: gtx.Dp(80), today: gtx.Dp(70), budget: gtx.Dp(treeBudgetWide)}
 	if !lately {
 		c.hour, c.today = 0, 0
 	}
@@ -59,75 +61,40 @@ func treeColsOf(gtx layout.Context, w int, lately bool) treeCols {
 }
 
 func (t *Tab) treeHead(gtx layout.Context, m *tabModel) layout.Dimensions {
-	c := treeColsOf(gtx, gtx.Constraints.Max.X, m.key.rng == RangeThisWeek)
-	head := func(text string, w int, right bool) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if w == 0 {
-				return layout.Dimensions{}
-			}
-			gtx.Constraints.Min.X = w
-			if !right {
-				gtx.Constraints.Max.X = w
-			}
-			l := t.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, text)
-			l.MaxLines = 1
-			if right {
-				return layout.E.Layout(gtx, l.Layout)
-			}
-			return l.Layout(gtx)
-		})
-	}
-	return layout.Inset{Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-								layout.Rigid(t.Area("usage:tree-head", t.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.Text, "Who used it").Layout)),
-								kit.Hspace(6),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return t.wholeOrNothing(gtx, t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, "· "+sharesSplit))
-								}),
-							)
-						}),
-						kit.Hspace(12),
-						head(m.PartHead, c.part, true),
-						kit.Hspace(8),
-						head("Last hour", c.hour, true),
-						head("Today", c.today, true),
-						kit.Hspace(16),
-						head("Budget", c.budget, false),
-					)
+	return kit.GroupPart(gtx, true, false, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: treePad, Right: treePad, Top: 9, Bottom: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			c := treeColsOf(gtx, gtx.Constraints.Max.X, m.key.rng == RangeThisWeek)
+			head := func(text string, w int, right bool) layout.FlexChild {
+				return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if w == 0 {
+						return layout.Dimensions{}
+					}
+					gtx.Constraints.Min.X = w
+					if !right {
+						gtx.Constraints.Max.X = w
+					}
+					l := t.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, text)
+					l.MaxLines = 1
+					if right {
+						return layout.E.Layout(gtx, l.Layout)
+					}
+					return l.Layout(gtx)
 				})
-			}),
-			layout.Rigid(kit.Hline(theme.Border)),
-		)
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: 2}.Layout(gtx, t.Area("usage:tree-head", t.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "Who used it").Layout))
+				}),
+				kit.Hspace(12),
+				head(m.PartHead, c.part, true),
+				kit.Hspace(8),
+				head("Last hour", c.hour, true),
+				head("Today", c.today, true),
+				kit.Hspace(16),
+				head("Budget", c.budget, false),
+			)
+		})
 	})
-}
-
-func (t *Tab) wholeOrNothing(gtx layout.Context, l material.LabelStyle) layout.Dimensions {
-	l.MaxLines = 1
-	room := gtx.Constraints.Max.X
-	gtx.Constraints.Min.X, gtx.Constraints.Max.X = 0, 1<<20
-	rec := op.Record(gtx.Ops)
-	dims := l.Layout(gtx)
-	call := rec.Stop()
-	if dims.Size.X > room {
-		return layout.Dimensions{}
-	}
-	call.Add(gtx.Ops)
-	return dims
-}
-
-func (t *Tab) fitsWhole(gtx layout.Context, l material.LabelStyle) bool {
-	l.MaxLines = 1
-	room := gtx.Constraints.Max.X
-	gtx.Constraints.Min.X, gtx.Constraints.Max.X = 0, 1<<20
-	rec := op.Record(gtx.Ops)
-	dims := l.Layout(gtx)
-	rec.Stop()
-	return dims.Size.X <= room
 }
 
 func (t *Tab) treeRow(gtx layout.Context, m *tabModel, i int) layout.Dimensions {
@@ -137,7 +104,6 @@ func (t *Tab) treeRow(gtx layout.Context, m *tabModel, i int) layout.Dimensions 
 		v.menus = append(v.menus, menus.Menu{})
 	}
 	r := &m.Tree[i]
-	c := treeColsOf(gtx, gtx.Constraints.Max.X, m.key.rng == RangeThisWeek)
 	click := &v.rows[i]
 	body := func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -145,14 +111,18 @@ func (t *Tab) treeRow(gtx layout.Context, m *tabModel, i int) layout.Dimensions 
 			pressable := r.Foldable || r.AgentID != ""
 			switch {
 			case pressable && t.Held(click, r.ID):
-				kit.FillRect(gtx, size, theme.Pressed)
+				kit.RowFace(gtx, size, kit.PaneRowOver(true))
 			case pressable && click.Hovered():
-				kit.FillRect(gtx, size, theme.Hover)
+				kit.RowFace(gtx, size, kit.PaneRowOver(false))
 			}
-			kit.FillRectAt(gtx, image.Rect(0, size.Y-1, size.X, size.Y), theme.Border)
+			in := gtx.Dp(treePad)
+			kit.FillRectAt(gtx, image.Rect(in, 0, size.X-in, gtx.Dp(1)), kit.PaneRowHair())
 			return layout.Dimensions{Size: size}
 		}, func(gtx layout.Context) layout.Dimensions {
+			in := gtx.Dp(treePad)
+			gtx.Constraints.Max.X -= 2 * in
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			c := treeColsOf(gtx, gtx.Constraints.Max.X, m.key.rng == RangeThisWeek)
 			gtx.Constraints.Min.Y = 0
 			align, top := layout.Middle, 0
 			if r.Sub != "" {
@@ -182,7 +152,7 @@ func (t *Tab) treeRow(gtx layout.Context, m *tabModel, i int) layout.Dimensions 
 					if r.BudgetInk == inkRed {
 						font = theme.FontUIMedium
 					}
-					l := t.Label(font, theme.TextSizeSmall, inkOf(r.BudgetInk), r.Budget)
+					l := t.Label(font, theme.TextSizeNote, inkOf(r.BudgetInk), r.Budget)
 					l.MaxLines = 1
 					if c.budget < gtx.Dp(treeBudgetWide) && r.Budget != "" {
 						return lowered(t.Tipped(gtx, r.BudgetTipID, r.Budget, t.Area(r.BudgetID, l.Layout)), top)
@@ -195,17 +165,20 @@ func (t *Tab) treeRow(gtx layout.Context, m *tabModel, i int) layout.Dimensions 
 			if h := gtx.Dp(treeRowHeight); dims.Size.Y < h {
 				down, dims.Size.Y = (h-dims.Size.Y)/2, h
 			}
-			st := op.Offset(image.Pt(0, down)).Push(gtx.Ops)
+			st := op.Offset(image.Pt(in, down)).Push(gtx.Ops)
 			call.Add(gtx.Ops)
 			st.Pop()
+			dims.Size.X += 2 * in
 			return dims
 		})
 	}
 	row := func(gtx layout.Context) layout.Dimensions {
-		if !r.Foldable && r.AgentID == "" {
-			return t.Area(r.ID, body)(gtx)
-		}
-		return click.Layout(gtx, kit.Labelled(r.ID, body))
+		return kit.GroupPart(gtx, false, i == len(m.Tree)-1, func(gtx layout.Context) layout.Dimensions {
+			if !r.Foldable && r.AgentID == "" {
+				return t.Area(r.ID, body)(gtx)
+			}
+			return click.Layout(gtx, kit.Labelled(r.ID, body))
+		})
 	}
 	switch {
 	case r.Kind == rowAgent && r.AgentID != "":
@@ -258,7 +231,7 @@ func (t *Tab) treeName(gtx layout.Context, r *treeRow) layout.Dimensions {
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					left := unit.Dp(18*r.Depth) + treeCaretBox + treeSwatch + treeSwatchGap
 					return layout.Inset{Left: left}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, r.Sub)
+						l := t.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, r.Sub)
 						l.MaxLines = 2
 						return t.Area(r.ID+":sub", l.Layout)(gtx)
 					})
@@ -315,7 +288,7 @@ func (t *Tab) treeNameLine(gtx layout.Context, r *treeRow) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Max.X = max(room, 0)
-						l := t.Label(font, theme.TextSizeSmall, c, r.Label)
+						l := t.Label(font, theme.TextSize, c, r.Label)
 						l.MaxLines = 1
 						if fromWordsRow(r) {
 							l.MaxLines = 2
@@ -326,7 +299,7 @@ func (t *Tab) treeNameLine(gtx layout.Context, r *treeRow) layout.Dimensions {
 						if r.Note == "" {
 							return layout.Dimensions{}
 						}
-						return layout.Inset{Left: 8}.Layout(gtx, t.Area(r.ID+":note", t.Label(theme.FontUI, theme.TextSizeNote, theme.TextFaint, r.Note).Layout))
+						return layout.Inset{Left: 8}.Layout(gtx, t.Area(r.ID+":note", t.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, r.Note).Layout))
 					}),
 				)
 			}),
@@ -341,14 +314,13 @@ func (t *Tab) treePart(gtx layout.Context, m *tabModel, r *treeRow, c treeCols) 
 			if c.bar == 0 {
 				return layout.Dimensions{}
 			}
-			h := gtx.Dp(6)
+			h := gtx.Dp(usageBarHeight)
 			size := image.Pt(c.bar, h)
-			kit.FillRoundRect(gtx, size, theme.BorderLight, h/2)
-			if m.MaxPart > 0 && r.Part > 0 {
-				w := max(int(float64(c.bar)*r.Part/m.MaxPart), h)
+			kit.MeterFace(gtx, size, 0, theme.Text)
+			if w := treeBarFill(c.bar, h, r.Part); w > 0 {
 				t.swatch(gtx, image.Pt(w, h), h/2, r.Colour)
 			}
-			return layout.Dimensions{Size: size}
+			return kit.LabelBox(gtx, r.ID+":bar", func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: size} })
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			font := theme.FontUI
@@ -356,10 +328,17 @@ func (t *Tab) treePart(gtx layout.Context, m *tabModel, r *treeRow, c treeCols) 
 				font = theme.FontUIMedium
 			}
 			return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return t.cell(gtx, &r.PartCell, t.Label(font, theme.TextSizeSmall, theme.Text, r.PartCell.Text))
+				return t.cell(gtx, &r.PartCell, t.Label(font, theme.TextSize, theme.Text, r.PartCell.Text))
 			})
 		}),
 	)
+}
+
+func treeBarFill(track, height int, part float64) int {
+	if part <= 0 {
+		return 0
+	}
+	return min(max(int(float64(track)*part/100), height), track)
 }
 
 func (t *Tab) cell(gtx layout.Context, c *treeCell, l material.LabelStyle) layout.Dimensions {
@@ -376,13 +355,13 @@ func (t *Tab) treeNumber(gtx layout.Context, cell *treeCell, w int, burns bool) 
 	gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
 	c, font := theme.TextFaint, theme.FontUI
 	if cell.ID != "" {
-		c = theme.Text
+		c = theme.TextDim
 		if burns {
 			c, font = theme.StatusColor(core.Working), theme.FontUIMedium
 		}
 	}
 	return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return t.cell(gtx, cell, t.Label(font, theme.TextSizeSmall, c, cell.Text))
+		return t.cell(gtx, cell, t.Label(font, theme.TextSize, c, cell.Text))
 	})
 }
 

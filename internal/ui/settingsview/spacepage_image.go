@@ -29,6 +29,7 @@ type imagePageState struct {
 	added    []uiview.SetRow
 	addedMac bool
 	logOut   uiview.OutputState
+	notFound string
 }
 
 func baseWords(from string) string {
@@ -55,14 +56,23 @@ func (u *SettingsView) ImagePage(gtx layout.Context, p *SpacePage) {
 	where := ""
 	switch {
 	case mac:
-		where = "In the Mac sandbox · no image: agents run on macOS, with the same tools as in Docker, from this Mac's store."
+		where = "The Mac sandbox has no image: agents run on macOS, with the same tools as in Docker, from this Mac's store."
 	case !sb.On():
 		where = "No sandbox: agents use your Mac's own tools. Settings here apply when " + p.Sp.Name + " runs in a sandbox."
 	case own:
-		where = "In " + sb.Type.Name() + " · your Dockerfile, " + sb.Image.Dockerfile + ", built on this Mac"
+		where = "Agents run in " + sb.Type.Name() + " from your Dockerfile, " + sb.Image.Dockerfile + ", built on this Mac."
 	}
 	if where != "" {
 		p.Text("image:where", where)
+	}
+	u.Settings.Win.Sp.image.notFound = ""
+	if imageBroken(im) {
+		u.Settings.Win.Sp.image.notFound = kit.CmpOr(packageNotFound(im.Last.Err), packageNotFound(im.Last.Log))
+	}
+	u.imageFailed(gtx, p, im, mac, own)
+	base := func() {
+		p.Heading("image-base", "What agents start from", "")
+		u.imageBase(gtx, p, im, mac, own)
 	}
 	if u.toolsOn() {
 		u.toolsInit(p)
@@ -70,23 +80,177 @@ func (u *SettingsView) ImagePage(gtx layout.Context, p *SpacePage) {
 		u.toolsBars(gtx, p, ts)
 		u.imageLanguages(gtx, p, ts)
 		u.toolSuggestions(gtx, p)
-		u.imageBase(gtx, p, im, mac, own)
+		base()
 		u.betaTools(gtx, p, ts, mac, own)
 		u.betaPackages(gtx, p, mac, own)
+		p.NewGroup()
 		u.frozenSection(gtx, p)
 	} else {
 		u.imageLanguages(gtx, p, ts)
-		u.imageBase(gtx, p, im, mac, own)
+		base()
 		u.imageTools(gtx, p, ts, mac)
 		u.imagePackages(gtx, p, mac, own)
+		p.NewGroup()
 	}
-	u.imageAdded(p, mac)
+	u.imageAdded(gtx, p, mac)
 	u.imageOwn(gtx, p, mac)
+}
+
+func (u *SettingsView) foldRow(gtx layout.Context, p *SpacePage, id, title, sum string, ink kit.Colour, right layout.Widget, keys ...string) bool {
+	w := &u.Settings.Win.Sp
+	btn := "btn:fold:" + id
+	open := w.Toggle(gtx, btn)
+	c := w.Click(btn)
+	chevron := u.Icons().Collapsed
+	if open {
+		chevron = u.Icons().Expanded
+	}
+	p.InGroup(func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return u.Ringed(gtx, c, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
+					return c.Layout(gtx, kit.LabelledBox(btn, inGroupRow(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return kit.SmallIconColour(gtx, chevron, 14, theme.TextDim)
+							}),
+							kit.Hspace(8),
+							layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, title).Layout),
+							kit.Hspace(12),
+							layout.Flexed(1, u.Area("fold:"+id+":says", u.NoteColour(sum, ink))),
+						)
+					})))
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if right == nil {
+					return layout.Dimensions{}
+				}
+				return layout.Inset{Right: lookRowPadX}.Layout(gtx, right)
+			}),
+		)
+	}, keys...)
+	return open
+}
+
+func imageBroken(im sandbox.SpaceImage) bool {
+	return im.Last.Err != "" && im.Last.Tag == im.Tag
+}
+
+func (u *SettingsView) imageFailed(gtx layout.Context, p *SpacePage, im sandbox.SpaceImage, mac, own bool) {
+	if mac || !imageBroken(im) || im.Doing != "" {
+		return
+	}
+	w := &u.Settings.Win.Sp
+	title, raw := builtSaid(im.Last.Err)
+	if why := w.image.logOut.Why(im.Last.Log); why != "" && !strings.Contains(raw, why) {
+		raw = why
+	}
+	kept := "Running agents keep their image; new agents wait for a working build."
+	if im.Good != "" && im.Good != im.Tag {
+		kept = "Running agents keep the previous working image; new agents wait for a working build."
+	}
+	showLog := w.Toggle(gtx, "btn:image-log")
+	word := "Build Log"
+	if showLog {
+		word = "Hide Build Log"
+	}
+	p.Add(overNotice(p), func(gtx layout.Context) layout.Dimensions {
+		return u.NoticeView(gtx, kit.Notice{ID: "image-failed", TitleID: "image-state", TextID: "image-kept", Kind: kit.NoticeBad, Title: title, Text: kept, Raw: raw,
+			Actions: Actions(u.smallButton(w.Click("btn:image-log"), "btn:image-log", word), u.imageRebuildButton(gtx, p, im, mac, own))})
+	})
+	if showLog {
+		p.Add(8, u.imageLog(p, im))
+	}
+}
+
+func packageNotFound(out string) string {
+	_, after, ok := strings.Cut(out, "Unable to locate package ")
+	if !ok {
+		return ""
+	}
+	name, _, _ := strings.Cut(after, "\n")
+	return strings.TrimSpace(name)
+}
+
+func builtSaid(err string) (sentence, line string) {
+	words := builtWhy(err)
+	if s, l, ok := strings.Cut(words, " docker said: "); ok {
+		return strings.TrimSuffix(s, "."), l
+	}
+	return "The image didn't build", words
+}
+
+func (u *SettingsView) imageRebuildButton(gtx layout.Context, p *SpacePage, im sandbox.SpaceImage, mac, own bool) layout.Widget {
+	c := u.Settings.Win.Sp.Click("btn:image-rebuild")
+	can := !mac && !own && p.Sp.Sandbox.Type.Containers() && im.Doing == "" && p.Sp.ID != core.DraftSpaceID
+	if c.Clicked(gtx) && can && u.Sandbox() != nil && !u.HeldInProposal() {
+		u.Sandbox().RebuildSpaceImage(p.Sp.ID)
+	}
+	if can {
+		return u.smallButton(c, "btn:image-rebuild", "Rebuild")
+	}
+	why := "Rebuild makes bento's image again, and there is none here."
+	switch {
+	case own:
+		why = "The image is built again when your Dockerfile changes."
+	case im.Doing != "":
+		why = "The image is being built now."
+	}
+	return u.greyedRowButton("btn:image-rebuild", "Rebuild", why)
+}
+
+func (u *SettingsView) greyedRowButton(id, label, why string) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		return u.TipWith(gtx, "tip:"+id, why, "", kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
+			return u.GreyedStop(gtx, id, func(gtx layout.Context) layout.Dimensions { return u.disabledRowButton(gtx, id, label) })
+		})
+	}
+}
+
+func (u *SettingsView) imageLog(p *SpacePage, im sandbox.SpaceImage) layout.Widget {
+	if im.Last.Log == "" {
+		return u.Area("image-log-text", u.NoteColour("No build of this space's image since bento started; the existing image was built earlier.", theme.TextDim))
+	}
+	ended := im.Doing == ""
+	o := uiview.Output{Text: im.Last.Log, Failed: ended && imageBroken(im), Ended: ended}
+	if ended {
+		o.Open = &core.OpenOutputTab{Name: "The build of " + p.Sp.Name + "'s image", Text: im.Last.Log}
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		return u.outputBox(gtx, "image-log-text", o, &u.Settings.Win.Sp.image.logOut)
+	}
+}
+
+func imageState(im sandbox.SpaceImage, mac bool) (string, kit.Colour) {
+	switch {
+	case mac:
+		return "Agents run on macOS here: there is no image to show, log or rebuild.", theme.TextDim
+	case im.Doing != "":
+		return im.Doing + "…", theme.TextDim
+	case im.Last.Tag == im.Tag && !im.Last.At.IsZero():
+		return "Built " + builtAgo(im.Last.At) + " in " + im.Last.Took.Round(1e9).String() + ".", theme.Text
+	case im.Good == im.Tag:
+		return "Built on this Mac; used by new agents.", theme.Text
+	}
+	return "Built on this Mac the first time an agent needs it.", theme.TextDim
 }
 
 func (u *SettingsView) imageBase(gtx layout.Context, p *SpacePage, im sandbox.SpaceImage, mac, own bool) {
 	w := &u.Settings.Win.Sp
-	p.Heading("image-base", "Base", "")
+	failed := imageBroken(im) && im.Doing == ""
+	state, ink := imageState(im, mac)
+	sum, sumInk := baseWords(image.Base())+". "+state, theme.TextDim
+	switch {
+	case mac:
+		sum = state
+	case failed:
+		state, ink = "Not built: why is at the top of the page.", theme.Danger
+		sum, sumInk = state, ink
+	}
+	if !u.foldRow(gtx, p, "image-base", "Base and image", sum, sumInk, nil) {
+		return
+	}
 	grey := ""
 	if mac {
 		grey = "No image: agents run on macOS. Applies again in Docker or the Private VM."
@@ -135,32 +299,8 @@ func (u *SettingsView) imageBase(gtx layout.Context, p *SpacePage, im sandbox.Sp
 		}})
 
 	showFile := w.Toggle(gtx, "btn:image-dockerfile") && !mac
-	showLog := w.Toggle(gtx, "btn:image-log") && !mac
-	rebuild := w.Click("btn:image-rebuild")
-	canRebuild := !mac && !own && p.Sp.Sandbox.Type.Containers() && im.Doing == "" && p.Sp.ID != core.DraftSpaceID
-	if rebuild.Clicked(gtx) && canRebuild && u.Sandbox() != nil && !u.HeldInProposal() {
-		u.Sandbox().RebuildSpaceImage(p.Sp.ID)
-	}
-	failed := im.Last.Err != "" && im.Last.Tag == im.Tag
-	state, ink := "Built on this Mac the first time an agent needs it.", theme.TextDim
-	switch {
-	case im.Doing != "":
-		state = im.Doing + "…"
-	case failed:
-		state, ink = builtWhy(im.Last.Err), theme.Text
-	case im.Last.Tag == im.Tag && !im.Last.At.IsZero():
-		state, ink = "Built "+builtAgo(im.Last.At)+" in "+im.Last.Took.Round(1e9).String()+".", theme.Text
-	case im.Good == im.Tag:
-		state, ink = "Built on this Mac; used by new agents.", theme.Text
-	}
+	showLog := !failed && w.Toggle(gtx, "btn:image-log") && !mac
 	var more []layout.FlexChild
-	if failed {
-		kept := "Running agents keep their image; new agents wait for a working build."
-		if im.Good != "" && im.Good != im.Tag {
-			kept = "Running agents keep the previous working image; new agents wait for a working build."
-		}
-		more = append(more, layout.Rigid(u.Area("image-kept", u.NoteColour(kept, theme.TextDim))))
-	}
 	if showFile {
 		text := image.Dockerfile()
 		if len(p.D.Sandbox().Sb.Packages) > 0 && !own {
@@ -175,29 +315,19 @@ func (u *SettingsView) imageBase(gtx layout.Context, p *SpacePage, im sandbox.Sp
 		}))
 	}
 	if showLog {
-		log := im.Last.Log
-		more = append(more, kit.Vspace(8))
-		if log == "" {
-			more = append(more, layout.Rigid(u.Area("image-log-text", u.NoteColour("No build of this space's image since bento started; the existing image was built earlier.", theme.TextDim))))
-		} else {
-			ended := im.Doing == ""
-			o := uiview.Output{Text: log, Failed: ended && failed, Ended: ended}
-			if ended {
-				o.Open = &core.OpenOutputTab{Name: "The build of " + p.Sp.Name + "'s image", Text: log}
-			}
-			more = append(more, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.outputBox(gtx, "image-log-text", o, &w.image.logOut)
-			}))
-		}
+		more = append(more, kit.Vspace(8), layout.Rigid(u.imageLog(p, im)))
 	}
 	tag := im.Tag
 	switch {
 	case mac:
-		tag, state, ink = "", "Agents run on macOS here: there is no image to show, log or rebuild.", theme.TextDim
-		more = nil
-	case own:
+		tag, more = "", nil
+	case failed:
+		state, ink = "Its last build failed.", theme.Text
+	}
+	if own && !mac {
 		tag = "your image"
 	}
+	rebuild := u.imageRebuildButton(gtx, p, im, mac, own)
 	var moreW layout.Widget
 	if len(more) > 0 {
 		moreW = func(gtx layout.Context) layout.Dimensions {
@@ -207,13 +337,18 @@ func (u *SettingsView) imageBase(gtx layout.Context, p *SpacePage, im sandbox.Sp
 	p.Row(uiview.SetRow{Id: "image.built", Label: "Image", NoTag: true, More: moreW, GreyW: nil,
 		Help: "",
 		Control: func(gtx layout.Context) layout.Dimensions {
-			button := func(id, label string, disabled bool) layout.Widget {
-				return func(gtx layout.Context) layout.Dimensions {
-					if disabled {
-						return u.disabledRowButton(gtx, id, label)
-					}
-					return u.rowButton(gtx, w.Click(id), id, label)
+			button := func(id, label, why string) layout.Widget {
+				if why != "" {
+					return u.greyedRowButton(id, label, why)
 				}
+				return u.smallButton(w.Click(id), id, label)
+			}
+			noFile, noLog := "", ""
+			switch {
+			case mac:
+				noFile, noLog = "There is no image in the Mac sandbox.", "There is no image in the Mac sandbox."
+			case own:
+				noFile = "The image is your own Dockerfile's."
 			}
 			fileWord, logWord := "Show Dockerfile", "Build Log"
 			if showFile {
@@ -233,12 +368,10 @@ func (u *SettingsView) imageBase(gtx layout.Context, p *SpacePage, im sandbox.Sp
 				}),
 				kit.Vspace(6),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return flowMiddle(gtx, 8, 6,
-						button("btn:image-dockerfile", fileWord, mac || own),
-						button("btn:image-log", logWord, mac),
-						button("btn:image-rebuild", "Rebuild", !canRebuild),
-						last,
-					)
+					if failed {
+						return flowMiddle(gtx, 8, 6, button("btn:image-dockerfile", fileWord, noFile), last)
+					}
+					return flowMiddle(gtx, 8, 6, button("btn:image-dockerfile", fileWord, noFile), button("btn:image-log", logWord, noLog), rebuild, last)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if mac || im.Doing == "" {
@@ -536,8 +669,7 @@ func packageName(s string) bool {
 	return true
 }
 
-func (u *SettingsView) imageAdded(p *SpacePage, mac bool) {
-	p.Heading("image-added", "Added when an agent starts", "")
+func (u *SettingsView) imageAdded(gtx layout.Context, p *SpacePage, mac bool) {
 	type added struct{ id, label, where, help string }
 	rows := []added{
 		{"claude", "Claude Code", "/opt/bento/claude", "This Mac's version, for Linux, verified by SHA-256; Codex is at /opt/bento/codex."},
@@ -559,9 +691,19 @@ func (u *SettingsView) imageAdded(p *SpacePage, mac bool) {
 		st.added, st.addedMac = make([]uiview.SetRow, len(rows)), mac
 		for i, r := range rows {
 			st.added[i] = uiview.SetRow{Id: "image.added." + r.id, Label: r.label, NoTag: true, Help: r.help, Control: u.Area("image-added:"+r.id, func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 2}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, r.where).Layout)
+				if !strings.ContainsAny(r.where, "/~") {
+					return layout.Inset{Top: 2}.Layout(gtx, u.Label(theme.FontUI, theme.TextSize, theme.Text, r.where).Layout)
+				}
+				where, access, _ := strings.Cut(r.where, ", ")
+				if access != "" {
+					access = ", " + access
+				}
+				return layout.Inset{Top: 2}.Layout(gtx, kit.OneLine(u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, where), u.Label(theme.FontUI, theme.TextSize, theme.Text, access)))
 			})}
 		}
+	}
+	if !u.foldRow(gtx, p, "image-added", "Added when an agent starts", kit.Plural(len(rows), "thing", "things")+" of bento's, nothing to set.", theme.TextDim, nil) {
+		return
 	}
 	for _, r := range st.added {
 		p.Row(r)
@@ -578,10 +720,6 @@ func (u *SettingsView) imageOwn(gtx layout.Context, p *SpacePage, mac bool) {
 	}
 	id := "sandbox-option:" + string(sandbox.OptImage)
 	open := w.Toggle(gtx, id) && grey == ""
-	var more layout.Widget
-	if open {
-		more = u.rowBox(func(gtx layout.Context) layout.Dimensions { return u.inlineList(gtx, f, sandbox.OptImage) })
-	}
 	value, word := "None: bento's image", "Use a Dockerfile…"
 	if f.Sb.Image.Dockerfile != "" {
 		value, word = f.Sb.Image.Dockerfile+", built from the main checkout", "Change…"
@@ -589,7 +727,7 @@ func (u *SettingsView) imageOwn(gtx layout.Context, p *SpacePage, mac bool) {
 	if open {
 		word = "Hide"
 	}
-	p.Row(uiview.SetRow{Key: "sandbox.image.dockerfile", Keys: listRowKeys[sandbox.OptImage][1:], Id: "sandbox.image", Label: "Dockerfile", Grey: grey, More: more,
+	p.Row(uiview.SetRow{Key: "sandbox.image.dockerfile", Keys: listRowKeys[sandbox.OptImage][1:], Id: "sandbox.image", Label: "Dockerfile", Grey: grey,
 		Control: func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(u.Area("sandbox-effect:image", u.PlainValue(value, f.Sb.Image.Dockerfile == ""))),
@@ -603,6 +741,9 @@ func (u *SettingsView) imageOwn(gtx layout.Context, p *SpacePage, mac bool) {
 				}),
 			)
 		}})
+	if open {
+		p.InGroup(inGroupRow(func(gtx layout.Context) layout.Dimensions { return u.inlineList(gtx, f, sandbox.OptImage) }))
+	}
 }
 
 func (u *SettingsView) toolHeld(space core.ID) (title, typed, why string) {

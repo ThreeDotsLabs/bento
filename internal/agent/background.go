@@ -2,33 +2,48 @@ package agent
 
 import (
 	"path"
+	"slices"
 	"strings"
 )
 
-const shellSnapshot = "/shell-snapshots/snapshot-"
+const (
+	shellSnapshot = "/shell-snapshots/snapshot-"
+	hiddenCommand = `\eval "\builtin unset -v __CLAUDE_CC_COMMAND_TEXT;`
+)
 
-func BackgroundShells(procs [][]string) int {
-	return len(BackgroundShellCommands(procs))
+type ShellProc struct {
+	Pid, Parent int
+	Argv        []string
 }
 
-func BackgroundShellCommands(procs [][]string) []string {
+func (p ShellProc) isBashTool() bool {
+	if len(p.Argv) < 3 || p.Argv[1] != "-c" {
+		return false
+	}
+	switch path.Base(p.Argv[0]) {
+	case "sh", "bash", "zsh", "-sh", "-bash", "-zsh":
+	default:
+		return false
+	}
+	return strings.Contains(p.Argv[2], shellSnapshot) || strings.HasPrefix(p.Argv[2], hiddenCommand)
+}
+
+func BackgroundShellCommands(procs []ShellProc) []string {
+	shells := map[int][]string{}
+	for _, p := range procs {
+		if p.isBashTool() {
+			shells[p.Pid] = p.Argv
+		}
+	}
 	var cmds []string
-	seen := map[string]bool{}
-	for _, argv := range procs {
-		if len(argv) < 3 || argv[1] != "-c" || !strings.Contains(argv[2], shellSnapshot) {
+	for _, p := range procs {
+		if !p.isBashTool() {
 			continue
 		}
-		switch path.Base(argv[0]) {
-		case "sh", "bash", "zsh", "-sh", "-bash", "-zsh":
-		default:
+		if parent, ok := shells[p.Parent]; ok && slices.Equal(parent, p.Argv) {
 			continue
 		}
-		key := strings.Join(argv, "\x00")
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		cmds = append(cmds, evalCommand(argv[2]))
+		cmds = append(cmds, evalCommand(p.Argv[2]))
 	}
 	return cmds
 }
@@ -48,10 +63,14 @@ func evalCommand(script string) string {
 		}
 		b.WriteString(rest[:end])
 		rest = rest[end+1:]
-		if !strings.HasPrefix(rest, `\''`) {
+		after, ok := strings.CutPrefix(rest, `\''`)
+		if !ok {
+			after, ok = strings.CutPrefix(rest, `"'"'`)
+		}
+		if !ok {
 			return b.String()
 		}
 		b.WriteByte('\'')
-		rest = rest[len(`\''`):]
+		rest = after
 	}
 }

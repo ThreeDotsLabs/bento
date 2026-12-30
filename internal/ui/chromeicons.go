@@ -26,7 +26,7 @@ func registerChromeIcons(ic *kit.IconSet) {
 		}
 		return vectorGlyph{segs: segs, box: 256}.iconVG()
 	}
-	own := map[*widget.Icon]string{ic.Speed: "gauge", ic.Database: "database", ic.Feedback: "feedback"}
+	own := map[*widget.Icon]string{ic.Speed: "gauge", ic.Database: "database", ic.Feedback: "feedback", ic.Uncommitted: "commit-dashed"}
 	kit.IconReplacement = func(icon *widget.Icon) []byte {
 		name, ok := own[icon]
 		if !ok {
@@ -125,6 +125,7 @@ var outlineOf = map[*byte]string{
 	&icons.DeviceDataUsage[0]:             "chart-donut",
 	&icons.DeviceGPSFixed[0]:              "crosshair",
 	&icons.DeviceStorage[0]:               "hard-drive",
+	&icons.EditorBorderColor[0]:           "note-pencil",
 	&icons.EditorInsertDriveFile[0]:       "file",
 	&icons.EditorModeEdit[0]:              "pencil-simple",
 	&icons.EditorWrapText[0]:              "arrow-u-down-left",

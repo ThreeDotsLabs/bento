@@ -3,8 +3,6 @@ package gitdiff
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -549,15 +547,7 @@ func fingerprint(fsys files.FS, root, rel string) (string, error) {
 		return "", err
 	}
 	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	exec := "-"
-	if info.Mode()&0o111 != 0 {
-		exec = "x"
-	}
-	return exec + hex.EncodeToString(h.Sum(nil)), nil
+	return sumOf(f, info)
 }
 
 const fingerprintsAtOnce = 8
@@ -651,18 +641,21 @@ func openTarget(fsys files.FS, dst, rel string) (files.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := r.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
+	if err := makeAbove(fsys, r, dst, rel); err != nil {
 		r.Close()
-		return nil, err
-	}
-	if link, err := behindLink(fsys, dst, rel); err != nil || link != "" {
-		r.Close()
-		if err == nil {
-			err = BehindLinkError{Path: link}
-		}
 		return nil, err
 	}
 	return r, nil
+}
+
+func makeAbove(fsys files.FS, r files.Root, dst, rel string) error {
+	merr := r.MkdirAll(filepath.Dir(rel), 0o755)
+	if link, err := behindLink(fsys, dst, rel); err == nil && link != "" {
+		return BehindLinkError{Path: link}
+	} else if merr == nil {
+		return err
+	}
+	return merr
 }
 
 func removeEmptyDirs(fsys files.FS, root, rel string) {

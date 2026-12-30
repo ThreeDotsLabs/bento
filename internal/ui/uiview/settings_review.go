@@ -9,6 +9,7 @@ type SegLook struct {
 	Track, Inset, PadX unit.Dp
 	Text               unit.Sp
 	TrackR, SegR       unit.Dp
+	Caution            bool
 }
 
 var (

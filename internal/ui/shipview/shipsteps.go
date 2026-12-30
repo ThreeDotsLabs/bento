@@ -71,7 +71,11 @@ func (u *ShipView) shipStepParts(gtx layout.Context, c *ShipCtx, it core.Approva
 			continue
 		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			in := layout.Inset{Top: 6}
+			if f.SecretWaits() {
+				in.Bottom = shipNoticeGap - in.Top
+			}
+			return in.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return u.shipFact(gtx, c, it, fmt.Sprintf("ship:fact:%s:%d", it.RefOf(), i), f, false)
 			})
 		}))
@@ -151,11 +155,15 @@ func (u *ShipView) shipStepHead(gtx layout.Context, c *ShipCtx, it core.Approval
 	}
 	children := make([]layout.FlexChild, 0, 12)
 	children = append(children,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.shipTick(gtx, c, it, r, id) }),
-		kit.Hspace(10),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if c.Card.Open() && it.Kind == core.KindMergeOn {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.shipTick(gtx, c, it, r, id) })
+		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			words := u.Area(id+":title", u.Label(theme.FontUIBold, theme.TextSize, ink, title).Layout)
-			if shipTicks(c, it) {
+			if shipTicks(c, it) && it.Cannot == "" {
 				words = kit.TickPress(&r.Tick, words)
 			}
 			return words(gtx)
@@ -217,9 +225,13 @@ func (u *ShipView) shipTick(gtx layout.Context, c *ShipCtx, it core.ApprovalItem
 		return u.Area(id+":done", func(gtx layout.Context) layout.Dimensions {
 			return kit.SmallIconColour(gtx, u.Icons().CheckOK, size, theme.PROpen)
 		})(gtx)
-	case core.ResultFailed, core.ResultNotRun, core.ResultCancelled:
+	case core.ResultFailed:
 		return u.Area(id+":failed", func(gtx layout.Context) layout.Dimensions {
 			return kit.SmallIconColour(gtx, u.Icons().CheckFail, size, theme.Danger)
+		})(gtx)
+	case core.ResultNotRun, core.ResultCancelled:
+		return u.Area(id+":not-run", func(gtx layout.Context) layout.Dimensions {
+			return kit.SmallIconColour(gtx, u.Icons().Hide, size, theme.TextDim)
 		})(gtx)
 	case core.ResultInterrupted:
 		return kit.SmallIconColour(gtx, u.Icons().Info, size, theme.Batch)
@@ -230,6 +242,9 @@ func (u *ShipView) shipTick(gtx layout.Context, c *ShipCtx, it core.ApprovalItem
 	}
 	if !shipTicks(c, it) {
 		return layout.Dimensions{Size: image.Pt(gtx.Dp(size), gtx.Dp(size))}
+	}
+	if it.Cannot != "" {
+		return u.CheckboxGreyed(id+":tick", false, "")(gtx)
 	}
 	tick := u.TickBox(&r.Tick, id+":tick", !it.Off, kit.WordsElsewhere())
 	tick.Room = size
@@ -251,7 +266,12 @@ func (u *ShipView) shipStepWords(c *ShipCtx, it core.ApprovalItem) stepWords {
 	if s == nil {
 		return stepWords{title: it.Title, detail: it.Detail}
 	}
+	if it.Cannot != "" {
+		return stepWords{title: it.Title}
+	}
 	switch it.Kind {
+	case core.KindNewBranch:
+		return stepWords{title: "New Branch", target: it.Param(core.ParamNewBranch), detail: it.Detail}
 	case core.KindCommit:
 		files := 0
 		mine, theirs := shipWhose(c.Card)
@@ -389,7 +409,7 @@ func shipTagOn(it core.ApprovalItem, site string) (string, bool) {
 		if it.Step != nil && it.Step.Force {
 			return "rewrites the remote", true
 		}
-		return "leaves the app", false
+		return "leaves the Mac", false
 	case core.KindOpenPR, core.KindShipReply, core.KindRequestReview:
 		return "posts to " + kit.CmpOr(site, "GitHub"), false
 	case core.KindMergeOn:
@@ -410,10 +430,12 @@ func shipStepLine(card core.ApprovalCard, it core.ApprovalItem) (string, color.N
 		return it.Problem, theme.Danger
 	case card.Open() && it.PRNow != "":
 		return it.PRNow, theme.Batch
+	case card.Open() && it.OffReason() != "" && it.CannotShort != "":
+		return uiview.UpperFirst(it.CannotShort) + ".", theme.TextDim
 	case card.Open() && it.Off && it.TickWhy != "":
 		return "Never ticked for you: it " + it.TickWhy + ". Tick it to do it.", theme.TextDim
 	case card.Open() && it.Off && it.OffWhy != "":
-		return it.OffWhy + " · ticking this ticks it again", theme.TextDim
+		return it.OffLine(), theme.TextDim
 	}
 	return "", theme.TextDim
 }
@@ -448,6 +470,8 @@ func (u *ShipView) shipFact(gtx layout.Context, c *ShipCtx, it core.ApprovalItem
 					u.Sink().Push(core.NotASecret{WorktreeID: c.Wt.ID, Key: f.Key})
 				}})
 			}
+		case core.OfferSetIdentity:
+			return u.shipIdentity(gtx, c, fr, id, f)
 		case core.OfferTakeNewer:
 			offers = append(offers, factOffer{&fr.first, id + ":take-newer", "Take Newer", func() {
 				u.Sink().Push(core.TakeNewerOnDisk{WorktreeID: c.Wt.ID, Paths: []string{f.Path}, CardID: c.Card.ID, ItemID: it.ID})
@@ -493,10 +517,29 @@ func (u *ShipView) shipFact(gtx layout.Context, c *ShipCtx, it core.ApprovalItem
 	if !f.Warn || inBox {
 		return line(gtx)
 	}
+	if f.Kind == core.FactSecret && len(offers) > 0 {
+		return u.NoticeView(gtx, secretNotice(id, f, func(gtx layout.Context) layout.Dimensions {
+			buttons := make([]layout.Widget, len(offers))
+			for i, o := range offers {
+				buttons[i] = func(gtx layout.Context) layout.Dimensions { return u.Button(gtx, o.btn, o.id, o.text, false) }
+			}
+			return uiview.FlowRowMiddle(gtx, 8, 6, buttons...)
+		}))
+	}
 	box := func(gtx layout.Context) layout.Dimensions {
 		return u.BoxPadded(gtx, theme.Batch, theme.WarnTint, theme.PadSmall+2, line)
 	}
 	return box(gtx)
+}
+
+func secretNotice(id string, f core.RowFact, actions layout.Widget) kit.Notice {
+	where := f.Path
+	if f.Line > 0 {
+		where += fmt.Sprintf(", line %d,", f.Line)
+	}
+	what, _, _ := strings.Cut(f.Text+" ", ": ")
+	what = strings.TrimSpace(what)
+	return kit.Notice{ID: id, Kind: kit.NoticeBad, Title: where + " " + kit.LowerFirst(what), Text: "Anyone who can read the repository would have it.", Actions: actions}
 }
 
 type factOffer struct {
@@ -570,39 +613,31 @@ func shipTarget(card core.ApprovalCard) string {
 	return "the remote"
 }
 
-func (u *ShipView) shipField(gtx layout.Context, id string, ed *widget.Editor, editable, multi bool, maxH unit.Dp) layout.Dimensions {
-	return u.shipFieldIn(gtx, id, ed, editable, multi, maxH, uiview.AreaPane)
+func (u *ShipView) messageField(gtx layout.Context, id string, ed *widget.Editor, editable bool, maxH unit.Dp) layout.Dimensions {
+	return u.shipFieldIn(gtx, id, ed, editable, kit.FieldWords, maxH, uiview.AreaPane)
 }
 
-func (u *ShipView) shipFieldIn(gtx layout.Context, id string, ed *widget.Editor, editable, multi bool, maxH unit.Dp, area uiview.FocusArea) layout.Dimensions {
+func (u *ShipView) shipFieldIn(gtx layout.Context, id string, ed *widget.Editor, editable bool, holds kit.FieldText, maxH unit.Dp, area uiview.FocusArea) layout.Dimensions {
 	u.TextField(ed, area)
 	border := theme.BorderLight
 	if gtx.Source.Focused(ed) {
 		border = theme.Accent
 	}
-	fillC := theme.Bg
+	fillC := kit.WellFill(gtx)
 	if !editable {
 		fillC = theme.Surface
 	}
-	face, size := theme.FontUI, theme.TextSizeNote
-	if multi {
-		face, size = theme.FontMono, theme.TextSizeMono
-	}
-	if !multi {
-		return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			es := material.Editor(u.Th.Theme, ed, "")
-			es.Font, es.TextSize, es.Color, es.SelectionColor = face, size, theme.Text, theme.TextSelection
-			return u.Area(id, es.Layout)(gtx)
-		})
+	size := theme.TextSize
+	if holds == kit.FieldCode {
+		size = theme.TextSizeMono
 	}
 	gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, gtx.Dp(maxH))
 	return u.BoxPadded(gtx, border, fillC, theme.PadSmall+2, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		gtx.Constraints.Min.Y = gtx.Dp(36)
 		es := material.Editor(u.Th.Theme, ed, "")
-		es.Font, es.TextSize, es.Color, es.SelectionColor = face, size, theme.Text, theme.TextSelection
-		return u.Area(id, es.Layout)(gtx)
+		es.TextSize, es.Color, es.SelectionColor = size, theme.Text, theme.TextSelection
+		return u.Area(id, u.FieldEditor(es, holds))(gtx)
 	})
 }
 
@@ -612,7 +647,7 @@ func (u *ShipView) ShipPushBody(gtx layout.Context, c *ShipCtx, it core.Approval
 		return layout.Dimensions{}
 	}
 	children := make([]layout.FlexChild, 0, len(s.Overwrites)+8)
-	line := func(id, sha, text, after string, ink kit.Colour) layout.FlexChild {
+	line := func(id, sha, text, after string, approved bool, ink kit.Colour) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
@@ -621,7 +656,14 @@ func (u *ShipView) ShipPushBody(gtx layout.Context, c *ShipCtx, it core.Approval
 						return u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, sha).Layout(gtx)
 					}),
 					layout.Flexed(1, u.Area(id, u.Label(theme.FontUI, theme.TextSizeNote, ink, text).Layout)),
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, after).Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						words := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, after).Layout
+						if !approved {
+							return words(gtx)
+						}
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+							layout.Rigid(u.StepMarkOn(theme.TextSizeSmall, kit.StepDone)), kit.Hspace(theme.PadSmall), layout.Rigid(words))
+					}),
 				)
 			})
 		})
@@ -640,7 +682,7 @@ func (u *ShipView) ShipPushBody(gtx layout.Context, c *ShipCtx, it core.Approval
 	if len(sends) > 0 {
 		children = append(children, layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "It sends "+kit.Plural(len(sends), "commit", "commits")+", oldest first").Layout))
 		for i, sd := range sends {
-			children = append(children, line("ship:push:sends:"+uiview.Itoa(i), sd.sha, sd.text, sd.after, theme.Text))
+			children = append(children, line("ship:push:sends:"+uiview.Itoa(i), sd.sha, sd.text, sd.after, sd.approved, theme.Text))
 		}
 	}
 	for _, o := range u.State().OtherShipCards(c.Card) {
@@ -922,6 +964,8 @@ func (u *ShipView) shipRadioWith(gtx layout.Context, c *widget.Clickable, id, la
 
 func shipStepObject(it core.ApprovalItem) string {
 	switch it.Kind {
+	case core.KindNewBranch:
+		return "the new branch"
 	case core.KindCommit:
 		return "the commit"
 	case core.KindPush:
@@ -936,8 +980,40 @@ func shipStepObject(it core.ApprovalItem) string {
 	return "this step"
 }
 
+func (u *ShipView) ShipNewBranchBody(gtx layout.Context, c *ShipCtx, it core.ApprovalItem, r *uiview.ApprovalRow) layout.Dimensions {
+	id := "ship:step:" + it.RefOf()
+	ed, editable := u.FieldOf(c.Card, it, r, core.ParamNewBranch, false)
+	if escaped(gtx, ed) {
+		u.SetLeaveField(true)
+	}
+	return u.Area(uiview.StepSecID(it.RefOf(), "name"), func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(480))
+				return u.paramRowIn(gtx, id+":name", uiview.ParamField{Key: core.ParamNewBranch, Label: "Name"}, ed, editable && !it.Off, uiview.AreaPane)
+			}),
+			kit.Vspace(8),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				words := "The commits go to this branch. " + it.Step.From + " stays where it is."
+				switch detached := it.Step.From == core.DetachedHead; {
+				case detached && it.Off:
+					words = "Unticked: the commits go to no branch."
+				case detached:
+					words = "The commits go to this branch. " + core.NoBranchWhy
+				case it.Off:
+					words = "Unticked: the commits go to " + it.Step.From + "."
+				}
+				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, words)
+				l.MaxLines = 3
+				return u.Area(id+":stays", l.Layout)(gtx)
+			}),
+		)
+	})(gtx)
+}
+
 type shipPushSend struct {
 	sha, text, after string
+	approved         bool
 }
 
 func shipPushSends(card core.ApprovalCard, push core.ApprovalItem) []shipPushSend {
@@ -951,9 +1027,9 @@ func shipPushSends(card core.ApprovalCard, push core.ApprovalItem) []shipPushSen
 	for _, c := range commits {
 		after := core.StepMark(num[c.OID]) + " " + shipWhoseWords(calleeOf(card), c)
 		if !c.Approved.IsZero() {
-			after = "✓ approved " + c.Approved.Local().Format("15:04")
+			after = "approved " + c.Approved.Local().Format("15:04")
 		}
-		out = append(out, shipPushSend{sha: c.Short, text: c.Subject, after: after})
+		out = append(out, shipPushSend{sha: c.Short, text: c.Subject, after: after, approved: !c.Approved.IsZero()})
 	}
 	for _, it := range card.Items {
 		if it.ID == push.ID {
@@ -1003,7 +1079,7 @@ func shipMovedWords(it core.ApprovalItem) string {
 	if it.Param("pull_first") == "true" || it.Step.Force {
 		return w
 	}
-	return w + " · git refuses a push that lacks them, and the list stops here unless it pulls first"
+	return w + " · git refuses a push without them, and the list stops here unless it pulls first"
 }
 
 func shipPushFacts(c *ShipCtx, it core.ApprovalItem) string {

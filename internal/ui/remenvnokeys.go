@@ -26,7 +26,7 @@ func (u *UI) remEnvFilesRows(b *settingsview.PageRows, h core.RemEnv, s *remEnvS
 	b.Group("remenv-files", "Files", nil)
 	b.Row(settingsview.LookRow{ID: "remenv-page:no-keys", Label: "Keys and tokens", Line: RemEnvNoKeysLine(h.Name),
 		Control: func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.Switch(gtx, "remenv-page:no-keys-switch", &s.noKeys)
 				}),

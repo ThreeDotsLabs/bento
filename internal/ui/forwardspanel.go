@@ -633,7 +633,7 @@ func (u *UI) forwardRow(gtx layout.Context, c *forwardsPanel, sp core.Space, pan
 						if tag == "" {
 							return layout.Dimensions{}
 						}
-						return layout.Inset{Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: 13 + 8, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return u.forwardTagLine(gtx, w, r, tag)
 						})
 					}),
@@ -656,6 +656,12 @@ func (u *UI) forwardRow(gtx layout.Context, c *forwardsPanel, sp core.Space, pan
 					}),
 				)
 			}
+			ink := theme.TextDim
+			if warn {
+				ink = theme.StatusColor(core.Working)
+			}
+			why := u.Area("forwarding-why:"+n, wrapped(u.Label(theme.FontUI, theme.TextSizeSmall, ink, under)))
+			inCell := under != "" && !r.IsForwarded()
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 				layout.Rigid(nameCol),
 				layout.Rigid(portCol),
@@ -664,6 +670,11 @@ func (u *UI) forwardRow(gtx layout.Context, c *forwardsPanel, sp core.Space, pan
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 								layout.Flexed(1, line(func(gtx layout.Context) layout.Dimensions {
+									if inCell {
+										return u.Area("forwarding-mac:"+n, func(gtx layout.Context) layout.Dimensions {
+											return layout.Inset{Right: 8}.Layout(gtx, why)
+										})(gtx)
+									}
 									return u.forwardMacCell(gtx, w, v, r)
 								})),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -672,14 +683,10 @@ func (u *UI) forwardRow(gtx layout.Context, c *forwardsPanel, sp core.Space, pan
 							)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if under == "" {
+							if under == "" || inCell {
 								return layout.Dimensions{}
 							}
-							ink := theme.TextDim
-							if warn {
-								ink = theme.StatusColor(core.Working)
-							}
-							return layout.Inset{Top: 4, Right: 8}.Layout(gtx, u.Area("forwarding-why:"+n, wrapped(u.Label(theme.FontUI, theme.TextSizeSmall, ink, under))))
+							return layout.Inset{Top: 4, Right: 8}.Layout(gtx, why)
 						}),
 					)
 				}),
@@ -761,11 +768,7 @@ func forwardRowUnder(v forward.View, r forward.Row, machine string, holder func(
 func (u *UI) forwardMacCell(gtx layout.Context, w *forwardRowWidgets, v forward.View, r forward.Row) layout.Dimensions {
 	n := strconv.Itoa(r.Port)
 	if !r.IsForwarded() {
-		ink := theme.TextDim
-		if v.Down() {
-			ink = theme.TextFaint
-		}
-		return u.Area("forwarding-mac:"+n, u.Label(theme.FontUI, theme.TextSize, ink, forward.NotForwardedWords).Layout)(gtx)
+		return u.Area("forwarding-mac:"+n, layout.Spacer{}.Layout)(gtx)
 	}
 	addr := forwardAddressWords(r)
 	down := r.Dormant()
@@ -895,15 +898,15 @@ func (u *UI) forwardFieldCell(gtx layout.Context, c *forwardsPanel, f *forwardFi
 					return u.forwardAddressAndPort(gtx, c, f)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.taskButton(gtx, &f.cancel, "btn:forwarding-cancel", "Cancel", "Esc", false, "")
+				}),
+				kit.Hspace(theme.Pad),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					why := ""
 					if h.Refused {
 						why = h.Words
 					}
 					return u.taskButton(gtx, &f.do, "btn:forwarding-do", label, keymap.KeyWord(key.NameReturn), true, why)
-				}),
-				kit.Hspace(6),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.taskButton(gtx, &f.cancel, "btn:forwarding-cancel", "Cancel", "Esc", false, "")
 				}),
 			)
 		}),

@@ -303,7 +303,10 @@ func (v *DiffPane) MdSelectedText() string {
 		return ""
 	}
 	a, b := s.span()
-	rows := v.Md.sideRows(s.side)
+	return mdTextBetween(v.Md.sideRows(s.side), a, b)
+}
+
+func mdTextBetween(rows []MdRow, a, b mdTextPos) string {
 	var out strings.Builder
 	prev := mdRowKind(-1)
 	for i := a.row; i <= b.row && i < len(rows); i++ {

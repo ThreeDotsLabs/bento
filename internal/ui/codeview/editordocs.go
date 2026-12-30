@@ -339,6 +339,7 @@ func (v *EditorPane) docsKey(u *CodeView, gtx layout.Context, st *EditorState, e
 }
 
 func (v *EditorPane) drawPointerPopup(u *CodeView, gtx layout.Context, st *EditorState, wt core.Worktree, size image.Point) {
+	st.probeStands()
 	v.pollDocs(u, gtx, st)
 	d := st.docs
 	var problems []lang.Diagnostic
@@ -396,6 +397,9 @@ func (v *EditorPane) drawPointerPopup(u *CodeView, gtx layout.Context, st *Edito
 		box.Add(gtx.Ops)
 	}
 	off.Pop()
+	if d == nil || !d.byKey {
+		u.DrewBox("editor:popup", st.hand.Moved)
+	}
 }
 
 func (v *EditorPane) popupBox(u *CodeView, gtx layout.Context, st *EditorState, wt core.Worktree, width, maxH int, problems []lang.Diagnostic, d *docsPopup) (op.CallOp, layout.Dimensions) {

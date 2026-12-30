@@ -31,8 +31,15 @@ type ShipState struct {
 	firstStep                    core.ID
 	readAgain, takeNewer         widget.Clickable
 	pushReread                   widget.Clickable
+	toAsked                      widget.Clickable
+	leaveOut                     widget.Clickable
+	foot                         footArrival
 	pullAsk, pullMine            widget.Clickable
 	pullUndo                     widget.Clickable
+	signIn                       widget.Clickable
+	way                          approveWay
+	signInRoom                   bool
+	LookAgain, SSO               widget.Clickable
 	others                       map[core.ID]*widget.Clickable
 	linesFilled                  string
 	linesSteps                   []string
@@ -133,7 +140,10 @@ func (u *ShipView) SetShipView(st *ShipState, pane core.ID, v string) {
 	st.viewFocus = v
 }
 
-type shipFactRow struct{ first, second, third widget.Clickable }
+type shipFactRow struct {
+	first, second, third widget.Clickable
+	name, email          widget.Editor
+}
 
 func (u *ShipView) ShipOf(id core.ID) *ShipState {
 	if u.Ships == nil {
@@ -162,6 +172,8 @@ func (st *ShipState) fact(id string) *shipFactRow {
 	r, ok := st.facts[id]
 	if !ok {
 		r = &shipFactRow{}
+		r.name.SingleLine, r.name.Submit = true, true
+		r.email.SingleLine, r.email.Submit = true, true
 		st.facts[id] = r
 	}
 	return r
@@ -209,8 +221,8 @@ type ShipCtx struct {
 
 func (u *ShipView) LayoutShipTab(gtx layout.Context, wt core.Worktree, tab core.Tab) layout.Dimensions {
 	card, ok := u.State().ShipShown(wt.ID)
-	if !ok {
-		return u.shipNothing(gtx, wt)
+	if !ok || u.askedSince(wt.ID, card) {
+		return u.shipNoCard(gtx, wt)
 	}
 	h := u.CardWidgets(card.ID).Home(uiview.HomeShip)
 	card, newer := u.See(gtx, h, uiview.HomeShip, card, false)
@@ -257,24 +269,17 @@ func (u *ShipView) LayoutShipTab(gtx layout.Context, wt core.Worktree, tab core.
 	size := gtx.Constraints.Max
 	gtx.Constraints = layout.Exact(size)
 	kit.FillRect(gtx, size, theme.Bg)
+	gtx = kit.OnPane(gtx)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.shipTabHead(gtx, c, views, view) }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if !c.Behind {
 				return layout.Dimensions{}
 			}
-			return u.ProposalBar(gtx, "ship:newer", "ship:show-newer", c.newer, &h.Show, 28)
+			return u.ProposalBar(gtx, "ship:newer", "ship:show-newer", c.newer, &h.Show, kit.TabEdge)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.ShipNotesBar(gtx, c)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if a := u.shipAskOf(wt.ID); !a.open {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Left: 28, Right: 28, Bottom: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.shipAskPanel(gtx, wt)
-			})
 		}),
 		layout.Rigid(kit.Hline(theme.Border)),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -289,7 +294,11 @@ func (u *ShipView) LayoutShipTab(gtx layout.Context, wt core.Worktree, tab core.
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.SendBackBox(gtx, c) }),
 		layout.Rigid(kit.Hline(theme.Border)),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.ShipFooter(gtx, c) }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			dims := u.ShipFooter(gtx, c)
+			u.ShipFootH = dims.Size.Y
+			return dims
+		}),
 	)
 }
 
@@ -320,10 +329,15 @@ func (u *ShipView) shipTabHead(gtx layout.Context, c *ShipCtx, views []string, v
 	}
 	open := uiview.ShipTabOpen(c.Card)
 	rows := make([]layout.FlexChild, 0, 8)
-	rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+	title := func(gtx layout.Context) layout.Dimensions {
+		merged := u.shipMerged(c)
+		ink := theme.Text
+		if merged {
+			ink = theme.PRMerged
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if !u.shipMerged(c) {
+				if !merged {
 					return layout.Dimensions{}
 				}
 				return layout.Inset{Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -331,46 +345,44 @@ func (u *ShipView) shipTabHead(gtx layout.Context, c *ShipCtx, views []string, v
 				})
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				ink := theme.Text
-				if u.shipMerged(c) {
-					ink = theme.PRMerged
-				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontUIMedium, theme.TextSizeDisplay, ink, u.shipTitle(c))
-						l.MaxLines = 1
-						return u.Area("ship:title", l.Layout)(gtx)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if !open || c.Card.Proposal < 2 {
-							return layout.Dimensions{}
-						}
-						return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Area("ship:proposal", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "proposal "+uiview.Itoa(c.Card.Proposal)).Layout))
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if !u.State().CardPreparing(c.Card) {
-							return layout.Dimensions{}
-						}
-						return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Area("ship:preparing", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, preparingWords(c.Card)).Layout))
-					}),
-				)
+				gtx.Constraints.Min.X = 0
+				l := u.Label(theme.FontUIBold, theme.TextSizeDisplay, ink, u.shipTitle(c))
+				l.MaxLines = 2
+				return u.Area("ship:title", l.Layout)(gtx)
 			}),
-			kit.Hspace(theme.Pad),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.SegmentedTips(gtx, kit.ButtonRegular, "ship-view", btns, labels, ids, tips, on)
-			}),
-			kit.Hspace(theme.PadSmall+1),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				k := u.Hint(keymap.ShipView)
-				if k == "" {
+				if !open || c.Card.Proposal < 2 {
 					return layout.Dimensions{}
 				}
-				return u.Keycap(gtx, k)
+				return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Area("ship:proposal", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "proposal "+uiview.Itoa(c.Card.Proposal)).Layout))
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !u.State().CardPreparing(c.Card) {
+					return layout.Dimensions{}
+				}
+				return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Area("ship:preparing", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, preparingWords(c.Card)).Layout))
 			}),
 		)
+	}
+	rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return u.TabHeadView(gtx, kit.TabHead{ID: "ship", TitleW: title, Actions: func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.SegmentedTips(gtx, kit.ButtonRegular, "ship-view", btns, labels, ids, tips, on)
+				}),
+				kit.Hspace(theme.Pad),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					k := u.Hint(keymap.ShipView)
+					if k == "" {
+						return layout.Dimensions{}
+					}
+					return u.Keycap(gtx, k)
+				}),
+			)
+		}})
 	}))
 	rows = append(rows, u.ShipHeadLines(c)...)
-	return layout.Inset{Left: 28, Right: 28, Top: 18, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: kit.TabEdge, Right: kit.TabEdge, Top: kit.TabTop, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 	})
 }
@@ -378,15 +390,21 @@ func (u *ShipView) shipTabHead(gtx layout.Context, c *ShipCtx, views []string, v
 func (u *ShipView) ShipHeadLines(c *ShipCtx) []layout.FlexChild {
 	if !uiview.ShipTabOpen(c.Card) {
 		return []layout.FlexChild{kit.Vspace(theme.PadSmall), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, u.shipSubtitle(c))
-			l.MaxLines = 2
+			l := u.Label(theme.FontUI, theme.TextSize, theme.TextDim, u.shipSubtitle(c))
+			l.MaxLines, l.LineHeightScale = 2, theme.Leading
 			return u.Area("ship:subtitle", l.Layout)(gtx)
 		})}
 	}
 	rows := []layout.FlexChild{kit.Vspace(theme.PadSmall), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, u.shipStepsLine(c))
-		l.MaxLines = 2
-		return u.Area("ship:steps-line", l.Layout)(gtx)
+		line := u.Label(theme.FontUI, theme.TextSize, theme.TextDim, u.shipStepsLine(c)+".")
+		line.MaxLines, line.LineHeightScale = 2, theme.Leading
+		steps := u.Area("ship:steps-line", line.Layout)
+		if !u.shipWorksOn(c) {
+			return steps(gtx)
+		}
+		works := u.Label(theme.FontUI, theme.TextSize, theme.TextDim, c.Callee+" is working: files may change.")
+		works.MaxLines = 2
+		return uiview.FlowRow(gtx, 5, 2, steps, u.Area("ship:working", works.Layout))
 	})}
 	if c.Card.Open() {
 		for _, name := range c.Card.NotItsWorktree() {
@@ -397,6 +415,7 @@ func (u *ShipView) ShipHeadLines(c *ShipCtx) []layout.FlexChild {
 		}
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.shipCheckedLine(gtx, c) }))
 	}
+	rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.shipAskedToo(gtx, c) }))
 	rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.shipMoved(gtx, c) }))
 	if shipRailNews(c.Card) {
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.shipNews(gtx, c) }))
@@ -559,7 +578,7 @@ func (u *ShipView) shipStepsBody(gtx layout.Context, c *ShipCtx, view string) la
 		if i == 0 {
 			top = 6
 		}
-		return layout.Inset{Left: 28, Right: 28, Top: top, Bottom: shipBottomPad(i, len(parts))}.Layout(gtx, parts[i])
+		return layout.Inset{Left: kit.TabEdge, Right: kit.TabEdge, Top: top, Bottom: shipBottomPad(i, len(parts))}.Layout(gtx, parts[i])
 	})
 }
 
@@ -634,6 +653,7 @@ func (u *ShipView) FillShipCtx(c *ShipCtx, gtx layout.Context, wt core.Worktree,
 
 func (u *ShipView) ShipClicks(gtx layout.Context, c *ShipCtx) {
 	st, card := c.St, c.Card
+	u.footHoldsPresses(gtx, c)
 	head, push := st.readAgain.Clicked(gtx), st.pushReread.Clicked(gtx)
 	if (head || push) && card.Open() {
 		u.Sink().Push(core.ReadCardAgain{CardID: card.ID})
@@ -698,12 +718,11 @@ func (u *ShipView) ShipClicks(gtx layout.Context, c *ShipCtx) {
 }
 
 func (u *ShipView) shipApprove(c *ShipCtx) {
-	if c.Card.Open() && u.State().ShipBlocked(c.Card) == "" && !c.Behind && !u.CardDeaf(c.Card, c.Now) {
-		if p := u.ShipEditWaits(c.Card); p != "" {
-			u.SayEditWaits(p)
-			return
-		}
-		u.Sink().Push(core.ApproveCard{CardID: c.Card.ID, At: c.Now})
+	if c.St.way.justLeft(u.LiveCard(c.Card).ActionLabel(), c.Now) {
+		return
+	}
+	if c.Card.Open() && u.State().ShipBlocked(c.Card) == "" && u.ShipSignInWaits(c.Card) == "" && !c.Behind && !u.CardDeaf(c.Card, c.Now) {
+		u.ApproveCard(core.ApproveCard{CardID: c.Card.ID, At: c.Now})
 	}
 }
 
@@ -720,10 +739,6 @@ func (u *ShipView) ShipChord(gtx layout.Context, send bool) {
 	}
 	wt, ok := u.State().ActiveWorktree()
 	if !ok {
-		return
-	}
-	if a := u.shipAskOf(wt.ID); a.open && gtx.Source.Focused(&a.ed) {
-		u.shipAskSend(wt)
 		return
 	}
 	card, ok := u.State().ShipShown(wt.ID)
@@ -746,7 +761,7 @@ func (u *ShipView) ShipDecide(gtx layout.Context, wt core.Worktree, card core.Ap
 	if u.ComposerChord(gtx, wt, send) {
 		return
 	}
-	bypass := shipBypasses(card)
+	bypass := ShipBypasses(card)
 	switch {
 	case send && bypass && c.Batch == 0:
 		u.shipApprove(c)
@@ -755,12 +770,14 @@ func (u *ShipView) ShipDecide(gtx layout.Context, wt core.Worktree, card core.Ap
 	case bypass:
 		u.Sink().Push(core.AddNotice{Notice: core.Notice{Title: u.Hint(keymap.ShipApprove) + " doesn't merge past the rules", Body: "The merge bypasses " + shipBase(card) + "'s rules: " + u.Hint(keymap.ShipSendBack) + " or the red button approves it.",
 			Info: true, Until: gtx.Now.Add(5 * time.Second)}})
+	case u.shipWay(c):
+		u.shipSignInPress(c)
 	default:
 		u.shipApprove(c)
 	}
 }
 
-func shipBypasses(card core.ApprovalCard) bool {
+func ShipBypasses(card core.ApprovalCard) bool {
 	return slices.ContainsFunc(card.Items, func(it core.ApprovalItem) bool { return !it.Off && it.Bypasses() })
 }
 
@@ -867,29 +884,29 @@ func (u *ShipView) shipSubtitle(c *ShipCtx) string {
 	sp := u.SpaceOfWorktree(c.Wt.ID)
 	lead := sp.Name
 	if pr := uiview.FirstLineOf(shipPRTitle(c.Card)); pr != "" {
-		lead += " · " + pr
+		lead += ", " + pr
 	}
 	switch c.Card.State {
 	case core.CardPending:
 		if core.IsShipCaller(c.Card.Caller) {
-			return lead + " · drafted from what is here; everything here is editable"
+			return lead + ". Drafted from what is here; everything here is editable."
 		}
-		return lead + " · everything here is editable"
+		return lead + ". Everything here is editable."
 	case core.CardApplying:
-		return lead + " · one step after another; a step that needs one that fails is not run"
+		return lead
 	case core.CardRevising:
 		return "It is told what you suggested and sees the card as you left it. Its next proposal comes here."
 	case core.CardRejected, core.CardWithdrawn:
 		return "Nothing ran."
 	case core.CardDone:
-		who := "approved by you " + uiview.Ago(c.Now, c.Card.Decided)
+		who := "Approved by you " + uiview.Ago(c.Now, c.Card.Decided) + "."
 		if !c.hasAg {
 			return who
 		}
 		if c.Card.Delivered {
-			return who + " · " + c.Callee + " has the result"
+			return who + " " + c.Callee + " has the result."
 		}
-		return who + " · " + c.Callee + " gets the result when its turn allows"
+		return who + " " + c.Callee + " gets the result when its turn allows."
 	}
 	return lead
 }
@@ -921,7 +938,7 @@ func (u *ShipView) shipMain(gtx layout.Context, c *ShipCtx, narrow bool) layout.
 		parts = append(parts, u.shipOutcome(gtx, c)...)
 		c.readList(gtx, c.list(), len(parts))
 		return u.MaterialList(gtx, c.list(), len(parts), func(gtx layout.Context, i int) layout.Dimensions {
-			return layout.Inset{Left: 28, Right: 28, Top: shipTopPadOf(c, i), Bottom: shipBottomPad(i, len(parts))}.Layout(gtx, parts[i])
+			return layout.Inset{Left: kit.TabEdge, Right: kit.TabEdge, Top: shipTopPadOf(c, i), Bottom: shipBottomPad(i, len(parts))}.Layout(gtx, parts[i])
 		})
 	}
 	n := 0
@@ -986,7 +1003,7 @@ func (u *ShipView) shipMain(gtx layout.Context, c *ShipCtx, narrow bool) layout.
 	}
 	c.readList(gtx, l, len(parts))
 	dims := u.MaterialList(gtx, l, len(parts), func(gtx layout.Context, i int) layout.Dimensions {
-		return layout.Inset{Left: 28, Right: 28, Top: shipTopPadOf(c, i), Bottom: shipBottomPad(i, len(parts))}.Layout(gtx, parts[i])
+		return layout.Inset{Left: kit.TabEdge, Right: kit.TabEdge, Top: shipTopPadOf(c, i), Bottom: shipBottomPad(i, len(parts))}.Layout(gtx, parts[i])
 	})
 	c.St.firstStep = ""
 	if i := l.Position.First; i >= 0 && i < len(keys) {
@@ -1175,14 +1192,19 @@ func stepChanges(real core.Changes, card core.ApprovalCard, it core.ApprovalItem
 }
 
 func (u *ShipView) shipStepsLine(c *ShipCtx) string {
-	total := len(c.listSteps())
+	total := 0
+	for _, st := range c.listSteps() {
+		if st.runs() && st.n > 0 {
+			total++
+		}
+	}
 	into := ""
 	switch n := c.Card.ShipPR(); {
 	case n > 0:
 		w := u.WordsOf(c.Wt.ID)
 		into = " into " + w.Short + " " + w.Ref(n)
 	default:
-		if it, ok := shipRow(c.Card, core.RefPush); ok && it.Step != nil && it.Step.Target.Remote != "" {
+		if it, ok := shipRow(c.Card, core.RefPush); ok && it.Step != nil && it.Step.Target.Remote != "" && it.OffReason() == "" {
 			into = " to " + it.Step.Target.String()
 		}
 	}

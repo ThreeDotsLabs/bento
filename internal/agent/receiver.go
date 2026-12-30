@@ -52,7 +52,9 @@ type Event struct {
 	ToolOutput      string
 	Failed          bool
 	StopFailed      bool
+	StopRefused     bool
 	ToolResponse    json.RawMessage
+	ToolCron        string
 	Questions       []string
 	Plan            string
 	Message         string
@@ -82,6 +84,7 @@ type Receiver struct {
 	now            func() time.Time
 	OnActivate     func()
 	OnRestart      func(claim string) bool
+	OnOpen         func(claim, folder string) (line string, code int, ok bool)
 	mcp            func(paneID core.ID, w http.ResponseWriter, req *http.Request)
 	key            func(ctx context.Context, paneID core.ID) (string, error)
 	anthropic      func(paneID core.ID, path string, w http.ResponseWriter, req *http.Request)
@@ -655,6 +658,10 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		return
 	}
+	if req.Method == http.MethodPost && req.URL.Path == OpenPath {
+		r.serveOpen(w, req)
+		return
+	}
 	parts := strings.Split(strings.Trim(req.URL.Path, "/"), "/")
 	if len(parts) >= 3 && parts[0] == "hook" && "/"+parts[2] == ResponsesPath {
 		r.mu.Lock()
@@ -1151,14 +1158,15 @@ func parse(event string, body []byte) (Event, error) {
 		TurnID       string          `json:"turn_id"`
 		PromptID     string          `json:"prompt_id"`
 		ToolInput    struct {
-			FilePath     string `json:"file_path"`
-			Command      string `json:"command"`
-			Cmd          string `json:"cmd"`
-			Input        string `json:"input"`
-			Description  string `json:"description"`
-			NotebookPath string `json:"notebook_path"`
-			Path         string `json:"path"`
-			Plan         string `json:"plan"`
+			FilePath     string          `json:"file_path"`
+			Command      string          `json:"command"`
+			Cmd          string          `json:"cmd"`
+			Input        string          `json:"input"`
+			Description  string          `json:"description"`
+			Cron         json.RawMessage `json:"cron"`
+			NotebookPath string          `json:"notebook_path"`
+			Path         string          `json:"path"`
+			Plan         string          `json:"plan"`
 			Questions    []struct {
 				Question string `json:"question"`
 			} `json:"questions"`
@@ -1175,6 +1183,9 @@ func parse(event string, body []byte) (Event, error) {
 	}
 	if ev.Hook == HookStopFailure {
 		ev.Hook, ev.StopFailed = HookStop, true
+		var kind string
+		_ = json.Unmarshal(p.Error, &kind)
+		ev.StopRefused = kind == "authentication_failed"
 	}
 	ev.SessionID, ev.AgentID, ev.Notification, ev.Prompt, ev.Cwd = p.SessionID, p.AgentID, p.NotificationType, p.Prompt, p.Cwd
 	ev.AgentType = p.AgentType
@@ -1199,6 +1210,7 @@ func parse(event string, body []byte) (Event, error) {
 	}
 	if Schedules(p.ToolName) {
 		ev.ToolResponse = p.ToolResponse
+		_ = json.Unmarshal(p.ToolInput.Cron, &ev.ToolCron)
 	}
 	ev.SubagentEnded = subagentEnded(ev.Hook, p.ToolName, p.ToolResponse)
 	for _, bt := range p.BackgroundTasks {

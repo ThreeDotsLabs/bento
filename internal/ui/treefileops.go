@@ -145,13 +145,13 @@ func (u *UI) FileOpsItems(host string, wt core.Worktree, p string, dir string) (
 	on := func(op core.FileOp, it menus.MenuItem) menus.MenuItem {
 		return greyOnRemEnv(it, u.state.RemEnvFileWhy(op, wt.ID, wt.ID))
 	}
-	edit = menus.OneWhy([]menus.MenuItem{
+	edit = []menus.MenuItem{
 		on(core.FileOpCut, menus.MenuItem{Id: "tree-cut", Label: items("Cut"), Hint: u.Hint(keymap.CutTreeFiles), Of: keymap.CutTreeFiles, Action: func() { u.CopyTreeFiles(wt.ID, sel, true) }}),
 		on(core.FileOpCopy, menus.MenuItem{Id: "tree-copy", Label: items("Copy"), Hint: u.Hint(keymap.CopyTreeFiles), Of: keymap.CopyTreeFiles, Action: func() { u.CopyTreeFiles(wt.ID, sel, false) }}),
 		on(core.FileOpPaste, menus.MenuItem{Id: "tree-paste", Label: "Paste", Hint: u.Hint(keymap.PasteFiles), Of: keymap.PasteFiles, Action: func() { u.PasteFiles(wt.ID, u.PasteDir(wt.ID, p)) }}),
 		on(core.FileOpMoveHere, menus.MenuItem{Id: "tree-move-here", Label: "Move Here", Hint: u.Hint(keymap.MoveHere), Of: keymap.MoveHere, Action: func() { u.MoveHere(wt.ID, u.PasteDir(wt.ID, p)) }}),
 		on(core.FileOpDuplicate, menus.MenuItem{Id: "tree-duplicate", Label: items("Duplicate"), Hint: u.Hint(keymap.DuplicateTreeFiles), Of: keymap.DuplicateTreeFiles, Action: func() { u.DuplicateTreeFiles(wt.ID, sel) }}),
-	})
+	}
 	copyLabel, absLabel := "Copy Path", "Copy Absolute Path"
 	if n > 1 {
 		copyLabel, absLabel = "Copy "+kit.Plural(n, "Path", "Paths"), "Copy "+kit.Plural(n, "Absolute Path", "Absolute Paths")
@@ -220,11 +220,15 @@ func (u *UI) OpenSelectionItem(host string, wt core.ID, p string) menus.MenuItem
 			files = append(files, s)
 		}
 	}
-	return menus.MenuItem{Id: "file-open", Label: "Open " + kit.Plural(len(files), "File", "Files"), Disabled: len(files) == 0, Action: func() {
+	why := ""
+	if len(files) == 0 {
+		why = "only folders selected"
+	}
+	return menus.MenuItem{Id: "file-open", Label: "Open " + kit.Plural(len(files), "File", "Files"), Action: func() {
 		for _, f := range files {
 			u.sink.Push(core.OpenFile{WorktreeID: wt, Path: f, Pin: true})
 		}
-	}}
+	}}.Unless(why)
 }
 
 func (u *UI) findAtTree() findview.FindAt {

@@ -77,7 +77,7 @@ func (u *ShipView) BranchSide(wt core.Worktree) core.BranchSide {
 	nothing := false
 	if u.Branches() != nil {
 		if info, ok := u.Branches().BranchInfo(wt.ID); ok {
-			nothing = info.IsBase || (info.Err == "" && info.Commits == 0)
+			nothing = info.NothingListed()
 		}
 	}
 	return wt.PR.Branch.SideOf(nothing)

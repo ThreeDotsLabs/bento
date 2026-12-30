@@ -7,6 +7,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
+	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -47,6 +48,15 @@ func AlertTitleSize() unit.Sp {
 	return 15
 }
 
+func failBadge(gtx layout.Context, side int) {
+	d, ring := gtx.Dp(15), gtx.Dp(2)
+	at := image.Pt(side-d+gtx.Dp(4), side-d+gtx.Dp(4))
+	kit.FillEllipse(gtx, image.Rectangle{Min: at, Max: at.Add(image.Pt(d, d))}.Inset(-ring), theme.Popup)
+	kit.FillEllipse(gtx, image.Rectangle{Min: at, Max: at.Add(image.Pt(d, d))}.Inset(gtx.Dp(3)), color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
+	defer op.Offset(at).Push(gtx.Ops).Pop()
+	kit.FailMark(gtx, d)
+}
+
 func (s *Sheet) headTitle(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dimensions {
 	side := unit.Dp(0)
 	if a.Fold || a.Close {
@@ -67,9 +77,9 @@ func (s *Sheet) headTitle(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dim
 			if a.ReasonMono {
 				return m.Area(a.ID+":reason", para(m, theme.FontMono, theme.TextSizeMono, theme.TextDim, words))(gtx)
 			}
-			return m.Area(a.ID+":reason", para(m, theme.FontUI, theme.TextSize, theme.TextDim, words))(gtx)
+			return m.Area(a.ID+":reason", sentences(m, theme.FontUI, theme.TextSize, theme.TextDim, words))(gtx)
 		case a.Fact != "":
-			return m.Area(a.ID+":reason", para(m, theme.FontUI, theme.TextSize, theme.TextDim, a.Fact))(gtx)
+			return m.Area(a.ID+":reason", sentences(m, theme.FontUI, theme.TextSize, theme.TextDim, a.Fact))(gtx)
 		}
 		return layout.Dimensions{}
 	}
@@ -81,7 +91,7 @@ func (s *Sheet) headTitle(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dim
 			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Top: 2, Right: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Top: 1, Right: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return m.Caution(gtx, a.ID, kit.CautionSize)
 					})
 				}),
@@ -89,40 +99,56 @@ func (s *Sheet) headTitle(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dim
 			)
 		})}
 		if a.Due != "" {
-			children = append(children, kit.Vspace(4), layout.Rigid(m.Area(a.ID+":due", para(m, theme.FontUI, theme.TextSize, theme.Batch, a.Due))))
+			children = append(children, kit.Vspace(4), layout.Rigid(m.Area(a.ID+":due", sentences(m, theme.FontUI, theme.TextSize, theme.Batch, a.Due))))
 		}
 		if said {
 			children = append(children, kit.Vspace(4), layout.Rigid(reason))
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	}
-	mark := func(px unit.Dp) (op.CallOp, bool) {
-		if HeadIcon == nil {
-			return op.CallOp{}, false
-		}
-		rec := op.Record(gtx.Ops)
-		ok := HeadIcon(gtx, a, gtx.Dp(px))
-		return rec.Stop(), ok
-	}
-	const markSide unit.Dp = 32
 	call, has := op.CallOp{}, false
-	if !IsInPage(gtx) {
-		call, has = mark(markSide)
+	if !IsInPage(gtx) && HeadIcon != nil {
+		rec := op.Record(gtx.Ops)
+		has = HeadIcon(gtx, a, gtx.Dp(markSide))
+		if has && (a.News == NewsFailed || a.Failed) {
+			side := image.Pt(gtx.Dp(markSide), gtx.Dp(markSide))
+			m.Area(a.ID+":mark:failed", func(layout.Context) layout.Dimensions { return layout.Dimensions{Size: side} })(gtx)
+			failBadge(gtx, side.X)
+		}
+		call = rec.Stop()
 	}
 	body := func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		align := layout.Middle
+		if said || a.Due != "" {
+			align = layout.Start
+		}
 		children := make([]layout.FlexChild, 0, 3)
 		if has {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				px := gtx.Dp(markSide)
 				call.Add(gtx.Ops)
 				return layout.Dimensions{Size: image.Pt(px, px)}
-			}), kit.Hspace(12))
+			}), kit.Hspace(markGap))
 		}
 		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Right: side}.Layout(gtx, words)
+			said := func(gtx layout.Context) layout.Dimensions { return layout.Inset{Right: side}.Layout(gtx, words) }
+			if !a.Close || align == layout.Start || !has {
+				return said(gtx)
+			}
+			rec := op.Record(gtx.Ops)
+			dims := said(gtx)
+			call := rec.Stop()
+			lift := max((gtx.Dp(markSide)-dims.Size.Y)/2, 0)
+			defer op.Offset(image.Pt(0, lift)).Push(gtx.Ops).Pop()
+			call.Add(gtx.Ops)
+			dims.Size.Y += lift
+			return dims
 		}))
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+		if a.Close {
+			align = layout.Start
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: align}.Layout(gtx, children...)
 	}
 	if !a.Fold && !a.Close {
 		return body(gtx)
@@ -193,4 +219,39 @@ func FootLine(gtx layout.Context, w int) {
 	_, _, x := pads(gtx)
 	px := gtx.Dp(x)
 	kit.FillRectAt(gtx, image.Rect(-px, 0, w+px, max(gtx.Dp(1), 1)), hairFill())
+}
+
+func FoldRow(m *menus.Menus, gtx layout.Context, c *widget.Clickable, id, words, sub string, open bool) layout.Dimensions {
+	icon := "caret-right"
+	if open {
+		icon = "caret-down"
+	}
+	return m.RingedRow(gtx, c, false, func(gtx layout.Context) layout.Dimensions {
+		return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return layout.Inset{Top: rowPadY, Bottom: rowPadY, Left: rowPadX, Right: rowPadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						px := gtx.Dp(theme.IconChevron)
+						gtx.Constraints = layout.Exact(image.Pt(px, px))
+						if kit.NamedIcon == nil || kit.NamedIcon(icon) == nil {
+							return layout.Dimensions{Size: gtx.Constraints.Max}
+						}
+						return kit.DrawIcon(gtx, kit.NamedIcon(icon), theme.TextDim)
+					}),
+					kit.Hspace(8),
+					layout.Rigid(m.Label(theme.FontUI, theme.TextSize, theme.Text, words).Layout),
+					kit.Hspace(8),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						if sub == "" {
+							return layout.Dimensions{}
+						}
+						l := m.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, sub)
+						l.MaxLines = 1
+						return l.Layout(gtx)
+					}),
+				)
+			})
+		}))
+	})
 }

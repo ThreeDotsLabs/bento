@@ -20,6 +20,7 @@ type QuitHold struct {
 	Sentence   string
 	Of         string
 	NowLine    string
+	Cut        string
 	Noun       string
 	Tier       HoldTier
 	Waits      bool
@@ -152,7 +153,7 @@ func (s *State) moveQuitHolds() []QuitHold {
 				Name: s.agentRowName(ag), What: "moving to " + to,
 				Sentence: name + " is moving to " + to,
 				Of:       name + "'s move to " + to,
-				NowLine:  moveNowLine, Noun: "move", Tier: TierAsk, Limit: MoveHoldLimit,
+				NowLine:  moveNowLine, Cut: "Undone or finished later", Noun: "move", Tier: TierAsk, Limit: MoveHoldLimit,
 			})
 		}
 	}
@@ -164,7 +165,7 @@ func (s *State) moveQuitHolds() []QuitHold {
 				Name: m.Name, What: "moving to " + to,
 				Sentence: m.Name + " is moving to " + to,
 				Of:       m.Name + "'s move to " + to,
-				NowLine:  moveNowLine, Noun: "move", Tier: TierAsk, Limit: MoveHoldLimit,
+				NowLine:  moveNowLine, Cut: "Undone or finished later", Noun: "move", Tier: TierAsk, Limit: MoveHoldLimit,
 			})
 		}
 	}
@@ -176,7 +177,7 @@ func (s *State) moveQuitHolds() []QuitHold {
 				Name: "the old folder of " + wt.Branch, What: "being set aside on " + on,
 				Sentence: "the old folder of " + wt.Branch + " is being set aside on " + on,
 				Of:       "setting the old folder of " + wt.Branch + " aside",
-				NowLine:  moveNowLine, Noun: "move", Tier: TierAsk, Limit: MoveHoldLimit,
+				NowLine:  moveNowLine, Cut: "Undone or finished later", Noun: "move", Tier: TierAsk, Limit: MoveHoldLimit,
 			})
 		}
 	}

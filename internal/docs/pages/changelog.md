@@ -1,16 +1,192 @@
 # Changelog
 
-> What does a newer Bento give you? Every version is here, newest first, and the app's What's New tab shows the same lines for the versions you don't have yet.
+> Release notes for every version of Bento, newest first. The app's What's New tab shows the same notes for versions newer than yours.
 
 Page: https://bento.threedots.tech/docs/changelog/
 
-| Version          | Released         | What you get                                                                                                          |
-| ---------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------- |
-| [0.2.4](#v0-2-4) | 22 December 2026 | Set Bento up from the projects you already have, install agents from New Space, and more                              |
-| [0.2.3](#v0-2-3) | 21 December 2026 | See what an update brings before you take it, let a sandbox reach only the addresses you list, and more               |
-| [0.2.1](#v0-2-1) | 17 December 2026 | Open bento on minimal Linux desktops, such as i3 on Debian or Ubuntu                                                  |
-| [0.2.0](#v0-2-0) | 17 December 2026 | Install bento on Linux as a package, work with self-hosted GitLab, and see the language server's errors in the editor |
-| 0.1.0 – 0.1.8    |                  | Released before the changelog                                                                                         |
+| Version          | Released         | What you get                                                                                                              |
+| ---------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| [0.2.6](#v0-2-6) | 30 December 2026 | Keep your computer awake while agents work, start work from a typed sentence, and a clearer look for settings and dialogs |
+| [0.2.5](#v0-2-5) | 22 December 2026 | Fixes for sandboxes, MCP approvals and commits, and agents start in Docker on more Linux systems                          |
+| [0.2.4](#v0-2-4) | 22 December 2026 | Set Bento up from the projects you already have, install agents from New Space, and more                                  |
+| [0.2.3](#v0-2-3) | 21 December 2026 | See what an update brings before you take it, let a sandbox reach only the addresses you list, and more                   |
+| [0.2.1](#v0-2-1) | 17 December 2026 | Open bento on minimal Linux desktops, such as i3 on Debian or Ubuntu                                                      |
+| [0.2.0](#v0-2-0) | 17 December 2026 | Install bento on Linux as a package, work with self-hosted GitLab, and see the language server's errors in the editor     |
+| 0.1.0 – 0.1.8    |                  | Released before the changelog                                                                                             |
+
+## 0.2.6 {#v0-2-6}
+
+30 December 2026
+
+### Highlights
+
+[![Keep your computer awake while agents work, with the lid closed too](/_astro/changelog-1135-awake-menu-held-dark.scXANtR6_ZEUeNU.webp)](/_astro/changelog-1135-awake-menu-held-dark.scXANtR6.png)
+
+**Keep your computer awake while agents work, with the lid closed too**
+
+Turn it on in the status bar or in Settings › Agents. The display can still turn off and lock.
+
+*@m110*
+
+[![Start work by typing a sentence in Search Everywhere](/_astro/changelog-typed-start-picked-dark.B4kf-iGT_d7IlB.webp)](/_astro/changelog-typed-start-picked-dark.B4kf-iGT.png)
+
+**Start work by typing a sentence in Search Everywhere**
+
+"new worktree bench in shop on codex: fix the login test", "work on issue 12", "commit with message …".
+
+*@roblaszczak*
+
+[![Edit Markdown files as they are rendered](/_astro/changelog-123-editor-md-live-bold-dark.C1n-488s_1lX5va.webp)](/_astro/changelog-123-editor-md-live-bold-dark.C1n-488s.png)
+
+**Edit Markdown files as they are rendered**
+
+Pick Live in the bar above a .md file.
+
+*@m110*
+
+### New
+
+* **See what a turn changed and ask for a pull request, on a bar over the agent**
+
+  *@roblaszczak*
+
+* **Browse every change of a branch, committed or not, in the Branch window**
+
+  *@m110*
+
+* **Start in your own project from the first window, with nothing to set up**
+
+  *@roblaszczak*
+
+* **Add a folder by dropping it on the window, or with bento \<folder> in a terminal**
+
+  *@roblaszczak*
+
+* **Let a sandbox's agents edit files and run commands without asking**
+
+  Off until you allow it in Settings › your space › Sandbox › Edits and commands.
+
+  *@roblaszczak*
+
+* **Ship work done on main: bento makes the branch first**
+
+  *@roblaszczak*
+
+### Changed
+
+* **See first what needs you: settings, dialogs, menus and balloons are redesigned**
+
+  *@roblaszczak*
+
+* **Read terminals, code and diffs in Source Code Pro by default**
+
+  To go back to JetBrains Mono, pick it in Settings › Terminal › Font, also if you had picked it before.
+
+  *@roblaszczak*
+
+* **Code shows each character as typed: --> and != are no longer joined**
+
+  *@m110*
+
+* **An action that can't run says why instead of doing nothing**
+
+  *@roblaszczak*
+
+### Fixed
+
+* **Read merge requests on a self-hosted GitLab Community Edition**
+
+  *@m110*
+
+* **GitHub and GitLab lists load again after a connection goes silent**
+
+  *@m110*
+
+* **Fewer and shorter freezes, most of all while many agents start**
+
+  *@roblaszczak*
+
+* **A restarted agent's tab scrolls back through its whole conversation**
+
+  *@roblaszczak*
+
+* **Agents keep their model, effort, name and budget when you move them**
+
+  *@roblaszczak*
+
+* **A Codex conversation moved out of a sandbox no longer keeps its full access**
+
+  *@roblaszczak*
+
+* **A pull request that stopped for a GitHub sign-in goes on once you sign in**
+
+  *@roblaszczak*
+
+* **bento no longer writes its whole state to disk every few seconds**
+
+  *@roblaszczak*
+
+* **No more crashes on Move Line Down and on some undos in the editor**
+
+  *@m110*
+
+* **Smaller fixes and improvements**
+
+  *@roblaszczak, @m110*
+
+## 0.2.5 {#v0-2-5}
+
+22 December 2026
+
+### New
+
+* **See why Docker can't limit the network, and how to go on**
+
+  The failed start names the fix for your computer, or starts the agent without the limits.
+
+  *@roblaszczak*
+
+### Fixed
+
+* **Allowing an MCP server in one worktree no longer undoes it in another**
+
+  *@m110*
+
+* **An agent's commit step now commits a submodule it names**
+
+  *@m110*
+
+* **Bento opens even when its daemon stops answering**
+
+  It says the daemon doesn't answer, with End Daemon….
+
+  *@m110*
+
+* **The pointer over Bento is the same size as on the rest of your desktop**
+
+  *@m110*
+
+* **Sandboxes hold when a worktree's or a space's folder is gone**
+
+  Its agents start nothing, instead of running without their sandbox or writing your home.
+
+  *@m110*
+
+* **Agents start in Docker on more Linux systems**
+
+  *@roblaszczak*
+
+* **See at once that your Claude sign-in for sandboxes worked**
+
+  *@roblaszczak*
+
+* **No more freezes while Bento attaches to its agents after a start**
+
+  *@roblaszczak*
+
+* **Smaller fixes and improvements**
+
+  *@roblaszczak, @m110*
 
 ## 0.2.4 {#v0-2-4}
 

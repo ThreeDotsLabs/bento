@@ -220,17 +220,34 @@ func (v *AgentsView) GroupFoldItem(u *WindowView, sp *core.Space) menus.MenuItem
 	return menus.MenuItem{Id: "agents-fold", Label: label, Action: func() { v.toggleFold(u, id, false) }}
 }
 
+const noGroups = "The Agents list is empty"
+
 func (v *AgentsView) AllGroupsItems(u *WindowView) []menus.MenuItem {
 	sb := u.State().Sidebar
-	allFolded := true
+	allFolded, groups := true, 0
 	for _, r := range v.OpenRows(u) {
-		if r.Agent == nil && !sb.AgentsGroupFolded(r.Space.ID) {
+		if r.Agent != nil {
+			continue
+		}
+		groups++
+		if !sb.AgentsGroupFolded(r.Space.ID) {
 			allFolded = false
 		}
 	}
+	allOpen := len(sb.AgentsFolded) == 0
+	foldedWhy, openWhy, none := "", "", ""
+	if allFolded {
+		foldedWhy = "Every group is folded already"
+	}
+	if allOpen {
+		openWhy = "Every group is open already"
+	}
+	if groups == 0 {
+		none = noGroups
+	}
 	return []menus.MenuItem{
-		{Id: "agents-fold-all", Label: "Collapse All Groups", Hint: u.Hint(keymap.CollapseAll), Of: keymap.CollapseAll, Disabled: allFolded, Action: func() { v.foldAll(u) }},
-		{Id: "agents-open-all", Label: "Expand All Groups", Hint: u.Hint(keymap.ExpandAll), Of: keymap.ExpandAll, Disabled: len(sb.AgentsFolded) == 0, Action: func() {
+		{Id: "agents-fold-all", Label: "Collapse All Groups", Hint: u.Hint(keymap.CollapseAll), Of: keymap.CollapseAll, Disabled: allFolded, Line: none, Why: foldedWhy, Action: func() { v.foldAll(u) }},
+		{Id: "agents-open-all", Label: "Expand All Groups", Hint: u.Hint(keymap.ExpandAll), Of: keymap.ExpandAll, Disabled: allOpen, Line: none, Why: openWhy, Action: func() {
 			u.Sink().Push(core.SetAgentsFolded{})
 		}},
 	}

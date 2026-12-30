@@ -65,7 +65,7 @@ func (u *UI) infoMarksBlock(gtx layout.Context, marks []infoMark) layout.Dimensi
 		}
 		children = append(children, layout.Rigid(u.Area(m.id, m.box)))
 	}
-	return layout.Inset{Left: 16, Right: 12, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: infoIn, Right: infoIn, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
 }
@@ -82,12 +82,16 @@ func (u *UI) infoRunningBlock(gtx layout.Context, running []infoRunning) layout.
 			face = theme.FontMono
 		}
 		for _, line := range r.lines {
-			l := u.Label(face, theme.TextSizeSmall, theme.TextDim, line)
+			f := face
+			if line == core.ShellUnread {
+				f = theme.FontUI
+			}
+			l := u.Label(f, theme.TextSizeSmall, theme.TextDim, line)
 			l.MaxLines = 0
 			children = append(children, layout.Rigid(layout.Spacer{Height: unit.Dp(2)}.Layout), layout.Rigid(l.Layout))
 		}
 	}
-	return layout.Inset{Left: 16, Right: 12, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: infoIn, Right: infoIn, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
 }

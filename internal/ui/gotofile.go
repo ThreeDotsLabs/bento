@@ -5,10 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
-	"gioui.org/op/clip"
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
@@ -18,7 +16,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/search/fuzzy"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
-	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/search"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
@@ -29,6 +27,7 @@ type gotoFileEntry struct {
 	line    int
 	col     int
 	scratch bool
+	marks   []int
 }
 
 func (u *UI) openGotoFile() {
@@ -106,7 +105,7 @@ func (u *UI) gotoFileEntries(wt core.Worktree, query string) []gotoFileEntry {
 		return nil
 	}
 	for _, r := range fuzzy.Match(text, paths, fuzzy.Options{Limit: 40}) {
-		out = append(out, gotoFileEntry{path: paths[r.Index], line: line, col: col})
+		out = append(out, gotoFileEntry{path: paths[r.Index], line: line, col: col, marks: r.Positions})
 	}
 	return out
 }
@@ -202,7 +201,7 @@ func (u *UI) layoutGotoFile(gtx layout.Context) {
 			if !pickable(0) {
 				step(1)
 			}
-			p.Scroll = 0
+			p.Rows.Restart()
 		case widget.SubmitEvent:
 			open(false)
 			return
@@ -221,89 +220,55 @@ func (u *UI) layoutGotoFile(gtx layout.Context) {
 	if !pickable(p.Selected) {
 		step(1)
 	}
-	p.Scroll = kit.ScrollToShow(p.Scroll, p.Selected, codeview.GotoFileRows, n)
+	first := 0
+	for first < n && !pickable(first) {
+		first++
+	}
 	sp, _ := u.state.Space(u.state.ActiveSpaceID)
-	u.Overlay(gtx, layout.N, 120, 640, "popup:gotofile", func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.Tag)
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return kit.SmallIconColour(gtx, u.icons.Search, theme.IconInline, theme.TextDim)
-						}),
-						kit.Hspace(theme.Pad),
-						layout.Flexed(1, u.Area("field:gotofile", func(gtx layout.Context) layout.Dimensions {
-							return u.Editor(&p.Query, "Go to File · name, path piece, humps, path:line").Layout(gtx)
-						})),
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, sp.Name+" / "+wt.DisplayName()).Layout),
-					)
+	foot := []kit.FootKey{{ID: "pinned", Keys: keymap.Spell("⌘↩"), Word: "Open Pinned"}}
+	if p.Rows.Longer(n) {
+		foot = append([]kit.FootKey{kit.FootSays(fmt.Sprintf("file %d of %d", p.Selected+1, n))}, foot...)
+	}
+	u.ListPopup(gtx, kit.ListPopup{
+		ID:  "popup:gotofile",
+		Tag: &p.Tag,
+		Head: func(gtx layout.Context) layout.Dimensions {
+			return u.ListField(gtx, u.icons.Search,
+				u.Area("field:gotofile", kit.ListEditor(u.Editor(&p.Query, "Go to a file in "+sp.Name+" / "+wt.DisplayName()+", or path:line"))))
+		},
+		Rows: func(gtx layout.Context) layout.Dimensions {
+			if n > 0 {
+				return u.ListRows(gtx, &p.Rows, n, p.Selected, first, func(gtx layout.Context, i int) layout.Dimensions {
+					return u.gotoFileRow(gtx, entries, i)
 				})
-			}),
-			layout.Rigid(kit.Hline(theme.BorderLight)),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if n == 0 {
-					msg := "no files match"
-					if u.editorSrc != nil {
-						if _, _, ok := u.editorSrc.FileList(wt.ID); !ok {
-							msg = "listing files…"
-						}
-					}
-					return layout.Inset{Left: 12, Top: 10, Bottom: 10}.Layout(gtx,
-						kit.Labelled("gotofile:empty", u.Label(theme.FontUI, theme.TextSize, theme.TextDim, msg).Layout))
+			}
+			says := noneMatches("file", p.Query.Text())
+			switch {
+			case strings.TrimSpace(p.Query.Text()) == "":
+				says = "No file is open here. Type a part of a name or a path."
+			case u.editorSrc != nil:
+				if _, _, ok := u.editorSrc.FileList(wt.ID); !ok {
+					says = "Reading the worktree's files…"
 				}
-				children := []layout.FlexChild{kit.Vspace(4)}
-				for i := p.Scroll; i < min(p.Scroll+codeview.GotoFileRows, n); i++ {
-					children = append(children, layout.Rigid(u.gotoFileRow(entries, i)))
-				}
-				children = append(children, kit.Vspace(4))
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-			}),
-			layout.Rigid(kit.Hline(theme.BorderLight)),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				foot := []kit.FootKey{{ID: "pinned", Keys: keymap.Spell("⌘↩"), Word: "Open Pinned"}}
-				if n > codeview.GotoFileRows {
-					foot = append([]kit.FootKey{kit.FootSays(fmt.Sprintf("file %d of %d", p.Selected+1, n))}, foot...)
-				}
-				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.FootKeysOf(gtx, "goto-file", foot)
-				})
-			}),
-		)
+			}
+			return u.ListEmpty(gtx, "gotofile:empty", says, "")
+		},
+		Foot: func(gtx layout.Context) layout.Dimensions { return u.ListFoot(gtx, "goto-file", foot) },
 	})
 }
 
-func (u *UI) gotoFileRow(entries []gotoFileEntry, i int) layout.Widget {
+func (u *UI) gotoFileRow(gtx layout.Context, entries []gotoFileEntry, i int) layout.Dimensions {
 	p := &u.popup
 	e := entries[i]
 	if e.head != "" {
-		return func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 2}.Layout(gtx,
-				kit.LabelledBox("gotofile:head:"+e.head, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, e.head).Layout))
-		}
+		return u.ListHead(gtx, "gotofile:head:"+e.head, e.head)
 	}
-	return func(gtx layout.Context) layout.Dimensions {
-		return u.ClickRow(gtx, &p.Clicks[i], "gotofile:"+e.path, i == p.Selected, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					u.RowNumber("gotofile:"+e.path, p.rowKey(i)),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Right: theme.PadSmall}.Layout(gtx, u.FileIcon("gotofile:"+e.path, e.path, theme.IconInline))
-					}),
-					layout.Rigid(u.fileName("gotofile:"+e.path, e.path, nil)),
-					layout.Flexed(1, layout.Spacer{}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						d := e.detail
-						if e.line > 0 {
-							d = "line " + strconv.Itoa(e.line)
-						}
-						return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, d).Layout(gtx)
-					}),
-				)
-			})
-		})
+	row := uiview.SwitcherEntry{Path: e.path, LabelMarks: e.marks, End: e.detail}
+	if e.line > 0 {
+		row.End = "line " + strconv.Itoa(e.line)
 	}
+	look := popupRowLook{keyWidth: search.SearchKeyColumn, key: p.rowKey(i), iconColumn: true}
+	return u.popupRow(gtx, &p.Clicks[i], "gotofile:"+e.path, i == p.Selected, look, row)
 }
 
 func (u *UI) OpenGotoLine() {
@@ -347,8 +312,8 @@ func (u *UI) layoutGotoLine(gtx layout.Context) {
 		lineS, colS, _ := strings.Cut(text, ":")
 		line, err := strconv.Atoi(strings.TrimSpace(lineS))
 		if err != nil || line < 1 {
-			u.Escape()
-			return
+			p.gotoLineWrong = text != ""
+			continue
 		}
 		col := 0
 		if c, err := strconv.Atoi(strings.TrimSpace(colS)); err == nil && c > 1 {
@@ -356,8 +321,7 @@ func (u *UI) layoutGotoLine(gtx layout.Context) {
 		}
 		from := st.Caret()
 		line = min(line, st.Buf.LineCount())
-		st.SetCaret(buffer.Pos{Line: line - 1, Col: col})
-		st.PendingReveal, st.PendingCentre = true, true
+		st.GoTo(buffer.Pos{Line: line - 1, Col: col})
 		if tab, ok := u.state.ActiveTab(); ok {
 			u.sink.Push(core.NavJump{TabID: tab.ID, FromLine: from.Line + 1, FromCol: from.Col, Line: line, Col: col})
 		}
@@ -366,17 +330,18 @@ func (u *UI) layoutGotoLine(gtx layout.Context) {
 		gtx.Execute(key.FocusCmd{Tag: &st.Tag})
 		return
 	}
-	u.Overlay(gtx, layout.N, 120, 320, "popup:gotoline", func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.Tag)
-		return layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "Go to line:column").Layout),
-				kit.Hspace(theme.Pad),
-				layout.Flexed(1, u.Area("field:gotoline", func(gtx layout.Context) layout.Dimensions {
-					return u.Editor(&p.Query, strconv.Itoa(st.Caret().Line+1)).Layout(gtx)
-				})),
-			)
-		})
+	u.ListPopup(gtx, kit.ListPopup{
+		ID:  "popup:gotoline",
+		Tag: &p.Tag,
+		Head: func(gtx layout.Context) layout.Dimensions {
+			hint := fmt.Sprintf("Go to a line, or line:column. You are on %d of %d.", st.Caret().Line+1, st.Buf.LineCount())
+			return u.ListField(gtx, u.icons.Search, u.Area("field:gotoline", kit.ListEditor(u.Editor(&p.Query, hint))))
+		},
+		Rows: func(gtx layout.Context) layout.Dimensions {
+			if !p.gotoLineWrong {
+				return layout.Dimensions{}
+			}
+			return u.ListEmpty(gtx, "gotoline:wrong", "Type a line number, like 120 or 120:8.", "")
+		},
 	})
 }

@@ -11,7 +11,7 @@ import (
 
 func (u *SettingsView) budgetWhileRows(b *PageRows) {
 	b.Group("budget-while", "A budget for a while", nil)
-	b.Row(LookRow{ID: "settings:usage-budget-while", Label: "All agents together", Named: "Budget for a While…",
+	b.Row(LookRow{ID: "settings:usage-budget-while", Label: "All agents together", Named: "A budget for a while",
 		Line: "Until a time you pick: before you leave them for the evening.",
 		Control: func(gtx layout.Context) layout.Dimensions {
 			btn := u.WhileSettingsButton()

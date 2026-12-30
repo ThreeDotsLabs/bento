@@ -30,6 +30,8 @@ type GitHubPageView struct {
 	threads                                             map[string]*ghThreadWidgets
 	linked                                              map[string]*widget.Clickable
 	issues                                              map[string]*issueWidgets
+	wide                                                bool
+	standChecks                                         widget.Clickable
 	hostState                                           HostStateView
 }
 
@@ -52,6 +54,7 @@ func noSpaceWhy(repo string, w forge.Words) string {
 func (v *GitHubPageView) Layout(u *ShipView, gtx layout.Context, wt core.Worktree, p core.Pane) layout.Dimensions {
 	kit.Fill(gtx, theme.Bg)
 	gtx = kit.OnPane(gtx)
+	v.wide = gtx.Constraints.Max.X >= gtx.Dp(prSideFrom)
 	if v.ref != p.Link {
 		v.ref, v.scroll = p.Link, -1
 		v.List.List = layout.List{Axis: layout.Vertical}
@@ -224,11 +227,11 @@ func (v *GitHubPageView) pageList(u *ShipView, gtx layout.Context, blocks []layo
 		v.List.List.ScrollTo(v.scroll)
 		v.scroll = -1
 	}
-	wide := gtx.Constraints.Max.X >= gtx.Dp(prSideFrom) && side != nil
+	wide := v.wide && side != nil
 	column := gtx.Dp(prColumn)
 	sideSpace := gtx.Dp(prSideWidth + theme.Pad*3)
 	return kit.LayoutList(gtx, &v.List.List, len(blocks), func(gtx layout.Context, i int) layout.Dimensions {
-		return layout.Inset{Left: theme.Pad * 3, Right: theme.Pad * 3, Top: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: kit.TabEdge, Right: kit.TabEdge, Top: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			width := column
 			if wide {
 				width = min(column, gtx.Constraints.Max.X-sideSpace)
@@ -294,7 +297,7 @@ func (v *GitHubPageView) pullRequest(u *ShipView, gtx layout.Context, p core.Pan
 	if v.commitsTab.Clicked(gtx) && commitsAt > 0 {
 		v.scroll = commitsAt
 	}
-	if v.checksTab.Clicked(gtx) {
+	if checks, stand := v.checksTab.Clicked(gtx), v.standChecks.Clicked(gtx); checks || stand {
 		v.scroll = checksAt
 	}
 	if v.filesTab.Clicked(gtx) {
@@ -313,28 +316,10 @@ func (v *GitHubPageView) prHead(u *ShipView, gtx layout.Context, d forge.Detail,
 	pr := d.PR
 	word := PrStateWord(pr)
 	state, stateColour := strings.ToUpper(word[:1])+word[1:], PrColour(pr)
-	return layout.Inset{Top: theme.Pad * 2, Bottom: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Top: prHeadTop, Bottom: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return v.head(u, gtx, pr.Title, pr.Number, w.Ref(pr.Number), page.Read, w, nil)
-			}),
-			kit.Vspace(theme.Pad),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				labels := []string{
-					fmt.Sprintf("Conversation %d", conversationCount(d)),
-					fmt.Sprintf("Commits %d", len(d.Commits)),
-					fmt.Sprintf("Checks %d", max(d.ChecksTotal, len(d.Checks))),
-					fmt.Sprintf("Files %d", len(page.Files)),
-				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.SegmentedTips(gtx, kit.ButtonSmall, "gh-page:nav", []*widget.Clickable{&v.conversation, &v.commitsTab, &v.checksTab, &v.filesTab}, labels, []string{"conversation", "commits", "checks", "files"}, prNavTips(d, len(page.Files)), 0)
-					}),
-					layout.Flexed(1, layout.Spacer{}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.startButton(u, gtx, false) }),
-					kit.Hspace(theme.PadSmall),
-					layout.Rigid(greyed(u, "btn:submit-review", "Submit Review…", repo, w)),
-				)
 			}),
 			kit.Vspace(theme.Pad),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -345,17 +330,37 @@ func (v *GitHubPageView) prHead(u *ShipView, gtx layout.Context, d forge.Detail,
 						})(gtx)
 					}),
 					kit.Hspace(theme.Pad),
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, PrMergeWords(pr.Author, d.Viewer, len(d.Commits))).Layout),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, prMergeSentence(d)).Layout),
 					layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Accent, pr.BaseRef).Layout),
 					layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, " from ").Layout),
 					layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Accent, pr.HeadRef).Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "+"+Thousands(pr.Additions)+" −"+Thousands(pr.Deletions)+" · "+kit.Plural(pr.ChangedFiles, "file", "files")).Layout)
+						return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "+"+Thousands(pr.Additions)+" −"+Thousands(pr.Deletions)+" in "+kit.Plural(pr.ChangedFiles, "file", "files")).Layout)
 					}),
 				)
 			}),
+			kit.Vspace(14),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if gtx.Constraints.Max.X >= gtx.Dp(prSideFrom) {
+				tips := prNavTips(d, len(page.Files))
+				return u.placeLinks(gtx, "gh-page:nav", []placeLink{
+					{&v.conversation, "conversation", fmt.Sprintf("Conversation %d", conversationCount(d)), tips[0]},
+					{&v.commitsTab, "commits", fmt.Sprintf("Commits %d", len(d.Commits)), tips[1]},
+					{&v.checksTab, "checks", fmt.Sprintf("Checks %d", max(d.ChecksTotal, len(d.Checks))), tips[2]},
+					{&v.filesTab, "files", fmt.Sprintf("Files %d", len(page.Files)), tips[3]},
+				}, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.startButton(u, gtx, false) }),
+						kit.Hspace(theme.Pad),
+						layout.Rigid(greyed(u, "btn:submit-review", "Submit review…", repo, w)),
+					)
+				})
+			}),
+			kit.Vspace(12),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.standingShort(gtx, "gh-page:standing", d, w, &v.standChecks)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if v.wide {
 					return layout.Dimensions{}
 				}
 				return layout.Inset{Top: theme.PadSmall}.Layout(gtx, u.Area("gh-page:side-line", func(gtx layout.Context) layout.Dimensions {
@@ -366,7 +371,7 @@ func (v *GitHubPageView) prHead(u *ShipView, gtx layout.Context, d forge.Detail,
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Top: theme.PadSmall}.Layout(gtx, u.Area("gh-page:why", func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Read from "+w.Site+" · "+repo+" isn't in your spaces: actions that need a worktree are disabled. Use Start Work on This… to clone one.")
+					l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, repo+" isn't in your spaces, so what needs a worktree is off here. Start Work on This… clones it.")
 					l.MaxLines = 2
 					return l.Layout(gtx)
 				}))
@@ -465,7 +470,8 @@ func (v *GitHubPageView) thread(u *ShipView, gtx layout.Context, t forge.Thread,
 	return layout.Inset{Top: theme.PadSmall, Bottom: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return u.Box(gtx, theme.BorderLight, theme.Surface, func(gtx layout.Context) layout.Dimensions {
 			return u.Area("gh-thread:"+id, func(gtx layout.Context) layout.Dimensions {
-				children := u.threadHead(w, t, threadPlace(t), words.Site, collapsed, false)
+				file, where := threadPlace(t)
+				children := u.threadHead(w, t, file, where, words.Site, collapsed, false)
 				if !collapsed {
 					children = append(children, u.threadComments(t)...)
 					children = append(children,
@@ -509,24 +515,20 @@ func (v *GitHubPageView) standing(u *ShipView, gtx layout.Context, d forge.Detai
 	}
 	if len(d.Checks) > 0 || open {
 		quiet := st.Tally.Failed+st.Tally.Running == 0 || !open
-		var detail, right layout.Widget
-		if st.Tally.Total() > 0 {
-			detail = func(gtx layout.Context) layout.Dimensions {
-				return u.tallyOn(gtx, "pr-checks:summary", st.Tally, d.ChecksTotal-len(d.Checks), 0, w.Site)
-			}
+		if st.Tally.Total() == 0 {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return v.step(u, gtx, "pr-step:checks", st.Checks, nil, nil)
+			}))
+		} else {
+			var right layout.Widget
 			if quiet {
-				text := "Show ▸"
-				if v.checksOpen {
-					text = "Hide ▾"
-				}
-				right = func(gtx layout.Context) layout.Dimensions {
-					return u.Link(gtx, &v.showChecks, "pr-checks:show", text)
-				}
+				right = u.showChecksLink(&v.showChecks, "pr-checks:show", v.checksOpen)
 			}
+			said, rest := ChecksSentence(st.Tally, d.ChecksTotal-len(d.Checks), 0, !quiet || v.checksOpen, "", w.Site)
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return v.checksLine(u, gtx, "pr-step:checks", st.Checks.State, said, rest, right)
+			}))
 		}
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return v.step(u, gtx, "pr-step:checks", st.Checks, detail, right)
-		}))
 		if !quiet || v.checksOpen {
 			children = append(children, v.checkRows(u, gtx, prCheckList, d.Checks)...)
 		}
@@ -543,10 +545,8 @@ func (v *GitHubPageView) standing(u *ShipView, gtx layout.Context, d forge.Detai
 			}),
 		)
 	}
-	return u.Box(gtx, theme.BorderLight, theme.Surface, func(gtx layout.Context) layout.Dimensions {
-		return layout.UniformInset(theme.Pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-		})
+	return u.prBox(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
 }
 
@@ -574,10 +574,8 @@ func (v *GitHubPageView) filesBox(u *ShipView, gtx layout.Context, page forge.Pa
 			return v.fileRow(u, gtx, f, row, w)
 		}))
 	}
-	return u.Box(gtx, theme.BorderLight, theme.Surface, func(gtx layout.Context) layout.Dimensions {
-		return layout.UniformInset(theme.Pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-		})
+	return u.prBox(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
 }
 
@@ -600,7 +598,7 @@ func (v *GitHubPageView) fileRow(u *ShipView, gtx layout.Context, f forge.PRFile
 						l.MaxLines = 1
 						return l.Layout(gtx)
 					}),
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, f.Status+" · ").Layout),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, f.Status+"  ").Layout),
 					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.PROpen, "+"+Thousands(f.Additions)+" ").Layout),
 					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.PRClosed, "−"+Thousands(f.Deletions)).Layout),
 				)
@@ -677,13 +675,19 @@ func issueSide(d forge.IssueDetail) []PrSideSection {
 		}
 		return out
 	}
+	labels := lines(d.Labels, "None")
+	for i := range labels {
+		if i < len(d.LabelColors) {
+			labels[i].Swatch = d.LabelColors[i]
+		}
+	}
 	milestone := []string(nil)
 	if d.Milestone != "" {
 		milestone = []string{d.Milestone}
 	}
 	return []PrSideSection{
 		{"Assignees", lines(d.Assignees, "Nobody")},
-		{"Labels", lines(d.Labels, "None")},
+		{"Labels", labels},
 		{"Milestone", lines(milestone, "No milestone")},
 	}
 }
@@ -706,11 +710,11 @@ func (v *GitHubPageView) issueHead(u *ShipView, gtx layout.Context, d forge.Issu
 	if d.State == "CLOSED" {
 		colour = theme.PRMerged
 	}
-	who := d.Author + " opened this · " + forge.AssociationWords(d.Association)
+	who := d.Author + " opened this, " + forge.AssociationWords(d.Association)
 	if reason != "" {
-		who = "closed as " + reason + " · " + who
+		who = "Closed as " + reason + ". " + who
 	}
-	return layout.Inset{Top: theme.Pad * 2, Bottom: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Top: prHeadTop, Bottom: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if w.editOn {
@@ -732,7 +736,7 @@ func (v *GitHubPageView) issueHead(u *ShipView, gtx layout.Context, d forge.Issu
 				)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if gtx.Constraints.Max.X >= gtx.Dp(prSideFrom) {
+				if v.wide {
 					return layout.Dimensions{}
 				}
 				return layout.Inset{Top: theme.PadSmall}.Layout(gtx, u.Area("gh-page:side-line", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, issueSideText(d)).Layout))
@@ -779,10 +783,8 @@ func (v *GitHubPageView) linkedBox(u *ShipView, gtx layout.Context, d forge.Issu
 			}))
 		}))
 	}
-	return u.Box(gtx, theme.BorderLight, theme.Surface, func(gtx layout.Context) layout.Dimensions {
-		return layout.UniformInset(theme.Pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-		})
+	return u.prBox(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
 }
 
@@ -795,5 +797,5 @@ func issueSideText(d forge.IssueDetail) string {
 		}
 		parts = append(parts, s.Name+": "+strings.Join(words, ", "))
 	}
-	return strings.Join(parts, "  ·  ")
+	return strings.Join(parts, ".  ")
 }

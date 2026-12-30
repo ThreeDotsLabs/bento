@@ -7,6 +7,8 @@ func ShipDone(it core.ApprovalItem) string {
 		return it.Note
 	}
 	switch {
+	case it.Out["new_branch"] != "":
+		return "Made " + it.Out["new_branch"]
 	case it.Out["commit"] != "":
 		return "Committed " + Short7(it.Out["commit"])
 	case it.Out["pushed"] != "":

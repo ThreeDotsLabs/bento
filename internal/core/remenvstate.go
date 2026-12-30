@@ -25,10 +25,11 @@ const (
 const RemoveServerAgainLabel = "Remove bento's Server…"
 
 type RemEnvStateFacts struct {
-	Cut       string
-	Reach     ReachFact
-	Reached   bool
-	UpdateDue bool
+	Cut        string
+	Reach      ReachFact
+	Reached    bool
+	ReadFailed bool
+	UpdateDue  bool
 }
 
 type RemEnvFactsSource interface {
@@ -44,6 +45,7 @@ func (s *State) RemEnvStateFactsOf(h RemEnv, src RemEnvFactsSource) RemEnvStateF
 		return f
 	}
 	l, _ := src.RemEnvLive(h.ID)
+	f.ReadFailed = l.Problem != ""
 	if _, asked := src.RemEnvServerAskOn(h.ID); h.ServerRemoval != nil && !asked && l.Doing == "" {
 		f.Cut = CutServerRemovalLine(h.Name, *h.ServerRemoval)
 	}
@@ -60,19 +62,25 @@ type RemEnvState struct {
 	Setup        string
 	Button       string
 	NotAnswering bool
+	Unread       bool
 }
 
 func RemEnvStateOf(h RemEnv, f RemEnvStateFacts) RemEnvState {
 	st := setupStateOf(h)
 	if f.Reached && f.Reach.Down() && f.Reach.Shown() {
-		st.Words, st.Ink, st.NotAnswering = "Doesn't answer · "+ReachToolWords(f.Reach), RemEnvInkDim, true
+		st.Words, st.Ink, st.NotAnswering = "Doesn't answer · "+ReachToolWords(f.Reach), RemEnvInkRed, true
 	}
 	if f.Cut != "" {
 		st.Words, st.Ink, st.Button = f.Cut, RemEnvInkText, RemoveServerAgainLabel
 		return st
 	}
-	if st.Words == "Ready" && f.UpdateDue {
-		st.Words = "Ready · an update of bento's server waits"
+	if st.Words == "Ready" {
+		switch {
+		case f.ReadFailed:
+			st.Words, st.Ink, st.Unread = "Can't be read now", RemEnvInkRed, true
+		case f.UpdateDue:
+			st.Words = "Ready · an update of bento's server waits"
+		}
 	}
 	return st
 }

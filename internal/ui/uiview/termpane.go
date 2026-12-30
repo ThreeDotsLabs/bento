@@ -13,6 +13,7 @@ import (
 type Terminal interface {
 	Snapshot() term.Snapshot
 	SendKey(ev key.Event, text string) (bool, error)
+	EncodeKey(ev key.Event, text string) []byte
 	Write(p []byte) error
 	Resize(cols, rows int) error
 	SetMetrics(cellW, cellH, padLeft int)

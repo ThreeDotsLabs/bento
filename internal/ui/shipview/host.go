@@ -37,6 +37,7 @@ type ShipView struct {
 	linesKeysIn                             LinesIn
 	ShipUnreadOut                           map[core.ID]int
 	tabCtx                                  ShipCtx
+	ShipFootH                               int
 	Ships                                   map[core.ID]*ShipState
 	ShipSteps                               [uiview.HomeKinds]*ShipChanges
 	ShipAsks                                map[core.ID]*ShipAsk
@@ -67,6 +68,9 @@ type ShipView struct {
 }
 
 type Host interface {
+	AskSentence(ag core.Agent) string
+	DirtyRead(wt core.ID) (core.Dirty, bool)
+	LookAgain(at string, wt core.ID, greyed bool)
 	FieldShows(card core.ID) bool
 	LiveCard(card core.ApprovalCard) core.ApprovalCard
 	PortForwardView(pane core.ID) forward.View
@@ -107,6 +111,12 @@ type Host interface {
 	BranchDiffActive(wt core.Worktree) bool
 	BranchReviewed(wt core.Worktree) (reviewed int, total int, ok bool)
 	Branches() uiview.BranchSource
+	BranchList(wt core.Worktree) core.BranchList
+	LooseFiles(wt core.ID) map[string]gitdiff.Kind
+	DeletableFiles(wt core.ID, files []gitdiff.File) []string
+	BranchMarkKey(wt core.ID, list core.BranchList, p string) string
+	PickedBranchList(wt core.ID) core.BranchList
+	PickBranchList(wt core.ID, list core.BranchList)
 	Busy(key string) bool
 	BusyButton(gtx layout.Context, c *widget.Clickable, id string, label string, primary bool, busy bool) layout.Dimensions
 	BusyLink(gtx layout.Context, c *widget.Clickable, id string, label string, busy bool) layout.Dimensions
@@ -140,6 +150,7 @@ type Host interface {
 	ComboList(gtx layout.Context, id string, c *kit.Combo, field image.Point)
 	CommandBusy(c core.Command) bool
 	CommandSince(c core.Command) time.Time
+	CommentBox(gtx layout.Context, b uiview.CommentBox) layout.Dimensions
 	CommentCount(gtx layout.Context, id string, n int, c kit.Colour) layout.Dimensions
 	CommitMenuItems(gtx layout.Context, wt core.Worktree, src uiview.FileSource, commits []gitdiff.Commit, i int) []menus.MenuItem
 	ComposerChord(gtx layout.Context, wt core.Worktree, send bool) bool
@@ -152,6 +163,7 @@ type Host interface {
 	DeleteTreeFiles(wt core.Worktree, files []uiview.PrFileRow)
 	Dim(s string) material.LabelStyle
 	DisabledButton(gtx layout.Context, id string, label string, why string) layout.Dimensions
+	DisabledChordButton(gtx layout.Context, id string, label string, hint string, why string) layout.Dimensions
 	DockSpace() (core.Space, bool)
 	DockWorktree() (core.Worktree, bool)
 	DotSized(gtx layout.Context, s core.Status, none bool, size unit.Dp) layout.Dimensions
@@ -248,6 +260,7 @@ type Host interface {
 	OpenHistoryOn(stacks []core.ID)
 	OpenLink(w core.Worktree, link string)
 	OpenLoginDialog()
+	OpenNewWorktree(space core.ID)
 	OpenMergedPR(wt core.Worktree, pr core.MergedPR)
 	OpenPermissions(c core.OpenPermissions)
 	OpenReviewSettings()
@@ -255,10 +268,12 @@ type Host interface {
 	ReviewShip(card core.ApprovalCard, inCard bool)
 	OpenSettingsAt(p uiview.SettingsPage)
 	OpenGitLabSignIn(host string)
+	BackOnceSignedIn(wt core.ID)
 	OpenAccountEdit(id core.ID)
 	OpenSettingsHistory(filter string, change core.ID)
 	OpenSource(wt core.ID, path string, line int, col int)
 	OpenSpaceSettingsOn(sp core.Space, tab uiview.SpaceTab)
+	RunKeyAction(a keymap.Action)
 	OpenSubmitReview(r *SubmitReview)
 	OpenSubmitReviewOf() *SubmitReview
 	OpenToolInSettings(card core.ApprovalCard)
@@ -404,6 +419,7 @@ type Host interface {
 	Spinner(c kit.Colour) layout.Widget
 	SplitButton(gtx layout.Context, main *widget.Clickable, arrow *widget.Clickable, m *menus.Menu, id string, lead layout.Widget, label string, items []menus.MenuItem) layout.Dimensions
 	SplitChordButton(gtx layout.Context, main *widget.Clickable, arrow *widget.Clickable, m *menus.Menu, id string, lead layout.Widget, label string, hint string, items []menus.MenuItem) layout.Dimensions
+	SplitWith(gtx layout.Context, s uiview.Split) layout.Dimensions
 	StackParent(wt core.ID, base string) (parent forge.PR, top forge.PR, why string, ok bool)
 	StackRow(gtx layout.Context, f *PrForm, wt core.ID) layout.Dimensions
 	StartCard(gtx layout.Context, card core.ApprovalCard, docked bool, h *uiview.CardHome, newer core.ApprovalCard) layout.Dimensions
@@ -425,6 +441,7 @@ type Host interface {
 	TargetLabel(t uiview.ReviewTarget, n int) string
 	TargetLead(t uiview.ReviewTarget) layout.Widget
 	TextField(ed event.Tag, area uiview.FocusArea)
+	SetLeaveField(on bool)
 	ThreadCounts(wt core.ID, ctx core.ThreadContext, p string) (batch int, other int)
 	ToolCardOpens(card core.ApprovalCard) bool
 	ToolWindow(gtx layout.Context, title string, area uiview.FocusArea, toolbar layout.Widget, content layout.Widget) layout.Dimensions
@@ -442,7 +459,7 @@ type Host interface {
 	UndoWake(card core.ApprovalCard, now time.Time)
 	UnseenDot(id string) layout.Widget
 	UseBorrows(it core.ApprovalItem) []uiview.MergeLine
-	WarningTriangle(gtx layout.Context, size int) layout.Dimensions
+	FailMark(gtx layout.Context, size int) layout.Dimensions
 	WhereWorkCanGo(gtx layout.Context, card core.ApprovalCard, row core.ApprovalItem, r *uiview.ApprovalRow, fold *uiview.FactsFold, id string, sheet bool) layout.Dimensions
 	WideButton(gtx layout.Context, c *widget.Clickable, id string, label string, primary bool, why string) layout.Dimensions
 	WithMacValues(sp core.Space, s *spacesettings.Space) *spacesettings.Space

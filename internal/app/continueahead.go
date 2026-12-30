@@ -265,7 +265,7 @@ func (a *App) sendAhead(run *continueRun, target core.Worktree) (step string) {
 
 func (a *App) sendAheadTo(ctx context.Context, s *aheadSend, pass *aheadPass, words *aheadWords, brought <-chan struct{}, second bool) {
 	h := s.h
-	if api, release, err := a.remEnvAPI(h); err == nil {
+	if api, release, err := a.remEnvAPIAsked(h); err == nil {
 		_, done, err := a.remEnvServerFirst(ctx, h, api, serverFirstSay{
 			before:     s.before,
 			updating:   func(_ uint64, detail string) { words.set("0server", "bento's server on "+h.Name+" · "+detail) },
@@ -351,7 +351,7 @@ func (a *App) sendAheadTo(ctx context.Context, s *aheadSend, pass *aheadPass, wo
 		}
 		words.set("4tools", "the space's tools on "+h.Name)
 		defer words.set("4tools", "")
-		api, release, err := a.remEnvAPI(h)
+		api, release, err := a.remEnvAPIAsked(h)
 		if err != nil {
 			words.failed(ctx, "4tools", "bento installs the space's tools", err)
 			return
@@ -364,7 +364,7 @@ func (a *App) sendAheadTo(ctx context.Context, s *aheadSend, pass *aheadPass, wo
 		run(func() {
 			words.set("5claude", "~/.claude to "+h.Name)
 			defer words.set("5claude", "")
-			api, release, err := a.remEnvAPI(h)
+			api, release, err := a.remEnvAPIAsked(h)
 			if err != nil {
 				words.failed(ctx, "5claude", "bento copies ~/.claude", err)
 				return
@@ -385,7 +385,7 @@ func (a *App) sendAheadTo(ctx context.Context, s *aheadSend, pass *aheadPass, wo
 		run(func() {
 			words.set("6keys", "the keys to "+h.Name)
 			defer words.set("6keys", "")
-			api, release, err := a.remEnvAPI(h)
+			api, release, err := a.remEnvAPIAsked(h)
 			if err != nil {
 				words.failed(ctx, "6keys", "bento hands over the keys", err)
 				return
@@ -418,7 +418,7 @@ func (a *App) conversationAhead(ctx context.Context, h core.RemEnv, volume, remo
 	}
 	words.set("2conv", "its conversation to "+h.Name+" · "+remenv.MB(int64(len(b))))
 	defer words.set("2conv", "")
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		return false, err
 	}
@@ -451,7 +451,7 @@ func (a *App) conversationAhead(ctx context.Context, h core.RemEnv, volume, remo
 }
 
 func (a *App) imageAhead(ctx context.Context, h core.RemEnv, docker remenv.DockerAnswer, pkgs []string) (string, error) {
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		return "", err
 	}
@@ -540,7 +540,7 @@ func (a *App) memoryAhead(ctx context.Context, h core.RemEnv, c remEnvCopy, dst 
 	if err != nil {
 		return nil, err
 	}
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		return nil, err
 	}
@@ -607,7 +607,7 @@ func (a *App) claudeAhead(parent context.Context, h core.RemEnv, words *aheadWor
 	if err != nil {
 		return
 	}
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		return
 	}
@@ -637,7 +637,7 @@ func (a *App) opencodeAhead(parent context.Context, h core.RemEnv, words *aheadW
 	if err != nil {
 		return
 	}
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		return
 	}
@@ -658,7 +658,7 @@ func (a *App) opencodeAhead(parent context.Context, h core.RemEnv, words *aheadW
 }
 
 func codeWords(host string, commits, files int, bytes int64) string {
-	words := "only what " + host + " lacks"
+	words := "only what " + host + " doesn't have"
 	var counts []string
 	if commits > 0 {
 		counts = append(counts, plural(commits, "commit", "commits"))

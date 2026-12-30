@@ -2,6 +2,7 @@ package codeview
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -299,12 +300,17 @@ func mdAllInItems(buf *buffer.Buffer, sels []buffer.Selection) bool {
 }
 
 func (v *EditorPane) typeText(u *CodeView, st *EditorState, text string, now time.Time) {
+	if st.boxEnd.typedOver(st, text) {
+		return
+	}
+	st.boxEnd = mdBoxEnd{}
 	var edits []buffer.Edit
 	var land func(func(buffer.Pos, buffer.Bias) buffer.Pos) []buffer.Selection
 	ok := false
 	if v.mdSmartLists(u, st) {
 		edits, land, ok = MdBoxBatch(st.Buf, st.Sels, text)
 	}
+	boxed := ok
 	if !ok && mdOn(st) {
 		set := u.State().Settings.Editor
 		edits, land, ok = MdPairBatch(st.Buf, st.Sels, text, !set.MarkdownNoBracketPair, !set.MarkdownNoWrapSelection)
@@ -323,6 +329,34 @@ func (v *EditorPane) typeText(u *CodeView, st *EditorState, text string, now tim
 	if len(edits) > 0 {
 		st.Buf.SetSelectionsAfter(st.Sels)
 	}
+	if boxed {
+		st.boxEnd = mdBoxEndAt(st)
+	}
+}
+
+type mdBoxEnd struct {
+	rest string
+	ver  uint64
+	sels []buffer.Selection
+}
+
+func mdBoxEndAt(st *EditorState) mdBoxEnd {
+	for _, s := range st.Sels {
+		m := mdListRE.FindStringSubmatch(st.Buf.Line(s.Head.Line))
+		if !s.Range().Empty() || m == nil || m[6] == "" || s.Head.Col != len(m[0]) {
+			return mdBoxEnd{}
+		}
+	}
+	return mdBoxEnd{rest: "] ", ver: st.Buf.Version(), sels: slices.Clone(st.Sels)}
+}
+
+func (b *mdBoxEnd) typedOver(st *EditorState, text string) bool {
+	rest, ok := strings.CutPrefix(b.rest, text)
+	if !ok || text == "" || b.ver != st.Buf.Version() || !slices.Equal(b.sels, st.Sels) {
+		return false
+	}
+	b.rest = rest
+	return true
 }
 
 func mdTyped(r buffer.Range, text string) mdChange {

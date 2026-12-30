@@ -3,7 +3,6 @@ package codeview
 import (
 	"fmt"
 	"image"
-	"strings"
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -26,7 +25,7 @@ func (v *EditorPane) OpenFind(u *CodeView, gtx layout.Context, st *EditorState, 
 	st.Find.OpenBar(gtx)
 	st.Find.OwnCount = true
 	st.replaceWith.SingleLine, st.replaceWith.Submit = true, true
-	st.Matches = nil
+	st.Matches, st.seek = nil, true
 }
 
 func (v *EditorPane) refreshMatches(u *CodeView, st *EditorState) {
@@ -36,9 +35,13 @@ func (v *EditorPane) refreshMatches(u *CodeView, st *EditorState) {
 	if q == f.Last && opts == f.LastOpts && st.matchVer == st.Buf.Version() && (st.Matches != nil || q == "") {
 		return
 	}
+	asked := q != f.Last || opts != f.LastOpts || st.seek
+	st.seek = false
 	f.Last, f.LastOpts = q, opts
 	st.matchVer = st.Buf.Version()
-	st.Matches = st.Matches[:0]
+	if st.Matches = st.Matches[:0]; st.Matches == nil {
+		st.Matches = []editorMatch{}
+	}
 	f.Err = ""
 	if q == "" {
 		f.Finder = nil
@@ -64,7 +67,7 @@ func (v *EditorPane) refreshMatches(u *CodeView, st *EditorState) {
 			break
 		}
 	}
-	if len(st.Matches) > 0 {
+	if asked && len(st.Matches) > 0 {
 		v.showMatch(st, f.Cur)
 	}
 }
@@ -77,6 +80,10 @@ func (v *EditorPane) showMatch(st *EditorState, i int) {
 	st.Sels = []buffer.Selection{{Anchor: m.r.Start, Head: m.r.End, Goal: -1}}
 	st.Primary = 0
 	st.PendingReveal = true
+	if st.liveOn() {
+		st.live.jump(false)
+		return
+	}
 	st.revealInDoc(m.r.Start.Line + 1)
 }
 
@@ -109,7 +116,7 @@ func (v *EditorPane) replaceCurrent(u *CodeView, gtx layout.Context, st *EditorS
 	end := buffer.MapPos(m.r.End, []buffer.Edit{{Range: m.r, Text: st.replaceWith.Text()}}, buffer.Left)
 	st.SetCaret(end)
 	st.Buf.SetSelectionsAfter(st.Sels)
-	st.Matches = nil
+	st.Matches, st.seek = nil, true
 	v.refreshMatches(u, st)
 }
 
@@ -126,7 +133,7 @@ func (v *EditorPane) replaceAll(u *CodeView, gtx layout.Context, st *EditorState
 	v.applyEdits(u, st, edits, buffer.KindOther, gtx.Now)
 	st.SetCaret(buffer.MapPos(c, edits, buffer.Left))
 	st.Buf.SetSelectionsAfter(st.Sels)
-	st.Matches = nil
+	st.Matches, st.seek = nil, true
 }
 
 func (v *EditorPane) layoutFindBar(u *CodeView, gtx layout.Context, st *EditorState) layout.Dimensions {
@@ -274,8 +281,7 @@ func (st *EditorState) PositionText() string {
 	if len(st.Sels) > 1 {
 		extra = fmt.Sprintf(" · %d carets", len(st.Sels))
 	} else if r := st.Sels[min(st.Primary, len(st.Sels)-1)].Range(); !r.Empty() {
-		n := len(strings.Split(st.Buf.Slice(r), "\n"))
-		if n > 1 {
+		if n := r.End.Line - r.Start.Line + 1; n > 1 {
 			extra = fmt.Sprintf(" · %d lines", n)
 		}
 	}

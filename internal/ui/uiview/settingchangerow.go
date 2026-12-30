@@ -102,8 +102,10 @@ func ChangePlace(ch core.SettingChange) (place, label string) {
 	return ch.SpaceName + " › " + page, ch.Label
 }
 
+const LoosensWord = "loosens · "
+
 func LoosensLine(ch core.SettingChange) string {
-	return "⚠ loosens · " + kit.CmpOr(ch.Lets, kit.CmpOr(ChangeHelp(ch), "bento can't judge this change, so it counts as looser"))
+	return LoosensWord + kit.CmpOr(ch.Lets, kit.CmpOr(ChangeHelp(ch), "bento can't judge this change, so it counts as looser"))
 }
 
 func ChangeHelp(ch core.SettingChange) string {
@@ -178,7 +180,7 @@ func (w *SettingRowWidgets) WordsFor(ch core.SettingChange) *SettingWords {
 	}
 	switch {
 	case ch.Secret:
-		x.Loosens = "⚠ loosens · " + kit.CmpOr(ch.Lets, "the agents get this secret: its value goes to your Keychain, the file names the item, and the Concierge never sees it")
+		x.Loosens = LoosensWord + kit.CmpOr(ch.Lets, "the agents get this secret: its value goes to your Keychain, the file names the item, and the Concierge never sees it")
 	case ch.Looser():
 		x.Loosens = LoosensLine(ch)
 	case ch.Direction == core.DirectionTighter:

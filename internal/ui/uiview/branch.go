@@ -10,14 +10,34 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/review"
 )
 
-func BranchFileKey(p string) string { return "branch:" + p }
+func BranchFileKey(p string) string { return core.BranchMarkPrefix + p }
+
+func AllFileKey(p string) string { return core.AllMarkPrefix + p }
+
+func BranchMarkKey(list core.BranchList, p string, loose bool) string {
+	switch {
+	case list == core.BranchUncommitted:
+		return p
+	case list == core.BranchAll && loose:
+		return AllFileKey(p)
+	}
+	return BranchFileKey(p)
+}
 
 type FileSource struct {
 	Branch bool
+	List   core.BranchList
 	Number int
 	Carry  bool
 	Commit string
 	Window bool
+}
+
+func (s FileSource) ContentOf(ch gitdiff.Changes, f gitdiff.File, hash string) string {
+	if s.Branch && s.List == core.BranchUncommitted {
+		return gitdiff.DiffKey(hash)
+	}
+	return ch.ContentOf(f)
 }
 
 func (s FileSource) Id() string {
@@ -37,7 +57,7 @@ func (s FileSource) MarkKey(p string) string {
 	case s.Commit != "":
 		return CommitFileKey(s.Commit, p)
 	case s.Branch:
-		return BranchFileKey(p)
+		return BranchMarkKey(s.List, p, false)
 	}
 	return PrFileKey(s.Number, p)
 }
@@ -100,7 +120,7 @@ type TreeMarks struct {
 	contents     map[string][]string
 }
 
-func (m *TreeMarks) Read(wt core.Worktree, src FileSource) {
+func (m *TreeMarks) Read(wt core.Worktree, src FileSource, loose map[string]gitdiff.Kind) {
 	if m.own == nil {
 		m.own, m.carried, m.contents = map[string]string{}, map[string]string{}, map[string][]string{}
 	}
@@ -108,6 +128,10 @@ func (m *TreeMarks) Read(wt core.Worktree, src FileSource) {
 	clear(m.carried)
 	clear(m.contents)
 	m.carry = src.Carry
+	if src.Branch && src.List == core.BranchAll {
+		m.readAll(wt, loose)
+		return
+	}
 	own, carried := src.MarkKey(""), BranchFileKey("")
 	for _, mark := range wt.Review.Marks {
 		if mark.Content != "" {
@@ -135,8 +159,34 @@ func (m *TreeMarks) Read(wt core.Worktree, src FileSource) {
 	}
 }
 
+func (m *TreeMarks) readAll(wt core.Worktree, loose map[string]gitdiff.Kind) {
+	for _, mark := range wt.Review.Marks {
+		p, ok := strings.CutPrefix(mark.Path, core.BranchMarkPrefix)
+		if !ok {
+			p, ok = strings.CutPrefix(mark.Path, core.AllMarkPrefix)
+		}
+		if !ok {
+			if strings.Contains(mark.Path, ":") {
+				continue
+			}
+			p = mark.Path
+		}
+		for _, k := range [2]string{mark.Hash, mark.Content} {
+			if k != "" {
+				m.contents[p] = append(m.contents[p], k)
+			}
+		}
+		if mark.Path != BranchMarkKey(core.BranchAll, p, loose[p] != "") {
+			continue
+		}
+		if _, seen := m.own[p]; !seen {
+			m.own[p] = mark.Hash
+		}
+	}
+}
+
 func (m *TreeMarks) Mark(p, hash, content string) core.MarkState {
-	if content != "" && slices.Contains(m.contents[p], content) {
+	if at := m.contents[p]; content != "" && slices.Contains(at, content) || hash != "" && slices.Contains(at, hash) {
 		return core.Reviewed
 	}
 	st := reviewedAt(m.own, p, hash)
@@ -159,8 +209,8 @@ func reviewedAt(marked map[string]string, p, hash string) core.MarkState {
 
 type BranchSource interface {
 	BranchInfo(worktreeID core.ID) (gitdiff.BranchInfo, bool)
-	BranchChanges(worktreeID core.ID) (gitdiff.Changes, bool)
-	BranchDiff(worktreeID core.ID, path string) (gitdiff.FileDiff, bool)
-	BranchInsights(worktreeID core.ID) (review.Insights, bool)
+	BranchChanges(worktreeID core.ID, list core.BranchList) (gitdiff.Changes, bool)
+	BranchDiff(worktreeID core.ID, list core.BranchList, path string) (gitdiff.FileDiff, bool)
+	BranchInsights(worktreeID core.ID, list core.BranchList) (review.Insights, bool)
 	BranchBases(worktreeID core.ID) []string
 }

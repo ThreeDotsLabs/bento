@@ -313,6 +313,9 @@ func (a *App) closeSpaceRow(sc toolScope, row core.ApprovalItem, p map[string]st
 	if len(agents) > 0 {
 		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactAgents, Warn: true, Text: strings.Join(agents, ", ") + " close with it"})
 	}
+	if says := core.WaitingGoesSays(a.State.WaitingIn(sp.Worktrees...), "the space"); says != "" {
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactAgents, Warn: true, Text: says})
+	}
 	after := "Undo in its balloon brings it back"
 	if grace := a.State.Settings.CloseGraceFor(); grace > 0 {
 		after += ", for " + strconv.Itoa(int(grace/time.Second)) + " s"
@@ -639,6 +642,9 @@ func (a *App) executeOpenTab(sc toolScope, now time.Time, it core.ApprovalItem, 
 	for _, ag := range a.State.Agents {
 		if ag.TabID == opened.ID {
 			out["agent"] = string(ag.ID)
+			if why := a.startSignedOut(ag.PaneID); why != "" {
+				note += ". " + why
+			}
 		}
 	}
 	done(rowResult{Out: out, Note: note})

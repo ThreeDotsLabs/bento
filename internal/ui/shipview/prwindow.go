@@ -16,6 +16,7 @@ import (
 	"gioui.org/widget/material"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -144,6 +145,11 @@ func (u *ShipView) prWindowEvents(gtx layout.Context, wt core.Worktree) bool {
 		u.StashPRDialog(false)
 		return true
 	}
+	if n := u.prThere(wt); pr.OpenPR.Clicked(gtx) && n > 0 {
+		u.StashPRDialog(false)
+		u.Sink().Push(core.OpenPR{WorktreeID: wt.ID, Number: n})
+		return true
+	}
 	if pr.reviewFiles.Clicked(gtx) && !going {
 		u.StashPRDialog(false)
 		u.Sink().Push(core.OpenWorktree{ID: wt.ID})
@@ -184,7 +190,7 @@ func prRule(gtx layout.Context) layout.Dimensions {
 func (u *ShipView) prHeader(gtx layout.Context, wt core.Worktree) layout.Dimensions {
 	pr := u.ShipPRDialog()
 	f := &pr.PrForm
-	return layout.Inset{Top: 16, Left: 20, Right: 16, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Top: 16, Left: 20, Right: 20, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -577,23 +583,15 @@ func (u *ShipView) prCommits(gtx layout.Context, f *PrForm, subjects []string) l
 		subject := subjects[len(subjects)-1-i]
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return kit.SmallIconColour(gtx, u.Icons().Todo, theme.IconChevron, theme.TextFaint)
-					}),
-					kit.Hspace(theme.PadSmall+2),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, subject)
-						l.MaxLines = 1
-						return l.Layout(gtx)
-					}),
-				)
+				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, subject)
+				l.MaxLines = 1
+				return l.Layout(gtx)
 			})
 		}))
 	}
 	if rest := len(subjects) - shown; rest > 0 {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 2, Left: theme.Pad*2 + 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return u.Link(gtx, &w.moreCommits, "create-pr:more-commits", fmt.Sprintf("and %d more", rest))
 			})
 		}))
@@ -602,21 +600,15 @@ func (u *ShipView) prCommits(gtx layout.Context, f *PrForm, subjects []string) l
 }
 
 func (u *ShipView) prWarning(gtx layout.Context, id, text string, action layout.Widget) layout.Dimensions {
-	return u.Box(gtx, theme.Batch, theme.WarnTint, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, text)
-				l.MaxLines = 0
-				return u.Area(id, l.Layout)(gtx)
-			}),
-			kit.Vspace(theme.Pad),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = 0
-				return action(gtx)
-			}),
-		)
-	})
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(u.Area(id, u.NoteColour(text, theme.Batch))),
+		kit.Vspace(theme.Pad),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = 0
+			return action(gtx)
+		}),
+	)
 }
 
 func (u *ShipView) prOptions(gtx layout.Context, f *PrForm, wt core.Worktree) layout.Dimensions {
@@ -673,29 +665,22 @@ func (u *ShipView) prSteps(gtx layout.Context, steps []core.ProgressStep) layout
 		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.Area("create-pr:step:"+s.Kind+":"+StepStateName(s.State), func(gtx layout.Context) layout.Dimensions {
-				mark, ink := "○", theme.TextFaint
+				mark, ink := kit.StepToCome, theme.TextFaint
 				switch s.State {
 				case core.StepNow:
 					ink = theme.Text
 					u.WakeAt(u.Now().Add(time.Second))
 				case core.StepDone:
-					mark, ink = "✓", theme.Text
+					mark, ink = kit.StepDone, theme.Text
 				case core.StepFailed:
-					mark, ink = "✕", theme.Danger
-				}
-				markInk := ink
-				switch s.State {
-				case core.StepNow:
-					markInk = theme.StatusColor(core.Working)
-				case core.StepDone:
-					markInk = theme.StatusColor(core.Done)
+					mark, ink = kit.StepFailed, theme.Danger
 				}
 				markW := func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X = gtx.Dp(uiview.LoaderSmall.Box)
 					if s.State == core.StepNow {
-						return u.Loader(markInk, uiview.LoaderSmall)(gtx)
+						return u.Loader(theme.StatusColor(core.Working), uiview.LoaderSmall)(gtx)
 					}
-					return u.Label(theme.FontUI, theme.TextSizeSmall, markInk, mark).Layout(gtx)
+					return u.StepMarkOn(theme.TextSizeSmall, mark)(gtx)
 				}
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 					layout.Rigid(markW),
@@ -709,13 +694,30 @@ func (u *ShipView) prSteps(gtx layout.Context, steps []core.ProgressStep) layout
 						if s.Start.IsZero() {
 							return layout.Dimensions{}
 						}
-						return layout.Inset{Left: theme.PadSmall + 2}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, uiview.StepTime(s.Took(gtx.Now))).Layout)
+						return layout.Inset{Left: theme.PadSmall + 2}.Layout(gtx, u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, uiview.StepTime(s.Took(gtx.Now))).Layout)
 					}),
 				)
 			})(gtx)
 		}))
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+}
+
+func (u *ShipView) prThere(wt core.Worktree) int {
+	pr := u.ShipPRDialog()
+	if !pr.Run.Refused || !strings.Contains(pr.Run.Reason, "already exists") || u.Pulls() == nil {
+		return 0
+	}
+	list, ok := u.Pulls().PullRequests(wt.ID)
+	if !ok {
+		return 0
+	}
+	for _, p := range list.PRs {
+		if p.HeadRef == wt.Branch {
+			return p.Number
+		}
+	}
+	return 0
 }
 
 func (u *ShipView) prFooterNote(gtx layout.Context, wt core.Worktree) layout.Dimensions {
@@ -738,7 +740,19 @@ func (u *ShipView) prFooterNote(gtx layout.Context, wt core.Worktree) layout.Dim
 		case "":
 			return say("create-pr:refused", theme.Danger, "Not created.")
 		default:
-			return say("create-pr:refused", theme.Danger, "Not created: "+strings.TrimRight(reason, ".")+".")
+			words := "Not created: " + strings.TrimRight(reason, ".") + "."
+			n := u.prThere(wt)
+			if n == 0 {
+				return say("create-pr:refused", theme.Danger, words)
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return say("create-pr:refused", theme.Danger, words) }),
+				kit.Hspace(theme.Pad),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min = image.Point{}
+					return u.Button(gtx, &pr.OpenPR, "create-pr:open-existing", "Open "+u.WordsOf(wt.ID).Ref(n), false)
+				}),
+			)
 		}
 	}
 	if why := u.prBlocked(); why != "" {
@@ -747,8 +761,6 @@ func (u *ShipView) prFooterNote(gtx layout.Context, wt core.Worktree) layout.Dim
 	return kit.LabelBox(gtx, "create-pr:keys", func(gtx layout.Context) layout.Dimensions {
 		return u.FootKeysOf(gtx, "create-pr", []kit.FootKey{
 			kit.FootKeyOf("tab", "Next", key.NameTab),
-			kit.FootChord("create", pr.CreateLabel(), keymap.Chord{Mods: keymap.Shortcut(), Name: key.NameReturn}),
-			kit.FootEsc("Cancel"),
 		})
 	})
 }
@@ -758,7 +770,7 @@ func (u *ShipView) prFooter(gtx layout.Context, wt core.Worktree) layout.Dimensi
 	okBtn, cancelBtn := u.ShipDialogOK(), u.ShipDialogCancel()
 	label := pr.CreateLabel()
 	running := pr.Run.Running()
-	return layout.Inset{Left: 20, Right: 16, Top: 10, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: 20, Right: 20, Top: 12, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, filled(func(gtx layout.Context) layout.Dimensions { return u.prFooterNote(gtx, wt) })),
 			kit.Hspace(theme.Pad),
@@ -766,7 +778,7 @@ func (u *ShipView) prFooter(gtx layout.Context, wt core.Worktree) layout.Dimensi
 				if running && (u.Pulls() == nil || !u.Pulls().CreatePRStoppable(wt.ID)) {
 					return u.DisabledButton(gtx, "btn:cancel", "Cancel", "Sent to "+u.WordsOf(wt.ID).Site+" already: nothing is left to stop")
 				}
-				return u.Button(gtx, cancelBtn, "btn:cancel", "Cancel", false)
+				return asksheet.FootButton(u.MenusOf(), asksheet.Button{Click: cancelBtn, ID: "btn:cancel", Label: "Cancel", Chord: keymap.Spell("Esc")})(gtx)
 			}),
 			kit.Hspace(theme.Pad),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -775,8 +787,11 @@ func (u *ShipView) prFooter(gtx layout.Context, wt core.Worktree) layout.Dimensi
 					return u.BusyButton(gtx, okBtn, "btn:ok", label, true, true)
 				case u.prBlocked() != "":
 					return u.DisabledButton(gtx, "btn:ok", label, uiview.UpperFirst(u.prBlocked()))
+				case u.prThere(wt) > 0:
+					w := u.WordsOf(wt.ID)
+					return u.DisabledButton(gtx, "btn:ok", label, wt.Branch+" already has "+w.PR+" "+w.Ref(u.prThere(wt))+".")
 				}
-				return u.Button(gtx, okBtn, "btn:ok", label, true)
+				return asksheet.FootButton(u.MenusOf(), asksheet.Button{Click: okBtn, ID: "btn:ok", Label: label, Chord: keymap.Spell("⌘↩"), Kind: kit.ButtonPrimary})(gtx)
 			}),
 		)
 	})

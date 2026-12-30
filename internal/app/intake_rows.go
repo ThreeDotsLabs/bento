@@ -405,7 +405,7 @@ func (a *App) startClone(now time.Time, req cloneRequest, done rowDone) {
 			res.Err = err
 		} else {
 			w := &linesOf{line: func(line string, rewrite bool) { a.cloneTold(run, line, rewrite) }}
-			res = gitdiff.RunClone(a.Files, ctx, gitdiff.CloneRun{URL: url, Dir: dir, Lenders: lenders, Out: w,
+			res = a.runClone(ctx, gitdiff.CloneRun{URL: url, Dir: dir, Lenders: lenders, Out: w,
 				Refused: func(lender, _ string) { a.cloneRefused(run, lender) }})
 		}
 		command := ""

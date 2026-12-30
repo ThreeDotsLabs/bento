@@ -3,9 +3,10 @@ package ui
 import "time"
 
 type repoFacts struct {
-	def   string
-	local []string
-	all   []string
+	def       string
+	local     []string
+	all       []string
+	noCommits bool
 }
 
 type cachedRepo struct {
@@ -54,7 +55,7 @@ func (u *UI) readRepo(dir string) chan repoFacts {
 	ch := make(chan repoFacts, 1)
 	repos := u.repos
 	read := func() {
-		ch <- repoFacts{def: repos.DefaultBranch(dir), local: repos.LocalBranches(dir), all: repos.Branches(dir)}
+		ch <- repoFacts{def: repos.DefaultBranch(dir), local: repos.LocalBranches(dir), all: repos.Branches(dir), noCommits: repos.NoCommits(dir)}
 	}
 	if u.repoReads == nil {
 		read()

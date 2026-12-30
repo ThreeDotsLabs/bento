@@ -145,6 +145,7 @@ type Reason struct {
 type Score struct {
 	Points       int
 	Tier         Tier
+	Held         *Place
 	Kind         Kind
 	Reasons      []Reason
 	Fold         Rule

@@ -14,6 +14,10 @@ func RemEnvToolsInstalling(remEnv, doing string) []string {
 	}
 }
 
+func RemEnvToolsFirstUse(remEnv, doing string) string {
+	return "First use on " + remEnv + ": " + doing + ", a few seconds to a minute each"
+}
+
 func RemEnvToolsInstalled(tools string) string { return "  Installed " + tools }
 
 const RemEnvToolsThere = "  Every tool is there already"

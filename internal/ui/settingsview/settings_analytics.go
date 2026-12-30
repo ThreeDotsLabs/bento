@@ -59,7 +59,7 @@ func (u *SettingsView) analyticsRows(b *PageRows) {
 	share = u.macRow("analytics.share", share)
 	share.Line = strings.TrimSpace(share.Line + "\n" + "Anonymous counts of feature usage and errors sent to Three Dots Labs. Only numbers, nothing that identifies you.")
 	b.Row(share, "")
-	b.Row(LookRow{ID: "settings:analytics-why", Label: "Why we ask",
+	b.Row(LookRow{ID: "settings:analytics-why", Fact: true, Label: "Why we ask",
 		Says: "Counts show which features you use and where setups fail (such as sign-in or sandbox errors)."}, "")
 	ask := LookRow{ID: "settings:analytics-no-track", Label: "Ask agents not to track", Control: u.boolSwitch("settings:analytics-no-track", &s.askNotToTrack)}
 	ask = u.macRow("analytics.ask_not_to_track", ask)
@@ -78,45 +78,45 @@ func (u *SettingsView) analyticsRows(b *PageRows) {
 	b.OnPage(8, func(gtx layout.Context) layout.Dimensions { return u.analyticsText(gtx, rec) })
 
 	b.Group("holds", "Everything a report can hold", nil)
-	b.Row(LookRow{ID: "settings:analytics-anonymous", Label: "Anonymous",
+	b.Row(LookRow{ID: "settings:analytics-anonymous", Fact: true, Label: "Anonymous",
 		Says: oswords.Say("No names, paths, or text. Persistent facts about this Mac (sizes, versions) are rounded. Each field is explained below.")}, "")
 	openFormat := func() { u.Sink().Push(core.OpenURL{URL: reportFormatURL}) }
-	b.Row(LookRow{ID: "settings:analytics-format", Label: "The format", Control: clickTo(&v.format, openFormat, u.smallButton(&v.format, "settings:analytics-format", "Open the Report Format…")),
-		Says: oswords.Say("Counts across 26 areas (agents, sign-in, sandboxes, shipping…), basic facts about this Mac, time to first working agent on a new install, bento's own crashes, and startup times. Nothing else.")}, "")
-	b.Row(LookRow{ID: "settings:analytics-numbers", Label: "Only numbers",
+	b.Row(LookRow{ID: "settings:analytics-format", Fact: true, Label: "The format", Control: clickTo(&v.format, openFormat, u.smallButton(&v.format, "settings:analytics-format", "Open the Report Format…")),
+		Says: oswords.Say("Counts across 28 areas (agents, sign-in, sandboxes, shipping…), basic facts about this Mac, time to the first working agent and the first pull request on a new install, bento's own crashes, and startup times. Nothing else.")}, "")
+	b.Row(LookRow{ID: "settings:analytics-numbers", Fact: true, Label: "Only numbers",
 		Says: "Every value is a number (counts, sizes, durations, versions, or numeric IDs like 2 for Linux). No field can hold text."}, "")
-	b.Row(LookRow{ID: "settings:analytics-actions", Label: "How you reach things",
+	b.Row(LookRow{ID: "settings:analytics-actions", Fact: true, Label: "How you reach things",
 		Says: "Which bento actions you use (shortcut, menu, Find Action, or click). Never typed text; copying, pasting, and scrolling aren't counted."}, "")
-	b.Row(LookRow{ID: "settings:analytics-languages", Label: "Languages",
+	b.Row(LookRow{ID: "settings:analytics-languages", Fact: true, Label: "Languages",
 		Says: "File counts by common language (Go, TypeScript, Markdown…) inferred from file names. Unlisted languages count as other; no file names or extensions are sent."}, "")
-	b.Row(LookRow{ID: "settings:analytics-fingerprint", Label: "Not a fingerprint",
+	b.Row(LookRow{ID: "settings:analytics-fingerprint", Fact: true, Label: "Not a fingerprint",
 		Says: oswords.Say("Nothing that uniquely identifies your Mac: memory, CPU cores, CPU speed, and space counts are rounded down; OS and agent versions omit patch numbers. Only behaviour-changing settings are included, never fonts, sizes, colours, paths, or names.")}, "")
-	b.Row(LookRow{ID: "settings:analytics-code", Label: "bento's own code",
+	b.Row(LookRow{ID: "settings:analytics-code", Fact: true, Label: "bento's own code",
 		Says: "Unexpected crashes report a bento source-file hash and line number (for example, internal/app/sandbox_start.go is 2727410017), never paths to your files."}, "")
-	b.Row(LookRow{ID: "settings:analytics-star", Label: "The star ask",
+	b.Row(LookRow{ID: "settings:analytics-star", Fact: true, Label: "The star ask",
 		Says: "Counts how the GitHub star prompt was answered (Shown, Star, Already Starred, Not Now, No Thanks, Undo). Never records your GitHub account or star status."}, "")
-	b.Row(LookRow{ID: "settings:analytics-never", Label: "Never counted",
+	b.Row(LookRow{ID: "settings:analytics-never", Fact: true, Label: "Never counted",
 		Says: "What you type, copy, paste or scroll; names, paths, prompts and code."}, "")
 
 	b.Group("where", "Where it goes", nil)
-	b.Row(LookRow{ID: "settings:analytics-id", Label: "The random id", Control: u.installID(rec.ID()),
+	b.Row(LookRow{ID: "settings:analytics-id", Label: "The random id", Fact: true, Control: u.installID(rec.ID()),
 		Line: oswords.Say("Random, made on this Mac. No account or machine identifiers. Groups reports from this install; deleted when sharing is off.")}, cmpOr(rec.ID(), noID))
-	b.Row(LookRow{ID: "settings:analytics-address", Label: "IP address",
-		Says: "Bento's servers store only your country; Cloudflare forwards just the country for rate limiting."}, "")
+	b.Row(LookRow{ID: "settings:analytics-address", Fact: true, Label: "IP address",
+		Says: "bento's servers store only your country; Cloudflare forwards just the country for rate limiting."}, "")
 	openServer := func() { u.Sink().Push(core.OpenURL{URL: reportServerURL}) }
-	b.Row(LookRow{ID: "settings:analytics-server", Label: "The server", Control: clickTo(&v.server, openServer, u.smallButton(&v.server, "settings:analytics-server", "Open the Server's Code…")),
+	b.Row(LookRow{ID: "settings:analytics-server", Fact: true, Label: "The server", Control: clickTo(&v.server, openServer, u.smallButton(&v.server, "settings:analytics-server", "Open the Server's Code…")),
 		Says: "The server code is in bento's repository."}, "")
-	b.Row(LookRow{ID: "settings:analytics-when", Label: "When",
+	b.Row(LookRow{ID: "settings:analytics-when", Fact: true, Label: "When",
 		Says: "Sent on quit, daily, after an error, when your first agent finishes its first turn, or at the next start after bento crashed or was force-quit. No account, token, or cookie is sent. Start bento with DO_NOT_TRACK=1 to turn sharing off."}, "")
 	dir := u.AnalyticsDir()
 	reveal := func() { u.Sink().Push(core.OpenLink{Target: dir, Kind: core.LinkURL}) }
 	folder := oswords.Say("Show in Finder")
-	b.Row(LookRow{ID: "settings:analytics-folder", Label: "What was sent", Control: clickTo(&v.folder, reveal, u.smallButton(&v.folder, "settings:analytics-folder", folder)),
+	b.Row(LookRow{ID: "settings:analytics-folder", Fact: true, Label: "What was sent", Control: clickTo(&v.folder, reveal, u.smallButton(&v.folder, "settings:analytics-folder", folder)),
 		Says: "Every report of the last 7 days in " + dir + "/reports: as it was sent (.binpb), and as text to read (.txt)."}, "")
 	b.Entry("settings:analytics-folder", folder)
 }
 
-const noID = "none: sharing is off"
+const noID = "None: sharing is off."
 
 func (u *SettingsView) installID(id string) layout.Widget {
 	if strings.TrimSpace(id) == "" {
@@ -194,19 +194,19 @@ func countedLine(rec *analytics.Recorder) string {
 	default:
 		from += fmt.Sprintf(", %d reports sent", reports)
 	}
-	next := "goes in the next report"
+	next := "They go in the next report"
 	if reports > 0 {
-		next = "what's new goes in the next one"
+		next = "What's new goes in the next one"
 	}
-	return fmt.Sprintf("%s · %s: when you quit, once a day, or after an error · %d bytes so far", from, next, proto.Size(rec.Counts()))
+	return fmt.Sprintf("%s, %d bytes so far. %s: when you quit, once a day, or after an error.", from, proto.Size(rec.Counts()), next)
 }
 
 func sentLine(m analytics.Made) string {
 	at := m.At.Local().Format("15:04 Jan 2")
 	if why := triggerWords(m.Trigger); why != "" {
-		return fmt.Sprintf("Sent %s, %s · %d bytes", at, why, m.Bytes)
+		return fmt.Sprintf("Sent %s, %s. %d bytes.", at, why, m.Bytes)
 	}
-	return fmt.Sprintf("Sent %s · %d bytes", at, m.Bytes)
+	return fmt.Sprintf("Sent %s. %d bytes.", at, m.Bytes)
 }
 
 func nothingYet(rec *analytics.Recorder) string {

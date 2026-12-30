@@ -25,6 +25,10 @@ type PullSource interface {
 	DispatchWorkflows(worktreeID core.ID, ref string) ([]forge.Workflow, string)
 	Issues(worktreeID core.ID, state forge.IssueState) (forge.IssueList, string)
 	RefreshIssues(worktreeID core.ID)
+	KnownPullRequests(worktreeID core.ID) (forge.PRList, bool)
+	KnownIssues(worktreeID core.ID, state forge.IssueState) (forge.IssueList, string)
+	ReadNumber(worktreeID core.ID, number int, pull bool)
+	Numbered(worktreeID core.ID, number int, pull bool) (forge.NumberRead, bool)
 	RepoChoices(repo string) (forge.RepoChoices, string)
 	PRDetailRead(worktreeID core.ID, number int) forge.DetailRead
 	PRChanges(worktreeID core.ID, number int) (gitdiff.Changes, bool)

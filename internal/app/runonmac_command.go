@@ -185,11 +185,12 @@ func (a *App) commandRunEnded(run *commandRun, err error, cancelled bool, done r
 		done(rowResult{Cancelled: true, Err: fmt.Errorf("stopped by the user after %s", took), Output: tail})
 	case err != nil && exited(err):
 		code := exitCode(err)
-		why := "exit " + strconv.Itoa(code) + " after " + took.String()
+		why, again := "exit "+strconv.Itoa(code)+" after "+took.String(), ""
 		if askedForInput(out) {
-			why += ": it asked for input, which nobody can type there; ask the user to run it in a shell"
+			why += ": it asked for input, which nobody can type there"
+			again = "nothing: ask the user to run it in a shell"
 		}
-		done(rowResult{Err: errors.New(why), Output: tail, NoRetry: askedForInput(out), RetryWhy: "it asks for input again"})
+		done(rowResult{Err: errors.New(why), Output: tail, NoRetry: askedForInput(out), RetryWhy: "it asks for input again", StageAgain: again})
 	case err != nil:
 		done(rowResult{Err: fmt.Errorf("it didn't start: %w", err), Output: tail})
 	default:

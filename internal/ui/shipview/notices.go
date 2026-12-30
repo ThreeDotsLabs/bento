@@ -30,6 +30,7 @@ type NoticeButtons struct {
 	Total                  kit.Tooltip
 	Over                   widget.Clickable
 	Hovered                bool
+	Cornered               bool
 	forUntil               time.Time
 	forTime                time.Duration
 	held                   bool
@@ -38,6 +39,8 @@ type NoticeButtons struct {
 	shapeAt                time.Time
 	Dropped                bool
 	AboutSettings          bool
+	AnswersCard            bool
+	RunH, RunCloseY        int
 	Line                   asksheet.ResultLine
 	Sheet                  asksheet.Sheet
 }

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -12,9 +13,11 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
+	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -30,16 +33,18 @@ func (u *UI) lookRow(gtx layout.Context, card core.ApprovalCard, it core.Approva
 	}
 	r.Look = asksheet.Row{ID: string(it.ID), Kind: core.ItemWord(it), Faint: it.Off, Facts: r.Look.Facts[:0]}
 	row := &r.Look
-	if w.LookTicks {
+	if w.LookTicks && it.Cannot != "" {
+		row.TickGreyed = it.Cannot
+	} else if w.LookTicks {
 		row.Check = asksheet.Check{Click: &r.Tick, On: !it.Off}
 	}
 	row.Prefix, row.Value = u.lookValue(card, it)
-	row.Mono = monoValue(row.Value)
+	row.Mono = codeValue(row.Value) || monoValue(row.Value) && (it.Kind == core.KindNewBranch || it.Kind == core.KindPush)
 	row.Sub = lookDetail(card, it)
 	var described layout.Widget
 	switch {
 	case it.Kind == core.KindCommit && it.Step != nil:
-		row.Value, row.Mono = uiview.FirstLineOf(it.CommitMessage()), true
+		row.Value, row.Mono = uiview.FirstLineOf(it.CommitMessage()), false
 		if n := len(it.Step.Files); n > 0 {
 			if r.Files.Clicked(gtx) {
 				if card.ShipFor() == it.Step.Worktree {
@@ -102,6 +107,10 @@ func (u *UI) lookRow(gtx layout.Context, card core.ApprovalCard, it core.Approva
 	if it.Edited() {
 		row.Aside = "yours"
 	}
+	if needs := u.ShipRowSignIn(card, it); needs != "" {
+		row.Aside = uiview.JoinNonEmpty(" · ", needs, row.Aside)
+		row.AsideAmber = true
+	}
 	r.View = uiview.RowView{Card: card, It: it, R: r, Id: id, Wide: large, KindW: w.LookKindW}
 	x := &r.View
 	if look := kindSpecOf(it.Kind).look; look != nil {
@@ -132,7 +141,18 @@ func (u *UI) lookRow(gtx layout.Context, card core.ApprovalCard, it core.Approva
 		}
 		row.Facts = append(row.Facts, p.lost...)
 	}
+	shares := w.Shares(it)
+	if it.ID != w.SharedEdit {
+		r.Also = r.Also[:0]
+	}
 	secs := u.sectionsOf(x)
+	if shares {
+		secs = u.sectionsOf(x, "text")
+		row.Kind, row.Click = "", &r.Chevron
+		if ag, _, ok := u.rowAgent(it); ok && it.Note == "" && !it.Off && it.Param(core.ParamAskedBy) == "" {
+			row.Prefix, row.Sub, row.Aside = "", "", kit.CmpOr(row.Aside, u.landsShort(ag))
+		}
+	}
 	var facts, message layout.Widget
 	if worktree {
 		facts = u.StartFacts(card, it, r, id)
@@ -213,7 +233,37 @@ func (u *UI) lookRow(gtx layout.Context, card core.ApprovalCard, it core.Approva
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		}
 	}
+	if it.ID == w.SharedLead {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.sharedPrompt(gtx, card, w, large) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.HeadedRow(gtx, "card:"+string(card.Caller), "To", true, func(gtx layout.Context) layout.Dimensions {
+					return asksheet.DrawRow(u.MenusOf(), gtx, prefix, row, w.LookTicks, w.LookKindW)
+				})
+			}),
+		)
+	}
 	return asksheet.DrawRow(u.MenusOf(), gtx, prefix, row, w.LookTicks, w.LookKindW)
+}
+
+func (u *UI) sharedPrompt(gtx layout.Context, card core.ApprovalCard, w *shipview.CardWidgets, large bool) layout.Dimensions {
+	i := slices.IndexFunc(card.Items, func(it core.ApprovalItem) bool { return it.ID == w.SharedEdit })
+	if i < 0 {
+		return layout.Dimensions{}
+	}
+	it := card.Items[i]
+	r := u.RowOf(card, it, large)
+	r.Also = r.Also[:0]
+	for _, o := range card.Items {
+		if o.ID != it.ID && w.Shares(o) {
+			r.Also = append(r.Also, o.ID)
+		}
+	}
+	id := "card:" + string(card.Caller) + ":prompt"
+	row := asksheet.Row{ID: "prompt", Kind: shipview.SharedPromptKind, Field: func(gtx layout.Context) layout.Dimensions {
+		return u.LookPlainText(gtx, card, it, r, "text", id, false)
+	}}
+	return asksheet.DrawRow(u.MenusOf(), gtx, "card:"+string(card.Caller), &row, w.LookTicks, w.LookKindW)
 }
 
 func (u *UI) lookFields(card core.ApprovalCard, it core.ApprovalItem) []uiview.ParamField {
@@ -249,6 +299,8 @@ func (u *UI) lookValue(card core.ApprovalCard, it core.ApprovalItem) (prefix, va
 		if ag, _, ok := u.rowAgent(it); ok {
 			return "to ", u.agentIn(ag)
 		}
+	case core.KindNewBranch:
+		return "", it.Param(core.ParamNewBranch)
 	case core.KindCommit:
 		if m := it.Param("message"); m != "" {
 			return "", m
@@ -281,14 +333,24 @@ func stripWord(title string, words ...string) string {
 	return title
 }
 
+func editsRowLine(it core.ApprovalItem, ch core.SettingChange) string {
+	if !it.Off {
+		return ch.Lets
+	}
+	return "Not ticked: agents ask before each edit and command, as today. Ticked: " + kit.LowerFirst(ch.Lets)
+}
+
 func lookDetail(card core.ApprovalCard, it core.ApprovalItem) string {
 	switch {
 	case it.Note != "":
 		return it.Note
 	case it.Off && core.ByHand(it):
 		return it.OffWhy
+	case it.OffReason() != "" && it.CannotShort != "":
+		words, _ := card.ReasonHere(it)
+		return words
 	case it.Off && it.OffWhy != "":
-		return it.OffWhy + " · ticking this ticks it again"
+		return it.OffLine()
 	case it.Alone:
 		return uiview.UpperFirst(it.TickWhy)
 	}
@@ -299,6 +361,10 @@ func monoValue(v string) bool {
 	return v != "" && len(v) <= 64 && !strings.ContainsAny(v, " \n")
 }
 
+func codeValue(v string) bool {
+	return monoValue(v) && strings.ContainsAny(v, "/\\._-:@=~$*{}[]\"`")
+}
+
 func (u *UI) lookSettingRow(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, large bool) layout.Dimensions {
 	cw := u.CardWidgets(card.ID)
 	r := u.RowOf(card, it, large)
@@ -306,7 +372,7 @@ func (u *UI) lookSettingRow(gtx layout.Context, card core.ApprovalCard, it core.
 	w := &r.Setting
 	prefix := "card:" + string(card.Caller)
 	id := prefix + ":row:" + string(it.ID)
-	ch, _ := core.SettingChangeOf(it)
+	ch, standing := spacesettings.ChangeOnCard(u.state, card, it)
 	proposed, yours := uiview.ValueYours(it)
 	if w.UseIt.Clicked(gtx) && yours && card.Open() {
 		u.sink.Push(core.EditApprovalItem{CardID: card.ID, ItemID: it.ID, Key: core.ChangeParamValue, Value: proposed})
@@ -330,7 +396,7 @@ func (u *UI) lookSettingRow(gtx layout.Context, card core.ApprovalCard, it core.
 		}
 	default:
 		row.Value = words.Now
-		row.Mono = monoValue(words.Now) && !words.Choices
+		row.Mono = codeValue(words.Now) && !words.Choices
 	}
 	var aside []string
 	if ch.Old != "" || ch.OldLabel != "" && ch.OldLabel != "not set" {
@@ -342,11 +408,20 @@ func (u *UI) lookSettingRow(gtx layout.Context, card core.ApprovalCard, it core.
 	row.Aside = strings.Join(aside, " · ")
 	widens := cw.LookTicks && !team && (ch.Looser() || ch.Reach == core.ReachOutside || ch.Reach == core.ReachEvery)
 	row.Caution, row.CautionRoom = widens && !it.Off, widens
+	if ch.Key == core.EditsAndCommandsKey && widens && card.Open() {
+		row.Caution, row.Option, row.Faint = true, true, false
+	}
 	if ch.ThisMac() || ch.Reach != "" || card.Caller == core.CallerConcierge {
 		row.Sub = words.Place
 	}
 	if ch.Key == core.RepoTrustKey && ch.Lets != "" {
 		row.Sub = ch.Lets
+	}
+	if ch.Key == core.EditsAndCommandsKey && ch.Looser() {
+		row.Sub = editsRowLine(it, ch)
+	}
+	if standing {
+		row.Sub, row.SubCaution = uiview.UpperFirst(ch.Lets), !it.Off
 	}
 	if ch.Key == core.RepoTrustKey && ch.Value == core.RepoTrustTrusted && !it.Off {
 		row.Caution = true
@@ -406,12 +481,21 @@ func (u *UI) lookSettingRow(gtx layout.Context, card core.ApprovalCard, it core.
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								gtx.Constraints.Min.X = 0
-								if factID == testFactID && f.Lost {
-									return u.Area(w.At(id, factID), u.Said(theme.TextSizeNote, ink, text, w.At(id, factID+"-said"), reasonLines))(gtx)
+								said := func(gtx layout.Context) layout.Dimensions {
+									l := u.Label(theme.FontUI, theme.TextSizeNote, ink, text)
+									l.MaxLines = 2
+									return u.Area(w.At(id, factID), l.Layout)(gtx)
 								}
-								l := u.Label(theme.FontUI, theme.TextSizeNote, ink, text)
-								l.MaxLines = 2
-								return u.Area(w.At(id, factID), l.Layout)(gtx)
+								if factID != testFactID {
+									return said(gtx)
+								}
+								if f.Lost {
+									return u.StepBefore(gtx, w.At(id, factID), kit.StepFailed, u.Area(w.At(id, factID), u.Said(theme.TextSizeNote, ink, text, w.At(id, factID+"-said"), reasonLines)))
+								}
+								if t, ok := u.AccountsSrc().AccountTestOf(core.CardTestID(it.ID)); ok && t.OK && !t.Running {
+									return u.StepBefore(gtx, w.At(id, factID), kit.StepDone, said)
+								}
+								return said(gtx)
 							}),
 							kit.Hspace(8),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -537,7 +621,7 @@ func (u *UI) cardTestWords(id core.ID) (string, kit.Colour, string) {
 	case t.Running:
 		return "Testing…", theme.TextDim, "Test"
 	case t.OK:
-		return "✓ " + t.Line, theme.TextDim, "Test Again"
+		return t.Line, theme.TextDim, "Test Again"
 	}
-	return "✕ " + t.Line, theme.Danger, "Test Again"
+	return t.Line, theme.Danger, "Test Again"
 }

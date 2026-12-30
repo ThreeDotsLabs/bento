@@ -66,6 +66,8 @@ func ShipChangedParts(card core.ApprovalCard) []string {
 
 func ShipFieldWords(k core.ApprovalKind, key string) string {
 	switch k {
+	case core.KindNewBranch:
+		return "the new branch's name"
 	case core.KindCommit:
 		if key == core.WasFiles {
 			return "the files to commit"
@@ -121,6 +123,8 @@ func ShipCompareKeys(it core.ApprovalItem) []string {
 	switch it.Kind {
 	case core.KindCommit:
 		return []string{core.WasMessage, core.WasFiles, core.WasCode}
+	case core.KindNewBranch:
+		return []string{core.ParamNewBranch}
 	case core.KindPush:
 		return []string{"remote", "branch"}
 	case core.KindOpenPR:
@@ -139,6 +143,8 @@ func ShipCompareKeys(it core.ApprovalItem) []string {
 
 func ShipRunning(it core.ApprovalItem) string {
 	switch it.Kind {
+	case core.KindNewBranch:
+		return "Making the branch…"
 	case core.KindCommit:
 		return "Committing…"
 	case core.KindPush:

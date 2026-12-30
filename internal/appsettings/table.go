@@ -25,6 +25,7 @@ const (
 	pageWorktrees     = "Worktrees"
 	pageSandboxing    = "Sandboxing"
 	pageGitHub        = "GitHub"
+	pageConcierge     = "Concierge"
 	pageSearch        = "Search"
 	pageUsage         = "Usage"
 )
@@ -35,7 +36,7 @@ func RowsNow() []Row { return rows() }
 
 func rows() []Row {
 	var out []Row
-	for _, page := range [][]Row{windowRows(), agentPageRows(), notificationRows(), keymapRows(), terminalRows(), editorRows(), diffRows(), reviewRows(), pullRows(), worktreeRows(), accountRows(), remEnvRows(), sandboxingRows(), githubRows(), codeHostRows(), mcpRows(), searchRows(), budgetRows(), usageRuleRows(), whileRows(), usageRows(), analyticsRows(), betaRows(), debugRows()} {
+	for _, page := range [][]Row{windowRows(), agentPageRows(), notificationRows(), keymapRows(), terminalRows(), editorRows(), diffRows(), reviewRows(), pullRows(), worktreeRows(), accountRows(), remEnvRows(), sandboxingRows(), conciergeRows(), githubRows(), codeHostRows(), mcpRows(), searchRows(), budgetRows(), usageRuleRows(), whileRows(), usageRows(), analyticsRows(), betaRows(), debugRows()} {
 		out = append(out, page...)
 	}
 	for i := range out {
@@ -52,7 +53,7 @@ func agentPageRows() []Row {
 	for i := range rows {
 		rows[i].Was = pageGeneral
 	}
-	return rows
+	return append(rows, computerAwakeRows()...)
 }
 
 func windowRows() []Row {
@@ -157,7 +158,7 @@ func overviewRows() []Row {
 			return core.SetSendPauses{Send: pause(v), Working: s.Settings.SendPauseFor(true)}
 		})
 	sendPause.AgentHelp = "Seconds the Overview card remains visible after sending a prompt."
-	workingPause := choiceRow("overview.working_pause", pageAgents, "…while the agent works", "Seconds the Overview card stays after sending to a working agent.", AtOnce, choiceNeutral,
+	workingPause := choiceRow("overview.working_pause", pageAgents, "After a send to a working agent", "Seconds the Overview card stays after sending to a working agent.", AtOnce, choiceNeutral,
 		pauseChoices(),
 		func(s *core.State) string { return seconds(s.Settings.SendPauseFor(true)) },
 		func(s *core.State, v string) core.Command {
@@ -325,10 +326,10 @@ func keymapRows() []Row {
 
 func terminalRows() []Row {
 	font := defaultChoiceRow("terminal.font", pageTerminal, "Font", "", AtOnce, choiceNeutral,
-		choices("JetBrains Mono", "JetBrains Mono", "Source Code Pro", "Source Code Pro"), "JetBrains Mono",
+		choices("Source Code Pro", "Source Code Pro", "JetBrains Mono", "JetBrains Mono"), "Source Code Pro",
 		func(s *core.State) string { return s.Settings.TerminalFont },
 		func(_ *core.State, v string) core.Command { return core.SetTerminalFont{Family: v} })
-	font.AgentHelp = "Terminal typeface; empty for the default (JetBrains Mono)."
+	font.AgentHelp = "Terminal typeface; empty for the default (Source Code Pro)."
 	weight := defaultChoiceRow("terminal.weight", pageTerminal, "Weight", "", AtOnce, choiceNeutral,
 		choices("Light", "Light", "Regular", "Regular", "Medium", "Medium"), "Regular",
 		func(s *core.State) string { return s.Settings.TerminalWeight },
@@ -356,7 +357,7 @@ func terminalRows() []Row {
 				return core.SetTerminalFontSize{Size: n}, nil
 			}},
 		weight,
-		choiceRow("terminal.thickness", pageTerminal, "Thickness", "Font stroke thickness in 0.1 steps; 0 matches Ghostty.", AtOnce, choiceNeutral,
+		choiceRow("terminal.thickness", pageTerminal, "Thickness", "Each step makes the strokes a tenth heavier or lighter. 0 is the default.", AtOnce, choiceNeutral,
 			thicknessChoices(),
 			func(s *core.State) string { return strconv.Itoa(s.Settings.TerminalThickness) },
 			func(_ *core.State, v string) core.Command {
@@ -392,7 +393,7 @@ func thicknessChoices() []Choice {
 		label := fmt.Sprintf("%+d", th)
 		switch {
 		case th == 0:
-			label = "Ghostty"
+			label = "0"
 		case th < 0:
 			label = fmt.Sprintf("−%d", -th)
 		}

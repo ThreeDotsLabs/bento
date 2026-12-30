@@ -188,6 +188,9 @@ func (a *applier) keepClosedSpace(sp Space, index int) (interrupt []ID) {
 	} else {
 		c.Parked = false
 	}
+	if went := WaitingWentSays(a.s.WaitingIn(sp.Worktrees...)); went != "" {
+		n.Body += " · " + went
+	}
 	n.ID = a.s.newID("notice")
 	c.Notice = n.ID
 	a.s.Notices = append(a.s.Notices, n)

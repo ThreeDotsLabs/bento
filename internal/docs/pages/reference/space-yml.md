@@ -1,31 +1,31 @@
 # space.yml
 
-> Look up a key of .bento/space.yml or a row of Space Settings: the values it takes, its default, the files that may hold it and when a change reaches your agents. Each entry comes from the table Bento draws Space Settings from, with the same labels and help lines.
+> Reference for every key in .bento/space.yml and Space Settings, including allowed values, defaults, precedence, and when changes take effect.
 
 Page: https://bento.threedots.tech/docs/reference/space-yml/
 
 ## Files and precedence {#files-and-precedence}
 
-A space (a repository or folder open in Bento) takes each setting from the first of these that names it:
+A space (a repository or folder open in Bento) resolves each setting from the first source that defines it:
 
-1. `.bento/space.local.yml`, which is yours. Bento keeps it out of git.
-2. `.bento/space.yml`, the team’s file, committed with the code. A value there that could loosen the sandbox or run a command on your Mac waits for your Allow first, unless you marked the repository Trusted ([`mac.repository-trust`](#mac.repository-trust)).
+1. `.bento/space.local.yml`, for your personal overrides. Bento keeps it out of git.
+2. `.bento/space.yml`, the team file committed with the repository. Any value there that loosens the sandbox or runs a command on your Mac requires your approval first, unless you marked the repository as Trusted ([`mac.repository-trust`](#mac.repository-trust)).
 3. Bento’s default.
 
-The keys that start with `mac.` are in neither file. Bento keeps them in its own state on This Mac (the computer Bento runs on), in `~/.config/bento/state.json`, and you change them in Space Settings.
+Keys starting with `mac.` aren’t stored in either YAML file. Bento stores them locally on This Mac (the computer Bento runs on) in `~/.config/bento/state.json`, and you edit them in Space Settings.
 
-Bento reads both files from the space’s main checkout each time an agent tab starts, so a `git pull` applies to the next tab. When Bento writes a file, it changes one key and leaves every other line as it was, comments and order included.
+Bento reads both files from the space’s main checkout whenever an agent tab starts, so changes from `git pull` apply to the next tab. When Bento edits a file, it updates only the target key and preserves existing formatting, comments, and key order.
 
-Bento ignores a key it doesn’t know and keeps it when it writes the file. Under `sandbox:` an unknown key is an error, because a typo such as `runs_in` could leave agents with less sandbox than you wrote. Bento names the line, and new agents use the file’s last working version.
+Bento ignores unknown top-level keys and preserves them on write. Under `sandbox:`, however, an unknown key is treated as an error so a typo like `runs_in` can’t silently weaken the sandbox. Bento reports the line number, and new agents fall back to the last valid version of the file.
 
-If the repository commits `space.local.yml`, that file is the repository’s and Bento doesn’t read it. Bento then keeps your own settings for the checkout in `~/.config/bento/space-local-files`.
+If the repository commits `space.local.yml`, Bento treats it as repository-owned and ignores it, storing your personal overrides in `~/.config/bento/space-local-files` instead.
 
 ## How to read an entry {#how-to-read-an-entry}
 
-* The key is the path in the file: `sandbox.git` is `git:` under `sandbox:`. A `*` stands for a name you choose, such as a variable or a server. The key is also the entry’s address on this page: `#sandbox.git`.
-* “Not set” as a default means that neither file has the key until you add it.
-* A value marked “looser” lets agents do more than the default.
-* When a change in `space.yml` waits for your Allow, agents start with the values in use until you answer. In a repository you marked Trusted, every change applies.
+* Each key is the YAML path in the file: `sandbox.git` means `git:` under `sandbox:`. A `*` represents a user-defined name, such as an environment variable or server name. The key is also the URL anchor on this page (`#sandbox.git`).
+* “Not set” means neither file defines the key until you add it.
+* Values marked “looser” give agents more access than the default.
+* While a change in `space.yml` waits for your approval, agents keep using the previously active values. In a Trusted repository, all changes apply immediately.
 
 ## Overview {#overview}
 
@@ -221,18 +221,18 @@ Repository-defined account and the script on your Mac that fetches its key.
 * Reaches: New agents get it; running ones keep theirs until a restart
 * A change in `space.yml` waits for your Allow unless it is tighter
 
-An entry under `accounts` is an account the repository defines: its name, the agent it is for and how Bento gets its key on your Mac. The key is never in the file. [`account`](#account) names the account the space’s agents use.
+An entry under `accounts` defines a repository-specific account: its name, which agent it is for, and how Bento fetches its key on your Mac. The key itself is never stored in the file. [`account`](#account) selects which account the space’s agents use.
 
-| Field          | What it takes                                                                                                                                                                                                                                                                                                                                      |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `for`          | `claude`, `codex` or your agent’s command. Left out, it is `claude`.                                                                                                                                                                                                                                                                               |
-| `kind`         | `plan`, `api-key` or `gateway`. Left out, it is `plan`.                                                                                                                                                                                                                                                                                            |
-| `key`          | One way to the key. Plain text is a script on your Mac that prints it. A map names one of `script`, `env` (a variable of your Mac, by name), `file` (a path on your Mac that starts with `/` or `~/`) or `terminal: true` (the sign-in the agent’s own program has on your Mac). A Claude plan needs no `key`: Claude Code signs in where it runs. |
-| `key.as`       | `variable` makes Bento set the key as a variable when the agent starts. Left out, the agent asks Bento for the key when it needs one, so a new key needs no restart.                                                                                                                                                                               |
-| `key.variable` | The name of that variable. Left out, it is `ANTHROPIC_API_KEY` for a Claude Code API key, `ANTHROPIC_AUTH_TOKEN` for a Claude Code gateway and `OPENAI_API_KEY` for a Codex API key.                                                                                                                                                               |
-| `key.keep`     | The minutes an agent keeps a key before it asks again, or `until-quit`. Left out, it is 60.                                                                                                                                                                                                                                                        |
-| `gateway`      | `url`, the address of the gateway. `fable`, `opus`, `sonnet` and `haiku` are the names Claude Code sends when an agent asks for that model, `model` is a Codex gateway’s default model, and `models` lists more models the account offers.                                                                                                         |
-| `gets`         | More variables the agent gets with this account, as `NAME: value`.                                                                                                                                                                                                                                                                                 |
+| Field          | Description                                                                                                                                                                                                                                                                                                                                                              |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `for`          | `claude`, `codex`, or your agent’s command. Defaults to `claude`.                                                                                                                                                                                                                                                                                                        |
+| `kind`         | `plan`, `api-key`, or `gateway`. Defaults to `plan`.                                                                                                                                                                                                                                                                                                                     |
+| `key`          | How Bento obtains the key. A plain string is a command on your Mac that prints it. A map specifies one of `script`, `env` (an environment variable name on your Mac), `file` (a path on your Mac starting with `/` or `~/`), or `terminal: true` (the agent program’s own sign-in on your Mac). Claude plans don’t need `key`, since Claude Code signs in where it runs. |
+| `key.as`       | Setting `variable` passes the key as an environment variable at startup. When omitted, the agent requests the key from Bento on demand, so rotating keys doesn’t require a restart.                                                                                                                                                                                      |
+| `key.variable` | Name of that environment variable. Defaults to `ANTHROPIC_API_KEY` for a Claude Code API key, `ANTHROPIC_AUTH_TOKEN` for a Claude Code gateway, and `OPENAI_API_KEY` for a Codex API key.                                                                                                                                                                                |
+| `key.keep`     | Minutes an agent caches a key before asking again, or `until-quit`. Defaults to `60`.                                                                                                                                                                                                                                                                                    |
+| `gateway`      | `url` is the gateway address. `fable`, `opus`, `sonnet`, and `haiku` map Claude Code model aliases; `model` sets a Codex gateway’s default model; `models` lists additional models the account provides.                                                                                                                                                                 |
+| `gets`         | Extra environment variables passed to the agent with this account, as `NAME: value`.                                                                                                                                                                                                                                                                                     |
 
 .bento/space.yml
 
@@ -434,6 +434,31 @@ Allows sudo inside the container (never on your Mac).
 ```yaml
 sandbox:
   allow-sudo: false
+```
+
+### `sandbox.edits-and-commands` {#sandbox.edits-and-commands}
+
+* one of 2, default `ask`
+* Space Settings › Sandbox › **Edits and commands**
+
+Whether agents in this space's sandbox ask before each edit and command.
+
+ask, or allow: Claude Code, Codex and OpenCode in the space's sandbox edit files and run commands without asking, now and later. The user's own (space.local.yml), never the team's. Holds only for agents that start in the space's sandbox. Propose allow only when the user's own words ask for it, or, when you are the Concierge, in the call that sets up a sandbox they asked you for; its row always waits unticked, for the user's own tick.
+
+* `ask`
+* `allow` (looser)
+
+- Values listed: tightest first
+- Set in: `space.local.yml`
+- Reaches: New agents get it; running ones keep theirs until a restart
+- Applies in: Mac sandbox, Docker and Private VM
+- Not in No sandbox: agents ask as their programs do
+
+.bento/space.local.yml
+
+```yaml
+sandbox:
+  edits-and-commands: ask
 ```
 
 ### `sandbox.git` {#sandbox.git}
@@ -650,18 +675,18 @@ Values: fresh, shared, copy, mac-read (or gomac), mac, off, or {start, path, vol
 * Applies in: Mac sandbox, Docker and Private VM
 * Not in No sandbox: tools use your Mac's own caches
 
-The name under `sandbox.caches` is one of Bento’s own caches (`go-mod`, `go-build`, `npm`, `pnpm`, `yarn`, `uv`, `poetry`, `pip`, `maven`, `gradle`, `nuget`, `composer`, `swiftpm`) or a word of your own. Bento turns on the caches a repository’s files call for (`go.mod`, `package.json`), so you name a cache in `space.yml` only to change how it starts, to turn it off or to add one of your own.
+Keys under `sandbox.caches` can be built-in caches (`go-mod`, `go-build`, `npm`, `pnpm`, `yarn`, `uv`, `poetry`, `pip`, `maven`, `gradle`, `nuget`, `composer`, `swiftpm`) or custom names. Bento automatically enables caches matching files in your repository (such as `go.mod` or `package.json`), so you only need to list a cache in `space.yml` to change its mode, disable it, or define a custom one.
 
-| Value                        | How the cache starts                                                                                                                                                                                        |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fresh`                      | A volume of its own for this space.                                                                                                                                                                         |
-| `gomac`                      | A volume for this space, and your Mac’s Go downloads beside it, read-only.                                                                                                                                  |
-| `mac-read`                   | A volume for this space, and your Mac’s own folder of the same tool beside it, read-only.                                                                                                                   |
-| `copy`                       | A volume for this space, copied from your Mac once.                                                                                                                                                         |
-| `shared`                     | One volume for every space.                                                                                                                                                                                 |
-| `mac`                        | Your Mac’s own folder, writable, after you confirm it.                                                                                                                                                      |
-| `off`                        | No cache, where Bento would turn one on.                                                                                                                                                                    |
-| `{path, volume, start, env}` | A cache of your own or a changed one: `path` is where it is inside the sandbox, `volume` reuses a volume by name, `start` is one of the words above, and `env` holds the variables that point a tool at it. |
+| Value                        | Behavior                                                                                                                                                                                                      |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fresh`                      | Dedicated volume for this space.                                                                                                                                                                              |
+| `gomac`                      | Dedicated volume for this space, plus your Mac’s Go module cache mounted read-only.                                                                                                                           |
+| `mac-read`                   | Dedicated volume for this space, plus your Mac’s cache folder for that tool mounted read-only.                                                                                                                |
+| `copy`                       | Dedicated volume for this space, initialized once by copying from your Mac.                                                                                                                                   |
+| `shared`                     | Single volume shared across all spaces.                                                                                                                                                                       |
+| `mac`                        | Your Mac’s cache folder mounted writable (requires confirmation).                                                                                                                                             |
+| `off`                        | Disables a cache that Bento would otherwise enable automatically.                                                                                                                                             |
+| `{path, volume, start, env}` | Custom or customized cache: `path` is the mount path inside the sandbox, `volume` reuses a named volume, `start` is one of the modes above, and `env` sets environment variables pointing tools to the cache. |
 
 .bento/space.yml
 
@@ -971,8 +996,8 @@ mcp:
 Default policy for read-only MCP tools.
 
 * `off`
-* `asks`
-* `runs`
+* `asks`. In the app: Ask
+* `runs`. In the app: Allow
 
 - Values listed: tightest first
 - Set in: `space.yml` or `space.local.yml`
@@ -994,8 +1019,8 @@ mcp:
 Default policy for MCP tools that modify state.
 
 * `off`
-* `asks`
-* `runs`
+* `asks`. In the app: Ask
+* `runs`. In the app: Allow
 
 - Values listed: tightest first
 - Set in: `space.yml` or `space.local.yml`
@@ -1017,8 +1042,8 @@ mcp:
 Default policy for destructive MCP tools.
 
 * `off`
-* `asks`
-* `runs`
+* `asks`. In the app: Ask
+* `runs`. In the app: Allow
 
 - Values listed: tightest first
 - Set in: `space.yml` or `space.local.yml`
@@ -1088,8 +1113,8 @@ mcp:
 Policy for this server's read-only tools: off, asks, or runs.
 
 * `off`
-* `asks`
-* `runs`
+* `asks`. In the app: Ask
+* `runs`. In the app: Allow
 
 - Values listed: tightest first
 - Set in: `space.yml` or `space.local.yml`
@@ -1113,8 +1138,8 @@ mcp:
 Policy for this server's tools that modify state: off, asks, or runs.
 
 * `off`
-* `asks`
-* `runs`
+* `asks`. In the app: Ask
+* `runs`. In the app: Allow
 
 - Values listed: tightest first
 - Set in: `space.yml` or `space.local.yml`
@@ -1138,8 +1163,8 @@ mcp:
 Policy for this server's destructive tools: off, asks, or runs.
 
 * `off`
-* `asks`
-* `runs`
+* `asks`. In the app: Ask
+* `runs`. In the app: Allow
 
 - Values listed: tightest first
 - Set in: `space.yml` or `space.local.yml`
@@ -1163,8 +1188,8 @@ mcp:
 Policy for a specific MCP tool: off, asks, or runs.
 
 * `off`
-* `asks`
-* `runs`
+* `asks`. In the app: Ask
+* `runs`. In the app: Allow
 
 - Values listed: tightest first
 - Set in: `space.yml` or `space.local.yml`
@@ -1364,16 +1389,16 @@ Custom Dockerfile used instead of bento's default.
 * Applies in: Docker and Private VM
 * Not in No sandbox and Mac sandbox: runs your Mac's own tools
 
-The keys under `sandbox.image` describe one image. Without `dockerfile`, agents run in Bento’s own image.
+The keys under `sandbox.image` configure a custom container image. Without `dockerfile`, agents run in Bento’s default image.
 
-| Field        | What it takes                                                                                                                                                                                                                                    |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `dockerfile` | A file inside the repository, written from its top.                                                                                                                                                                                              |
-| `context`    | The build folder, inside the repository. Left out, it is the Dockerfile’s folder.                                                                                                                                                                |
-| `tag`        | The name of the built image. Left out, Bento makes one from the space. Bento refuses a name under `bento/`: those are its own images.                                                                                                            |
-| `user`       | The user the agent runs as. Left out, it is the image’s `USER`.                                                                                                                                                                                  |
-| `own-claude` | `true` runs the Claude Code installed in the image. Left out, Bento provides Claude Code in the version your Mac has.                                                                                                                            |
-| `args`       | Build arguments, as `NAME: value`. With `{run, every}`, Bento runs the command on your Mac, passes its output as the argument and builds the image again when the output changes. `every` is how often Bento runs it. Left out, it is six hours. |
+| Field        | Description                                                                                                                                                                                                                  |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dockerfile` | Path to the Dockerfile relative to the repository root.                                                                                                                                                                      |
+| `context`    | Build context directory inside the repository. Defaults to the Dockerfile’s directory.                                                                                                                                       |
+| `tag`        | Name for the built image. Defaults to a name derived from the space. Names under `bento/` are reserved for Bento’s own images.                                                                                               |
+| `user`       | User the agent runs as. Defaults to the image’s `USER`.                                                                                                                                                                      |
+| `own-claude` | Set to `true` to use the Claude Code installed in the image. By default, Bento provides the same Claude Code version installed on your Mac.                                                                                  |
+| `args`       | Build arguments as `NAME: value`. With `{run, every}`, Bento runs the command on your Mac, passes its output as the build arg, and rebuilds when the output changes. `every` sets how often to re-run (defaults to 6 hours). |
 
 .bento/space.yml
 
@@ -1577,18 +1602,18 @@ Secret passed to agents via a command on your Mac.
 * Applies in: Mac sandbox, Docker and Private VM
 * Not in No sandbox: it has your whole environment and Keychain
 
-The name under `sandbox.secrets` is the variable that receives the secret. Plain text is a command on your Mac that prints it. A map names the places Bento looks, in the order you write them. Bento never stores the value, and it asks before a command runs for the first time, for its exact text.
+Each key under `sandbox.secrets` is the environment variable that receives the secret. A plain string is a command on your Mac that prints the secret. A map specifies fallback sources in order. Bento never stores secret values on disk, and asks for your approval before running any command for the first time (matching its exact text).
 
-| Field       | What it takes                                                                                                                                                                                                         |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `run`       | A command on your Mac whose output is the secret.                                                                                                                                                                     |
-| `env`       | A variable of your Mac, by name.                                                                                                                                                                                      |
-| `keychain`  | The name of a Keychain item.                                                                                                                                                                                          |
-| `from-file` | A path on your Mac that starts with `/` or `~/`.                                                                                                                                                                      |
-| `file`      | A path inside the sandbox. Bento writes the secret there and puts the path in the variable.                                                                                                                           |
-| `for`       | Who gets it. `agent`, the default, is the agent and what it runs. `all` is everything in the sandbox, shells you open there too. `services` is only the space’s services on your Mac: nothing in the sandbox gets it. |
-| `required`  | `true` stops the start when no place has the secret. Left out, the agent starts without it and Bento marks it with a badge.                                                                                           |
-| `then`      | A command Bento runs inside the sandbox once the secret is in place.                                                                                                                                                  |
+| Field       | Description                                                                                                                                                                                                                    |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `run`       | Command on your Mac whose output is the secret.                                                                                                                                                                                |
+| `env`       | Environment variable name on your Mac.                                                                                                                                                                                         |
+| `keychain`  | Name of a Keychain item.                                                                                                                                                                                                       |
+| `from-file` | File path on your Mac starting with `/` or `~/`.                                                                                                                                                                               |
+| `file`      | Destination path inside the sandbox. Bento writes the secret there and sets the environment variable to that path.                                                                                                             |
+| `for`       | Who receives the secret: `agent` (default, the agent and subprocesses it starts), `all` (everything in the sandbox, including shell tabs), or `services` (only the space’s host services on your Mac, not inside the sandbox). |
+| `required`  | Set to `true` to prevent the agent from starting if no source provides the secret. When omitted, the agent starts without it and shows a badge.                                                                                |
+| `then`      | Command Bento runs inside the sandbox after writing the secret.                                                                                                                                                                |
 
 .bento/space.yml
 
@@ -1693,7 +1718,7 @@ Values: asks (asks first), allowed (for exact text), or never.
 
 ## Keys outside Space Settings {#keys-outside-space-settings}
 
-These keys of `space.yml` have no row in Space Settings.
+These `space.yml` keys don’t have a corresponding row in Space Settings.
 
 * `frozen.*`: Frozen files of. From the team: always asks (any change in `space.yml` waits for your Allow). In the file: `{tool: {for, version, backend, files: {linux-arm64: {url, checksum}}}}` (written by bento: each tool's files, checked at every start; an npm tool has graph: {digest, manifest, lock} in place of files, a Go tool go-mod: {module, sum, mod-sum, go-sum, go})
 * `frozen-packages`: Frozen packages. From the team: always asks (any change in `space.yml` waits for your Allow)
@@ -1701,7 +1726,7 @@ These keys of `space.yml` have no row in Space Settings.
 
 ## Complete example {#complete-example}
 
-This file holds every key `space.yml` can hold, once, with placeholder values. One of Bento’s tests keeps it equal to what Bento reads.
+This example includes every supported `space.yml` key with placeholder values. A test in Bento’s repository keeps it in sync with the parser.
 
 .bento/space.yml
 
@@ -1753,6 +1778,7 @@ sandbox:
     - {port: 4321, name: web, keep: true}
   docker: socket
   allow-sudo: true
+  edits-and-commands: allow
   git: commit
   worktrees: read
   home: live
@@ -1871,7 +1897,7 @@ actions: [build]
 
 ## Check a file {#check-a-file}
 
-`bento config check` reads the two files of a repository as Bento does. Give it the main checkout, or run it there with no argument:
+`bento config check` validates both config files for a repository the same way Bento does. Pass the path to the main checkout, or run it inside the checkout with no arguments:
 
 ```shell-session
 $ bento config check ~/src/watermill
@@ -1881,6 +1907,6 @@ runs on the Mac, once the repository is trusted there:
   op read op://Engineering/npm/token
 ```
 
-The first line says where agents run and where a new worktree goes. The lines after it are every command the files would run on your Mac. On a mistake, `bento config check` prints the file and the line (`.bento/space.yml line 3`) and exits with 1.
+The first line shows where agents run and where new worktrees are created. The following lines list every command the config would run on your Mac. If there is an error, `bento config check` prints the file and line number (such as `.bento/space.yml line 3`) and exits with code 1.
 
-`bento config keys` prints every key with the values it takes, on one screen.
+`bento config keys` prints every supported key and its allowed values.

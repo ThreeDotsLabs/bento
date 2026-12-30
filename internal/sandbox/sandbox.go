@@ -26,12 +26,13 @@ const (
 	OptSetup     Option = "setup"
 	OptExtras    Option = "extras"
 	OptSudo      Option = "sudo"
+	OptEdits     Option = "edits"
 	OptGPU       Option = "gpu"
 )
 
 var Options = []Option{OptFiles, OptGit, OptWorktrees, OptHome, OptSkills, OptCaches, OptNetwork, OptSecrets, OptDocker, OptTools, OptPorts, OptLimits}
 
-var SettingsRows = []Option{OptGit, OptWorktrees, OptHome, OptSkills, OptCaches, OptNetwork, OptSecrets, OptDocker, OptSudo, OptTools, OptImage, OptAgent, OptSetup, OptLimits, OptGPU, OptExtras}
+var SettingsRows = []Option{OptEdits, OptGit, OptWorktrees, OptHome, OptSkills, OptCaches, OptNetwork, OptSecrets, OptDocker, OptSudo, OptTools, OptImage, OptAgent, OptSetup, OptLimits, OptGPU, OptExtras}
 
 func (o Option) Name() string {
 	switch o {
@@ -69,6 +70,8 @@ func (o Option) Name() string {
 		return "Allowed extras"
 	case OptSudo:
 		return "Sudo"
+	case OptEdits:
+		return "Edits and commands"
 	case OptGPU:
 		return "GPU"
 	}
@@ -189,6 +192,12 @@ var table = map[Option]map[core.SandboxType]Cell{
 		core.SandboxDocker: works("root inside the container after you allow it; never on your Mac"),
 		core.SandboxVM:     safe("already root inside its container (the VM only has this space's folders)"),
 	},
+	OptEdits: {
+		core.SandboxNone:   na("agents ask as their programs do"),
+		core.SandboxMac:    works("agents ask, or edit and run commands without asking, inside the sandbox"),
+		core.SandboxDocker: works("agents ask, or edit and run commands without asking, inside the sandbox"),
+		core.SandboxVM:     works("agents ask, or edit and run commands without asking, inside the sandbox"),
+	},
 	OptGPU: {
 		core.SandboxNone:   na("agents use your Mac's GPU as you do"),
 		core.SandboxMac:    works("Metal, for tests that draw"),
@@ -210,6 +219,55 @@ func Availability(t core.SandboxType, o Option) Cell {
 		}
 	}
 	return na("unknown")
+}
+
+var inShort = map[Option][4]string{
+	OptEdits:     {"As its program asks", "You choose", "You choose", "You choose"},
+	OptGit:       {"Writable", "Protected", "Protected", "Protected"},
+	OptWorktrees: {"All readable", "You choose", "You choose", "You choose"},
+	OptHome:      {"Yours, writable", "Read-only", "Read-only", "Read-only"},
+	OptSkills:    {"Yours, writable", "You choose", "You choose", "You choose"},
+	OptCaches:    {"Your Mac's", "Per space, or shared", "Per space", "Per space"},
+	OptNetwork:   {"Everything", "You choose", "You choose", "You choose"},
+	OptSecrets:   {"All of yours", "No Keychain", "What you list", "What you list"},
+	OptDocker:    {"Yours", "No", "If you allow it", "Its own"},
+	OptSudo:      {"No", "No", "If you allow it", "Yes, inside it"},
+	OptTools:     {"Every space", "Every space", "This space", "This space, or off"},
+	OptImage:     {"Your Mac's tools", "Your Mac's tools", "bento's, or yours", "bento's, or yours"},
+	OptAgent:     {"Set under Agent", "Your arguments", "Your arguments", "Your arguments"},
+	OptSetup:     {"None", "Commands, services", "Commands, mounts", "Commands, services"},
+	OptLimits:    {"None", "None", "Memory and CPU", "Memory and CPU"},
+	OptGPU:       {"Yours", "Metal", "The engine's", "The VM's, if any"},
+	OptExtras:    {"Everything", "WebKit, terminals", "No", "No"},
+}
+
+func Short(t core.SandboxType, o Option) string {
+	words, ok := inShort[o]
+	if !ok {
+		return ""
+	}
+	switch t {
+	case core.SandboxNone:
+		return words[0]
+	case core.SandboxMac:
+		return words[1]
+	case core.SandboxDocker:
+		return words[2]
+	case core.SandboxVM:
+		return words[3]
+	}
+	return ""
+}
+
+func Exposes(t core.SandboxType, o Option) bool {
+	if t != core.SandboxNone {
+		return false
+	}
+	switch o {
+	case OptGit, OptWorktrees, OptHome, OptSecrets, OptTools:
+		return true
+	}
+	return false
 }
 
 func NetworkModes(t core.SandboxType) []core.NetworkMode {

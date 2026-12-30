@@ -513,7 +513,7 @@ func (a *App) continueInWorktree(now time.Time, run *continueRun, sp core.Space,
 	}
 	if i < 0 {
 		a.continueOver(run)
-		a.continueDone(run).onErr(fmt.Errorf("the worktree of %s is gone since the card was staged: nothing started and nothing moved", branch))
+		a.continueDone(run).onErr(fmt.Errorf("the worktree of %s is gone since the card was made: nothing started and nothing moved", branch))
 		return
 	}
 	wt := sp.Worktrees[i]
@@ -1427,8 +1427,9 @@ func (a *App) prepareContinue(s continueSide) (continuePrep, error) {
 	}
 	if len(s.ignored) > 0 {
 		steps.step(stepIgnored(s), plural(len(s.ignored), "file", "files"))
+		total := a.ignoredSize(s, out.keys)
 		if s.record != nil {
-			plan, differ, err := gitdiff.PlanIgnoredBut(ctx, a.Files, s.src, s.dst, s.ignored, s.skipKeys)
+			plan, differ, err := gitdiff.PlanIgnoredBut(ctx, a.Files, s.src, s.dst, s.ignored, s.skipKeys, a.ignoredRead(s, total))
 			if err != nil {
 				return out, moveStepFailed("bento couldn't read the files git ignores in "+s.from+" on "+s.hereName()+" to copy them to "+s.to, err)
 			}
@@ -1440,7 +1441,7 @@ func (a *App) prepareContinue(s continueSide) (continuePrep, error) {
 				}
 			}
 		}
-		if err := a.copyIgnored(s, wrote); err != nil {
+		if err := a.copyIgnored(s, wrote, total); err != nil {
 			return out, err
 		}
 		if s.record != nil {

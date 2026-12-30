@@ -53,6 +53,7 @@ type settingsWin struct {
 	ShownAt            image.Rectangle
 	FootH              int
 	nextWhat           string
+	permSaid           *permSaid
 	reads              map[core.ID]spaceRead
 	Base               map[core.ID]*spacesettings.Space
 	teamWrote          map[core.ID]time.Time
@@ -239,6 +240,11 @@ func (u *SettingsView) OpenSettingsOn(p uiview.SettingsPage, section string) {
 	p, section = uiview.Landing(p, section)
 	u.OpenSettingsAt(p)
 	u.Settings.jump = settingsJump{pending: true, page: p, section: section}
+}
+
+func (u *SettingsView) OpenSettingsOnRow(p uiview.SettingsPage, section, row string) {
+	u.OpenSettingsOn(p, section)
+	u.Settings.jump.entry = row
 }
 
 func (u *SettingsView) OpenSpaceSettingsOn(sp core.Space, tab uiview.SpaceTab) {
@@ -495,11 +501,13 @@ func (u *SettingsView) FlushSettings() {
 	ap := &u.Settings.Win.Ap
 	d := u.ShownDialog()
 	if d.Kind() == uiview.DialogSpaceSettings && uiview.IsProposedSpace(d.Target()) && (u.Settings.Win.Proposal.Card == "" || !u.InProposal()) {
+		u.Settings.Win.permSaid = nil
 		return
 	}
 	if u.Settings.Win.Proposal.Card != "" {
 		card, ok := u.ShownProposal()
 		pv := &u.Settings.Win.Proposal
+		u.Settings.Win.permSaid = nil
 		if !ok || !u.InProposal() || pv.Ov == nil || pv.Loaded != pv.Ov.Key {
 			return
 		}
@@ -512,6 +520,9 @@ func (u *SettingsView) FlushSettings() {
 		return
 	}
 	cmds, ok := u.settingsPending()
+	if ok && len(cmds) == 0 {
+		u.Settings.Win.permSaid = nil
+	}
 	if !ok || len(cmds) == 0 || sameCommands(cmds, ap.Sent) {
 		return
 	}
@@ -575,6 +586,7 @@ func (u *SettingsView) stepBefore(cmds []core.Command) settingsStep {
 		if w := &u.Settings.Win; w.nextWhat != "" {
 			st.what, w.nextWhat, st.told = w.nextWhat, "", true
 		}
+		u.takePermSaid(sp, &st)
 		if d.IsDraft() {
 			st.what = sp.Name + " › " + uiview.SpaceTabName(d.SpaceTab()) + ", for " + who + ": written at Create"
 		}
@@ -590,7 +602,7 @@ func (u *SettingsView) keepStep(st settingsStep) {
 	w := &u.Settings.Win
 	if n := len(w.Steps); n > 0 {
 		last := &w.Steps[n-1]
-		if last.space == st.space && last.tab == st.tab && last.page == st.page && slices.Equal(last.kinds, st.kinds) && st.at.Sub(last.at) < stepJoin {
+		if !last.told && !st.told && last.space == st.space && last.tab == st.tab && last.page == st.page && slices.Equal(last.kinds, st.kinds) && st.at.Sub(last.at) < stepJoin {
 			last.at = st.at
 			last.said, last.saidLine = "", ""
 			w.Balloon = uiview.SettingsBalloon{Text: st.what, Until: u.Now().Add(balloonFor)}
@@ -792,6 +804,9 @@ func (u *SettingsView) SpaceSettingsOf(sp core.Space) *spacesettings.Space {
 	if ok && u.Now().Sub(r.at) < 2*time.Second {
 		return r.s
 	}
+	if _, adding := u.State().FolderAdding(uiview.ExpandHomeUI(u.Home(), sp.Path)); ok && adding {
+		return r.s
+	}
 	var s *spacesettings.Space
 	if sp.ID == core.DraftSpaceID && u.ShownDialog().IsDraft() {
 		s = u.draftSettings(u.ShownDialog(), sp)
@@ -829,12 +844,15 @@ func (u *SettingsView) macValue(sp core.Space, key string) (string, bool) {
 			return "false", true
 		}
 	case "mac.github-reads":
-		var repos []string
-		for _, r := range sp.GitHub {
-			repos = append(repos, r.Repo)
-		}
-		if len(repos) > 0 {
-			return "[" + strings.Join(repos, ", ") + "]", true
+		reads := slices.DeleteFunc(slices.Clone(sp.GitHub), func(r core.GitHubGrantRow) bool { return len(r.Areas) == 0 })
+		text := spacesettings.GitHubReadsText(reads)
+		return text, text != ""
+	case spacesettings.GitHubWritesKey:
+		text := spacesettings.GitHubWritesText(sp.GitHub)
+		return text, text != ""
+	case spacesettings.ChangesKey:
+		if !sameChanges(sp.Changes, core.ChangeRules{}) {
+			return spacesettings.ChangesText(sp.Changes), true
 		}
 	case core.NewWorktreesOnKey:
 		if h, ok := u.State().RemEnv(sp.NewWorktreesOn); ok {

@@ -14,6 +14,12 @@ func (u *Search) SetItems(sentence string) []SearchItem {
 	if !ok || (s.Thing == localcmd.SetAgents && s.Verb == localcmd.SetShow) {
 		return nil
 	}
+	switch s.Verb {
+	case localcmd.SetRestart, localcmd.SetSleep, localcmd.SetWake, localcmd.SetInterrupt:
+		return u.agentSetItems(sentence, s)
+	case localcmd.SetStop:
+		return []SearchItem{setCant(sentence, "Stop", "not done from here: press Esc in the agent's tab to interrupt it, or type close to close its tab")}
+	}
 	spaces, ok := u.SetSpaces(s.Space)
 	if !ok {
 		return []SearchItem{{Kind: SearchCommand, Id: "command:problem", Title: SetTitle(s, 0), Detail: "no space matching “" + s.Space + "”", Sentence: sentence}}
@@ -43,7 +49,7 @@ func (u *Search) SetItems(sentence string) []SearchItem {
 			all = []func(){func() { u.ConfirmRemoveWorktrees(SetTitle(s, len(sel)), sel) }}
 		}
 	case localcmd.SetAgents:
-		var picked []core.Agent
+		var picked, resumes []core.Agent
 		for _, sp := range spaces {
 			for _, ag := range u.State().Agents {
 				if ag.SpaceID != sp.ID || !u.AgentIs(&ag, s.State) {
@@ -54,6 +60,11 @@ func (u *Search) SetItems(sentence string) []SearchItem {
 				switch s.Verb {
 				case localcmd.SetResume:
 					row.Cmd = core.ResumeInterrupted{AgentID: ag.ID}
+					if why := u.State().ResumeOff(&ag); why != "" {
+						row.Cmd, row.Detail = core.FocusAgent{ID: ag.ID}, sp.Name+" · "+why
+					} else {
+						resumes = append(resumes, ag)
+					}
 				default:
 					row.Cmd = core.KillAgent{ID: ag.ID}
 				}
@@ -63,7 +74,7 @@ func (u *Search) SetItems(sentence string) []SearchItem {
 		if len(picked) > 0 {
 			if s.Verb == localcmd.SetResume {
 				all = []func(){func() {
-					for _, ag := range picked {
+					for _, ag := range resumes {
 						u.PushCmd(core.ResumeInterrupted{AgentID: ag.ID})
 					}
 				}}

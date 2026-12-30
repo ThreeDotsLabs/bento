@@ -1,15 +1,16 @@
 package settingsview
 
 import (
+	"image"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"gioui.org/layout"
+	"gioui.org/unit"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/repocheck"
-	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -126,14 +127,14 @@ func (u *SettingsView) RepoCheckSection(gtx layout.Context, p *SpacePage) {
 	p.Add(repoHeadingTop(p), u.repoHeading(RepoCheckTitle(missing, f.Sb.Type, p.Sp.Name), "read from "+readFromWords(all), addAll, len(adds)))
 	p.NewGroup()
 	for _, x := range shown {
-		p.Add(0, func(gtx layout.Context) layout.Dimensions { return u.repoFindingRow(gtx, p, repo, x) })
+		p.InGroup(func(gtx layout.Context) layout.Dimensions { return u.repoFindingRow(gtx, p, repo, x) })
 	}
 	for _, k := range done {
-		p.Add(0, func(gtx layout.Context) layout.Dimensions { return u.repoDoneRow(gtx, p, k) })
+		p.InGroup(func(gtx layout.Context) layout.Dimensions { return u.repoDoneRow(gtx, p, k) })
 	}
 	u.repoNotesLine(gtx, p, found)
 	if len(found) == 0 && len(done) == 0 {
-		p.Text("repo-check:quiet", kit.Plural(len(all), "finding", "findings")+" dismissed: each speaks again once its file changes.")
+		p.Text("repo-check:quiet", kit.Plural(len(all), "finding", "findings")+" dismissed. Each comes back once its file changes.")
 	}
 }
 
@@ -175,46 +176,73 @@ func (u *SettingsView) repoDoneRow(gtx layout.Context, p *SpacePage, key string)
 		}
 		u.WakeAt(gtx.Now)
 	}
-	text, ink := "✓ "+repoFixedWords(d.finding.Fix), uiview.SbGreen()
+	text, ink := repoFixedWords(d.finding.Fix), uiview.SbGreen()
 	what, label := d.finding.Text, d.finding.File
 	if d.finding.Tool != "" {
 		what, label = d.finding.Says, d.finding.Tool
 	}
 	if d.dismissed {
-		text, ink = "Not now: "+what+" · speaks again once "+d.finding.File+" changes", theme.TextDim
+		text, ink = "Not now: "+what+". It comes back once "+d.finding.File+" changes.", theme.TextDim
 		if u.InProposal() && p.Sp.ID != core.DraftSpaceID {
-			text = "Not now, and not part of the proposal: " + what + " · speaks again once " + d.finding.File + " changes"
+			text = "Not now, and not part of the proposal: " + what + ". It comes back once " + d.finding.File + " changes."
 		}
 	}
-	return u.Area("repo-done:"+id, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	return u.Area("repo-done:"+id, u.repoRow("repo-done-file:"+id, label, func(gtx layout.Context) layout.Dimensions {
+		return u.Area("repo-done-text:"+id, u.saidWhole(text, ink))(gtx)
+	}, u.smallButton(undo, "btn:repo-undo:"+id, "Undo")))(gtx)
+}
+
+const repoRowText unit.Dp = 340
+
+func (u *SettingsView) repoRow(labelID, label string, body layout.Widget, buttons ...layout.Widget) layout.Widget {
+	return inGroupRow(func(gtx layout.Context) layout.Dimensions {
+		end := layout.Dimensions{}
+		if len(buttons) > 0 {
+			g := gtx
+			g.Constraints.Min = image.Point{}
+			end = gtxRecord(g, Actions(buttons...))
+		}
+		col := min(gtx.Dp(LookLabelColumn), gtx.Constraints.Max.X*2/5)
+		if room := gtx.Constraints.Max.X - col - end.Size.X; end.Size.X > 0 && room < gtx.Dp(repoRowText) {
+			said, under := body, Actions(buttons...)
+			buttons = nil
+			body = func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(said), kit.Vspace(8), layout.Rigid(under))
+			}
+		}
+		line := gtx.Dp(LookLine)
+		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 8, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(uiview.LabelWidth), gtx.Dp(uiview.LabelWidth)
-							return layout.Inset{Top: 2, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, label)
-								l.MaxLines = 1
-								return l.Layout(gtx)
-							})
-						}),
-						layout.Flexed(1, u.Area("repo-done-text:"+id, func(gtx layout.Context) layout.Dimensions {
-							l := u.Label(theme.FontUI, theme.TextSize, ink, text)
-							l.MaxLines = 2
-							return l.Layout(gtx)
-						})),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Left: 10, Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return u.QuietLink(gtx, undo, "btn:repo-undo:"+id, "Undo")
-							})
-						}),
-					)
-				})
+				gtx.Constraints.Min.X, gtx.Constraints.Max.X = col, col
+				l := u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, label)
+				l.MaxLines = 1
+				return InMiddle(gtx, line, u.Area(labelID, l.Layout))
 			}),
-			layout.Rigid(kit.Hline(theme.Border)),
+			kit.Hspace(lookRowGap),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				g := gtx
+				g.Constraints.Min.Y = 0
+				if gtxRecord(g, body).Size.Y <= line {
+					return InMiddle(gtx, line, body)
+				}
+				return layout.Inset{Top: 5}.Layout(gtx, body)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if len(buttons) == 0 {
+					return layout.Dimensions{}
+				}
+				return layout.Inset{Left: 12}.Layout(gtx, Actions(buttons...))
+			}),
 		)
-	})(gtx)
+	})
+}
+
+func (u *SettingsView) saidWhole(text string, ink kit.Colour) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		l := u.Label(theme.FontUI, theme.TextSize, ink, text)
+		l.MaxLines, l.LineHeightScale = 0, theme.Leading
+		return l.Layout(gtx)
+	}
 }
 
 func repoFixedWords(fx repocheck.Fix) string {
@@ -226,7 +254,7 @@ func repoFixedWords(fx repocheck.Fix) string {
 	case strings.HasPrefix(fx.Label, "Use "):
 		return strings.TrimPrefix(fx.Label, "Use ") + " in use"
 	}
-	return fx.Label + " · done"
+	return fx.Label + ": done"
 }
 
 func (u *SettingsView) noteRepoDone(p *SpacePage, d repoDone) {
@@ -254,10 +282,6 @@ func (u *SettingsView) repoFindingRow(gtx layout.Context, p *SpacePage, repo str
 		delete(w.repoDone, repoDoneKey(p.Sp.ID, id))
 		repoUndo(p.D.Sandbox(), d)
 	}
-	sheet := p.D.Kind() == uiview.DialogNewSpace || uiview.IsProposedSpace(p.Sp.ID)
-	if !x.OK && repoFixAsks(x.Fix.Kind) && !sheet {
-		return u.repoFindingAsk(gtx, p, repo, x)
-	}
 	if x.Tool != "" && !x.OK {
 		return u.repoToolRow(gtx, p, x, fix, dismiss)
 	}
@@ -270,93 +294,39 @@ func (u *SettingsView) repoFindingRow(gtx layout.Context, p *SpacePage, repo str
 		text, label = x.Says, x.Tool
 	}
 	if x.OK {
-		text, ink = "✓ "+text, uiview.SbGreen()
+		ink = uiview.SbGreen()
 	}
-	return u.Area("repo-finding:"+id, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 8, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(uiview.LabelWidth), gtx.Dp(uiview.LabelWidth)
-							return layout.Inset{Top: 2, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, label)
-								l.MaxLines = 1
-								return l.Layout(gtx)
-							})
-						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							children := []layout.FlexChild{
-								layout.Rigid(u.Area("repo-finding-text:"+id, func(gtx layout.Context) layout.Dimensions {
-									l := u.Label(theme.FontUI, theme.TextSize, ink, text)
-									l.MaxLines = 3
-									if widens {
-										return u.CautionBefore(gtx, "repo-finding:"+id, l.Layout)
-									}
-									return l.Layout(gtx)
-								})),
-							}
-							if x.Help != "" {
-								children = append(children, kit.Vspace(3), layout.Rigid(u.Area("repo-finding-help:"+id, u.NoteColour(x.Help, theme.TextDim))))
-							}
-							return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if x.Fix.Kind == repocheck.FixNone {
-								return layout.Dimensions{}
-							}
-							return layout.Inset{Left: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return u.SmallButton(gtx, fix, "btn:repo-fix:"+id, fixLabel, false)
-							})
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if uiview.IsProposedSpace(p.Sp.ID) && !x.OK {
-								return layout.Dimensions{}
-							}
-							if x.OK {
-								if _, fixed := w.repoDone[repoDoneKey(p.Sp.ID, id)]; fixed {
-									return layout.Inset{Left: 10, Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return u.QuietLink(gtx, undo, "btn:repo-undo:"+id, "Undo")
-									})
-								}
-								return layout.Dimensions{}
-							}
-							return layout.Inset{Left: 10, Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return u.QuietLink(gtx, dismiss, "btn:repo-dismiss:"+id, "Not Now")
-							})
-						}),
-					)
-				})
-			}),
-			layout.Rigid(kit.Hline(theme.Border)),
-		)
-	})(gtx)
-}
-
-func (u *SettingsView) repoFindingAsk(gtx layout.Context, p *SpacePage, repo string, x repocheck.Finding) layout.Dimensions {
-	a := RepoFindingAsk(p.Sp.Name, x, uiview.IsProposedSpace(p.Sp.ID))
-	dims, press := layout.Dimensions{}, asksheet.Press{}
-	dims = layout.Inset{Top: 6, Bottom: 6}.Layout(gtx, u.Area("repo-finding:"+x.ID, func(gtx layout.Context) layout.Dimensions {
-		d, pr := u.PageAskSheet(gtx, &a)
-		press = pr
-		return d
-	}))
-	switch press.Kind {
-	case asksheet.PressYes:
-		u.applyRepoFix(p, x)
-	case asksheet.PressNo:
-		u.Sink().Push(core.DismissRepoFinding{Repo: repo, Key: x.Key()})
-		u.noteRepoDone(p, repoDone{finding: x, dismissed: true, repo: repo})
+	body := func(gtx layout.Context) layout.Dimensions {
+		children := []layout.FlexChild{
+			layout.Rigid(u.Area("repo-finding-text:"+id, func(gtx layout.Context) layout.Dimensions {
+				says := u.saidWhole(text, ink)
+				if x.OK {
+					return u.StepBefore(gtx, "repo-finding:"+id, kit.StepDone, says)
+				}
+				if widens {
+					return u.CautionBefore(gtx, "repo-finding:"+id, says)
+				}
+				return says(gtx)
+			})),
+		}
+		if x.Help != "" {
+			children = append(children, kit.Vspace(3), layout.Rigid(u.Area("repo-finding-help:"+id, u.NoteColour(x.Help, theme.TextDim))))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	}
-	return dims
-}
-
-func repoFixAsks(k repocheck.FixKind) bool {
-	switch k {
-	case repocheck.FixAllowPorts, repocheck.FixHostNetwork, repocheck.FixSudo, repocheck.FixWebKit, repocheck.FixUse:
-		return true
+	var buttons []layout.Widget
+	if !x.OK && !uiview.IsProposedSpace(p.Sp.ID) {
+		buttons = append(buttons, u.smallButton(dismiss, "btn:repo-dismiss:"+id, "Not Now"))
 	}
-	return false
+	if x.Fix.Kind != repocheck.FixNone {
+		buttons = append(buttons, u.smallButton(fix, "btn:repo-fix:"+id, fixLabel))
+	}
+	if x.OK {
+		if _, fixed := w.repoDone[repoDoneKey(p.Sp.ID, id)]; fixed {
+			buttons = append(buttons, u.smallButton(undo, "btn:repo-undo:"+id, "Undo"))
+		}
+	}
+	return u.Area("repo-finding:"+id, u.repoRow("repo-finding-file:"+id, label, body, buttons...))(gtx)
 }
 
 func repoFixWidens(k repocheck.FixKind) bool {
@@ -365,24 +335,6 @@ func repoFixWidens(k repocheck.FixKind) bool {
 		return true
 	}
 	return false
-}
-
-func RepoFindingAsk(space string, x repocheck.Finding, proposed bool) asksheet.Ask {
-	label, widens := x.Fix.Label, repoFixWidens(x.Fix.Kind)
-	if widens {
-		label += " for " + space
-	}
-	a := asksheet.Ask{ID: "repo-finding:" + x.ID, Title: x.Text, Caution: widens,
-		No:   asksheet.Button{Label: "Not Now"},
-		Yes:  asksheet.Button{Label: label, Kind: kit.ButtonPrimary},
-		Rows: []asksheet.Row{{ID: "file", Kind: "From", Value: x.File, Mono: true}}}
-	if x.Help != "" {
-		a.Rows = append(a.Rows, asksheet.Row{ID: "means", Kind: "Means", Value: x.Help})
-	}
-	if proposed {
-		a.No = asksheet.Button{}
-	}
-	return a
 }
 
 func (u *SettingsView) applyRepoFix(p *SpacePage, x repocheck.Finding) {
@@ -438,5 +390,5 @@ func (u *SettingsView) applyRepoFix(p *SpacePage, x repocheck.Finding) {
 		f.Sb = x.Fix.Apply(f.Sb)
 		u.noteRepoDone(p, repoDone{finding: x, prev: prev})
 	}
-	w.nextWhat = x.Fix.Label + " for " + p.Sp.Name + ", for " + whoOf(p.D.SaveFor().Project) + " · from " + x.File
+	w.nextWhat = x.Fix.Label + " for " + p.Sp.Name + ", for " + whoOf(p.D.SaveFor().Project) + ", from " + x.File
 }

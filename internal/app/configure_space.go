@@ -142,7 +142,7 @@ func (a *App) checkFolder(ctx context.Context, caller concierge.Caller, raw json
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
-	typed := strings.TrimRight(strings.TrimSpace(args.Path), "/")
+	typed := placeTyped(args.Path)
 	if typed == "" {
 		return nil, errors.New("path is a folder (~/src/shop) or a git link")
 	}
@@ -295,7 +295,7 @@ func (a *App) proposeSpace(ctx context.Context, caller concierge.Caller, t conci
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
-	typed := strings.TrimRight(strings.TrimSpace(args.Folder), "/")
+	typed := placeTyped(args.Folder)
 	why := strings.TrimSpace(args.Why)
 	runsType, ok := sandboxOfRuns(strings.TrimSpace(args.Runs))
 	switch {
@@ -381,8 +381,8 @@ func macSandboxOffThisOS() error {
 }
 
 func (a *App) stageNewSpace(now time.Time, caller concierge.Caller, t concierge.Tool, args spaceArgs, typed, dir string, link bool, dest, repo string, f core.NewSpaceFacts) (any, error) {
-	if sp, ok := a.State.SpaceAtFolder(f.Root, a.expand); ok {
-		return nil, fmt.Errorf("%s is already a space: %s", typed, sp.Name)
+	if err := a.inBentoAlready(typed, f.At()); err != nil {
+		return nil, err
 	}
 	if name := strings.TrimSpace(args.Name); name != "" && a.spaceNamed(name) {
 		return nil, fmt.Errorf("a space is named %s already: give another name", name)
@@ -559,6 +559,8 @@ func (a *App) newSpaceChange(draft core.Space, it settingItem, hasValue bool) (c
 		return core.SettingChange{}, fmt.Errorf("%s: why is required", key)
 	case key == "sandbox.runs-in":
 		return core.SettingChange{}, errors.New("sandbox.runs-in is propose_space's runs")
+	case key == editsKey:
+		return core.SettingChange{}, errors.New(editsKey + " is a row of its own the user ticks: propose_settings with it, once the space is there")
 	}
 	if strings.HasPrefix(key, "sandbox.secrets.") {
 		return core.SettingChange{}, errors.New("a secret is added once the space is there: propose_settings with its key, after the user approved the space")
@@ -594,21 +596,13 @@ func (a *App) executeProposedSpace(now time.Time, it core.ApprovalItem, done row
 				return
 			}
 		}
-		_, err := a.Worktrees.Inspect(dir)
+		at, err := a.folderForSpace(pick.Folder, dir, false)
 		a.post(func() {
-			switch {
-			case errors.Is(err, worktree.ErrMissing):
-				done.onErr(folderMissing(pick.Folder))
-				return
-			case errors.Is(err, worktree.ErrNotFolder):
-				done.onErr(folderIsFile(pick.Folder))
-				return
-			case err != nil:
-				done.onErr(err)
-				return
+			if err == nil {
+				err = a.inBentoAlready(pick.Folder, at.FolderAt)
 			}
-			if sp, ok := a.State.SpaceAtFolder(dir, a.expand); ok {
-				done.onErr(fmt.Errorf("%s is a space already: %s", pick.Folder, sp.Name))
+			if err != nil {
+				done.onErr(err)
 				return
 			}
 			defer a.actAs(by)()

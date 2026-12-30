@@ -16,7 +16,6 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/keytally"
-	"github.com/ThreeDotsLabs/bento/internal/secureinput"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/findview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -95,6 +94,9 @@ func (u *UI) handleKeys(gtx layout.Context) {
 	} else {
 		field, place = u.focusedField(gtx)
 	}
+	if field != nil && place.area == uiview.AreaPane && u.focusArea == uiview.AreaOverview && !u.OverviewInside() {
+		field, place = nil, fieldPlace{}
+	}
 	u.inField = field != nil
 	if field != nil && u.Modal() == "" && place.area != u.focusArea && !u.OverviewInside() {
 		u.focusArea = place.area
@@ -145,7 +147,14 @@ func (u *UI) handleKeys(gtx layout.Context) {
 	u.followMenuUndoClose(gtx.Now)
 	selecting := u.selectionHasKeys(gtx)
 	u.sheetKeys = u.Modal() == "sheet" && field == nil && !u.startSheetOpen() && !u.usageTab.SheetOpen() && u.FocusInTopScope(gtx)
+	modal := u.Modal()
+	windowOver := modal != "" && modal != "sheet"
+	_, open := u.state.ActiveTab()
+	noTab := !open && u.focusArea == uiview.AreaPane && !u.terminalHasKeys()
 	for _, f := range u.chordFilters(km, selecting) {
+		if windowOver && f.Name == key.NameReturn && f.Required == keymap.Shortcut() {
+			continue
+		}
 		if (field != nil || u.DiffEditFocused()) && isArrow(f.Name) {
 			continue
 		}
@@ -158,7 +167,7 @@ func (u *UI) handleKeys(gtx layout.Context) {
 		if (u.EditorFocused() || u.DiffEditFocused()) && leftToField(km, f, textLeaves) {
 			continue
 		}
-		if f.Required == 0 && !keysListKey(km, f) && !menuKeyFilter(km, f) {
+		if f.Required == 0 && !keysListKey(km, f) && !menuKeyFilter(km, f) && !(noTab && isFunctionKey(f.Name)) {
 			f.Focus = &u.rootTag
 		}
 		kf.root = append(kf.root, f)
@@ -326,6 +335,10 @@ func (u *UI) foldSheetForChord(km keymap.Keymap, e key.Event) bool {
 	return u.CloseSheet()
 }
 
+func isFunctionKey(n key.Name) bool {
+	return len(n) >= 2 && n[0] == 'F' && n[1] >= '1' && n[1] <= '9'
+}
+
 var keysListActions = []keymap.Action{keymap.KeyboardShortcuts, keymap.KeyboardShortcutsKey}
 
 func keysListKey(km keymap.Keymap, f key.Filter) bool {
@@ -390,7 +403,7 @@ func (u *UI) chordFilters(km keymap.Keymap, selecting bool) []key.Filter {
 	shadow, allowed := kf.shadow, kf.allowed
 	if u.terminalHasKeys() {
 		for _, info := range keymap.Actions {
-			if info.Scope != keymap.Terminal && !u.keyIsThePrograms(info.ID) {
+			if info.Scope != keymap.Terminal && !u.leftToProgram(km, info.ID) {
 				continue
 			}
 			if c := km.Chord(info.ID); !c.IsZero() {
@@ -697,10 +710,14 @@ func (u *UI) Escape() {
 }
 
 func (u *UI) menuButtonKeys(gtx layout.Context) {
+	u.keysOnSearch, u.keysOnMenu = gtx.Focused(&u.Settings.Find.Ed), false
 	if u.AnyMenuOpen() {
 		return
 	}
 	for _, m := range u.openMenus {
+		if t, _ := m.ButtonTag(); t != nil && m.IsButtonMenu() && gtx.Focused(t) {
+			u.keysOnMenu = true
+		}
 		m.ButtonKeys(gtx, &u.Menus)
 	}
 }
@@ -918,8 +935,11 @@ func (u *UI) countUse(a keymap.Action, way keytally.Way) {
 	if err := u.keys.Use(a, way, u.now); err != nil {
 		u.keysErr = err
 	}
-	if way == keytally.Hand {
+	switch way {
+	case keytally.Hand:
 		u.maybeKeyTip(a)
+	case keytally.Key:
+		u.keyTipKnown(a)
 	}
 }
 
@@ -938,11 +958,21 @@ func (u *UI) KeyTallyErr() error {
 func (u *UI) RunAction(gtx layout.Context, a keymap.Action, how analytics.How) {
 	u.CountAction(a, how)
 	u.actionHow = how
-	u.doAction(gtx, a)
+	if how == analytics.Shortcut && u.quietKey(a) {
+		u.doAction(gtx, a)
+		return
+	}
+	u.doOrSayWhy(gtx, a)
+}
+
+func (u *UI) doOrSayWhy(gtx layout.Context, a keymap.Action) {
+	if !u.refuses(a) {
+		u.doAction(gtx, a)
+	}
 }
 
 func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
-	if u.focusArea == uiview.AreaTerminal && u.Modal() == "" && u.terminalAction(gtx, a) {
+	if u.inTerminalWindow(u.Modal()) && u.terminalAction(gtx, a) {
 		return
 	}
 	if a == keymap.ToggleOverview {
@@ -965,15 +995,9 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 			return
 		}
 		selection := slices.Contains(selectionActions, a) && u.selectionHasKeys(gtx)
-		stays = selection || windowview.OverviewKeeps(a) || u.Overview.KeepsInFiles(&u.WindowView, a) || u.DockKeeps(a)
+		stays = selection || u.overviewStays(a)
 		if !stays {
 			u.CloseOverview()
-		}
-	}
-	if gitChords[a] {
-		if sp, ok := u.ActiveNoGit(); ok {
-			u.sayNoGit(sp)
-			return
 		}
 	}
 	if v, wt, card, ok := u.ShipTabView(); ok && !u.OverviewOpen() && v == core.ShipViewChanges && uiview.ShipTabOpen(card) && u.ShipStepPaneShown(uiview.HomeShip, card) {
@@ -995,25 +1019,11 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 			return
 		}
 	}
-	wt, hasWorktree := u.state.ActiveWorktree()
-	if stays {
-		wt, hasWorktree = u.DockWorktree()
-	}
-	if w, ok := u.Overview.FilesWorktree(&u.WindowView); ok {
-		wt, hasWorktree = w, true
-	}
-	tab, hasTab := u.state.ActiveTab()
-	sp, hasSpace := u.state.Space(u.state.ActiveSpaceID)
-	if stays && u.focusArea == uiview.AreaSpaces {
-		s, w := u.SpacesChosen()
-		sp, hasSpace = core.Space{}, s != nil
-		if s != nil {
-			sp = *s
-		}
-		wt, hasWorktree = core.Worktree{}, w != nil
-		if w != nil {
-			wt = *w
-		}
+	t := u.targetOf(stays)
+	wt, hasWorktree, tab, hasTab, sp, hasSpace := t.wt, t.hasWt, t.tab, t.hasTab, t.sp, t.hasSpace
+	if run, no, its := u.pressOf(a, t); its {
+		u.press(run, no)
+		return
 	}
 	switch a {
 	case keymap.TerminalZoomIn:
@@ -1031,7 +1041,7 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 	case keymap.TerminalPageUp, keymap.TerminalPageDown, keymap.TerminalToTop, keymap.TerminalToBottom:
 		u.Term.ScrollActive(&u.WindowView, a)
 	case keymap.NewSpace:
-		u.OpenNewSpaceSheet()
+		u.newSpaceSheet()
 	case keymap.ShowRemEnvs:
 		u.OpenSettingsAt(uiview.PageRemEnvs)
 	case keymap.ShowRemovedWorktrees:
@@ -1043,23 +1053,17 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 			u.askRemoveRemEnv(h)
 		}
 	case keymap.UpdateRemEnv:
-		if why := u.ActionWhy(a); why != "" {
-			u.notifyRefused(why)
-		} else if h, ok := u.activeRemEnv(); ok && u.remEnvUpdateDue(h) {
+		if h, ok := u.activeRemEnv(); ok && u.remEnvUpdateDue(h) {
 			u.askUpdateRemEnv(h)
 		}
 	case keymap.UpdateRemEnvs:
 		u.offerRemEnvUpdates()
 	case keymap.ChangeRemEnvFolder:
-		if why := u.ActionWhy(a); why != "" {
-			u.notifyRefused(why)
-		} else if h, ok := u.activeRemEnv(); ok && remEnvFolderGrey(h) == "" {
+		if h, ok := u.activeRemEnv(); ok && remEnvFolderGrey(h) == "" {
 			u.OpenRemEnvFolder(h)
 		}
 	case keymap.RemoveRemEnvServer:
-		if why := u.ActionWhy(a); why != "" {
-			u.notifyRefused(why)
-		} else if h, ok := u.activeRemEnv(); ok {
+		if h, ok := u.activeRemEnv(); ok {
 			u.askRemoveRemEnvServer(h)
 		}
 	case keymap.ShowRemEnvConversations:
@@ -1177,6 +1181,10 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 		u.sink.Push(core.OpenUsageTab{})
 	case keymap.WhatsNew:
 		u.sink.Push(core.OpenWhatsNew{})
+	case keymap.InstallBentoCommand:
+		u.askBentoCommand()
+	case keymap.BentoDocs:
+		u.sink.Push(core.OpenDocs{Path: core.DocsHome})
 	case keymap.StartBudgetWhile:
 		u.OpenWhileSheet()
 	case keymap.EndBudgetWhile:
@@ -1291,18 +1299,9 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 			uiview.CopyText(gtx, wt.Path)
 		}
 	case keymap.AgentSleep, keymap.AgentWake:
-		sel := u.SelectedAgents()
-		if len(sel) == 0 {
-			if ag, _, ok := u.ActiveAgent(); ok {
-				sel = []core.Agent{ag}
-			}
-		}
 		var panes []core.ID
-		for _, ag := range sel {
+		for _, ag := range u.agentsActedOn() {
 			panes = append(panes, ag.PaneID)
-		}
-		if len(panes) == 0 {
-			break
 		}
 		if a == keymap.AgentWake {
 			u.sink.Push(core.WakeAgents{PaneIDs: panes})
@@ -1310,11 +1309,7 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 			u.sink.Push(core.SleepAgents{PaneIDs: panes})
 		}
 	case keymap.MarkAgentUnread:
-		if sel := u.SelectedAgents(); len(sel) > 0 {
-			u.MarkUnread(sel)
-		} else if ag, _, ok := u.ActiveAgent(); ok {
-			u.MarkUnread([]core.Agent{ag})
-		}
+		u.MarkUnread(u.agentsActedOn())
 	case keymap.NextBlocked, keymap.PreviousBlocked:
 		if n, ok := u.needNeighbour(a == keymap.NextBlocked); ok {
 			u.CountUse(func(c *reportpb.Usage) { c.Agents.NextThatNeedsYou++ })
@@ -1361,8 +1356,6 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 	case keymap.AgentRestart, keymap.AgentRestartFresh:
 		if ag, _, ok := u.ActiveAgent(); ok {
 			u.Restart([]core.ID{ag.PaneID}, core.PendingRestart{Fresh: a == keymap.AgentRestartFresh})
-		} else {
-			u.notifyRefused(NoAgentInView)
 		}
 	case keymap.EngineStart, keymap.EngineDontStart, keymap.EngineOpen, keymap.EngineInterruptAll, keymap.EngineRestart, keymap.RemEnvTryAgain:
 		if cmd, ok := engineActionCmd(u.state, a, gtx.Now); ok {
@@ -1370,13 +1363,8 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 		}
 	case keymap.AgentsRestart:
 		var panes []core.ID
-		for _, ag := range u.SelectedAgents() {
+		for _, ag := range u.agentsActedOn() {
 			panes = append(panes, ag.PaneID)
-		}
-		if len(panes) == 0 {
-			if ag, _, ok := u.ActiveAgent(); ok {
-				panes = []core.ID{ag.PaneID}
-			}
 		}
 		if len(panes) > 0 {
 			u.Restart(panes, core.PendingRestart{})
@@ -1413,14 +1401,6 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 		if hasWorktree {
 			u.SendPRToAgent(wt)
 		}
-	case keymap.PRToDraft, keymap.PRReady:
-		u.DraftKey(a == keymap.PRReady)
-	case keymap.PRClose, keymap.PRReopen:
-		u.CloseKey(a == keymap.PRReopen)
-	case keymap.PREdit:
-		u.EditKey()
-	case keymap.PRRerunFailed:
-		u.RerunFailedKey()
 	case keymap.HideChangedLines, keymap.ShowChangedLines:
 		u.sink.Push(core.SetChangedLinesShown{Shown: a == keymap.ShowChangedLines})
 	case keymap.RunWorkflow:
@@ -1431,44 +1411,10 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 		if hasWorktree {
 			u.OpenNewIssue(wt)
 		}
-	case keymap.IssueClose:
-		u.IssueKey(core.IssueClose)
-	case keymap.IssueReopen:
-		u.IssueKey(core.IssueReopen)
-	case keymap.IssueEdit:
-		u.IssueKey(core.IssueEdit)
-	case keymap.PRRerequestReview:
-		u.ReRequestKey()
-	case keymap.MoveToAccount:
-		if !u.OpenSelectionAccounts() {
-			u.moveToAccountKey()
-		}
-	case keymap.AgentFork:
-		u.forkKey()
-	case keymap.AgentMovePlace:
-		u.moveKey()
 	case keymap.AddRemote:
 		if hasSpace {
 			u.openAddRemote(sp)
 		}
-	case keymap.AddToGit, keymap.KeepOnDisk, keymap.AddToGitignore, keymap.IgnoreForMe:
-		if hasWorktree {
-			u.commitGitKey(a, wt)
-		}
-	case keymap.Update, keymap.PullBranch, keymap.MergeIntoBase, keymap.FetchMain:
-		if hasSpace && hasWorktree {
-			u.updateKey(a, sp, wt)
-		}
-	case keymap.BringMainHere, keymap.UseMacMainThere:
-		if hasSpace && hasWorktree {
-			u.remEnvMainKey(a, sp, wt)
-		}
-	case keymap.RemoveWhenMerged:
-		if hasSpace && hasWorktree && !wt.Removing {
-			u.removeWhenMergedKey(sp, wt)
-		}
-	case keymap.ShipReword, keymap.ShipUndoCommit:
-		u.ShipCommitKey(a == keymap.ShipUndoCommit)
 	case keymap.Commit:
 		if u.docks.shown(uiview.TwCommit) && u.focusArea == uiview.AreaCommit && gtx.Source.Focused(&u.Commit.Message) {
 			u.toolWindowKey(gtx, uiview.TwCommit)
@@ -1506,7 +1452,11 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 		}
 	case keymap.ShipAsk:
 		if hasWorktree {
-			u.AskToShip(wt)
+			ag, _, _ := u.ActiveAgent()
+			if ag.WorktreeID != wt.ID {
+				ag.ID = ""
+			}
+			u.AskToShip(wt, ag.ID)
 		}
 	case keymap.ShipShow:
 		if hasWorktree {
@@ -1525,12 +1475,8 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 		}
 		u.sink.Push(core.RequestPush{WorktreeID: wt.ID})
 	case keymap.ShowDiff:
-		if v := u.Review(); hasWorktree && shipview.InReview(u.focusArea) && v.TreeShown() {
-			if p := v.Src.Selected(wt); p != "" {
-				u.sink.Push(v.Src.SelectCmd(wt.ID, p, true))
-			}
-		} else if hasWorktree && wt.Changes.Selected != "" {
-			u.sink.Push(core.SelectChange{WorktreeID: wt.ID, Path: wt.Changes.Selected, Open: true})
+		if cmd := u.diffToShow(wt); hasWorktree && cmd != nil {
+			u.sink.Push(cmd)
 		}
 	case keymap.RollbackSelected:
 		if hasWorktree {
@@ -1613,7 +1559,13 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 		if wt, dir, ok := u.pasteTarget(); ok {
 			u.PasteFiles(wt, dir)
 		}
+	case keymap.TerminalCopy, keymap.TerminalPaste, keymap.TerminalSelAll, keymap.TerminalClear, keymap.TerminalFind, keymap.TerminalRerun, keymap.PromptKeys:
+		u.runOnTerminal(gtx, a)
 	case keymap.FindInPage:
+		if _, _, t := u.terminalInPage(); t != nil {
+			u.runOnTerminal(gtx, a)
+			break
+		}
 		if v, ok := u.overviewDiff(); ok {
 			u.openDiffFind(gtx, v)
 			break
@@ -1632,19 +1584,23 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 			u.pendingCopy = t
 		} else if t := u.md.SelectedText(gtx); t != "" {
 			u.pendingCopy = t
+		} else if _, _, t := u.terminalInPage(); t != nil {
+			u.runOnTerminal(gtx, a)
 		} else if _, ok := u.overviewDiff(); ok {
 			u.CopyDiffSelection()
 		} else if st, _, ok := u.ActiveEditor(); ok {
-			u.Code.Copy(&u.CodeView, st)
+			u.Code.CopyShown(&u.CodeView, st)
 		} else if _, ok := u.diffHere(); ok {
 			u.CopyDiffSelection()
 		}
 	case keymap.EditSelectAll:
 		if u.md.SelectAll(gtx) {
+		} else if _, _, t := u.terminalInPage(); t != nil {
+			u.runOnTerminal(gtx, a)
 		} else if v, ok := u.overviewDiff(); ok {
 			v.SelectAll()
 		} else if st, _, ok := u.ActiveEditor(); ok && st.Buf != nil {
-			st.SelectAll()
+			u.Code.SelectAllShown(st)
 		} else if u.md.SelectAllHovered() {
 		} else if v, ok := u.diffHere(); ok {
 			v.SelectAll()
@@ -1659,12 +1615,13 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 		keymap.EditorDuplicate, keymap.EditorDeleteLine, keymap.EditorMoveLineUp, keymap.EditorMoveLineDown,
 		keymap.EditorMoveStmtUp, keymap.EditorMoveStmtDown,
 		keymap.EditorComment, keymap.EditorExtendSel, keymap.EditorShrinkSel, keymap.EditorSelectNext,
+		keymap.EditorCloneCaretUp, keymap.EditorCloneCaretDown, keymap.EditorNextChange, keymap.EditorPrevChange, keymap.EditorRollbackLines, keymap.EditorToggleRendered,
 		keymap.EditorUnselectLast, keymap.EditorSelectAllOcc, keymap.EditorZoomIn, keymap.EditorZoomOut,
 		keymap.EditorZoomReset, keymap.EditorSoftWrap, keymap.EditorCommentLines, keymap.EditorReformat, keymap.EditorReformatFile, keymap.EditorShowDocs,
 		keymap.EditorDeclaration, keymap.EditorImplementation, keymap.EditorUsages, keymap.EditorUsagesInFile,
 		keymap.EditorGotoSymbol, keymap.EditorToggleVim, keymap.EditorVimKeys, keymap.ServerLog, keymap.CodeProblems, keymap.EditorAnnotate,
 		keymap.MarkdownBold, keymap.MarkdownItalic, keymap.MarkdownStrike, keymap.MarkdownCode, keymap.MarkdownLink,
-		keymap.MarkdownTask:
+		keymap.MarkdownTask, keymap.MarkdownCopyPlain:
 		if st, wt, ok := u.ActiveEditor(); ok && st.Buf != nil {
 			u.Code.RunAction(&u.CodeView, gtx, st, wt, a)
 		}
@@ -1765,18 +1722,13 @@ func (u *UI) doAction(gtx layout.Context, a keymap.Action) {
 		u.OpenSettingsWhereItWas()
 	case keymap.CycleAppearance:
 		u.cycleAppearance()
+	case keymap.KeepComputerAwake:
+		on := !u.state.Settings.ComputerAwake.On
+		u.sink.Push(core.SetComputerAwake{On: &on})
 	case keymap.SecureKeyboardEntry:
-		if u.NoSecureInput {
-			u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "No Secure Keyboard Entry here", Body: secureinput.Why, Info: true}})
-			break
-		}
 		u.sink.Push(core.SetSecureKeyboardEntry{On: !u.state.Settings.SecureKeyboardEntry})
 	case keymap.TurnOffSecureInput:
-		if u.state.SecureInput.Held {
-			u.sink.Push(core.TurnOffSecureInput{})
-			break
-		}
-		u.sink.Push(core.AddNotice{Notice: u.noSecureInputToTurnOff()})
+		u.sink.Push(core.TurnOffSecureInput{})
 	default:
 		for i, sa := range keymap.SelectSpaceActions {
 			if sa == a && i < len(u.state.Spaces) {

@@ -31,3 +31,11 @@ func HandInFoot(card core.ApprovalCard) (core.ApprovalItem, bool) {
 }
 
 const FeedbackSignInName = "feedback-sign-in"
+
+type CardSignIn struct {
+	Label, Line string
+	Do          func()
+	Running     bool
+}
+
+const ShipSignInName = "ship-sign-in"

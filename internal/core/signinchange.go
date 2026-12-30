@@ -13,6 +13,7 @@ const (
 	SignInLooked SignInCause = iota
 	SignInAfterPrompt
 	SignInAfterRefusal
+	SignInFromTab
 	SignInFromSheet
 	SignInFromSignOut
 )
@@ -130,12 +131,12 @@ func (a *applier) signedOut(acc Account, c ReportSignIn) {
 	where := a.s.SignInPlaceWords(c.Place)
 	n := Notice{Kind: SignedOutKind, AccountID: acc.ID, SignInPlace: c.Place}
 	if c.Cause == SignInAfterPrompt {
-		n.Title = acc.Name + " was signed out " + where
+		n.Title = acc.SignInName() + " was signed out " + where
 		if p, ok := a.s.paneWords(c.Pane); ok {
 			n.Title += ", with /logout in " + p
 		}
 	} else {
-		n.Title = acc.Name + " isn't signed in any more " + where
+		n.Title = acc.SignInName() + " isn't signed in any more " + where
 	}
 	if k := len(a.s.PanesOnIn(acc.ID, c.Place)); k > 0 {
 		n.Title += " · " + agentsCount(k) + " " + forCount(k, "waits", "wait")
@@ -212,7 +213,7 @@ func (a *applier) keepSignInEmail(c KeepSignInEmail) error {
 	}
 	r, _ := a.s.SignInAt(acc.ID, c.Place)
 	if !r.SignedIn || r.Email == "" {
-		return ValidationError{acc.Name + " isn't signed in " + a.s.SignInPlaceWords(c.Place)}
+		return ValidationError{acc.SignInName() + " isn't signed in " + a.s.SignInPlaceWords(c.Place)}
 	}
 	acc.SignedInAs = r.Email
 	a.putAccount(acc)
@@ -227,7 +228,7 @@ func (a *applier) splitSignIn(c SplitSignIn) error {
 	}
 	r, _ := a.s.SignInAt(acc.ID, c.Place)
 	if !r.SignedIn || r.Email == "" {
-		return ValidationError{acc.Name + " isn't signed in " + a.s.SignInPlaceWords(c.Place)}
+		return ValidationError{acc.SignInName() + " isn't signed in " + a.s.SignInPlaceWords(c.Place)}
 	}
 	if acc.ID == TerminalAccountID(acc.Agent) {
 		return ValidationError{acc.Name + " is what claude on this Mac is signed in to: it has no sign-in to give away"}

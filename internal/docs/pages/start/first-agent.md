@@ -1,47 +1,46 @@
 # Run your first agent in its own worktree
 
-> Add a repository, give an agent one task in a worktree and a sandbox of its own, and answer it when it needs you. Three steps, a few minutes.
+> Add your project, give an agent one task on a branch of its own, and approve the pull request it leads to. Four steps, nothing to set up first.
 
 Page: https://bento.threedots.tech/docs/start/first-agent/
 
-One sentence in Bento becomes a branch, a checkout of its own and an agent working there in a sandbox. Your own checkout stays as you left it.
+Give Bento a short task description and it creates a branch, sets up a separate checkout, and starts an agent there. Your main checkout stays untouched.
 
 ![Bento's window: the Spaces and Agents lists on the left, an agent's terminal beside them, the agent's row marked as working.](/assets/docs/shots/start/first-agent/main-working.webp)
 
-Where the three steps end: an agent at work in its own worktree.
+An agent at work in its own worktree, with its row in the Agents list.
 
 ## What you need {#what-you-need}
 
-* Bento, open, with your agent signed in: [Install Bento](/docs/start/install/).
-* A git repository on your machine, or a link to clone one.
-* On Linux, Docker or Podman running. A Mac needs nothing else.
+* Bento open with your agent signed in: [Install Bento](/docs/start/install/).
+* A git repository on your machine, or a URL to clone one.
+* For the pull request, a sign-in to GitHub or GitLab. Bento uses the one `gh` or `glab` has.
 
 ## Add your repository {#add-your-repository}
 
-![The New Space sheet with a folder typed and Mac sandbox picked under How agents run here.](/assets/docs/shots/start/first-agent/new-space.webp)
+![The screen Which project? with the folders watermill, wild-workouts and three-dots-site, watermill picked, its path in the Folder field over them and the button Create watermill.](/assets/docs/shots/start/first-agent/project-screen.webp)
 
-In **New Space…** you type the folder and pick where its agents run.
+**Which project?** lists the folders where Claude Code, Codex or OpenCode already ran.
 
-1. Press **New Space…** on the start screen.
-2. In **Folder**, type the repository’s path or paste a git link.
-3. Under **How agents run here**, pick **Mac sandbox** macOS only, or **Docker** on Linux.
-4. Press `Return`.
+1. On Bento’s first window, press **Start in My Project**.
+2. Under **Which project?**, pick your repository. If it isn’t listed, press **Choose…** (`Cmd+O`, Ctrl+O on Linux), type its path or paste a git link. The line under the field says what the folder is.
+3. Press `Return` for **Create**, which also names the folder. For a path that isn’t there yet the button says **Make Folder and Create**, and no agent starts in the new, empty folder.
 
 You should see
 
-A balloon says **Added watermill**, with your repository’s name, and `Its agents run in the Mac sandbox.`
+Your repository is in the Spaces list, as a space, and the Concierge says it is ready for its first task. **New Worktree…** there opens the window **Claude Code in a new worktree**, and so does `Cmd+N` (Ctrl+7 on Linux). With another agent it carries that agent’s name. In a folder with no git the button is **New Task…**. There, and in a repository with no commits yet, the first task works in the folder itself.
 
-What each sandbox stops is on [The sandbox](/docs/how-it-works/sandbox/).
+The agent runs on your computer as it does in your terminal, and asks before it edits a file or runs a command. You can [put it in a sandbox](/docs/guides/sandboxes/) later.
+
+From a terminal, `bento .` adds the folder you are in. If your shell doesn’t find `bento` on a Mac, pick **Install the bento Command…** in the bento menu. On a Mac, a folder dropped from Finder on Bento’s window is added the same way; dropped on a worktree’s files, it is copied there.
 
 ## Start an agent on a task {#start-an-agent-on-a-task}
 
-![The sheet Claude Code in a new worktree with a task typed, the branch readme from origin/master under it, and the space, the sandbox and the agent at its foot.](/assets/docs/shots/start/first-agent/new-worktree-task.webp)
+![The window Claude Code in a new worktree over the space watermill: a bar that says the agent works in a new worktree on its own branch and that nothing is pushed until you approve it, an empty field, and under it Fix a small bug, Add a missing test and Explain this project.](/assets/docs/shots/start/first-agent/first-task.webp)
 
-⌘N with the task typed, the branch Bento named for it and the button that starts the agent.
+Under the empty field are three first tasks. A click puts one in the field, where you can change it.
 
-1. Press `Cmd+N` (Ctrl+7 on Linux).
-
-2. Type a small task:
+1. Type a small task, or click one of the three under the field:
 
    PromptCopy
 
@@ -49,38 +48,55 @@ What each sandbox stops is on [The sandbox](/docs/how-it-works/sandbox/).
    Read the README and fix one thing in it that is out of date.
    ```
 
-3. Press `Cmd+Return` (Ctrl+Enter on Linux).
+2. Press `Return` (Enter on Linux) for **Start claude**. The button has your agent’s name.
 
 You should see
 
-A new tab shows the agent’s own screen with your task typed in. The new branch is under your space in the Spaces list.
+A new tab opens with the agent running your task. The new branch appears under your space in the Spaces list.
 
-With a Claude plan, the first start in a sandbox stops at **Sign in to Claude Code for sandboxes on this Mac** (**…on this computer** on Linux). Press **Sign In…** once: every sandbox on this Mac then uses that sign-in.
+For the next task, `Cmd+N` (Ctrl+7 on Linux) opens this window from anywhere.
 
 ## Answer when it needs you {#answer-when-it-needs-you}
 
 ![Bento's window with one agent's row red in the Agents list and the pill Needs you in the status bar.](/assets/docs/shots/start/first-agent/main-blocked.webp)
 
-An agent that waits for you is red in the Agents list and counted in **Needs you**.
+An agent waiting for you is highlighted in red in the Agents list and counted in **Needs you**.
 
-The dot on the agent’s row in the Agents list (`Cmd+2`, Ctrl+2 on Linux) says what it is doing.
+The colored dot next to each agent in the Agents list (`Cmd+2`, Ctrl+2 on Linux) shows its status.
 
-| Dot   | The agent                                                                               |
-| ----- | --------------------------------------------------------------------------------------- |
-| Amber | Works.                                                                                  |
-| Red   | Waits for you: a permission, a question or changes to approve.                          |
-| Green | Finished its turn. The dot is filled until you look at the agent, and an outline after. |
+| Dot   | Status                                                                                                         |
+| ----- | -------------------------------------------------------------------------------------------------------------- |
+| Amber | Working.                                                                                                       |
+| Red   | Waiting for you (a permission prompt, a question, or changes to approve), or stopped before it took your task. |
+| Green | Finished its turn. The dot stays solid until you view the agent, then turns into an outline.                   |
 
-1. Click the red row, or the pill **Needs you** in the status bar.
-2. Answer in the agent’s terminal: press a choice’s digit, or type and press `Return`.
+1. Click the red row, or the **Needs you** pill in the status bar.
+2. Respond in the agent’s terminal: press a number key to pick an option, or type a reply and press `Return`.
 
 You should see
 
-The dot is amber again, and green when the turn ends.
+The dot turns amber while the agent works, then green when it finishes.
+
+## Open the pull request {#open-the-pull-request}
+
+![A bar over the agent's terminal: claude changed 1 file in readme, with the buttons Show Changes and Ask claude for a Pull Request, and under it a line with the message the button sends.](/assets/docs/shots/start/first-agent/turn-bar.webp)
+
+When the turn ends with changes, a bar over the terminal says how many files changed.
+
+1. Press **Show Changes** on the bar and read the diff.
+2. Press **Ask claude for a Pull Request**. The agent writes the commit and the pull request.
+3. Press **Review** on the list of steps it proposes, called a card.
+4. Press `Cmd+Return` (Ctrl+Enter on Linux) to approve.
+
+You should see
+
+Bento commits, pushes and opens the pull request. The tab’s title then names it, such as **#612 is open**.
+
+Nothing leaves your computer before you approve. Without a sign-in, the pull request’s row says `needs a GitHub sign-in`, and **Sign In to GitHub…** is under the card. **Ship…** on the bar drafts the same card without the agent.
 
 ## Where to go next {#where-to-go-next}
 
 * [Review and ship an agent’s change](/docs/use-cases/review-and-ship/)
 * [Work in Bento without the mouse](/docs/start/keyboard/)
+* [Sandboxes and tools](/docs/guides/sandboxes/)
 * [Bring your setup from another editor or tmux](/docs/use-cases/bring-your-setup/)
-* [The sandbox: what agents can and can’t reach](/docs/how-it-works/sandbox/)

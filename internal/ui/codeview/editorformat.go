@@ -396,5 +396,5 @@ func needsWhat(s lang.Status) string {
 	if s.Needs != nil && s.Needs.What != "" {
 		return s.Needs.What
 	}
-	return "what this computer lacks"
+	return "what's missing on this computer"
 }

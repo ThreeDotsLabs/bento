@@ -44,7 +44,7 @@ func (a *App) repoFileOut(sp core.Space) map[string]any {
 		for _, c := range cs {
 			r := fileRowOut{Group: oswords.Say(spacesettings.PromptGroupTitle(spacesettings.PromptGroupOf(c.Key, c.Now, sb), sp.Name, sb)),
 				Setting: said.Marked(c.Label), Key: c.Key, Value: spacesettings.PromptValue(c.Now),
-				Lets: oswords.Say(spacesettings.PromptSub(sp.Name, c, sb, a.newWorktreesOn(sp)))}
+				Lets: oswords.Say(spacesettings.PromptSubIn(sp, cs, c, sb, a.newWorktreesOn(sp)))}
 			if r.Setting == "" {
 				r.Setting = spacesettings.Name(c.Key)
 			}
@@ -139,7 +139,10 @@ func fileReaches(sp core.Space, remote string, old, now []byte, mine bool) strin
 	var parts []string
 	for _, c := range cs {
 		g := spacesettings.PromptGroupTitle(spacesettings.PromptGroupOf(c.Key, c.Now, sb), sp.Name, sb)
-		parts = append(parts, g+": "+spacesettings.Name(c.Key)+" "+spacesettings.PromptValue(c.Now)+" ("+spacesettings.PromptSub(sp.Name, c, sb, remote)+")")
+		parts = append(parts, g+": "+spacesettings.Name(c.Key)+" "+spacesettings.PromptValue(c.Now)+" ("+spacesettings.PromptSubIn(sp, cs, c, sb, remote)+")")
+	}
+	if line := spacesettings.StandingAllowFileLine(sp, old, now, mine); line != "" {
+		parts = append(parts, line)
 	}
 	return oswords.Say(strings.Join(parts, "; "))
 }

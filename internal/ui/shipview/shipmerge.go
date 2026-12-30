@@ -400,7 +400,7 @@ func (u *ShipView) shipReadLine(gtx layout.Context, c *ShipCtx, m shipMergeFacts
 	site := m.host.Words.Site
 	switch {
 	case m.signedOut:
-		text, id, ink, btn, label = "Not signed in to "+site+": what the card read when it was staged is all there is; Approve still runs it", "ship:merge:signed-out", theme.Batch, &ms.signIn, u.signInLabel(c.Wt.ID)
+		text, id, ink, btn, label = "Not signed in to "+site+": what the card read when it was staged is all there is; Approve still runs it", "ship:merge:signed-out", theme.Batch, &ms.signIn, u.SignInLabelOf(c.Wt.ID)
 	case m.status.Err != "" && !m.status.Reading:
 		when := "never read"
 		if !m.status.At.IsZero() {
@@ -558,7 +558,7 @@ func (u *ShipView) prFilesSum(wt core.Worktree, n int, carry bool, cache *prSumC
 		return cache.sum, true
 	}
 	var marks uiview.TreeMarks
-	marks.Read(wt, uiview.FileSource{Number: n, Carry: carry})
+	marks.Read(wt, uiview.FileSource{Number: n, Carry: carry}, nil)
 	s := ShipSummary{Files: len(ch.Files)}
 	unread := map[string]bool{}
 	folded := map[review.Rule]int{}

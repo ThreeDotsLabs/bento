@@ -87,7 +87,7 @@ func (u *UI) wordsStatus(st *codeview.EditorState) string {
 		w.Total, w.Ver, w.Have = total, ver, true
 	}
 	selecting := false
-	if st.Rendered {
+	if st.Rendered && !st.LiveSelection() {
 		sel := ""
 		if st.Doc != nil {
 			sel = st.Doc.MdSelectedText()

@@ -75,6 +75,17 @@ func (u *ShipView) ShipChangesOf(k uiview.HomeKind) *ShipChanges {
 
 func (u *ShipView) shipTreeInOf(c *ShipCtx, sc *ShipChanges) shipTreeIn {
 	in := shipTreeIn{wt: c.Wt, site: u.WordsOf(c.Wt.ID).Site, card: c.Card, callee: c.Callee, changes: c.changes, loaded: c.loaded, commits: c.Card.ShipCommits(), spaces: u.State().Spaces}
+	if it, ok := u.signInStep(c.Card); ok {
+		in.signIn, in.signInTag = it.ID, u.signInTag(it)
+	}
+	if it, ok := c.Card.ItemByRef(core.RefOpenPR); ok && c.Card.Open() && u.Pulls() != nil {
+		if !u.rowAuth(it).Checked {
+			c.St.signInRoom = true
+		}
+		if c.St.signInRoom {
+			in.signInRoom = it.ID
+		}
+	}
 	if c.hasAg {
 		in.agent = c.ag.Edited
 		if !core.IsShipCaller(c.Card.Caller) {
@@ -120,7 +131,7 @@ func (u *ShipView) shipTreeInOf(c *ShipCtx, sc *ShipChanges) shipTreeIn {
 		ins, _ = u.Changes().Insights(c.Wt.ID)
 	}
 	if u.Branches() != nil && len(in.commits) > 0 {
-		branch, _ = u.Branches().BranchInsights(c.Wt.ID)
+		branch, _ = u.Branches().BranchInsights(c.Wt.ID, core.BranchCommitted)
 	}
 	in.hashes = ins.Hashes
 	in.scores = sc.scores.Of(ins.Scores, branch.Scores, c.Card, u.State().Regen[c.Card.ID], u.CardCallee(c.Card))
@@ -189,7 +200,7 @@ func (u *ShipView) shipChangesBody(gtx layout.Context, c *ShipCtx) layout.Dimens
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			if sc.StepSel == shipOriginStep {
 				kit.Fill(gtx, theme.Bg)
-				return u.EmptyHint(gtx, stepNoFilesWords(sc.chosenRow(), sc.Ship.steps, c.Callee, u.WordsOf(c.Wt.ID).Site))
+				return u.EmptyHint(gtx, stepNoFilesWords(sc.chosenRow(), c.Callee))
 			}
 			if sc.StepSel == ShipReplyRow {
 				focus := sc.replyFocus
@@ -426,7 +437,7 @@ func (sc *ShipChanges) layoutFilesPane(u *ShipView, gtx layout.Context, c *ShipC
 				return v.layoutRow(u, gtx, c.Wt, v.Rows[i])
 			})
 		}
-		return u.layoutNoFiles(gtx, stepNoFilesWords(row, sc.Ship.steps, kit.CmpOr(c.Callee, "the agent"), u.WordsOf(c.Wt.ID).Site))
+		return u.layoutNoFiles(gtx, stepNoFilesWords(row, kit.CmpOr(c.Callee, "the agent")))
 	}
 	marks := sc.stepMarks(c)
 	var m stepRowMark
@@ -566,16 +577,15 @@ func (u *ShipView) shipCommitItems(wt core.Worktree, card core.ApprovalCard, cm 
 	return items
 }
 
-func (u *ShipView) ShipCommitKey(undo bool) {
+func (u *ShipView) ShipCommitKey(undo bool) (run func(), no core.Notice) {
 	name, id := "Reword Commit", "ship-reword"
 	if undo {
 		name, id = "Undo Commit", "ship-undo-commit"
 	}
-	say := func(why string) { u.Sink().Push(core.AddNotice{Notice: core.Notice{Title: name, Body: why}}) }
+	say := func(why string) (func(), core.Notice) { return nil, core.Notice{Title: name, Body: why} }
 	view, wt, card, ok := u.ShipTabView()
 	if !ok || !card.Open() {
-		say("Open a worktree's Ship tab: its commits not pushed yet are reworded or undone there")
-		return
+		return say("Open a worktree's Ship tab: its commits not pushed yet are reworded or undone there")
 	}
 	sc := u.ShipChangesOf(uiview.HomeShip)
 	newest, oid := "", ""
@@ -592,21 +602,21 @@ func (u *ShipView) ShipCommitKey(undo bool) {
 	}
 	i := slices.IndexFunc(card.ShipCommits(), func(c core.ShipCommit) bool { return c.OID == oid })
 	if i < 0 {
-		say("Every commit of the ship is on the remote already: a pushed commit is not rewritten")
-		return
+		return say("Every commit of the ship is on the remote already: a pushed commit is not rewritten")
 	}
 	cm := card.ShipCommits()[i]
 	it, ok := menus.Find(u.shipCommitItems(wt, card, cm, newest, sc.Ship.reword), id)
 	if !ok {
-		say(cm.Short + " is on the remote already: a pushed commit is not rewritten")
-		return
+		return say(cm.Short + " is on the remote already: a pushed commit is not rewritten")
 	}
-	if !undo && view != core.ShipViewChanges {
-		if tab, ok := u.State().ActiveTab(); ok {
-			u.SetShipView(u.ShipOf(card.ID), tab.Active().ID, core.ShipViewChanges)
+	return func() {
+		if !undo && view != core.ShipViewChanges {
+			if tab, ok := u.State().ActiveTab(); ok {
+				u.SetShipView(u.ShipOf(card.ID), tab.Active().ID, core.ShipViewChanges)
+			}
 		}
-	}
-	it.Action()
+		it.Action()
+	}, core.Notice{}
 }
 
 func (v *CommitView) shipDraftMenu(u *ShipView, wt core.Worktree, r changeRow) []menus.MenuItem {
@@ -745,6 +755,9 @@ type stepMessage struct {
 
 func (m *stepMessage) sync(u *ShipView, gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem) {
 	msg := it.CommitMessage()
+	if m.step != it.ID && msg == "" && core.IsShipCaller(card.Caller) && card.Open() && u.Modal() == "" {
+		gtx.Execute(key.FocusCmd{Tag: &m.ed})
+	}
 	if m.step != it.ID || (msg != m.text && m.ed.Text() == m.text) {
 		m.step, m.text = it.ID, msg
 		m.ed.SetText(msg)
@@ -771,13 +784,32 @@ func (u *ShipView) shipCommitForm(gtx layout.Context, c *ShipCtx, sc *ShipChange
 	}
 	r := u.RowOf(c.Card, it, true)
 	parts := make([]layout.Widget, 0, len(it.Facts)+3)
+	order := make([]int, 0, len(it.Facts))
 	for i, f := range it.Facts {
+		if f.SecretWaits() {
+			order = append(order, i)
+		}
+	}
+	waits := len(order) > 0
+	for i, f := range it.Facts {
+		if !f.SecretWaits() {
+			order = append(order, i)
+		}
+	}
+	if waits && gtx.Constraints.Max.X < gtx.Dp(shipFormNarrow) {
+		maxH = maxH * 3 / 2
+	}
+	for _, i := range order {
+		f := it.Facts[i]
 		if f.Kind == core.FactHeldBack || f.Kind == core.FactGenerated {
 			continue
 		}
-		i, f := i, f
+		under := unit.Dp(theme.PadSmall)
+		if f.SecretWaits() {
+			under = shipNoticeGap
+		}
 		parts = append(parts, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Bottom: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: under}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return u.shipFact(gtx, c, it, fmt.Sprintf("ship:fact:%s:%d", it.RefOf(), i), f, false)
 			})
 		})
@@ -799,7 +831,7 @@ func (u *ShipView) shipCommitForm(gtx layout.Context, c *ShipCtx, sc *ShipChange
 					}),
 					kit.Vspace(4),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.shipField(gtx, "ship:commit:"+cm.Short+":message", ed, editable, true, 96)
+						return u.messageField(kit.OnPane(gtx), "ship:commit:"+cm.Short+":message", ed, editable, 96)
 					}),
 				)
 			})
@@ -807,12 +839,13 @@ func (u *ShipView) shipCommitForm(gtx layout.Context, c *ShipCtx, sc *ShipChange
 	}
 	if ofStep && c.hasStep && (len(c.step.Step.Files) > 0 || c.step.Step.Message != "") {
 		sc.message.sync(u, gtx, c.Card, c.step)
+		u.TabFollows(&sc.message.ed, shipFootRegion)
 		parts = append(parts, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "Commit message").Layout),
 				kit.Vspace(4),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.shipField(gtx, "ship:message", &sc.message.ed, !c.Wt.Changes.Committing(), true, 120)
+					return u.messageField(kit.OnPane(gtx), "ship:message", &sc.message.ed, !c.Wt.Changes.Committing(), 120)
 				}),
 			)
 		})
@@ -835,6 +868,10 @@ func (u *ShipView) shipCommitForm(gtx layout.Context, c *ShipCtx, sc *ShipChange
 		}),
 	)
 }
+
+const shipNoticeGap unit.Dp = 12
+
+const shipFormNarrow unit.Dp = 320
 
 func shipFormBottom(i, n int) unit.Dp {
 	if i == n-1 {
@@ -924,7 +961,7 @@ func (u *ShipView) shipStepPane(gtx layout.Context, c *ShipCtx, st shipStepRef) 
 	return u.Area("ship:step-view:"+st.it.RefOf(), func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 28, Right: 28, Top: 20, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: kit.TabEdge, Right: kit.TabEdge, Top: 20, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							d := u.StepNumber(gtx, st.n, theme.TextDim)
@@ -944,7 +981,7 @@ func (u *ShipView) shipStepPane(gtx layout.Context, c *ShipCtx, st shipStepRef) 
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				return u.MaterialList(gtx, l, 1, func(gtx layout.Context, _ int) layout.Dimensions {
-					in := layout.Inset{Left: 28, Right: 28, Bottom: 28}
+					in := layout.Inset{Left: kit.TabEdge, Right: kit.TabEdge, Bottom: 28}
 					in.Left += gtx.Metric.PxToDp(indent)
 					return in.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rest...)
@@ -983,4 +1020,11 @@ func (u *ShipView) ShipStepPaneShown(k uiview.HomeKind, card core.ApprovalCard) 
 	}
 	st, ok := shipPicked(card, sc.StepSel)
 	return ok && st.it.Kind != core.KindCommit
+}
+
+func (sc *ShipChanges) MarkForTest() string {
+	if sc == nil {
+		return ""
+	}
+	return fmt.Sprint(sc.StepSel, sc.Ship.cur, sc.at, sc.pending, sc.reword)
 }

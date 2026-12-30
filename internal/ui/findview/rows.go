@@ -32,7 +32,7 @@ func (u *FindView) flatRow(gtx layout.Context, s *Search, i int, row resultRow, 
 	several := s.several()
 	name := u.name(m.Worktree)
 	sel := i == s.List.sel
-	return u.ClickRowBase(gtx, c, rowLabel(s.id, several, name, m), sel, theme.Selected, kit.Colour{}, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
+	return u.ClickRowKeyed(gtx, c, rowLabel(s.id, several, name, m), sel, theme.Popup, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
 		semantic.SelectedOp(sel).Add(gtx.Ops)
 		return layout.Inset{Left: 14, Right: 24}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			most := gtx.Constraints.Max.X * 2 / 5
@@ -40,17 +40,32 @@ func (u *FindView) flatRow(gtx layout.Context, s *Search, i int, row resultRow, 
 			if several {
 				wt = name
 			}
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return u.matchLine(gtx, m)
 				}),
 				kit.Hspace(theme.Pad),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.pathLabel(gtx, wt, path.Dir(m.Path), path.Base(m.Path), fmt.Sprint(m.Line), most)
+					return u.pathLabel(gtx, wt, s.underFolder(path.Dir(m.Path)), path.Base(m.Path), "", most)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Dp(44)
+					return layout.E.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, kit.RowInk(gtx, theme.TextDim), fmt.Sprint(m.Line)).Layout)
 				}),
 			)
 		})
 	})
+}
+
+func (s *Search) underFolder(dir string) string {
+	if len(s.lastQ.Dirs) != 1 {
+		return dir
+	}
+	in := strings.Trim(s.lastQ.Dirs[0], "/")
+	if dir == in {
+		return ""
+	}
+	return strings.TrimPrefix(dir, in+"/")
 }
 
 func (u *FindView) fileRow(gtx layout.Context, s *Search, i int, row resultRow, c *widget.Clickable) layout.Dimensions {
@@ -166,13 +181,12 @@ func (u *FindView) pathLabel(gtx layout.Context, wt, dir, name, line string, mos
 		}
 		return b.String()
 	}
-	lead := ""
+	leadW := 0
 	if wt != "" {
-		lead = wt + " › "
+		leadW = u.widthOf(gtx, theme.FontUI, theme.TextSizeSmall, wt) + u.textWidth(gtx, " › ")
 	}
 	text := rest(dir)
-	full := lead + text
-	if u.textWidth(gtx, full) > most && dir != "" && dir != "." {
+	if leadW+u.textWidth(gtx, text) > most && dir != "" && dir != "." {
 		parts := strings.Split(dir, "/")
 		for k := 1; k <= len(parts); k++ {
 			cut := "…"
@@ -180,7 +194,7 @@ func (u *FindView) pathLabel(gtx layout.Context, wt, dir, name, line string, mos
 				cut = "…/" + strings.Join(parts[k:], "/")
 			}
 			text = rest(cut)
-			if u.textWidth(gtx, lead+text) <= most {
+			if leadW+u.textWidth(gtx, text) <= most {
 				break
 			}
 		}
@@ -190,7 +204,7 @@ func (u *FindView) pathLabel(gtx layout.Context, wt, dir, name, line string, mos
 			if wt == "" {
 				return layout.Dimensions{}
 			}
-			return u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, wt).Layout(gtx)
+			return u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, wt).Layout(gtx)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			s := text

@@ -799,6 +799,7 @@ func (a *applier) applyAccounts(cmd Command) error {
 		default:
 			return NotFoundError{"account", acc.ID}
 		}
+		a.refusedKeyChanged(acc.ID)
 		a.emit(AccountsChanged{})
 		return nil
 	case RemoveAccount:

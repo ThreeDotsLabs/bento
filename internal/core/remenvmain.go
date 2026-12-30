@@ -42,7 +42,7 @@ func RemEnvMainTitle(d RemEnvMainDiff, place string) string {
 		return d.Branch + " on " + place + " is still " + ThisMac + "'s " + d.Branch + " from before it was rewritten."
 	}
 	list := namedList(d)
-	title := d.Branch + " on " + place + " has " + commitsWord(d.Theirs) + " " + ThisMac + "'s " + d.Branch + " lacks"
+	title := d.Branch + " on " + place + " has " + commitsWord(d.Theirs) + " not on " + ThisMac + "'s " + d.Branch
 	if list != "" {
 		title += " (" + list + ")"
 	}
@@ -101,9 +101,9 @@ func RemEnvMainBody(d RemEnvMainDiff, place string) string {
 		if d.Theirs == 1 {
 			them = "it"
 		}
-		return ThisMac + "'s " + d.Branch + " has no commit " + d.Branch + " on " + place + " lacks, so " + BringMainLabel + " moves it forward to " + them + ", with no merge."
+		return ThisMac + "'s " + d.Branch + " has no commits of its own, so " + BringMainLabel + " moves it forward to " + them + ", with no merge."
 	}
-	return ThisMac + "'s " + d.Branch + " has " + commitsWord(d.Ours) + " " + d.Branch + " on " + place + " lacks, so neither can just move forward to the other. " +
+	return ThisMac + "'s " + d.Branch + " has " + commitsWord(d.Ours) + " not on " + place + ", so neither can just move forward to the other. " +
 		UseMacMainLabel(d.Branch) + " " + useMacMainDoes(d, place) + "."
 }
 
@@ -137,9 +137,9 @@ func RemEnvMainNote(d RemEnvMainDiff, place string, mainsRow bool) string {
 		}
 		return d.Branch + " on " + place + " is still " + ThisMac + "'s from before it was rewritten"
 	}
-	has := "has " + commitsWord(d.Theirs) + " " + ThisMac + "'s " + d.Branch + " lacks"
+	has := "has " + commitsWord(d.Theirs) + " not on " + ThisMac + "'s " + d.Branch
 	if !d.OnlyAhead() {
-		has += ", and lacks " + strconv.Itoa(d.Ours) + " of " + ThisMac + "'s"
+		has += ", and is missing " + strconv.Itoa(d.Ours) + " from " + ThisMac
 	}
 	if mainsRow {
 		return place + " · " + has
@@ -148,7 +148,7 @@ func RemEnvMainNote(d RemEnvMainDiff, place string, mainsRow bool) string {
 }
 
 func RemEnvMainBringRefused(branch, place string) string {
-	return branch + " on " + place + " can't be brought to " + ThisMac + ": it and " + ThisMac + "'s " + branch + " each have commits the other lacks. " + UseMacMainLabel(branch) + " is the way on."
+	return branch + " on " + place + " can't be brought to " + ThisMac + ": it and " + ThisMac + "'s " + branch + " each have commits not on the other. " + UseMacMainLabel(branch) + " is the way on."
 }
 
 func RemEnvMainActions(d RemEnvMainDiff, place string, wt ID) []NoticeAction {

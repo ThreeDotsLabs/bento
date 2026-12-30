@@ -74,11 +74,19 @@ func (r *Recorder) startSharing() error {
 	if err != nil {
 		return err
 	}
-	if k.firstNow && r.cfg.SetUpAlready != nil && r.cfg.SetUpAlready() {
+	setUpAlready := k.firstNow && r.cfg.SetUpAlready != nil && r.cfg.SetUpAlready()
+	if k.firstNow && !setUpAlready {
+		if err := r.store().write(timesPullRequestFile, nil); err != nil {
+			return err
+		}
+		k.timesPullRequest = true
+	}
+	if setUpAlready {
 		k.ever = &reportpb.Onboarding{DemoSeconds: proto.Uint32(0), SecondsToFirstWorkingAgent: proto.Uint32(0)}
 	}
 	r.mu.Lock()
 	r.c, r.ever, r.demo, r.id, r.first, r.recent = newCounts(), k.ever, k.demo, k.id, k.first, k.recent
+	r.timesPullRequest = k.timesPullRequest
 	r.launch, r.part, r.started, r.factsGiven = newLaunch(), 1, false, false
 	r.since, r.gone = r.cfg.Now(), &reportpb.Report{}
 	r.mu.Unlock()

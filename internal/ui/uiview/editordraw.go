@@ -6,6 +6,7 @@ type StripAction struct {
 	Id      string
 	Label   string
 	Primary bool
+	Keyed   bool
 	Tip     string
 	Do      func()
 	Of      keymap.Action
@@ -13,5 +14,8 @@ type StripAction struct {
 	Busy    bool
 	Keeps   bool
 	Off     string
+	Beside  string
+	Short   string
+	Goes    keymap.Action
 	Wider   bool
 }

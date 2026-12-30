@@ -18,12 +18,14 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/fswatch"
+	"github.com/ThreeDotsLabs/bento/internal/httppool"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi"
 	"github.com/ThreeDotsLabs/bento/internal/statusline"
 )
 
 func main() {
+	httppool.CheckHealth()
 	if name, ok := remenvserver.IsClipboardShim(os.Args[0]); ok {
 		os.Exit(remenvserver.Clipboard(name, os.Args[1:], os.Stdin, os.Stderr))
 	}

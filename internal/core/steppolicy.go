@@ -82,6 +82,7 @@ var stepPolicy = map[ApprovalKind]StepRule{
 	KindMergeOn:       githubWrite(AreaMerges, false, true),
 
 	KindCommit:         {Class: ClassGit, conciergeAsks: true},
+	KindNewBranch:      {Class: ClassGit, conciergeAsks: true},
 	KindTrackFiles:     {Class: ClassGit},
 	KindUpdateWorktree: {Class: ClassGit},
 

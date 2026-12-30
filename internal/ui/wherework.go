@@ -30,7 +30,7 @@ func (u *UI) factMark(gtx layout.Context, f core.RowFact) layout.Dimensions {
 			d = kit.SmallIconColour(gtx, u.icons.CheckFail, 13, theme.Batch)
 		case f.No:
 			gtx.Constraints.Min.X = gtx.Dp(14)
-			d = u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, "–").Layout(gtx)
+			d = u.StepMarkOn(theme.TextSizeSmall, kit.StepSkipped)(gtx)
 		default:
 			d = kit.SmallIconColour(gtx, u.icons.CheckOK, 13, theme.PROpen)
 		}

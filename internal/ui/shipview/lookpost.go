@@ -160,7 +160,7 @@ func (u *ShipView) lookText(gtx layout.Context, card core.ApprovalCard, it core.
 }
 
 func (u *ShipView) lookTextOnly(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, r *uiview.ApprovalRow, param, id, empty, text string) layout.Dimensions {
-	return u.ClickToEdit(gtx, card, it, r, param, id, true, func(gtx layout.Context) layout.Dimensions {
+	return u.ClickToEdit(gtx, card, it, r, param, id, kit.FieldWords, func(gtx layout.Context) layout.Dimensions {
 		switch {
 		case strings.TrimSpace(text) == "":
 			return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, empty).Layout(gtx)
@@ -175,7 +175,11 @@ func (u *ShipView) lookTextOnly(gtx layout.Context, card core.ApprovalCard, it c
 
 func (u *ShipView) LookPlainText(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, r *uiview.ApprovalRow, param, id string, mono bool) layout.Dimensions {
 	text := it.Param(param)
-	return u.ClickToEdit(gtx, card, it, r, param, id, true, func(gtx layout.Context) layout.Dimensions {
+	holds := kit.FieldWords
+	if mono {
+		holds = kit.FieldCode
+	}
+	return u.ClickToEdit(gtx, card, it, r, param, id, holds, func(gtx layout.Context) layout.Dimensions {
 		face, size, ink := theme.FontUI, theme.TextSize, theme.Text
 		if mono {
 			face, size = theme.FontMono, theme.TextSizeMono
@@ -189,8 +193,8 @@ func (u *ShipView) LookPlainText(gtx layout.Context, card core.ApprovalCard, it 
 	})
 }
 
-func (u *ShipView) ClickToEdit(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, r *uiview.ApprovalRow, param, id string, multi bool, words layout.Widget) layout.Dimensions {
-	ed, editable := u.FieldOf(card, it, r, param, multi)
+func (u *ShipView) ClickToEdit(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, r *uiview.ApprovalRow, param, id string, holds kit.FieldText, words layout.Widget) layout.Dimensions {
+	ed, editable := u.FieldOf(card, it, r, param, true)
 	editable = editable && !it.Off
 	if r.Texts == nil {
 		r.Texts = map[string]*widget.Clickable{}
@@ -212,7 +216,7 @@ func (u *ShipView) ClickToEdit(gtx layout.Context, card core.ApprovalCard, it co
 		}
 	}
 	if r.EditKey == param && editable {
-		return u.shipFieldIn(gtx, id, ed, editable, multi, 160, uiview.AreaConcierge)
+		return u.shipFieldIn(gtx, id, ed, editable, holds, 160, uiview.AreaConcierge)
 	}
 	if !editable {
 		return u.Area(id, words)(gtx)
@@ -277,7 +281,7 @@ func (u *ShipView) reviewBelow(card core.ApprovalCard, it core.ApprovalItem, r *
 		})))
 	}
 	below = append(below, layout.Rigid(u.Area(x.SecID("summary", ""), func(gtx layout.Context) layout.Dimensions {
-		return u.lookText(gtx, card, it, r, "body", id+":body", "No summary — only the verdict and comments will be posted")
+		return u.lookText(gtx, card, it, r, "body", id+":body", "No summary: only the verdict and comments will be posted")
 	})))
 	if newer, ok := it.Newer["body"]; ok && card.Open() {
 		below = append(below, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -363,7 +367,7 @@ func (u *ShipView) lookReviewComment(gtx layout.Context, card core.ApprovalCard,
 	}
 	rows := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.Area(cid+":where", u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, uiview.ReviewWhere(it, i)).Layout)(gtx)
+			return u.Area(cid+":where", uiview.ReviewWhere(u.Kit, it, i))(gtx)
 		}),
 	}
 	if len(code) > 0 {

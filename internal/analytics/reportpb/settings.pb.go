@@ -374,6 +374,7 @@ type MarkdownOpensInSetting int32
 const (
 	MarkdownOpensInSetting_MARKDOWN_OPENS_IN_SETTING_UNSPECIFIED MarkdownOpensInSetting = 0
 	MarkdownOpensInSetting_MARKDOWN_OPENS_IN_SETTING_RENDERED    MarkdownOpensInSetting = 1
+	MarkdownOpensInSetting_MARKDOWN_OPENS_IN_SETTING_LIVE        MarkdownOpensInSetting = 4
 	MarkdownOpensInSetting_MARKDOWN_OPENS_IN_SETTING_SPLIT       MarkdownOpensInSetting = 2
 	MarkdownOpensInSetting_MARKDOWN_OPENS_IN_SETTING_SOURCE      MarkdownOpensInSetting = 3
 )
@@ -382,12 +383,14 @@ var (
 	MarkdownOpensInSetting_name = map[int32]string{
 		0: "MARKDOWN_OPENS_IN_SETTING_UNSPECIFIED",
 		1: "MARKDOWN_OPENS_IN_SETTING_RENDERED",
+		4: "MARKDOWN_OPENS_IN_SETTING_LIVE",
 		2: "MARKDOWN_OPENS_IN_SETTING_SPLIT",
 		3: "MARKDOWN_OPENS_IN_SETTING_SOURCE",
 	}
 	MarkdownOpensInSetting_value = map[string]int32{
 		"MARKDOWN_OPENS_IN_SETTING_UNSPECIFIED": 0,
 		"MARKDOWN_OPENS_IN_SETTING_RENDERED":    1,
+		"MARKDOWN_OPENS_IN_SETTING_LIVE":        4,
 		"MARKDOWN_OPENS_IN_SETTING_SPLIT":       2,
 		"MARKDOWN_OPENS_IN_SETTING_SOURCE":      3,
 	}
@@ -1554,12 +1557,17 @@ func (x *GeneralSettings) GetTabsCloseOnCleanExit() bool {
 }
 
 type AgentsSettings struct {
-	state                protoimpl.MessageState     `protogen:"open.v1"`
-	AgentsSleepAfter     AgentsSleepAfterSetting    `protobuf:"varint,1,opt,name=agents_sleep_after,json=agentsSleepAfter,proto3,enum=bento.reports.v1.AgentsSleepAfterSetting" json:"agents_sleep_after,omitempty"`
-	RestartWorkingAgent  RestartWorkingAgentSetting `protobuf:"varint,2,opt,name=restart_working_agent,json=restartWorkingAgent,proto3,enum=bento.reports.v1.RestartWorkingAgentSetting" json:"restart_working_agent,omitempty"`
-	TabsStopWorkingAgent *bool                      `protobuf:"varint,3,opt,name=tabs_stop_working_agent,json=tabsStopWorkingAgent,proto3,oneof" json:"tabs_stop_working_agent,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	state                     protoimpl.MessageState     `protogen:"open.v1"`
+	AgentsSleepAfter          AgentsSleepAfterSetting    `protobuf:"varint,1,opt,name=agents_sleep_after,json=agentsSleepAfter,proto3,enum=bento.reports.v1.AgentsSleepAfterSetting" json:"agents_sleep_after,omitempty"`
+	RestartWorkingAgent       RestartWorkingAgentSetting `protobuf:"varint,2,opt,name=restart_working_agent,json=restartWorkingAgent,proto3,enum=bento.reports.v1.RestartWorkingAgentSetting" json:"restart_working_agent,omitempty"`
+	TabsStopWorkingAgent      *bool                      `protobuf:"varint,3,opt,name=tabs_stop_working_agent,json=tabsStopWorkingAgent,proto3,oneof" json:"tabs_stop_working_agent,omitempty"`
+	ComputerKeepAwake         *bool                      `protobuf:"varint,4,opt,name=computer_keep_awake,json=computerKeepAwake,proto3,oneof" json:"computer_keep_awake,omitempty"`
+	ComputerAwakeOnBattery    *bool                      `protobuf:"varint,5,opt,name=computer_awake_on_battery,json=computerAwakeOnBattery,proto3,oneof" json:"computer_awake_on_battery,omitempty"`
+	ComputerAwakeLidClosed    *bool                      `protobuf:"varint,6,opt,name=computer_awake_lid_closed,json=computerAwakeLidClosed,proto3,oneof" json:"computer_awake_lid_closed,omitempty"`
+	ComputerAwakeWhileWaiting *bool                      `protobuf:"varint,7,opt,name=computer_awake_while_waiting,json=computerAwakeWhileWaiting,proto3,oneof" json:"computer_awake_while_waiting,omitempty"`
+	ComputerKeepDisplayOn     *bool                      `protobuf:"varint,8,opt,name=computer_keep_display_on,json=computerKeepDisplayOn,proto3,oneof" json:"computer_keep_display_on,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *AgentsSettings) Reset() {
@@ -1608,6 +1616,41 @@ func (x *AgentsSettings) GetRestartWorkingAgent() RestartWorkingAgentSetting {
 func (x *AgentsSettings) GetTabsStopWorkingAgent() bool {
 	if x != nil && x.TabsStopWorkingAgent != nil {
 		return *x.TabsStopWorkingAgent
+	}
+	return false
+}
+
+func (x *AgentsSettings) GetComputerKeepAwake() bool {
+	if x != nil && x.ComputerKeepAwake != nil {
+		return *x.ComputerKeepAwake
+	}
+	return false
+}
+
+func (x *AgentsSettings) GetComputerAwakeOnBattery() bool {
+	if x != nil && x.ComputerAwakeOnBattery != nil {
+		return *x.ComputerAwakeOnBattery
+	}
+	return false
+}
+
+func (x *AgentsSettings) GetComputerAwakeLidClosed() bool {
+	if x != nil && x.ComputerAwakeLidClosed != nil {
+		return *x.ComputerAwakeLidClosed
+	}
+	return false
+}
+
+func (x *AgentsSettings) GetComputerAwakeWhileWaiting() bool {
+	if x != nil && x.ComputerAwakeWhileWaiting != nil {
+		return *x.ComputerAwakeWhileWaiting
+	}
+	return false
+}
+
+func (x *AgentsSettings) GetComputerKeepDisplayOn() bool {
+	if x != nil && x.ComputerKeepDisplayOn != nil {
+		return *x.ComputerKeepDisplayOn
 	}
 	return false
 }
@@ -2846,12 +2889,22 @@ const file_bento_reports_v1_settings_proto_rawDesc = "" +
 	"\x0fGeneralSettings\x12Q\n" +
 	"\x10tabs_close_grace\x18\x01 \x01(\x0e2'.bento.reports.v1.TabsCloseGraceSettingR\x0etabsCloseGrace\x12;\n" +
 	"\x18tabs_close_on_clean_exit\x18\x02 \x01(\bH\x00R\x14tabsCloseOnCleanExit\x88\x01\x01B\x1b\n" +
-	"\x19_tabs_close_on_clean_exitJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\x12agents_sleep_afterR\x15restart_working_agentR\x17tabs_stop_working_agent\"\xa3\x02\n" +
+	"\x19_tabs_close_on_clean_exitJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\x12agents_sleep_afterR\x15restart_working_agentR\x17tabs_stop_working_agent\"\xee\x05\n" +
 	"\x0eAgentsSettings\x12W\n" +
 	"\x12agents_sleep_after\x18\x01 \x01(\x0e2).bento.reports.v1.AgentsSleepAfterSettingR\x10agentsSleepAfter\x12`\n" +
 	"\x15restart_working_agent\x18\x02 \x01(\x0e2,.bento.reports.v1.RestartWorkingAgentSettingR\x13restartWorkingAgent\x12:\n" +
-	"\x17tabs_stop_working_agent\x18\x03 \x01(\bH\x00R\x14tabsStopWorkingAgent\x88\x01\x01B\x1a\n" +
-	"\x18_tabs_stop_working_agent\"\xae\x03\n" +
+	"\x17tabs_stop_working_agent\x18\x03 \x01(\bH\x00R\x14tabsStopWorkingAgent\x88\x01\x01\x123\n" +
+	"\x13computer_keep_awake\x18\x04 \x01(\bH\x01R\x11computerKeepAwake\x88\x01\x01\x12>\n" +
+	"\x19computer_awake_on_battery\x18\x05 \x01(\bH\x02R\x16computerAwakeOnBattery\x88\x01\x01\x12>\n" +
+	"\x19computer_awake_lid_closed\x18\x06 \x01(\bH\x03R\x16computerAwakeLidClosed\x88\x01\x01\x12D\n" +
+	"\x1ccomputer_awake_while_waiting\x18\a \x01(\bH\x04R\x19computerAwakeWhileWaiting\x88\x01\x01\x12<\n" +
+	"\x18computer_keep_display_on\x18\b \x01(\bH\x05R\x15computerKeepDisplayOn\x88\x01\x01B\x1a\n" +
+	"\x18_tabs_stop_working_agentB\x16\n" +
+	"\x14_computer_keep_awakeB\x1c\n" +
+	"\x1a_computer_awake_on_batteryB\x1c\n" +
+	"\x1a_computer_awake_lid_closedB\x1f\n" +
+	"\x1d_computer_awake_while_waitingB\x1b\n" +
+	"\x19_computer_keep_display_on\"\xae\x03\n" +
 	"\x15NotificationsSettings\x124\n" +
 	"\x13notifications_sound\x18\x01 \x01(\bH\x00R\x12notificationsSound\x88\x01\x01\x12=\n" +
 	"\x18notifications_dock_badge\x18\x02 \x01(\bH\x01R\x16notificationsDockBadge\x88\x01\x01\x126\n" +
@@ -3058,10 +3111,11 @@ const file_bento_reports_v1_settings_proto_rawDesc = "" +
 	"\x1dEDITOR_AUTOSAVE_SETTING_DELAY\x10\x02\x12!\n" +
 	"\x1dEDITOR_AUTOSAVE_SETTING_FOCUS\x10\x03\x12\"\n" +
 	"\x1eEDITOR_AUTOSAVE_SETTING_WINDOW\x10\x04\x12\x1f\n" +
-	"\x1bEDITOR_AUTOSAVE_SETTING_OFF\x10\x05*\xb6\x01\n" +
+	"\x1bEDITOR_AUTOSAVE_SETTING_OFF\x10\x05*\xda\x01\n" +
 	"\x16MarkdownOpensInSetting\x12)\n" +
 	"%MARKDOWN_OPENS_IN_SETTING_UNSPECIFIED\x10\x00\x12&\n" +
-	"\"MARKDOWN_OPENS_IN_SETTING_RENDERED\x10\x01\x12#\n" +
+	"\"MARKDOWN_OPENS_IN_SETTING_RENDERED\x10\x01\x12\"\n" +
+	"\x1eMARKDOWN_OPENS_IN_SETTING_LIVE\x10\x04\x12#\n" +
 	"\x1fMARKDOWN_OPENS_IN_SETTING_SPLIT\x10\x02\x12$\n" +
 	" MARKDOWN_OPENS_IN_SETTING_SOURCE\x10\x03*\xb4\x01\n" +
 	"\x16DiffLiveChangesSetting\x12)\n" +

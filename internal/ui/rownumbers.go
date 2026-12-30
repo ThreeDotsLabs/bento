@@ -31,7 +31,7 @@ func (u *UI) RowNumber(id, label string) layout.FlexChild {
 		if label == "" {
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		}
-		return kit.LabelledBox("number:"+id, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, label).Layout)(gtx)
+		return kit.LabelledBox("number:"+id, u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, theme.TextDim), label).Layout)(gtx)
 	})
 }
 

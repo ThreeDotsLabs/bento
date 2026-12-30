@@ -51,8 +51,17 @@ func (u *Usage) newAgentsMark(r AccountRow) layout.FlexChild {
 		if !u.isNewAgentsAccount(r) {
 			return layout.Dimensions{}
 		}
-		return layout.Inset{Left: 8}.Layout(gtx, u.Area("usage-new-agents:"+string(r.Acc.ID),
-			u.Label(theme.FontUI, theme.TextSizeSmall, theme.Accent, newAgentsWord).Layout))
+		return layout.Inset{Left: 8}.Layout(gtx, u.Area("usage-new-agents:"+string(r.Acc.ID), func(gtx layout.Context) layout.Dimensions {
+			return layout.Background{}.Layout(gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					kit.TagFace(gtx, gtx.Constraints.Min, theme.Text)
+					return layout.Dimensions{Size: gtx.Constraints.Min}
+				},
+				func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: 6, Right: 6, Top: 1, Bottom: 1}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, newAgentsWord).Layout)
+				},
+			)
+		}))
 	})
 }
 
@@ -86,7 +95,7 @@ func (u *Usage) newAgentsFoot(gtx layout.Context) layout.Dimensions {
 	keyed := at >= 0 && at == u.PopupList().Selected
 	def, _ := u.State().DefaultAccount(kind)
 	return u.highlighted(gtx, keyed, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: usageSide, Right: usageSide, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, u.Label(theme.FontUI, theme.TextSize, theme.Text, "New agents start on").Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {

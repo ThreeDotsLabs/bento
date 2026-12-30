@@ -15,6 +15,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -142,7 +143,7 @@ func (u *UI) LayoutDemoBar(gtx layout.Context, f DemoFrame) DemoAction {
 					if f.SoundOff {
 						mark = u.icons.SoundOff
 					}
-					return u.ButtonWith(gtx, &u.demo.sound, "btn:demo-sound", kit.ButtonPrimary, kit.ButtonRegular, u.iconLabel(mark, DemoSoundLabel(f.SoundOff)))
+					return u.ButtonWith(gtx, &u.demo.sound, "btn:demo-sound", kit.ButtonPrimary, kit.ButtonRegular, u.iconLabel(mark, DemoSoundLabel(f.SoundOff), ""))
 				}),
 				kit.Hspace(theme.PadSmall),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -590,20 +591,41 @@ func (u *UI) LayoutFirstWindow(gtx layout.Context, plain paint.ImageOp, out time
 		return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(icon),
 			kit.Vspace(theme.Pad*2),
-			layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeDisplay, theme.Text, "bento runs many coding agents for you.").Layout),
-			kit.Vspace(theme.Pad),
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "A short film, narrated, with music.").Layout),
-			kit.Vspace(theme.Pad*2),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.firstSoundChoice(gtx, o) }),
-			kit.Vspace(theme.Pad),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.firstOutputLine(gtx, o) }),
+			layout.Rigid(u.Area("first:sentence", u.Label(theme.FontUIBold, theme.TextSizeDisplay, theme.Text, FirstSentence).Layout)),
 			kit.Vspace(theme.Pad),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.QuietLink(gtx, &u.demo.skip, "btn:skip-demo", "Skip the Demo")
+				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(firstLineWidth))
+				l := u.Label(theme.FontUI, theme.TextSize, theme.TextDim, FirstLine)
+				l.MaxLines, l.Alignment = 0, text.Middle
+				return u.Area("first:line", l.Layout)(gtx)
 			}),
+			kit.Vspace(theme.Pad),
+			layout.Rigid(u.Area("first:film", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, FirstFilmLine).Layout)),
+			kit.Vspace(theme.Pad*2),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.firstDoors(gtx, o) }),
+			kit.Vspace(theme.Pad),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.firstOutputLine(gtx, o) }),
 		)
 	})
 	return act
+}
+
+const (
+	FirstSentence   = "You do the thinking. Stop copying text between tools."
+	FirstLine       = "bento runs coding agents in your project, each on its own branch. The one that needs you comes to you."
+	FirstFilmLine   = "A 3-minute film, narrated, with music."
+	FirstStartLabel = "Start in My Project"
+	firstLineWidth  = 460
+)
+
+func (u *UI) firstDoors(gtx layout.Context, o soundout.Output) layout.Dimensions {
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.firstSoundChoice(gtx, o) }),
+		kit.Hspace(theme.Pad),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.Button(gtx, &u.demo.skip, "btn:start-in-my-project", FirstStartLabel, false)
+		}),
+	)
 }
 
 func (u *UI) firstSoundChoice(gtx layout.Context, o soundout.Output) layout.Dimensions {
@@ -611,14 +633,14 @@ func (u *UI) firstSoundChoice(gtx layout.Context, o soundout.Output) layout.Dime
 		if o.None {
 			return u.DisabledButton(gtx, "btn:watch-with-sound", "Watch with Sound", noOutputWhy)
 		}
-		return u.ButtonWith(gtx, &u.demo.see, "btn:watch-with-sound", kit.ButtonPrimary, kit.ButtonRegular, u.iconLabel(u.icons.SoundOn, "Watch with Sound"))
+		return u.ButtonWith(gtx, &u.demo.see, "btn:watch-with-sound", kit.ButtonPrimary, kit.ButtonRegular, u.iconLabel(u.icons.SoundOn, "Watch with Sound", keymap.Spell("↩")))
 	}
 	muted := func(gtx layout.Context) layout.Dimensions {
-		kind := kit.ButtonPlain
+		kind, chord := kit.ButtonPlain, ""
 		if o.None {
-			kind = kit.ButtonPrimary
+			kind, chord = kit.ButtonPrimary, keymap.Spell("↩")
 		}
-		return u.ButtonWith(gtx, &u.demo.muted, "btn:watch-muted", kind, kit.ButtonRegular, u.iconLabel(u.icons.SoundOff, "Watch Muted"))
+		return u.ButtonWith(gtx, &u.demo.muted, "btn:watch-muted", kind, kit.ButtonRegular, u.iconLabel(u.icons.SoundOff, "Watch Muted", chord))
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(withSound), kit.Hspace(theme.Pad), layout.Rigid(muted))
@@ -647,7 +669,7 @@ func (u *UI) firstOutputLine(gtx layout.Context, o soundout.Output) layout.Dimen
 	})(gtx)
 }
 
-func (u *UI) iconLabel(ic *widget.Icon, label string) func(color.NRGBA) layout.Widget {
+func (u *UI) iconLabel(ic *widget.Icon, label, chord string) func(color.NRGBA) layout.Widget {
 	return func(ink color.NRGBA) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -655,7 +677,7 @@ func (u *UI) iconLabel(ic *widget.Icon, label string) func(color.NRGBA) layout.W
 					return kit.SmallIconColour(gtx, ic, theme.IconInline, ink)
 				}),
 				kit.Hspace(theme.PadSmall),
-				layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, ink, label).Layout),
+				layout.Rigid(chordContent(u, label, chord, kit.ButtonPrimary)(ink)),
 			)
 		}
 	}

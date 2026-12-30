@@ -39,6 +39,7 @@ type PermsPage struct {
 	Filter             widget.Editor
 	Chip               PermChip
 	Chips              [PermChips]widget.Clickable
+	AllTools           map[string]bool
 	Who                widget.Enum
 	WhoW               int
 	Touched            string
@@ -153,19 +154,20 @@ type PermAct uint8
 type PermElemKind uint8
 
 type PermElem struct {
-	Kind   PermElemKind
-	Id     string
-	Text   string
-	Sub    string
-	Group  int
-	Tool   int
-	Server string
-	Grant  core.Standing
-	State  PermState
-	Top    unit.Dp
-	Amber  bool
-	Head   bool
-	Kinds  []core.ApprovalKind
+	Kind     PermElemKind
+	Id       string
+	Text     string
+	Sub      string
+	Group    int
+	Tool     int
+	Server   string
+	SubWords bool
+	Grant    core.Standing
+	State    PermState
+	Top      unit.Dp
+	Amber    bool
+	Head     bool
+	Kinds    []core.ApprovalKind
 }
 
 type PermsSeen struct {

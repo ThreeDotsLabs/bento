@@ -305,7 +305,7 @@ var KeyPaths = []string{
 	"agent.command", "agent.dir", "agent.effort", "run", "run-name", "account", "accounts.*",
 	"icon", "colour",
 	"sandbox.runs-in", "sandbox.network", "sandbox.except", "sandbox.ports",
-	"sandbox.docker", "sandbox.allow-sudo", "sandbox.git", "sandbox.worktrees",
+	"sandbox.docker", "sandbox.allow-sudo", "sandbox.edits-and-commands", "sandbox.git", "sandbox.worktrees",
 	"sandbox.home", "sandbox.skills", "sandbox.tools", "sandbox.other-spaces.*",
 	"sandbox.image.dockerfile", "sandbox.image.context", "sandbox.image.tag",
 	"sandbox.image.user", "sandbox.image.own-claude", "sandbox.image.args.*",

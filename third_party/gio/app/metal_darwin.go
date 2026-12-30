@@ -225,6 +225,28 @@ func Shown(n uint64) ([]float64, uint64) {
 	return ts, end
 }
 
+// ShownLately is when the window's last n frames were shown on the
+// display, oldest first, each in seconds before now, -1 for a frame never
+// shown (bento, a freeze report's). A frame still on its way is not in it.
+func ShownLately(n int) []float64 {
+	end := uint64(C.gio_shownCount())
+	start := uint64(0)
+	if end > uint64(n) {
+		start = end - uint64(n)
+	}
+	now := float64(C.CACurrentMediaTime())
+	out := make([]float64, 0, end-start)
+	for i := start; i < end; i++ {
+		at := float64(C.gio_shownAt(C.ulong(i)))
+		if at == 0 {
+			out = append(out, -1)
+			continue
+		}
+		out = append(out, now-at)
+	}
+	return out
+}
+
 // presentAt is when the frame being drawn is to be shown, in host
 // seconds, 0 for as soon as it is drawn (bento, SetPaced); set and read
 // on the main thread.

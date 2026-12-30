@@ -45,20 +45,19 @@ func (u *UI) remEnvMainRowOf(sp core.Space, active core.Worktree) (core.Worktree
 	return core.Worktree{}, false
 }
 
-func (u *UI) remEnvMainKey(a keymap.Action, sp core.Space, active core.Worktree) {
+func (u *UI) remEnvMainKey(a keymap.Action, sp core.Space, active core.Worktree) (run func(), no core.Notice) {
 	id, name := "remenv-main-bring", "Bring Main from the Remote Environment to This Mac"
 	if a == keymap.UseMacMainThere {
 		id, name = "remenv-main-use", "Use This Mac's Main on the Remote Environment"
 	}
 	wt, ok := u.remEnvMainRowOf(sp, active)
 	if !ok {
-		u.pressEntry(nil, id, name, "main differs from This Mac's on no remote environment of "+sp.Name)
-		return
+		return pressEntry(nil, id, name, "main differs from This Mac's on no remote environment of "+sp.Name)
 	}
 	branch := "main"
 	if d, _, ok := u.state.RemEnvMainRow(wt.ID); ok && d.Branch != "" {
 		branch = d.Branch
 	}
 	why := core.RemEnvMainBringRefused(branch, u.state.MachineName(wt.RemEnv))
-	u.pressEntry(u.remEnvMainItems(wt), id, name, why)
+	return pressEntry(u.remEnvMainItems(wt), id, name, why)
 }

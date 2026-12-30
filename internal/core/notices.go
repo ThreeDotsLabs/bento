@@ -5,7 +5,7 @@ func sameNotice(a, b Notice) bool {
 		return false
 	}
 	return a.Title == b.Title && a.Body == b.Body && a.Ends == b.Ends && a.Info == b.Info && a.Line == b.Line &&
-		a.Kind == b.Kind && a.WorktreeID == b.WorktreeID && a.SpaceID == b.SpaceID
+		a.Kind == b.Kind && a.WorktreeID == b.WorktreeID && a.SpaceID == b.SpaceID && a.Suggestion == b.Suggestion
 }
 
 const RemEnvSetupKind = "remote-environment-setup"

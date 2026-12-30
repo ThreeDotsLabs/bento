@@ -39,6 +39,7 @@ type TldrIn struct {
 	Allowed            func(key string) bool
 	Others             []TldrOther
 	Home               string
+	RemEnvs            []string
 }
 
 type TldrOther struct{ Name, Path string }
@@ -60,6 +61,13 @@ func ReadTldr(in TldrIn) Tldr {
 		asks("Run commands "+agent+" asks about", agent+"'s own permission prompts", "agent.command")
 	} else {
 		can("Edit files in its worktree", "", "")
+		if sandbox.EditsAllowed(sb) {
+			where := "in this sandbox only"
+			if len(in.RemEnvs) > 0 {
+				where = "in this sandbox and in Docker on " + core.AndList(in.RemEnvs)
+			}
+			can("Edit files and run commands without asking you", "Claude Code, Codex and OpenCode, "+where, EditsKey)
+		}
 		in.git(can, asks, cant)
 		in.network(can, cant)
 		cant("See outside its worktree", "your home folder, ~/.ssh, Keychain", "sandbox.folders.*")

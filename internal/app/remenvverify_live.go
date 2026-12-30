@@ -94,7 +94,7 @@ func (a *App) runRemEnvVerify(h core.RemEnv, spec remenv.AgentSpec, pkgs []strin
 		defer cancel()
 		var checks []remenv.IsolationCheck
 		err := func() error {
-			api, release, err := a.remEnvAPI(h)
+			api, release, err := a.remEnvAPIAsked(h)
 			if err != nil {
 				return err
 			}

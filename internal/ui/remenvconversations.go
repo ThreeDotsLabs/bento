@@ -3,6 +3,7 @@ package ui
 import (
 	"cmp"
 	"image"
+	"slices"
 	"strings"
 
 	"gioui.org/gesture"
@@ -33,6 +34,9 @@ type remEnvConvs struct {
 	at                       map[string]int
 	left                     core.ID
 	said                     string
+	find                     widget.Editor
+	only                     bool
+	shown                    core.RemEnvConversations
 	key                      uint64
 	b                        *settingsview.PageRows
 	lo, hi                   int
@@ -96,6 +100,8 @@ func (u *UI) OpenRemEnvConversations(h core.RemEnv) {
 	u.OpenSettingsAt(uiview.PageRemEnvs)
 	s := &u.remEnvSet
 	s.shown, s.conv.of, s.conv.said = h.ID, h.ID, ""
+	s.conv.find.SetText("")
+	s.conv.only = false
 	u.ScrollPageTop(uiview.PageRemEnvs)
 	if u.remEnvSrc != nil {
 		s.conv.readFor = h.ID
@@ -106,9 +112,9 @@ func (u *UI) OpenRemEnvConversations(h core.RemEnv) {
 func convCountWords(l core.RemEnvConversations, read bool, name string) string {
 	switch {
 	case !read || l.Reading:
-		return "listing…"
+		return "Listing…"
 	case l.Err != "":
-		return "can't be listed now"
+		return "Can't be listed now"
 	}
 	return core.Thousands(len(l.Rows)) + " on " + name
 }
@@ -116,18 +122,15 @@ func convCountWords(l core.RemEnvConversations, read bool, name string) string {
 func (u *UI) remEnvConversationsRow(b *settingsview.PageRows, h core.RemEnv) {
 	s := &u.remEnvSet
 	l, read := u.remEnvSrc.RemEnvConversations(h.ID)
-	b.Row(settingsview.LookRow{ID: "remenv-page:conversations", Label: "Conversations", Control: func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(u.words("remenv-page:conversations-words", convCountWords(l, read, h.Name))),
-			kit.Hspace(8),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if s.away != "" {
-					return u.DisabledRowButton(gtx, "btn:remenv-conversations", "Show…", s.away)
-				}
-				return u.RowButton(gtx, &s.convShow, "btn:remenv-conversations", "Show…")
-			}),
-		)
-	}}, "Conversations stored on "+h.Name+". Remove bento's Server copies them to This Mac before deleting them there.")
+	b.Row(settingsview.LookRow{ID: "remenv-page:conversations", Label: "Conversations", Control: besides(
+		u.words("remenv-page:conversations-words", convCountWords(l, read, h.Name)),
+		func(gtx layout.Context) layout.Dimensions {
+			if s.away != "" {
+				return u.DisabledRowButton(gtx, "btn:remenv-conversations", "Show…", s.away)
+			}
+			return u.RowButton(gtx, &s.convShow, "btn:remenv-conversations", "Show…")
+		}),
+	}, "Conversations stored on "+h.Name+". Remove bento's Server copies them to This Mac before deleting them there.")
 }
 
 func (u *UI) remEnvConvShown() (core.RemEnv, bool) {
@@ -198,6 +201,8 @@ func (u *UI) remEnvConversationsEvents(gtx layout.Context, h core.RemEnv) {
 		u.remEnvSrc.RefreshRemEnvConversations(h.ID)
 	}
 	l, _ := u.remEnvSrc.RemEnvConversations(h.ID)
+	l = s.pass(l)
+	s.shown = l
 	for _, r := range l.Rows {
 		c := s.rows[r.Session]
 		if c != nil && clicked(gtx, c) && u.openConv(h, r) {
@@ -205,6 +210,34 @@ func (u *UI) remEnvConversationsEvents(gtx layout.Context, h core.RemEnv) {
 		}
 	}
 	u.convKeys(gtx, h, l)
+}
+
+func (s *remEnvConvs) finding() bool { return s.only || strings.TrimSpace(s.find.Text()) != "" }
+
+func (s *remEnvConvs) pass(l core.RemEnvConversations) core.RemEnvConversations {
+	if !s.finding() {
+		return l
+	}
+	words := strings.Fields(strings.ToLower(s.find.Text()))
+	rows := make([]core.RemEnvConversation, 0, len(l.Rows))
+	for _, r := range l.Rows {
+		if s.only && !convOnlyThere(r) {
+			continue
+		}
+		text := strings.ToLower(r.Title + " " + r.Worktree + " " + r.Kind.Name())
+		if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) }) {
+			rows = append(rows, r)
+		}
+	}
+	l.Rows = rows
+	return l
+}
+
+func convOnlyThere(r core.RemEnvConversation) bool {
+	if r.Copy != nil {
+		return r.Copy.Differs()
+	}
+	return r.Uncopyable != ""
 }
 
 func clicked(gtx layout.Context, c *gesture.Click) bool {
@@ -362,44 +395,28 @@ func (u *UI) cancelLeftServerAsk() {
 	}
 }
 
-func (u *UI) serverAskStrip(h core.RemEnv, q core.ServerRemoveAsk, again int) layout.Widget {
+func (u *UI) serverAskStrip(h core.RemEnv, q core.ServerRemoveAsk, again int) kit.Notice {
 	s := &u.remEnvSet.conv
 	ask := serverRemoveAsk(q, nil)
 	grey := u.serverAskStripGrey(h)
-	line := grey
-	if line == "" && again > 0 {
-		line = againWords(again, h.Name)
+	line := ""
+	switch {
+	case grey != "":
+		line = u.lineSentence(grey)
+	case again > 0:
+		line = againWords(again, h.Name) + "."
 	}
-	return func(gtx layout.Context) layout.Dimensions {
-		m := op.Record(gtx.Ops)
-		dims := layout.UniformInset(12).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					rows := []layout.FlexChild{layout.Rigid(u.Area("remenv-strip:title", u.wrapText(theme.FontUIBold, theme.TextSize, theme.Text, ask.Title)))}
-					if line != "" {
-						rows = append(rows, kit.Vspace(4), layout.Rigid(u.dimPara("remenv-strip:line", line)))
-					}
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
-				}),
-				kit.Hspace(12),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.RowButton(gtx, &s.stripCancel, "btn:remenv-strip-cancel", cmp.Or(ask.Cancel, "Cancel"))
-				}),
-				kit.Hspace(8),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if grey != "" {
-						return u.DisabledRowButton(gtx, "btn:remenv-strip-remove", ask.Action+"…", u.lineSentence(grey))
-					}
-					return u.RowDangerButton(gtx, &s.stripRemove, "btn:remenv-strip-remove", ask.Action+"…")
-				}),
-			)
-		})
-		call := m.Stop()
-		size := image.Pt(max(dims.Size.X, gtx.Constraints.Min.X), dims.Size.Y)
-		kit.NoticeFace(gtx, size, theme.Caution)
-		call.Add(gtx.Ops)
-		return layout.Dimensions{Size: size}
-	}
+	return kit.Notice{ID: "remenv-strip", Kind: kit.NoticeWaits, Title: ask.Title, Text: line, Actions: settingsview.Actions(
+		func(gtx layout.Context) layout.Dimensions {
+			return u.RowButton(gtx, &s.stripCancel, "btn:remenv-strip-cancel", cmp.Or(ask.Cancel, "Cancel"))
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			if grey != "" {
+				return u.DisabledRowButton(gtx, "btn:remenv-strip-remove", ask.Action+"…", u.lineSentence(grey))
+			}
+			return u.RowRemoveButton(gtx, &s.stripRemove, "btn:remenv-strip-remove", ask.Action+"…")
+		},
+	)}
 }
 
 func (u *UI) remEnvConversationsPage(gtx layout.Context, h core.RemEnv) layout.Dimensions {
@@ -408,12 +425,13 @@ func (u *UI) remEnvConversationsPage(gtx layout.Context, h core.RemEnv) layout.D
 	if s.of != h.ID {
 		return u.remEnvPage(gtx, h)
 	}
-	l, read := u.remEnvSrc.RemEnvConversations(h.ID)
+	all, read := u.remEnvSrc.RemEnvConversations(h.ID)
+	l := s.shown
 	q, asked := u.serverAskOf(h.ID)
-	if k := u.convKey(h, l, read, q, asked); s.b == nil || k != s.key {
+	if k := u.convKey(h, l, read, q, asked) ^ uint64(len(all.Rows))<<1; s.b == nil || k != s.key {
 		s.key = k
 		s.b = u.NewRows(uiview.PageRemEnvs)
-		u.remEnvConversationsRows(s.b, h, l, read, q, asked)
+		u.remEnvConversationsRows(s.b, h, all, l, read, q, asked)
 	}
 	s.lo, s.hi = -1, -1
 	dims := u.LayoutRows(gtx, s.b)
@@ -421,54 +439,104 @@ func (u *UI) remEnvConversationsPage(gtx layout.Context, h core.RemEnv) layout.D
 	return dims
 }
 
-func (u *UI) remEnvConversationsRows(b *settingsview.PageRows, h core.RemEnv, l core.RemEnvConversations, read bool, q core.ServerRemoveAsk, asked bool) {
+func (u *UI) remEnvConversationsRows(b *settingsview.PageRows, h core.RemEnv, all, shown core.RemEnvConversations, read bool, q core.ServerRemoveAsk, asked bool) {
 	s := &u.remEnvSet.conv
 	if asked {
-		b.Widget(0, u.serverAskStrip(h, q, l.Again))
+		b.Notice(u.serverAskStrip(h, q, all.Again))
+	}
+	if all.Err != "" {
+		reading := all.Reading
+		b.Notice(kit.Notice{ID: "remenv-conversations:down", Kind: kit.NoticeBad, Title: convDownWords(h.Name) + ".", Raw: all.Err, Actions: func(gtx layout.Context) layout.Dimensions {
+			if reading {
+				return u.DisabledRowButton(gtx, "btn:remenv-conversations-again", "Try Again", "bento is listing them again.")
+			}
+			return u.RowPrimaryButton(gtx, &s.again, "btn:remenv-conversations-again", "Try Again")
+		}})
+		return
 	}
 	if s.said != "" {
 		b.Note(s.said)
 	}
-	if l.Older {
+	if all.Older {
 		b.Note(core.OlderListWords(h.Name, u.updateButtonWords(h)))
 	}
-	if l.Err == "" && len(l.Rows) > 0 {
-		resumes := "its own agent resumes it"
-		if k := l.Kinds(); k != "" {
-			resumes = k + " resumes it"
-		}
-		b.Note("Click a row to open it in an agent tab on " + h.Name + ": " + resumes + " there.")
-	}
-	b.Group("remenv-conversations", "On "+h.Name, u.words("remenv-conversations:count", convCountWords(l, read, h.Name)))
-	switch {
-	case l.Err != "":
-		reading := l.Reading
-		b.Row(settingsview.LookRow{ID: "remenv-conversations:down", Label: convDownWords(h.Name), Line: l.Err, Control: func(gtx layout.Context) layout.Dimensions {
-			if reading {
-				return u.DisabledRowButton(gtx, "btn:remenv-conversations-again", "Try Again", "bento is listing them again.")
-			}
-			return u.RowButton(gtx, &s.again, "btn:remenv-conversations-again", "Try Again")
-		}}, convDownWords(h.Name))
-		return
-	case !read || l.Reading && len(l.Rows) == 0:
+	if !read || all.Reading && len(all.Rows) == 0 {
 		b.Row(settingsview.LookRow{ID: "remenv-conversations:reading", Label: "Listing the conversations on " + h.Name + "…"}, "")
 		return
-	case len(l.Rows) == 0:
+	}
+	if len(all.Rows) == 0 {
 		b.Row(settingsview.LookRow{ID: "remenv-conversations:none", Label: "No conversations on " + h.Name}, "No conversations on "+h.Name)
+		return
+	}
+	resumes := "its own agent"
+	if k := all.Kinds(); k != "" {
+		resumes = k
+	}
+	b.OnPage(12, u.NoteColour("Press one to open it in an agent tab on "+h.Name+", where "+resumes+" resumes it.", theme.TextDim))
+	b.Place("remenv-conversations")
+	b.OnPage(4, u.convFindBar(h, all, shown, read))
+	if len(shown.Rows) == 0 {
+		none := "No conversation here has those words."
+		if strings.TrimSpace(s.find.Text()) == "" {
+			none = "Removing bento's server from " + h.Name + " would lose none of them."
+		}
+		b.Note(none)
 		return
 	}
 	if s.at == nil {
 		s.at = map[string]int{}
 	}
 	clear(s.at)
-	for i, r := range l.Rows {
+	day := ""
+	for i, r := range shown.Rows {
+		if d := dayLabel(u.now, r.Written); d != day {
+			day = d
+			b.Group("remenv-conversations:"+d, d, nil)
+		}
 		s.at[r.Session] = b.Len()
 		b.InGroup(u.convRow(s.row(r.Session), r, h, i))
 	}
 }
 
+func (u *UI) convFindBar(h core.RemEnv, all, shown core.RemEnvConversations, read bool) layout.Widget {
+	s := &u.remEnvSet.conv
+	only := 0
+	for _, r := range all.Rows {
+		if convOnlyThere(r) {
+			only++
+		}
+	}
+	count := convCountWords(all, read, h.Name)
+	if s.finding() {
+		count = core.Thousands(len(shown.Rows)) + " of " + count
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		s.find.SingleLine = true
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(u.SizedEditor("field:remenv-conversations-find", &s.find, "Search", 240, kit.FieldWords)),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if only == 0 && !s.only {
+					return layout.Dimensions{}
+				}
+				on := 0
+				if s.only {
+					on = 1
+				}
+				return layout.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.LookTrack(gtx, "remenv-conversations-show", []string{"all", "only"}, []string{"All", "Only There, " + core.Thousands(only)}, on, kit.ArrowChooses, func(i int) {
+						s.only = i == 1
+						gtx.Execute(op.InvalidateCmd{})
+					})
+				})
+			}),
+			layout.Flexed(1, layout.Spacer{}.Layout),
+			layout.Rigid(u.words("remenv-conversations:count", count)),
+		)
+	}
+}
+
 func (u *UI) convRowLine(r core.RemEnvConversation) string {
-	return joinDots(r.Kind.Name(), cmp.Or(r.Worktree, "a worktree this Mac has no record of"), core.SizeWords(r.Size), cmp.Or(uiview.Ago(u.now, r.Written), "just now"))
+	return r.Kind.Name() + " in " + cmp.Or(r.Worktree, "a worktree this Mac has no record of") + ", " + core.SizeWords(r.Size)
 }
 
 func convTag(r core.RemEnvConversation, place string) (tag string, warn bool) {
@@ -498,47 +566,30 @@ func (u *UI) convRow(c *gesture.Click, r core.RemEnvConversation, h core.RemEnv,
 	if r.NoOpen == "" {
 		id = "btn:remenv-conv:" + r.Session
 	}
-	title := codeview.TruncateRunes(r.Title, convTitleRunes)
-	line := u.convRowLine(r)
 	tag, warn := convTag(r, h.Name)
-	stay := convStayWords(r, h)
-	ink, tagInk := theme.Text, theme.TextDim
+	when := core.ClockOf(r.Written)
+	if r.Written.IsZero() {
+		when = ""
+	}
+	t := settingsview.Thing{ID: "remenv-conversation:" + r.Session, Tile: u.SettingsView.Monogram(r.Kind.Name()), Name: codeview.TruncateRunes(r.Title, convTitleRunes), Beside: u.convRowLine(r),
+		State: when, Ink: settingsview.StateFine()}
+	if warn {
+		t.State, t.StateUnder, t.Ink = uiview.UpperFirst(tag), when, settingsview.StateWaits()
+		if r.Asked {
+			t.Ink = settingsview.StateBad()
+		}
+	}
+	if stay := convStayWords(r, h); stay != "" {
+		t.Line = stay
+	}
 	if r.NoOpen != "" {
-		ink = theme.TextFaint
+		t.Grey = strings.TrimSpace(t.Line + " " + u.lineSentence(r.NoOpen, r.Worktree))
+	} else {
+		t.Actions = func(gtx layout.Context) layout.Dimensions {
+			return kit.SmallIconColour(gtx, u.icons.Collapsed, 14, theme.TextDim)
+		}
 	}
-	if r.Asked && warn {
-		tagInk = theme.Danger
-	}
-	face := func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: 9, Bottom: 9, Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			rows := []layout.FlexChild{
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							l := u.Label(theme.FontUI, theme.TextSize, ink, title)
-							l.MaxLines = 1
-							return kit.LabelledBox(id+":title", l.Layout)(gtx)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if tag == "" {
-								return layout.Dimensions{}
-							}
-							return layout.Inset{Left: 12}.Layout(gtx, kit.LabelledBox(id+":tag", u.Label(theme.FontUI, theme.TextSizeNote, tagInk, tag).Layout))
-						}),
-					)
-				}),
-				kit.Vspace(2),
-				layout.Rigid(kit.LabelledBox(id+":line", u.NoteColour(line, theme.TextDim))),
-			}
-			if stay != "" {
-				rows = append(rows, kit.Vspace(2), layout.Rigid(kit.LabelledBox(id+":stay", u.NoteColour(stay, theme.TextDim))))
-			}
-			if r.NoOpen != "" {
-				rows = append(rows, kit.Vspace(2), layout.Rigid(kit.LabelledBox(id+":why", u.NoteColour(u.lineSentence(r.NoOpen, r.Worktree), theme.TextDim))))
-			}
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
-		})
-	}
+	face := func(gtx layout.Context) layout.Dimensions { return u.ThingView(gtx, t) }
 	keys := &u.remEnvSet.conv.keys
 	return func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -549,10 +600,10 @@ func (u *UI) convRow(c *gesture.Click, r core.RemEnvConversation, h core.RemEnv,
 		call := m.Stop()
 		switch {
 		case keyed:
-			kit.FillRect(gtx, dims.Size, theme.Selected)
+			kit.GroupRowFace(gtx, dims.Size, kit.GroupChosenFill(true))
 			u.RowFilled()
 		case r.NoOpen == "" && c.Hovered():
-			kit.FillRect(gtx, dims.Size, theme.Hover)
+			kit.GroupRowFace(gtx, dims.Size, kit.GroupRowOver(false))
 		}
 		if r.Asked {
 			kit.FillRectAt(gtx, image.Rect(0, gtx.Dp(6), gtx.Dp(3), dims.Size.Y-gtx.Dp(6)), theme.Danger)
@@ -606,6 +657,8 @@ func (u *UI) convKey(h core.RemEnv, l core.RemEnvConversations, read bool, q cor
 	flag(asked)
 	str(string(q.ID))
 	str(u.remEnvSet.conv.said)
+	flag(u.remEnvSet.conv.only)
+	num(int64(u.remEnvSet.conv.find.Len()))
 	for _, r := range l.Rows {
 		str(r.Session)
 		str(r.Title)

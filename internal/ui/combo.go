@@ -84,12 +84,19 @@ func (u *UI) comboBoxSized(id string, c *kit.Combo, hint string, look comboLook)
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					es := u.Editor(&c.Ed, hint)
-					es.Font = theme.FontMono
 					es.TextSize = size
 					es.Color = theme.Text
 					es.HintColor = theme.TextFaint
 					es.SelectionColor = theme.TextSelection
-					return u.Area("field:"+id, es.Layout)(gtx)
+					holds := kit.FieldCode
+					if c.HintWords {
+						holds = kit.FieldCodeAsked
+					}
+					field := u.Area("field:"+id, u.FieldEditor(es, holds))
+					if c.Tail == "" || gtx.Source.Focused(&c.Ed) {
+						return field(gtx)
+					}
+					return u.comboTail(gtx, c, size, field)
 				}),
 				kit.Hspace(4),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -124,6 +131,33 @@ func (u *UI) comboBoxSized(id string, c *kit.Combo, hint string, look comboLook)
 		}
 		return dims
 	}
+}
+
+const comboTailMin unit.Dp = 30
+
+func (u *UI) comboTail(gtx layout.Context, c *kit.Combo, size unit.Sp, field layout.Widget) layout.Dimensions {
+	mg := gtx.Disabled()
+	mg.Constraints.Min = image.Point{}
+	mg.Constraints.Max.X = 1 << 20
+	m := op.Record(gtx.Ops)
+	text := u.Label(theme.FontMono, size, theme.Text, c.Ed.Text()).Layout(mg)
+	m.Stop()
+	dims := field(gtx)
+	x := text.Size.X + gtx.Dp(theme.PadSmall)
+	room := dims.Size.X - x
+	if room < gtx.Dp(comboTailMin) {
+		return dims
+	}
+	mg.Constraints.Max.X = room
+	m = op.Record(gtx.Ops)
+	l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, c.Tail)
+	l.MaxLines = 1
+	tail := l.Layout(mg)
+	call := m.Stop()
+	off := op.Offset(image.Pt(x, dims.Size.Y-dims.Baseline-(tail.Size.Y-tail.Baseline))).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	off.Pop()
+	return dims
 }
 
 func (u *UI) rowFieldFrame(gtx layout.Context, border kit.Colour, content layout.Widget) layout.Dimensions {

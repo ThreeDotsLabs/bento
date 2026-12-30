@@ -26,6 +26,7 @@ import (
 type creations struct {
 	running map[string]*createRun
 	typing  map[core.ID]*createRun
+	given   map[core.ID]*createRun
 	back    []core.NewWorktree
 	cut     []core.NewWorktree
 }
@@ -36,6 +37,7 @@ type createRun struct {
 	remEnv                core.ID
 	sentFromMac           bool
 	failedAs              string
+	failedWhy             string
 	updateOn              core.ID
 	main                  core.ID
 	dir                   string
@@ -62,6 +64,12 @@ type createRun struct {
 	moves                 bool
 	moveOf                core.ID
 	made, agent           core.ID
+	inFolder, noGit       bool
+	stopped               bool
+	trying                bool
+	stage                 core.TaskStage
+	asked                 time.Time
+	waited                time.Duration
 	fromDefault           bool
 	defaultBranch         string
 	local                 string
@@ -197,9 +205,32 @@ func (r *createRun) newStep(kind string) core.ProgressStep {
 	if kind == core.CreateStepHook {
 		s.QuietAfter = core.PushHookQuiet
 		s.QuietText = "Nothing printed for 30 s. A script that asks a question needs a terminal."
-		s.QuietAction = &core.NoticeAction{Label: "Run in Terminal", Cmd: core.CreateInTerminal{SpaceID: r.space, Branch: r.branch, Base: r.base}, Quiet: true, Off: r.noTerminal}
+		s.QuietAction = r.inTerminal()
+		return s
+	}
+	s.QuietAfter = core.SilentAfter
+	switch kind {
+	case core.CreateStepFetch:
+		s.QuietText = s.Who + " has sent nothing for 30 s. Check the network, or press Cancel."
+	case core.CreateStepCopy:
+		s.QuietText = "Nothing has gone over ssh for 30 s. Check the network, or press Cancel."
+	case core.CreateStepAdd:
+		s.QuietText = "git has printed nothing for 30 s. A large checkout takes a while. A git hook that asks a question needs a terminal."
+		s.QuietAction = r.inTerminal()
+	case core.CreateStepAgent:
+		who := r.agentName
+		if r.tab == core.PaneShell {
+			who = "The shell"
+		}
+		s.QuietText = who + " hasn't started in 30 s. Its tab shows the step it is at."
+	case core.CreateStepTask:
+		s.QuietText = r.agentName + " has shown nothing for 30 s. It gets your task when it is ready."
 	}
 	return s
+}
+
+func (r *createRun) inTerminal() *core.NoticeAction {
+	return &core.NoticeAction{Label: "Run in Terminal", Cmd: core.CreateInTerminal{SpaceID: r.space, Branch: r.branch, Base: r.base}, Quiet: true, Off: r.noTerminal}
 }
 
 func (r *createRun) begin(kind string, at time.Time) {
@@ -212,7 +243,7 @@ func (r *createRun) begin(kind string, at time.Time) {
 		return
 	}
 	for j := range r.steps {
-		if s := &r.steps[j]; s.State == core.StepNow {
+		if s := &r.steps[j]; s.UnderWay() {
 			s.State, s.End, s.Name = core.StepDone, at, r.stepName(s.Kind, core.StepDone)
 		}
 	}
@@ -235,10 +266,10 @@ func (r *createRun) copying(at time.Time) {
 func (r *createRun) end(at time.Time, failed bool, name string) {
 	for i := range r.steps {
 		s := &r.steps[i]
-		if s.State != core.StepNow {
+		if !s.UnderWay() {
 			continue
 		}
-		s.End = at
+		s.End, s.Sub, s.Asks = at, "", ""
 		if !failed {
 			s.State, s.Name = core.StepDone, r.stepName(s.Kind, core.StepDone)
 			return
@@ -252,31 +283,150 @@ func (r *createRun) end(at time.Time, failed bool, name string) {
 	}
 }
 
-func (r *createRun) endAs(at time.Time, name string) {
+func (r *createRun) follow(at time.Time, st core.TaskStage) bool {
+	task := slices.IndexFunc(r.steps, func(s core.ProgressStep) bool { return s.Kind == core.CreateStepTask })
+	if task < 0 || st == r.stage {
+		return false
+	}
+	agent := slices.IndexFunc(r.steps, func(s core.ProgressStep) bool { return s.Kind == core.CreateStepAgent })
+	if agent < 0 && !st.Runs {
+		r.steps = slices.Insert(r.steps, task, r.newStep(core.CreateStepAgent))
+		agent, task = task, task+1
+	}
+	r.answered(at)
+	if st.You {
+		r.asked = at
+	}
+	r.stage = st
+	if st.Runs {
+		if agent >= 0 {
+			r.steps[agent].Sub = ""
+		}
+		r.begin(core.CreateStepTask, at)
+		s := &r.steps[task]
+		who := r.agentName
+		switch {
+		case st.Asks != "":
+			s.Name = "Waiting for your answer to " + who
+			s.Asks = who + " asks " + st.Asks + ". It gets your task once you answer."
+		case st.Kept != "":
+			s.Name = "Waiting for you to send your task again"
+			s.Asks = who + " " + st.Kept + ". Press Send Now in its tab."
+		case st.Held && st.Typed:
+			s.Name = "Waiting for " + who + " to take your task"
+			s.Asks = "bento typed your task, but " + who + " hasn't taken it. It may be asking you something in its tab."
+		case st.Typed:
+			s.Name, s.Asks, s.Start = "Waiting for "+who+" to take your task", "", at
+			s.QuietText = who + " hasn't taken your task in 30 s. Its tab shows what it does."
+		case st.Held:
+			s.Name = "Waiting for " + who + " to take your task"
+			s.Asks = who + " hasn't taken your task yet. It may be asking you something in its tab."
+		default:
+			s.Name, s.Asks, s.QuietText = r.stepName(core.CreateStepTask, core.StepNow), "", r.newStep(core.CreateStepTask).QuietText
+		}
+		switch {
+		case st.You:
+			s.State = core.StepWaitsForYou
+		case s.State == core.StepWaitsForYou:
+			s.State, s.Start = core.StepNow, at
+		}
+		return true
+	}
+	s := &r.steps[agent]
+	if s.Start.IsZero() || s.State != core.StepNow || st.For != "" {
+		s.Start = at
+	}
+	s.State, s.End, s.Name, s.Sub = core.StepNow, time.Time{}, r.stepName(s.Kind, core.StepNow), st.Where
+	if st.For != "" {
+		s.Name = st.Words()
+	}
+	s.Asks = st.Says
+	if st.You {
+		s.State = core.StepWaitsForYou
+	}
+	r.steps[task] = r.newStep(core.CreateStepTask)
+	return true
+}
+
+func (a *App) followStart(now time.Time, run *createRun) {
+	ag, ok := a.State.Agent(run.agent)
+	if !ok {
+		return
+	}
+	run.mu.Lock()
+	moved := run.follow(now, a.State.TaskStageOf(ag.PaneID))
+	run.mu.Unlock()
+	if moved {
+		a.createChanged(run)
+	}
+}
+
+func (r *createRun) retype(at time.Time) {
 	for i := range r.steps {
-		if s := &r.steps[i]; s.State == core.StepNow {
-			s.State, s.End, s.Name = core.StepDone, at, name
+		s := &r.steps[i]
+		if s.Kind != core.CreateStepAgent && s.Kind != core.CreateStepTask {
+			continue
+		}
+		if s.Kind == core.CreateStepAgent {
+			s.State, s.End, s.Name = core.StepDone, at, r.stepName(s.Kind, core.StepDone)
+			continue
+		}
+		r.steps = r.steps[:i]
+		break
+	}
+	r.steps = append(r.steps, r.newStep(core.CreateStepTask))
+	r.begin(core.CreateStepTask, at)
+	r.answered(at)
+	r.stage = core.TaskStage{Runs: true}
+}
+
+func (r *createRun) answered(at time.Time) {
+	r.waited, r.asked = r.waitedBy(at), time.Time{}
+}
+
+func (r *createRun) waitedBy(at time.Time) time.Duration {
+	if r.asked.IsZero() {
+		return r.waited
+	}
+	return r.waited + max(at.Sub(r.asked), 0)
+}
+
+func (r *createRun) neverStarted(at time.Time, name string) {
+	for i := range r.steps {
+		if s := &r.steps[i]; s.Kind == core.CreateStepAgent {
+			s.State, s.End, s.Name, s.Sub = core.StepFailed, at, name, ""
+			r.steps = r.steps[:i+1]
 			return
 		}
 	}
+	r.end(at, true, "")
 }
 
 func (r *createRun) again() core.NewWorktree {
 	return core.NewWorktree{SpaceID: r.space, Branch: r.branch, Base: r.base, PullRequest: r.pr, Remote: r.remote, Repo: r.repo, Head: r.head, HeadRepo: r.headRepo, Tab: r.tab, Prompt: r.prompt, Images: r.images,
-		Effort: r.effort, Agent: r.pick, Model: r.model, Parent: r.parent, FromDefault: r.fromDefault, StartFrom: r.startFrom, Background: r.background, NoTab: r.noTab, RemEnv: r.remEnv, Sandbox: r.sandbox, Account: r.account, Sheet: r.sheet}
+		Effort: r.effort, Agent: r.pick, Model: r.model, Parent: r.parent, FromDefault: r.fromDefault, StartFrom: r.startFrom, Background: r.background, NoTab: r.noTab, RemEnv: r.remEnv, Sandbox: r.sandbox, Account: r.account, InFolder: r.noGit, Sheet: r.sheet}
 }
 
 func startFromLocal(branch string, lead gitdiff.LocalBase) string {
 	if lead.Missing > 0 {
-		return fmt.Sprintf("Start from %s · %s origin/%s lacks", branch, plural(lead.Own, "commit", "commits"), branch)
+		return fmt.Sprintf("Start from %s · %s not on origin/%s", branch, plural(lead.Own, "commit", "commits"), branch)
 	}
 	return fmt.Sprintf("Start from %s · %s ahead of origin/%s", branch, plural(lead.Own, "commit", "commits"), branch)
 }
 
+const startFetchFor = 30 * time.Second
+
 func (a *App) defaultBase(ctx context.Context, dir string) (base, branch, local string, lead gitdiff.LocalBase) {
 	r := a.gitAt(dir)
 	branch = worktree.DefaultBranch(r)
-	if err := gitdiff.FetchBranch(ctx, r, gitdiff.Origin(branch)); err != nil {
+	limited, stop := context.WithTimeout(ctx, startFetchFor)
+	err := gitdiff.FetchBranch(limited, r, gitdiff.Origin(branch))
+	late := limited.Err() != nil && ctx.Err() == nil
+	stop()
+	switch {
+	case err != nil && late:
+		local = "origin doesn't answer"
+	case err != nil:
 		local = originLocal(ctx, r, branch, err)
 	}
 	if local == "" {
@@ -291,11 +441,9 @@ func (a *App) defaultBase(ctx context.Context, dir string) (base, branch, local 
 	return "", branch, local, gitdiff.LocalBase{}
 }
 
-const noRemote = "no remote"
-
 func originLocal(ctx context.Context, r git.Repo, branch string, err error) string {
 	if url, uerr := gitdiff.RemoteURL(ctx, r, "origin"); uerr != nil || url == "" {
-		return noRemote
+		return core.NoRemote
 	}
 	switch {
 	case errors.Is(err, git.ErrNetwork):
@@ -356,6 +504,10 @@ func (a *App) requestCreate(now time.Time, ev core.WorktreeRequested) {
 	if a.createWaits(now, sp, ev.Branch) {
 		return
 	}
+	if ev.InFolder {
+		a.createWith(now, ev, false, "")
+		return
+	}
 	sc := worktreeScript(a.Files, sp, core.ScriptOnCreate)
 	actor := a.actor
 	a.withScript(now, sp, sc, "Creating "+ev.Branch, "", func(now time.Time, run bool) {
@@ -386,7 +538,7 @@ func (a *App) createWith(now time.Time, ev core.WorktreeRequested, runScript boo
 		return
 	}
 	settings, err := a.worktreeSettings(sp)
-	if err == nil && scriptMoved(settings.OnCreate, asked) {
+	if err == nil && !ev.InFolder && scriptMoved(settings.OnCreate, asked) {
 		a.askAgain(now, sp, "Could not create worktree "+ev.Branch, "on-create", func() { a.requestCreate(now, ev) })
 		return
 	}
@@ -405,7 +557,7 @@ func (a *App) createWith(now time.Time, ev core.WorktreeRequested, runScript boo
 		space: sp.ID, spaceName: sp.Name, main: ev.MainID, dir: expandHome(a.Files, sp.Path), branch: ev.Branch, base: ev.Base,
 		settings: settings, started: now, pr: ev.PullRequest, remote: ev.Remote, repo: ev.Repo, head: ev.Head, headRepo: ev.HeadRepo, words: a.spaceWords(sp.ID), asIs: ev.Existing,
 		tab: ev.Tab, prompt: ev.Prompt, images: ev.Images, effort: ev.Effort, pick: ev.Agent, model: ev.Model, sandbox: ev.Sandbox, account: ev.Account, parent: ev.Parent, fromDefault: ev.FromDefault, startFrom: ev.StartFrom,
-		background: ev.Background, noTab: ev.NoTab, moves: ev.Moves, moveOf: ev.MoveOf, remEnv: ev.RemEnv, sheet: ev.Sheet, actor: cmp.Or(a.actor, analytics.Bento),
+		background: ev.Background, noTab: ev.NoTab, moves: ev.Moves, moveOf: ev.MoveOf, remEnv: ev.RemEnv, noGit: ev.InFolder, sheet: ev.Sheet, actor: cmp.Or(a.actor, analytics.Bento),
 		noTerminal: a.State.PlaceIn(ev.RemEnv).TaskTerminalWhy(),
 	}
 	if run.remEnv != "" && run.fromDefault {
@@ -440,6 +592,10 @@ func (a *App) createWith(now time.Time, ev core.WorktreeRequested, runScript boo
 	run.notice = a.State.Notices[len(a.State.Notices)-1].ID
 	if run.fronts(a.State) {
 		run.fronted = a.applyOne(now, core.FrontCreate{Notice: run.notice}) == nil
+	}
+	if ev.InFolder {
+		a.createInFolder(now, run)
+		return
 	}
 	a.createAdd(run)
 }
@@ -496,9 +652,18 @@ func (a *App) createAdd(run *createRun) {
 	}
 	head, sameRepo := run.head, core.PRSource{Repo: run.repo, HeadRepo: run.headRepo}.SameRepo()
 	held, hold := run.held, createHold(run.branch, run.heldOn)
+	fresh := run.pr == 0 && run.startFrom == "" && !run.noTab && !run.moves && run.moveOf == ""
 	a.background(func() {
 		defer held.panics()
 		held.join(hold)
+		if fresh && worktree.NoCommits(a.gitAt(dir)) {
+			a.post(func() {
+				cancel()
+				run.cancel = nil
+				a.createInFolder(a.now(), run)
+			})
+			return
+		}
 		if fromDefault {
 			base, branch, local, lead := a.defaultBase(ctx, dir)
 			if ctx.Err() != nil {
@@ -533,11 +698,16 @@ func (a *App) createAdd(run *createRun) {
 			}
 			opts.Base = ref
 			if head != "" && sameRepo {
-				if gitdiff.FetchBranch(ctx, a.gitAt(dir), gitdiff.Target{Remote: remote, Branch: head}) == nil {
+				limited, stop := context.WithTimeout(ctx, startFetchFor)
+				if gitdiff.FetchBranch(limited, a.gitAt(dir), gitdiff.Target{Remote: remote, Branch: head}) == nil {
 					opts.Upstream = worktree.Upstream{Remote: remote, Branch: head}
 				}
+				stop()
 			}
-			a.createTold(run, func(at time.Time) { run.begin(core.CreateStepAdd, at) })
+			a.createTold(run, func(at time.Time) {
+				run.startAt = ref
+				run.begin(core.CreateStepAdd, at)
+			})
 		}
 		if fromRemEnv {
 			ref, err := a.bringParentToMac(ctx, remEnvParent, dir, opts.Branch)
@@ -599,11 +769,19 @@ func (a *App) createChanged(run *createRun) {
 	run.mu.Lock()
 	run.posted = false
 	n.Title = "Creating " + run.branch
-	p := &core.NoticeProgress{Running: true, Started: run.started, Opened: n.Progress.Opened, Output: run.output.String(), Steps: slices.Clone(run.steps)}
+	if run.inFolder {
+		n.Title = "Starting " + run.agentName + " in " + run.spaceName
+	}
+	p := &core.NoticeProgress{Running: true, Agent: run.agent, Started: run.started, Opened: n.Progress.Opened, Output: run.output.String(), Steps: slices.Clone(run.steps)}
+	p.Waited = run.waitedBy(a.now())
 	for _, s := range run.steps {
-		if s.State == core.StepNow {
+		if s.UnderWay() {
 			p.Line = s.Name
 		}
+	}
+	n.Actions = nil
+	if ag, ok := a.State.Agent(run.agent); ok && run.stage.SignIn {
+		n.Actions = []core.NoticeAction{{Label: "Sign In…", Cmd: core.SignInForStart{PaneID: ag.PaneID}}}
 	}
 	if !run.cancelled && run.made == "" {
 		p.Cancel = core.CancelCreate{SpaceID: run.space, Branch: run.branch}
@@ -611,6 +789,9 @@ func (a *App) createChanged(run *createRun) {
 	run.mu.Unlock()
 	if run.made != "" {
 		n.Open, n.OpenLabel = core.OpenWorktree{ID: run.made}, "Open"
+		if ag, ok := a.State.Agent(run.agent); ok && run.stage.Runs && run.stage.You {
+			n.Open, n.OpenLabel = core.FocusAgent{ID: ag.ID}, "Open "+run.agentName
+		}
 	}
 	n.Progress = p
 	a.apply(a.now(), core.UpdateNotice{Notice: n})
@@ -628,7 +809,7 @@ func (a *App) createToldMove(run *createRun, made bool) {
 		switch s.State {
 		case core.StepDone:
 			c.Done++
-		case core.StepNow:
+		case core.StepNow, core.StepWaitsForYou:
 			c.Detail, c.Output = s.Name, strings.TrimSpace(s.Line)
 		}
 	}
@@ -710,6 +891,37 @@ func (a *App) createEnded(now time.Time, run *createRun, res worktree.CreateResu
 		a.worktreeMadeAs(run.space, run.branch, wt, !run.existing)
 		return
 	}
+	a.openMade(now, run, wt)
+}
+
+func (a *App) createInFolder(now time.Time, run *createRun) {
+	delete(a.creations.running, createKey(run.space, run.branch))
+	if run.held != nil {
+		run.held.leaveNow("")
+	}
+	if run.cancelled || run.toTerminal {
+		a.createStopped(now, run, worktree.CreateResult{Stop: worktree.StopCancelled})
+		return
+	}
+	run.inFolder, run.existing = true, true
+	run.mu.Lock()
+	run.steps = slices.DeleteFunc(run.steps, func(s core.ProgressStep) bool {
+		return s.Kind != core.CreateStepAgent && s.Kind != core.CreateStepTask
+	})
+	run.mu.Unlock()
+	if main, ok := a.State.Worktree(run.main); ok {
+		from, to := createKey(run.space, run.branch), createKey(run.space, main.Branch)
+		if pw, waits := a.conc.worktrees[from]; waits && pw.made == nil && from != to {
+			if _, taken := a.conc.worktrees[to]; !taken {
+				delete(a.conc.worktrees, from)
+				a.pendTask(to, pw)
+			}
+		}
+	}
+	a.openMade(now, run, run.main)
+}
+
+func (a *App) openMade(now time.Time, run *createRun, wt core.ID) {
 	run.mu.Lock()
 	run.begin(core.CreateStepAgent, now)
 	run.mu.Unlock()
@@ -718,10 +930,10 @@ func (a *App) createEnded(now time.Time, run *createRun, res worktree.CreateResu
 	if f := a.State.CreateFront; f != nil && f.Notice == run.notice {
 		listed = true
 	}
-	a.apply(now, core.OpenFirstTab{WorktreeID: wt, Background: true})
+	a.apply(now, core.OpenFirstTab{WorktreeID: wt, Branch: run.branch, Background: true})
 	a.worktreeMadeAs(run.space, run.branch, wt, !run.existing)
 	run.made = wt
-	if run.fronted {
+	if run.fronted && !run.inFolder {
 		a.carryCreate(now, run, wt)
 	}
 	if wtNow, tabNow := a.inFront(); !run.background && (listed || !run.fronted && wtNow == run.fromWorktree && tabNow == run.fromTab) {
@@ -732,14 +944,12 @@ func (a *App) createEnded(now time.Time, run *createRun, res worktree.CreateResu
 	}
 	if item, ag, ok := a.taskItem(agents, wt, run.prompt); ok {
 		run.agent = ag
-		run.mu.Lock()
-		run.begin(core.CreateStepTask, now)
-		run.mu.Unlock()
 		if a.creations.typing == nil {
 			a.creations.typing = map[core.ID]*createRun{}
 		}
 		a.creations.typing[item] = run
 		a.createChanged(run)
+		a.followStart(now, run)
 		return
 	}
 	run.mu.Lock()
@@ -777,10 +987,23 @@ func (a *App) createMade(now time.Time, run *createRun, body string) {
 
 func (r *createRun) madeNotice(now time.Time, body string) core.Notice {
 	done := core.Notice{Title: "Created " + r.branch, Body: body, Info: true, Until: now.Add(DoneCreateFor)}
+	if r.inFolder {
+		done.Title = "Started " + r.agentName + " in " + r.spaceName
+		if !r.sheet {
+			done.Body = strings.TrimSpace(core.NoCommitsYet(r.spaceName) + " " + body)
+		}
+	}
 	if r.background {
 		done.Open, done.OpenLabel = core.OpenWorktree{ID: r.made}, "Open"
 	}
 	return done
+}
+
+func (r *createRun) untypedNotice(now time.Time, there bool) core.Notice {
+	if there {
+		return r.madeNotice(now, "")
+	}
+	return r.madeNotice(now, "Its tab closed before "+r.agentName+" took your task. The words wait in New Worktree.")
 }
 
 func (a *App) taskItem(agents int, wt core.ID, prompt string) (item, ag core.ID, ok bool) {
@@ -804,29 +1027,177 @@ func (a *App) taskTyped(now time.Time, cmd core.Command) {
 	for item, run := range a.creations.typing {
 		ag, ok := a.State.Agent(run.agent)
 		waiting := ok && slices.ContainsFunc(ag.Outbox, func(it core.OutboxItem) bool { return it.ID == item })
-		if waiting && ag.StartAsks != "" {
-			delete(a.creations.typing, item)
-			who := core.AgentKindOfName(ag.Name).Display()
-			run.mu.Lock()
-			run.endAs(now, "Your task waits for your answer to "+who)
-			run.mu.Unlock()
-			a.createMade(now, run, who+" asks "+ag.StartAsks+" before it takes your task. It goes in once you answer.")
-			continue
-		}
 		if waiting {
+			why, gone := a.State.AgentGone(&ag)
+			again, asked := cmd.(core.StartTaskAgain)
+			switch {
+			case run.stopped && asked && again.PaneID == ag.PaneID:
+				run.trying = true
+				a.taskAgain(now, run)
+			case !gone:
+				run.trying = false
+				if run.stopped {
+					a.taskAgain(now, run)
+				}
+				a.followStart(now, run)
+			case run.trying && !tellsOfStart(cmd, ag.PaneID):
+			case !run.stopped:
+				run.stopped, run.trying = true, false
+				a.taskStopped(now, run, &ag, why, cmd, a.State.StoppedStartSays(&ag))
+			}
 			continue
 		}
 		delete(a.creations.typing, item)
 		typed := delivered.AgentID == run.agent && slices.Contains(delivered.ItemIDs, item)
+		if run.stopped {
+			run.stopped = false
+			run.mu.Lock()
+			run.retype(now)
+			run.mu.Unlock()
+		}
+		if sp, _ := a.State.Space(run.space); !ok && sp.CancelledStart != nil && sp.CancelledStart.Branch == run.branch {
+			_ = a.Dispatch(now, core.DismissNotice{ID: run.notice})
+			continue
+		}
 		run.mu.Lock()
-		run.end(now, !typed, "")
+		if !typed && !run.stage.Runs {
+			run.neverStarted(now, run.agentName+" didn't start")
+		} else {
+			run.begin(core.CreateStepTask, now)
+			run.end(now, !typed, "")
+		}
 		run.mu.Unlock()
 		if !typed {
-			a.createDone(now, run, run.madeNotice(now, ""))
+			n := run.untypedNotice(now, ok)
+			if sp, _ := a.State.Space(run.space); !ok && sp.DraftHolds(run.prompt) {
+				_ = a.Dispatch(now, core.DismissNotice{ID: run.notice})
+				continue
+			}
+			if !ok {
+				_ = a.Dispatch(now, core.GiveBackStart{Start: core.NewWorktree{SpaceID: run.space, Branch: run.branch, Prompt: run.prompt, Images: run.images}})
+			}
+			a.createDone(now, run, n)
 			continue
 		}
 		a.createMade(now, run, agentName(ag)+" has your task and is working on it.")
+		if a.creations.given == nil {
+			a.creations.given = map[core.ID]*createRun{}
+		}
+		a.creations.given[run.agent] = run
 	}
+	for id, run := range a.creations.given {
+		n, said := a.notice(run.notice)
+		if !said {
+			n, said = a.State.BackgroundBubble(id)
+		}
+		ag, ok := a.State.Agent(id)
+		if !ok || !said && !run.stopped {
+			delete(a.creations.given, id)
+			continue
+		}
+		if i := slices.IndexFunc(ag.Outbox, func(it core.OutboxItem) bool { return it.FirstTask }); i >= 0 {
+			delete(a.creations.given, id)
+			run.trying = true
+			a.creations.typing[ag.Outbox[i].ID] = run
+			a.taskAgain(now, run)
+			continue
+		}
+		switch why, gone := a.State.AgentGone(&ag); {
+		case !gone && run.stopped:
+			delete(a.creations.given, id)
+			_ = a.Dispatch(now, core.DismissNotice{ID: run.notice})
+		case !gone || !n.Info && n.Suggestion == "" || run.stopped:
+		case !ag.ResultAt.IsZero() && ag.Status != core.Interrupted:
+			delete(a.creations.given, id)
+			_ = a.Dispatch(now, core.DismissNotice{ID: run.notice})
+		default:
+			run.stopped = true
+			a.taskStopped(now, run, &ag, why, cmd, "It had your task. "+a.againLabel(&ag)+" starts it and goes on with the task.")
+		}
+	}
+	for _, runs := range []map[core.ID]*createRun{a.creations.typing, a.creations.given} {
+		for _, run := range runs {
+			ag, _ := a.State.Agent(run.agent)
+			if _, said := a.notice(run.notice); said && run.stopped && a.paneOnScreen(ag.PaneID) {
+				_ = a.Dispatch(now, core.DismissNotice{ID: run.notice})
+			}
+		}
+	}
+}
+
+func tellsOfStart(cmd core.Command, pane core.ID) bool {
+	switch c := cmd.(type) {
+	case core.SetPaneStart:
+		return c.PaneID == pane
+	case core.SetPaneSandbox:
+		return c.PaneID == pane
+	case core.ProgramExited:
+		return c.PaneID == pane
+	case core.SetPaneRemEnvLink:
+		return c.PaneID == pane
+	}
+	return false
+}
+
+func (a *App) taskStopped(now time.Time, run *createRun, ag *core.Agent, why core.DidntStart, cmd core.Command, kept string) {
+	if x, ok := cmd.(core.ProgramExited); ok && ag.Exited && x.PaneID == ag.PaneID {
+		why = core.DidntStart{Head: core.ExitWords(core.AgentKindOfName(ag.Name).Name(), x.Code)}
+		if ag.QuitFirst() {
+			if x.Code > 0 {
+				why.Said = why.Head
+			}
+			why.Head = core.QuitFirstWords(ag)
+		} else if words := a.State.KeptWords(ag); words != "" {
+			why.Head = core.AgentKindOfName(ag.Name).Name() + " " + words
+		}
+	}
+	body := kept
+	for _, part := range []string{why.Said, why.Why} {
+		if part != "" {
+			body = fullStop(part) + " " + body
+		}
+	}
+	run.mu.Lock()
+	if ag.Exited {
+		run.begin(core.CreateStepTask, now)
+		run.end(now, true, "")
+	} else {
+		run.neverStarted(now, why.Head)
+	}
+	run.mu.Unlock()
+	n := core.Notice{Title: why.Head, Body: body, Open: core.OpenWorktree{ID: run.made}, OpenLabel: "Open",
+		Actions: []core.NoticeAction{{Label: a.againLabel(ag), Cmd: core.StartTaskAgain{PaneID: ag.PaneID, Prompt: run.prompt}}}}
+	if bubble, ok := a.State.BackgroundBubble(ag.ID); ok {
+		_ = a.Dispatch(now, core.DismissNotice{ID: bubble.ID})
+	}
+	a.sayRun(now, run, n)
+	a.createDone(now, run, n)
+}
+
+func (a *App) againLabel(ag *core.Agent) string {
+	_, _, p, _ := a.State.Pane(ag.PaneID)
+	return core.AgainLabel(p)
+}
+
+func (a *App) sayRun(now time.Time, run *createRun, n core.Notice) {
+	n.ID, n.Kind, n.SpaceID, n.Branch = run.notice, core.CreateKind, run.space, run.branch
+	if _, ok := a.notice(run.notice); ok {
+		a.apply(now, core.UpdateNotice{Notice: n})
+		return
+	}
+	n.ID = ""
+	a.apply(now, core.AddNotice{Notice: n})
+	run.notice = a.State.Notices[len(a.State.Notices)-1].ID
+}
+
+func (a *App) taskAgain(now time.Time, run *createRun) {
+	run.stopped = false
+	run.mu.Lock()
+	run.retype(now)
+	run.mu.Unlock()
+	old, _ := a.notice(run.notice)
+	a.sayRun(now, run, core.Notice{Info: true, Start: old.Start, Progress: &core.NoticeProgress{Running: true, Started: run.started}})
+	a.createChanged(run)
 }
 
 func (a *App) inFront() (wt, tab core.ID) {
@@ -851,7 +1222,7 @@ func (a *App) createDone(now time.Time, run *createRun, done core.Notice) {
 		done.Progress = &core.NoticeProgress{}
 	}
 	done.Progress.Output, done.Progress.Steps = run.output.String(), slices.Clone(run.steps)
-	done.Progress.Started, done.Progress.Ended = run.started, now
+	done.Progress.Started, done.Progress.Ended, done.Progress.Waited = run.started, now, run.waitedBy(now)
 	run.mu.Unlock()
 	a.apply(now, core.UpdateNotice{Notice: done})
 }
@@ -860,13 +1231,13 @@ func (r *createRun) failed(res worktree.CreateResult, wt core.ID, place string) 
 	r.mu.Lock()
 	r.end(time.Now(), true, r.failedAs)
 	update := r.updateOn
-	if res.Output == "" && res.Err != nil {
+	if res.Output == "" && res.Err != nil && r.failedWhy == "" {
 		r.output.WriteString(res.Err.Error() + "\n")
 	}
 	output := r.output.String()
 	r.mu.Unlock()
 	show := core.NoticeAction{Label: "Open Output in a Tab", Cmd: core.OpenOutputTab{WorktreeID: r.main, Name: "Create " + r.branch, Text: output}, Plain: true}
-	n := core.Notice{Title: "Could not create " + r.branch, Body: "Nothing was created.", Progress: &core.NoticeProgress{Opened: true}}
+	n := core.Notice{Title: "Could not create " + r.branch, Body: strings.TrimSpace(r.failedWhy + " Nothing was created."), Progress: &core.NoticeProgress{Opened: true}}
 	if wt == "" {
 		show.InDots = true
 		edit := core.NoticeAction{Label: core.EditAndRetryLabel, Cmd: core.EditNewWorktree{SpaceID: r.space, Branch: r.branch}}
@@ -1300,7 +1671,7 @@ func (a *App) afterRestart(now time.Time) {
 	a.creations.back, a.creations.cut = nil, nil
 	for _, ag := range a.State.Agents {
 		for _, it := range ag.Outbox {
-			if it.FirstTask {
+			if it.FirstTask && !it.Kept() {
 				a.resumeTyping(now, ag, it)
 			}
 		}
@@ -1425,6 +1796,7 @@ func (a *App) resumeTyping(now time.Time, ag core.Agent, it core.OutboxItem) {
 		agentName: agentName(ag), started: it.Created, background: true}
 	run.steps = []core.ProgressStep{run.newStep(core.CreateStepTask)}
 	run.begin(core.CreateStepTask, it.Created)
+	run.stage = core.TaskStage{Runs: true}
 	a.apply(now, core.AddNotice{Notice: core.Notice{Kind: core.CreateKind, SpaceID: sp.ID, Branch: wt.Branch, Info: true, Progress: &core.NoticeProgress{Running: true, Started: it.Created}}})
 	run.notice = a.State.Notices[len(a.State.Notices)-1].ID
 	if a.creations.typing == nil {
@@ -1432,4 +1804,5 @@ func (a *App) resumeTyping(now time.Time, ag core.Agent, it core.OutboxItem) {
 	}
 	a.creations.typing[it.ID] = run
 	a.createChanged(run)
+	a.followStart(now, run)
 }

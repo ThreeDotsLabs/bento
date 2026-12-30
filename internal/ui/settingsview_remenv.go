@@ -18,7 +18,7 @@ func (u *UI) AnalyticsDir() string                   { return u.analyticsDir }
 
 func (u *UI) NotificationLog() string { return u.notificationLog }
 
-func (u *UI) NotifyState() func() settingsview.NotifyState { return u.notifyState }
+func (u *UI) NotifyState() func() (settingsview.NotifyState, string) { return u.notifyState }
 
 func (u *UI) Sandbox() settingsview.SandboxSource { return u.sandbox }
 

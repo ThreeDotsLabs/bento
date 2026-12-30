@@ -211,7 +211,9 @@ func (u *WindowView) askViewOf(gtx layout.Context, pane core.Pane, ag core.Agent
 			}
 			v.Rows = []asksheet.Row{
 				{ID: "stopped", Kind: "Stopped", Value: strings.TrimPrefix(parts[0], "Interrupted"+ag.InterruptedBy()+" ") + ", " + parts[1]},
-				{ID: "resume", Kind: "Resume", Value: strings.TrimPrefix(parts[2], "Resume ")},
+			}
+			if u.State().ResumeOff(&ag) == "" {
+				v.Rows = append(v.Rows, asksheet.Row{ID: "resume", Kind: "Resume", Value: strings.TrimPrefix(parts[2], "Resume ")})
 			}
 		}
 		for i := range v.Actions {
@@ -282,7 +284,7 @@ func (u *WindowView) ToldOfFailure(card core.ApprovalCard) string {
 	if card.CallerName == "" {
 		return ""
 	}
-	return card.CallerName + " was told"
+	return u.CardCallee(card) + " was told"
 }
 
 func askMain(v uiview.SlotView) (uiview.StripAction, bool) {

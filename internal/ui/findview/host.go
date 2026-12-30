@@ -10,6 +10,7 @@ import (
 	"gioui.org/widget/material"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/editor/highlight"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -24,6 +25,7 @@ type FindView struct {
 }
 
 type Host interface {
+	CodeInk(k highlight.Kind) color.NRGBA
 	MenusOf() *menus.Menus
 	CountUse(f func(*reportpb.Usage))
 	ActiveSelectionLine() (string, bool)

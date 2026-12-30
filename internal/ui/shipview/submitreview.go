@@ -82,9 +82,13 @@ func (u *ShipView) SubmitReviewButton(gtx layout.Context, c *widget.Clickable, i
 	}
 	label := "Submit review"
 	if n := pendingComments(d); n > 0 {
-		label = "Submit review · " + kit.Plural(n, "comment", "comments")
+		label = "Submit review, " + kit.Plural(n, "comment", "comments")
 	}
-	return u.ButtonWith(gtx, c, id, kit.ButtonGitHub, kit.ButtonRegular, func(ink color.NRGBA) layout.Widget {
+	kind := kit.ButtonGitHub
+	if !d.PR.Open() {
+		kind = kit.ButtonPlain
+	}
+	return u.ButtonWith(gtx, c, id, kind, kit.ButtonRegular, func(ink color.NRGBA) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, ink, label).Layout),
@@ -177,10 +181,7 @@ func (u *ShipView) LayoutSubmitReview(gtx layout.Context) {
 		return layout.UniformInset(theme.Pad*2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			children := []layout.FlexChild{
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "Finish your review").Layout),
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Esc").Layout),
-					)
+					return u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "Finish your review").Layout(gtx)
 				}),
 				kit.Vspace(theme.Pad),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -234,7 +235,7 @@ func (u *ShipView) LayoutSubmitReview(gtx layout.Context) {
 							kit.Hspace(theme.Pad),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								if r.disabled {
-									return u.DisabledButton(gtx, "btn:submit-review-ok", keymap.Spell("Submit review ⌘↩"), "Write a summary first — "+w.Site+" requires a summary or inline comments for Comment and Request changes")
+									return u.DisabledButton(gtx, "btn:submit-review-ok", keymap.Spell("Submit review ⌘↩"), "Write a summary first. "+w.Site+" asks for one, or for comments on lines, with Comment and Request changes.")
 								}
 								return u.BusyButton(gtx, &r.submit, "btn:submit-review-ok", keymap.Spell("Submit review ⌘↩"), true, running)
 							}),
@@ -260,7 +261,7 @@ func (u *ShipView) radioRow(gtx layout.Context, c *widget.Clickable, id, label, 
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, theme.Text, label).Layout),
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, description).Layout),
+						layout.Rigid(u.NoteColour(description, theme.TextDim)),
 					)
 				}),
 			)

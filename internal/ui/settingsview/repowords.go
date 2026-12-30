@@ -144,8 +144,8 @@ func tildeOf(home, p string) string {
 }
 
 func promptValue(text string) string { return spacesettings.PromptValue(text) }
-func promptSub(space string, c core.TeamChange, sb core.SandboxType, remote string) string {
-	return spacesettings.PromptSub(space, c, sb, remote)
+func promptSub(sp core.Space, cs []core.TeamChange, c core.TeamChange, sb core.SandboxType, remote string) string {
+	return spacesettings.PromptSubIn(sp, cs, c, sb, remote)
 }
 
 func fileEditable(space, key, worktrees string, inMain bool) string {

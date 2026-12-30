@@ -6,20 +6,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func descendants(pid int) []int {
-	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
-	if err != nil {
-		return nil
-	}
-	kids := make(map[int][]int, len(procs))
-	for _, p := range procs {
-		if child, parent := int(p.Proc.P_pid), int(p.Eproc.Ppid); child > 0 && parent > 0 {
-			kids[parent] = append(kids[parent], child)
-		}
-	}
-	return walk(pid, kids)
-}
-
 func groupChildren(pgrp, parent int) int {
 	procs, err := unix.SysctlKinfoProcSlice("kern.proc.pgrp", pgrp)
 	if err != nil {

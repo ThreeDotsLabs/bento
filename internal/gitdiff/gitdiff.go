@@ -133,6 +133,9 @@ func Diff(ctx context.Context, r git.Changes, path string, side Side) (FileDiff,
 		from = git.Index
 	}
 	d, err := r.FileDiff(ctx, from, to, path, git.DiffOptions{Renames: true})
+	if from == git.AtHead && errors.Is(err, git.ErrNoCommits) {
+		d, err = r.FileDiff(ctx, beforeFirst, to, path, git.DiffOptions{Renames: true})
+	}
 	if err != nil {
 		return FileDiff{}, err
 	}
@@ -149,12 +152,22 @@ func hunkID(h Hunk) string {
 	return hex.EncodeToString(sum.Sum(nil))[:16]
 }
 
+var beforeFirst = git.Commit(emptyTree)
+
+func againstHead(ctx context.Context, r git.Changes, paths ...string) ([]git.FileDiff, error) {
+	diffs, err := r.FileDiffs(ctx, git.AtHead, git.Worktree, git.DiffOptions{Renames: true}, paths...)
+	if errors.Is(err, git.ErrNoCommits) {
+		return r.FileDiffs(ctx, beforeFirst, git.Worktree, git.DiffOptions{Renames: true}, paths...)
+	}
+	return diffs, err
+}
+
 func Diffs(ctx context.Context, r git.Changes, paths []string) (map[string]FileDiff, error) {
 	out := make(map[string]FileDiff, len(paths))
 	if len(paths) == 0 {
 		return out, nil
 	}
-	all, err := r.FileDiffs(ctx, git.AtHead, git.Worktree, git.DiffOptions{Renames: true}, paths...)
+	all, err := againstHead(ctx, r, paths...)
 	if err != nil {
 		return nil, err
 	}
@@ -412,8 +425,8 @@ func LastChange(ctx context.Context, r git.History, path string) (time.Time, boo
 }
 
 func DiffHashes(fsys files.FS, ctx context.Context, r git.Changes, dir string, ch Changes) (map[string]string, error) {
-	diffs, err := r.FileDiffs(ctx, git.AtHead, git.Worktree, git.DiffOptions{Renames: true})
-	if err != nil && !errors.Is(err, git.ErrNoCommits) {
+	diffs, err := againstHead(ctx, r)
+	if err != nil {
 		return nil, err
 	}
 	hashes := hashDiffs(diffs)

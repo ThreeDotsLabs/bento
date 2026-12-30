@@ -99,7 +99,7 @@ func (a *App) nextSilent() (time.Time, bool) {
 		if !found || w.silent || ag.Ready || ag.StartAsks != "" || ag.StartedAt.IsZero() {
 			continue
 		}
-		if due := ag.StartedAt.Add(core.SilentAfter); !ok || due.Before(at) {
+		if due := ag.SilentFrom().Add(core.SilentAfter); !ok || due.Before(at) {
 			at, ok = due, true
 		}
 	}

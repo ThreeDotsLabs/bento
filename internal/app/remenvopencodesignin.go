@@ -190,7 +190,7 @@ func (a *App) handRemEnvOpencode(ctx context.Context, h core.RemEnv, c agent.Ope
 	if err != nil {
 		return err
 	}
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		return err
 	}
@@ -227,7 +227,7 @@ func (a *App) signOutRemEnvOpencode(now time.Time, id core.ID) {
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		api, release, err := a.remEnvAPI(h)
+		api, release, err := a.remEnvAPIAsked(h)
 		if err != nil {
 			return
 		}

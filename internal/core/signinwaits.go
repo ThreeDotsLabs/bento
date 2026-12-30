@@ -20,18 +20,18 @@ func (s *State) SignInPlaceWords(p SignInPlace) string {
 	return "on this Mac"
 }
 
-func (s *State) signInAccountName(id ID) string {
-	if acc, ok := s.Account(id); ok && acc.Name != "" {
-		return acc.Name
+func (a Account) SignInName() string {
+	if a.ID == TerminalAccountID(a.Agent) && a.Name == TerminalAccountName {
+		return a.Agent.Display()
 	}
-	return "its account"
+	return a.Name
 }
 
 func (s *State) SignInWho(id ID) string {
-	if acc, ok := s.Account(id); ok && id == TerminalAccountID(AgentClaude) && acc.Name == TerminalAccountName {
-		return "Claude Code"
+	if acc, ok := s.Account(id); ok && acc.Name != "" {
+		return acc.SignInName()
 	}
-	return s.signInAccountName(id)
+	return "its account"
 }
 
 func (s *State) SignInStepWords(w StartSignIn) string {
@@ -39,11 +39,62 @@ func (s *State) SignInStepWords(w StartSignIn) string {
 }
 
 func (s *State) NotSignedInWords(w StartSignIn) string {
-	return s.signInAccountName(w.Account) + " isn't signed in " + s.SignInPlaceWords(w.Place)
+	return s.SignInWho(w.Account) + " isn't signed in " + s.SignInPlaceWords(w.Place)
+}
+
+type SignInNeed struct {
+	Words string
+	Now   bool
+}
+
+func (s *State) SignInNeedOf(acc Account, p SignInPlace) (SignInNeed, bool) {
+	if p == SignInThisMac || !acc.SignsInItself() || s.SignedIn(acc.ID, p) {
+		return SignInNeed{}, false
+	}
+	if id, remote := p.RemEnv(); remote && (!s.PlaceIn(id).PlansSignInHere() || !s.SignInKnownOut(acc.ID, p)) {
+		return SignInNeed{}, false
+	}
+	step, off := s.SignInStepWords(StartSignIn{Account: acc.ID, Place: p}), s.SignInPlaceOff(p) != ""
+	if off {
+		step = "The start asks you to s" + step[1:]
+	}
+	why := "A plan signs in once in each place."
+	switch {
+	case p != SignInSandboxes:
+	case acc.Way == WayTerminal:
+		why = s.sandboxLacksMacSignIn(acc)
+	default:
+		why = "One sign-in covers every sandbox on this Mac."
+	}
+	looked := p != SignInSandboxes || s.SandboxSignIn != SandboxSignInWhere{}
+	return SignInNeed{Words: step + ". " + why, Now: looked && !off}, true
 }
 
 func (s *State) SignInStep(w StartSignIn) StartStep {
 	return StartStep{Name: s.SignInStepWords(w), SignIn: true}
+}
+
+func (s *State) SignInReadWords(p SignInPlace) string {
+	return "Checking the sign-in " + s.SignInPlaceWords(p)
+}
+
+func (st AgentStart) ReadSignIn(words string, began time.Time) AgentStart {
+	at := slices.IndexFunc(st.Steps, func(x StartStep) bool { return x.State == StepTodo })
+	if at < 0 {
+		at = len(st.Steps)
+	}
+	st.Steps = slices.Insert(slices.Clone(st.Steps), at, StartStep{Name: words, State: StepNow, Began: began})
+	return st
+}
+
+func (st AgentStart) SignInWasRead(words string, now time.Time) AgentStart {
+	st.Steps = slices.Clone(st.Steps)
+	for i := range st.Steps {
+		if st.Steps[i].Name == words && st.Steps[i].State == StepNow {
+			st.Steps[i].State, st.Steps[i].Took = StepDone, max(now.Sub(st.Steps[i].Began), 0)
+		}
+	}
+	return st
 }
 
 func (st AgentStart) ListsSignIn() bool {

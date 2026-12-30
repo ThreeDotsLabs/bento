@@ -48,7 +48,7 @@ func (a *applier) closedStopSays(m *WorktreeMove, p *Pane, why string) {
 }
 
 func MoveStoppedForFoot(agent string) string {
-	return agent + " was stopped for the move. Start It Again, on its tab, starts it here with this conversation."
+	return agent + " was stopped for the move. Its conversation is kept: Start It Again on its tab."
 }
 
 func MoveAskedBy(agent string, byHand, goes bool) string {

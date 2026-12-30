@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,6 +52,7 @@ type Engine struct {
 	Endpoint      string
 	Running       bool
 	Denied        bool
+	Silent        bool
 	Err           string
 	Version       string
 	APIVersion    string
@@ -76,6 +78,13 @@ const (
 const MinDesktop = "4.44.3"
 
 func (e Engine) Usable() bool { return e.Running && !e.TooOld }
+
+func (e Engine) DownWords() string {
+	if e.Silent {
+		return e.Name + " doesn't answer"
+	}
+	return e.Name + " isn't running"
+}
 
 type Options struct {
 	Files       files.FS
@@ -150,6 +159,30 @@ func (d Detection) Engine(chosen string) (Engine, bool) {
 	return Engine{}, false
 }
 
+func (d Detection) Unheard() bool {
+	if _, ok := d.Engine(""); ok {
+		return false
+	}
+	return slices.ContainsFunc(d.Engines, func(e Engine) bool { return e.Silent })
+}
+
+const Patient = 15 * time.Second
+
+func KeepHeard(now, before []Engine) []Engine {
+	out := slices.Clone(now)
+	for i, e := range out {
+		if !e.Silent {
+			continue
+		}
+		for _, b := range before {
+			if b.Endpoint == e.Endpoint && b.Running {
+				out[i] = b
+			}
+		}
+	}
+	return out
+}
+
 func (d Detection) Down() (Engine, bool) {
 	for _, e := range d.Engines {
 		if !e.Running && !e.Denied {
@@ -186,7 +219,7 @@ func (d Detection) Problem() string {
 	}
 	for _, e := range d.Engines {
 		if !e.Running {
-			return e.Name + " isn't running"
+			return e.DownWords()
 		}
 	}
 	if len(d.Engines) == 0 {
@@ -371,7 +404,7 @@ func probe(ctx context.Context, c candidate, timeout time.Duration) Engine {
 			e.Err = deniedFix
 			return e
 		}
-		e.Err = notRunning(err)
+		e.Silent, e.Err = timedOut(err), notRunning(err)
 		return e
 	}
 	var v struct {
@@ -387,7 +420,7 @@ func probe(ctx context.Context, c candidate, timeout time.Duration) Engine {
 		} `json:"Components"`
 	}
 	if err := get("/version", &v); err != nil {
-		e.Err = err.Error()
+		e.Silent, e.Err = timedOut(err), notRunning(err)
 		return e
 	}
 	var info struct {
@@ -433,6 +466,11 @@ func productOf(platform string, components []struct {
 }
 
 const deniedFix = "you aren't in the docker group: sudo usermod -aG docker $USER, then log out and back in"
+
+func timedOut(err error) bool {
+	var ne net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout()
+}
 
 func notRunning(err error) string {
 	s := err.Error()

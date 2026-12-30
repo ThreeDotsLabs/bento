@@ -237,20 +237,20 @@ func (r *RemEnvUpdateRun) endWait(at time.Time) Notice {
 }
 
 func (r RemEnvUpdateRun) waitedFor() string {
-	names := r.streamingNames()
 	if len(r.Streaming) == 0 {
 		return fmt.Sprintf("%d agents", r.StreamingOthers)
 	}
-	return joinAnd(names)
+	return joinAnd(r.streamingNames())
 }
 
 func (r RemEnvUpdateRun) streamingNames() []string {
 	var names []string
-	for _, t := range r.Streaming {
+	shown := min(len(r.Streaming), sentenceNames)
+	for _, t := range r.Streaming[:shown] {
 		names = append(names, "“"+t+"”")
 	}
-	if r.StreamingOthers > 0 {
-		names = append(names, fmt.Sprintf("%d more", r.StreamingOthers))
+	if more := len(r.Streaming) - shown + r.StreamingOthers; more > 0 {
+		names = append(names, fmt.Sprintf("%d more", more))
 	}
 	return names
 }
@@ -307,13 +307,18 @@ func (r *RemEnvUpdateRun) Done(handed bool, at time.Time) Notice {
 func (r *RemEnvUpdateRun) Failed(err error, again bool, at time.Time) Notice {
 	failed := r.current()
 	r.finish(StepFailed, at)
+	output := err.Error()
+	var ce *remenv.ConnectError
+	if errors.As(err, &ce) && ce.Output != "" {
+		output = ce.Output
+	}
 	n := Notice{
 		Kind: RemEnvUpdateKind, RemEnvID: r.RemEnvID, RemEnvName: r.Name, RemEnvAgents: r.Agents,
 		Title:        "bento's server on " + r.Name + " wasn't updated",
 		Body:         r.FailedWhy(failed, err, again),
 		Open:         OpenRemEnv{ID: r.RemEnvID},
 		OpenLabel:    "Open " + r.Name + "'s Page",
-		Progress:     &NoticeProgress{Steps: append([]ProgressStep(nil), r.Steps...), Started: r.Started, Ended: at, Output: err.Error()},
+		Progress:     &NoticeProgress{Steps: append([]ProgressStep(nil), r.Steps...), Started: r.Started, Ended: at, Output: output},
 		ActionsFirst: true,
 	}
 	if !again {
@@ -330,6 +335,9 @@ func (r RemEnvUpdateRun) FailedWhy(step string, err error, again bool) string {
 	if errors.As(err, &streaming) {
 		return r.streamingWhy(len(streaming.Terms))
 	}
+	if line := r.UnsentSaid(step, err); line != "" {
+		return r.unsentWhy(line, err)
+	}
 	first, _, _ := strings.Cut(strings.TrimSpace(err.Error()), "\n")
 	line := strings.TrimSuffix(remenv.Line(first, remenv.MaxDetail), ".")
 	switch step {
@@ -339,6 +347,29 @@ func (r RemEnvUpdateRun) FailedWhy(step string, err error, again bool) string {
 		return "It didn't arrive whole: " + line + ". Revision " + fmt.Sprint(r.From) + " serves on; nothing changed there."
 	}
 	return "The hand-over stopped: " + line + "."
+}
+
+const pipeHolds = 128 << 10
+
+func (r RemEnvUpdateRun) UnsentSaid(step string, err error) string {
+	i := r.step(RemEnvUpdateSend)
+	if step != RemEnvUpdateSend || i < 0 || r.Steps[i].Count.Done > pipeHolds {
+		return ""
+	}
+	line, _ := remenv.NeverConnected(err)
+	return line
+}
+
+func (r RemEnvUpdateRun) unsentWhy(line string, err error) string {
+	why := remenv.SSHClause(line, r.Name)
+	if _, refused := remenv.ReachWhy(err); refused {
+		why = ReachRefusedTitle(r.Name)
+	}
+	tail := ". Revision " + fmt.Sprint(r.From) + " still runs there."
+	if why == "" {
+		return "ssh couldn't connect to " + r.Name + ", so nothing was sent: " + line + tail
+	}
+	return why + ", so nothing was sent" + tail
 }
 
 func (r RemEnvUpdateRun) streamingWhy(n int) string {
@@ -399,5 +430,9 @@ func PageWords(why string) string {
 	if why == "" {
 		return ""
 	}
-	return "Not updated: " + strings.ToLower(why[:1]) + why[1:]
+	switch first, _, _ := strings.Cut(why, " "); first {
+	case "An", "It", "Nothing", "Something", "The", "This":
+		why = strings.ToLower(why[:1]) + why[1:]
+	}
+	return "Not updated: " + why
 }

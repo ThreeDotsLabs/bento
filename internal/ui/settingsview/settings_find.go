@@ -61,7 +61,7 @@ func (f *settingsFind) clear() bool {
 func (e SettingEntry) Words() string { return e.hint }
 
 func (e SettingEntry) matches(words []string) bool {
-	text := strings.ToLower(e.Label + " " + e.hint + " " + e.Setting + " " + e.value)
+	text := strings.ToLower(e.Label + " " + e.hint + " " + e.Setting + " " + e.value + " " + e.says)
 	for _, w := range words {
 		if !strings.Contains(text, w) {
 			return false
@@ -310,7 +310,7 @@ func (u *SettingsView) SpaceEntries(sp core.Space, tab uiview.SpaceTab) []Settin
 			continue
 		}
 		out = append(out, SettingEntry{
-			space: sp.ID, spaceAs: sp.Name, tab: tab, Setting: v.Key, value: v.Text, source: v.Source,
+			space: sp.ID, spaceAs: sp.Name, tab: tab, Setting: v.Key, value: v.Text, says: v.Row.ValueLabel(v.Text), source: v.Source,
 			Label: v.Row.Label, hint: oswords.Say(v.Row.Help), id: "setting-row:" + v.Key,
 		})
 	}
@@ -490,6 +490,8 @@ func (u *SettingsView) findInput(gtx layout.Context) {
 	}
 }
 
+func (f *settingsFind) HasHits() bool { return len(f.hits) > 0 }
+
 func (f *settingsFind) step(d int) int {
 	n := len(f.hits)
 	return (f.sel + d + n) % n
@@ -561,7 +563,7 @@ func (u *SettingsView) noHit(gtx layout.Context) layout.Dimensions {
 		u.askConciergeAbout(typed)
 		return layout.Dimensions{}
 	}
-	const id = "btn:settings-no-hit-ask"
+	const id, label = "btn:settings-no-hit-ask", "Ask the Concierge About It…"
 	return layout.Inset{Left: 16, Right: 12, Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = 0
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -569,9 +571,9 @@ func (u *SettingsView) noHit(gtx layout.Context) layout.Dimensions {
 			kit.Vspace(8),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if why != "" {
-					return u.disabledRowButton(gtx, id, askConciergeLabel)
+					return u.disabledRowButton(gtx, id, label)
 				}
-				return u.rowButton(gtx, &f.ask, id, askConciergeLabel)
+				return u.rowButton(gtx, &f.ask, id, label)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if why == "" {
@@ -760,37 +762,37 @@ func (u *SettingsView) findHits(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 24, Right: 12}.Layout(gtx, u.Label(theme.FontUI, theme.TextSize, theme.Text, h.Label).Layout)
 			})
 		}
-		value := h.value
-		if value == "" {
-			value = "not set"
+		value := kitOr(h.says, h.value)
+		if value == "" || value == "not set" {
+			value = "Not set"
 		}
 		content := func(gtx layout.Context) layout.Dimensions {
 			semantic.SelectedOp(on).Add(gtx.Ops)
 			return layout.Inset{Left: 24, Right: 10, Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, h.Label)
 								l.MaxLines = 2
 								return l.Layout(gtx)
 							}),
+							kit.Hspace(6),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, value)
-								l.MaxLines = 3
-								return l.Layout(gtx)
+								return u.SourceTag(gtx, "settings-hit-tag:"+h.Key(), h.source)
 							}),
 						)
 					}),
-					kit.Hspace(6),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.SourceTag(gtx, "settings-hit-tag:"+h.Key(), h.source)
+						l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, value)
+						l.MaxLines = 3
+						return l.Layout(gtx)
 					}),
 				)
 			})
 		}
 		mgtx := gtx
-		mgtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Constraints.Max.X, gtx.Dp(400))}
+		mgtx.Constraints = layout.Constraints{Min: image.Pt(gtx.Constraints.Max.X, 0), Max: image.Pt(gtx.Constraints.Max.X, gtx.Dp(400))}
 		m := op.Record(gtx.Ops)
 		size := content(mgtx).Size
 		m.Stop()

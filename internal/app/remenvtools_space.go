@@ -73,6 +73,9 @@ func (a *App) remEnvSpaceTools(ctx context.Context, api remenv.API, h core.RemEn
 	}
 	install := func() error {
 		return api.InstallTools(ctx, remenv.ToolsInstall{Docker: docker, Image: image, Lock: string(b), Names: names, Frozen: frozen, Scripts: scripts.allowed}, func(p remenv.Progress) {
+			if in := remEnvInstalls(names, p.Text); len(in) > 0 {
+				runOf(api).says(stepTools, core.RemEnvToolsFirstUse(h.Name, useWords(lock, in)))
+			}
 			for _, line := range remEnvToolsProgress(h.Name, lock, names, p.Text) {
 				say(line)
 			}
@@ -214,26 +217,35 @@ func (a *App) sendSignedInTools(ctx context.Context, api remenv.API, h core.RemE
 }
 
 func remEnvToolsProgress(remEnv string, lock tools.Lock, names []string, text string) []string {
-	in := func(list string) []string {
-		var in []string
-		for _, n := range strings.Split(list, ", ") {
-			if slices.Contains(names, n) {
-				in = append(in, n)
-			}
-		}
-		return in
-	}
 	switch {
 	case strings.HasPrefix(text, "installing "):
-		if in := in(strings.TrimPrefix(text, "installing ")); len(in) > 0 {
+		if in := remEnvInstalls(names, text); len(in) > 0 {
 			return core.RemEnvToolsInstalling(remEnv, useWords(lock, in))
 		}
 	case strings.HasPrefix(text, "installed "):
-		if in := in(strings.TrimPrefix(text, "installed ")); len(in) > 0 {
+		if in := namedIn(names, strings.TrimPrefix(text, "installed ")); len(in) > 0 {
 			return []string{core.RemEnvToolsInstalled(installWords(lock, in))}
 		}
 	case text == "every tool is there":
 		return []string{core.RemEnvToolsThere}
 	}
 	return []string{"  " + remenv.Line(text, remenv.MaxDetail)}
+}
+
+func remEnvInstalls(names []string, text string) []string {
+	list, ok := strings.CutPrefix(text, "installing ")
+	if !ok {
+		return nil
+	}
+	return namedIn(names, list)
+}
+
+func namedIn(names []string, list string) []string {
+	var in []string
+	for _, n := range strings.Split(list, ", ") {
+		if slices.Contains(names, n) {
+			in = append(in, n)
+		}
+	}
+	return in
 }

@@ -160,7 +160,10 @@ func MacRowWords(m MacAgents) string {
 	if m.Works > 0 {
 		return fmt.Sprintf("%s · %d %s working", name, m.Works, agentsWord(m.Works))
 	}
-	return fmt.Sprintf("%s · %d %s, not working", name, m.Agents, agentsWord(m.Agents))
+	if m.Agents == 1 {
+		return name + " · 1 agent, not working now"
+	}
+	return fmt.Sprintf("%s · %d agents, none working now", name, m.Agents)
 }
 
 func MacWords(name, self string) string {

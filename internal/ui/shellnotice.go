@@ -15,11 +15,11 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+	"golang.org/x/exp/shiny/materialdesign/icons"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
-	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
@@ -112,7 +112,7 @@ func (u *UI) shellAgentItems(gtx layout.Context, pane core.ID, news *core.ShellN
 	for _, ag := range u.shellAgents(pane) {
 		items = append(items, u.AgentItem(gtx, ag, current, pick))
 	}
-	return append(items, menus.MenuItem{Id: "agent-new", Label: codeview.CheckMark(current.NewAgent) + "New claude in " + wt.DisplayName(), Action: func() { pick("", true) }})
+	return append(items, menus.MenuItem{Id: "agent-new", Radio: true, Ticked: current.NewAgent, Label: "New claude in " + wt.DisplayName(), Action: func() { pick("", true) }})
 }
 
 func (u *UI) pickShellTarget(pane core.ID, news *core.ShellNews, id core.ID, fresh bool) {
@@ -164,7 +164,7 @@ func (u *UI) shellNoteGo(pane core.ID, news *core.ShellNews) bool {
 		}
 		u.sink.Push(core.NewTab{WorktreeID: wt.ID, Kind: core.PaneAgent, Prompt: text})
 	} else {
-		u.sink.Push(core.QueuePrompt{AgentID: n.agent, Text: text, At: u.now})
+		u.sink.Push(core.QueuePrompt{AgentID: n.agent, Text: text, At: u.now, Bentos: true})
 		if news != nil {
 			u.sink.Push(core.GrantShellOutput{Grant: core.ShellGrant{AgentID: n.agent, PaneID: pane, Seq: news.End.Seq, Line: news.End.Line, End: news.End.End}})
 		}
@@ -255,27 +255,22 @@ func shellEndColour(n *core.ShellNews) color.NRGBA {
 	return theme.TextDim
 }
 
-func shellEndGlyph(n *core.ShellNews) string {
+var shellAsks, shellEnded = kit.MustIcon(icons.ActionHelp), kit.MustIcon(icons.ContentRemoveCircle)
+
+func (u *UI) shellEndIcon(n *core.ShellNews) *widget.Icon {
 	switch {
 	case n.Wait != "":
-		return "?"
+		return shellAsks
 	case n.End.Kind.Failure():
-		return "✕"
+		return u.icons.CheckFail
 	case n.End.Kind == core.EndPassed:
-		return "✓"
+		return u.icons.CheckOK
 	}
-	return "–"
+	return shellEnded
 }
 
 func (u *UI) ShellDisc(gtx layout.Context, n *core.ShellNews) layout.Dimensions {
-	size := gtx.Dp(16)
-	sz := image.Pt(size, size)
-	kit.FillEllipse(gtx, image.Rectangle{Max: sz}, shellEndColour(n))
-	g := u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.TextOnAccent, shellEndGlyph(n))
-	cgtx := gtx
-	cgtx.Constraints = layout.Exact(sz)
-	layout.Center.Layout(cgtx, g.Layout)
-	return layout.Dimensions{Size: sz}
+	return kit.SmallIconColour(gtx, u.shellEndIcon(n), 16, shellEndColour(n))
 }
 
 func (u *UI) shellNotice(gtx layout.Context, p core.Ping) layout.Dimensions {
@@ -363,7 +358,7 @@ func (u *UI) shellHead(gtx layout.Context, p core.Ping, close *widget.Clickable)
 			if code == "" {
 				return layout.Dimensions{}
 			}
-			return layout.Inset{Left: 6}.Layout(gtx, u.Area("shell-code:"+id, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, code).Layout))
+			return layout.Inset{Left: 6}.Layout(gtx, u.Area("shell-code:"+id, u.Label(theme.Digits(theme.FontUI), theme.TextSizeNote, theme.TextDim, code).Layout))
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.TextButton(gtx, close, "ping-close:"+id, "×")
@@ -607,33 +602,37 @@ func (u *UI) shellNoteKeys(gtx layout.Context, pane core.ID, news *core.ShellNew
 	}
 }
 
-func shellMarkGlyph(m core.ShellTabMark) (glyph string, ink color.NRGBA, word string, ok bool) {
+func shellMarkWord(m core.ShellTabMark) (word string, ok bool) {
 	switch m {
 	case core.ShellMarkFailed:
-		return "✕", theme.PRClosed, "failed", true
+		return "failed", true
 	case core.ShellMarkWaiting:
-		return "?", theme.Batch, "waiting", true
+		return "waiting", true
 	case core.ShellMarkPassword:
-		return "", theme.Batch, "password", true
+		return "password", true
 	}
-	return "", color.NRGBA{}, "", false
+	return "", false
 }
 
 func (u *UI) shellMarkWidget(kind, id string, m core.ShellTabMark) layout.Widget {
-	glyph, ink, word, ok := shellMarkGlyph(m)
+	word, ok := shellMarkWord(m)
 	if !ok {
 		return shipview.NoWidget
 	}
-	if m == core.ShellMarkPassword {
+	label := kind + ":" + id + ":" + word
+	switch m {
+	case core.ShellMarkPassword:
 		return func(gtx layout.Context) layout.Dimensions {
-			return u.TextTip(gtx, kind+":"+id+":tip", "Asking for a password", kit.LabelledBox(kind+":"+id+":"+word, func(gtx layout.Context) layout.Dimensions {
+			return u.TextTip(gtx, kind+":"+id+":tip", "Asking for a password", kit.LabelledBox(label, func(gtx layout.Context) layout.Dimensions {
 				px := gtx.Dp(theme.IconStatus)
 				gtx.Constraints = layout.Exact(image.Pt(px, px))
-				return kit.DrawIcon(gtx, u.Icons().Lock, ink)
+				return kit.DrawIcon(gtx, u.Icons().Lock, theme.Batch)
 			}))
 		}
+	case core.ShellMarkFailed:
+		return kit.LabelledBox(label, u.StepMarkOn(theme.TextSizeNote, kit.StepFailed))
 	}
-	return kit.LabelledBox(kind+":"+id+":"+word, u.Label(theme.FontUIBold, theme.TextSizeNote, ink, glyph).Layout)
+	return kit.LabelledBox(label, u.Label(theme.FontUIBold, theme.TextSizeNote, theme.Batch, "?").Layout)
 }
 
 func (u *UI) tabShellMark(gtx layout.Context, tab core.Tab) layout.Dimensions {

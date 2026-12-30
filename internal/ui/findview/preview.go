@@ -3,6 +3,7 @@ package findview
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"path"
 	"strings"
 
@@ -13,7 +14,10 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/alecthomas/chroma/v2"
+
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/editor/highlight"
 	"github.com/ThreeDotsLabs/bento/internal/search/grep"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -34,6 +38,9 @@ type previewState struct {
 	barRest    float32
 	from, rows int
 	total      int
+	lexed      string
+	lexer      chroma.Lexer
+	lines      map[string][]highlight.Span
 }
 
 type previewCut struct {
@@ -132,10 +139,15 @@ func (u *FindView) layoutPreview(gtx layout.Context, s *Search, p *previewState,
 	g.Constraints = layout.Exact(image.Pt(size.X, head))
 	layout.Inset{Left: 14, Right: 14}.Layout(g, func(gtx layout.Context) layout.Dimensions {
 		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = 0
+			var folder layout.Widget
+			if dir := path.Dir(file); dir != "." {
+				folder = u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, dir).Layout
+			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(kit.LabelledBox("find-in-files:preview:"+path.Base(file), u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, path.Base(file)).Layout)),
-				kit.Hspace(theme.Pad),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, path.Dir(file)).Layout),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return kit.ListWords(gtx, kit.LabelledBox("find-in-files:preview:"+path.Base(file), u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, path.Base(file)).Layout), folder)
+				}),
 				kit.Hspace(theme.Pad),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if !s.several() {
@@ -149,7 +161,7 @@ func (u *FindView) layoutPreview(gtx layout.Context, s *Search, p *previewState,
 	headAt.Pop()
 	if state != core.FileReady {
 		at := op.Offset(body.Min).Push(gtx.Ops)
-		layout.Inset{Left: 14, Top: 4}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "reading…").Layout)
+		layout.Inset{Left: 14, Top: 4}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Reading the file…").Layout)
 		at.Pop()
 		return layout.Dimensions{Size: size}
 	}
@@ -180,7 +192,7 @@ func (u *FindView) layoutPreview(gtx layout.Context, s *Search, p *previewState,
 						if n == m.Line {
 							return u.matchLine(gtx, grep.Match{Text: line, Spans: m.Spans})
 						}
-						return u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, strings.ReplaceAll(line, "\t", "    ")).Layout(gtx)
+						return u.codeLine(gtx, p, file, line)
 					}),
 				)
 			})
@@ -193,6 +205,42 @@ func (u *FindView) layoutPreview(gtx layout.Context, s *Search, p *previewState,
 		uiview.LayoutScrollbar(gtx, &p.bar, layout.Vertical, track, start, end)
 	}
 	return layout.Dimensions{Size: size}
+}
+
+func (u *FindView) codeLine(gtx layout.Context, p *previewState, file, line string) layout.Dimensions {
+	line = strings.ReplaceAll(line, "\t", "    ")
+	if p.lexed != file {
+		p.lexed, p.lexer, p.lines = file, highlight.Lexer(file), map[string][]highlight.Span{}
+	}
+	plain := func(ink color.NRGBA, s string) layout.Widget {
+		return u.Label(theme.FontMono, theme.TextSizeMono, ink, s).Layout
+	}
+	if p.lexer == nil {
+		return plain(theme.Text, line)(gtx)
+	}
+	spans, ok := p.lines[line]
+	if !ok {
+		spans = highlight.Line(p.lexer, line)
+		p.lines[line] = spans
+	}
+	runes := []rune(line)
+	var pieces []layout.FlexChild
+	at := 0
+	for _, sp := range spans {
+		from, to := max(sp.Start, at), min(sp.End, len(runes))
+		if to <= from {
+			continue
+		}
+		if from > at {
+			pieces = append(pieces, layout.Rigid(plain(u.CodeInk(highlight.Plain), string(runes[at:from]))))
+		}
+		pieces = append(pieces, layout.Rigid(plain(u.CodeInk(sp.Kind), string(runes[from:to]))))
+		at = to
+	}
+	if at < len(runes) {
+		pieces = append(pieces, layout.Rigid(plain(u.CodeInk(highlight.Plain), string(runes[at:]))))
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, pieces...)
 }
 
 func (p *previewState) viewport() (start, end float32) {
@@ -210,7 +258,7 @@ func (u *FindView) worktreeTag(gtx layout.Context, id, name string) layout.Dimen
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 5, Right: 5, Top: 1, Bottom: 1}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, name).Layout)
+				return layout.Inset{Left: 5, Right: 5, Top: 1, Bottom: 1}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, name).Layout)
 			})
 	})(gtx)
 }

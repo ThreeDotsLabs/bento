@@ -93,6 +93,15 @@ func (u *ShipView) cardLogin(card core.ApprovalCard) string {
 	return login
 }
 
+func (u *ShipView) shipFourFit(gtx layout.Context, no, signIn string, card core.ApprovalCard, chord string) string {
+	room := gtx.Constraints.Max.X - gtx.Dp(kit.ControlRegular.Height()-8+3*theme.Pad) -
+		u.shipFootButtonW(gtx, no, "") - u.shipFootButtonW(gtx, signIn, "") - u.shipFootButtonW(gtx, uiview.ShipReviewLabel, chord)
+	if u.shipFootButtonW(gtx, card.ActionLabel(), "") <= room {
+		return card.ActionLabel()
+	}
+	return card.ShortActionLabel()
+}
+
 func (u *ShipView) CardSheet(gtx layout.Context, card, newer core.ApprovalCard, o CardSheetOpts, well layout.Widget) layout.Dimensions {
 	w := u.CardWidgets(card.ID)
 	_, batch := u.CardBatch(card)
@@ -104,7 +113,7 @@ func (u *ShipView) CardSheet(gtx layout.Context, card, newer core.ApprovalCard, 
 		titleID = cid + ":title"
 	}
 	a := asksheet.Ask{ID: o.ID, TitleID: titleID, Title: title, Caution: caution, Reason: card.Reason(), Deaf: o.Deaf, Lit: o.Lit, Well: well, OwnGroups: o.OwnGroups,
-		Dots: w.dots[:0], More: w.more[:0]}
+		Dots: w.dots[:0], More: w.more[:0], Concierge: card.Caller == core.CallerConcierge}
 	if o.Home == uiview.HomeSheet {
 		a.FootKeys = "ask"
 	}
@@ -125,6 +134,9 @@ func (u *ShipView) CardSheet(gtx layout.Context, card, newer core.ApprovalCard, 
 			a.More = append(a.More, asksheet.Item{ID: cid + ":approve", Label: b.Label, Line: b.Why, Off: b.Why != ""})
 		case b.Name == uiview.FeedbackSignInName:
 			a.Other = asksheet.Button{ID: cid + ":" + b.Name, Label: b.Label, Kind: kit.ButtonPlain}
+		case b.Name == uiview.ShipSignInName:
+			a.LinkByOther = true
+			a.Link = asksheet.Button{ID: cid + ":" + b.Name, Label: b.Label, Kind: kit.ButtonPlain}
 		case b.Name == uiview.HandOpenName && !b.Primary:
 			a.Other = asksheet.Button{ID: cid + ":" + b.Name, Label: b.Label, Kind: kit.ButtonPlain, Off: b.Why, Click: b.Click}
 		case b.Name == "send" || b.Name == "approve" && batch == 0 || b.Name == uiview.HandOpenName:
@@ -161,6 +173,9 @@ func (u *ShipView) CardSheet(gtx layout.Context, card, newer core.ApprovalCard, 
 		}
 		live := u.LiveCard(card)
 		a.Yes.Label, _ = u.shipFit(gtx, avail, before, live.ActionLabel(), live.ShortActionLabel(), "")
+		if a.LinkByOther && wt != "" {
+			a.Yes.Label = u.shipFourFit(gtx, no, a.Link.Label, live, u.BarChord())
+		}
 		for _, sp := range live.TeamAllowSpaces() {
 			a.Under = append(a.Under, asksheet.Under{Label: core.TeamAllowVerb, Line: core.TeamAllowLine(sp)})
 		}
@@ -192,6 +207,12 @@ func (u *ShipView) CardSheet(gtx layout.Context, card, newer core.ApprovalCard, 
 	if wt != "" && a.Yes.Label != "" {
 		a.Other = a.Yes
 		a.Other.Kind, a.Other.Chord, a.Other.ChordOff = kit.ButtonPlain, "", false
+		if a.LinkByOther {
+			a.Other.OffUnder = true
+			if line := u.shipSignInGoes(card); line != "" {
+				a.Other.Off, a.Other.OffUnder = line, false
+			}
+		}
 		a.Yes = asksheet.Button{ID: cid + ":" + uiview.ShipReviewName, Label: uiview.ShipReviewLabel, Kind: a.Yes.Kind, Chord: a.Yes.Chord, ChordOff: a.Yes.ChordOff}
 	}
 	if card.Danger() && batch == 0 {
@@ -258,6 +279,10 @@ func (u *ShipView) cardSheetPress(gtx layout.Context, card core.ApprovalCard, o 
 		if i := slices.IndexFunc(foot, func(b uiview.FootButton) bool { return b.Name == uiview.FeedbackSignInName }); i >= 0 && !o.Deaf {
 			foot[i].Do()
 		}
+	case asksheet.PressLink:
+		if i := slices.IndexFunc(foot, func(b uiview.FootButton) bool { return b.Name == uiview.ShipSignInName }); i >= 0 && !o.Deaf {
+			foot[i].Do()
+		}
 	case asksheet.PressMore:
 		switch press.ID {
 		case cid + ":approve":
@@ -265,15 +290,15 @@ func (u *ShipView) cardSheetPress(gtx layout.Context, card core.ApprovalCard, o 
 			u.WakeAt(gtx.Now)
 		case cardMoreSession:
 			if card.Open() && card.Blocked() == "" && !o.Deaf {
-				u.Sink().Push(core.ApproveCard{CardID: card.ID, AllowSession: true, At: gtx.Now})
+				u.ApproveCard(core.ApproveCard{CardID: card.ID, AllowSession: true, At: gtx.Now})
 			}
 		case cardMoreShow:
 			if card.Open() && card.Blocked() == "" && !o.Deaf {
-				u.Sink().Push(core.ApproveCard{CardID: card.ID, AllowShow: true, At: gtx.Now})
+				u.ApproveCard(core.ApproveCard{CardID: card.ID, AllowShow: true, At: gtx.Now})
 			}
 		case cardMoreTab, cardMoreSpace:
 			if card.Open() && card.Blocked() == "" && !o.Deaf {
-				u.Sink().Push(core.ApproveCard{CardID: card.ID, AllowTab: press.ID == cardMoreTab, AllowSpace: press.ID == cardMoreSpace, At: gtx.Now})
+				u.ApproveCard(core.ApproveCard{CardID: card.ID, AllowTab: press.ID == cardMoreTab, AllowSpace: press.ID == cardMoreSpace, At: gtx.Now})
 			}
 		}
 	case asksheet.PressDots:

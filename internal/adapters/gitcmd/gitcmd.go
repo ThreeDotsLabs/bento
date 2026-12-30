@@ -108,6 +108,30 @@ func route(fsys files.FS, cmd *exec.Cmd, asked bool) *exec.Cmd {
 	return cmd
 }
 
+type CommitsElsewhere interface {
+	CommitsAs(dir string) (name, email string, ok bool)
+}
+
+func CommitEnv(fsys files.FS, dir string, env []string) []string {
+	e, ok := fsys.(CommitsElsewhere)
+	if !ok {
+		return env
+	}
+	name, email, _ := e.CommitsAs(dir)
+	return append(slices.Clone(env), IdentityEnv(name, email)...)
+}
+
+func IdentityEnv(name, email string) []string {
+	var env []string
+	if name != "" {
+		env = append(env, "GIT_AUTHOR_NAME="+name, "GIT_COMMITTER_NAME="+name)
+	}
+	if email != "" {
+		env = append(env, "GIT_AUTHOR_EMAIL="+email, "GIT_COMMITTER_EMAIL="+email)
+	}
+	return env
+}
+
 type RunsElsewhere interface {
 	GitRunner(dir string) (spawn.Runner, bool)
 }

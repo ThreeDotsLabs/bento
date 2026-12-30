@@ -144,6 +144,7 @@ func (a *App) RelookRemEnv(id core.ID) {
 				return
 			}
 			live.Problem, live.ProblemOutput = "", ""
+			a.reachTryNow(id)
 			_ = a.Dispatch(a.now(), core.SetRemEnvFacts{ID: id, Facts: f})
 		})
 	})
@@ -1023,7 +1024,7 @@ func (s *setupDoing) signInPlan() error {
 			s.note(core.RemEnvStepSignIn, "signed in as "+r.Email)
 			return s.handTicked()
 		}
-		m, err := s.wait(core.RemEnvStepSignIn, "waits for you: "+acc.Name+" isn't signed in", false, true)
+		m, err := s.wait(core.RemEnvStepSignIn, "waits for you: "+acc.SignInName()+" isn't signed in", false, true)
 		if err != nil {
 			return err
 		}

@@ -243,6 +243,18 @@ func BranchCommits(ctx context.Context, r git.Repo, head, base string, t Target)
 			notPushed[c.Oid] = true
 		}
 	}
+	return agentCommits(log, notPushed), nil
+}
+
+func FirstCommits(ctx context.Context, r git.Repo, head string, limit int) ([]AgentCommit, error) {
+	log, err := r.Log(ctx, git.LogQuery{Include: []git.Oid{git.Oid(head)}, FirstParent: true, Limit: limit})
+	if err != nil {
+		return nil, err
+	}
+	return agentCommits(log, nil), nil
+}
+
+func agentCommits(log []git.CommitInfo, notPushed map[git.Oid]bool) []AgentCommit {
 	commits := make([]AgentCommit, 0, len(log))
 	for _, c := range log {
 		ac := AgentCommit{OID: string(c.Oid), Short: c.Short, Author: c.Author.Name, Subject: c.Subject, Message: strings.TrimSpace(c.Message)}
@@ -252,15 +264,7 @@ func BranchCommits(ctx context.Context, r git.Repo, head, base string, t Target)
 		ac.Pushed = notPushed != nil && !notPushed[c.Oid]
 		commits = append(commits, ac)
 	}
-	return commits, nil
-}
-
-func Identity(ctx context.Context, r git.Facts) (string, error) {
-	c, err := r.Config(ctx)
-	if err != nil {
-		return "", err
-	}
-	return c.Identity, nil
+	return commits
 }
 
 func Signs(ctx context.Context, r git.Facts) bool {

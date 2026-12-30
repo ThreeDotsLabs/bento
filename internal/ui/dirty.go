@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"slices"
 	"sort"
 	"strings"
 
@@ -49,6 +50,23 @@ func (u *UI) DirtyRead(wt core.ID) (core.Dirty, bool) {
 	}
 	d, ok := u.dirty.Dirty(wt)
 	return d, ok && d.Known && d.Err == ""
+}
+
+type lookedAt struct{ frame, focus uint64 }
+
+func (u *UI) LookAgain(at string, wt core.ID, greyed bool) {
+	at += ":" + string(wt)
+	was := u.looked[at]
+	if u.looked == nil {
+		u.looked = map[string]lookedAt{}
+	}
+	u.looked[at] = lookedAt{u.frameN, u.focused}
+	if !greyed || was.frame != 0 && was.frame+1 >= u.frameN && was.focus == u.focused {
+		return
+	}
+	if s, ok := u.dirty.(interface{ LookAgain(wt core.ID) }); ok {
+		s.LookAgain(wt)
+	}
 }
 
 func (u *UI) DirtyLabel(wt core.ID) string {
@@ -247,7 +265,10 @@ func (u *UI) DirtyRollup(gtx layout.Context, sp core.Space) layout.Dimensions {
 
 func (u *UI) layoutDirtyHint(gtx layout.Context, anchor image.Point, wt core.Worktree, d core.Dirty) {
 	h := &u.dirtyHint
-	if u.state.Settings.Freshness.DirtyHintDone || h.drawn || u.freshHint.drawn || u.Modal() != "" {
+	if u.state.Settings.Freshness.DirtyHintDone || h.drawn || u.freshHint.drawn || u.Modal() != "" || u.turnBarComes(wt.ID) {
+		return
+	}
+	if _, up := u.shipCardInFront(); up {
 		return
 	}
 	h.drawn = true
@@ -284,6 +305,12 @@ func (u *UI) layoutDirtyHint(gtx layout.Context, anchor image.Point, wt core.Wor
 				)
 			}),
 		)
+	})
+}
+
+func (u *UI) turnBarComes(wt core.ID) bool {
+	return slices.ContainsFunc(u.state.Agents, func(ag core.Agent) bool {
+		return ag.WorktreeID == wt && (ag.InTurn() || !ag.TurnBarAt.IsZero())
 	})
 }
 
@@ -345,7 +372,7 @@ func (u *UI) DirtyCard(gtx layout.Context, sp core.Space, wt core.Worktree, d co
 					if !loaded || added+deleted == 0 {
 						return layout.Dimensions{}
 					}
-					return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, "+"+core.Thousands(added)+" −"+core.Thousands(deleted)).Layout)
+					return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, "+"+core.Thousands(added)+" −"+core.Thousands(deleted)).Layout)
 				}),
 			)
 		}),
@@ -405,9 +432,9 @@ func (u *UI) dirtyFileLine(gtx layout.Context, f gitdiff.File) layout.Dimensions
 			}
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 				kit.Hspace(theme.Pad),
-				layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.StatusColor(core.Done), "+"+core.Thousands(f.Added)).Layout),
+				layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.StatusColor(core.Done), "+"+core.Thousands(f.Added)).Layout),
 				kit.Hspace(4),
-				layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Danger, "−"+core.Thousands(max(f.Deleted, 0))).Layout),
+				layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.Danger, "−"+core.Thousands(max(f.Deleted, 0))).Layout),
 			)
 		}),
 	)

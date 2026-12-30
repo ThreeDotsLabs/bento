@@ -79,6 +79,13 @@ func AgentInstallLine(word string) string {
 	return ""
 }
 
+func AgentNeeds(word string) string {
+	if r := rowOf(AgentKind(word)); r != nil {
+		return r.Needs
+	}
+	return ""
+}
+
 const NotOnThisMac = "not on this Mac"
 
 const NotOnThisMacSentence = "Not on this Mac."
@@ -197,6 +204,14 @@ type SetNewSpaceAgent struct{ Word string }
 
 func (SetNewSpaceAgent) isCommand() {}
 
+type UsedAgent struct{ Word string }
+
+func (UsedAgent) isCommand() {}
+
+type AgentLearned struct{ Word string }
+
+func (AgentLearned) isEvent() {}
+
 type SetAgentsFound struct{ Found []FoundAgent }
 
 func (SetAgentsFound) isCommand() {}
@@ -241,6 +256,12 @@ func (a *applier) applyNewSpaceAgent(cmd Command) error {
 		}
 		a.emit(SettingsChanged{})
 		return nil
+	case UsedAgent:
+		return a.usedAgent(c.Word)
+	case SetRanFolders:
+		a.s.RanFolders, a.s.RanFoldersKnown = slices.Clone(c.Folders), true
+		a.emit(SettingsChanged{})
+		return nil
 	case SetAgentsFound:
 		before := a.s.ConciergeKind()
 		a.s.AgentsFound, a.s.AgentsFoundKnown = slices.Clone(c.Found), true
@@ -257,6 +278,27 @@ func (a *applier) applyNewSpaceAgent(cmd Command) error {
 			After: w, AfterLabel: a.s.AgentWordName(w), By: SetByUpdate, Why: NewSpaceAgentMigratedWhy}}})
 	}
 	return nil
+}
+
+func (a *applier) usedAgent(word string) error {
+	st := &a.s.Settings
+	if strings.TrimSpace(st.NewSpaceAgent) != "" || !slices.Contains(a.s.agentWords(), word) {
+		return nil
+	}
+	if here, known := a.s.FoundAgentOf(word); !known || !here.Installed() {
+		return nil
+	}
+	before := a.s.ConciergeKind()
+	st.NewSpaceAgent = word
+	if err := a.conciergeKindMoves(before); err != nil {
+		st.NewSpaceAgent = ""
+		return nil
+	}
+	a.emit(SettingsChanged{})
+	a.emit(AgentLearned{Word: word})
+	name := a.s.AgentWordName(word)
+	return a.apply(RecordSettingsChanges{Changes: []SettingsChange{{At: a.now, Kind: ChangeOfSetting, Key: NewSpaceAgentKey, Label: NewSpaceAgentLabel,
+		After: word, AfterLabel: name, By: SetByYou, On: "by starting a task in " + name}}})
 }
 
 func (s *State) agentWords() []string {
@@ -312,3 +354,7 @@ func (a *applier) followConciergeKind(before AgentKind) {
 	chat.Unsent = false
 	a.emit(ConciergeRestartRequested{})
 }
+
+func InstallWaits(name string) string { return "Wait for " + name + " to finish installing" }
+
+func InstallingAgent(name string) string { return "Installing " + name + "…" }

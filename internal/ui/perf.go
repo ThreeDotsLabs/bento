@@ -86,28 +86,38 @@ func (u *UI) LayoutPerf(gtx layout.Context, v *settingsview.PerfView) layout.Dim
 	}
 	dims := u.MaterialList(gtx, &v.List, 1, func(gtx layout.Context, _ int) layout.Dimensions {
 		y = 0
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			measured(func(gtx layout.Context) layout.Dimensions { return u.perfToolbar(gtx, v) }),
-			measured(func(gtx layout.Context) layout.Dimensions { return u.perfGearPanel(gtx, v) }),
-			gap(12),
-			measured(func(gtx layout.Context) layout.Dimensions { return u.perfTiles(gtx, v, samples, store) }),
-			gap(14),
-			measured(func(gtx layout.Context) layout.Dimensions {
-				return u.perfSection(gtx, "bento", "the app itself, including the terminal emulator")
-			}),
-			measured(func(gtx layout.Context) layout.Dimensions { return u.perfBentoCharts(gtx, v, samples, store) }),
-			gap(16),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				v.TerminalsY = y
-				return u.perfSection(gtx, "Terminals", "the programs running in them: shells, agents, and everything they start")
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.perfTerminals(gtx, v, samples) }),
-			kit.Vspace(16),
-			layout.Rigid(u.perfRemEnvs),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.perfSandboxSpeed(gtx, v) }),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.perfStarts(gtx, v, store) }),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.perfRecords(gtx, v, store) }),
-		)
+		page := layout.Inset{}
+		if v.InTab {
+			page = layout.Inset{Left: kit.TabEdge, Right: kit.TabEdge, Top: kit.TabTop, Bottom: kit.TabFoot}
+			y = gtx.Dp(kit.TabTop)
+		}
+		return page.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				measured(func(gtx layout.Context) layout.Dimensions { return u.perfHead(gtx, v, store) }),
+				measured(func(gtx layout.Context) layout.Dimensions { return u.perfToolbar(gtx, v) }),
+				measured(func(gtx layout.Context) layout.Dimensions { return u.perfGearPanel(gtx, v) }),
+				gap(12),
+				measured(func(gtx layout.Context) layout.Dimensions { return u.perfTiles(gtx, v, samples, store) }),
+				gap(14),
+				measured(func(gtx layout.Context) layout.Dimensions {
+					return u.perfSection(gtx, "bento", "the app itself, including the terminal emulator")
+				}),
+				gap(8),
+				measured(func(gtx layout.Context) layout.Dimensions { return u.perfBentoCharts(gtx, v, samples, store) }),
+				gap(16),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					v.TerminalsY = y
+					return u.perfSection(gtx, "Terminals", "the programs running in them: shells, agents, and everything they start")
+				}),
+				kit.Vspace(8),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.perfTerminals(gtx, v, samples) }),
+				kit.Vspace(16),
+				layout.Rigid(u.perfRemEnvs),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.perfSandboxSpeed(gtx, v) }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.perfStarts(gtx, v, store) }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.perfRecords(gtx, v, store) }),
+			)
+		})
 	})
 	if v.Reveal != "" && v.TerminalsY > 0 {
 		v.List.Position.First, v.List.Position.Offset = 0, v.TerminalsY
@@ -137,6 +147,62 @@ func (u *UI) perfUnavailable(gtx layout.Context) layout.Dimensions {
 		"Performance is measured on macOS only; this build cannot read its own CPU and memory.").Layout)(gtx)
 }
 
+func (u *UI) perfHead(gtx layout.Context, v *settingsview.PerfView, store *perf.Store) layout.Dimensions {
+	if !v.InTab {
+		return layout.Dimensions{}
+	}
+	last, _ := store.Last()
+	words, ink := perfVerdict(gtx.Now, store.Freezes(), store.Pegged(), last)
+	return layout.Inset{Bottom: kit.TabHeadGap}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return u.TabHeadView(gtx, kit.TabHead{ID: "perf", Title: "Performance", Lead: words, LeadInk: ink, Actions: func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.Button(gtx, &v.CopyText, "btn:perf-copy", "Copy as Text", false)
+				}),
+				kit.Hspace(8),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.Button(gtx, &v.Profile, "btn:perf-profile", "Record CPU Profile…", false)
+				}),
+			)
+		}})
+	})
+}
+
+func perfVerdict(now time.Time, freezes []perf.Freeze, pegged []perf.Pegged, last perf.Sample) (string, color.NRGBA) {
+	today := func(t time.Time) bool {
+		y, m, d := t.In(now.Location()).Date()
+		ny, nm, nd := now.Date()
+		return y == ny && m == nm && d == nd
+	}
+	n, longest := 0, time.Duration(0)
+	for _, f := range freezes {
+		if today(f.Start) {
+			n, longest = n+1, max(longest, f.Length)
+		}
+	}
+	var busy time.Duration
+	for _, p := range pegged {
+		if today(p.End) {
+			busy = max(busy, p.Duration())
+		}
+	}
+	core := ""
+	if busy > 0 {
+		core = " One core was pegged for " + perfSeconds(busy) + "."
+	}
+	switch {
+	case n == 1:
+		return "1 freeze today, " + perfSeconds(longest) + "." + core, theme.Danger
+	case n > 1:
+		return fmt.Sprintf("%d freezes today, the longest %s.", n, perfSeconds(longest)) + core, theme.Danger
+	case busy > 0:
+		return "Nothing froze today." + core, theme.Batch
+	case last.At.IsZero():
+		return "Nothing froze today.", theme.TextDim
+	}
+	return "Nothing froze today. bento takes " + perfPercent(last.CPU.Total) + " of a core and " + perfBytes(last.Mem.Footprint) + " of memory.", theme.TextDim
+}
+
 func (u *UI) perfToolbar(gtx layout.Context, v *settingsview.PerfView) layout.Dimensions {
 	names := make([]string, len(settingsview.PerfRanges))
 	ids := make([]string, len(settingsview.PerfRanges))
@@ -144,9 +210,9 @@ func (u *UI) perfToolbar(gtx layout.Context, v *settingsview.PerfView) layout.Di
 	for i, r := range settingsview.PerfRanges {
 		names[i], ids[i], btns[i] = r.Name, r.Name, &v.RangeBtns[i]
 	}
-	live := "Live · every 1 s"
+	live := "Live, every second"
 	if v.Paused {
-		live = "Paused · recording carries on"
+		live = "Paused. Recording carries on."
 	}
 	pause := "Pause"
 	if v.Paused {
@@ -202,11 +268,18 @@ func (u *UI) perfToolbar(gtx layout.Context, v *settingsview.PerfView) layout.Di
 			)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.SmallButton(gtx, &v.CopyText, "btn:perf-copy", "Copy as Text", false)
-		}),
-		kit.Hspace(8),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.SmallButton(gtx, &v.Profile, "btn:perf-profile", "Record CPU Profile…", false)
+			if v.InTab {
+				return layout.Dimensions{}
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.SmallButton(gtx, &v.CopyText, "btn:perf-copy", "Copy as Text", false)
+				}),
+				kit.Hspace(8),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.SmallButton(gtx, &v.Profile, "btn:perf-profile", "Record CPU Profile…", false)
+				}),
+			)
 		}),
 	)
 }
@@ -265,10 +338,10 @@ func (u *UI) perfTiles(gtx layout.Context, v *settingsview.PerfView, samples []p
 	frameSub := "60 fps"
 	alarm := false
 	if freezes > 0 {
-		frameSub = fmt.Sprintf("%s · longest %s", kit.Plural(freezes, "freeze", "freezes"), perfSeconds(longest))
+		frameSub = fmt.Sprintf("%s, longest %s", kit.Plural(freezes, "freeze", "freezes"), perfSeconds(longest))
 		alarm = true
 	}
-	cpuSub := fmt.Sprintf("avg %s · peak %s", perfPercent(avg), perfPercent(peak))
+	cpuSub := fmt.Sprintf("avg %s, peak %s", perfPercent(avg), perfPercent(peak))
 	cpuAlarm := false
 	for _, p := range store.Pegged() {
 		if p.End.After(end.Add(-span)) {
@@ -282,21 +355,25 @@ func (u *UI) perfTiles(gtx layout.Context, v *settingsview.PerfView, samples []p
 		alarm            color.NRGBA
 	}{
 		{"bento CPU", perfPercent(last.CPU.Total), cpuSub, alarmColour(cpuAlarm, theme.Batch)},
-		{"bento memory", perfBytes(last.Mem.Footprint), fmt.Sprintf("Go %s · outside %s", perfBytesShort(last.Mem.GoHeap+last.Mem.GoRuntime), perfBytesShort(last.Mem.Outside)), theme.TextDim},
+		{"bento memory", perfBytes(last.Mem.Footprint), fmt.Sprintf("Go %s, outside %s", perfBytesShort(last.Mem.GoHeap+last.Mem.GoRuntime), perfBytesShort(last.Mem.Outside)), theme.TextDim},
 		{"Goroutines", fmt.Sprintf("%d", last.Goroutines), fmt.Sprintf("busiest thread %s", perfPercent(last.Busiest.CPU)), theme.TextDim},
 		{"Frame time p95", frame, frameSub, alarmColour(alarm, theme.Danger)},
-		{"Terminals", fmt.Sprintf("%s · %s", perfPercent(termCPU), perfBytesShort(termMem)), fmt.Sprintf("%s · %d procs", kit.Plural(len(last.Terminals), "terminal", "terminals"), procs), theme.TextDim},
+		{"Terminals", fmt.Sprintf("%s, %s", perfPercent(termCPU), perfBytesShort(termMem)), fmt.Sprintf("%s, %d procs", kit.Plural(len(last.Terminals), "terminal", "terminals"), procs), theme.TextDim},
 	}
 	children := make([]layout.FlexChild, 0, len(tiles)*2)
 	for i, t := range tiles {
 		if i > 0 {
-			children = append(children, kit.Hspace(8))
+			children = append(children, kit.Hspace(12))
 		}
 		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return u.perfTile(gtx, t.name, t.value, t.sub, t.alarm)
 		}))
 	}
-	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, children...)
+	return kit.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: 16, Right: 16, Top: 10, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, children...)
+		})
+	})
 }
 
 func alarmColour(on bool, colour color.NRGBA) color.NRGBA {
@@ -307,15 +384,11 @@ func alarmColour(on bool, colour color.NRGBA) color.NRGBA {
 }
 
 func (u *UI) perfTile(gtx layout.Context, name, value, sub string, subColour color.NRGBA) layout.Dimensions {
-	return u.Box(gtx, theme.Border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: 10, Right: 10, Top: 7, Bottom: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, name).Layout),
-				layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeDisplay, theme.Text, value).Layout),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, subColour, sub).Layout),
-			)
-		})
-	})
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, name).Layout),
+		layout.Rigid(u.Label(theme.Digits(theme.FontUIBold), theme.TextSizeDisplay, theme.Text, value).Layout),
+		layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, subColour, sub).Layout),
+	)
 }
 
 func (u *UI) perfSettingsChanges(gtx layout.Context, v *settingsview.PerfView) {

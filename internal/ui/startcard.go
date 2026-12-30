@@ -183,12 +183,12 @@ func (u *UI) startFact(gtx layout.Context, r *uiview.ApprovalRow, id string, i i
 	case f.Warn:
 		ic, c, ink = u.icons.CheckFail, theme.Batch, theme.Text
 	case f.No:
-		ic, c = nil, theme.TextFaint
+		ic = nil
 	}
 	mark := func(gtx layout.Context) layout.Dimensions {
 		if ic == nil {
 			gtx.Constraints.Min.X = gtx.Dp(14)
-			return u.Label(theme.FontUI, theme.TextSizeSmall, c, "–").Layout(gtx)
+			return u.StepMarkOn(theme.TextSizeSmall, kit.StepSkipped)(gtx)
 		}
 		return kit.SmallIconColour(gtx, ic, 13, c)
 	}

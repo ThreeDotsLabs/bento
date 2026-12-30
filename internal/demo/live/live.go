@@ -128,6 +128,9 @@ func (w *Window) LayoutBrokenPlain(gtx layout.Context, path string) layout.Dimen
 func (w *Window) Layout(gtx layout.Context) layout.Dimensions {
 	now := gtx.Now
 	w.now = now
+	if (w.First || w.player != nil || w.wantPlay) && w.User.FilesDropped() {
+		w.GiveWay(now)
+	}
 	size := gtx.Constraints.Max
 	if w.wantPlay {
 		w.wantPlay = false
@@ -196,6 +199,29 @@ func (w *Window) skipFirst(now time.Time) {
 	_ = w.UserApp.Dispatch(now, core.SetDemoUnfinished{On: false})
 	_ = w.UserApp.Dispatch(now, core.SetFirstWindowUnanswered{On: false})
 	w.User.StartScreenArrives(now)
+}
+
+func (w *Window) GiveWay(now time.Time) {
+	switch {
+	case w.player != nil || w.wantPlay:
+		w.count(func(u *reportpb.Usage) { u.Demo.Ended.Exited++ })
+		w.countFurthest()
+		if w.player != nil {
+			w.player.Close()
+			w.player = nil
+		}
+		w.ended(now)
+		w.backToStart(now)
+	case w.First:
+		if w.leaving.IsZero() {
+			w.count(func(u *reportpb.Usage) { u.Demo.FirstWindowSkipped++ })
+		} else {
+			w.count(func(u *reportpb.Usage) { u.Demo.Ended.Exited++ })
+		}
+		w.ended(now)
+		w.skipFirst(now)
+	}
+	w.alone, w.wantPlay, w.exited, w.broke = false, false, false, false
 }
 
 func (w *Window) Close() {

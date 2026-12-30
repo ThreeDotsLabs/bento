@@ -75,7 +75,7 @@ func (u *UI) LayoutPings(gtx layout.Context, top int) {
 		}
 	}
 	u.layoutPingsLeaving(gtx, top)
-	if len(shown) == 0 {
+	if u.holdPings(gtx, shown) || len(shown) == 0 {
 		return
 	}
 	u.pingStack(gtx, top, shown, true)
@@ -250,6 +250,8 @@ func (u *UI) pingInput(gtx layout.Context, p core.Ping) {
 	switch {
 	case p.News == core.NewsAway, p.Kind == core.PingMute:
 		u.OpenHistory()
+	case p.Kind == core.PingSlept:
+		u.openAwakeSettings()
 	case !p.PR.IsZero():
 		u.OpenPRKey(p.PR, p.Title, p.Focus)
 	case p.URL != "":
@@ -291,14 +293,20 @@ func (u *UI) pingNotice(gtx layout.Context, p core.Ping) layout.Dimensions {
 	if p.Kind == core.PingInput || p.Kind == core.PingApproval {
 		what = theme.StatusColor(core.Blocked)
 	}
-	beside := p.Where
+	beside := ""
 	lines := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: 16, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return u.pingWhat(gtx, p, what)
 		})
 	})}
+	if p.Where != "" {
+		where := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, p.Where)
+		where.MaxLines = 1
+		lines = append(lines, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: 16, Right: 8, Top: 1}.Layout(gtx, where.Layout)
+		}))
+	}
 	if p.Kind == core.PingPR {
-		beside = ""
 		if !p.PR.IsZero() {
 			beside = shipview.PrNumber(p.PR)
 		}
@@ -311,7 +319,6 @@ func (u *UI) pingNotice(gtx layout.Context, p core.Ping) layout.Dimensions {
 		}
 	}
 	if p.Kind == core.PingMute {
-		beside = ""
 		lines = u.muteNoticeLines(p, b)
 	}
 	title := u.Label(theme.FontUIBold, theme.TextSize, theme.Text, p.Title)
@@ -348,6 +355,9 @@ func (u *UI) pingNotice(gtx layout.Context, p core.Ping) layout.Dimensions {
 
 func (u *UI) pingWhat(gtx layout.Context, p core.Ping, colour color.NRGBA) layout.Dimensions {
 	what := u.Label(theme.FontUI, theme.TextSizeNote, colour, p.What)
+	if p.Kind == core.PingSlept {
+		what.MaxLines = 3
+	}
 	if p.Detail == "" {
 		return what.Layout(gtx)
 	}
@@ -372,7 +382,7 @@ func (u *UI) muteNoticeLines(p core.Ping, b *shipview.PingButtons) []layout.Flex
 	detail.MaxLines = 3
 	lines := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return inset.Layout(gtx, u.Label(theme.FontUIBold, theme.TextSizeNote, theme.TextDim, p.What).Layout)
+			return inset.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, p.What).Layout)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return inset.Layout(gtx, detail.Layout) }),
 	}
@@ -399,6 +409,8 @@ func (u *UI) pingIcon(gtx layout.Context, p core.Ping) layout.Dimensions {
 		return u.NewsIcon(gtx, p.News, 14)
 	case p.ID == core.StillMutedPingID:
 		return kit.SmallIconColour(gtx, u.icons.BellPaused, 14, theme.TextDim)
+	case p.Kind == core.PingSlept:
+		return kit.SmallIconColour(gtx, outlineIcon("moon"), 14, theme.TextDim)
 	case p.Kind == core.PingMute:
 		return kit.SmallIconColour(gtx, u.icons.Bell, 14, theme.TextDim)
 	case p.Concierge:

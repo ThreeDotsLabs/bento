@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"gioui.org/layout"
+	"gioui.org/unit"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -65,51 +66,93 @@ func (u *UI) PermsReviewBlock(gtx layout.Context, f *settingsview.SpaceMCPForm, 
 	r := f.ReviewOf(id)
 	r.Name, r.Hash = s.Use.Name, s.Hash
 	u.permsReviewLoad(sp, s, r, f.Perms.Task)
-	x := s.Started
-	facts, known := u.ServerFactsOf(sp.ID, s.Worktree, x)
-	_, _, written := u.ServerWritten(s.Worktree, x, facts, known)
+	facts, known := u.ServerFactsOf(sp.ID, s.Worktree, s.Started)
+	_, _, written := u.ServerWritten(s.Worktree, s.Started, facts, known)
 	if r.Scope.Update(gtx) {
 		u.WakeAt(gtx.Now)
 	}
 	if written && r.Scope.Value == string(core.MCPForSpace) {
 		r.Scope.Value = ""
 	}
-	prefix := "perms-review"
-	if at := strings.Index(id, "@"); at >= 0 {
-		prefix += id[at:]
-	}
 	if written {
 		u.RadioChoices(gtx, &r.Scope, kit.ArrowMoves, string(core.MCPForTask), string(core.MCPNever))
 	} else {
 		u.RadioChoices(gtx, &r.Scope, kit.ArrowMoves, string(core.MCPForSpace), string(core.MCPForTask), string(core.MCPNever))
 	}
-	children := []layout.FlexChild{
-		kit.Vspace(theme.PadSmall),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.ServerFacts(gtx, x, s.Worktree, &r.SignIn, prefix, facts, known)
-		}),
-		kit.Vspace(theme.Pad),
-		layout.Rigid(u.Area(id+":use", u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, "Use it").Layout)),
-		kit.Vspace(2),
+	question := "Use " + s.Use.Name + " in " + sp.Name + "?"
+	if strings.Contains(id, "@") {
+		question = "Use this " + s.Use.Name + " in " + sp.Name + "?"
 	}
+	var rows []layout.Widget
 	if !written {
-		children = append(children, layout.Rigid(u.Radio(id+":space", &r.Scope, string(core.MCPForSpace), "This space · every agent in "+sp.Name+", from its next start")))
-	}
-	children = append(children,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		space := func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(u.Radio(id+":task", &r.Scope, string(core.MCPForTask), "Only for a task")),
-				kit.Hspace(theme.PadSmall),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.permsReviewTask(gtx, r, sp, id) }),
-				kit.Hspace(theme.PadSmall),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "· until the worktree goes").Layout),
+				layout.Rigid(u.Radio(id+":space", &r.Scope, string(core.MCPForSpace), "In this space")),
+				kit.Hspace(6),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.Caution(gtx, id+":space", kit.CautionSizeSmall)
+				}),
 			)
+		}
+		rows = append(rows, u.permsAnswer(space, id+":space:line", "Every agent in "+sp.Name+", now and later, from its next start, until you change it here.", nil))
+	}
+	rows = append(rows,
+		u.permsAnswer(u.Radio(id+":task", &r.Scope, string(core.MCPForTask), "Only for one worktree"), id+":task:line",
+			"Every agent of that worktree, until it goes.", func(gtx layout.Context) layout.Dimensions { return u.permsReviewTask(gtx, r, sp, id) }),
+		u.permsAnswer(u.Radio(id+":never", &r.Scope, string(core.MCPNever), "Never"), id+":never:line",
+			"Nothing asks about it again, until you change it here.", nil))
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		kit.Vspace(18),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUIBold, theme.TextSize, theme.Text, question)
+			l.MaxLines = 2
+			return u.Area(id+":use", l.Layout)(gtx)
 		}),
-		layout.Rigid(u.Radio(id+":never", &r.Scope, string(core.MCPNever), "Never here · it stays Off and nothing asks about it again")),
-		kit.Vspace(4),
-		layout.Rigid(u.Area(id+":note", u.NoteColour("Saved with OK for this exact definition: a changed URL or command asks again. Once it is on, an agent that started without it offers to restart.", theme.TextDim))),
+		kit.Vspace(theme.PadSmall),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.permsAnswers(gtx, rows) }),
+		kit.Vspace(theme.PadSmall),
+		layout.Rigid(u.Area(id+":note", u.NoteColour("A changed URL or command asks again.", theme.TextDim))),
 	)
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+func (u *UI) permsAnswers(gtx layout.Context, rows []layout.Widget) layout.Dimensions {
+	return kit.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+		children := make([]layout.FlexChild, 0, 2*len(rows))
+		for i, w := range rows {
+			if i > 0 {
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: permsAnswerPad, Right: permsAnswerPad}.Layout(gtx, kit.Hline(kit.GroupHairOn(gtx)))
+				}))
+			}
+			children = append(children, layout.Rigid(w))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	})
+}
+
+const permsAnswerPad unit.Dp = 16
+
+func (u *UI) permsAnswer(radio layout.Widget, lineID, line string, end layout.Widget) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: permsAnswerPad, Right: permsAnswerPad, Top: 3, Bottom: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(radio),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Top: -5, Left: kit.CheckWords}.Layout(gtx, u.Area(lineID, u.NoteColour(line, theme.TextDim)))
+						}),
+					)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if end == nil {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Left: theme.Pad, Top: 6}.Layout(gtx, end)
+				}),
+			)
+		})
+	}
 }
 
 func (u *UI) permsReviewTask(gtx layout.Context, r *settingsview.PermsReview, sp core.Space, id string) layout.Dimensions {
@@ -117,9 +160,7 @@ func (u *UI) permsReviewTask(gtx layout.Context, r *settingsview.PermsReview, sp
 	if wt, ok := u.state.Worktree(r.Task); ok {
 		name = wt.DisplayName()
 	}
-	return r.TaskMenu.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.DropButton(gtx, &r.TaskBtn, id+":task-pick", nil, name, r.TaskMenu.Area.Active())
-	}, func() []menus.MenuItem {
+	return u.PopUp(gtx, id+":task-pick", name, "", func() []menus.MenuItem {
 		var items []menus.MenuItem
 		for _, wt := range sp.Worktrees {
 			wid := wt.ID
@@ -153,16 +194,13 @@ func (u *UI) PermsBesideBlocks(gtx layout.Context, f *settingsview.SpaceMCPForm,
 		o := *s
 		o.Use, o.Started, o.Worktree, o.Hash = settingsview.PlanUseOf(w.Use), w.Use, w.Worktree, w.Use.Hash
 		o.Waits = []uiview.WaitingUse{w}
-		_, head := settingsview.BesideWords(o)
 		id := "perms-review:" + s.Key + "@" + w.Where
+		alone := len(s.Waits) == 1 && !settingsview.WaitsForWord(s.Use)
 		children = append(children,
 			kit.Vspace(theme.Pad),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUIMedium, theme.TextSizeNote, uiview.SbAmber(), head)
-				l.MaxLines = 2
-				return u.Area(id+":head", l.Layout)(gtx)
+				return u.PermsBeside(gtx, f, sp, s.Started, &o, id, alone || f.Perms.Task == w.Worktree)
 			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.PermsReviewBlock(gtx, f, sp, &o, id) }),
 		)
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)

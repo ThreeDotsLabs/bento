@@ -8,7 +8,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/clipboard"
 	"gioui.org/io/event"
@@ -39,19 +38,20 @@ type PromptImageSource interface {
 func (u *UI) SetPromptImageSource(s PromptImageSource) { u.promptImages = s }
 
 type taskImages struct {
-	images   []core.PromptImage
-	next     int
-	pasteTag int
-	pasting  bool
-	problem  string
-	ask      *core.PictureAsk
-	pick     func(int)
-	asked    bool
-	menu     menus.Menu
-	hoverTag int
-	at       f32.Point
-	over     bool
-	ops      map[string]paint.ImageOp
+	images     []core.PromptImage
+	next       int
+	pasteTag   int
+	pasting    bool
+	problem    string
+	ask        *core.PictureAsk
+	pick       func(int)
+	asked      bool
+	menu       menus.Menu
+	hoverTag   int
+	hand       kit.Pointed
+	hoverAsked bool
+	peekN      int
+	ops        map[string]paint.ImageOp
 }
 
 func (t *taskImages) reset(images []core.PromptImage) {
@@ -198,13 +198,14 @@ func (u *UI) taskWords(gtx layout.Context, f *taskField, words layout.Widget) la
 }
 
 func (u *UI) promptWords(gtx layout.Context, ed *widget.Editor, ti *taskImages, words layout.Widget) layout.Dimensions {
+	u.StartPointed(&ti.hand)
 	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &ti.hoverTag, Kinds: pointer.Move | pointer.Enter | pointer.Leave | pointer.Cancel})
+		ev, ok := gtx.Event(pointer.Filter{Target: &ti.hoverTag, Kinds: pointer.Move | pointer.Leave | pointer.Cancel})
 		if !ok {
 			break
 		}
-		if e, ok := ev.(pointer.Event); ok {
-			ti.at, ti.over = e.Position, e.Kind != pointer.Leave && e.Kind != pointer.Cancel
+		if e, ok := ev.(pointer.Event); ok && u.PointedBy(gtx, &ti.hoverTag, &ti.hand, e) {
+			ti.hoverAsked = true
 		}
 	}
 	event.Op(gtx.Ops, &ti.pasteTag)
@@ -215,17 +216,26 @@ func (u *UI) promptWords(gtx layout.Context, ed *widget.Editor, ti *taskImages, 
 	event.Op(gtx.Ops, &ti.hoverTag)
 	pass.Pop()
 	area.Pop()
-	if !ti.over || u.promptImages == nil {
+	if !ti.hand.On || u.promptImages == nil {
 		return dims
+	}
+	asked := ti.hoverAsked
+	if ti.hoverAsked = false; asked {
+		ti.peekN = 0
 	}
 	var regions []widget.Region
 	for _, t := range ti.tokens(ed.Text()) {
 		regions = ed.Regions(t.from, t.to, regions[:0])
 		for _, r := range regions {
-			if !image.Pt(int(ti.at.X), int(ti.at.Y)).In(r.Bounds) {
+			if !image.Pt(int(ti.hand.At.X), int(ti.hand.At.Y)).In(r.Bounds) {
 				continue
 			}
-			u.taskImagePeek(gtx, ti, t.image, r.Bounds)
+			if asked {
+				ti.peekN = t.image.N
+			}
+			if ti.peekN == t.image.N {
+				u.taskImagePeek(gtx, ti, t.image, r.Bounds)
+			}
 			return dims
 		}
 	}
@@ -256,6 +266,7 @@ func (u *UI) taskImagePeek(gtx layout.Context, ti *taskImages, im core.PromptIma
 		return u.Box(gtx, theme.BorderLight, theme.Popup, u.taskImagePicture(ti, im, pic, caption))
 	})(gtx)
 	call := macro.Stop()
+	u.DrewBox("task-image-peek", ti.hand.Moved)
 	defer op.Offset(image.Pt(under.Min.X, under.Max.Y+gtx.Dp(4))).Push(gtx.Ops).Pop()
 	kit.Defer(gtx, call)
 }

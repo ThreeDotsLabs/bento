@@ -195,7 +195,7 @@ func PromptGroupOf(key, value string, sb core.SandboxType) PromptGroup {
 		return GroupBuilds
 	case "account":
 		return GroupSends
-	case "sandbox.runs-in", "sandbox.network", "sandbox.except", "sandbox.ports", "sandbox.docker", "sandbox.allow-sudo",
+	case "sandbox.runs-in", "sandbox.network", "sandbox.except", "sandbox.ports", "sandbox.docker", "sandbox.allow-sudo", "sandbox.edits-and-commands",
 		"sandbox.git", "sandbox.worktrees", "sandbox.home", "sandbox.skills", "sandbox.tools", "sandbox.other-spaces.*",
 		"sandbox.folders.*", "sandbox.caches.*", "sandbox.extras", "sandbox.agent", "sandbox.image.own-claude":
 		return GroupPast

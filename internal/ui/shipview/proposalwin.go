@@ -269,11 +269,22 @@ func (u *ShipView) ReviewInSettings(card core.ApprovalCard) {
 }
 
 func (u *ShipView) ReviewWaitingProposal() {
-	card, ok := u.WaitingProposal()
-	if !ok || u.cardHoldsOlder(card) {
+	if u.ReviewProposalWhy() != "" {
 		return
 	}
+	card, _ := u.WaitingProposal()
 	u.ReviewInSettings(card)
+}
+
+func (u *ShipView) ReviewProposalWhy() string {
+	card, ok := u.WaitingProposal()
+	switch {
+	case !ok:
+		return "No settings proposal is waiting on a Concierge card"
+	case u.cardHoldsOlder(card):
+		return "The Concierge's card shows an older proposal: show the newest there first"
+	}
+	return ""
 }
 
 func (u *ShipView) SyncProposal(gtx layout.Context) {
@@ -413,6 +424,7 @@ func (u *ShipView) showProposalPage(p uiview.ProposalPage) {
 			break
 		}
 	}
+	u.landOnFirstChange(card, p)
 }
 
 func (u *ShipView) ProposalChangeAt(card core.ApprovalCard, space core.ID, keys []string) (core.ApprovalItem, core.SettingChange, bool) {

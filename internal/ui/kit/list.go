@@ -9,6 +9,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 )
@@ -110,6 +111,9 @@ func (u *Kit) controlInSight(gtx layout.Context, l *layout.List, size image.Poin
 	}
 	r.focus = tag
 	view := image.Rectangle{Min: o.Round(), Max: o.Round().Add(size)}
+	if l.Position.BeforeEnd {
+		view.Max.Y -= gtx.Dp(u.listFade[l])
+	}
 	if b.Min.X < view.Min.X || b.Max.X > view.Max.X {
 		return false
 	}
@@ -126,6 +130,13 @@ func (u *Kit) controlInSight(gtx layout.Context, l *layout.List, size image.Poin
 	}
 	gtx.Execute(op.InvalidateCmd{})
 	return true
+}
+
+func (u *Kit) ListFades(l *layout.List, h unit.Dp) {
+	if u.listFade == nil {
+		u.listFade = map[*layout.List]unit.Dp{}
+	}
+	u.listFade[l] = h
 }
 
 func RestartList(l *layout.List) {

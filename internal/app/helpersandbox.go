@@ -36,12 +36,23 @@ func (a *App) keptRecord(paneID core.ID, t agent.Tokens) []byte {
 	if a.hooks != nil {
 		aliases = a.hooks.MCPAliasesOf(paneID)
 	}
-	return keptWith(paneID, t, aliases, a.helperRun.serverOf(paneID))
+	k := agent.Kept{Pane: paneID, Hook: t.Hook, Tools: t.Tools, MCPAliases: aliases, Server: a.helperRun.serverOf(paneID)}
+	if _, _, p, ok := a.State.Pane(paneID); ok {
+		k.StartedIn = p.StartedIn
+	}
+	b, _ := json.Marshal(k)
+	return b
 }
 
-func keptWith(paneID core.ID, t agent.Tokens, aliases map[string]string, server string) []byte {
-	b, _ := json.Marshal(agent.Kept{Pane: paneID, Hook: t.Hook, Tools: t.Tools, MCPAliases: aliases, Server: server})
-	return b
+func (a *App) adoptStart(w agent.Kept) {
+	_, _, p, ok := a.State.Pane(w.Pane)
+	if !ok {
+		return
+	}
+	if at, known := p.StartedPlace(); w.Server == "" && known && w.StartedIn != nil && w.StartedIn.StartPlace == at {
+		return
+	}
+	a.apply(a.now(), core.SetPaneStartedIn{PaneID: w.Pane, In: w.StartedIn})
 }
 
 func (a *App) startSandboxedOrKept(s *sandboxStart, opts term.Options) (*term.Session, agents.Session, error) {
@@ -104,8 +115,8 @@ func (a *App) reclaimKeptContainer(paneID core.ID) {
 	if !ok {
 		return
 	}
-	if sb := a.paneSandbox(sp, p); sb.On() && p.Sandbox.Type == "" {
-		a.apply(a.now(), core.SetPaneSandbox{PaneID: paneID, Sandbox: core.PaneSandbox{Type: sb.Type, Phase: core.PhaseRunning, Key: sandbox.Key(sb), Started: a.now()}})
+	if p.Sandbox.Type == "" {
+		a.sayKeptSandbox(sp, p)
 	}
 	if a.State.Sandboxing.InstallID == "" {
 		return
@@ -118,6 +129,7 @@ func (a *App) reclaimKeptContainer(paneID core.ID) {
 		return
 	}
 	s := &sandboxStart{settings: settingsSnapshot(a.State.Sandboxing)}
+	where := keptType(p, a.paneSandbox(sp, p).Type)
 	kind := sandbox.KindAgent
 	if p.Kind == core.PaneShell {
 		kind = sandbox.KindShell
@@ -139,7 +151,7 @@ func (a *App) reclaimKeptContainer(paneID core.ID) {
 			return
 		}
 		a.post(func() {
-			_, _, p, ok := a.State.Pane(paneID)
+			sp, _, p, ok := a.State.Pane(paneID)
 			if !ok {
 				a.background(func() { _ = eng.Remove(context.Background(), id) })
 				return
@@ -152,9 +164,33 @@ func (a *App) reclaimKeptContainer(paneID core.ID) {
 			}
 			_, relay, _ := a.helperSandboxBase()
 			a.sbx.containers[paneID] = sandboxContainer{id: id, engine: eng, worktree: worktree, locked: true, pane: paneID, began: a.now(), bentoPorts: bentoPortsOf(relay)}
+			if p.Sandbox.Type == "" {
+				a.sayRunsIn(sp, p, where)
+			}
 			a.attachKeptServerAgain(paneID)
 		})
 	})
+}
+
+func (a *App) sayKeptSandbox(sp core.Space, p core.Pane) {
+	t, known := startedType(p)
+	switch {
+	case !known:
+	case t != core.SandboxNone:
+		a.sayRunsIn(sp, p, t)
+	case p.Kind == core.PaneAgent && sp.Sandbox.On():
+		a.apply(a.now(), core.SetPaneSandbox{PaneID: p.ID, Sandbox: core.PaneSandbox{Unsandboxed: true}})
+	}
+}
+
+func (a *App) sayRunsIn(sp core.Space, p core.Pane, t core.SandboxType) {
+	sb := sandbox.Pick(a.paneSandbox(sp, p), t, a.State.Sandboxing.UsualNetwork)
+	if in := p.StartedIn; in != nil && in.NoAsking {
+		sb.Edits = core.EditsAllow
+	} else {
+		sb.Edits = core.EditsAsk
+	}
+	a.apply(a.now(), core.SetPaneSandbox{PaneID: p.ID, Sandbox: core.PaneSandbox{Type: t, Phase: core.PhaseRunning, Key: sandbox.Key(sb), Started: a.now()}})
 }
 
 func keptContainerOf(list []sandbox.Container, kind string) string {
@@ -319,7 +355,20 @@ func keptType(p core.Pane, now core.SandboxType) core.SandboxType {
 	if p.Sandbox.Type != "" {
 		return p.Sandbox.Type
 	}
+	if t, known := startedType(p); known {
+		return t
+	}
 	return now
+}
+
+func startedType(p core.Pane) (core.SandboxType, bool) {
+	if at, known := p.StartedPlace(); known {
+		return at.Type, true
+	}
+	if p.Reach != nil {
+		return p.Reach.Type, true
+	}
+	return core.SandboxNone, false
 }
 
 func (a *App) startSandboxedShell(paneID core.ID) {

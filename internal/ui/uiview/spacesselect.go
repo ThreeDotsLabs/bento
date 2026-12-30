@@ -3,6 +3,8 @@ package uiview
 import (
 	"fmt"
 
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
+
 	"github.com/ThreeDotsLabs/bento/internal/core"
 )
 
@@ -21,34 +23,48 @@ func Some(k, n int, hint, many string) string {
 }
 
 type ConfirmRow struct {
-	Head       bool
-	Id         string
-	Name       string
-	What       string
-	Stays      bool
-	Warn       bool
-	Kind       string
-	Lost       bool
-	KindAccent bool
-	Lines      []string
-	LineIds    []string
-	Prose      bool
-	LinesMono  bool
-	Tick       bool
-	On         bool
-	Cmd        core.Command
-	Needed     string
-	Left       bool
-	Greyed     string
-	Segments   []string
-	SegmentIDs []string
-	Segment    int
-	Reading    bool
-	Wait       func() core.StepWait
-	Called     string
-	Link       string
-	LinkDo     func()
-	Under      []string
+	Head           bool
+	Id             string
+	Group          string
+	Apart          bool
+	Block          *ConfirmBlock
+	Name           string
+	What           string
+	Stays          bool
+	Warn           bool
+	Kind           string
+	Lost           bool
+	KindAccent     bool
+	Lines          []string
+	LineIds        []string
+	Prose          bool
+	LinesMono      bool
+	Files, Commits bool
+	LineEnds       []string
+	Cells          []asksheet.Cell
+	Tick           bool
+	On             bool
+	Cmd            core.Command
+	Option         bool
+	WhyAbove       bool
+	Needed         string
+	Left           bool
+	Greyed         string
+	Segments       []string
+	SegmentIDs     []string
+	Segment        int
+	Reading        bool
+	Wait           func() core.StepWait
+	Called         string
+	Names          []string
+	Count          string
+	Link           string
+	LinkDo         func()
+	Under          []string
 }
 
-const ConfirmRowsMax = 14
+type ConfirmBlock struct {
+	Title, Text, Raw string
+	Action           string
+	Do               func()
+}

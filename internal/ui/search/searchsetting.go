@@ -203,8 +203,8 @@ func (u *Search) SearchSettingRow(gtx layout.Context, it SearchItem, selected bo
 	return kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
 		m := op.Record(gtx.Ops)
-		dims := layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			indent := theme.IconInline + SearchRowIcon
+		dims := layout.Inset{Left: kit.ListSide, Right: kit.ListSide, Top: 8, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			indent := SearchIconSlot + theme.Pad
 			line := func(w layout.Widget) layout.FlexChild {
 				return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: indent}.Layout(gtx, w)
@@ -217,7 +217,9 @@ func (u *Search) SearchSettingRow(gtx layout.Context, it SearchItem, selected bo
 				kit.Vspace(3),
 			}
 			if ch.Looser() {
-				rows = append(rows, line(u.Area(id+":loosens", u.NoteColour(uiview.LoosensLine(ch), theme.Batch))), kit.Vspace(2))
+				rows = append(rows, line(func(gtx layout.Context) layout.Dimensions {
+					return u.CautionBefore(gtx, id+":loosens", u.Area(id+":loosens", u.NoteColour(uiview.LoosensLine(ch), theme.Batch)))
+				}), kit.Vspace(2))
 			}
 			rows = append(rows,
 				line(u.Area(id+":reach", u.NoteColour(SettingReach(ch), theme.TextDim))),
@@ -241,7 +243,7 @@ func (u *Search) SearchSettingRow(gtx layout.Context, it SearchItem, selected bo
 		})
 		call := m.Stop()
 		if selected {
-			kit.FillRect(gtx, dims.Size, kit.ChosenFill(theme.Popup, true))
+			kit.RowFace(gtx, dims.Size, kit.ChosenFill(theme.Popup, true))
 		}
 		call.Add(gtx.Ops)
 		return dims
@@ -250,18 +252,8 @@ func (u *Search) SearchSettingRow(gtx layout.Context, it SearchItem, selected bo
 
 func (u *Search) SettingRowHead(gtx layout.Context, id string, ch core.SettingChange) layout.Dimensions {
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		RowIcon(u.Icons().Settings, theme.TextDim), kit.Hspace(SearchRowIcon),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(u.Area(id+":where", func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUIBold, theme.TextSize, theme.Text, SettingWhere(ch))
-					l.MaxLines = 1
-					return l.Layout(gtx)
-				})),
-				kit.Hspace(theme.Pad),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "read on this Mac").Layout),
-			)
-		}),
+		RowIcon(u.Icons().Settings, theme.TextDim),
+		layout.Flexed(1, u.Area(id+":where", u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, SettingWhere(ch)).Layout)),
 		kit.Hspace(theme.Pad),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.SourceTag(gtx, id, uiview.ChangeSource(ch)) }),
 	)

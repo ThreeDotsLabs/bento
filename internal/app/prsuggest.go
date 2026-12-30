@@ -37,7 +37,7 @@ func (a *App) PRWant(wtID core.ID) (core.PRWant, bool) {
 
 func (a *App) prWant(wtID core.ID) (core.PRWant, bool) {
 	sp, wt, ok := a.worktreeOf(wtID)
-	if !ok || wt.PR.NoSuggest {
+	if !ok || wt.PR.NoSuggest || a.HostState(wtID).NoPRs() {
 		return core.PRWant{}, false
 	}
 	if def, known := a.defaults.get(sp.ID); known && wt.Branch == def {
@@ -50,26 +50,22 @@ func (a *App) prWant(wtID core.ID) (core.PRWant, bool) {
 		f = e.f
 	}
 	a.fresh.mu.Unlock()
-	open, known, _ := a.openPR(sp.ID, wt.Branch)
+	open, known, _ := a.openPR(sp.ID, wt)
 	if !known || !core.WantsPR(f, open) {
 		return core.PRWant{}, false
 	}
 	return core.PRWant{Branch: wt.Branch, Base: f.Base, Ahead: f.PushedAhead, PushedAt: f.PushedAt, By: a.suggest.by[wtID], LastPR: f.PR}, true
 }
 
-func (a *App) openPR(spaceID core.ID, branch string) (open, known bool, readAt time.Time) {
+func (a *App) openPR(spaceID core.ID, wt core.Worktree) (open, known bool, readAt time.Time) {
 	a.pulls.mu.Lock()
 	defer a.pulls.mu.Unlock()
 	s, ok := a.pulls.bySpace[spaceID]
 	if !ok || !s.loaded || s.list.Err != "" {
 		return false, false, time.Time{}
 	}
-	for _, pr := range s.list.PRs {
-		if pr.HeadRef == branch {
-			return true, true, s.list.ReadAt
-		}
-	}
-	return false, true, s.list.ReadAt
+	_, open = s.list.OfWork(wt.Branch, wt.PushTo().Here())
+	return open, true, s.list.ReadAt
 }
 
 func (a *App) PushedBy(wtID core.ID) (string, bool) {
@@ -108,6 +104,10 @@ func (a *App) agentTurnEnded(now time.Time, ev core.AgentStatusChanged) {
 	}
 	if ag, ok := a.State.Agent(ev.AgentID); ok {
 		a.endPushes(now, ag.PaneID)
+		if a.shipAsks.turnEnds == nil {
+			a.shipAsks.turnEnds = map[core.ID]time.Time{}
+		}
+		a.shipAsks.turnEnds[ag.ID] = a.now()
 	}
 }
 
@@ -136,7 +136,7 @@ func (a *App) readAfter(wtID core.ID, t time.Time) bool {
 	}
 	a.fresh.mu.Lock()
 	e, seen := a.fresh.byWT[wtID]
-	freshOK := seen && !e.busy && !e.again && e.readAt.After(t)
+	freshOK := seen && !e.busy && !e.again && !e.readAt.Before(t)
 	a.fresh.mu.Unlock()
 	if !freshOK {
 		return false
@@ -170,14 +170,14 @@ func (a *App) suggestPR(now time.Time, wtID core.ID, p *pendingPush) {
 	}
 	actions := []core.NoticeAction{{Label: "Create " + w.PRTitle + "…", Cmd: core.OpenCreatePR{WorktreeID: wtID}}}
 	actions = append(actions, turnOffForThisBranch(wtID))
-	a.apply(now,
-		core.AddNotice{Notice: core.Notice{Kind: PRSuggestKind, WorktreeID: wtID, Info: true, Asks: true, Title: title, Body: wantBody(w, want), Actions: actions}},
-		core.MarkPRSuggested{WorktreeID: wtID, Key: key})
+	n := core.Notice{Kind: PRSuggestKind, WorktreeID: wtID, Info: true, Asks: true, Title: title, Body: wantBody(w, want), Actions: actions}
+	a.apply(now, core.OfferSuggestion{Due: core.SuggestionDue{ID: core.SuggestPR, Notice: &n,
+		Then: []core.Command{core.MarkPRSuggested{WorktreeID: wtID, Key: key}}}})
 }
 
 func (a *App) offerPRAfterPush(now time.Time, wtID core.ID, what gitdiff.AheadInfo, n *core.Notice) {
 	sp, wt, ok := a.worktreeOf(wtID)
-	if !ok || wt.PR.NoSuggest || !a.State.Settings.Freshness.PRSuggest.Balloon() {
+	if !ok || wt.PR.NoSuggest || !a.State.Settings.Freshness.PRSuggest.Balloon() || a.HostState(wtID).NoPRs() {
 		return
 	}
 	if a.suggest.by == nil {
@@ -196,7 +196,7 @@ func (a *App) offerPRAfterPush(now time.Time, wtID core.ID, what gitdiff.AheadIn
 		if len(what.Subjects) == 0 {
 			return
 		}
-	} else if open, known, _ := a.openPR(sp.ID, wt.Branch); !known || open || f.Ahead <= 0 {
+	} else if open, known, _ := a.openPR(sp.ID, wt); !known || open || f.Ahead <= 0 {
 		return
 	}
 	key := core.PRSuggestKey(wt.Branch, f)
@@ -232,6 +232,12 @@ func wantBody(words forge.Words, w core.PRWant) string {
 }
 
 func (a *App) dropAnsweredSuggestions(now time.Time) {
+	for _, d := range a.State.SuggestDue {
+		if d.ID == core.SuggestPR && d.Notice != nil && a.prOfferAnswered(d.Notice.WorktreeID) {
+			a.apply(now, core.RetireSuggestion{ID: core.SuggestPR})
+			break
+		}
+	}
 	var done []core.ID
 	for _, n := range a.State.Notices {
 		if n.WorktreeID == "" || !offersPR(n) {
@@ -242,13 +248,22 @@ func (a *App) dropAnsweredSuggestions(now time.Time) {
 			done = append(done, n.ID)
 			continue
 		}
-		if open, _, _ := a.openPR(sp.ID, wt.Branch); open {
+		if open, _, _ := a.openPR(sp.ID, wt); open {
 			done = append(done, n.ID)
 		}
 	}
 	for _, id := range done {
 		a.apply(now, core.DismissNotice{ID: id})
 	}
+}
+
+func (a *App) prOfferAnswered(wtID core.ID) bool {
+	sp, wt, ok := a.worktreeOf(wtID)
+	if !ok || wt.PR.NoSuggest || !a.State.Settings.Freshness.PRSuggest.Balloon() {
+		return true
+	}
+	open, _, _ := a.openPR(sp.ID, wt)
+	return open
 }
 
 func offersPR(n core.Notice) bool {

@@ -77,7 +77,7 @@ func (a *App) convTailAt(c convPlace, name string) convTail {
 	if c.Cfg != "" {
 		h := c.RemEnv
 		return func(ctx context.Context, offset int64) ([]byte, int64, error) {
-			api, release, err := a.remEnvAPIWithin(ctx, h)
+			api, release, err := a.remEnvAPIWithin(ctx, h, a.remEnvAPI)
 			if err != nil {
 				return nil, 0, err
 			}
@@ -125,7 +125,7 @@ func newestOf(fsys interface {
 	return best
 }
 
-func (a *App) remEnvAPIWithin(ctx context.Context, h core.RemEnv) (remenv.API, func(), error) {
+func (a *App) remEnvAPIWithin(ctx context.Context, h core.RemEnv, use func(core.RemEnv) (remenv.API, func(), error)) (remenv.API, func(), error) {
 	type got struct {
 		api     remenv.API
 		release func()
@@ -133,7 +133,7 @@ func (a *App) remEnvAPIWithin(ctx context.Context, h core.RemEnv) (remenv.API, f
 	}
 	ch := make(chan got, 1)
 	crash.Go("app: reaching a remote environment for a move's read", func() {
-		api, release, err := a.remEnvAPI(h)
+		api, release, err := use(h)
 		ch <- got{api, release, err}
 	})
 	select {

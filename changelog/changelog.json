@@ -1,6 +1,184 @@
 {
   "releases": [
     {
+      "version": "0.2.6",
+      "date": "2026-12-30",
+      "tldr": "Keep your computer awake while agents work, start work from a typed sentence, and a clearer look for settings and dialogs",
+      "highlights": [
+        {
+          "kind": "New",
+          "headline": "Keep your computer awake while agents work, with the lid closed too",
+          "detail": "Turn it on in the status bar or in Settings › Agents. The display can still turn off and lock.",
+          "shot": {
+            "test": "ComputerAwake",
+            "name": "1135-awake-menu-held"
+          },
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "kind": "New",
+          "headline": "Start work by typing a sentence in Search Everywhere",
+          "detail": "\"new worktree bench in shop on codex: fix the login test\", \"work on issue 12\", \"commit with message …\".",
+          "shot": {
+            "test": "TypedStart",
+            "name": "typed-start-picked"
+          },
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "kind": "New",
+          "headline": "Edit Markdown files as they are rendered",
+          "detail": "Pick Live in the bar above a .md file.",
+          "shot": {
+            "test": "EditorMarkdown",
+            "name": "123-editor-md-live-bold"
+          },
+          "authors": [
+            "m110"
+          ]
+        }
+      ],
+      "new": [
+        {
+          "headline": "See what a turn changed and ask for a pull request, on a bar over the agent",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Browse every change of a branch, committed or not, in the Branch window",
+          "authors": [
+            "m110"
+          ],
+          "issues": [
+            30
+          ]
+        },
+        {
+          "headline": "Start in your own project from the first window, with nothing to set up",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Add a folder by dropping it on the window, or with bento \u003cfolder\u003e in a terminal",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Let a sandbox's agents edit files and run commands without asking",
+          "detail": "Off until you allow it in Settings › your space › Sandbox › Edits and commands.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Ship work done on main: bento makes the branch first",
+          "authors": [
+            "roblaszczak"
+          ]
+        }
+      ],
+      "changed": [
+        {
+          "headline": "See first what needs you: settings, dialogs, menus and balloons are redesigned",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Read terminals, code and diffs in Source Code Pro by default",
+          "detail": "To go back to JetBrains Mono, pick it in Settings › Terminal › Font, also if you had picked it before.",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Code shows each character as typed: --\u003e and != are no longer joined",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "An action that can't run says why instead of doing nothing",
+          "authors": [
+            "roblaszczak"
+          ]
+        }
+      ],
+      "fixed": [
+        {
+          "headline": "Read merge requests on a self-hosted GitLab Community Edition",
+          "authors": [
+            "m110"
+          ],
+          "issues": [
+            31
+          ]
+        },
+        {
+          "headline": "GitHub and GitLab lists load again after a connection goes silent",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Fewer and shorter freezes, most of all while many agents start",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "A restarted agent's tab scrolls back through its whole conversation",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "Agents keep their model, effort, name and budget when you move them",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "A Codex conversation moved out of a sandbox no longer keeps its full access",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "A pull request that stopped for a GitHub sign-in goes on once you sign in",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "bento no longer writes its whole state to disk every few seconds",
+          "authors": [
+            "roblaszczak"
+          ]
+        },
+        {
+          "headline": "No more crashes on Move Line Down and on some undos in the editor",
+          "authors": [
+            "m110"
+          ]
+        },
+        {
+          "headline": "Smaller fixes and improvements",
+          "authors": [
+            "roblaszczak",
+            "m110"
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.2.5",
       "date": "2026-12-22",
       "tldr": "Fixes for sandboxes, MCP approvals and commits, and agents start in Docker on more Linux systems",

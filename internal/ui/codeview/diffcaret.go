@@ -104,13 +104,15 @@ func (v *DiffPane) lookupMenuItems(u *CodeView, wt core.ID, sel string, side cor
 		}}
 	}
 	decl := item("diff-goto-declaration", "Go to Declaration", u.Hint(keymap.EditorDeclaration), lang.Definition)
+	short := ""
 	if gone {
 		decl.Line = "A removed line: the file no longer has it"
+		short = "a removed line"
 	}
 	return []menus.MenuItem{
 		decl,
-		item("diff-goto-implementation", "Go to Implementation(s)", "", lang.Implementation),
-		item("diff-find-usages", "Find Usages", "", lang.References),
+		item("diff-goto-implementation", "Go to Implementation(s)", "", lang.Implementation).Unless(short),
+		item("diff-find-usages", "Find Usages", "", lang.References).Unless(short),
 		menus.Separator(),
 	}
 }
@@ -159,6 +161,10 @@ func (v *DiffPane) caretInput(u *CodeView, gtx layout.Context, sel string) {
 			u.editorSaid(path.Base(sel)+" is newer on disk", "The commit takes the text you reviewed, not this one. Take Newer in the file's menu in the tree to type here.")
 			continue
 		}
+		if v.goneFromDisk() {
+			u.editorSaid(path.Base(sel)+" is deleted on disk", "The diff shows what it held: there is no file to type in.")
+			continue
+		}
 		u.editorSaid("This diff is read-only", "It shows "+v.shownAs(u, sel)+". Jump to Source edits the file in the worktree.")
 	}
 	area := clip.Rect{}.Push(gtx.Ops)
@@ -175,7 +181,10 @@ func (v *DiffPane) shownAs(u *CodeView, sel string) string {
 	case v.Pr > 0:
 		return fmt.Sprintf("%s in pull request #%d", sel, v.Pr)
 	case v.Branch:
-		return sel + " in the branch review"
+		if v.scope.All() {
+			return sel + " as the last commit has it"
+		}
+		return sel + " in the commits picked in the Branch window"
 	case u.State().Settings.ChangesStaged:
 		return sel + " as staged"
 	case !v.scope.All():

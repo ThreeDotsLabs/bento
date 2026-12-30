@@ -116,6 +116,20 @@ func (a *App) quietKept(now time.Time, paneID core.ID) {
 	a.apply(now, core.SetPaneStart{PaneID: paneID, Error: core.HelperWaitingWords(agent && p.Kind == core.PaneAgent), Attach: true, At: now})
 }
 
+func (a *App) helperSilentEnd(paneID core.ID) bool {
+	if !a.helperRun.silent.Load() || a.State.HelperSilent != nil {
+		return false
+	}
+	p, ok := a.anyPane(paneID)
+	if !ok || p.HelperTerm == "" {
+		return false
+	}
+	if _, wt, _, ok := a.State.Pane(paneID); ok && wt.RemEnv != "" {
+		return false
+	}
+	return true
+}
+
 func (a *App) tickHelperSilent(now time.Time) {
 	hg := &a.helperRun.hang
 	hg.mu.Lock()
@@ -181,7 +195,7 @@ func (a *App) helperAnswersAgain(now time.Time) {
 			a.startAgent(now, p.ID, true)
 			continue
 		}
-		a.apply(now, core.SetPaneStart{PaneID: p.ID, At: now})
+		a.apply(now, core.SetPaneStart{PaneID: p.ID, At: now, Attach: true})
 	}
 }
 
@@ -302,15 +316,19 @@ func (a *App) keptScreenPastItsLimit(id core.ID) {
 }
 
 const (
-	helperTryAction = "try_helper"
-	helperEndAction = "end_helper"
+	helperTryAction    = "try_helper"
+	helperEndAction    = "end_helper"
+	helperUpdateAction = "update_helper"
 )
 
 func helperAction(action string) bool {
-	return action == helperTryAction || action == helperEndAction
+	return action == helperTryAction || action == helperEndAction || action == helperUpdateAction
 }
 
 func (a *App) helperActionRow(sc toolScope, row core.ApprovalItem, p map[string]string) (core.ApprovalItem, error) {
+	if p["action"] == helperUpdateAction {
+		return a.helperUpdateRow(sc, row, p)
+	}
 	if a.State.HelperSilent == nil {
 		return row, errors.New("Bento's daemon is responding; nothing to retry or end")
 	}

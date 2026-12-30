@@ -78,7 +78,7 @@ func (s *State) DaemonRow(now time.Time) DaemonRow {
 			return DaemonRow{Runs: true, Amber: true, Value: "Doesn't answer since " + SinceWords(s.HelperSilent.Since, now),
 				Detail: daemonSilentDetail(agents, shells)}
 		}
-		return DaemonRow{Value: "Not running", Detail: "It starts with the first agent or shell tab and keeps them running when Bento quits."}
+		return DaemonRow{Value: "Not running", Detail: "It starts with the first agent or shell tab and keeps them running when bento quits."}
 	}
 	r := DaemonRow{Runs: true, Meta: daemonMeta(d)}
 	keeps := "keeps nothing"
@@ -97,14 +97,14 @@ func (s *State) DaemonRow(now time.Time) DaemonRow {
 	case d.Own != "" && d.Build != "" && d.Build != d.Own:
 		r.Detail = "Started by " + BuildWords(d.Build) + "."
 		if s.HelperWaits != "" {
-			r.Detail += " Each agent restarts when it is idle; then this one ends and " + BuildWords(s.HelperWaits) + "'s takes over."
+			r.Detail += " Once no agent works, " + BuildWords(s.HelperWaits) + "'s takes over and restarts them."
 		}
 	case agents+shells == 0:
-		r.Detail = "Stops automatically 10 s after Bento closes."
+		r.Detail = "Stops automatically 10 s after bento closes."
 	case d.NoTray:
-		r.Detail = "Its tabs keep running in the background when Bento quits. This desktop has no system tray, so status is shown here."
+		r.Detail = "Its tabs keep running in the background when bento quits. This desktop has no system tray, so status is shown here."
 	default:
-		r.Detail = "Its tabs keep running in the background when Bento quits. Stops automatically 10 s after Bento closes with no tabs left."
+		r.Detail = "Its tabs keep running in the background when bento quits. Stops automatically 10 s after bento closes with no tabs left."
 	}
 	return r
 }

@@ -166,7 +166,7 @@ func (a *App) sendStart(ctx context.Context, api remenv.API, dir, remEnv string,
 		return "", fmt.Errorf("bundling the commits on this Mac: %w", err)
 	}
 	total := cw.n
-	told(remenv.Progress{Step: "fetch", Text: "only what " + remEnv + " lacks · " + remenv.MB(total)})
+	told(remenv.Progress{Step: "fetch", Text: "only what " + remEnv + " doesn't have · " + remenv.MB(total)})
 	r, err := a.Files.Open(name)
 	if err != nil {
 		return "", err

@@ -5,13 +5,15 @@ import (
 	"strconv"
 	"strings"
 
-	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
-	"gioui.org/op/clip"
+	"gioui.org/op"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -28,10 +30,15 @@ type budgetSheet struct {
 	segs       [2]widget.Clickable
 	above      widget.Clickable
 	done       widget.Clickable
+	cancel     widget.Clickable
+	frame      asksheet.Sheet
 	periodBtns []*widget.Clickable
 }
 
-const budgetSheetWidth = 480
+const (
+	budgetSheetWidth unit.Dp = 520
+	budgetSheetTop   unit.Dp = 160
+)
 
 func (u *UI) OpenBudgetSheet(owner core.BudgetOwner) {
 	sh := &budgetSheet{owner: owner, good: 10, period: core.BudgetEachWeek}
@@ -89,16 +96,17 @@ func (u *UI) budgetSheetSays(sh *budgetSheet) string {
 func (u *UI) budgetSheetAbove(owner core.BudgetOwner) string {
 	if owner.Kind == core.BudgetOfAgent {
 		if above, name, ok := u.budgetAbove(owner.ID); ok {
+			whose := "Use " + name + "'s "
 			if above.Owner.Kind == core.BudgetOfEverything {
-				name = "Everywhere"
+				whose = "Use Every Agent's "
 			}
 			if above.Period == core.BudgetInTotal {
-				return fmt.Sprintf("As %s: %d%% in Total", name, above.Percent)
+				return fmt.Sprintf("%s%d%% in Total", whose, above.Percent)
 			}
-			return fmt.Sprintf("As %s: %d%%", name, above.Percent)
+			return fmt.Sprintf("%s%d%%", whose, above.Percent)
 		}
 	}
-	return "No Budget"
+	return "Remove the Budget"
 }
 
 func (sh *budgetSheet) set() (core.Command, bool) {
@@ -175,82 +183,79 @@ func (u *UI) layoutBudgetSheet(gtx layout.Context) {
 		u.ClosePopup()
 		return
 	}
+	if sh.cancel.Clicked(gtx) {
+		u.Escape()
+		return
+	}
+	reached := "At its budget the agent pauses and asks before its next request."
+	if sh.owner.Kind != core.BudgetOfAgent {
+		reached = "At its budget an agent pauses and asks before its next request."
+	}
+	a := asksheet.Ask{ID: "budget-sheet", Title: u.budgetSheetTitle(sh.owner), Fact: reached,
+		Body:    func(gtx layout.Context) layout.Dimensions { return u.budgetSheetBody(gtx, sh, can, why) },
+		Answers: func(gtx layout.Context) layout.Dimensions { return u.budgetSheetFoot(gtx, sh, can, why) }}
+	macro := op.Record(gtx.Ops)
+	asksheet.Scrim(&u.Kit, gtx, "popup:budget")
+	u.TabScoped(gtx, "popup:budget", func(gtx layout.Context) layout.Dimensions {
+		return u.layoutBox(gtx, asksheet.Box{ID: "popup:budget", Width: budgetSheetWidth, Top: gtx.Dp(budgetSheetTop), Tag: &p.Tag}, &sh.frame, &a)
+	})
+	kit.Defer(gtx, macro.Stop())
+}
+
+func (u *UI) budgetSheetBody(gtx layout.Context, sh *budgetSheet, can bool, why string) layout.Dimensions {
+	p := &u.popup
 	on := 0
 	if sh.period == core.BudgetInTotal {
 		on = 1
 	}
-	u.Overlay(gtx, layout.N, 160, budgetSheetWidth, "popup:budget", func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.Tag)
-		say := func(id, text string, ink kit.Colour) layout.FlexChild {
-			return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 8}.Layout(gtx, u.Area(id, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUI, theme.TextSizeNote, ink, text)
-					l.MaxLines = 0
-					return l.Layout(gtx)
-				}))
-			})
-		}
-		children := []layout.FlexChild{
-			layout.Rigid(u.Area("budget-sheet:title", u.Label(theme.FontUIBold, theme.TextSize, theme.Text, u.budgetSheetTitle(sh.owner)).Layout)),
-			kit.Vspace(10),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				border := theme.Accent
-				if sh.bad {
-					border = theme.Danger
-				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, "At most").Layout),
-					kit.Hspace(8),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(56), gtx.Dp(56)
-						return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.X = gtx.Constraints.Max.X
-							es := u.Editor(&p.Query, "")
-							es.Font = theme.FontMono
-							return u.Area("field:budget-percent", es.Layout)(gtx)
-						})
-					}),
-					kit.Hspace(6),
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, "% of").Layout),
-					kit.Hspace(8),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Segmented(gtx, "budget-period", sh.periodBtns, []string{"each week", "in total"}, []string{"each-week", "total"}, on)
-					}),
-				)
-			}),
-		}
-		if sh.bad {
-			children = append(children, say("budget-sheet:why", sh.why(), theme.Danger))
-		} else {
-			children = append(children, say("budget-sheet:counts", u.budgetSheetSays(sh), theme.TextDim))
-		}
-		if !can {
-			children = append(children, say("budget-sheet:cant", uiview.UpperFirst(why)+".", theme.Danger))
-		}
-		reached := "When reached, the agent pauses and asks before its next request."
-		if sh.owner.Kind != core.BudgetOfAgent {
-			reached = "When reached, agents pause and ask before their next request."
-		}
-		children = append(children,
-			say("budget-sheet:reached", reached, theme.TextDim),
-			kit.Vspace(14),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, u.FootRoom("budget")),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Button(gtx, &sh.above, "budget-sheet:above", u.budgetSheetAbove(sh.owner), false)
-					}),
-					kit.Hspace(8),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Button(gtx, &sh.done, "budget-sheet:done", "Done", true)
-					}),
-				)
-			}),
-		)
-		return layout.UniformInset(16).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	border := theme.Accent
+	if sh.bad {
+		border = theme.Danger
+	}
+	word := func(text string) layout.FlexChild {
+		return layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, text).Layout)
+	}
+	id, says, ink := "budget-sheet:counts", u.budgetSheetSays(sh), theme.TextDim
+	switch {
+	case sh.bad:
+		id, says, ink = "budget-sheet:why", sh.why(), theme.Danger
+	case !can:
+		id, says, ink = "budget-sheet:cant", uiview.UpperFirst(why)+".", theme.Danger
+	}
+	return asksheet.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(asksheet.RowPadX()).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						word("At most"), kit.Hspace(8),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(56), gtx.Dp(56)
+							return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
+								gtx.Constraints.Min.X = gtx.Constraints.Max.X
+								return u.Area("field:budget-percent", u.Editor(&p.Query, "").Layout)(gtx)
+							})
+						}),
+						kit.Hspace(8), word("% of"), kit.Hspace(8),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return u.Segmented(gtx, "budget-period", sh.periodBtns, []string{"each week", "in total"}, []string{"each-week", "total"}, on)
+						}),
+					)
+				}),
+				kit.Vspace(8),
+				layout.Rigid(u.Area(id, u.NoteColour(says, ink))),
+			)
 		})
 	})
+}
+
+func (u *UI) budgetSheetFoot(gtx layout.Context, sh *budgetSheet, can bool, why string) layout.Dimensions {
+	set := asksheet.Button{Click: &sh.done, ID: "budget-sheet:done", Label: "Set Budget", Chord: keymap.Spell("↩"), Kind: kit.ButtonPrimary}
+	switch {
+	case !can:
+		set.Off = uiview.UpperFirst(why) + "."
+	case sh.bad:
+		set.Off = sh.why()
+	}
+	return asksheet.FootRow(gtx, u.boxAnswer(asksheet.Button{Click: &sh.above, ID: "budget-sheet:above", Label: u.budgetSheetAbove(sh.owner)}), u.FootRoom("budget"),
+		u.boxAnswer(asksheet.Button{Click: &sh.cancel, ID: "budget-sheet:cancel", Label: "Cancel", Chord: keymap.Spell("Esc")}), u.boxAnswer(set))
 }

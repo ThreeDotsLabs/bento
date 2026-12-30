@@ -43,6 +43,7 @@ type WorktreeRequested struct {
 	RemEnv         ID
 	Sandbox        *SandboxType
 	Account        ID
+	InFolder       bool
 	Sheet          bool
 	MoveOf         ID
 }

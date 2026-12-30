@@ -63,7 +63,7 @@ func (u *UI) editingKeys(gtx layout.Context) {
 			insertCopy(gtx, ed)
 		case keymap.InsertPaste:
 			if !ed.ReadOnly {
-				gtx.Execute(clipboard.ReadCmd{Tag: ed})
+				gtx.Execute(clipboard.ReadCmd{Tag: u.pasteTagOf(ed)})
 			}
 		default:
 			if e.Name != keymap.NameInsert {

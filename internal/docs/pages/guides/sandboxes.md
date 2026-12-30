@@ -1,121 +1,140 @@
 # Sandboxes and tools: choose where agents run and add what they lack
 
-> An agent's sandbox refused an address, or its image lacks a command. Pick where a space's agents run, add the one thing a sandbox lacks, and verify what it holds.
+> Choose where a space's agents run, allow blocked addresses or install missing tools when a sandbox blocks them, forward ports, and verify sandbox isolation.
 
 Page: https://bento.threedots.tech/docs/guides/sandboxes/
 
-Each space picks one place for its agents: no sandbox, the Mac sandbox (macOS only), Docker or a Private VM (Beta). When a sandbox refuses something an agent needs, you add that one thing.
+Each space runs its agents in one environment: no sandbox, the Mac sandbox (macOS only), Docker, or a Private VM (Beta). When a sandbox blocks something an agent needs, you can allow just that item.
 
 ## Pick where agents run {#pick-where-agents-run}
 
-![New Space for \~/src/watermill. Under How agents run here: No sandbox, Mac sandbox (picked, with what it blocks), Docker, and Private VM with a Beta mark.](/assets/docs/shots/start/first-agent/new-space.webp)
+![The Sandbox page of watermill with Docker picked. Under it the line reads watermill's sandbox works. claude started in Docker and is signed in.](/assets/docs/shots/guides/sandboxes/sandbox-try.webp)
 
-**New Space…** lists the places under **How agents run here**, and the picked one says what it blocks.
+After a change of place, Bento starts the agent there once and says whether it works.
 
-**New Space…** asks under **How agents run here**. To change it later:
+Bento adds a project with no sandbox: its agents run as they do in your terminal and ask before each edit and command. To put a space in a sandbox:
 
-1. Press `Cmd+;` (Ctrl+Alt+Shift+S on Linux) and open the **Sandbox** page of Space Settings.
-2. Pick one of the places at the top of the page.
-3. Restart each agent that should move, with `Cmd+R` (Ctrl+F5 on Linux).
+1. Press `Cmd+;` (Ctrl+Alt+Shift+S on Linux) and open the **Sandbox** page in Space Settings.
+2. Select an environment at the top of the page.
+3. Wait for the line that says the sandbox works. Bento starts the space’s agent there once, with no tab.
+4. Restart any agent you want to move with `Cmd+R` (Ctrl+F5 on Linux).
 
-* A place your computer can’t run is greyed and says why. On Linux the Mac sandbox isn’t listed.
-* **New spaces run in**, in Settings › Sandboxing, sets what **New Space…** starts with.
-* [What each place stops and leaves open](/docs/how-it-works/sandbox/#where-agents-can-run) is on the sandbox page.
+If the start needs your sign-in, its step waits with **Sign In…**. If it fails, the step says why, with **Try Again** and **Go Back to No Sandbox**. **Try** under the places runs the same check at any time.
+
+The Concierge does all of it on one card: ask it `Set up a sandbox for watermill.`
+
+* Environments your machine can’t run are greyed out with an explanation. On Linux, the Mac sandbox isn’t listed.
+* To pick a place before you add a project, press **More Options** in **New Space…**. It starts with the place set in **New spaces run in**, in Settings › Sandboxing.
+* See [The sandbox](/docs/how-it-works/sandbox/#where-agents-can-run) for what each environment blocks and allows.
+
+## Let agents edit and run without asking {#let-agents-edit-and-run-without-asking}
+
+![The row Edits and commands at Ask, with Allow beside it and an amber struck-out shield on Allow. The line under it says that Allow lets every agent in watermill, now and later, work in its Docker sandbox without asking.](/assets/docs/shots/guides/sandboxes/edits-and-commands.webp)
+
+**Edits and commands** is on the space's Sandbox page once the space has a sandbox.
+
+In a sandbox, agents ask before each edit and command until you set **Edits and commands** to **Allow** in Space Settings › Sandbox. Then every agent in the space, now and later, works in its sandbox without asking, until you set the row back to **Ask**. Another kind of sandbox sets it back to **Ask**: Allow was given for the one the space had. It counts for no other, even when `.bento/space.local.yml` still says `allow`: the row says so, and you choose **Allow** again to give it.
+
+* The sandbox still keeps agents away from your computer’s keys and `sudo`.
+* While agents have your Docker’s socket, they ask even at **Allow**: through it they can reach any folder on your computer.
+* The row is yours alone ([`sandbox.edits-and-commands`](/docs/reference/space-yml/#sandbox.edits-and-commands)): a team’s file can’t set it for you.
+* Running agents change when they restart. An agent type of your own asks as its own settings say.
 
 ## Fix what the sandbox refused {#fix-what-the-sandbox-refused}
 
 ![The notice claude ran column: the command isn't in watermill's Docker image. Its rows are Ran, Comes in (the Debian package bsdextrautils) and Add puts, and its buttons Not Now and Add bsdextrautils to watermill.](/assets/docs/shots/guides/sandboxes/missing-command.webp)
 
-The notice names the command the image lacks and the package it comes in, and its button adds that package.
+The notice names the missing command and its package, with a button to add it.
 
-Bento puts a notice in the agent’s tab, with a button that fixes what the sandbox refused.
+When a sandbox blocks something, Bento shows a notice in the agent’s tab with a button to fix it.
 
-| The agent ran into                                          | The notice’s button                                         |
-| ----------------------------------------------------------- | ----------------------------------------------------------- |
-| An address the space’s network keeps out                    | **Allow 192.168.1.50:8123 for This Space**                  |
-| `localhost:5432`, which inside a container is the container | **Allow Port 5432 for watermill**                           |
-| A command the image lacks, such as `column`                 | **Add bsdextrautils to watermill**, the package it comes in |
-| The memory limit, here 8 GB                                 | **Give 16 GB for watermill**                                |
+| What the agent hit                                                           | Button on the notice                                              |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| An address blocked by the space’s network settings                           | **Allow 192.168.1.50:8123 for This Space**                        |
+| `localhost:5432`, which points inside the container rather than your machine | **Allow Port 5432 for watermill**                                 |
+| A command missing from the image, such as `column`                           | **Add bsdextrautils to watermill** (the package that provides it) |
+| The memory limit, such as 8 GB                                               | **Give 16 GB for watermill**                                      |
 
-Each button changes the space, and a balloon offers **Undo** for 10 seconds. An agent that needs a restart to get the change is offered **Restart**, or **Restart When Its Turn Ends** while it works.
+Each button updates the space and shows a notification with **Undo** for 10 seconds. If an agent needs a restart to pick up the change, Bento offers **Restart** (or **Restart After This Turn** if it is busy).
 
-Bento also tells the agent what was refused. The agent can propose the fix on its card as the row **Addresses let through**, **Tool**, **Packages** or **Folder**, which [waits for your approval](/docs/guides/cards-and-approvals/).
+Bento also tells the agent what was blocked. The agent can propose the fix on its approval card as **Addresses let through**, **Tool**, **Packages**, or **Folder**, which [waits for your approval](/docs/guides/cards-and-approvals/).
 
 ## Add a tool or a package {#add-a-tool-or-a-package}
 
 ![The Tools section with task typed in Add a tool. The results are task from mise's registry, checked against the vendor's own SHA-256 file in each release, and taskwarrior from Debian 13 packages, signed by Debian, each with an Add button.](/assets/docs/shots/guides/sandboxes/tools-search.webp)
 
-A search for `task` finds it in mise's registry and in Debian 13 packages, and each result says who confirms its file.
+Searching for `task` finds matches in mise's registry and Debian 13 packages, showing how each package is verified.
 
 1. Open Space Settings › Image and tools.
-2. Type a name or a command in **Add a tool**.
-3. Press **Add** on a result.
+2. Type a tool or command name in **Add a tool**.
+3. Click **Add** on a result.
 
-Bento freezes the tool’s version and the hash of each file. By default the version changes only when you take an update Bento offers.
+Bento pins the tool’s version and file hashes. By default, the version only changes when you accept an update from Bento.
 
-* **Suggested from watermill’s files**, on the same page, lists what the project’s scripts run and the space lacks.
-* Debian packages are greyed in the Mac sandbox and with your own Dockerfile.
+* **Suggested from watermill’s files**, on the same page, lists tools that your project’s scripts invoke but the space doesn’t have yet.
+* Debian packages are disabled in the Mac sandbox and when using your own Dockerfile.
 
 ## Let an address through {#let-an-address-through}
 
 ![The Network row of Space Settings › Sandbox at HTTPS to listed addresses, with the row Let through under it: registry.npmjs.org and a Change… button.](/assets/docs/shots/guides/sandboxes/let-through.webp)
 
-Under **Network**, the row **Let through** shows that this space lets `registry.npmjs.org` through.
+Under **Network**, **Let through** shows that this space allows `registry.npmjs.org`.
 
 1. In Space Settings › Sandbox, find **Let through** under **Network**.
-2. Press **Add…**, or **Change…** when the list has entries.
-3. Type the address and press **Allow**.
+2. Click **Add…** (or **Change…** if entries already exist).
+3. Enter the address and click **Allow**.
 
-* From Docker and the Private VM, a port of your Mac is `host.docker.internal:5432`, and code in the sandbox must use that name.
-* At **HTTPS to listed addresses**, list each exact name: a `*.` entry lets nothing out.
-* [The levels and boxes of **Network**](/docs/how-it-works/sandbox/#how-far-the-network-reaches) are on the sandbox page.
+* From Docker and the Private VM, a port on your Mac is reached at `host.docker.internal:5432`, and code inside the sandbox must use that hostname.
+* With **HTTPS to listed addresses**, list each exact hostname; wildcard entries like `*.` aren’t allowed.
+* See [How far the network reaches](/docs/how-it-works/sandbox/#how-far-the-network-reaches) for all **Network** levels and options.
 
 ## Mount another folder {#mount-another-folder}
 
-![The row Setup, services and folders unfolded, with \~/data /data ro typed under Extra folders. At its foot: Not allowed yet: folder \~/data, and the link Allow on This Mac….](/assets/docs/shots/guides/sandboxes/extra-folder.webp)
+![The row Setup, services and folders unfolded, with \~/data under Folders, /data inside and Read only beside it. At its foot: Not allowed yet: folder \~/data, and the button Allow on This Mac….](/assets/docs/shots/guides/sandboxes/extra-folder.webp)
 
-A folder that you add waits at the foot of the list until you allow it on this Mac.
+Added folders wait at the bottom of the list until you allow them on this Mac.
 
 1. In Space Settings › Sandbox, press **Change…** on **Setup, services and folders**.
-2. Add a line to **Extra folders**, such as `~/data /data ro`, press **Allow on This Mac…** and confirm.
+2. Press **Add a Folder…** and type its path, such as `~/data`. A path inside (Docker and the Private VM only) is optional: empty, the folder has the same path there.
+3. Leave **Read only**, or pick **Read and write**, press **Allow on This Mac…** and confirm.
 
-The line holds the path on your Mac, a path inside (Docker and the Private VM only) and `ro` for read-only.
+**Edit as Text** shows the folders one a line, such as `~/data /data ro`.
 
 ## Forward a port to your computer {#forward-a-port-to-your-computer}
 
-![The Ports panel of claude's sandbox. node on port 3000 is forwarded to localhost:3000, with Copy Address and Stop Forwarding, and postgres on port 5432 is not forwarded and has a Forward button.](/assets/docs/shots/guides/sandboxes/ports.webp)
+![The Ports panel of claude's sandbox. node on port 3000 is forwarded to localhost:3000, with Copy Address and Stop Forwarding, and postgres on port 5432 has a Forward button.](/assets/docs/shots/guides/sandboxes/ports.webp)
 
-**Ports** lists what listens in the agent's sandbox and where each forwarded port is on your computer.
+**Ports** lists services listening inside the sandbox and their local addresses once forwarded.
 
-1. Click **Ports**, at the right end of the row above the agent’s terminal.
-2. Press **Forward** on the port’s row, then `Return`.
+1. Click **Ports** at the right end of the bar above the agent’s terminal.
+2. Click **Forward** on the port’s row, then press `Return`.
 
-Opening the panel forwards nothing. At localhost, only programs on your computer reach a forwarded port.
+Opening the panel doesn’t forward anything on its own. Forwarded ports bind to localhost, so only programs on your computer can reach them.
 
-* **Always Forward in watermill**, under the arrow beside **Forward**, forwards the port for every agent of the space.
-* When an agent asks for a port, you answer **Forward Until You Close This Tab** or **Always Forward 3000 in watermill**.
-* In the Mac sandbox a server already listens on your Mac, so **Ports** has nothing to forward.
+* **Always Forward in watermill**, in the dropdown beside **Forward**, forwards that port for every agent in the space.
+* When an agent requests a port, you can choose **Forward Until You Close This Tab** or **Always Forward 3000 in watermill**.
+* In the Mac sandbox, servers already listen directly on your Mac, so **Ports** has nothing to forward.
 
 ## Verify a space’s sandbox {#verify-a-spaces-sandbox}
 
-![The Sandboxes tab after Verify on the space payments: The sandbox held, 19 attempts blocked and 1 allowed by the space's settings, with every check listed under This Mac's files, Git, Network and Other programs.](/assets/docs/shots/how-it-works/sandbox/verify-listed-addresses.webp)
+![The Sandboxes tab after Verify on the space payments: Held, with 19 held, 1 allowed and 4 not tried, and every check listed under This Mac's files, Git, Network and Other programs.](/assets/docs/shots/how-it-works/sandbox/verify-listed-addresses.webp)
 
-After **Verify**, the space's row lists every try with its result, and the one port this space lets through reads `allowed`.
+After running **Verify**, the space lists every check and its result, marking the allowed port as `allowed`.
 
 1. Press `Opt+Cmd+S` (Ctrl+Alt+S on Linux) to open the **Sandboxes** tab.
-2. Press **Verify** on the space’s row.
+2. Click **Verify** on the space’s row.
 
-Bento tries 24 ways out of the space’s sandbox, in about a minute. A try in red that reads `got through` means the sandbox didn’t hold.
+Bento tests 24 ways out of the space’s sandbox in about a minute. Any check in red marked `failed` means the sandbox didn’t block it.
 
-* [What Verify tries](/docs/how-it-works/sandbox/#verify-that-the-sandbox-holds) is on the sandbox page.
-* A remote environment’s page has its own run, **Verify Sandbox Isolation…**.
+* See [Verify that the sandbox holds](/docs/how-it-works/sandbox/#verify-that-the-sandbox-holds) for what Verify tests.
+* Remote environment pages have their own button, **Verify Sandbox Isolation…**.
 
 ## See what an agent got {#see-what-an-agent-got}
 
-![Get Info on the agent claude in fix-1375-typo with Runs in open: Docker, 3 settings wider. Network, Docker and Image carry an amber dot, and the legend reads looser than Balanced.](/assets/docs/shots/how-it-works/sandbox/get-info-runs-in.webp)
+![Get Info on an agent with Runs in open: Docker, 3 settings wider. Network, Docker and Image carry an amber struck-out shield.](/assets/docs/shots/how-it-works/sandbox/get-info-runs-in.webp)
 
-**Runs in** lists what this agent's sandbox got, and an amber dot marks each row looser than its preset.
+**Runs in** shows this agent's active sandbox settings, with an amber shield on each row looser than the preset.
 
-Press `Cmd+I` in an agent tab (Ctrl+Shift+I on Linux) to open **Get Info**, then **Runs in**. When the space changed after the agent started, the panel says what a new agent would get and offers **Restart**.
+Press `Cmd+I` in an agent tab (Ctrl+Shift+I on Linux) to open **Get Info**, then expand **Runs in**. If the space settings changed after the agent started, **Needs you** at the panel’s top shows what a new agent would get, with **Restart**.
 
-Every key is in the [space.yml reference](/docs/reference/space-yml/#sandbox.runs-in).
+Every key is documented in the [space.yml reference](/docs/reference/space-yml/#sandbox.runs-in).

@@ -195,11 +195,10 @@ func (c *Client) TokenScopes(ctx context.Context) ([]string, bool, error) {
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := c.http().Do(req)
-	if err != nil {
+	resp, _, err := forge.Exchange(c.http(), req, 1<<20)
+	if resp == nil {
 		return nil, false, err
 	}
-	defer resp.Body.Close()
 	h, ok := resp.Header["X-Oauth-Scopes"]
 	if !ok || resp.StatusCode != http.StatusOK {
 		return nil, false, nil

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -456,17 +457,41 @@ func (r *repo) Config(ctx context.Context) (Config, error) {
 		}
 		c.Remotes = append(c.Remotes, *rm)
 	}
-	c.Identity = identity(r.fsys, c.UserName, c.UserEmail)
+	c.Identity = identity(r.fsys, r.top, c.UserName, c.UserEmail)
 	return c, nil
 }
 
-func identity(fsys files.FS, name, email string) string {
+func identity(fsys files.FS, dir, name, email string) string {
+	if e, ok := fsys.(gitcmd.CommitsElsewhere); ok {
+		if n, m, there := e.CommitsAs(dir); there {
+			return namedAs(cmp.Or(n, name), cmp.Or(m, email))
+		}
+	}
 	if v := fsys.Getenv("GIT_COMMITTER_NAME"); v != "" {
 		name = v
 	}
 	if v := fsys.Getenv("GIT_COMMITTER_EMAIL"); v != "" {
 		email = v
 	}
+	return namedAs(name, email)
+}
+
+func CommitsAs(env []string, c Config) string {
+	of := func(key, set string) string {
+		for _, kv := range slices.Backward(env) {
+			if v, ok := strings.CutPrefix(kv, key+"="); ok && v != "" {
+				return v
+			}
+		}
+		return set
+	}
+	if namedAs(of("GIT_AUTHOR_NAME", c.UserName), of("GIT_AUTHOR_EMAIL", c.UserEmail)) == "" {
+		return ""
+	}
+	return namedAs(of("GIT_COMMITTER_NAME", c.UserName), of("GIT_COMMITTER_EMAIL", c.UserEmail))
+}
+
+func namedAs(name, email string) string {
 	if name == "" || email == "" {
 		return ""
 	}

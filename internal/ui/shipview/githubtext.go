@@ -64,6 +64,8 @@ func (u *ShipView) NoteOnSelectionLink(gtx layout.Context, place uiview.NotePlac
 	})
 }
 
+func (s PreviewSelection) Any() bool { return s.text != "" }
+
 func (u *ShipView) NoteOnPreviewSelection(gtx layout.Context) bool {
 	s := u.GhSelectionPrev
 	if s.text == "" {

@@ -3,7 +3,9 @@ package uiview
 import (
 	"gioui.org/io/key"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 )
 
@@ -48,7 +50,9 @@ type PopupList struct {
 	Focused  bool
 	Clicks   []widget.Clickable
 	RowMenus map[string]*menus.Menu
+	Why      map[core.ID]*[2]widget.Clickable
 	Query    widget.Editor
+	Rows     kit.ListScroll
 	Scroll   int
 	PickNow  bool
 	Origin   FocusArea

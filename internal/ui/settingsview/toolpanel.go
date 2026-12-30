@@ -1,6 +1,7 @@
 package settingsview
 
 import (
+	"image"
 	"maps"
 	"slices"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -128,10 +130,7 @@ func (u *SettingsView) panelFrame(gtx layout.Context, pn *toolsPanel, id, title 
 		maxY := gtx.Constraints.Max.Y
 		head := func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: 16, Right: 16, Top: 12, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-					layout.Flexed(1, u.Area("tools-panel-title", u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, title).Layout)),
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Esc").Layout),
-				)
+				return u.Area("tools-panel-title", u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, title).Layout)(gtx)
 			})
 		}
 		footW := func(gtx layout.Context) layout.Dimensions {
@@ -140,12 +139,22 @@ func (u *SettingsView) panelFrame(gtx layout.Context, pn *toolsPanel, id, title 
 				for _, b := range buttons {
 					bs = append(bs, kit.Hspace(8), layout.Rigid(b))
 				}
+				row := func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min = image.Point{}
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, bs...)
+				}
+				if room := gtx.Constraints.Max.X - gtxRecord(gtx, row).Size.X; foot != "" && room < gtx.Dp(260) {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(u.Area("tools-panel-foot", u.NoteColour(foot, theme.TextDim))),
+						kit.Vspace(10),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							return layout.E.Layout(gtx, row)
+						}),
+					)
+				}
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, append([]layout.FlexChild{
-					layout.Flexed(1, u.Area("tools-panel-foot", func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, foot)
-						l.MaxLines = 2
-						return l.Layout(gtx)
-					})),
+					layout.Flexed(1, u.Area("tools-panel-foot", u.NoteColour(foot, theme.TextDim))),
 				}, bs...)...)
 			})
 		}
@@ -178,13 +187,26 @@ func gtxRecord(gtx layout.Context, w layout.Widget) layout.Dimensions {
 func (u *SettingsView) panelRow(id, name string, lines ...layout.Widget) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		return u.Area("tools-row:"+id, func(gtx layout.Context) layout.Dimensions {
+			const col unit.Dp = 130
+			first := 0
+			if len(lines) > 0 {
+				g := gtx
+				g.Constraints.Min = image.Point{}
+				g.Constraints.Max.X = 1 << 15
+				first = gtxRecord(g, lines[0]).Size.Y
+				if first > gtx.Dp(LookLine)+gtx.Dp(4) || id == "sha256" {
+					first = 0
+				}
+			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					w := gtx.Dp(130)
+					w := gtx.Dp(col)
 					gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-					l := u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, name)
+					l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, name)
 					l.MaxLines = 2
-					return layout.Inset{Top: 1, Right: 10}.Layout(gtx, l.Layout)
+					return InMiddle(gtx, first, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Right: 10}.Layout(gtx, l.Layout)
+					})
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					var ch []layout.FlexChild
@@ -207,7 +229,7 @@ func (u *SettingsView) says(text string, ink kit.Colour) layout.Widget {
 
 func (u *SettingsView) monoLines(text string, ink kit.Colour) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		l := u.Label(theme.FontMono, theme.TextSizeSmall, ink, text)
+		l := u.Label(theme.FontMono, theme.TextSizeNote, ink, text)
 		l.MaxLines = 0
 		return l.Layout(gtx)
 	}
@@ -309,9 +331,9 @@ func (u *SettingsView) sourcePanel(gtx layout.Context, p *SpacePage, pn *toolsPa
 		})
 	}
 	buttons = append(buttons, func(gtx layout.Context) layout.Dimensions {
-		return u.Button(gtx, closeB, "btn:source-close", "Close", true)
+		return u.Button(gtx, closeB, "btn:source-close", "Close", false)
 	})
-	return u.panelFrame(gtx, pn, "source", sourceTitle(pn.name, version), body, "Everything here is read again at each start; a file that changed stops the start.", buttons...)
+	return u.panelFrame(gtx, pn, "source", sourceTitle(pn.name, version), body, "Each start reads all of this again. A file that changed stops it.", buttons...)
 }
 
 func firstSource(sr SourceRead) *provenance.Source {
@@ -391,7 +413,7 @@ func (u *SettingsView) sourceRows(pn *toolsPanel, sr SourceRead, s provenance.So
 			text := "github.com/" + o.Login
 			ink := theme.Text
 			if o.Verified {
-				text += " · ✓ verified organization: " + o.Domain
+				text += " · verified organization: " + o.Domain
 			} else if o.Organization {
 				text += " · an organization, not verified"
 			} else {
@@ -521,20 +543,24 @@ func (u *SettingsView) hashRows(pn *toolsPanel, sr SourceRead) []layout.Widget {
 		}
 	}
 	out := []layout.Widget{u.Area("source-hashes", u.monoLines(strings.Join(lines, "\n"), theme.Text))}
-	var agrees []string
+	var agrees []layout.Widget
 	if s := firstSource(sr); s != nil {
 		for _, a := range s.Hash.Agrees {
-			mark := "✓ "
+			mark, ink := kit.StepDone, uiview.SbGreen()
 			if !a.Matches {
-				mark = "✗ "
+				mark, ink = kit.StepFailed, SbRed()
 			}
-			agrees = append(agrees, mark+a.Who)
+			agrees = append(agrees, func(gtx layout.Context) layout.Dimensions {
+				return u.StepBefore(gtx, "source-agrees:"+a.Who, mark, u.says(a.Who, ink))
+			})
 		}
 	}
 	if len(agrees) == 0 {
-		agrees = append(agrees, "frozen by you: nothing else says what this file should be")
+		agrees = append(agrees, u.says("frozen by you: nothing else says what this file should be", uiview.SbGreen()))
 	}
-	out = append(out, u.Area("source-agrees", u.says(strings.Join(agrees, " · "), uiview.SbGreen())))
+	out = append(out, u.Area("source-agrees", func(gtx layout.Context) layout.Dimensions {
+		return uiview.FlowRowMiddle(gtx, 14, 4, agrees...)
+	}))
 	return out
 }
 

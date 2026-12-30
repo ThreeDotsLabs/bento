@@ -29,6 +29,7 @@ type moveSheet struct {
 	modeSet                bool
 	asideSet, asideTouched bool
 	reads                  string
+	unsaved                string
 	open                   map[string]bool
 }
 
@@ -123,7 +124,7 @@ func (u *UI) refreshMoveSheet(d *dialogState) {
 	f := u.moveFacts(d.moving.factsOf(), d.moving.remEnv)
 	_, words := u.sheetFolder(*d.moving, f)
 	typed := u.moveTypedDrawn(*d.moving)
-	if words == d.moving.folder && typed == d.moving.typed && u.moveModelDrawn(d.moving.pane, d.moving.remEnv) == d.moving.model && readsDrawn(f) == d.moving.reads && d.moving.ready == !f.ReadRuns(core.MoveReadFiles) && d.moving.thereReading == f.ThereReading {
+	if words == d.moving.folder && typed == d.moving.typed && u.moveModelDrawn(d.moving.pane, d.moving.remEnv) == d.moving.model && readsDrawn(f) == d.moving.reads && strings.Join(f.Unsaved, "\n") == d.moving.unsaved && d.moving.ready == !f.ReadRuns(core.MoveReadFiles) && d.moving.thereReading == f.ThereReading {
 		return
 	}
 	was := d.moving.ready
@@ -202,19 +203,19 @@ func (u *UI) moveMessage(pane core.ID, name, from, to, wt string, busy []core.Ag
 		for _, ag := range busy {
 			names = append(names, agentName(ag))
 		}
-		return "The move waits for the turns of " + MoveNowNames(names) + " to end; they go on on " + to + " in " + wt + ", each with its conversation."
+		return "The move waits for the turns of " + MoveNowNames(names) + " to end. They continue on " + to + " in " + wt + ", each with its conversation."
 	case len(busy) == 0 && len(along) == 0 && u.state.MoveAsks(pane) != core.WaitNone:
 		return core.MoveAskedLine(u.state.MoveAsks(pane), name, to)
 	case len(busy) == 1:
-		return agentName(busy[0]) + " is working. The move waits for this turn to end; it goes on on " + to + " with this conversation and its worktree, " + wt + "."
+		return agentName(busy[0]) + " is working. The move waits for this turn to end, then it continues on " + to + " with this conversation and its worktree, " + wt + "."
 	case len(along) > 0:
-		return "The " + strconv.Itoa(len(along)+1) + " agents in " + wt + " stop on " + from + " and go on on " + to + " in it, each with its conversation."
+		return "The " + strconv.Itoa(len(along)+1) + " agents in " + wt + " stop on " + from + " and continue on " + to + " in it, each with its conversation."
 	case !p.HasConversation() && (p.StartUnderway() || p.Starting.Active()):
 		return name + "'s start on " + from + " stops, and it starts on " + to + " in its worktree, " + wt + "."
 	case !p.HasConversation():
 		return name + " stops on " + from + " and starts on " + to + " in its worktree, " + wt + "."
 	}
-	return name + " stops on " + from + " and goes on on " + to + " with this conversation and its worktree, " + wt + "."
+	return name + " stops on " + from + " and continues on " + to + " with this conversation and its worktree, " + wt + "."
 }
 
 func (u *UI) moveSpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
@@ -232,9 +233,9 @@ func (u *UI) moveSpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 	}
 	to, from := u.state.PlaceName(remEnv), u.state.PlaceName(own.RemEnv)
 	branch := own.Branch
-	title := "Move " + name + " to " + to
+	title := "Move " + name + " to " + to + "?"
 	if ms.whole {
-		title = "Move " + own.DisplayName() + " to " + to
+		title = "Move " + own.DisplayName() + " to " + to + "?"
 	}
 	busy := u.moveBusy(pane)
 	stillRuns := u.state.MoveMayStillRun(pane)
@@ -243,7 +244,7 @@ func (u *UI) moveSpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 	}
 	along := u.state.MoveAlong(pane)
 	if len(along) > 0 && !ms.whole {
-		title = "Move " + strconv.Itoa(len(along)+1) + " agents to " + to
+		title = "Move " + strconv.Itoa(len(along)+1) + " agents to " + to + "?"
 	}
 	spec := uiview.ConfirmSpec{
 		Title:   title,
@@ -262,10 +263,11 @@ func (u *UI) moveSpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 		}
 		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-agents", Kind: "Agents", Name: strings.Join(u.moveAgentNames(own.ID, selected), ", "), Prose: true})
 	}
-	spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-branch", Kind: "Branch", Name: branch, What: "its commits come along", Prose: true})
+	spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-branch", Kind: "Branch", Name: branch, What: branchComes, Prose: true})
 	switch why := u.state.MoveConversationRefused(pane, remEnv); {
 	case why != "":
-		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-conversation", Kind: "Conversation", Name: "can't come along", What: why, Prose: true, Warn: true})
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-conversation", Kind: "Conversation", Name: "can't come along", What: why, Prose: true,
+			Block: &uiview.ConfirmBlock{Title: "Its conversation can't come along", Text: sentences(why, moveNames(name, branch, to, from))}})
 		spec.Off, spec.None = true, "Its conversation can't come along"
 	case !p.HasConversation():
 		row := uiview.ConfirmRow{Id: "move-conversation", Kind: "Conversation", Name: "none yet", What: name + " starts a new one on " + to, Prose: true}
@@ -280,9 +282,9 @@ func (u *UI) moveSpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-conversation", Kind: "Conversation", Name: "goes along", What: "the conversation " + name + " was opened with; nothing was said in this tab yet", Prose: true})
 	}
 	u.moveModelRow(&spec, pane, remEnv, to)
-	f := u.moveFacts(pane, remEnv)
-	openThere := u.moveBranchThere(&spec, pane, sp.ID, remEnv, branch, to, f, u.readMoveFactsAgain(pane, remEnv))
-	ms.ready, ms.thereReading, ms.reads = !f.ReadRuns(core.MoveReadFiles), f.ThereReading, readsDrawn(f)
+	f, readAgain := u.moveFacts(pane, remEnv), u.readMoveFactsAgain(pane, remEnv)
+	openThere := u.moveBranchThere(&spec, pane, sp.ID, remEnv, branch, to, f, readAgain)
+	ms.ready, ms.thereReading, ms.reads, ms.unsaved = !f.ReadRuns(core.MoveReadFiles), f.ThereReading, readsDrawn(f), strings.Join(f.Unsaved, "\n")
 	_, ms.folder = u.sheetFolder(ms, f)
 	switch {
 	case f.ThereReading:
@@ -350,7 +352,8 @@ func (u *UI) moveSpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 			Name: "reading " + readingWhat(f, core.MoveReadFiles, "the files of "+own.DisplayName()+" on "+from) + "…",
 			Wait: u.moveReadWait(pane, remEnv, core.MoveReadFiles)})
 	case f.Err != "":
-		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-files", Kind: "Files", Name: f.Err, Prose: true, Warn: true})
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-files", Kind: "Files", Name: f.Err, Prose: true,
+			Block: &uiview.ConfirmBlock{Title: moveFilesUnread, Raw: f.Err, Action: "Read Again", Do: readAgain}})
 		spec.Off, spec.None = true, moveFilesUnread
 	default:
 		files := "nothing uncommitted"
@@ -375,12 +378,13 @@ func (u *UI) moveSpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 	}
 	if f.GitOpen != "" {
 		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-git-open", Kind: "Git", Warn: true, Prose: true,
-			Name: "a " + f.GitOpen + " is in progress", What: "finish or abort it, then move"})
+			Name: "a " + f.GitOpen + " is in progress", What: "finish or abort it, then move",
+			Block: &uiview.ConfirmBlock{Title: "A " + f.GitOpen + " is in progress in " + own.DisplayName(), Text: "Finish or abort it, then move."}})
 		spec.Off, spec.None = true, "The "+f.GitOpen+" in "+own.DisplayName()+" isn't finished"
 	}
 	if len(f.Unsaved) > 0 {
 		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-unsaved", Kind: "Unsaved", Warn: true, Prose: true, LinesMono: true, Lines: capped(f.Unsaved, 3),
-			What: "not saved in the editor: the move takes what is on disk"})
+			What: "not saved in the editor: the move takes what is on disk", Block: u.unsavedBlock(f.Unsaved, own, readAgain)})
 		spec.Off, spec.None = true, "Save "+map[bool]string{true: "it", false: "them"}[len(f.Unsaved) == 1]+" first"
 	}
 	var inside []string
@@ -443,7 +447,8 @@ func (u *UI) moveSpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 	}
 	if f.Free > 0 && size > f.Free {
 		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-room", Kind: "Room", Warn: true, Prose: true,
-			Name: sizeWords(size) + " to copy, " + sizeWords(f.Free) + " free on " + to, What: "untick folders git ignores, or free up space there"})
+			Name: sizeWords(size) + " to copy, " + sizeWords(f.Free) + " free on " + to, What: "untick folders git ignores, or free up space there",
+			Block: &uiview.ConfirmBlock{Title: "Not enough room on " + to, Text: "It has " + sizeWords(f.Free) + " free, and " + sizeWords(size) + " would be copied. Untick folders git ignores, or free up space there."}})
 		if !spec.Off {
 			spec.Off, spec.None = true, "Not enough room on "+to
 		}
@@ -469,12 +474,15 @@ func (u *UI) moveSpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 	endTyped := u.moveEndTypedTick(&spec, own.ID, remEnv, "")
 	ignored := ms.ignored
 	whole := ms.whole
+	safe := ms.ready && !spec.Off && len(busy) == 0 && !stillRuns && u.state.MoveAsks(pane) == core.WaitNone && p.HasConversation() && moveSafe(spec.Rows)
+	groupMoveRows(&spec, from, to)
+	spec.Sentences = func(s string) string { return sentences(s, moveNames(name, branch, to, from, own.DisplayName())) }
 	ticks := ticksOf(spec.Rows)
 	var asideWords func(on []bool) map[string]uiview.RowWords
 	if aside != nil {
 		asideWords = aside(ticks)
 	}
-	spec.Reword = mergeRewords(asideWords, ms.ignored.rewordOf(ticks))
+	spec.Reword = mergeRewords(asideWords, ms.ignored.rewordOf(ticks), safeWords(safe, spec, ticks))
 	cmdOf := func(on []bool, pick string, now bool) core.Command {
 		c := core.MoveAgent{PaneID: pane, RemEnv: remEnv, WithShells: whole, Now: now, AskedBy: "the move sheet"}
 		if endTyped {
@@ -510,7 +518,7 @@ func (u *UI) moveSpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 		}
 		spec.Times = []uiview.ConfirmChoice{
 			{Id: "now", Name: "Now", What: "stops the turns of " + MoveNowNames(names)},
-			{Id: "turn-end", Name: map[bool]string{true: "When its turn ends", false: "When their turns end"}[len(busy) == 1]},
+			{Id: "turn-end", Name: map[bool]string{true: "After this turn", false: "After these turns"}[len(busy) == 1]},
 		}
 		if len(busy) == 1 {
 			spec.Times[0].What = "stops the turn of " + names[0]
@@ -619,20 +627,25 @@ func thereFolderOff(spec *uiview.ConfirmSpec, look folderLook, to string, readAg
 		if !spec.Off {
 			spec.Off, spec.None = true, "bento couldn't read the folder on "+to+": Read Again tries once more."
 		}
-		if readAgain != nil {
-			spec.Link, spec.LinkDo = "Read Again", readAgain
+		title := "bento couldn't read the folder on " + to
+		what, block := "", ""
+		for i := range spec.Rows {
+			if r := &spec.Rows[i]; (r.Id == "move-branch" || strings.HasPrefix(r.Id, "move-open:")) && strings.HasPrefix(r.What, "bento couldn't") || strings.Contains(r.What, "bento couldn't read that folder") {
+				what, r.What, r.Warn = r.What, "", false
+				_, block, _ = strings.Cut(r.Id, ":")
+			}
 		}
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-folder-unread:" + block, Prose: true, Name: title, What: what,
+			Block: &uiview.ConfirmBlock{Title: title, Text: sentences(what, moveNames(to)), Action: "Read Again", Do: readAgain}})
 	}
 }
 
 func thereUnreadOff(spec *uiview.ConfirmSpec, id string, f core.MoveFacts, branch, to string, readAgain func()) {
 	spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: id, Kind: "There", Warn: true, Prose: true,
-		Name: "bento couldn't read " + branch + " on " + to + ", so it can't tell whether it has commits the move would leave behind (" + f.ThereUnread + ")"})
+		Name:  "bento couldn't read " + branch + " on " + to + ", so it can't tell whether it has commits the move would leave behind (" + f.ThereUnread + ")",
+		Block: &uiview.ConfirmBlock{Title: "bento couldn't read " + branch + " on " + to, Text: "It can't tell whether it has commits the move would leave behind.", Raw: f.ThereUnread, Action: "Read Again", Do: readAgain}})
 	if !spec.Off {
 		spec.Off, spec.None = true, "bento couldn't read "+branch+" on "+to+": Read Again tries once more."
-	}
-	if readAgain != nil && spec.Link == "" {
-		spec.Link, spec.LinkDo = "Read Again", readAgain
 	}
 }
 
@@ -646,9 +659,9 @@ func (u *UI) readMoveFactsAgain(pane, remEnv core.ID) func() {
 
 func MoveLaterLabel(n int) string {
 	if n == 1 {
-		return "Move When Its Turn Ends"
+		return "Move After This Turn"
 	}
-	return "Move When Their Turns End"
+	return "Move After These Turns"
 }
 
 func (u *UI) moveEmptySpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
@@ -658,15 +671,15 @@ func (u *UI) moveEmptySpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 	to, from := u.state.PlaceName(ms.remEnv), u.state.PlaceName(wt.RemEnv)
 	branch := wt.Branch
 	spec := uiview.ConfirmSpec{
-		Title:   "Move " + wt.DisplayName() + " to " + to,
+		Title:   "Move " + wt.DisplayName() + " to " + to + "?",
 		Message: "The worktree goes to " + to + " with its branch and files. No agent works in it: none starts there.",
 		Action:  "Move",
 		Plain:   true,
 		Wide:    true,
 	}
-	spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-branch", Kind: "Branch", Name: branch, What: "its commits come along", Prose: true})
-	f := u.moveFacts(ms.worktree, ms.remEnv)
-	beside := u.moveBranchThere(&spec, ms.worktree, sp.ID, ms.remEnv, branch, to, f, u.readMoveFactsAgain(ms.worktree, ms.remEnv))
+	spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-branch", Kind: "Branch", Name: branch, What: branchComes, Prose: true})
+	f, readAgain := u.moveFacts(ms.worktree, ms.remEnv), u.readMoveFactsAgain(ms.worktree, ms.remEnv)
+	beside := u.moveBranchThere(&spec, ms.worktree, sp.ID, ms.remEnv, branch, to, f, readAgain)
 	if beside {
 		spec.Choices = []uiview.ConfirmChoice{{Id: "beside", Name: besideChoiceName(f, branch), Action: "Move",
 			What: branch + " on " + to + " stays as it is" + besideTriedWords(f, branch, to)}}
@@ -674,7 +687,7 @@ func (u *UI) moveEmptySpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 		spec.Choices[0].Rewords = map[string]uiview.RowWords{"move-remove": {Name: name, What: what}}
 		spec.ChoicesAfter = "move-branch"
 	}
-	ms.ready, ms.thereReading, ms.reads = !f.ReadRuns(core.MoveReadFiles), f.ThereReading, readsDrawn(f)
+	ms.ready, ms.thereReading, ms.reads, ms.unsaved = !f.ReadRuns(core.MoveReadFiles), f.ThereReading, readsDrawn(f), strings.Join(f.Unsaved, "\n")
 	_, ms.folder = u.sheetFolder(ms, f)
 	switch {
 	case f.ThereReading:
@@ -693,7 +706,8 @@ func (u *UI) moveEmptySpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 			Name: "reading " + readingWhat(f, core.MoveReadFiles, "the files of "+wt.DisplayName()+" on "+from) + "…",
 			Wait: u.moveReadWait(ms.worktree, ms.remEnv, core.MoveReadFiles)})
 	case f.Err != "":
-		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-files", Kind: "Files", Name: f.Err, Prose: true, Warn: true})
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "move-files", Kind: "Files", Name: f.Err, Prose: true,
+			Block: &uiview.ConfirmBlock{Title: moveFilesUnread, Raw: f.Err, Action: "Read Again", Do: readAgain}})
 		spec.Off, spec.None = true, moveFilesUnread
 	default:
 		files := "nothing uncommitted"
@@ -721,6 +735,8 @@ func (u *UI) moveEmptySpec(ms moveSheet) (uiview.ConfirmSpec, moveSheet) {
 	endTyped := u.moveEndTypedTick(&spec, wt.ID, ms.remEnv, "")
 	stopTyped := u.moveStopTypedTick(&spec, wt.ID, ms.remEnv, "")
 	ignored, id, remEnv := ms.ignored, ms.worktree, ms.remEnv
+	groupMoveRows(&spec, from, to)
+	spec.Sentences = func(s string) string { return sentences(s, moveNames(branch, to, from, wt.DisplayName())) }
 	ticks := ticksOf(spec.Rows)
 	var asideWords func(on []bool) map[string]uiview.RowWords
 	if aside != nil {
@@ -870,17 +886,17 @@ func (u *UI) MovePlaceRows(pane core.ID) []search.MovePlace {
 	return out
 }
 
-func (u *UI) moveKey() {
+func (u *UI) moveKey() (run func(), no core.Notice) {
+	const name = "Move Agent"
 	ag, _, ok := u.ActiveAgent()
 	if !ok {
-		u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "Move Agent", Body: "No agent in view: open an agent's tab first"}})
-		return
+		return nil, core.Notice{Title: name, Body: NoAgentInView}
 	}
 	items := u.MoveItems(ag.PaneID)
 	if n := len(items); n > 1 && items[n-1].Id == "agent-start-cancel" {
 		items = items[:n-1]
 	}
-	u.pressEntry(items, items[0].Id, "Move Agent", items[0].Line)
+	return pressEntry(items, items[0].Id, name, items[0].Line)
 }
 
 func shellTabs(wt core.Worktree) []string {

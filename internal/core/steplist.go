@@ -4,14 +4,16 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 )
 
 var neverSkip = map[ApprovalKind]string{
-	KindCommit: "a commit is never skipped: a push or a reply after it may send or name it",
-	KindPush:   "a push is never skipped: what comes after it may count on it",
+	KindNewBranch: "a new branch is never skipped: the commits after it would land on the branch it leaves",
+	KindCommit:    "a commit is never skipped: a push or a reply after it may send or name it",
+	KindPush:      "a push is never skipped: what comes after it may count on it",
 }
 
 func SkipSafe(k ApprovalKind) (bool, string) {
@@ -31,7 +33,12 @@ func (c ApprovalCard) CanSkip(id ID) (bool, string) {
 		return false, "only a failed row of a stopped card is skipped"
 	}
 	var builds []string
+	picked := false
 	for _, after := range c.Items[i+1:] {
+		if after.LeavesOpen() {
+			continue
+		}
+		picked = true
 		if slices.ContainsFunc(after.Needs, func(n RowNeed) bool { return n.Ref == it.RefOf() }) {
 			builds = append(builds, after.Title)
 		}
@@ -46,8 +53,13 @@ func (c ApprovalCard) CanSkip(id ID) (bool, string) {
 	if ok, why := SkipSafe(it.Kind); !ok {
 		return false, why
 	}
+	if !picked {
+		return false, SkipLeadsNowhere
+	}
 	return true, ""
 }
+
+const SkipLeadsNowhere = "nothing is left to go on with"
 
 func afterNeeds(card *ApprovalCard, items []ApprovalItem) error {
 	for i := range items {
@@ -104,6 +116,8 @@ func (c *ApprovalCard) itemIndex(id ID) int {
 
 func StepWord(it ApprovalItem) string {
 	switch it.Kind {
+	case KindNewBranch:
+		return "New Branch"
 	case KindCommit:
 		return "Commit"
 	case KindPush:
@@ -125,13 +139,20 @@ func StepWord(it ApprovalItem) string {
 	return strings.ToUpper(l[:1]) + l[1:]
 }
 
-func (c ApprovalCard) StopWords(n int) string {
+func (c ApprovalCard) StopWords(n int) string { return c.stopWords(n, true) }
+
+func (c ApprovalCard) StopWhere(n int) string { return c.stopWords(n, false) }
+
+func (c ApprovalCard) stopWords(n int, why bool) string {
 	f, ok := c.Failed()
 	if !ok {
 		return ""
 	}
-	done, notRun := c.ShipSteps()-len(c.Items), 0
+	done, notRun := c.agentsCommits(), 0
 	for _, it := range c.Items {
+		if !it.Counts() {
+			continue
+		}
 		switch it.Result {
 		case ResultDone:
 			done++
@@ -141,17 +162,34 @@ func (c ApprovalCard) StopWords(n int) string {
 	}
 	if f.Item.Step != nil && f.Item.Step.RunMoved != nil {
 		t := f.Item.Step.Target.Remote + "/" + f.Item.Step.Target.Branch
-		s := fmt.Sprintf("Stopped at %s %s · %s moved during the run · ", StepMark(n), StepWord(f.Item), t)
+		s := fmt.Sprintf("Stopped at %s %s: %s moved during the run. ", StepMark(n), StepWord(f.Item), t)
 		if m := f.Item.Step.RunMoved; m.Verdict == PullConflicts {
-			return s + "git expects conflicts in " + strings.Join(m.Files, ", ") + ": the agent heard them"
+			return s + "git expects conflicts in " + strings.Join(m.Files, ", ") + ": the agent heard them."
 		}
-		return s + "checking whether a pull is clean"
+		return s + "bento checks whether a pull is clean."
 	}
-	s := fmt.Sprintf("Stopped at %s %s: %s · %d done", StepMark(n), StepWord(f.Item), strings.TrimSuffix(f.Item.Error, "."), done)
+	where := "Stopped at " + StepMark(n) + " " + StepWord(f.Item)
+	if why {
+		where += ": " + strings.TrimSuffix(withoutQuote(f.Item.Error), ".")
+	}
+	if done == 0 && notRun == 0 {
+		return where + "."
+	}
+	s := fmt.Sprintf("%s. %d done", where, done)
 	if notRun > 0 {
 		s += fmt.Sprintf(", %d not run", notRun)
 	}
-	return s
+	return s + "."
+}
+
+var programSaid = regexp.MustCompile(`\. \S+ said: `)
+
+func withoutQuote(s string) string {
+	at := programSaid.FindStringIndex(s)
+	if at == nil || !strings.Contains(s[:at[0]], ": ") {
+		return s
+	}
+	return s[:at[0]]
 }
 
 type StepOpened struct {
@@ -218,7 +256,9 @@ func (c ApprovalCard) CommitsOnly() bool {
 		case KindCommit:
 			commits = true
 		case KindPush:
-			return false
+			if it.Cannot == "" {
+				return false
+			}
 		}
 	}
 	return commits

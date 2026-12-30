@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"slices"
 	"strings"
 	"time"
@@ -78,6 +79,8 @@ func (u *UI) rowRankOf(pane core.Pane, ag core.Agent, k uiview.SlotKind) int {
 		return 6
 	case uiview.SlotMCPAsk, uiview.SlotPR:
 		return 4
+	case uiview.SlotTurnBar:
+		return 5
 	case uiview.SlotOutbox:
 		if u.AgentExited(ag) {
 			return 3
@@ -146,6 +149,23 @@ func (u *UI) RowOrder(pane core.Pane, ag core.Agent, urg [uiview.SlotKinds]int8,
 	return out
 }
 
+func (u *UI) greyedAction(gtx layout.Context, a uiview.StripAction) layout.Dimensions {
+	return u.Tipped(gtx, "tooltip:"+a.Id, a.Off, func(gtx layout.Context) layout.Dimensions {
+		return u.GreyedStop(gtx, a.Id, u.Area(a.Id+":disabled", func(gtx layout.Context) layout.Dimensions {
+			return layout.Background{}.Layout(gtx, disabledFace(u), func(gtx layout.Context) layout.Dimensions {
+				return kit.ButtonInset(kit.ButtonSmall).Layout(gtx, u.Label(theme.FontUIMedium, kit.ButtonText(kit.ButtonSmall), kit.GreyedInk(), a.Label).Layout)
+			})
+		}))
+	})
+}
+
+func besideLine(a uiview.StripAction) string {
+	if a.Beside != "" {
+		return a.Off
+	}
+	return ""
+}
+
 func (u *UI) LayoutSlot(gtx layout.Context, pane core.Pane, ag core.Agent, urg [uiview.SlotKinds]int8, n int) layout.Dimensions {
 	return u.LayoutSlotIn(gtx, pane, ag, urg, n, uiview.PromptHomeOf(pane.ID))
 }
@@ -196,6 +216,8 @@ func (u *UI) LayoutSlotIn(gtx layout.Context, pane core.Pane, ag core.Agent, urg
 			v.Note = uiview.JoinNonEmpty(" · ", v.Note, w)
 		}
 	}
+	s.Front = front
+	s.TurnBar = slices.Contains(order, uiview.SlotTurnBar)
 	for i := range v.Actions {
 		if u.StripButton(v.Strip, v.Actions[i].Id).Clicked(gtx) && v.Actions[i].Off == "" {
 			v.Actions[i].Do()
@@ -215,19 +237,43 @@ func (u *UI) LayoutSlotIn(gtx layout.Context, pane core.Pane, ag core.Agent, urg
 			s.Details = ""
 		}
 	}
+	line := gtx.Dp(windowview.SlotHeight)
+	var words op.CallOp
+	s.Over = 0
+	if u.rowCutsWords(gtx, s, v, len(named)) {
+		over := v
+		v.Text, v.Note, v.Icon = "", "", nil
+		notes := []string{over.Note}
+		if home != uiview.PromptPane || u.rowRoom(gtx, s, v, len(named)) < 0 {
+			v.Actions = slices.Clone(v.Actions)
+			for i, a := range v.Actions {
+				if a.Off != "" {
+					notes, v.Actions[i].Beside = append(notes, a.Beside), ""
+				}
+			}
+		}
+		if home == uiview.PromptPane {
+			words, s.Over = u.rowWords(gtx, over, notes)
+		} else {
+			v.Text, v.Note, v.Icon = over.Text, over.Note, over.Icon
+		}
+	}
 	row := func(gtx layout.Context) layout.Dimensions {
 		return u.Area("slot:"+string(pane.ID), func(gtx layout.Context) layout.Dimensions {
-			size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(windowview.SlotHeight))
+			size := image.Pt(gtx.Constraints.Max.X, line+s.Over)
 			defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
 			kit.FillRect(gtx, size, theme.Bg)
 			if v.Accent != theme.BorderLight {
 				kit.FillRectAt(gtx, image.Rect(0, 0, gtx.Dp(3), size.Y), v.Accent)
 			}
-			gtx.Constraints = layout.Exact(size)
+			gtx.Constraints = layout.Exact(image.Pt(size.X, line))
+			if s.Over > 0 {
+				words.Add(gtx.Ops)
+				defer op.Offset(image.Pt(0, s.Over)).Push(gtx.Ops).Pop()
+			}
 			layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				left, right := theme.TabLead+12.5, unit.Dp(16)
-				return layout.Inset{Left: left, Right: right}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: rowLead, Right: rowTail}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return u.rowContent(gtx, pane, ag, s, v, named, home == uiview.PromptPane)
 				})
 			})
@@ -235,12 +281,123 @@ func (u *UI) LayoutSlotIn(gtx layout.Context, pane core.Pane, ag core.Agent, urg
 		})(gtx)
 	}
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(row),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if front != uiview.SlotTurnBar || home != uiview.PromptPane {
+				return row(gtx)
+			}
+			return u.TabPart(gtx, turnBarPart(pane.ID), row)
+		}),
 		layout.Rigid(kit.Hline(theme.BorderLight)),
 	)
 	s.PanelFrame = u.frameN
 	u.rowPanels(gtx, pane, ag, s, dims.Size.X)
 	return dims
+}
+
+const (
+	rowLead = theme.TabLead + 12.5
+	rowTail = unit.Dp(16)
+)
+
+func (u *UI) rowWords(gtx layout.Context, v uiview.SlotView, notes []string) (op.CallOp, int) {
+	m := op.Record(gtx.Ops)
+	gtx.Constraints.Min = image.Point{}
+	label := func(size unit.Sp, ink color.NRGBA, id, s string) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if s == "" {
+				return layout.Dimensions{}
+			}
+			l := u.Label(theme.FontUI, size, ink, s)
+			l.MaxLines = 0
+			return u.Area(id, l.Layout)(gtx)
+		})
+	}
+	dims := layout.Inset{Top: 8, Bottom: 1, Left: rowLead, Right: rowTail}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: 2, Right: 5.5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return kit.SmallIconColour(gtx, v.Icon, theme.IconInline, v.IconInk)
+				})
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				lines := []layout.FlexChild{label(theme.TextSize, v.Ink, v.TextID, v.Text)}
+				for i, note := range notes {
+					id := v.TextID + ":note"
+					if i > 0 {
+						id += fmt.Sprint(":", i)
+					}
+					lines = append(lines, label(theme.TextSizeSmall, theme.TextDim, id, fullStop(note)))
+				}
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
+			}),
+		)
+	})
+	return m.Stop(), dims.Size.Y
+}
+
+func fullStop(note string) string {
+	if note == "" || strings.HasSuffix(note, ".") {
+		return note
+	}
+	return note + "."
+}
+
+func (u *UI) rowRoom(gtx layout.Context, s *uiview.PaneSlot, v uiview.SlotView, named int) int {
+	room := u.rowRoomBare(gtx, s, v, named)
+	for _, a := range v.Actions {
+		label := a.Label
+		if a.Chord != "" {
+			label += "  " + a.Chord
+		}
+		room -= gtx.Dp(theme.Pad) + u.rowButtonWidth(gtx, label)
+		if a.Off != "" && a.Beside != "" {
+			room -= gtx.Dp(theme.PadSmall) + u.TextWidth(gtx, theme.FontUI, theme.TextSizeSmall, a.Beside)
+		}
+	}
+	return room
+}
+
+func (u *UI) rowRoomBare(gtx layout.Context, s *uiview.PaneSlot, v uiview.SlotView, named int) int {
+	gap := gtx.Dp(theme.Pad)
+	room := gtx.Constraints.Max.X - gtx.Dp(rowLead+rowTail) - s.Side - gap
+	if v.Icon != nil {
+		room -= gtx.Dp(theme.IconInline + 5.5)
+	}
+	if named > 0 {
+		room -= gap + u.TextWidth(gtx, theme.FontUIBold, theme.TextSize, "⋯")
+	}
+	if v.Shut != nil {
+		room -= gap + gtx.Dp(22)
+	}
+	return room
+}
+
+func (u *UI) rowButtonWidth(gtx layout.Context, label string) int {
+	return u.TextWidth(gtx, theme.FontUIMedium, kit.ButtonText(kit.ButtonSmall), label) + 2*gtx.Dp(kit.ButtonInset(kit.ButtonSmall).Left)
+}
+
+func (u *UI) rowCutsWords(gtx layout.Context, s *uiview.PaneSlot, v uiview.SlotView, named int) bool {
+	if !v.Wraps && v.Fixed == "" {
+		return false
+	}
+	gap := gtx.Dp(theme.Pad)
+	if !v.Wraps {
+		room := u.rowRoomBare(gtx, s, v, named)
+		for i, a := range v.Actions {
+			if a.Primary || a.Keyed || len(v.Actions) == 1 {
+				room -= gap + u.rowButtonWidth(gtx, kit.CmpOr(a.Short, a.Label))
+			} else if i == 0 {
+				room -= gap + gtx.Dp(barMenuSide)
+			}
+		}
+		whole := u.TextWidth(gtx, theme.FontUI, theme.TextSize, v.Text)
+		return min(whole, u.TextWidth(gtx, theme.FontUI, theme.TextSize, v.Fixed+"…")) > room
+	}
+	need := u.TextWidth(gtx, theme.FontUI, theme.TextSize, v.Text)
+	if v.Note != "" {
+		need += gap/2 + gap + max(u.TextWidth(gtx, theme.FontUI, theme.TextSizeSmall, v.Note), gtx.Dp(24)+1)
+	}
+	return need > u.rowRoom(gtx, s, v, named)
 }
 
 func (u *UI) rowContent(gtx layout.Context, pane core.Pane, ag core.Agent, s *uiview.PaneSlot, v uiview.SlotView, named []uiview.SlotKind, bar bool) layout.Dimensions {
@@ -253,6 +410,10 @@ func (u *UI) rowContent(gtx layout.Context, pane core.Pane, ag core.Agent, s *ui
 	maxW := full
 	if fwdSize.X > 0 {
 		maxW -= fwdSize.X + gtx.Dp(theme.Pad)
+	}
+	if side := full - maxW; side != s.Side {
+		s.Side = side
+		u.WakeAt(gtx.Now)
 	}
 	type part struct {
 		call op.CallOp
@@ -279,19 +440,29 @@ func (u *UI) rowContent(gtx layout.Context, pane core.Pane, ag core.Agent, s *ui
 					label += "  " + a.Chord
 				}
 				if a.Off != "" {
-					return u.Tipped(gtx, "tooltip:"+a.Id, a.Off, func(gtx layout.Context) layout.Dimensions {
-						return u.GreyedStop(gtx, a.Id, u.Area(a.Id+":disabled", func(gtx layout.Context) layout.Dimensions {
-							return layout.Background{}.Layout(gtx, disabledFace(u), func(gtx layout.Context) layout.Dimensions {
-								return kit.ButtonInset(kit.ButtonSmall).Layout(gtx, u.Label(theme.FontUIMedium, kit.ButtonText(kit.ButtonSmall), kit.GreyedInk(), a.Label).Layout)
-							})
-						}))
-					})
+					greyed := func(gtx layout.Context) layout.Dimensions { return u.greyedAction(gtx, a) }
+					if a.Beside == "" {
+						return greyed(gtx)
+					}
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(greyed),
+						kit.Hspace(theme.PadSmall),
+						layout.Rigid(u.Area(a.Id+":why", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, a.Beside).Layout)),
+					)
 				}
 				draw := func(gtx layout.Context) layout.Dimensions {
 					if a.Busy {
 						return u.busyFace(gtx, btn, a.Id, label, a.Primary, kit.ButtonSmall)
 					}
 					return u.SmallButton(gtx, btn, a.Id, label, a.Primary)
+				}
+				if a.Goes != "" {
+					face := draw
+					draw = func(gtx layout.Context) layout.Dimensions {
+						dims := face(gtx)
+						u.HeldKey(gtx, a.Id, a.Goes, dims.Size, kit.KeyOnTopRight)
+						return dims
+					}
 				}
 				if a.Tip == "" || a.Busy {
 					return draw(gtx)
@@ -359,8 +530,6 @@ func (u *UI) rowContent(gtx layout.Context, pane core.Pane, ag core.Agent, s *ui
 				}
 				return kit.SmallIconColour(gtx, v.Icon, theme.IconInline, v.IconInk)
 			})
-		case v.Mark != "":
-			return layout.Inset{Right: theme.PadSmall + 2}.Layout(gtx, u.Area(v.TextID+":mark", u.Label(theme.FontUIBold, theme.TextSize, v.MarkInk, v.Mark).Layout))
 		}
 		return layout.Dimensions{}
 	})
@@ -373,7 +542,7 @@ func (u *UI) rowContent(gtx layout.Context, pane core.Pane, ag core.Agent, s *ui
 		tag = record(maxW, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "· ").Layout),
-				layout.Rigid(u.Area(kit.CmpOr(v.TagID, v.TextID+":tag"), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, v.Tag).Layout)),
+				layout.Rigid(u.Area(kit.CmpOr(v.TagID, v.TextID+":tag"), u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, v.Tag).Layout)),
 			)
 		})
 	}
@@ -386,7 +555,7 @@ func (u *UI) rowContent(gtx layout.Context, pane core.Pane, ag core.Agent, s *ui
 	nameMin := min(nameNat, max(u.TextWidth(gtx, font, theme.TextSize, first)+extra, gtx.Dp(64)))
 	baseOf := func() int {
 		w := icon.size.X + width(buttons) + gap
-		if len(buttons) > 0 {
+		if len(buttons) > 0 && (v.Text != "" || len(names) > 0) {
 			w += gap
 		}
 		return w
@@ -401,11 +570,48 @@ func (u *UI) rowContent(gtx layout.Context, pane core.Pane, ag core.Agent, s *ui
 			return u.QuietControl(gtx, &probe, "", u.Label(theme.FontUIBold, theme.TextSize, theme.TextDim, "⋯").Layout)
 		}).size.X
 	}
+	s.KeyedFolded = false
+	if v.FoldsActions {
+		var folded []menus.MenuItem
+		fold := func(i int) {
+			a := v.Actions[i]
+			folded = slices.Insert(folded, 0, menus.MenuItem{Id: strings.TrimPrefix(a.Id, v.Strip+":"), Label: a.Label, Of: a.Of, Hint: u.Km().Hint(a.Of), Disabled: a.Off != "", Line: besideLine(a), Action: a.Do})
+			v.Actions, buttons = slices.Delete(slices.Clone(v.Actions), i, i+1), slices.Delete(buttons, i, i+1)
+			if len(folded) == 1 {
+				side := gtx.Dp(barMenuSide)
+				buttons = slices.Insert(buttons, len(v.Actions), part{size: image.Pt(side, side)})
+			}
+			base = baseOf()
+		}
+		for len(v.Actions) > 1 && base+nameNat+min(len(names), 1)*(gap+moreW) > maxW {
+			i := len(v.Actions) - 1
+			if v.Actions[i].Primary || v.Actions[i].Keyed {
+				i--
+			}
+			fold(i)
+		}
+		if len(v.Actions) == 1 && v.Actions[0].Short != "" && base+nameNat > maxW {
+			v.Actions = slices.Clone(v.Actions)
+			v.Actions[0].Label = v.Actions[0].Short
+			buttons[0] = actions(true)[0]
+			base = baseOf()
+		}
+		if s.KeyedFolded = len(v.Actions) == 1 && base+min(len(names), 1)*(gap+moreW) > maxW; s.KeyedFolded {
+			fold(0)
+		}
+		if len(folded) > 0 {
+			v.Menu = func() []menus.MenuItem { return folded }
+			buttons[len(v.Actions)] = record(maxW, func(gtx layout.Context) layout.Dimensions { return u.barMenuButton(gtx, s, v) })
+		}
+	}
 	if least := base + nameMin + min(len(names), 1)*(gap+moreW); chorded && least > maxW {
 		buttons = append(actions(false), controls...)
 		base = baseOf()
 	}
 	needed := nameNat + gap/2 + tag.size.X
+	if v.Wraps && v.Note != "" {
+		needed += gap + max(u.TextWidth(gtx, theme.FontUI, theme.TextSizeSmall, v.Note), gtx.Dp(24)+1)
+	}
 	fits := func() bool {
 		w := base + width(names[:shown]) + needed
 		if shown > 0 {
@@ -465,6 +671,15 @@ func (u *UI) rowContent(gtx layout.Context, pane core.Pane, ag core.Agent, s *ui
 			return u.Area(v.TextID+":note", l.Layout)(gtx)
 		})
 	}
+	s.Cut = ""
+	switch {
+	case v.Wraps && nameW < nameNat:
+		s.Cut = v.Text
+	case v.Wraps && v.Note != "" && (note.size.X == 0 || noteW < u.TextWidth(gtx, theme.FontUI, theme.TextSizeSmall, v.Note)):
+		s.Cut = v.Note
+	case v.Fixed != "" && v.Text != "" && nameW < min(nameNat, u.TextWidth(gtx, font, theme.TextSize, v.Fixed+"…")):
+		s.Cut = v.Fixed
+	}
 	h := gtx.Constraints.Max.Y
 	place := func(x int, p part) int {
 		st := op.Offset(image.Pt(x, (h-p.size.Y)/2)).Push(gtx.Ops)
@@ -475,7 +690,9 @@ func (u *UI) rowContent(gtx layout.Context, pane core.Pane, ag core.Agent, s *ui
 	whole := uiview.JoinNonEmpty(" · ", v.Text, v.Note, v.Tag)
 	lead := func(gtx layout.Context) layout.Dimensions {
 		x := place(0, icon)
-		x = place(x, text)
+		if v.Text != "" {
+			x = place(x, text)
+		}
 		if note.size.X > 0 {
 			x = place(x+gap, note)
 		}
@@ -536,12 +753,14 @@ func (u *UI) rowPress(gtx layout.Context, v uiview.SlotView, text layout.Widget)
 	return dims
 }
 
+const barMenuSide = 22
+
 func (u *UI) barMenuButton(gtx layout.Context, s *uiview.PaneSlot, v uiview.SlotView) layout.Dimensions {
 	s.BarMenu.Area.Activation = pointer.ButtonPrimary
 	s.BarMenu.Area.AbsolutePosition = true
 	s.BarMenu.Width = 420
 	return s.BarMenu.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.IconButton(gtx, &s.BarMore, v.MenuID, u.icons.Dropdown, s.BarMenu.Area.Active(), 22)
+		return u.IconButton(gtx, &s.BarMore, v.MenuID, u.icons.Dropdown, s.BarMenu.Area.Active(), barMenuSide)
 	}, v.Menu)
 }
 
@@ -553,10 +772,14 @@ func (u *UI) slotName(pane core.Pane, ag core.Agent, s *uiview.PaneSlot, k uivie
 			one, many = core.OutboxNoun(u.state.Concierge.Outbox)
 			return kit.Plural(len(u.state.Concierge.Outbox), one+" queued", many+" queued"), false
 		}
-		if u.AgentExited(ag) || uiview.NotTyped(pane) {
-			return kit.Plural(len(ag.Outbox), one+" not typed", many+" not typed"), true
+		if v, ok := u.state.RefusedTurn(&ag); ok {
+			return uiview.UpperFirst(v.Word()), true
 		}
-		return kit.Plural(len(ag.Outbox), one+" queued", many+" queued"), false
+		if words := u.state.KeptWords(&ag); words != "" {
+			return uiview.UpperFirst(words), true
+		}
+		rest := " " + u.OutboxSays(ag, u.Now()).Rest
+		return kit.Plural(len(ag.Outbox), one+rest, many+rest), rest == " not typed"
 	case uiview.SlotBatch:
 		return kit.Plural(u.state.BatchCount(ag.WorktreeID), "comment", "comments"), false
 	case uiview.SlotRestart:
@@ -623,13 +846,20 @@ func (u *UI) rowName(gtx layout.Context, pane core.Pane, ag core.Agent, s *uivie
 			}),
 		)
 	})
+	if k == uiview.SlotTurnBar {
+		u.turnBarNameKey(gtx, pane.ID, id, dims.Size)
+	}
 	return dims
 }
 
 func (u *UI) rowMore(gtx layout.Context, pane core.Pane, ag core.Agent, s *uiview.PaneSlot, folded []uiview.SlotKind) layout.Dimensions {
 	id := "slot-more:" + string(pane.ID)
 	return s.MoreMenu.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.QuietControl(gtx, &s.More, id, u.Label(theme.FontUIBold, theme.TextSize, theme.TextDim, "⋯").Layout)
+		dims := u.QuietControl(gtx, &s.More, id, u.Label(theme.FontUIBold, theme.TextSize, theme.TextDim, "⋯").Layout)
+		if slices.Contains(folded, uiview.SlotTurnBar) {
+			u.turnBarNameKey(gtx, pane.ID, id, dims.Size)
+		}
+		return dims
 	}, func() []menus.MenuItem {
 		items := make([]menus.MenuItem, 0, len(folded))
 		for _, k := range folded {
@@ -649,6 +879,7 @@ func (u *UI) rowPanels(gtx layout.Context, pane core.Pane, ag core.Agent, s *uiv
 	}
 	s.DrawnFrame = u.frameN
 	top := gtx.Dp(windowview.SlotHeight) + 1
+	top += s.Over
 	if s.Opened {
 		id := "slot-panel:" + string(pane.ID)
 		if u.clickedOutside(gtx, id) {
@@ -656,15 +887,23 @@ func (u *UI) rowPanels(gtx layout.Context, pane core.Pane, ag core.Agent, s *uiv
 		} else {
 			v := u.SlotViewOf(gtx, pane, ag, s, s.Open)
 			for _, a := range windowview.AskButtons(&u.WindowView, v) {
-				if u.StripButton(v.Strip, a.Id).Clicked(gtx) && !a.Busy {
+				if u.StripButton(v.Strip, a.Id).Clicked(gtx) && !a.Busy && a.Off == "" {
 					a.Do()
 				}
 			}
 			w := min(gtx.Dp(420), width-2*gtx.Dp(uiview.AskSide))
 			x := min(max(s.OpenAt.Max.X-w, gtx.Dp(uiview.AskSide)), width-w-gtx.Dp(uiview.AskSide))
 			u.rowPanel(gtx, id, image.Pt(x, top+gtx.Dp(theme.PadSmall)), w, func(gtx layout.Context) layout.Dimensions {
-				return u.rowPanelBody(gtx, v)
+				if s.Open != uiview.SlotTurnBar {
+					return u.rowPanelBody(gtx, v)
+				}
+				return u.TabPart(gtx, turnBarPart(pane.ID), func(gtx layout.Context) layout.Dimensions {
+					return u.rowPanelBody(gtx, v)
+				})
 			})
+			if s.Open == uiview.SlotTurnBar {
+				u.turnBarKeysCome(gtx, pane.ID, ag.ID)
+			}
 		}
 	}
 	if s.Details != "" {
@@ -756,12 +995,31 @@ func (u *UI) rowPanelBody(gtx layout.Context, v uiview.SlotView) layout.Dimensio
 			return u.Area(v.TextID+":note", l.Layout)(gtx)
 		}))
 	}
-	if buttons := windowview.AskButtons(&u.WindowView, v); len(buttons) > 0 {
+	buttons := windowview.AskButtons(&u.WindowView, v)
+	for _, a := range buttons {
+		if a.Off != "" {
+			children = append(children, kit.Vspace(2), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, fullStop(a.Off))
+				l.MaxLines = 3
+				return u.Area(a.Id+":why", l.Layout)(gtx)
+			}))
+		}
+	}
+	if len(buttons) > 0 {
 		children = append(children, kit.Vspace(theme.Pad), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gap := gtx.Dp(theme.PadSmall + 2)
+			need := -gap
+			for _, a := range buttons {
+				need += gap + u.TextWidth(gtx, theme.FontUIMedium, kit.ButtonText(kit.ButtonRegular), a.Label) + 2*gtx.Dp(kit.ButtonInset(kit.ButtonRegular).Left)
+			}
+			oneRow := need <= gtx.Constraints.Max.X
 			items := make([]uiview.FlowItem, 0, len(buttons))
 			for _, a := range buttons {
 				btn := u.For(u.StripButton(v.Strip, a.Id), a.Of)
-				items = append(items, uiview.FlowItem{End: true, W: func(gtx layout.Context) layout.Dimensions {
+				items = append(items, uiview.FlowItem{End: oneRow, W: func(gtx layout.Context) layout.Dimensions {
+					if a.Off != "" {
+						return u.DisabledButton(gtx, a.Id, a.Label, a.Off)
+					}
 					draw := func(gtx layout.Context) layout.Dimensions {
 						return u.BusyButton(gtx, btn, a.Id, a.Label, a.Primary, a.Busy)
 					}
@@ -771,7 +1029,6 @@ func (u *UI) rowPanelBody(gtx layout.Context, v uiview.SlotView) layout.Dimensio
 					return u.Tipped(gtx, "tooltip:"+a.Id, a.Tip, draw)
 				}})
 			}
-			gap := gtx.Dp(theme.PadSmall + 2)
 			return uiview.Flow(gtx, gap, gap, false, items)
 		}))
 	}

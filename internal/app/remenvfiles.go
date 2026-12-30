@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,11 +16,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi"
@@ -45,6 +48,7 @@ var (
 	_ gitcmd.Elsewhere     = (*remEnvFiles)(nil)
 	_ gitcmd.RunsElsewhere = (*remEnvFiles)(nil)
 	_ files.ManyReader     = (*remEnvFiles)(nil)
+	_ files.HeadReader     = (*remEnvFiles)(nil)
 	_ gitcmd.TokenLender   = (*remEnvFiles)(nil)
 )
 
@@ -112,6 +116,9 @@ func (r *remEnvFiles) on(name string) (remenv.API, string, bool, error) {
 		return nil, "", true, fmt.Errorf("%s: %w: %w", name, remenv.ErrRemEnvGone, remenv.ErrLinkLost)
 	}
 	api, _, err := r.clients.use(h)
+	if errors.Is(err, errReachKnownDown) {
+		return nil, "", true, fmt.Errorf("%s: %w: %w", name, err, remenv.ErrLinkLost)
+	}
 	if err != nil {
 		return nil, "", true, fmt.Errorf("%s is on %s, which doesn't answer: %v: %w", name, h.Name, err, remenv.ErrLinkLost)
 	}
@@ -587,24 +594,29 @@ func commits(args []string) bool {
 	return false
 }
 
-var (
-	identityOnce sync.Once
-	identityEnv  []string
-)
+func (r *remEnvFiles) CommitsAs(dir string) (name, email string, ok bool) {
+	if _, _, there := remEnvSplit(dir); !there {
+		return "", "", false
+	}
+	name, email = r.macIdentity()
+	return name, email, true
+}
+
+func (r *remEnvFiles) macIdentity() (name, email string) {
+	out, _ := gitcmd.UserConfig(r.FS, "--global", "-z", "--get-regexp", `^user\.(name|email)$`)
+	for rec := range strings.SplitSeq(out, "\x00") {
+		switch key, value, _ := strings.Cut(rec, "\n"); key {
+		case "user.name":
+			name = strings.TrimSpace(value)
+		case "user.email":
+			email = strings.TrimSpace(value)
+		}
+	}
+	return cmp.Or(r.Getenv("GIT_COMMITTER_NAME"), name), cmp.Or(r.Getenv("GIT_COMMITTER_EMAIL"), email)
+}
 
 func (r *remEnvFiles) identity() []string {
-	identityOnce.Do(func() {
-		name, _ := gitcmd.UserConfig(r.FS, "--global", "--get", "user.name")
-		email, _ := gitcmd.UserConfig(r.FS, "--global", "--get", "user.email")
-		name, email = strings.TrimSpace(name), strings.TrimSpace(email)
-		if name != "" {
-			identityEnv = append(identityEnv, "GIT_AUTHOR_NAME="+name, "GIT_COMMITTER_NAME="+name)
-		}
-		if email != "" {
-			identityEnv = append(identityEnv, "GIT_AUTHOR_EMAIL="+email, "GIT_COMMITTER_EMAIL="+email)
-		}
-	})
-	return identityEnv
+	return gitcmd.IdentityEnv(r.macIdentity())
 }
 
 type remEnvInfo struct {
@@ -1111,6 +1123,54 @@ func (r *remEnvFiles) ReadMany(names []string, maxSize int64) ([]files.Read, boo
 		}
 	}
 	return out, true
+}
+
+const headsAtOnce = 32
+
+func (r *remEnvFiles) ReadHeads(names []string, most int64) ([]files.Read, bool) {
+	for _, n := range names {
+		id, _, ok := remEnvSplit(n)
+		if h, known := r.dir.get(core.ID(id)); !ok || !known || h.Revision < remenvapi.ReadPieceSince {
+			return nil, false
+		}
+	}
+	out := make([]files.Read, len(names))
+	var next atomic.Int64
+	var lost atomic.Pointer[error]
+	var wg sync.WaitGroup
+	for range min(headsAtOnce, len(names)) {
+		wg.Add(1)
+		crash.Go("reading the starts of files", func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(names) {
+					return
+				}
+				out[i].Name = names[i]
+				if err := lost.Load(); err != nil {
+					out[i].Err = *err
+					continue
+				}
+				if out[i].Data, out[i].Err = r.head(names[i], most); errors.Is(out[i].Err, remenv.ErrLinkLost) {
+					lost.Store(&out[i].Err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return out, true
+}
+
+func (r *remEnvFiles) head(name string, most int64) ([]byte, error) {
+	api, remote, _, err := r.on(name)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := callCtx()
+	defer cancel()
+	data, _, err := api.ReadFilePiece(ctx, remote, 0, most)
+	return data, r.drop(name, err)
 }
 
 func (r *remEnvFiles) Reached(name string) bool {

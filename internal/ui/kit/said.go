@@ -3,6 +3,7 @@ package kit
 import (
 	"image"
 	"image/color"
+	"strings"
 
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -49,20 +50,42 @@ func (u *Kit) saidStyles(size unit.Sp, ink color.NRGBA, sentence string) (bentos
 
 func (u *Kit) SaidBy(by string, line layout.Widget) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-			layout.Rigid(u.SaidLabel(by).Layout),
-			Hspace(6),
-			layout.Flexed(1, line),
-		)
+		return u.TermBlock(gtx, Term{ID: "said-by:" + by, By: by, Lines: line})
 	}
 }
 
 func (u *Kit) SaidLabel(by string) material.LabelStyle {
-	return u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, by+" said:")
+	return u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, by+" said:")
 }
 
 func (u *Kit) SaidLine(line string, maxLines int) material.LabelStyle {
-	l := u.Label(theme.FontMono, theme.TextSizeMono, theme.TextDim, line)
+	l := u.TermLabel(line)
 	l.MaxLines, l.Truncator = maxLines, "…"
 	return l
+}
+
+func (u *Kit) SaidTerm(id, words string, maxLines int) layout.Widget {
+	sentence := func(id, words string) layout.Widget {
+		l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, words)
+		l.MaxLines, l.LineHeightScale = 0, theme.Leading
+		return LabelledBox(id, l.Layout)
+	}
+	if strings.HasSuffix(words, " said nothing.") {
+		return sentence(id, words)
+	}
+	bentos, programs := said.Split(words)
+	by, line, named := strings.Cut(programs, " said: ")
+	if !named || strings.ContainsAny(bentos+by, "\n") || strings.Contains(by, ":") {
+		bentos, by, line = "", "", words
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		rows := make([]layout.FlexChild, 0, 3)
+		if bentos != "" {
+			rows = append(rows, layout.Rigid(sentence(id+":bento", bentos)), Vspace(6))
+		}
+		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.TermBlock(gtx, Term{ID: id + ":block", By: by, Lines: LabelledBox(id, u.SaidLine(line, maxLines).Layout)})
+		}))
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+	}
 }

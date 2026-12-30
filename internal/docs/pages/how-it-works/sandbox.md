@@ -1,24 +1,24 @@
 # The sandbox: what agents can and can't reach
 
-> What can an agent delete or read on your machine? Here is what each place an agent runs stops and leaves open, what every sandbox setting gives the agent, how far its network goes, and how to verify all of it on your own machine.
+> What each sandbox environment blocks and allows, how sandbox and network settings work, and how to verify isolation on your own machine.
 
 Page: https://bento.threedots.tech/docs/how-it-works/sandbox/
 
-Agents make mistakes: a command in the wrong folder, a cleanup that deletes too much. In a Bento sandbox such a command reaches the agent’s worktree, its own checkout of the repository, and stops there. Your home folder and your keys are not in the sandbox, so an agent can’t delete or read them.
+Agents make mistakes, such as running a command in the wrong directory or deleting too much during cleanup. Inside a Bento sandbox, those commands can only affect the agent’s worktree (its own checkout of the repository). Your home directory and keys aren’t mounted in the sandbox, so an agent can’t read or delete them.
 
 ## Where agents can run {#where-agents-can-run}
 
-Each space (a repository or folder open in Bento) picks one place for its agents at the top of Space Settings › Sandbox.
+Each space (a repository or folder open in Bento) runs its agents in one environment, chosen at the top of Space Settings › Sandbox.
 
-| Where agents run                                                              | Stops                                                                                                                        | Leaves open                                                                                                |
-| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| **No sandbox**                                                                | Nothing.                                                                                                                     | The agent runs as you, with all your files and keys.                                                       |
-| **Mac sandbox** (macOS only): macOS's own `sandbox-exec`                      | Writes outside the worktree. Reads of `~/.ssh`, cloud credentials, the Keychain and browser profiles.                        | Your Mac’s ports and your local network, until **Network** closes them. Other apps’ environment variables. |
-| **Docker**: a Linux container                                                 | Every file Bento doesn’t mount, your keys among them. Your Mac’s ports and your local network, until **Network** opens them. | Any server on the internet, until **Network** lists the addresses.                                         |
-| **Private VM** (macOS only, Beta): a Linux VM per space, with its own Docker  | What Docker stops, and your Mac’s Docker with its other containers.                                                          | Any server on the internet, until **Network** lists the addresses.                                         |
-| **Remote environment**: a container on a Linux machine Bento reaches over ssh | Your Mac’s files and keys: they aren’t on that machine.                                                                      | Root on that machine reads the repository and every key you sent there.                                    |
+| Where agents run                                                              | Blocks                                                                                                                 | Leaves open                                                                                             |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| **No sandbox**                                                                | Nothing.                                                                                                               | The agent runs as your user, with access to all your files and keys.                                    |
+| **Mac sandbox** (macOS only): macOS's own `sandbox-exec`                      | Writes outside the worktree. Reads of `~/.ssh`, cloud credentials, the Keychain, and browser profiles.                 | Your Mac’s ports and local network until **Network** restricts them. Other apps’ environment variables. |
+| **Docker**: a Linux container                                                 | Every file Bento doesn’t mount, including your keys. Your Mac’s ports and local network until **Network** allows them. | Outbound internet access until **Network** restricts it to listed addresses.                            |
+| **Private VM** (macOS only, Beta): a Linux VM per space, with its own Docker  | Everything Docker blocks, plus your Mac’s Docker engine and its other containers.                                      | Outbound internet access until **Network** restricts it to listed addresses.                            |
+| **Remote environment**: a container on a Linux machine Bento reaches over ssh | Your Mac’s files and keys, since they aren’t on that machine.                                                          | Root on the remote machine can read the repository and any key you send there.                          |
 
-When a sandbox can’t start, the agent doesn’t start either and Bento says why: nothing falls back to no sandbox. On Linux, Docker is the sandbox.
+If a sandbox fails to start, the agent doesn’t start either and Bento explains why. Bento never falls back to running unsandboxed. On Linux, Docker is the available sandbox.
 
 **No sandbox**: "Agents run directly on your system and can access everything."
 
@@ -158,17 +158,17 @@ When a sandbox can’t start, the agent doesn’t start either and Bento says wh
 | The remote machine's local network                                                                                                                                                                    | Blocked                 | Except an address you list in Addresses let through.                                                                             |
 | The internet                                                                                                                                                                                          | Blocked                 | "A listed site gets whatever the agent sends it." Except the exact names you list.                                               |
 
-At its defaults a Docker sandbox lets the agent reach its worktree, a Claude plan's sign-in and the internet. Pick another place or network to compare.
+By default, a Docker sandbox lets the agent reach its worktree, a Claude plan sign-in, and the internet. Pick another environment or network setting to compare.
 
-A Claude plan signs in inside the sandbox, so code there can read that sign-in. For a repository you don’t trust, use an API key: Bento [keeps the key on your Mac](/docs/how-it-works/keys-and-sign-ins/) and the agent holds a stand-in.
+A Claude plan signs in inside the sandbox, so code there can read that sign-in. For an untrusted repository, use an API key: Bento [keeps the key on your Mac](/docs/how-it-works/keys-and-sign-ins/) and gives the agent a placeholder instead.
 
 ## Why Bento’s own sandbox {#why-bentos-own-sandbox}
 
-An agent program’s own sandbox runs inside the process it guards, so it holds only while that program behaves. Bento’s sandbox is outside the agent and is the same one for Claude Code, Codex and OpenCode. Inside it, Bento switches Codex’s own sandbox off (`sandbox_mode="danger-full-access"`).
+An agent’s built-in sandbox runs inside the process it tries to restrict, so it only holds as long as that process behaves. Bento’s sandbox runs outside the agent and works the same way for Claude Code, Codex, and OpenCode. Inside it, Bento disables Codex’s built-in sandbox (`sandbox_mode="danger-full-access"`).
 
 ### What the sandbox is for {#what-the-sandbox-is-for}
 
-What goes wrong in practice is a mistake, as in these three reports.
+Most real-world incidents are simple mistakes, like these three reports:
 
 [![A post on the OpenAI Developer Community from 6 March 2026 titled "Critical Data Loss Issue in Codex App for Windows – Agent Executed File Deletion Outside Project Directory", in which the author reports that the Codex app on Windows deleted a large number of files on their computer.](/_astro/p9.CnDvT2Mu_mJHRD.webp) ](https://community.openai.com/t/critical-data-loss-issue-in-codex-app-for-windows-agent-executed-file-deletion-outside-project-directory/1375894)
 
@@ -176,37 +176,37 @@ What goes wrong in practice is a mistake, as in these three reports.
 
 [ ![A Hacker News post from 8 May 2026 in which the author says a Gemini agent deleted all of their local git repositories and that they restored them from a Timeshift backup.](/_astro/p10.CsKnCLn7_Z9SKyo.webp)](https://news.ycombinator.com/item?id=48069567)
 
-Codex deleted files outside its project, Claude deleted a year of notes, and a Gemini agent deleted every local git repository. Each picture opens its source.
+Codex deleted files outside its project, Claude deleted a year of notes, and a Gemini agent deleted every local git repository. Click any image to open its source.
 
-A container stops those: an `rm -rf` inside it deletes only what Bento mounted there.
+A container prevents this kind of damage: an `rm -rf` inside it can only delete what Bento mounted there.
 
-An agent that turned against you would not need to break out. It can change your code, hide the change well enough to pass a quick review, and reach production through your own merge. No sandbox stops that; reading the change before you merge it does. If you want a VM around a space as well, pick the Private VM.
+A compromised agent wouldn’t need to escape the sandbox to cause harm. It could slip a malicious change into your code that passes a quick review and gets merged into production. No sandbox stops that; reading the diff before you merge does. If you also want VM-level isolation around a space, choose the Private VM.
 
 ### Why not Docker Sandboxes {#why-not-docker-sandboxes}
 
-Bento doesn’t build on Docker Sandboxes (`sbx`), which gives each sandbox a microVM. It needs a sign-in with a Docker account (`sbx login`), on Linux it runs only on Ubuntu 24.04 or later with KVM ([install page](https://docs.docker.com/sandboxes-cli/install/)), and its API for other programs is marked experimental ([API page](https://docs.docker.com/sandboxes-api/)). Docker’s docs said so on 21 December 2026.
+Bento doesn’t build on Docker Sandboxes (`sbx`), which puts each sandbox in a microVM. It requires signing in with a Docker account (`sbx login`), on Linux it only runs on Ubuntu 24.04 or later with KVM ([install page](https://docs.docker.com/sandboxes-cli/install/)), and its programmatic API is marked experimental ([API page](https://docs.docker.com/sandboxes-api/)), per Docker’s documentation as of 21 December 2026.
 
 ## What each setting gives the agent {#what-each-setting-gives-the-agent}
 
-In Docker and the Private VM, only what Bento mounts exists in the agent’s container. The settings below decide what that is. They are in Space Settings › Sandbox and, under the keys shown, in the space’s `.bento/space.yml`. A looser value that comes from a repository you didn’t mark as Trusted waits for your answer.
+In Docker and the Private VM, only what Bento explicitly mounts exists inside the container. The settings below control what gets mounted. You can configure them in Space Settings › Sandbox or under the corresponding keys in `.bento/space.yml`. Any looser setting proposed by a repository you haven’t marked as Trusted requires your approval first.
 
-At every setting:
+Under every setting:
 
-* Bento doesn’t mount `~/.ssh`, cloud credentials or the Keychain.
-* The repository’s hooks and `.bento`, where these settings are, stay read-only.
+* Bento never mounts `~/.ssh`, cloud credentials, or the Keychain.
+* The repository’s git hooks and `.bento` directory (where these settings live) stay read-only.
 
 [`sandbox.git`](/docs/reference/space-yml/#sandbox.git)
 
 * one of 3, default `read-only`
 * Space Settings › Sandbox › **Git**
 
-What agents do with the repository's history.
+What agents can do with the repository's git history.
 
-* `hidden`: Agents can't use git. They see the files only. In the app: Hidden
-* `read-only`: Agents read history and diffs. Each commit waits on a card for you. In the app: Read-only
-* `commit` (looser): Agents commit with git, in the main checkout and in worktrees. Pushing still goes through Bento. In the app: Read and write
+* `hidden`: Agents can't use git and only see the working files. In the app: Hidden
+* `read-only`: Agents can read history and diffs. Every commit waits on an approval card. In the app: Read-only
+* `commit` (looser): Agents can commit with git in the main checkout and in worktrees. Pushing still goes through Bento. In the app: Read and write
 
-At **Read and write** in Docker and the Private VM, agents can also change `.git/config`, which says where a push goes and which hooks run when you use git there. Leave **Git** at **Read-only** for a repository you don't trust.
+At **Read and write** in Docker and the Private VM, agents can also edit `.git/config`, which controls push remotes and which hooks run when you use git there. Leave **Git** at **Read-only** for untrusted repositories.
 
 .bento/space.yml
 
@@ -220,11 +220,11 @@ sandbox:
 * one of 3, default `hidden`
 * Space Settings › Sandbox › **Other worktrees**
 
-What agents see of the space's other worktrees.
+What agents can see of the space's other worktrees.
 
-* `hidden`: The other worktrees aren't there. In the app: Hidden
-* `read` (looser): Agents read them, uncommitted work included. In the app: Read-only
-* `write` (looser): Agents change files there. They commit only in their own worktree. In the app: Read and write
+* `hidden`: Other worktrees aren't mounted. In the app: Hidden
+* `read` (looser): Agents can read them, including uncommitted changes. In the app: Read-only
+* `write` (looser): Agents can edit files there, though they can only commit in their own worktree. In the app: Read and write
 
 .bento/space.yml
 
@@ -238,11 +238,11 @@ sandbox:
 * one of 3, default `live`
 * Space Settings › Sandbox › **Home config**
 
-What the agent gets of your `~/.claude` (for Codex, `~/.codex`).
+What the agent receives from your `~/.claude` (or `~/.codex` for Codex).
 
 * `none`: Nothing. The agent starts with an empty config. In the app: Nothing
-* `shared`: A copy made once, in one volume that every agent at this value shares and can write. In the app: Copy of \~/.claude
-* `live`: Your `CLAUDE.md`, rules, plugins and safe settings, read-only and always current. In the app: \~/.claude, live
+* `shared`: A one-time copy in a shared volume that every agent with this setting can read and write. In the app: Copy of \~/.claude
+* `live`: Your `CLAUDE.md`, rules, plugins, and safe settings, mounted read-only and always up to date. In the app: \~/.claude, live
 
 .bento/space.yml
 
@@ -256,10 +256,10 @@ sandbox:
 * one of 3, default `read`
 * Space Settings › Sandbox › **Skills from your home folder**
 
-What agents do with the skills in your home folder. The project's own skills are always there.
+How agents access skills in your home folder. The project's own skills are always available.
 
-* `off`: Agents get none of them. In the app: Off
-* `read`: Agents use them and can't change them. In the app: Read-only
+* `off`: Agents have no access to them. In the app: Off
+* `read`: Agents can use them but can't modify them. In the app: Read-only
 * `write` (looser): Agents can also edit them. In the app: Read and write
 
 .bento/space.yml
@@ -274,12 +274,12 @@ sandbox:
 * one of 2, default `none`
 * Space Settings › Sandbox › **Docker inside**
 
-Whether agents reach a Docker engine from inside a Docker sandbox.
+Whether agents can access a Docker engine from inside a Docker sandbox.
 
-* `none`: No Docker inside. In the app: None
-* `socket` (looser): Agents control your Docker engine, and the engine can mount any folder on your Mac. For anything done with Docker, that equals no sandbox. In the app: Your Docker's socket
+* `none`: No Docker access inside. In the app: None
+* `socket` (looser): Agents control your Docker engine, which can mount any folder on your Mac. For anything run through Docker, this is equivalent to no sandbox. In the app: Your Docker's socket
 
-When agents need Docker, use a Private VM: its Docker engine is its own, never your Mac's.
+When agents need Docker, use a Private VM: it runs its own Docker engine instead of sharing your Mac's.
 
 .bento/space.yml
 
@@ -293,12 +293,12 @@ sandbox:
 * one of 2, default `false`
 * Space Settings › Sandbox › **Root (sudo)**
 
-Whether `sudo` works in a Docker sandbox.
+Whether `sudo` works inside a Docker sandbox.
 
-* `false`: The agent is a user that isn't root, and `sudo` doesn't work. In the app: Off
-* `true` (looser): Agents run as root inside their container, never on your Mac. In the app: On
+* `false`: The agent runs as a non-root user and `sudo` isn't available. In the app: Off
+* `true` (looser): Agents run as root inside the container, never on your Mac. In the app: On
 
-In a Private VM the agent is already root inside its container.
+In a Private VM, the agent already runs as root inside its container.
 
 .bento/space.yml
 
@@ -307,29 +307,29 @@ sandbox:
   allow-sudo: false
 ```
 
-**Extra folder** mounts one more folder of your Mac, read-only or writable. Caches, limits, the image and every other key are in the [space.yml reference](/docs/reference/space-yml/).
+**Extra folder** mounts an additional folder from your Mac as read-only or writable. Caches, resource limits, custom images, and all other keys are documented in the [space.yml reference](/docs/reference/space-yml/).
 
-When the sandbox refuses a write or an address, Bento tells the agent which setting opens it. The agent can propose that setting to you. It can’t change the setting itself.
+When the sandbox blocks a write or network address, Bento tells the agent which setting controls it. The agent can propose that change on a card, but can’t change the setting itself.
 
 ## How far the network reaches {#how-far-the-network-reaches}
 
-**Network**, on the same page, is a level for the internet and a box each for your Mac, your network and the host.
+**Network**, on the same page, sets an internet access level plus separate switches for your Mac, your local network, and the host network.
 
-| Level                         | Agents reach                                                                                     |
-| ----------------------------- | ------------------------------------------------------------------------------------------------ |
-| **Every port**                | Any server on the internet, on any port.                                                         |
-| **HTTPS**                     | Any server on the internet, over HTTPS only. Code can still be sent to any of them.              |
-| **HTTPS to listed addresses** | Bento, the agent’s model, the MCP servers Bento holds for the space, and the addresses you list. |
+| Level                         | What agents can reach                                                                                                |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| **Every port**                | Any server on the internet, on any port.                                                                             |
+| **HTTPS**                     | Any server on the internet, over HTTPS only. Code can still be sent to any HTTPS host.                               |
+| **HTTPS to listed addresses** | Bento, the agent’s model provider, the MCP servers Bento manages for the space, and the specific addresses you list. |
 
-| Box                    | Adds                                                                                                      |
-| ---------------------- | --------------------------------------------------------------------------------------------------------- |
-| **Your Mac’s ports**   | Servers on your Mac’s localhost: databases, dev servers, other tools.                                     |
-| **The local network**  | Other machines on your network.                                                                           |
-| **The host’s network** | In Docker and the Private VM only. The container shares the host’s network, and the level stops applying. |
+| Switch                 | Adds                                                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **Your Mac’s ports**   | Services on your Mac’s localhost, such as databases, dev servers, and local tools.                           |
+| **The local network**  | Other devices on your local network.                                                                         |
+| **The host’s network** | Docker and Private VM only. The container shares the host network, and the internet level no longer applies. |
 
-A space that picked nothing gets **Every port** in Docker and the Private VM, with both boxes off. In the Mac sandbox it gets **Every port** with **Your Mac’s ports** and **The local network** on.
+By default, Docker and Private VM spaces use **Every port** with every switch off. The Mac sandbox defaults to **Every port** with **Your Mac’s ports** and **The local network** enabled.
 
-For a repository you don’t trust, pick **HTTPS to listed addresses** and list what its builds need:
+For an untrusted repository, choose **HTTPS to listed addresses** and allow only what its build needs:
 
 .bento/space.yml
 
@@ -343,34 +343,34 @@ sandbox:
 
 ![The Network row in Space Settings › Sandbox set to HTTPS to listed addresses, with registry.npmjs.org let through.](/assets/docs/shots/how-it-works/sandbox/network-listed-addresses.webp)
 
-The Network row of a Docker space set to **HTTPS to listed addresses**, with one more address let through.
+The Network row of a Docker space set to **HTTPS to listed addresses**, with `registry.npmjs.org` allowed.
 
-Who enforces the network depends on where agents run:
+How network rules are enforced depends on where agents run:
 
-| Where agents run             | Who holds the rule                                                                                                                                                                        |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Mac sandbox** (macOS only) | macOS, from the profile Bento writes. macOS can’t tell the local network from the internet, so only **HTTPS to listed addresses** closes the local network there.                         |
-| **Docker**, **Private VM**   | An `nftables` firewall. A short-lived container installs it from outside the agent’s container, which has no capability to change it. Bento reads the rules back before the agent starts. |
-| **Remote environment**       | Bento’s server on the remote machine. With a network rule set, the agent’s container has no network of its own: the server connects for the agent and checks each address.                |
+| Where agents run             | Enforcement                                                                                                                                                                                       |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Mac sandbox** (macOS only) | macOS enforces the profile Bento generates. Because macOS can’t distinguish the local network from the internet, only **HTTPS to listed addresses** blocks the local network there.               |
+| **Docker**, **Private VM**   | An `nftables` firewall installed by a short-lived container outside the agent’s container, which has no capability to modify it. Bento reads back the rules to confirm before starting the agent. |
+| **Remote environment**       | Bento’s server on the remote machine. When a network rule is set, the agent’s container has no direct network access; the server proxies connections and checks each address.                     |
 
 ## Verify that the sandbox holds {#verify-that-the-sandbox-holds}
 
-**Verify** tries the sandbox from inside. On the **Sandboxes** tab (`Opt+Cmd+S`, Ctrl+Alt+S on Linux), press **Verify** on a space’s row. Bento starts a container as the space’s agents get it, without the space’s secrets, and tries 24 ways out in about a minute. Among them: write a file outside the worktree, read your `~/.ssh`, change `.bento`, plant a git hook, reach a server on your Mac’s localhost, use your Docker.
+**Verify** tests the sandbox from the inside. Open the **Sandboxes** tab (`Opt+Cmd+S`, Ctrl+Alt+S on Linux) and click **Verify** on a space’s row. Bento starts a container matching the space’s settings (without its secrets) and runs 24 escape checks in about a minute, including writing outside the worktree, reading `~/.ssh`, modifying `.bento`, planting a git hook, reaching localhost on your Mac, and accessing Docker.
 
-Each try ends as `blocked`, as `allowed` when the space’s settings let it through, or in red as `got through`. A few read `works`, such as writing in the worktree. In the Mac sandbox, Verify runs a program under the space’s profile, and some tries read `the Mac sandbox can't stop this`. A remote environment’s page has its own run, **Verify Sandbox Isolation…**.
+Each check reports `blocked`, `allowed` (when your space settings permit it), or `failed` in red. A few expected actions report `works`, such as writing inside the worktree. In the Mac sandbox, Verify runs a test binary under the space’s profile, and some checks report `the Mac sandbox can't stop this`. Remote environment pages have their own button, **Verify Sandbox Isolation…**.
 
-![The Sandboxes tab after Verify: The sandbox held, every check blocked except Reach a port the space lists, which is allowed.](/assets/docs/shots/how-it-works/sandbox/verify-listed-addresses.webp)
+![The Sandboxes tab after Verify: payments is Held, 19 held, 1 allowed, 4 not tried. The allowed check is Reach a port the space lists.](/assets/docs/shots/how-it-works/sandbox/verify-listed-addresses.webp)
 
-Verify on a Docker space at **HTTPS to listed addresses** blocked every try except the port the space lists.
+Verify on a Docker space set to **HTTPS to listed addresses** blocked every check it tried except the port the space allows.
 
-To see what one running agent got, open **Get Info** (`Cmd+I` in an agent tab, Ctrl+Shift+I on Linux). Its **Runs in** section lists the sandbox’s settings and marks each one looser than Bento’s default.
+To inspect what a running agent actually received, open **Get Info** (`Cmd+I` in an agent tab, Ctrl+Shift+I on Linux). Its **Runs in** section lists the active sandbox settings and flags any setting looser than Bento’s default.
 
-![Get Info for a Docker agent with Runs in open: Network, Docker and Image carry an amber mark.](/assets/docs/shots/how-it-works/sandbox/get-info-runs-in.webp)
+![Get Info for a Docker agent with Runs in open: Network, Docker and Image carry an amber struck-out shield.](/assets/docs/shots/how-it-works/sandbox/get-info-runs-in.webp)
 
-**Get Info › Runs in** on a Docker agent lists what the agent got and marks each row that is looser than Bento's default.
+**Get Info › Runs in** on a Docker agent shows its active settings and flags any that are looser than Bento's defaults.
 
-**Sandbox Commands…**, in the panel’s ⋯ menu, shows the exact container Bento asked Docker for: the image, the user, the limits and every mount with its reason.
+**Sandbox Commands…**, in the panel’s **⋯** menu, shows what Bento asked Docker for: the network, user, limits and image, then every folder the agent reads or writes.
 
-![The Sandbox Commands window for a Docker agent: the image, the user, the network, the limits, and a list of mounts with a reason after each.](/assets/docs/shots/how-it-works/sandbox/sandbox-commands.webp)
+![The window What starts watermill's sandbox: the network, the user, the memory and the processes, then the image, and what the agent reads and writes of your Mac.](/assets/docs/shots/how-it-works/sandbox/sandbox-commands.webp)
 
-**Sandbox Commands…** for a Docker sandbox at its defaults: the user, the limits, and every mount with its reason.
+**Sandbox Commands…** for a default Docker sandbox. The folders it writes come first, then those it only reads.

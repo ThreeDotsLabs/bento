@@ -364,11 +364,12 @@ func (a *App) deliverCodexOutbox(s *session, ag core.Agent, item core.OutboxItem
 	if s.codexFailed == item.ID {
 		return true
 	}
-	if !item.Now && s.codex.Snapshot().TurnID != "" {
+	if !item.Now && !item.Forced && s.codex.Snapshot().TurnID != "" {
 		return true
 	}
 	s.codexSending = true
 	a.apply(a.now(), core.OutboxDelivering{AgentID: ag.ID, ItemID: item.ID})
+	a.apply(a.now(), core.OutboxWriting{AgentID: ag.ID, ItemID: item.ID})
 	controller := s.codex
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -387,6 +388,7 @@ func (a *App) deliverCodexOutbox(s *session, ag core.Agent, item core.OutboxItem
 			s.codexSending = false
 			if err != nil {
 				s.codexFailed = item.ID
+				a.apply(a.now(), core.OutboxNotSent{AgentID: ag.ID})
 				a.apply(a.now(), core.AddNotice{Notice: sendFailedNotice("Could not confirm delivery to "+agentName(ag), ag, err, "The message remains in the outbox; check the conversation before sending it again.")})
 				return
 			}

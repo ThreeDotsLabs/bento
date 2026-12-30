@@ -90,6 +90,7 @@ func (a *applier) reportSignIn(c ReportSignIn) {
 		a.signInChanged(acc, c, old, had)
 	}
 	a.signedInMoves(c.AccountID, c.Place)
+	a.refusedRead(c)
 }
 
 func (s *State) SignInAt(account ID, p SignInPlace) (SignInReading, bool) {

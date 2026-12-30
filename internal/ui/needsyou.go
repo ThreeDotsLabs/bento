@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strconv"
+	"strings"
 
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
@@ -79,6 +80,7 @@ type outboxView struct {
 	text     string
 	n        int
 	notTyped int
+	kept     int
 }
 
 func (u *UI) outboxPill(gtx layout.Context, v *outboxView) layout.Dimensions {
@@ -86,25 +88,30 @@ func (u *UI) outboxPill(gtx layout.Context, v *outboxView) layout.Dimensions {
 	if n == 0 {
 		return layout.Dimensions{}
 	}
-	notTyped := 0
-	for _, ag := range u.state.Agents {
+	notTyped, kept := 0, 0
+	for i := range u.state.Agents {
+		ag := &u.state.Agents[i]
 		if len(ag.Outbox) == 0 {
 			continue
 		}
-		if _, _, p, ok := u.state.Pane(ag.PaneID); ok && uiview.NotTyped(p) {
-			notTyped += len(ag.Outbox)
+		said := u.OutboxSays(*ag, u.Now())
+		kept += said.Kept
+		if said.Rest == "not typed" {
+			notTyped += said.Waits
 		}
 	}
-	if v.text == "" || v.n != n || v.notTyped != notTyped {
-		v.n, v.notTyped = n, notTyped
-		switch {
-		case notTyped == 0:
-			v.text = strconv.Itoa(n) + " queued"
-		case notTyped == n:
-			v.text = strconv.Itoa(n) + " not typed"
-		default:
-			v.text = strconv.Itoa(n-notTyped) + " queued · " + strconv.Itoa(notTyped) + " not typed"
+	if v.text == "" || v.n != n || v.notTyped != notTyped || v.kept != kept {
+		v.n, v.notTyped, v.kept = n, notTyped, kept
+		var parts []string
+		for _, part := range []struct {
+			n    int
+			word string
+		}{{n - notTyped - kept, " queued"}, {kept, " kept"}, {notTyped, " not typed"}} {
+			if part.n > 0 {
+				parts = append(parts, strconv.Itoa(part.n)+part.word)
+			}
 		}
+		v.text = strings.Join(parts, " · ")
 	}
 	if v.click.Clicked(gtx) {
 		u.ShareClick(keymap.Outbox)
@@ -180,6 +187,15 @@ func waitWords(w core.Waiting) string {
 func (u *UI) needWords(ag *core.Agent) string {
 	if w := u.state.WaitingFor(ag); w.Kind != core.WaitNone {
 		return waitWords(w)
+	}
+	if v, ok := u.state.RefusedTurn(ag); ok {
+		return strings.TrimSuffix(v.Says, ".")
+	}
+	if why, _, ok := u.state.TaskStopped(ag); ok {
+		return why.Head
+	}
+	if words := u.state.StuckWords(ag); words != "" {
+		return words
 	}
 	switch {
 	case ag.Status == core.Done && ag.Verdict == core.VerdictAsks && ag.LeftLine != "":

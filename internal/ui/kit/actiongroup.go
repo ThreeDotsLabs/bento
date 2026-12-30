@@ -2,7 +2,6 @@ package kit
 
 import (
 	"gioui.org/layout"
-	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
 func (u *Kit) Tip(id string) *Tooltip {
@@ -24,9 +23,7 @@ func (u *Kit) TippedNow(gtx layout.Context, id, text string, w layout.Widget) la
 		t.Since = gtx.Now.Add(-TooltipDelay)
 	}
 	if t.Showing(gtx.Now) {
-		l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, text)
-		l.MaxLines = 8
-		u.TooltipBox(gtx, id, dims.Size, TipOverPointer, 320, l.Layout)
+		u.TooltipBox(gtx, id, dims.Size, TipOverPointer, 320, u.TipText(text))
 	}
 	return dims
 }
@@ -35,9 +32,7 @@ func (u *Kit) Tipped(gtx layout.Context, id, text string, w layout.Widget) layou
 	t := u.Tip(id)
 	dims := u.HoverArea(gtx, t, w)
 	if t.Showing(gtx.Now) {
-		l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, text)
-		l.MaxLines = 8
-		u.TooltipBox(gtx, id, dims.Size, TipAbove, 320, l.Layout)
+		u.TooltipBox(gtx, id, dims.Size, TipAbove, 320, u.TipText(text))
 	}
 	return dims
 }

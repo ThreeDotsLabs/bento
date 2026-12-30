@@ -4,6 +4,8 @@ import (
 	"image"
 	"slices"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"gioui.org/io/event"
 	"gioui.org/io/key"
@@ -34,8 +36,9 @@ type restartSheetOf struct {
 	chord                    string
 }
 
+const restartTitleRunes = 60
+
 func (u *UI) restartSheet(s restartSheetOf) asksheet.Ask {
-	v := &u.restarts
 	ticked := s.agents
 	if s.rows {
 		ticked = u.restartTicked(s.agents)
@@ -53,29 +56,26 @@ func (u *UI) restartSheet(s restartSheetOf) asksheet.Ask {
 		}
 	}
 	gets := kit.CmpOr(s.gets, u.lackWords(lacks))
-	a := asksheet.Ask{ID: s.id, TitleID: s.titleID, Title: "Restart " + kit.Plural(len(ticked), "agent", "agents") + " to give them " + gets}
+	who, them := "Restart "+kit.Plural(len(ticked), "agent", "agents"), "them"
 	if len(ticked) == 1 {
-		a.Title = "Restart " + u.restartWho(ticked[0]) + " to give it " + gets
+		who, them = "Restart "+u.restartWho(ticked[0]), "it"
 	}
-	if !s.rows {
+	a := asksheet.Ask{ID: s.id, TitleID: s.titleID, Title: who + " to give " + them + " " + gets}
+	many := utf8.RuneCountInString(a.Title) > restartTitleRunes
+	if many {
+		a.Title = who + " to use the new settings?"
+		if sp, ok := u.state.SpaceOfWorktree(from[0].wt.ID); ok {
+			a.Title = who + " to use " + uiview.PossessiveOf(sp.Name) + " new settings?"
+		}
+	}
+	if !s.rows && !many {
 		a.Rows = append(a.Rows, asksheet.Row{ID: "gets", Kind: "Gets", Value: gets})
 	}
-	for _, ag := range s.agents {
-		if !s.rows {
-			break
-		}
-		id := ag.pane.ID
-		r := asksheet.Row{ID: "agent:" + string(id), Value: kit.CmpOr(u.PaneAgentName(ag.pane), "agent"), Aside: "in " + restartPlace(ag) + " · " + restartSheetDoing(ag)}
-		switch {
-		case ag.pane.RestartNext != nil:
-			r.Sub, r.SubClick = "Cancel Its Restart", clickOf(&v.cancel, id)
-		case len(s.agents) > 1 && restart.Names(ag.lacks) != restart.Names(lacks):
-			r.Sub = "lacks " + u.lackWords(ag.lacks)
-		}
-		if ag.pane.RestartNext == nil {
-			r.Tick = u.restartTick(id)
-		}
-		a.Rows = append(a.Rows, r)
+	if s.rows {
+		a.Rows = append(a.Rows, u.restartRows(s.agents, lacks)...)
+	}
+	if many {
+		a.Rows = append(a.Rows, u.restartGetsRows(lacks, s.gets)...)
 	}
 	one := len(s.agents) == 1
 	resumes := "each one's conversation"
@@ -83,7 +83,7 @@ func (u *UI) restartSheet(s restartSheetOf) asksheet.Ask {
 		resumes = "its conversation"
 	}
 	a.Rows = append(a.Rows,
-		asksheet.Row{ID: "resumes", Kind: "Resumes", Value: resumes},
+		asksheet.Row{ID: "resumes", Kind: "Resumes", Value: resumes, Apart: many},
 		asksheet.Row{ID: "loses", Kind: "Loses", KindLost: true, Value: u.restartSheetLoses(s.agents)})
 	a.No = asksheet.Button{ID: s.noID, Label: "Not Now"}
 	if s.rows && len(ticked) == 0 && len(u.restartWaiting(s.agents)) == 0 {
@@ -107,6 +107,150 @@ func (u *UI) restartSheet(s restartSheetOf) asksheet.Ask {
 		a.Yes.Off = "Tick an agent to restart it."
 	}
 	return a
+}
+
+func (u *UI) restartRow(ag restartAgent, of int, lacks []restart.Lack) asksheet.Row {
+	id := ag.pane.ID
+	r := asksheet.Row{ID: "agent:" + string(id), Value: kit.CmpOr(u.PaneAgentName(ag.pane), "agent"), Aside: "in " + restartPlace(ag) + " · " + restartSheetDoing(ag)}
+	switch {
+	case ag.pane.RestartNext != nil:
+		r.Sub, r.SubClick = "Cancel Its Restart", clickOf(&u.restarts.cancel, id)
+	case of > 1 && restart.Names(ag.lacks) != restart.Names(lacks):
+		r.Sub = "gets " + u.lackWords(ag.lacks)
+	}
+	if ag.pane.RestartNext == nil {
+		r.Tick = u.restartTick(id)
+	}
+	return r
+}
+
+type restartKind struct {
+	doing  string
+	agents []restartAgent
+	all    widget.Bool
+	was    bool
+	open   bool
+	names  widget.Clickable
+}
+
+var restartKindOrder = []string{"working", "waits for you", "interrupted", "at its prompt", "restarts when its turn ends"}
+
+func restartKindWords(doing string, n int) string {
+	words := map[string]string{"waits for you": "waiting for you", "at its prompt": "at their prompt", "restarts when its turn ends": "restarting when their turns end"}
+	return strconv.Itoa(n) + " " + kit.CmpOr(words[doing], doing)
+}
+
+func (u *UI) restartRows(agents []restartAgent, lacks []restart.Lack) []asksheet.Row {
+	var rows []asksheet.Row
+	if len(agents) <= rowsByName {
+		for _, ag := range agents {
+			rows = append(rows, u.restartRow(ag, len(agents), lacks))
+		}
+		return rows
+	}
+	for _, k := range u.restartKinds(agents) {
+		if len(k.agents) == 1 {
+			rows = append(rows, u.restartRow(k.agents[0], len(agents), lacks))
+			continue
+		}
+		r := asksheet.Row{ID: "kind:" + k.doing, Value: restartKindWords(k.doing, len(k.agents)), Aside: "Show Names ›", AsideClick: &k.names}
+		if k.open {
+			r.Aside = "Hide Names"
+		}
+		if waiting := u.restartWaiting(k.agents); len(waiting) > 0 {
+			n := len(u.restartTicked(k.agents))
+			k.all.Value = n == len(waiting)
+			k.was = k.all.Value
+			r.Tick = &k.all
+			if n > 0 && n < len(waiting) {
+				r.Sub = strconv.Itoa(n) + " of them ticked"
+			}
+		}
+		rows = append(rows, r)
+		if k.open {
+			for _, ag := range k.agents {
+				rows = append(rows, u.restartRow(ag, len(agents), lacks))
+			}
+		}
+	}
+	return rows
+}
+
+func (u *UI) restartKinds(agents []restartAgent) []*restartKind {
+	v := &u.restarts
+	if v.kinds == nil {
+		v.kinds = map[string]*restartKind{}
+	}
+	for _, k := range v.kinds {
+		k.agents = nil
+	}
+	for _, a := range agents {
+		doing := restartSheetDoing(a)
+		k := v.kinds[doing]
+		if k == nil {
+			k = &restartKind{doing: doing}
+			v.kinds[doing] = k
+		}
+		k.agents = append(k.agents, a)
+	}
+	var out []*restartKind
+	for _, doing := range restartKindOrder {
+		if k := v.kinds[doing]; k != nil && len(k.agents) > 0 {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func (u *UI) updateRestartKinds() {
+	for _, k := range u.restarts.kinds {
+		if k.all.Value == k.was {
+			continue
+		}
+		for _, a := range u.restartWaiting(k.agents) {
+			u.restartTick(a.pane.ID).Value = k.all.Value
+		}
+	}
+}
+
+func (u *UI) restartGetsRows(lacks []restart.Lack, gets string) []asksheet.Row {
+	if gets != "" {
+		return []asksheet.Row{{ID: "gets", Kind: "Gets", Value: gets}}
+	}
+	var settings, servers []asksheet.Row
+	names := map[string][]string{}
+	var ways []string
+	for _, l := range lacks {
+		if name, ok := strings.CutPrefix(l.Key, "mcp:"); ok {
+			if _, seen := names[l.Now]; !seen {
+				ways = append(ways, l.Now)
+			}
+			names[l.Now] = append(names[l.Now], name)
+			continue
+		}
+		kind, value := l.Label, l.Now
+		switch {
+		case l.Items:
+			kind = strings.TrimPrefix(l.Key, "sandbox:")
+		case l.Key == restart.KeyAccount:
+			value = strings.TrimPrefix(u.lackWords([]restart.Lack{l}), "Account ")
+		}
+		settings = append(settings, asksheet.Row{ID: "gets:" + l.Key, Kind: kind, Value: kit.CmpOr(value, "Changed")})
+	}
+	slices.SortStableFunc(ways, func(a, b string) int {
+		gone := func(way string) int { return map[string]int{"off": 1, "not used": 2}[way] }
+		return gone(a) - gone(b)
+	})
+	for _, way := range ways {
+		servers = append(servers, asksheet.Row{ID: "gets:mcp:" + way, Kind: uiview.UpperFirst(kit.CmpOr(way, "changed")), Value: strings.Join(names[way], ", ")})
+	}
+	if len(settings) > 0 {
+		settings[0].Head = "New settings"
+	}
+	if len(servers) > 0 {
+		servers[0].Head = "MCP servers"
+	}
+	return append(settings, servers...)
 }
 
 func restartInTurn(agents []restartAgent) bool {
@@ -182,11 +326,19 @@ func (u *UI) RestartOfferSheet(gtx layout.Context) layout.Dimensions {
 			u.sink.Push(core.CancelRestart{PaneID: a.pane.ID})
 		}
 	}
+	for _, k := range v.kinds {
+		if k.names.Clicked(gtx) {
+			k.open = !k.open
+		}
+	}
 	a := u.restartSheet(restartSheetOf{id: restartSheetID, yesID: "btn:restart-offer-all", noID: "btn:restart-offer-no", agents: agents, rows: true, chord: keymap.Spell("⌘↩")})
 	yes := u.restartSheetKeys(gtx) && a.Yes.Label != "" && a.Yes.Off == ""
 	dims, press := u.AskSheet(gtx, &a)
 	if yes {
 		press = asksheet.Press{Kind: asksheet.PressYes}
+	}
+	if len(agents) > rowsByName {
+		u.updateRestartKinds()
 	}
 	ticked := u.restartTicked(agents)
 	panes := make([]core.ID, len(ticked))
@@ -293,7 +445,7 @@ func (u *UI) openRestarts(changes []core.ID, except core.ID) {
 	u.OpenSpaceSettingsOn(sp, uiview.TabOfKey(key))
 	v := &u.restarts
 	v.sheet, v.aside = true, ""
-	v.ticks = map[core.ID]*widget.Bool{}
+	v.ticks, v.kinds = map[core.ID]*widget.Bool{}, nil
 	for _, a := range u.restartOffer(sp) {
 		v.ticks[a.pane.ID] = &widget.Bool{Value: slices.ContainsFunc(agents, func(x restartAgent) bool { return x.pane.ID == a.pane.ID })}
 	}

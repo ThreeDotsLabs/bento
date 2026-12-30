@@ -102,6 +102,8 @@ func (s *State) NoReadingWords(acc Account) string {
 	return "No reading yet: not signed in anywhere"
 }
 
+func LimitsAsked() bool { return askLimits }
+
 func LimitsFoot() string {
 	if askLimits {
 		return "Usage · read from agent responses. Idle accounts are checked when you view them."

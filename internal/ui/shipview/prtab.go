@@ -29,6 +29,7 @@ import (
 func (v *PrTabView) ReadKey(e key.Event) bool { return v.read.Key(&v.List.List, e) }
 
 type PrTabView struct {
+	signIn    PullsView
 	hostState HostStateView
 	gears     [3]widget.Clickable
 	gearFor   func(section string) layout.Widget
@@ -67,6 +68,7 @@ type PrTabView struct {
 	lines                       ChangedLines
 	noLines                     bool
 	in                          LinesIn
+	standChecks                 widget.Clickable
 }
 
 type ghThreadWidgets struct {
@@ -149,7 +151,12 @@ func (v *mergeBox) link(id string) *widget.Clickable {
 const (
 	prColumn  = unit.Dp(840)
 	prCardPad = unit.Dp(17)
+	prHeadTop = kit.TabTop - theme.Pad
 )
+
+func (u *ShipView) prBox(gtx layout.Context, w layout.Widget) layout.Dimensions {
+	return u.BoxPadded(gtx, theme.BorderLight, theme.Surface, prCardPad, w)
+}
 
 type prItem struct {
 	at     time.Time
@@ -198,8 +205,14 @@ func (v *PrTabView) Layout(u *ShipView, gtx layout.Context, wt core.Worktree, nu
 	if st := u.hostStateOf(wt.ID); unreadable(st) {
 		return v.hostState.Layout(u, gtx, "pr-tab", st)
 	}
-	if !u.HostAuthOf(wt.ID).LoggedIn {
-		return u.EmptyHint(gtx, "Sign in to "+w.Site+" in the "+w.PRsTitle+" tool window.")
+	if auth := u.HostAuthOf(wt.ID); !auth.LoggedIn {
+		if !uiview.OnGitHub(w) {
+			return v.signIn.layoutHostLogin(u, gtx, wt, auth)
+		}
+		if v.signIn.loginBtn.Clicked(gtx) {
+			u.StartLogin()
+		}
+		return v.signIn.layoutLogin(u, gtx, auth)
 	}
 	d, ok := u.Pulls().PRDetail(wt.ID, number)
 	if !ok {
@@ -320,7 +333,7 @@ func (v *PrTabView) Layout(u *ShipView, gtx layout.Context, wt core.Worktree, nu
 			sideSpace := gtx.Dp(prSideWidth + theme.Pad*3)
 			v.read.Laid(gtx, len(blocks))
 			dims := kit.LayoutList(gtx, &v.List.List, len(blocks), func(gtx layout.Context, i int) layout.Dimensions {
-				return layout.Inset{Left: theme.Pad * 3, Right: theme.Pad * 3, Top: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: kit.TabEdge, Right: kit.TabEdge, Top: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					width := column
 					if v.wide {
 						width = min(column, gtx.Constraints.Max.X-sideSpace)
@@ -519,9 +532,6 @@ func (v *PrTabView) handle(u *ShipView, gtx layout.Context, wt core.Worktree, d 
 			delete(v.Comments, k)
 		}
 	}
-	if v.ready.Clicked(gtx) && !u.CommandBusy(core.PRAction{WorktreeID: wt.ID, Number: n, Kind: core.PRReady}) {
-		u.Sink().Push(core.PRAction{WorktreeID: wt.ID, Number: n, Kind: core.PRReady})
-	}
 	if v.web.Clicked(gtx) {
 		u.ShareClick(keymap.OpenOnGitHub)
 		u.Pulls().OpenURL(d.PR.URL)
@@ -537,15 +547,7 @@ func (v *PrTabView) handle(u *ShipView, gtx layout.Context, wt core.Worktree, d 
 		v.scrollChecks = true
 		u.JumpIn(core.PRFocusChecks)
 	}
-	if v.merge.Clicked(gtx) && forge.StandingWith(d, u.WordsOf(wt.ID)).CanMerge && !u.CommandBusy(core.PRAction{WorktreeID: wt.ID, Number: n, Kind: core.PRMerge}) {
-		v.stepOf(key).start(false, d)
-		v.scrollChecks = true
-	}
-	if st, ok := v.steps[key]; ok && st.run.Active {
-		if _, done, ok := st.run.Poll(u.RunHost(), gtx); done && ok {
-			delete(v.steps, key)
-		}
-	}
+	v.mergePresses(u, gtx, wt, d)
 	for id, w := range v.Threads {
 		if w.seen < v.frame-120 && !w.drafting() {
 			delete(v.Threads, id)
@@ -559,12 +561,17 @@ func (v *PrTabView) header(u *ShipView, gtx layout.Context, wt core.Worktree, d 
 	if v.files.Clicked(gtx) {
 		u.showPRFiles(gtx, wt)
 	}
-	v.conversation.Clicked(gtx)
+	if v.conversation.Clicked(gtx) {
+		v.List.List.ScrollTo(0)
+	}
+	if v.standChecks.Clicked(gtx) {
+		v.scrollChecks = true
+	}
 	word := PrStateWord(pr)
 	state, stateColour := strings.ToUpper(word[:1])+word[1:], PrColour(pr)
 	edit := v.EditOf(u.State().PRKeyOf(wt.ID, pr.Number))
 	lines := v.linesIn(u, wt, d)
-	return layout.Inset{Top: theme.Pad * 2, Bottom: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Top: prHeadTop, Bottom: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if edit.on {
@@ -590,32 +597,6 @@ func (v *PrTabView) header(u *ShipView, gtx layout.Context, wt core.Worktree, d 
 			}),
 			kit.Vspace(theme.Pad),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				files := 0
-				if ch, ok := u.Pulls().PRChanges(wt.ID, pr.Number); ok {
-					files = len(ch.Files)
-				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						labels := []string{
-							fmt.Sprintf("Conversation %d", conversationCount(d)),
-							fmt.Sprintf("Commits %d", len(d.Commits)),
-							fmt.Sprintf("Checks %d", max(d.ChecksTotal, len(d.Checks))),
-							"Files",
-						}
-						if files > 0 {
-							labels[3] = fmt.Sprintf("Files %d", files)
-						}
-						return u.SegmentedTips(gtx, kit.ButtonSmall, "pr-tab:nav", []*widget.Clickable{&v.conversation, &v.commitsTab, &v.checksTab, &v.files}, labels, []string{"conversation", "commits", "checks", "files"}, prNavTips(d, files), 0)
-					}),
-					layout.Flexed(1, layout.Spacer{}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.sendHead(u, gtx, wt, d) }),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.SubmitReviewButton(gtx, &v.submit, "btn:submit-review", wt.ID, d)
-					}),
-				)
-			}),
-			kit.Vspace(theme.Pad),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				sentence := func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -624,7 +605,7 @@ func (v *PrTabView) header(u *ShipView, gtx layout.Context, wt core.Worktree, d 
 							})(gtx)
 						}),
 						kit.Hspace(theme.Pad),
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, PrMergeWords(pr.Author, d.Viewer, len(d.Commits))).Layout),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, prMergeSentence(d)).Layout),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							if edit.on {
 								return v.basePicker(u, gtx, edit)
@@ -639,7 +620,9 @@ func (v *PrTabView) header(u *ShipView, gtx layout.Context, wt core.Worktree, d 
 					if lines {
 						return v.lines.Head(u, gtx, v.in)
 					}
-					return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "+"+Thousands(pr.Additions)+" −"+Thousands(pr.Deletions)+" · "+kit.Plural(pr.ChangedFiles, "file", "files")).Layout(gtx)
+					var size linesHead
+					size.say(LinesSize{Added: pr.Additions, Deleted: pr.Deletions, Files: pr.ChangedFiles}, "")
+					return size.draw(u, gtx, theme.TextDim)
 				}
 				return linesLine(gtx, sentence, size)
 			}),
@@ -648,6 +631,35 @@ func (v *PrTabView) header(u *ShipView, gtx layout.Context, wt core.Worktree, d 
 					return layout.Dimensions{}
 				}
 				return v.baseLine(u, gtx, wt, d, edit)
+			}),
+			kit.Vspace(14),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				files := 0
+				if ch, ok := u.Pulls().PRChanges(wt.ID, pr.Number); ok {
+					files = len(ch.Files)
+				}
+				tips := prNavTips(d, files)
+				filesLabel := "Files"
+				if files > 0 {
+					filesLabel = fmt.Sprintf("Files %d", files)
+				}
+				return u.placeLinks(gtx, "pr-tab:nav", []placeLink{
+					{&v.conversation, "conversation", fmt.Sprintf("Conversation %d", conversationCount(d)), tips[0]},
+					{&v.commitsTab, "commits", fmt.Sprintf("Commits %d", len(d.Commits)), tips[1]},
+					{&v.checksTab, "checks", fmt.Sprintf("Checks %d", max(d.ChecksTotal, len(d.Checks))), tips[2]},
+					{&v.files, "files", filesLabel, tips[3]},
+				}, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.sendHead(u, gtx, wt, d) }),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return u.SubmitReviewButton(gtx, &v.submit, "btn:submit-review", wt.ID, d)
+						}),
+					)
+				})
+			}),
+			kit.Vspace(12),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.standingShort(gtx, "pr-tab:standing", d, w, &v.standChecks)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if v.wide {
@@ -932,10 +944,10 @@ func (u *ShipView) LayoutGitHubThread(gtx layout.Context, wt core.Worktree, d fo
 		u.Sink().Push(core.NoteNavAnchor{Anchor: core.ID(t.ID)})
 		u.Sink().Push(core.SelectPRFile{WorktreeID: wt.ID, Path: t.Path, Open: true})
 	}
-	head := threadPlace(t)
+	file, where := threadPlace(t)
 	site := u.WordsOf(wt.ID).Site
 	if inDiff {
-		head = site + " · " + strings.TrimPrefix(head, t.Path+" · ")
+		file, where = "", site+where
 	}
 	key := u.State().PRKeyOf(wt.ID, n)
 	toGitHub := v.toGitHub[key]
@@ -978,9 +990,9 @@ func (u *ShipView) LayoutGitHubThread(gtx layout.Context, wt core.Worktree, d fo
 	}
 	return u.UnderLoad(gtx, "gh-thread-wait:"+t.ID, load, layout.Inset{}, func(gtx layout.Context) layout.Dimensions {
 		return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return u.Box(gtx, theme.BorderLight, theme.Surface, func(gtx layout.Context) layout.Dimensions {
+			return u.prBox(gtx, func(gtx layout.Context) layout.Dimensions {
 				return u.Area("gh-thread:"+id, func(gtx layout.Context) layout.Dimensions {
-					children := u.threadHead(w, t, head, site, collapsed, !inDiff)
+					children := u.threadHead(w, t, file, where, site, collapsed, !inDiff)
 					if !collapsed {
 						children = append(children, u.threadComments(t)...)
 						children = append(children,
@@ -1087,7 +1099,7 @@ func (u *ShipView) LayoutGitHubThread(gtx layout.Context, wt core.Worktree, d fo
 	})
 }
 
-func (u *ShipView) threadHead(w *ghThreadWidgets, t forge.Thread, head, site string, collapsed, viewDiff bool) []layout.FlexChild {
+func (u *ShipView) threadHead(w *ghThreadWidgets, t forge.Thread, file, where, site string, collapsed, viewDiff bool) []layout.FlexChild {
 	id := t.ID
 	return []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1106,7 +1118,9 @@ func (u *ShipView) threadHead(w *ghThreadWidgets, t forge.Thread, head, site str
 							})
 						}),
 						kit.Hspace(theme.PadSmall),
-						layout.Flexed(1, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, head).Layout),
+						layout.Flexed(1, u.Area("gh-thread-place:"+id, kit.OneLine(
+							u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, file),
+							u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, where)))),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							if !viewDiff {
 								return layout.Dimensions{}
@@ -1147,19 +1161,19 @@ func (u *ShipView) threadComments(t forge.Thread) []layout.FlexChild {
 	return children
 }
 
-func threadPlace(t forge.Thread) string {
+func threadPlace(t forge.Thread) (file, where string) {
 	lines := fmt.Sprintf("line %d", t.Line)
 	if t.StartLine > 0 && t.StartLine < t.Line {
 		lines = fmt.Sprintf("lines %d–%d", t.StartLine, t.Line)
 	}
-	head := t.Path + " · " + lines
+	where = " · " + lines
 	if t.Outdated {
-		head += " · outdated"
+		where += " · outdated"
 	}
 	if t.Resolved {
-		head += " · resolved"
+		where += " · resolved"
 	}
-	return head
+	return t.Path, where
 }
 
 func (u *ShipView) threadDestination(gtx layout.Context, w *ghThreadWidgets, id, site string, toGitHub bool) layout.Dimensions {
@@ -1315,7 +1329,7 @@ func (v *PrTabView) stack(u *ShipView, gtx layout.Context, wt core.Worktree, d f
 			Plain:   true,
 		})
 	}
-	return u.Box(gtx, theme.BorderLight, theme.Surface, func(gtx layout.Context) layout.Dimensions {
+	return u.prBox(gtx, func(gtx layout.Context) layout.Dimensions {
 		children := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -1364,7 +1378,7 @@ func (v *PrTabView) stack(u *ShipView, gtx layout.Context, wt core.Worktree, d f
 				return c.Layout(gtx, kit.Labelled(fmt.Sprintf("stack-entry:%d", e.Number), func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextFaint, fmt.Sprintf("%d", e.Position)).Layout),
+							layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextFaint, fmt.Sprintf("%d", e.Position)).Layout),
 							kit.Hspace(theme.Pad),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return kit.SmallIconColour(gtx, u.Icons().Pr, theme.IconInline, colour)
@@ -1391,46 +1405,35 @@ func (v *mergeBox) afterMerge(u *ShipView, gtx layout.Context, d forge.Detail, w
 		base = "the base branch"
 	}
 	t := forge.TallyOf(d.MergeChecks)
-	state, colour := "passed", theme.PROpen
+	state, mark := "passed", forge.StepOK
 	switch {
 	case len(d.MergeChecks) == 0:
-		state, colour = "none", theme.TextDim
+		state, mark = "none", forge.StepTodo
 	case t.Failed > 0:
-		state, colour = "failed", theme.StatusColor(core.Blocked)
+		state, mark = "failed", forge.StepFailed
 	case t.Running > 0:
-		state, colour = "running", theme.CheckPending
+		state, mark = "running", forge.StepRunning
 	}
 	quiet := t.Failed+t.Running == 0
 	if v.showMain.Clicked(gtx) {
 		v.mainOpen = !v.mainOpen
 	}
+	where := " on " + base + " after the merge"
+	said, rest := "No checks have started"+where, ""
+	if t.Total() > 0 {
+		said, rest = ChecksSentence(t, 0, 0, !quiet || v.mainOpen, where, w.Site)
+	}
+	var right layout.Widget
+	if quiet && t.Total() > 0 {
+		right = u.showChecksLink(&v.showMain, "pr-merge-checks:show", v.mainOpen)
+	}
 	children := []layout.FlexChild{
 		kit.Vspace(theme.Pad),
 		layout.Rigid(kit.Hline(theme.BorderLight)),
 		kit.Vspace(theme.Pad),
-		layout.Rigid(u.Area("pr-after-merge:"+state, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-				layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, colour, "On "+base+" after the merge").Layout),
-				kit.Hspace(theme.Pad),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					if len(d.MergeChecks) == 0 {
-						return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "no checks have started").Layout(gtx)
-					}
-					return u.tallyOn(gtx, "pr-merge-checks:summary", t, 0, 0, w.Site)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if !quiet || len(d.MergeChecks) == 0 {
-						return layout.Dimensions{}
-					}
-					text := "Show ▸"
-					if v.mainOpen {
-						text = "Hide ▾"
-					}
-					return u.Link(gtx, &v.showMain, "pr-merge-checks:show", text)
-				}),
-			)
-		})),
-		kit.Vspace(theme.PadSmall),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return v.checksLine(u, gtx, "pr-after-merge:"+state, mark, said, rest, right)
+		}),
 	}
 	if !quiet || v.mainOpen {
 		children = append(children, v.checkRows(u, gtx, mainCheckList, d.MergeChecks)...)
@@ -1454,36 +1457,26 @@ func (v *PrTabView) commentBox(u *ShipView, gtx layout.Context, wt core.Worktree
 	}
 	return u.UnderLoad(gtx, "pr-comment-wait", load, layout.Inset{Bottom: theme.Pad}, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Bottom: theme.Pad * 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					u.GithubPaste(gtx, &box.Editor, &box.preview)
-					return u.WriteOrPreview(gtx, "pr-comment", &box.preview, box.Editor.Text(), func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.Y = gtx.Dp(84)
-						gtx.Constraints.Max.Y = gtx.Dp(240)
-						return u.AreaWell(gtx, theme.BorderLight, func(gtx layout.Context) layout.Dimensions {
-							u.TextField(&box.Editor, uiview.AreaPane)
-							es := u.Editor(&box.Editor, "Leave a comment on the "+u.WordsOf(wt.ID).PR)
-							es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontUI, theme.TextSize, theme.Text, theme.TextFaint, theme.TextSelection
-							return u.Area("field:pr-comment", es.Layout)(gtx)
-						})
-					}, u.LinksIn(wt))
-				}),
-				kit.Vspace(theme.PadSmall),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return u.Refusal(gtx, "pr-comment", &box.run)
-						}),
-						kit.Hspace(theme.Pad),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.closeButton(u, gtx, wt, d, box) }),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.TipWith(gtx, "tip:pr-comment", label, uiview.SubmitHint(), kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
-								return u.BusyButton(gtx, &box.post, "btn:pr-comment", label, true, box.run.Running() && !box.closing)
-							})
-						}),
-					)
-				}),
-			)
+			u.GithubPaste(gtx, &box.Editor, &box.preview)
+			return u.CommentBox(gtx, uiview.CommentBox{
+				ID: "pr-comment", Preview: &box.preview, Text: box.Editor.Text(), Open: u.LinksIn(wt),
+				Field: func(gtx layout.Context) layout.Dimensions {
+					u.TextField(&box.Editor, uiview.AreaPane)
+					es := u.Editor(&box.Editor, "Leave a comment on the "+u.WordsOf(wt.ID).PR)
+					es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontUI, theme.TextSize, theme.Text, theme.TextFaint, theme.TextSelection
+					return u.Area("field:pr-comment", es.Layout)(gtx)
+				},
+				Refused: func(gtx layout.Context) layout.Dimensions { return u.Refusal(gtx, "pr-comment", &box.run) },
+				Buttons: []layout.FlexChild{
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.closeButton(u, gtx, wt, d, box) }),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if box.run.Running() && !box.closing {
+							return u.BusyButton(gtx, &box.post, "btn:pr-comment", label, true, true)
+						}
+						return u.ChordButton(gtx, &box.post, "btn:pr-comment", label, uiview.SubmitHint(), true)
+					}),
+				},
+			})
 		})
 	})
 }
@@ -1569,7 +1562,7 @@ func (v *PrTabView) stackSuggestion(u *ShipView, gtx layout.Context, wt core.Wor
 	if v.stackWith.Clicked(gtx) && !busy && writes {
 		u.Sink().Push(act)
 	}
-	return u.Box(gtx, theme.BorderLight, theme.Surface, func(gtx layout.Context) layout.Dimensions {
+	return u.prBox(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return kit.SmallIconColour(gtx, u.Icons().Pr, theme.IconInline, theme.PROpen)
@@ -1649,6 +1642,26 @@ func (u *ShipView) newLine(gtx layout.Context) layout.Dimensions {
 			layout.Flexed(1, kit.Hline(theme.Accent)),
 		)
 	})(gtx)
+}
+
+func prMergeSentence(d forge.Detail) string {
+	what := kit.Plural(len(d.Commits), "commit", "commits")
+	who := func(login string) string {
+		if login != "" && login == d.Viewer {
+			return "You"
+		}
+		return login
+	}
+	switch d.PR.State {
+	case "MERGED":
+		if by, _ := mergedBy(d); by != "" {
+			return who(by) + " merged " + what + " into "
+		}
+		return "Merged " + what + " into "
+	case "CLOSED":
+		return who(d.PR.Author) + " wanted to merge " + what + " into "
+	}
+	return PrMergeWords(d.PR.Author, d.Viewer, len(d.Commits))
 }
 
 func PrMergeWords(author, viewer string, commits int) string {

@@ -490,7 +490,7 @@ func (a *applier) engineAgentUp(ag *Agent) {
 	a.noteAgent(ag, EngineNote(*f, ag.CutCommand), "", a.now)
 	cut := ag.Status == Interrupted && ag.CutByEngine != ""
 	if cut && !f.NoTyping {
-		a.resumeInterrupted(ag.ID)
+		a.resumeInterrupted(ag.ID, false)
 		if !slices.Contains(f.WentOn, ag.ID) {
 			f.WentOn = append(f.WentOn, ag.ID)
 		}

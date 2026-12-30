@@ -9,7 +9,6 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
-	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -65,13 +64,13 @@ func (u *UI) RuleMenu(gtx layout.Context, rule review.Rule, rest ...menus.MenuIt
 	}
 	items := []menus.MenuItem{
 		{Id: "rule-head", Label: rule.Label(), Disabled: true},
-		{Id: "rule-fold", Label: codeview.CheckMark(cur.Effect == review.EffectFold) + "Fold", Action: set(review.EffectFold)},
-		{Id: "rule-lower", Label: codeview.CheckMark(cur.Effect == review.EffectLower) + "Lower", Hint: uiview.Signed(points), Action: set(review.EffectLower)},
-		{Id: "rule-off", Label: codeview.CheckMark(cur.Effect == review.EffectOff) + "Off", Action: set(review.EffectOff)},
+		{Id: "rule-fold", Radio: true, Ticked: cur.Effect == review.EffectFold, Label: "Fold", Action: set(review.EffectFold)},
+		{Id: "rule-lower", Radio: true, Ticked: cur.Effect == review.EffectLower, Label: "Lower", Hint: uiview.Signed(points), Action: set(review.EffectLower)},
+		{Id: "rule-off", Radio: true, Ticked: cur.Effect == review.EffectOff, Label: "Off", Action: set(review.EffectOff)},
 		menus.Separator(),
 		{Id: "rule-scope-head", Label: "Apply To", Disabled: true},
-		{Id: "rule-scope-space", Label: codeview.CheckMark(!u.ruleScopeAll) + "This Space (only me)", Action: func() { u.ruleScopeAll = false }},
-		{Id: "rule-scope-all", Label: codeview.CheckMark(u.ruleScopeAll) + "All Spaces", Action: func() { u.ruleScopeAll = true }},
+		{Id: "rule-scope-space", Radio: true, Ticked: !u.ruleScopeAll, Label: "This Space (only me)", Action: func() { u.ruleScopeAll = false }},
+		{Id: "rule-scope-all", Radio: true, Ticked: u.ruleScopeAll, Label: "All Spaces", Action: func() { u.ruleScopeAll = true }},
 		menus.Separator(),
 		{Id: "rule-settings", Label: "Review Rules…", Action: u.OpenReviewSettings},
 	}

@@ -16,7 +16,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
-const LookLabelColumn unit.Dp = 200
+const LookLabelColumn unit.Dp = 232
 
 var LookLine unit.Dp = kit.ControlSmall.Height()
 
@@ -67,8 +67,8 @@ func (u *SettingsView) firstLineInMiddle(gtx layout.Context, f font.Font, size u
 
 const (
 	lookRowPadY unit.Dp = 9
-	lookRowPadX unit.Dp = 14
-	lookRowGap  unit.Dp = 14
+	lookRowPadX unit.Dp = 16
+	lookRowGap  unit.Dp = 16
 )
 
 func LookValueX(gtx layout.Context, w int) int {
@@ -96,9 +96,13 @@ type LookRow struct {
 	Indent   bool
 	Before   layout.Widget
 	Tip      string
+	Fact     bool
 }
 
 func (u *SettingsView) LookRowView(gtx layout.Context, r LookRow) layout.Dimensions {
+	if r.Fact {
+		return u.factView(gtx, r)
+	}
 	ink := theme.Text
 	if r.Grey != "" {
 		ink = theme.TextFaint
@@ -116,7 +120,6 @@ func (u *SettingsView) LookRowView(gtx layout.Context, r LookRow) layout.Dimensi
 		mark := r.Before
 		if r.Caution {
 			mark = func(gtx layout.Context) layout.Dimensions {
-				defer op.Offset(image.Pt(0, gtx.Dp(1))).Push(gtx.Ops).Pop()
 				return u.Caution(gtx, "setting:"+r.ID, kit.CautionSizeSmall)
 			}
 		}
@@ -164,6 +167,9 @@ func (u *SettingsView) LookRowView(gtx layout.Context, r LookRow) layout.Dimensi
 		case r.Line != "":
 			line = u.Area("setting-line:"+r.ID, u.NoteColour(r.Line, theme.TextDim))
 		}
+	}
+	if r.Grey != "" && r.Problem == "" && r.Control == nil && r.Says == "" {
+		r.Control, line = line, nil
 	}
 	return u.Area("setting-row:"+r.ID, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -219,6 +225,13 @@ func (u *SettingsView) LookRowView(gtx layout.Context, r LookRow) layout.Dimensi
 				return u.saysValue(gtx, r, ink, col, inner, labelIn, below(true))
 			}
 			ctrl, ctrlCall, fit := u.fitControl(gtx, r.Control, inner, valueW, word.Size.X)
+			var says layout.Widget
+			if text := lineText(r); fit == fitBeside && r.Word == nil && line != nil && text != "" && ctrl.Size.X > 0 && ctrl.Size.X <= gtx.Dp(switchLike) {
+				room := valueW - ctrl.Size.X - gtx.Dp(switchGap)
+				if u.oneLine(gtx, theme.FontUI, theme.TextSizeNote, text) <= room {
+					says, line = line, nil
+				}
+			}
 			controlLineW := func(wordBeside bool) layout.Widget {
 				return func(gtx layout.Context) layout.Dimensions {
 					return inMiddle(gtx, gtx.Dp(LookLine), func(gtx layout.Context) layout.Dimensions {
@@ -233,6 +246,12 @@ func (u *SettingsView) LookRowView(gtx layout.Context, r LookRow) layout.Dimensi
 								}
 								wordCall.Add(gtx.Ops)
 								return word
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								if says == nil {
+									return layout.Dimensions{}
+								}
+								return layout.Inset{Left: switchGap}.Layout(gtx, says)
 							}),
 						)
 					})
@@ -270,6 +289,29 @@ func (u *SettingsView) LookRowView(gtx layout.Context, r LookRow) layout.Dimensi
 			)
 		})
 	})(gtx)
+}
+
+const (
+	switchLike unit.Dp = 36
+	switchGap  unit.Dp = 12
+)
+
+func lineText(r LookRow) string {
+	if r.LineW != nil {
+		return ""
+	}
+	return kit.CmpOr(r.Problem, kit.CmpOr(r.Grey, r.Line))
+}
+
+func (u *SettingsView) oneLine(gtx layout.Context, f font.Font, size unit.Sp, text string) int {
+	m := op.Record(gtx.Ops)
+	g := gtx
+	g.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
+	l := u.Label(f, size, theme.Text, text)
+	l.MaxLines = 1
+	w := l.Layout(g).Size.X
+	m.Stop()
+	return w
 }
 
 func (u *SettingsView) wordWiderThan(gtx layout.Context, f font.Font, size unit.Sp, r LookRow, room int) bool {
@@ -434,6 +476,10 @@ func wellOf(wells []int, i int) wellPart {
 }
 
 func InWell(gtx layout.Context, part wellPart, w layout.Widget) layout.Dimensions {
+	return inWell(gtx, part, true, w)
+}
+
+func inWell(gtx layout.Context, part wellPart, haired bool, w layout.Widget) layout.Dimensions {
 	if part == notInWell {
 		return w(gtx)
 	}
@@ -451,7 +497,7 @@ func InWell(gtx layout.Context, part wellPart, w layout.Widget) layout.Dimension
 	}
 	wellFill, hair, hairEnd := kit.GroupFill(), kit.GroupHair(), size.X-gtx.Dp(lookRowPadX)
 	paint.FillShape(gtx.Ops, wellFill, rr.Op(gtx.Ops))
-	if part == wellMiddle || part == wellLast {
+	if haired && (part == wellMiddle || part == wellLast) {
 		x := gtx.Dp(lookRowPadX)
 		kit.FillRectAt(gtx, image.Rect(x, 0, hairEnd, max(gtx.Dp(1), 1)), hair)
 	}
@@ -460,7 +506,7 @@ func InWell(gtx layout.Context, part wellPart, w layout.Widget) layout.Dimension
 }
 
 func (u *SettingsView) lookHeading(label, title string, right layout.Widget) layout.Widget {
-	return u.heading(label, title, right, theme.TextSizeNote, theme.TextDim)
+	return u.heading(label, title, right, theme.TextSize, theme.Text)
 }
 
 func (u *SettingsView) stressedHeading(label, title string, right layout.Widget) layout.Widget {
@@ -468,7 +514,7 @@ func (u *SettingsView) stressedHeading(label, title string, right layout.Widget)
 }
 
 func (u *SettingsView) ledHeading(label, title, lead string, right layout.Widget) layout.Widget {
-	head := u.headingUnder(label, title, right, theme.TextSizeNote, theme.TextDim, 2)
+	head := u.headingUnder(label, title, right, theme.TextSize, theme.Text, 2)
 	return func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(head),

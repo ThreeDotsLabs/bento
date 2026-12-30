@@ -16,6 +16,7 @@ type AgentRow struct {
 	Shells            int    `json:"shells,omitempty"`
 	Queued            int    `json:"queued,omitempty"`
 	Held              bool   `json:"queued_held,omitempty"`
+	Kept              int    `json:"kept,omitempty"`
 	RemoteEnvironment string `json:"remote_environment,omitempty"`
 	RemoteLinkDown    bool   `json:"remote_link_down,omitempty"`
 	NotReached        string `json:"not_reached,omitempty"`
@@ -42,11 +43,11 @@ func (s *State) withoutAsks() *State {
 
 func (s *State) RowOf(ag *Agent, now time.Time, shown Status, under RowUnder) AgentRow {
 	sp, wt, _ := s.worktreeOfAgent(ag)
-	row := AgentRow{Status: shown.String(), Title: s.RowTitle(ag), Space: sp.Name, Branch: AgentBranch(wt), Shells: ag.Shells, Queued: len(ag.Outbox)}
+	row := AgentRow{Status: shown.String(), Title: s.RowTitle(ag), Space: sp.Name, Branch: AgentBranch(wt), Shells: ag.Shells, Queued: len(ag.waiting())}
 	if SubagentsShown(*ag, shown) {
 		row.Subagents = ag.Subagents
 	}
-	row.Held = row.Queued > 0 && ag.Held()
+	row.Held, row.Kept = row.Queued > 0 && ag.Held(), len(ag.Outbox)-row.Queued
 	if h, down, ok := s.AgentRemEnvOf(ag); ok {
 		row.RemoteEnvironment, row.RemoteLinkDown = h.Name, down
 		if f, ok := s.NotReached(ag); ok {
@@ -91,6 +92,7 @@ const (
 	UnderHold
 	UnderFrom
 	UnderTrouble
+	UnderStuck
 )
 
 type Said struct{ Verdict, Line string }
@@ -119,6 +121,9 @@ func (s *State) UnderOf(ag *Agent, now time.Time, shown Status, said Said, accou
 		if w := s.WaitingFor(ag); w.Kind != WaitNone {
 			return RowUnder{Kind: UnderWait, Wait: w, Word: WaitingWord(w), Text: w.Detail}
 		}
+	}
+	if words := s.StuckWords(ag); words != "" {
+		return RowUnder{Kind: UnderStuck, Word: words}
 	}
 	if text := s.HoldUnder(ag); text != "" {
 		return RowUnder{Kind: UnderHold, Text: text}

@@ -9,9 +9,18 @@ import (
 
 func ParseFile(src string) []Block {
 	all := []byte(src)
+	front, body := cutFrontMatter(all)
+	if front == nil {
+		return parse(all, false)
+	}
+	doc := md.Parser().Parse(text.NewReader(body))
+	return append([]Block{*front}, blocks(doc, body, newLines(body), front.To+1, nil)...)
+}
+
+func cutFrontMatter(all []byte) (*Block, []byte) {
 	n, lang := frontMatterOf(all)
 	if n == 0 {
-		return parse(all, false)
+		return nil, all
 	}
 	body := bytes.Clone(all)
 	for i := range n {
@@ -23,14 +32,11 @@ func ParseFile(src string) []Block {
 	if all[n-1] != '\n' {
 		end++
 	}
-	doc := md.Parser().Parse(text.NewReader(body))
-	out := blocks(doc, body, newLines(body), end+1)
 	lines := strings.Split(string(all[:n]), "\n")[:end]
 	for i, l := range lines {
 		lines[i] = strings.TrimRight(l, "\r")
 	}
-	front := Block{Kind: Code, Front: true, Lang: lang, Text: strings.Join(lines, "\n"), From: 1, To: end, TextLine: 1}
-	return append([]Block{front}, out...)
+	return &Block{Kind: Code, Front: true, Lang: lang, Text: strings.Join(lines, "\n"), From: 1, To: end, TextLine: 1}, body
 }
 
 func frontMatterOf(src []byte) (int, string) {

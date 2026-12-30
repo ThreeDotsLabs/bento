@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +26,29 @@ func InProcess(onEvent func(), now func() time.Time) *Receiver {
 	n := inProcessCount.Add(1)
 	addr := fmt.Sprintf("127.0.0.1:%d", 1+(n-1)%1000)
 	return &Receiver{inAddr: addr, onEvent: onEvent, now: now, hooks: map[string]core.ID{}, tools: map[string]core.ID{}, panes: map[core.ID]Tokens{}, boots: map[string]boot{}}
+}
+
+func Heard(kind core.AgentKind, message []byte) (heard []Event) {
+	switch kind {
+	case core.AgentClaude:
+		var hook struct {
+			Name string `json:"hook_event_name"`
+		}
+		if json.Unmarshal(message, &hook) != nil {
+			return nil
+		}
+		if ev, err := ParseHook(hook.Name, message); err == nil {
+			heard = append(heard, ev)
+		}
+	case core.AgentCodex:
+		var msg codexRPC
+		if json.Unmarshal(message, &msg) != nil {
+			return nil
+		}
+		b := &CodexBackend{onEvent: func(ev Event) { heard = append(heard, ev) }}
+		b.observe(msg)
+	}
+	return heard
 }
 
 func (r *Receiver) Transport() http.RoundTripper { return inProcessTransport{r} }

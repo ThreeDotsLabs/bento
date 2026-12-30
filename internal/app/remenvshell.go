@@ -228,6 +228,9 @@ func (a *App) startRemEnvContainerShell(paneID core.ID, h core.RemEnv, wt core.W
 			fmt.Fprintf(tty, "A claude typed here can't reach its account yet: %s\r\n", noAccount)
 		}
 		run.enter(stepContainer, "")
+		if err := a.onLoop(ctx, func() { a.recordStart(paneID, sandbox.RemEnvPlace(envIn.sb), false) }); err != nil {
+			return "", err
+		}
 		started := run.call("start", "starting the container")
 		id, err := api.StartAgent(ctx, start)
 		started(err)
@@ -326,7 +329,7 @@ func (a *App) remEnvShellStarted(paneID core.ID, run *remEnvRun, under semver.Ve
 		} else {
 			problem := err.Error()
 			if errors.Is(err, errStartCancelled) {
-				problem = "You cancelled the start."
+				problem = core.StartCancelledWords
 			}
 			var unreached serverUnreached
 			if errors.As(err, &unreached) {

@@ -137,7 +137,7 @@ func (s *State) StayedRowHover(wtID ID) string {
 				names = append(names, cmpOr(s.AgentTitleOfPane(f.PaneID), f.Agent))
 			}
 		}
-		parts = append(parts, andList(names)+" stayed on "+place)
+		parts = append(parts, namesUpTo(names, sentenceNames)+" stayed on "+place)
 	}
 	return strings.Join(parts, "; ") + " when " + in[0].Name + " moved to " + in[0].To
 }

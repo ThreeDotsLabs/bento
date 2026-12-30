@@ -1,6 +1,9 @@
 package core
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 const StarRepo = "ThreeDotsLabs/bento"
 
@@ -133,6 +136,14 @@ func (UnstarRequested) isEvent()   {}
 func (StarAskShown) isEvent()      {}
 func (StarAnsweredEvent) isEvent() {}
 
+func (a *applier) starAskAnswered() {
+	a.s.StarOffer = nil
+	if slices.ContainsFunc(a.s.Notices, func(n Notice) bool { return n.Suggestion == SuggestStarAsk }) {
+		a.markSuggestion(SuggestStarAsk, func(m *SuggestionMark) { m.Acted = a.now })
+		a.dropSuggestionNotice(SuggestStarAsk)
+	}
+}
+
 func (a *applier) applyStarAsk(cmd Command) error {
 	ask := &a.s.Settings.StarAsk
 	switch c := cmd.(type) {
@@ -141,12 +152,13 @@ func (a *applier) applyStarAsk(cmd Command) error {
 	case OfferStarAsk:
 		n := c.Notice
 		n.Kind = StarAskKind
+		n.Suggestion = SuggestStarAsk
 		a.s.StarOffer = &n
 		a.s.StarOfferDay = starDay(a.now)
 	case ShowStarAsk:
 		offer := a.s.StarOffer
 		a.s.StarOffer = nil
-		if offer == nil || a.s.StarOfferDay != starDay(a.now) || !ask.Due(a.now) {
+		if offer == nil || a.s.StarOfferDay != starDay(a.now) || !ask.Due(a.now) || !a.s.SuggestionMayShow(SuggestStarAsk) {
 			return nil
 		}
 		ask.Asked = append(ask.Asked, a.now)
@@ -159,16 +171,19 @@ func (a *applier) applyStarAsk(cmd Command) error {
 	case UnstarBento:
 		a.emit(UnstarRequested{})
 	case StarAnswered:
+		a.starAskAnswered()
 		ask.Answer, ask.AnsweredAt = c.Answer, a.now
 		a.emit(SettingsChanged{})
 		a.emit(StarAnsweredEvent{c.Answer})
 	case OpenStarPage:
+		a.starAskAnswered()
 		ask.Answer, ask.AnsweredAt = StarAnswerOpened, a.now
 		a.emit(SettingsChanged{})
 		a.emit(StarAnsweredEvent{StarAnswerOpened})
 		a.emit(OpenURLRequested{StarRepoURL})
 	case SetStarAskOff:
 		ask.Off = c.Off
+		a.ownSwitchMoved(SuggestStarAsk)
 		if !c.Off && ask.Answer == StarAnswerNo {
 			ask.Answer = StarAnswerNone
 		}

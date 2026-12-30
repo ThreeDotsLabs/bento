@@ -85,9 +85,9 @@ func engineLine(u *WindowView, gtx layout.Context, st *engineLineState, l core.E
 		case l.Busy:
 			return u.Spinner(theme.TextDim)(gtx)
 		case l.Amber:
-			return u.WarningTriangle(gtx, gtx.Dp(theme.Dot))
+			return u.FailMark(gtx, gtx.Dp(theme.Dot))
 		case l.WentOn:
-			return u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.StatusColor(core.Done), "✓").Layout(gtx)
+			return kit.SmallIconColour(gtx, u.Icons().CheckOK, theme.Dot, theme.StatusColor(core.Done))
 		case l.Silent:
 			return u.DotWidget(core.Interrupted, false)(gtx)
 		}

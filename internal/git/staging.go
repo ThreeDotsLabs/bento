@@ -445,15 +445,23 @@ func (r *repo) SetHeadDetached(ctx context.Context, at Oid, reason string) error
 }
 
 func (r *repo) SetHeadBranch(ctx context.Context, branch, reason string) error {
-	if !validBranchName(branch) {
+	if !ValidBranchName(branch) {
 		return fmt.Errorf("%q is no branch name", branch)
 	}
 	_, err := r.read(ctx, "symbolic-ref", "-m", reason, "HEAD", "refs/heads/"+branch)
 	return err
 }
 
-func validBranchName(name string) bool {
-	return name != "" && !strings.HasPrefix(name, "-") && !strings.Contains(name, "..") && !strings.ContainsAny(name, " ~^:?*[\\\x00")
+func ValidBranchName(name string) bool {
+	if name == "" || name == "@" || strings.HasPrefix(name, "-") || strings.HasSuffix(name, ".") || strings.Contains(name, "..") || strings.Contains(name, "@{") {
+		return false
+	}
+	for part := range strings.SplitSeq(name, "/") {
+		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return !strings.ContainsFunc(name, func(r rune) bool { return r <= ' ' || r == 0x7f || strings.ContainsRune("~^:?*[\\", r) })
 }
 
 func (r *repo) UpdateRef(ctx context.Context, ref Ref, to, from Oid, reason string) error {

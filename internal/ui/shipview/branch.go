@@ -23,13 +23,38 @@ const (
 	baseFieldMin   unit.Dp = 72
 )
 
+const (
+	baseAutomatic = "automatic"
+	baseLocalOnly = "local only"
+	baseOrigin    = "origin/"
+	baseSep       = " · "
+)
+
 func (v *PullsView) updateBase(u *ShipView, gtx layout.Context, wt core.Worktree, info gitdiff.BranchInfo) {
 	v.Base.Ed.SingleLine, v.Base.Ed.Submit = true, true
 	v.Base.ListWidth = baseListWidth
 	u.TextField(&v.Base.Ed, v.Area())
-	if bases := u.Branches().BranchBases(wt.ID); !sameSlice(bases, v.baseFrom) || v.baseFor != info.Default+"\x00"+wt.Branch {
-		v.Base.Options, v.baseFrom, v.baseFor = baseOptions(info.Default, wt.Branch, bases), bases, info.Default+"\x00"+wt.Branch
+	from := baseList{def: info.Default, branch: wt.Branch, local: info.HasLocal, origin: info.HasOrigin}
+	if bases := u.Branches().BranchBases(wt.ID); !sameSlice(bases, v.baseFrom) || v.baseFor != from {
+		v.Base.Options, v.baseFrom, v.baseFor = baseOptions(info, wt.Branch, bases), bases, from
 	}
+	if v.Base.Render == nil {
+		v.Base.Render = func(gtx layout.Context, _ int, option string, _ bool) layout.Dimensions {
+			return u.baseRow(gtx, option, v.baseSays.took)
+		}
+	}
+	if of := (baseOf{base: info.Base, def: info.Default, ref: info.Point.Ref, local: info.Local, isBase: info.IsBase}); of != v.baseSays.of {
+		v.baseSays = baseWords{of: of}
+		v.baseSays.text, v.baseSays.tail, v.baseSays.value = baseField(info)
+		if !info.Local && info.Point.Ref != "" && info.Base == info.Default {
+			v.baseSays.took = "origin"
+			if info.Point.IsLocal() {
+				v.baseSays.took = "local"
+			}
+		}
+	}
+	text := v.baseSays.text
+	v.Base.Tail, v.Base.Value = v.baseSays.tail, v.baseSays.value
 	if !gtx.Enabled() {
 		return
 	}
@@ -41,51 +66,119 @@ func (v *PullsView) updateBase(u *ShipView, gtx layout.Context, wt core.Worktree
 	}
 	if submit || v.Base.Picked {
 		typed := strings.TrimSpace(v.Base.Ed.Text())
-		base := typed
-		if base == info.Default {
-			base = ""
+		now := info.Base
+		if now == info.Default {
+			now = ""
 		}
-		if typed != info.Base {
-			u.Sink().Push(core.SetBranchBase{WorktreeID: wt.ID, Base: base})
+		if base, local := basePicked(info, typed); typed != text && (base != now || local != info.Local) {
+			u.Sink().Push(core.SetBranchBase{WorktreeID: wt.ID, Base: base, Local: local})
 		}
 		gtx.Execute(key.FocusCmd{})
 		focused = false
 	}
-	if !focused && v.Base.Ed.Text() != info.Base {
-		v.Base.SetText(info.Base)
+	if !focused && v.Base.Ed.Text() != text {
+		v.Base.SetText(text)
 		v.Base.Ed.SetCaret(0, 0)
 	}
 }
 
-func baseOptions(def, branch string, bases []string) []string {
-	out := make([]string, 0, len(bases)+1)
-	if def != "" && def != branch {
-		out = append(out, def)
+type baseList struct {
+	def, branch   string
+	local, origin bool
+}
+
+type (
+	baseOf struct {
+		base, def, ref string
+		local, isBase  bool
+	}
+	baseWords struct {
+		of                      baseOf
+		text, tail, value, took string
+	}
+)
+
+func basePicked(info gitdiff.BranchInfo, typed string) (base string, local bool) {
+	name, how, _ := strings.Cut(typed, baseSep)
+	switch {
+	case name != info.Default:
+		return typed, false
+	case how == baseLocalOnly:
+		return "", true
+	}
+	return "", false
+}
+
+func baseField(info gitdiff.BranchInfo) (text, tail, value string) {
+	switch {
+	case info.Local:
+		return info.Base, baseLocalOnly, info.Base + baseSep + baseLocalOnly
+	case info.Base != info.Default:
+		return info.Base, "", info.Base
+	case info.IsBase && info.Point.Ref != "":
+		return info.Point.Name(), "", info.Base + baseSep + baseAutomatic
+	case info.IsBase || info.Point.Ref == "":
+		return info.Base, "", info.Base + baseSep + baseAutomatic
+	case info.Point.IsLocal():
+		return info.Base, "local", info.Base + baseSep + baseAutomatic
+	}
+	return info.Base, "origin", info.Base + baseSep + baseAutomatic
+}
+
+func baseOptions(info gitdiff.BranchInfo, branch string, bases []string) []string {
+	out := make([]string, 0, len(bases)+3)
+	def := info.Default
+	if def != "" {
+		out = append(out, def+baseSep+baseAutomatic)
+		if def != branch {
+			if info.HasLocal {
+				out = append(out, def+baseSep+baseLocalOnly)
+			}
+			if info.HasOrigin {
+				out = append(out, baseOrigin+def)
+			}
+		}
 	}
 	for _, b := range bases {
-		if b != branch && b != def {
+		if b != branch && b != def && b != baseOrigin+def {
 			out = append(out, b)
 		}
 	}
 	return out
 }
 
+func (u *ShipView) baseRow(gtx layout.Context, option, took string) layout.Dimensions {
+	name, how, _ := strings.Cut(option, baseSep)
+	return layout.Inset{Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+			layout.Rigid(u.Label(theme.FontMono, theme.TextSize, theme.Text, name).Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if how == "" {
+					return layout.Dimensions{}
+				}
+				return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, baseSep+how).Layout(gtx)
+			}),
+			layout.Flexed(1, layout.Spacer{}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if how != baseAutomatic || took == "" {
+					return layout.Dimensions{}
+				}
+				return u.Area("base-took:"+took, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, took).Layout)(gtx)
+			}),
+		)
+	})
+}
+
 func sameSlice(a, b []string) bool {
 	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
 }
 
-func (v *PullsView) branchHeader(u *ShipView, gtx layout.Context, wt core.Worktree, info gitdiff.BranchInfo) layout.Dimensions {
-	state := "not pushed"
-	switch {
-	case info.Pushed:
-		state = "pushed"
-	case info.OnRemote:
-		state = "pushed, behind"
+func (v *PullsView) branchHeader(u *ShipView, gtx layout.Context, wt core.Worktree, info gitdiff.BranchInfo, list core.BranchList) layout.Dimensions {
+	merged := ""
+	if pr, ok := u.MergedPR(wt.ID); ok {
+		merged = fmt.Sprintf("Merged via %s · ", u.WordsOf(wt.ID).Ref(pr.Number))
 	}
-	summary := fmt.Sprintf("%s · %s", kit.Plural(info.Commits, "commit", "commits"), kit.Plural(info.Files, "file", "files"))
-	if merged, ok := u.MergedPR(wt.ID); ok {
-		summary = fmt.Sprintf("Merged via %s · %s", u.WordsOf(wt.ID).Ref(merged.Number), summary)
-	}
+	texts, tally := headSummary(info, list, merged)
 	v.updateBase(u, gtx, wt, info)
 	name := wt.Branch
 	if name == "" || name == "HEAD" {
@@ -96,12 +189,12 @@ func (v *PullsView) branchHeader(u *ShipView, gtx layout.Context, wt core.Worktr
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.branchLine(u, gtx, name) }),
 			kit.Vspace(theme.PadSmall),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if info.Err != "" || info.IsBase {
+				if info.Err != "" || len(texts) == 0 {
 					return layout.Dimensions{}
 				}
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, summary+" · "+state)
+						l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, u.FitText(gtx, gtx.Constraints.Max.X, texts...))
 						l.MaxLines = 1
 						return u.Area("branch:summary", l.Layout)(gtx)
 					}),
@@ -118,7 +211,12 @@ func (v *PullsView) branchHeader(u *ShipView, gtx layout.Context, wt core.Worktr
 						})
 					}),
 					kit.Hspace(theme.PadSmall),
-					layout.Rigid(u.Stats(info.Added, info.Deleted)),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if tally == nil {
+							return layout.Dimensions{}
+						}
+						return u.Stats(tally.Added, tally.Deleted)(gtx)
+					}),
 				)
 			}),
 		)
@@ -132,6 +230,7 @@ func (v *PullsView) branchLine(u *ShipView, gtx layout.Context, name string) lay
 	base := func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(baseFieldWidth))
 		gtx.Constraints.Min.X = 0
+		v.Base.HintWords = true
 		return u.ComboBar("branch-base", &v.Base, "Branch to compare with")(gtx)
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -156,40 +255,6 @@ func (v *PullsView) branchLine(u *ShipView, gtx layout.Context, name string) lay
 				}),
 				layout.Rigid(words),
 				layout.Flexed(1, base),
-			)
-		}),
-	)
-}
-
-func (v *PullsView) uncommittedNote(u *ShipView, gtx layout.Context, wt core.Worktree) layout.Dimensions {
-	if u.Changes() == nil {
-		return layout.Dimensions{}
-	}
-	ch, ok := u.Changes().Changes(wt.ID)
-	if !ok || len(ch.Files) == 0 {
-		return layout.Dimensions{}
-	}
-	if v.seeCommit.Clicked(gtx) {
-		u.ShowToolWindow(uiview.TwCommit)
-	}
-	text := fmt.Sprintf("%s not included.", kit.Plural(len(ch.Files), "uncommitted file is", "uncommitted files are"))
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return kit.SmallIconColour(gtx, u.Icons().Info, 13, theme.TextFaint)
-			})
-		}),
-		kit.Hspace(theme.PadSmall),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text)
-					l.MaxLines = 0
-					return u.Area("branch:uncommitted", l.Layout)(gtx)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.Link(gtx, &v.seeCommit, "branch:see-commit", "Show them in Commit")
-				}),
 			)
 		}),
 	)

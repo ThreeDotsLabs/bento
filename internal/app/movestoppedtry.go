@@ -71,7 +71,7 @@ func triedHolds(ctx context.Context, there git.Repo, b string, t core.StoppedTry
 	case string(got[ref]) != t.Head:
 		return "it has a commit since"
 	case !owns(t.Head):
-		return "it has a commit the agent's branch lacks"
+		return "it has a commit not on the agent's branch"
 	}
 	return ""
 }

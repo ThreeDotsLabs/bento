@@ -48,3 +48,22 @@ func AgentMetricsWords(ag core.Agent) string {
 	}
 	return strings.Join(parts, " · ")
 }
+
+type Fact struct{ Name, Value, ID string }
+
+func AgentMetricsFacts(ag core.Agent) []Fact {
+	var out []Fact
+	if words := AgentModelWords(ag); words != "" {
+		out = append(out, Fact{Name: "Model", Value: strings.ReplaceAll(words, " · ", ", ")})
+	}
+	if ag.CostKnown || ag.Cost > 0 {
+		cost := fmt.Sprintf("$%.2f at list price", ag.Cost)
+		if ag.APIDuration > 0 {
+			cost += ", " + core.FormatDuration(ag.APIDuration) + " of API time"
+		}
+		out = append(out, Fact{Name: "Session cost", Value: cost})
+	} else if ag.APIDuration > 0 {
+		out = append(out, Fact{Name: "API time", Value: core.FormatDuration(ag.APIDuration)})
+	}
+	return out
+}

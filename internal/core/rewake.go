@@ -117,7 +117,7 @@ func (ag Agent) ResumeWaits() bool {
 }
 
 func (a *applier) typeWake(ag *Agent, words string) {
-	ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: WakeLine(words), ByOthers: true, Created: a.now})
+	ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: WakeLine(words), ByOthers: true, Bentos: true, Created: a.now})
 	a.emit(OutboxChanged{ag.ID})
 }
 

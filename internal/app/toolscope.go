@@ -276,7 +276,7 @@ func (a *App) stillInScope(sc toolScope, it core.ApprovalItem) error {
 		if a.outsideItsSpace(sc, sp.ID) {
 			return a.canWrite(sc, wt)
 		}
-	case core.KindCommit, core.KindPush, core.KindOpenPR:
+	case core.KindNewBranch, core.KindCommit, core.KindPush, core.KindOpenPR:
 		if id := p[core.GitParamWorktree]; id != "" {
 			sp, wt, ok := a.worktreeOf(core.ID(id))
 			if !ok || !sc.sees(sp.ID) {

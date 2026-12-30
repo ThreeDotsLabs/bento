@@ -23,6 +23,7 @@ type Recorder struct {
 	dirty                           bool
 	ever                            *reportpb.Onboarding
 	demo                            time.Duration
+	timesPullRequest                bool
 	id                              []byte
 	launch                          uint64
 	part                            uint32
@@ -198,10 +199,28 @@ func (r *Recorder) AgentTurnFinished() {
 	if r.c == nil || r.ever == nil || r.ever.SecondsToFirstWorkingAgent != nil {
 		return
 	}
-	took := max(r.cfg.Now().Sub(r.first)-r.demo, 0)
-	r.ever.SecondsToFirstWorkingAgent = proto.Uint32(uint32(took / time.Second))
+	r.ever.SecondsToFirstWorkingAgent = r.sinceFirst()
 	r.c.onboarding.SecondsToFirstWorkingAgent = r.ever.SecondsToFirstWorkingAgent
 	r.onboardingDone, r.dirty = true, true
+}
+
+func (r *Recorder) PullRequestOpened() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.c == nil || r.ever == nil || !r.timesPullRequest || r.ever.SecondsToFirstPullRequest != nil {
+		return
+	}
+	r.ever.SecondsToFirstPullRequest = r.sinceFirst()
+	r.c.onboarding.SecondsToFirstPullRequest = r.ever.SecondsToFirstPullRequest
+	r.dirty = true
+}
+
+func (r *Recorder) sinceFirst() *uint32 {
+	took := max(r.cfg.Now().Sub(r.first)-r.demo, 0)
+	return proto.Uint32(uint32(took / time.Second))
 }
 
 func (r *Recorder) Bug() {

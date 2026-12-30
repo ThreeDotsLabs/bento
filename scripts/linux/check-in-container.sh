@@ -97,6 +97,10 @@ case "$ID ${ID_LIKE:-}" in
 	net dnf install -y --setopt=install_weak_deps=False xorg-x11-server-Xvfb mesa-dri-drivers
 	;;
 *suse*)
+	# zypper skips a repository whose mirror times out and then says a
+	# library it would bring is missing: refresh first, so a mirror that
+	# doesn't answer is retried and named as such.
+	net zypper --non-interactive --gpg-auto-import-keys refresh
 	net zypper --non-interactive --no-gpg-checks install --no-recommends --allow-unsigned-rpm "/dist/bento-linux-$arch.rpm"
 	works rpm
 	net zypper --non-interactive install --no-recommends xorg-x11-server-Xvfb Mesa-dri

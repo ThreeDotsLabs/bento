@@ -506,6 +506,15 @@ func (v SandboxVMSettings) check() error {
 	return nil
 }
 
+const EditsAndCommandsKey = "sandbox.edits-and-commands"
+
+type EditsMode string
+
+const (
+	EditsAsk   EditsMode = ""
+	EditsAllow EditsMode = "allow"
+)
+
 type Sandbox struct {
 	Type           SandboxType           `json:"type,omitempty"`
 	Preset         string                `json:"preset,omitempty"`
@@ -521,6 +530,7 @@ type Sandbox struct {
 	Secrets        []Secret              `json:"secrets,omitempty"`
 	Docker         DockerAccess          `json:"docker,omitempty"`
 	AllowSudo      bool                  `json:"allowSudo,omitempty"`
+	Edits          EditsMode             `json:"edits,omitempty"`
 	Tools          ToolsScope            `json:"tools,omitempty"`
 	OtherSpaces    OtherSpaces           `json:"otherSpaces,omitzero"`
 	Image          SandboxImage          `json:"image,omitzero"`
@@ -1069,6 +1079,7 @@ type SetSpaceSandbox struct {
 	Sandbox  Sandbox
 	FromFile bool
 	Project  bool
+	back     bool
 }
 
 type LoosenSpaceNetwork struct {
@@ -1207,6 +1218,8 @@ type SpaceSandboxChanged struct {
 	SpaceID           ID
 	FromFile, Project bool
 	Was               Sandbox
+	Back              bool
+	AllowInFile       bool
 }
 
 type SandboxSettingsChanged struct{}
@@ -1253,6 +1266,10 @@ func (SandboxServiceRestartRequested) isEvent() {}
 
 func validSandboxType(t SandboxType) bool { return slices.Contains(SandboxTypes, t) }
 
+func (sb Sandbox) AllowEndsIn(next SandboxType) bool {
+	return sb.Edits == EditsAllow && sb.Type != next
+}
+
 func (a *applier) applySandbox(cmd Command) error {
 	switch c := cmd.(type) {
 	case SetSpaceSandbox:
@@ -1265,10 +1282,14 @@ func (a *applier) applySandbox(cmd Command) error {
 		}
 		was := sp.Sandbox
 		sp.Sandbox = c.Sandbox
+		inFile := sp.AllowGiven != nil && sp.AllowGiven.Ended && c.Sandbox.Edits == EditsAllow
+		if !c.FromFile {
+			sp.allowSet(was)
+		}
 		if !sp.Sandbox.AgentsWriteGitConfig() {
 			sp.StartHooks = nil
 		}
-		a.emit(SpaceSandboxChanged{SpaceID: sp.ID, FromFile: c.FromFile, Project: c.Project, Was: was})
+		a.emit(SpaceSandboxChanged{SpaceID: sp.ID, FromFile: c.FromFile, Project: c.Project, Was: was, Back: c.back, AllowInFile: inFile})
 		return nil
 	case LoosenSpaceNetwork:
 		sp := a.s.space(c.SpaceID)
@@ -1445,7 +1466,7 @@ func (a *applier) applySandbox(cmd Command) error {
 		default:
 			return ValidationError{"no sandbox is starting in this pane"}
 		}
-		p.Sandbox.Phase, p.Sandbox.Problem, p.Sandbox.Pending = PhaseBlocked, "You cancelled the start.", nil
+		p.Sandbox.Phase, p.Sandbox.Problem, p.Sandbox.Pending = PhaseBlocked, StartCancelledWords, nil
 		if ag := a.s.agentByPane(c.PaneID); ag != nil && ag.WakeDraft.Send {
 			ag.WakeDraft.Send = false
 		}

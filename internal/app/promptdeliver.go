@@ -45,8 +45,10 @@ func (a *App) asTheAgentReads(s *session, images []core.PromptImage) []core.Prom
 
 func (a *App) typeItem(s *session, ag core.Agent, item core.OutboxItem, text string) {
 	s.typing = true
+	early := earlyWords(ag, text)
 	wait := a.awaitPromptHook(s, ag, text, atPrompt(ag))
 	run := s.run
+	a.apply(a.now(), core.OutboxWriting{AgentID: ag.ID, ItemID: item.ID})
 	a.background(func() {
 		images := a.asTheAgentReads(s, item.Images)
 		got, err := run.Prompt(context.Background(), agents.Prompt{Text: text, Images: images})
@@ -59,6 +61,11 @@ func (a *App) typeItem(s *session, ag core.Agent, item core.OutboxItem, text str
 			now := a.now()
 			if err != nil {
 				a.promptNotTyped(s, wait)
+				unwritten := item.ID
+				if len(item.Images) > 0 {
+					unwritten = ""
+				}
+				a.apply(now, core.OutboxNotSent{AgentID: ag.ID, Unwritten: unwritten})
 				if len(item.Images) > 0 {
 					s.codexFailed = item.ID
 				}
@@ -68,12 +75,19 @@ func (a *App) typeItem(s *session, ag core.Agent, item core.OutboxItem, text str
 			a.imagesUnsure(now, s, ag, got.MissedImages, images)
 			a.promptTyped(s, wait, typed)
 			a.Notify.Hurry(now, ag.ID)
-			a.apply(now, core.OutboxDelivered{AgentID: ag.ID, ItemIDs: []core.ID{item.ID}})
+			a.apply(now, core.OutboxDelivered{AgentID: ag.ID, ItemIDs: []core.ID{item.ID}, Early: early})
 			a.deliverOutbox(now, ag.ID)
 		}
 		s.typedResult.Store(&settle)
 		a.post(func() { a.settleTyped(s) })
 	})
+}
+
+func earlyWords(ag core.Agent, text string) string {
+	if ag.Ready || strings.HasPrefix(strings.TrimSpace(text), "/") {
+		return ""
+	}
+	return strings.TrimSpace(text)
 }
 
 func (a *App) settleTyped(s *session) {

@@ -1,13 +1,10 @@
 package ui
 
 import (
-	"image"
 	"time"
 
 	"gioui.org/font"
 	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
 	"gioui.org/unit"
 
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
@@ -36,7 +33,7 @@ func (u *UI) noticeWords(n core.Notice, label, shown, all string, face font.Font
 const noticeSaidLines = 6
 
 func (u *UI) noticeSaid(n core.Notice, label, by, line string) layout.Widget {
-	return u.noticeWordsBy(n, label, by, line, line, theme.FontMono, theme.TextSizeMono, noticeSaidLines)
+	return u.noticeWordsBy(n, label, by, line, line, theme.FontMono, theme.TextSizeNote, noticeSaidLines)
 }
 
 func (u *UI) noticeWordsBy(n core.Notice, label, by, shown, all string, face font.Font, size unit.Sp, lines int) layout.Widget {
@@ -61,7 +58,7 @@ func (u *UI) noticeWordsBy(n core.Notice, label, by, shown, all string, face fon
 		}
 		if !b.WordsOpen {
 			l := u.Label(face, size, theme.TextDim, shown)
-			l.MaxLines = lines
+			l.MaxLines, l.LineHeightScale = lines, theme.Leading
 			if by != "" {
 				l = u.SaidLine(shown, lines)
 			}
@@ -85,57 +82,35 @@ func (u *UI) noticeWordsBy(n core.Notice, label, by, shown, all string, face fon
 			)
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if by == "" {
-					return layout.Dimensions{}
-				}
-				return layout.Inset{Bottom: 4}.Layout(gtx, u.SaidLabel(by).Layout)
-			}),
 			layout.Rigid(kit.LabelledBox(label, func(gtx layout.Context) layout.Dimensions {
-				return u.noticeWordsBox(gtx, n, b, shown, face, size)
+				return u.noticeWordsBox(gtx, n, b, by, shown, face, size)
 			})),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return toggle(gtx, "Show Less") }),
 		)
 	}
 }
 
-func (u *UI) noticeWordsBox(gtx layout.Context, n core.Notice, b *shipview.NoticeButtons, text string, face font.Font, size unit.Sp) layout.Dimensions {
+func (u *UI) noticeWordsBox(gtx layout.Context, n core.Notice, b *shipview.NoticeButtons, by, text string, face font.Font, size unit.Sp) layout.Dimensions {
 	id := string(n.ID)
-	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, u.noticeBoxMax)
-	copyWords := "Copy"
-	if !b.CopiedAt.IsZero() && gtx.Now.Sub(b.CopiedAt) < copiedFor {
-		copyWords = "Copied"
+	copied := !b.CopiedAt.IsZero() && gtx.Now.Sub(b.CopiedAt) < copiedFor
+	if copied {
 		u.WakeAt(b.CopiedAt.Add(copiedFor))
 	}
-	m := op.Record(gtx.Ops)
-	inner := layout.Inset{Top: 4, Bottom: 6, Left: 8, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.Link(gtx, &b.CopyWords, "notice-copy:"+id, copyWords)
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				b.WordsList.Axis = layout.Vertical
-				return u.MaterialList(gtx, &b.WordsList, 1, func(gtx layout.Context, _ int) layout.Dimensions {
-					return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X = gtx.Constraints.Max.X
-						u.TextField(&b.WordsSel, u.focusArea)
-						if b.WordsSel.Text() != text {
-							b.WordsSel.SetText(text)
-						}
-						return b.WordsSel.Layout(gtx, u.Th.Shaper, face, size, codeview.ColourMaterial(gtx, theme.TextDim), codeview.ColourMaterial(gtx, theme.TextSelection))
-					})
-				})
-			}),
-		)
+	dims := u.TermBlock(gtx, kit.Term{
+		ID: "notice-words:" + id, By: by, Copy: &b.CopyWords, CopyID: "notice-copy:" + id, Copied: copied,
+		Lines: func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, u.noticeBoxMax-gtx.Dp(kit.TermAround))
+			b.WordsList.Axis = layout.Vertical
+			return u.MaterialList(gtx, &b.WordsList, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				u.TextField(&b.WordsSel, u.focusArea)
+				if b.WordsSel.Text() != text {
+					b.WordsSel.SetText(text)
+				}
+				return b.WordsSel.Layout(gtx, u.Th.Shaper, face, size, codeview.ColourMaterial(gtx, theme.TextDim), codeview.ColourMaterial(gtx, theme.TextSelection))
+			})
+		},
 	})
-	call := m.Stop()
-	b.WordsBoxH = inner.Size.Y
-	box := image.Rectangle{Max: inner.Size}
-	defer clip.UniformRRect(box, gtx.Dp(theme.Radius)).Push(gtx.Ops).Pop()
-	kit.FillRect(gtx, inner.Size, theme.Surface)
-	call.Add(gtx.Ops)
-	return kit.LabelledBox("notice-words:"+id, func(layout.Context) layout.Dimensions { return inner })(gtx)
+	b.WordsBoxH = dims.Size.Y
+	return dims
 }

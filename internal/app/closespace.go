@@ -43,13 +43,8 @@ func (a *App) resumePanes(now time.Time, wt core.Worktree) {
 	for _, t := range wt.Tabs {
 		for _, p := range t.Panes {
 			if s, ok := a.parked[p.ID]; ok {
-				delete(a.parked, p.ID)
-				a.sessions.put(p.ID, s)
+				a.unpark(now, p.ID, s)
 				a.Notify.Log.Record(notify.Entry{At: now, Event: "undo", Key: string(p.ID)})
-				if news := s.parkedNews; news != nil {
-					s.parkedNews = nil
-					a.apply(now, a.commandsFor(*news)...)
-				}
 				continue
 			}
 			switch {
@@ -64,5 +59,15 @@ func (a *App) resumePanes(now time.Time, wt core.Worktree) {
 				a.apply(now, core.PromotePane{PaneID: p.ID})
 			}
 		}
+	}
+}
+
+func (a *App) unpark(now time.Time, pane core.ID, s *session) {
+	delete(a.parked, pane)
+	a.sessions.put(pane, s)
+	news := s.parkedNews
+	s.parkedNews = nil
+	for _, ev := range news {
+		a.applyHook(now, ev)
 	}
 }

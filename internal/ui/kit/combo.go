@@ -30,9 +30,12 @@ type Combo struct {
 	Picked     bool
 	Invalid    bool
 	ListWidth  unit.Dp
+	HintWords  bool
 	Rows       int
 	OfferTyped bool
 	Render     func(gtx layout.Context, i int, option string, typed bool) layout.Dimensions
+	Tail       string
+	Value      string
 	Head, Foot string
 }
 
@@ -130,7 +133,7 @@ func (c *Combo) show(typed bool) {
 	}
 	c.refresh()
 	for i, o := range c.Shown {
-		if o == c.Ed.Text() {
+		if o == c.Ed.Text() || c.Value != "" && o == c.Value {
 			c.Sel = i
 		}
 	}

@@ -40,6 +40,7 @@ var AgentRowWords = map[string]string{
 	"Shells":            "shells it left running",
 	"Queued":            "how many of your messages wait for it",
 	"Held":              "whether they are held while it waits on you",
+	"Kept":              "how many of your messages bento keeps for you to send",
 	"RemoteEnvironment": "the remote environment it runs on",
 	"RemoteLinkDown":    "whether the link to it is down",
 	"NotReached":        "since when bento can't reach the machine it runs on",
@@ -50,7 +51,7 @@ var AgentRowWords = map[string]string{
 }
 
 func AgentRowFieldWords() []string {
-	order := []string{"Status", "Title", "Space", "Branch", "Subagents", "Shells", "Queued", "Held", "RemoteEnvironment", "RemoteLinkDown", "NotReached", "UsageShare", "Age", "Working", "Under"}
+	order := []string{"Status", "Title", "Space", "Branch", "Subagents", "Shells", "Queued", "Held", "Kept", "RemoteEnvironment", "RemoteLinkDown", "NotReached", "UsageShare", "Age", "Working", "Under"}
 	out := make([]string, 0, len(order))
 	for _, k := range order {
 		out = append(out, AgentRowWords[k])

@@ -22,7 +22,7 @@ import (
 const agentsEndWithin = 30 * time.Second
 
 func (a *App) endAgentsThere(ctx context.Context, h core.RemEnv) (ended int, _ error) {
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		return 0, err
 	}
@@ -160,7 +160,7 @@ func (a *App) copyAndLook(ctx context.Context, h core.RemEnv, c remEnvCopy) (not
 	if len(still) == 0 {
 		return left, nil
 	}
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		return notCopied{}, err
 	}
@@ -185,7 +185,7 @@ func (a *App) copyAndLook(ctx context.Context, h core.RemEnv, c remEnvCopy) (not
 }
 
 func (a *App) lookCopied(ctx context.Context, h core.RemEnv, copied []copiedFile, only map[string]bool) (map[string]bool, error) {
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +245,7 @@ func (a *App) heldHere(mac string, there []byte) (bool, error) {
 }
 
 func (a *App) knownUncopyable(ctx context.Context, h core.RemEnv, copies []remEnvCopy) (notCopied, error) {
-	api, release, err := a.remEnvAPI(h)
+	api, release, err := a.remEnvAPIAsked(h)
 	if err != nil {
 		return notCopied{}, err
 	}

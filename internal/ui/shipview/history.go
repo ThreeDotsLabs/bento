@@ -500,7 +500,7 @@ func (v *PullsView) layoutCompareBar(u *ShipView, gtx layout.Context) layout.Dim
 	h := &v.Hist
 	text := "Click the first commit of the range"
 	if h.Anchor != "" {
-		text = "Comparing from " + uiview.ShortOID(h.Anchor) + " — click another commit"
+		text = "Comparing from " + uiview.ShortOID(h.Anchor) + ": click another commit"
 	}
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {

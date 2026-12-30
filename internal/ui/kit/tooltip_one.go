@@ -52,6 +52,13 @@ func (u *Kit) pointerTakes(gtx layout.Context, t *Tooltip) bool {
 	return true
 }
 
+func (u *Kit) PointerTip() *Tooltip {
+	if t := u.ptrUp.t; t != nil && u.ptrUp.frame == u.Strokes.Frame && !t.Pinned {
+		return t
+	}
+	return nil
+}
+
 func (u *Kit) ringTakes(gtx layout.Context, t *Tooltip) bool {
 	frame := u.Strokes.Frame
 	came := t.ring.since.Add(TooltipRingRest)

@@ -464,7 +464,7 @@ func pushRefusal(err error, remote string, ssh bool, site string) string {
 	case errors.Is(err, git.ErrAuth) && host == gitcmd.LentHost:
 		return noPasswordWords(host) + ". Sign in to GitHub in bento (Settings › GitHub): a push then goes with that sign-in. " + gitSaid("", err)
 	case errors.Is(err, git.ErrAuth) && host != "":
-		return noPasswordWords(host) + ". " + pushNoPasswordNext(git.OutputOf(err), false) + " " + gitSaid("", err)
+		return noPasswordWords(host) + ". " + pushSignInNext(git.OutputOf(err), false) + " " + gitSaid("", err)
 	case errors.Is(err, git.ErrAuth) && ssh && site == "GitHub":
 		return "SSH refused the key. Settings › GitHub says how to fix it. " + gitSaid("", err)
 	case errors.Is(err, git.ErrAuth) && ssh:

@@ -309,8 +309,10 @@ func (a *App) helperAgentGone(paneID core.ID, had string) {
 		a.closeSession(paneID)
 	}
 	a.dropKeptContainer(paneID)
-	byHand := a.helperRun.endedByHand(had)
-	if byHand {
+	byHand, updated := a.helperRun.endedByHand(had), a.helperRun.takeUpdated(paneID)
+	if updated {
+		byHand = false
+	} else if byHand {
 		a.Analytics.CountBy(analytics.You, func(u *reportpb.Usage) { u.KeepRunning.AgentsGone.EndedFromMenuBar++ })
 	} else {
 		a.Analytics.CountBy(analytics.Bento, func(u *reportpb.Usage) { u.KeepRunning.AgentsGone.Lost++ })
@@ -322,8 +324,11 @@ func (a *App) helperAgentGone(paneID core.ID, had string) {
 	if byHand {
 		why = "ended from Bento's mark while Bento was closed"
 	}
+	if updated {
+		why = "the user's update replaced Bento's daemon"
+	}
 	a.logHelper(helperEvent{Event: helperGone, Pane: paneID, Term: had, Why: why})
-	a.apply(a.now(), core.HelperStopped{PaneIDs: []core.ID{paneID}, ByHand: byHand})
+	a.apply(a.now(), core.HelperStopped{PaneIDs: []core.ID{paneID}, ByHand: byHand, Updated: updated})
 }
 
 func (a *App) helperAgentLink(paneID core.ID) linkSaid {

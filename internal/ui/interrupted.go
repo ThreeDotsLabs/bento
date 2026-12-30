@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"time"
 
 	"gioui.org/layout"
@@ -13,27 +12,31 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/windowview"
 )
 
-func (u *UI) ResumeTip() string {
-	return fmt.Sprintf("Sends %q to the session", u.state.Settings.ResumePromptText())
-}
-
 func (u *UI) RowResume(gtx layout.Context, st *windowview.RowState, ag core.Agent) layout.Dimensions {
 	id := string(ag.ID)
+	if why := u.state.ResumeOff(&ag); why != "" {
+		return u.SmallDisabledButton(gtx, "agent-resume:"+id, "Resume", why)
+	}
 	dims := u.HoverArea(gtx, &st.ResumeTip, func(gtx layout.Context) layout.Dimensions {
 		return u.SmallButton(gtx, &st.Resume, "agent-resume:"+id, "Resume", false)
 	})
 	if st.ResumeTip.Showing(gtx.Now) && u.Modal() == "" {
-		u.TooltipBox(gtx, "tooltip:agent-resume:"+id, dims.Size, kit.TipRight, 280, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, windowview.AgeTip(ag, gtx.Now)+". "+u.ResumeTip()).Layout)
+		u.TooltipBox(gtx, "tooltip:agent-resume:"+id, dims.Size, kit.TipRight, 280, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, windowview.AgeTip(ag, gtx.Now)+". "+uiview.UpperFirst(u.state.ResumeSays(&ag, " to the session"))).Layout)
 	}
 	return dims
 }
 
 func (u *UI) interruptedSays(ag core.Agent, now time.Time) (text string, actions []uiview.StripAction) {
 	id := string(ag.ID)
-	prompt := fmt.Sprintf("%q", u.state.Settings.ResumePromptText())
-	text = "Interrupted" + ag.InterruptedBy() + " " + windowview.ClockTime(ag.LastEventAt, now) + " · " + ag.InterruptedWhy() + " · Resume sends " + prompt
+	off := u.state.ResumeOff(&ag)
+	text = "Interrupted" + ag.InterruptedBy() + " " + windowview.ClockTime(ag.LastEventAt, now) + " · " + ag.InterruptedWhy() + " · "
+	if off != "" {
+		text += off
+	} else {
+		text += "Resume " + u.state.ResumeSays(&ag, "")
+	}
 	return text, []uiview.StripAction{
-		{Id: "btn:resume:" + id, Label: "Resume", Primary: true, Do: func() { u.sink.Push(core.ResumeInterrupted{AgentID: ag.ID}) }},
+		{Id: "btn:resume:" + id, Label: "Resume", Primary: true, Off: off, Do: func() { u.sink.Push(core.ResumeInterrupted{AgentID: ag.ID}) }},
 		{Id: "btn:mark-idle:" + id, Label: "Mark as Idle", Do: func() { u.sink.Push(core.DismissInterrupted{AgentID: ag.ID}) }},
 	}
 }

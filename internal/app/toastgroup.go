@@ -231,9 +231,17 @@ func (a *App) toastsInFront(now time.Time) {
 }
 
 func (a *App) postToast(now time.Time, t notify.Toast) (string, error) {
+	var refused *notify.RefusedError
 	switch err := a.Toaster.Toast(t); {
 	case errors.Is(err, notify.ErrDenied):
 		return "denied", nil
+	case errors.Is(err, notify.ErrNoBundle):
+		return "no bundle", nil
+	case errors.As(err, &refused):
+		a.toastFailed(now, err)
+		return "refused", err
+	case errors.Is(err, notify.ErrNotAsked):
+		return "not asked", nil
 	case err != nil:
 		a.toastFailed(now, err)
 		return "failed", err

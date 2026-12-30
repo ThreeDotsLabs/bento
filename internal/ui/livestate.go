@@ -13,6 +13,9 @@ import (
 )
 
 func (u *UI) SetWindowFocused(on bool) {
+	if on && !u.windowFocused {
+		u.focused++
+	}
 	u.windowFocused, u.Term.WindowOut, u.Kit.Away = on, !on, !on
 	if !on {
 		u.held = heldKeys{}

@@ -38,6 +38,7 @@ var RemEnvReaches = map[string]RemEnvReach{
 		Why: "agents don't get Docker access (bento doesn't expose the remote machine's Docker socket to containers)."},
 	"AllowSudo": {Kind: RemEnvSaid, Row: "sandbox.allow-sudo", Set: func(sb core.Sandbox) bool { return sb.AllowSudo },
 		Why: "sudo isn't available (containers run without privilege escalation)."},
+	"Edits": {Kind: RemEnvSent},
 	"Tools": {Kind: RemEnvSent},
 	"OtherSpaces": {Kind: RemEnvSaid, Row: "sandbox.tools", Set: func(sb core.Sandbox) bool { return !sb.OtherSpaces.IsZero() },
 		Why: "agents can't access other spaces through bento's tools yet."},
@@ -74,5 +75,5 @@ func RemEnvNotes(key string, sb core.Sandbox) []string {
 }
 
 var remEnvReachOrder = []string{"Type", "Preset", "Git", "Worktrees", "Home", "Skills", "Caches", "Folders", "Network", "Except", "Ports",
-	"Secrets", "Docker", "AllowSudo", "Tools", "OtherSpaces", "Image", "Agent", "Env", "Mounts", "Setup", "Services", "Limits", "VM", "Extras",
+	"Secrets", "Docker", "AllowSudo", "Edits", "Tools", "OtherSpaces", "Image", "Agent", "Env", "Mounts", "Setup", "Services", "Limits", "VM", "Extras",
 	"Toolchains", "ToolUpdates", "Packages", "Frozen", "FrozenPackages"}

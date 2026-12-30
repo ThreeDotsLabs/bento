@@ -12,6 +12,7 @@ import (
 	"github.com/yuin/goldmark/extension"
 	east "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/text"
+	"golang.org/x/net/html"
 )
 
 type Kind int
@@ -33,9 +34,9 @@ type Block struct {
 	Level              int
 	Inlines            []Inline
 	Lang, Text         string
-	Ordered            bool
 	Start              int
-	Loose              bool
+	Ordered, Loose     bool
+	Front              bool
 	Nested             int
 	Items              []Item
 	Children           []Block
@@ -43,14 +44,16 @@ type Block struct {
 	Rows               [][]Cell
 	RowLines           []int
 	Aligns             []Align
-	Front              bool
 	From, To, TextLine int
+	HTMLFrom, HTMLTo   int32
+	Src                *BlockSource
 }
 
 type Item struct {
 	Task     *bool
 	Blocks   []Block
 	From, To int
+	Marks    []Mark
 }
 
 type Align int
@@ -72,6 +75,7 @@ type Inline struct {
 	Image                      bool
 	Alt                        string
 	Width, Height              int
+	Src                        *Source
 }
 
 var md = goldmark.New(goldmark.WithExtensions(extension.GFM))
@@ -83,8 +87,8 @@ func parse(src []byte, comment bool) []Block {
 	if comment {
 		breakLines(doc)
 	}
-	out := blocks(doc, src, newLines(src), 1)
-	markPaths(out)
+	out := blocks(doc, src, newLines(src), 1, nil)
+	markPaths(out, "")
 	return out
 }
 
@@ -98,7 +102,7 @@ func breakLines(doc ast.Node) {
 	})
 }
 
-func blocks(parent ast.Node, src []byte, ls lines, after int) []Block {
+func blocks(parent ast.Node, src []byte, ls lines, after int, m *mapper) []Block {
 	var out []Block
 	var details *Block
 	var inDetails []Block
@@ -115,17 +119,30 @@ func blocks(parent ast.Node, src []byte, ls lines, after int) []Block {
 		out = append(out, b)
 	}
 	for n := parent.FirstChild(); n != nil; n = n.NextSibling() {
+		line := m.lineOf(n)
+		if m != nil && parent.Kind() == ast.KindDocument {
+			m.node(n, cmp.Or(line, ls.nonBlank(after)), len(out), details != nil)
+		}
 		switch n := n.(type) {
 		case *ast.Heading:
 			from, to := ls.span(n, src)
-			if atx := strings.HasPrefix(strings.TrimSpace(ls.text(from)), "#"); !atx && ls.underline(to+1) {
-				to++
+			m.begin(n)
+			b := Block{Kind: Heading, Level: n.Level, Inlines: inlines(n, src, style{}, m), From: from, To: to}
+			b.Src = m.finish(b.Inlines)
+			if m != nil {
+				b.From, b.To = line, max(line, to)
+				if m.heading(&b, n) {
+					b.To++
+				}
+			} else if atx := strings.HasPrefix(strings.TrimSpace(ls.text(from)), "#"); !atx && ls.underline(to+1) {
+				b.To++
 			}
-			add(Block{Kind: Heading, Level: n.Level, Inlines: inlines(n, src, style{}), From: from, To: to})
+			add(b)
 		case *ast.Paragraph, *ast.TextBlock:
-			if in := inlines(n, src, style{}); len(in) > 0 {
+			m.begin(n)
+			if in := inlines(n, src, style{}, m); len(in) > 0 {
 				from, to := ls.span(n, src)
-				add(Block{Kind: Paragraph, Inlines: in, From: from, To: to})
+				add(Block{Kind: Paragraph, Inlines: in, From: from, To: to, Src: m.finish(in)})
 			}
 		case *ast.List:
 			l := Block{Kind: List, Ordered: n.IsOrdered(), Start: n.Start, Loose: !n.IsTight}
@@ -137,8 +154,13 @@ func blocks(parent ast.Node, src []byte, ls lines, after int) []Block {
 			l.From, l.To = ls.span(n, src)
 			itemAfter := max(l.From, after)
 			for it := n.FirstChild(); it != nil; it = it.NextSibling() {
-				item := Item{Blocks: blocks(it, src, ls, itemAfter)}
+				at := m.lineOf(it)
+				marks, inside := m.item(it, at)
+				item := Item{Marks: marks, Blocks: m.into(inside, func() []Block { return blocks(it, src, ls, itemAfter, m) })}
 				item.From, item.To = ls.span(it, src)
+				if at > 0 {
+					item.From, item.To = at, max(at, item.To)
+				}
 				if item.From == 0 {
 					item.From = ls.nonBlank(itemAfter)
 					item.To = item.From
@@ -148,6 +170,9 @@ func blocks(parent ast.Node, src []byte, ls lines, after int) []Block {
 				}
 				itemAfter = item.To + 1
 				l.From = cmp.Or(l.From, item.From)
+				if m != nil {
+					l.From = min(l.From, item.From)
+				}
 				l.To = max(l.To, item.To)
 				if first := it.FirstChild(); first != nil {
 					if box, ok := first.FirstChild().(*east.TaskCheckBox); ok {
@@ -165,23 +190,31 @@ func blocks(parent ast.Node, src []byte, ls lines, after int) []Block {
 				kind, lang = Suggestion, ""
 			}
 			from, to, text := ls.fenced(n, src)
+			if m != nil {
+				from, to, text = m.fenced(n, line)
+			}
 			add(Block{Kind: kind, Lang: lang, Text: linesOf(n, src), From: from, To: to, TextLine: text})
 		case *ast.CodeBlock:
 			from, to := ls.span(n, src)
 			add(Block{Kind: Code, Text: linesOf(n, src), From: from, To: to, TextLine: from})
 		case *ast.Blockquote:
-			q := Block{Kind: Quote, Children: blocks(n, src, ls, after)}
+			q := Block{Kind: Quote, Children: m.into(container{quote: true}, func() []Block { return blocks(n, src, ls, after, m) })}
 			q.From, q.To = ls.span(n, src)
 			if len(q.Children) > 0 {
 				q.From = cmp.Or(q.From, q.Children[0].From)
 				q.To = max(q.To, q.Children[len(q.Children)-1].To)
 			}
+			if line > 0 {
+				q.From, q.To = line, max(line, q.To)
+			}
+			m.quote(&q)
 			add(q)
 		case *ast.ThematicBreak:
-			add(Block{Kind: Rule})
+			add(Block{Kind: Rule, From: line, To: line})
 		case *east.Table:
 			t := Block{Kind: Table}
 			t.From, _ = ls.span(n, src)
+			t.From = cmp.Or(line, t.From)
 			if t.From == 0 {
 				t.From = ls.nonBlank(after)
 			}
@@ -197,10 +230,16 @@ func blocks(parent ast.Node, src []byte, ls lines, after int) []Block {
 					t.Aligns = append(t.Aligns, AlignNone)
 				}
 			}
+			var spans []*Span
+			bad := false
 			for row := n.FirstChild(); row != nil; row = row.NextSibling() {
 				var cells []Cell
 				for c := row.FirstChild(); c != nil; c = c.NextSibling() {
-					cells = append(cells, inlines(c, src, style{}))
+					m.begin(c)
+					cells = append(cells, inlines(c, src, style{}, m))
+					if m != nil {
+						spans, bad = append(spans, m.spans...), bad || m.bad
+					}
 				}
 				line := t.From
 				if len(t.Rows) > 0 {
@@ -210,6 +249,19 @@ func blocks(parent ast.Node, src []byte, ls lines, after int) []Block {
 				t.RowLines = append(t.RowLines, line)
 			}
 			t.To = t.RowLines[len(t.RowLines)-1]
+			if m != nil {
+				if len(t.Rows) == 1 {
+					t.To++
+				}
+				m.spans, m.bad = spans, bad
+				var text [][]Inline
+				for _, row := range t.Rows {
+					for _, c := range row {
+						text = append(text, c)
+					}
+				}
+				t.Src = m.finish(text...)
+			}
 			add(t)
 		case *ast.HTMLBlock:
 			raw := stripComments(linesOf(n, src))
@@ -238,7 +290,11 @@ func blocks(parent ast.Node, src []byte, ls lines, after int) []Block {
 				details = nil
 				after = to + 1
 			default:
-				for _, b := range htmlBlock(raw, from, to) {
+				made := htmlBlock(raw, from, to)
+				if m != nil {
+					eachBlock(made, func(b *Block) { b.HTMLFrom, b.HTMLTo = int32(from), int32(to) })
+				}
+				for _, b := range made {
 					add(b)
 				}
 			}
@@ -366,7 +422,7 @@ func stripComments(s string) string { return commentRE.ReplaceAllString(s, "") }
 
 func summaryOf(raw string) string {
 	if m := summaryRE.FindStringSubmatch(raw); m != nil {
-		return strings.TrimSpace(tagRE.ReplaceAllString(m[1], ""))
+		return strings.TrimSpace(html.UnescapeString(tagRE.ReplaceAllString(m[1], "")))
 	}
 	return "Details"
 }
@@ -386,18 +442,20 @@ type style struct {
 	link                       string
 	image                      bool
 	alt                        string
+	spans                      []*Span
 }
 
-func inlines(parent ast.Node, src []byte, st style) []Inline {
+func inlines(parent ast.Node, src []byte, st style, m *mapper) []Inline {
 	var out []Inline
+	var tags []openTag
 	base := st
-	emit := func(s string, st style) {
+	emit := func(s string, st style, from *Source) {
 		if s == "" {
 			return
 		}
-		in := Inline{Text: s, Bold: st.bold, Italic: st.italic, Strike: st.strike, Code: st.code, Link: st.link, Image: st.image, Alt: st.alt}
+		in := Inline{Text: s, Bold: st.bold, Italic: st.italic, Strike: st.strike, Code: st.code, Link: st.link, Image: st.image, Alt: st.alt, Src: from}
 		if n := len(out); n > 0 && sameStyle(out[n-1], in) {
-			out[n-1].Text += s
+			join(&out[n-1], in)
 			return
 		}
 		out = append(out, in)
@@ -405,78 +463,121 @@ func inlines(parent ast.Node, src []byte, st style) []Inline {
 	for n := parent.FirstChild(); n != nil; n = n.NextSibling() {
 		switch n := n.(type) {
 		case *ast.Text:
-			emit(string(n.Segment.Value(src)), st)
+			if m != nil {
+				s, from := m.text(n, st)
+				emit(s, st, from)
+			} else {
+				emit(unescape(n.Segment.Value(src)), st, nil)
+			}
 			switch {
 			case n.HardLineBreak():
-				emit("\n", st)
-			case n.SoftLineBreak() && !endsLine(out):
-				emit(" ", st)
+				emit("\n", st, m.lineBreak("\n", st))
+			case n.SoftLineBreak() && endsLine(out):
+				m.skipBreak()
+			case n.SoftLineBreak():
+				emit(" ", st, m.lineBreak(" ", st))
 			}
 		case *ast.String:
-			emit(string(n.Value), st)
+			var from *Source
+			if m != nil {
+				from = m.piece(string(n.Value), m.cur, m.cur, st)
+			}
+			emit(string(n.Value), st, from)
 		case *ast.Emphasis:
-			s := st
+			sp, s, mark := m.openDelims(n, st)
 			if n.Level >= 2 {
 				s.bold = true
 			} else {
 				s.italic = true
 			}
-			out = appendMerged(out, inlines(n, src, s))
+			out = appendMerged(out, inlines(n, src, s, m))
+			m.close(sp, mark)
 		case *east.Strikethrough:
-			s := st
+			sp, s, mark := m.openDelims(n, st)
 			s.strike = true
-			out = appendMerged(out, inlines(n, src, s))
+			out = appendMerged(out, inlines(n, src, s, m))
+			m.close(sp, mark)
 		case *ast.CodeSpan:
 			s := st
 			s.code = true
 			var b strings.Builder
+			var segs []text.Segment
 			for c := n.FirstChild(); c != nil; c = c.NextSibling() {
 				if t, ok := c.(*ast.Text); ok {
 					b.Write(t.Segment.Value(src))
+					if m != nil {
+						segs = append(segs, t.Segment)
+					}
 				}
 			}
-			emit(b.String(), s)
+			var from *Source
+			if m != nil {
+				from = m.codeSpan(segs, st)
+			}
+			emit(b.String(), s, from)
 		case *ast.Link:
-			s := st
+			sp, s := m.open(SpanLink, "[", st)
 			s.link = string(n.Destination)
-			out = appendMerged(out, inlines(n, src, s))
+			out = appendMerged(out, inlines(n, src, s, m))
+			m.closeLink(sp, n.Reference)
 		case *ast.AutoLink:
 			s := st
 			s.link = string(n.URL(src))
-			emit(string(n.Label(src)), s)
+			label := string(n.Label(src))
+			var from *Source
+			if m != nil {
+				from = m.autoLink(label, st)
+			}
+			emit(label, s, from)
 		case *ast.Image:
-			s := st
+			at, s := m.image(st)
 			s.link = string(n.Destination)
-			alt := strings.TrimSpace(plainInlines(inlines(n, src, style{})))
+			alt := strings.TrimSpace(plainInlines(m.quietly(func() []Inline { return inlines(n, src, style{}, m) })))
 			s.image, s.alt = true, alt
-			emit("🖼 "+alt+" ↗", s)
+			drawn := "🖼 " + alt + " ↗"
+			emit(drawn, s, m.closeImage(at, n, drawn, s))
 		case *ast.RawHTML:
 			var b strings.Builder
 			for i := range n.Segments.Len() {
 				seg := n.Segments.At(i)
 				b.Write(seg.Value(src))
 			}
-			raw := stripComments(b.String())
+			written := b.String()
+			raw := stripComments(written)
 			tag, known := htmlTag(raw)
 			switch {
+			case !known && raw == "":
+				m.tag(SpanComment, n, st)
 			case !known:
-				emit(raw, st)
+				emit(raw, st, m.unknownTag(n, raw, raw == written, st))
 			case tag.tag == "br":
-				emit("\n", st)
+				emit("\n", st, m.tagPiece(SpanHTML, n, "\n", st))
 			case tag.tag == "img":
 				r := newRun()
 				htmlReader{last: 1}.image(tag, st, r)
+				from := m.tagPiece(SpanImage, n, plainInlines(r.out), st)
+				if len(r.out) == 1 {
+					r.out[0].Src = from
+				}
 				out = appendMerged(out, r.out)
 			case strings.HasPrefix(raw, "</"):
+				tags, st = m.closeTag(tag.tag, tags, n, st)
 				st = closed(tag.tag, st, base)
 			default:
+				sp, s := m.tag(SpanHTML, n, st)
+				if sp != nil && !htmlVoid[tag.tag] {
+					tags = append(tags, openTag{tag.tag, sp})
+					st = s
+				}
 				st = styled(tag, st)
 			}
 		case *east.TaskCheckBox:
+			m.skipTask()
 		default:
-			out = appendMerged(out, inlines(n, src, st))
+			out = appendMerged(out, inlines(n, src, st, m))
 		}
 	}
+	m.endTags(tags)
 	return references(trimSpaces(out))
 }
 
@@ -486,13 +587,14 @@ func endsLine(out []Inline) bool {
 
 func sameStyle(a, b Inline) bool {
 	a.Text, b.Text = "", ""
+	a.Src, b.Src = nil, nil
 	return a == b
 }
 
 func appendMerged(out, more []Inline) []Inline {
 	for _, in := range more {
 		if n := len(out); n > 0 && sameStyle(out[n-1], in) {
-			out[n-1].Text += in.Text
+			join(&out[n-1], in)
 			continue
 		}
 		out = append(out, in)
@@ -504,8 +606,9 @@ func trimSpaces(in []Inline) []Inline {
 	if len(in) == 0 {
 		return in
 	}
-	in[0].Text = strings.TrimLeft(in[0].Text, " ")
-	in[len(in)-1].Text = strings.TrimRight(in[len(in)-1].Text, " ")
+	first, last := &in[0], &in[len(in)-1]
+	*first = cut(*first, len(first.Text)-len(strings.TrimLeft(first.Text, " ")), len(first.Text))
+	*last = cut(*last, 0, len(strings.TrimRight(last.Text, " ")))
 	out := in[:0]
 	for _, x := range in {
 		if x.Text != "" {
@@ -518,31 +621,27 @@ func trimSpaces(in []Inline) []Inline {
 func references(in []Inline) []Inline {
 	var out []Inline
 	for _, x := range in {
-		if x.Link != "" || x.Code {
+		if x.Link != "" || x.Code || x.Image && x.Src != nil {
 			out = append(out, x)
 			continue
 		}
-		rest := x.Text
+		from := 0
 		for {
-			m := refRE.FindStringSubmatchIndex(rest)
-			if m == nil {
+			ref := refRE.FindStringSubmatchIndex(x.Text[from:])
+			if ref == nil {
 				break
 			}
-			start, end := m[4], m[5]
-			if start > 0 {
-				y := x
-				y.Text = rest[:start]
-				out = append(out, y)
+			start, end := from+ref[4], from+ref[5]
+			if start > from {
+				out = append(out, cut(x, from, start))
 			}
-			y := x
-			y.Text, y.Link = rest[start:end], rest[start:end]
+			y := cut(x, start, end)
+			y.Link = y.Text
 			out = append(out, y)
-			rest = rest[end:]
+			from = end
 		}
-		if rest != "" {
-			y := x
-			y.Text = rest
-			out = append(out, y)
+		if from < len(x.Text) {
+			out = append(out, cut(x, from, len(x.Text)))
 		}
 	}
 	return out

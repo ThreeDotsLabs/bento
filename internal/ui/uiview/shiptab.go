@@ -19,12 +19,14 @@ func AndWords(parts []string) string {
 
 func ShipStepName(it core.ApprovalItem) string {
 	switch it.Kind {
+	case core.KindNewBranch:
+		return "New Branch"
 	case core.KindCommit:
 		return "Commit"
 	case core.KindPush:
 		return "Push"
 	case core.KindOpenPR:
-		return "Pull request"
+		return UpperFirst(it.PRWords().PR())
 	case core.KindMergeOn:
 		return "Merge"
 	case core.KindShipReply:

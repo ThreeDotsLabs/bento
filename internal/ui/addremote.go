@@ -121,17 +121,19 @@ func (u *UI) addRemoteBody(gtx layout.Context) layout.Dimensions {
 		return u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "The space is gone.").Layout(gtx)
 	}
 	why, field := u.addRemoteWhy(d)
+	have, read := u.addRemoteRead(sp)
+	remoteNames := []string{sp.Name}
+	for _, r := range have {
+		remoteNames = append(remoteNames, r.Name)
+	}
 	under := func(id, of string) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if field != of {
 				return layout.Dimensions{}
 			}
-			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, why)
-			l.MaxLines = 0
-			return layout.Inset{Top: 4}.Layout(gtx, kit.LabelledBox(id, l.Layout))
+			return layout.Inset{Top: 4}.Layout(gtx, u.Area(id, u.NoteColour(sentences(why, remoteNames), theme.Danger)))
 		})
 	}
-	have, read := u.addRemoteRead(sp)
 	now := "Reading " + sp.Name + "'s remotes…"
 	if read {
 		var list []string
@@ -142,24 +144,22 @@ func (u *UI) addRemoteBody(gtx layout.Context) layout.Dimensions {
 			}
 			list = append(list, r.Name+" → "+where)
 		}
-		now = "Its remotes now: " + strings.Join(list, ", ")
+		now = "Its remotes now: " + strings.Join(list, ", ") + "."
 		if len(list) == 0 {
 			now = sp.Name + " has no remote yet."
 		}
 	}
 	dim := func(id, text string) layout.FlexChild {
-		l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text)
-		l.MaxLines = 0
-		return layout.Rigid(kit.LabelledBox(id, l.Layout))
+		return layout.Rigid(u.Area(id, u.NoteColour(text, theme.TextDim)))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(u.Field("field:remote-name", "Name", &d.name, "upstream", false)),
 		under("add-remote:name-error", "name"),
 		kit.Vspace(8),
-		layout.Rigid(u.Field("field:remote-repo", "Repository", &d.path, "owner/name or repository URL", false)),
+		layout.Rigid(u.FieldFor("field:remote-repo", "Repository", &d.path, "owner/name or repository URL", kit.FieldCodeAsked)),
 		under("add-remote:repo-error", "repo"),
 		kit.Vspace(12),
-		dim("add-remote:note", "Adds a remote to "+sp.Name+" (like git remote add): updates git config without fetching."),
+		dim("add-remote:note", "bento writes it to "+sp.Name+"'s git config, as git remote add does, and fetches nothing yet."),
 		kit.Vspace(4),
 		dim("add-remote:remotes", now),
 	)

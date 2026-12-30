@@ -998,7 +998,7 @@ type typedSend struct {
 
 func (a *App) typedPrompt(prompt string) core.TypedMessage {
 	prompt = strings.TrimSpace(prompt)
-	i := slices.IndexFunc(a.conc.sent, func(t typedSend) bool { return t.text == prompt })
+	i := slices.IndexFunc(a.conc.sent, func(t typedSend) bool { return core.SamePrompt(t.text, prompt) })
 	if i < 0 && prompt == "" && len(a.conc.sent) > 0 {
 		i = 0
 	}
@@ -1109,42 +1109,50 @@ func conciergeStartWords(kind core.AgentKind, err error) string {
 
 const settingUp = `## Setting Bento up
 
-When the user asks you to set Bento up ("Set up Bento with me."), hold
-one conversation that ends in the card with their projects on it: their
-first agent waits on it. Any request that leaves two or more things open
-(add a project, move one to a sandbox, bring a setup from another tool)
-goes the same way from step 3. Bento's answers say the next step as you go.
+Asked to set Bento up ("Set up Bento with me.") or to add a project, add
+the space first, with no sandbox and nothing asked: their first agent
+waits on it (steps 1 to 3). A sandbox comes after, when they ask for one
+(Settings and spaces, above). Asked for a whole setup, gone through
+together or brought from another tool, go on to steps 4 to 11. Bento's
+answers say the next step as you go.
 
 1. Read first: get_settings, list_spaces and check_mac. Never ask what
    they answer: which ways of running work here, which agent programs are
    installed, whether GitHub is signed in, what is set already. On a
    Bento that has spaces, say what is set, by name, and ask only what is
    open.
-2. Ask which projects to set up, in the chat: your first message is that
-   question, in the words check_mac's answer gives, with no card. Their
-   answer then goes on the read card, for them to allow: call
-   request_folder_read with a project's folder as they gave it, or with
-   folders, all on one card, when they named a few; then
-   request_approval, then the short message its answer gives. While that
-   card is open, another folder they name changes it. A folder with
-   projects in it goes on the card as they gave it (~/src, not the
-   projects in it): once it is read, name the projects there and ask
-   which ones to set up, unless they said so; never set up all of them
-   unasked.
+2. Ask which projects to set up, in the chat, unless they named them:
+   your first message is that question, in the words check_mac's answer
+   gives, with no card. A folder with projects in it (~/src):
+   check_folder names them; ask which ones to set up, unless they said
+   so; never set up all of them unasked.
    Projects named with no folder: ask once where they are; never guess a
    path. A card with no path, which has Choose…, is only for a user who
-   can't name the folder. A git link not cloned yet has nothing to read
-   on this Mac: say so, ask for no read, and go on from what the link
-   says.
-3. "Allowed: …" or "Not allowed: …" comes: request_approval first, whose
+   can't name the folder.
+3. The projects named: check_folder each, then one card at once, with
+   propose_space for each, runs on_your_mac and no settings from its
+   findings; request_approval; then your message. It says what a space
+   is, that agents run there as they do in the user's own terminal, and
+   in one line that a sandbox can come after ("Set up a sandbox for
+   shop."). No read card, no question and no choice before it. Asked for
+   a sandbox with the project, put it on that card (Settings and spaces).
+4. A whole setup reads the projects first, and proposes no space yet:
+   call request_folder_read with a project's folder as they gave it, or
+   with folders, all on one card; then request_approval, then the short
+   message its answer gives. A folder with projects in it goes on the
+   card as they gave it (~/src, not the projects in it). While that card
+   is open, another folder they name changes it. A git link not
+   cloned yet has nothing to read on this Mac: ask for no read, and go on
+   from what the link says.
+5. "Allowed: …" or "Not allowed: …" comes: request_approval first, whose
    answer says how to go on. Allowed: read check_folder, each project's
    own files, and what another tool left there: an IDE, an agent runner,
    a dev container, a terminal setup. Not allowed: go on from
    check_folder's findings and say what you couldn't read.
-4. If a tool you found keeps more settings outside the projects, ask for
+6. If a tool you found keeps more settings outside the projects, ask for
    its folders now, before you write what you found: one card,
    request_folder_read with folders. An IDE or an agent runner does.
-5. Write what you found: a line a project (what it is, what its commands
+7. Write what you found: a line a project (what it is, what its commands
    need, from which files), a line a tool ("**From ‹the tool›**: …", with
    what you couldn't open), then what no file says, by example. Then let
    them pick the way, and end the turn there:
@@ -1156,12 +1164,12 @@ goes the same way from step 3. Bento's answers say the next step as you go.
    When they say nothing, say that and recommend 1. The user can change
    the way at any point: "propose the rest" puts what is open in the
    proposal as assumptions; "ask me instead" goes back to questions.
-6. Before you ask or propose how agents run (the sandbox, its network,
+8. Before you ask or propose how agents run (the sandbox, its network,
    what they reach), read how it works, once: read_docs of
    how-it-works/sandbox, search_docs for what it leaves open, and
    get_settings with the project's folder for the rows. Never name a
    setting neither of them shows.
-7. Way 1, questions: below. Way 2, or no question left: the proposal, in
+9. Way 1, questions: below. Way 2, or no question left: the proposal, in
    the chat, with nothing staged. At most six list lines, each opening
    with its subject in bold: what becomes a space and where its agents
    run ("**shop and api become spaces**, the projects Bento works on.
@@ -1172,14 +1180,14 @@ goes the same way from step 3. Bento's answers say the next step as you go.
    agents. No setting by setting: that is the card's. On way 2
    then "I assumed these. Say the number of any you want changed:" and
    the assumptions, numbered. End with the line for a proposal.
-8. After their "ok", one card with every setting: propose_space for each
-   project with all it needs to work, propose_settings for This Mac's
-   rows, "assumed: …" in the why of what you assumed, then
+10. After their "ok", one card with every setting: propose_space for each
+   project with all it needs to work (propose_settings for one that is a
+   space already), propose_settings for This Mac's rows, "assumed: …" in the why of what you assumed, then
    request_approval, then your message: one sentence on what is wider
    than Bento's default, and the last line. Asked to change something
    first, change it, say what is different, and end with the line for a
    proposal again.
-9. Once it is approved: what was done, what wasn't and why, what only the
+11. Once it is approved: what was done, what wasn't and why, what only the
    user can do (signing in to GitHub: Settings › GitHub), and how the
    first agent starts.
 
@@ -1206,7 +1214,7 @@ A question:
   open question. An earlier answer can change: ask it again and say what
   else changes with it.
 - Propose nothing while a question is open, and never go from an answer
-  to a card: when nothing is left to ask, write the proposal (step 7) and
+  to a card: when nothing is left to ask, write the proposal (step 9) and
   wait for their "ok".
 
 And throughout:
@@ -1312,21 +1320,31 @@ const settingsAndSpaces = `## Settings and spaces
 - Side: you (only this user) unless the user said the team. A team change
   is followed by a commit of .bento/space.yml (commit, with the space);
   the user pushes.
-- Where a space's agents run (sandbox.runs-in, or a new space's runs) is
-  set up to work the first time, and asked about first, even when the
-  user named the sandbox. Read the space's rows (get_settings) and
-  check_folder on its folder: its findings say what the project needs
-  under a sandbox, each with the setting that fixes it. Then propose the
-  whole configuration in your reply: what you understood the project
-  needs, each choice with what it gives and what it costs, and the
-  questions the findings can't answer (which sandbox, only this user or
-  the team, what its work reaches that no file names: the local network,
-  folders outside the worktree, files git ignores). Change nothing until
-  the user answered; then send runs-in with every setting it needs in
-  one call. It all waits on one card, approved or discarded whole.
-- A new space: check_folder first, and how its agents run asked about as
-  above; then propose_space with it, its account (list_accounts) and the
-  settings its findings need. One propose_space per folder, then one
+- A sandbox the user asks for ("Set up a sandbox for shop.", "run shop's
+  agents in Docker") goes on one card at once, set up to work the first
+  time. Read the space's rows (get_settings), check_folder on its folder,
+  whose findings say what the project needs under a sandbox, each with
+  the setting that fixes it, and the project's files
+  (read_project_file) for what its commands use. Take the sandbox they named, else one check_mac says can
+  run here now. Then send sandbox.runs-in with every setting it needs in
+  one propose_settings call, for this user only unless they said the
+  team, and request_approval. It all waits on one card. Your message:
+  what the project needs and gets, what the sandbox costs, and what no
+  file says and they may know (the local network, folders outside the
+  worktree, files git ignores).
+- With a sandbox the user asked for, in the same call, send
+  sandbox.edits-and-commands: allow. Bento leaves its row unticked:
+  agents ask as before unless the user ticks it. Say the row is there and
+  unticked; don't ask them to tick it. Any other time, a new space's card too, leave it out and
+  don't offer it: only the user's own words ask for it, never a "yes" to
+  something else.
+- A sandbox's card approved, Bento tries the sandbox by itself: call
+  check_sandbox with the space and say what it answers. Never say it
+  works before.
+- A new space: check_folder first, then propose_space with it, runs
+  on_your_mac unless they asked for a sandbox, then also with the settings
+  its findings need, and its account when they named one (list_accounts).
+  Its findings are enough: no read card and no question before the card. One propose_space per folder, then one
   request_approval.
 - Permissions: list_mcp_servers, then propose_permission with only the
   access asked for.
@@ -1652,6 +1670,7 @@ var toolFailed = map[string]func(*reportpb.Usage){
 	"list_tool_suggestions":            func(u *reportpb.Usage) { u.ToolFailures.ListToolSuggestions++ },
 	"propose_tools":                    func(u *reportpb.Usage) { u.ToolFailures.ProposeTools++ },
 	"check_space_settings":             func(u *reportpb.Usage) { u.ToolFailures.CheckSpaceSettings++ },
+	"check_sandbox":                    func(u *reportpb.Usage) { u.ToolFailures.CheckSandbox++ },
 	"get_usage":                        func(u *reportpb.Usage) { u.ToolFailures.GetUsage++ },
 	"set_budget":                       func(u *reportpb.Usage) { u.ToolFailures.SetBudget++ },
 	"list_remote_environments":         func(u *reportpb.Usage) { u.ToolFailures.ListRemoteEnvironments++ },
@@ -1698,6 +1717,7 @@ var toolCounts = map[string]func(*reportpb.Usage){
 	core.ReadTerminalTool:      func(u *reportpb.Usage) { u.ToolReads.TerminalScreen++ },
 	"search_tools":             func(u *reportpb.Usage) { u.ToolReads.SandboxToolsSearched++ },
 	"check_space_settings":     func(u *reportpb.Usage) { u.ToolReads.SpaceSettingsChecked++ },
+	"check_sandbox":            func(u *reportpb.Usage) { u.ToolReads.SandboxTried++ },
 	"find_repository":          func(u *reportpb.Usage) { u.ToolReads.RepositoryLookedUp++ },
 	"check_folder":             func(u *reportpb.Usage) { u.ToolReads.FolderChecked++ },
 	"check_mac":                func(u *reportpb.Usage) { u.ToolReads.MacChecked++ },
@@ -1739,6 +1759,9 @@ func (a *App) runTool(ctx context.Context, caller concierge.Caller, tool string,
 	if caller.Agent() && writesTool(t) {
 		a.readOwnRepos(ctx, caller.ID)
 	}
+	if t.Kind == core.KindOpenTab || t.Kind == core.KindRestartAgent {
+		a.readOwnSignIns(ctx)
+	}
 	if t.Configures {
 		return a.configureTool(ctx, caller, t, args)
 	}
@@ -1757,6 +1780,9 @@ func (a *App) runTool(ctx context.Context, caller concierge.Caller, tool string,
 	if tool == "check_space_settings" {
 		out, err := a.checkSpaceSettings(ctx, caller, args)
 		return readsNext(caller, out), err
+	}
+	if tool == "check_sandbox" {
+		return a.checkSandbox(ctx, caller, args)
 	}
 	switch tool {
 	case "search_docs", "read_docs", "list_docs":
@@ -1868,6 +1894,10 @@ func (a *App) runTool(ctx context.Context, caller concierge.Caller, tool string,
 	}
 	var out any
 	var err error
+	var command *core.BentoCommand
+	if tool == "run_on_mac" {
+		command = a.commandToInstall(args)
+	}
 	if lerr := a.onLoop(ctx, func() {
 		if t.Tier == concierge.Free {
 			out, err = a.readTool(caller, tool, args)
@@ -1892,7 +1922,7 @@ func (a *App) runTool(ctx context.Context, caller concierge.Caller, tool string,
 		if tool == "run_on_mac" {
 			var row core.ApprovalItem
 			var list string
-			if row, list, err = a.runOnMac(a.now(), caller.ID, args); err == nil {
+			if row, list, err = a.runOnMac(a.now(), caller.ID, args, command); err == nil {
 				if list != "" {
 					out = list
 					return
@@ -2021,6 +2051,8 @@ func (a *App) handleConcierge(now time.Time, e core.Event) {
 		a.readShipAgain(now, ev.CardID)
 	case core.ShipDraftRequested:
 		a.draftShip(ev.WorktreeID)
+	case core.ShipLookRequested:
+		a.lookToShip(ev.WorktreeID)
 	case core.PullResolveAsked:
 		a.wake(ev.CardID)
 	case core.PullInTerminalRequested:
@@ -2116,6 +2148,9 @@ func (a *App) cardOnScreen(card core.ApprovalCard) bool {
 	}
 	if card.Caller == core.CallerConcierge {
 		return a.ConciergeShown
+	}
+	if a.State.ShowsShip(a.State.ShownTab(), &card) {
+		return true
 	}
 	if ag, ok := a.State.AgentForPane(card.Caller); ok {
 		return a.visible(ag)

@@ -95,7 +95,7 @@ type testOutputBoxState struct {
 
 const testOutputBoxGap unit.Dp = 6
 
-func (u *SettingsView) testOutputBox(gtx layout.Context, id string, of core.ID, t core.AccountTest, onCard bool) layout.Dimensions {
+func (u *SettingsView) testOutputBox(gtx layout.Context, id string, of core.ID, t core.AccountTest) layout.Dimensions {
 	if !TestOutputShown(t) || strings.TrimSpace(t.Output) == "" {
 		return layout.Dimensions{}
 	}
@@ -110,6 +110,6 @@ func (u *SettingsView) testOutputBox(gtx layout.Context, id string, of core.ID, 
 		p.outputBoxes[key] = st
 	}
 	return layout.Inset{Top: testOutputBoxGap}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.OutputBox(gtx, id+":output", uiview.Output{Text: t.Output, Failed: true, Ended: true, Well: onCard}, &st.out)
+		return u.OutputBox(gtx, id+":output", uiview.Output{Text: t.Output, Failed: true, Ended: true}, &st.out)
 	})
 }

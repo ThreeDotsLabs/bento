@@ -14,8 +14,6 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 )
 
-const startAskEvery = time.Second
-
 const startAskFor = 30 * time.Minute
 
 type printed interface {
@@ -41,7 +39,7 @@ func (a *App) tickStartQuestions(now time.Time) {
 		if counted && s.startAskRead && out == s.startAskOut {
 			continue
 		}
-		s.startAskNext, s.startAskOut, s.startAskRead = now.Add(startAskEvery), out, true
+		s.startAskNext, s.startAskOut, s.startAskRead = a.looks.next(now), out, true
 		text, above := t.ReadText()
 		screen, _, _ := splitScreen(text, above, 0)
 		if what := agent.StartQuestion(screen); what != ag.StartAsks {
@@ -52,6 +50,43 @@ func (a *App) tickStartQuestions(now time.Time) {
 			a.apply(now, core.AgentStartAsks{AgentID: ag.ID, What: what})
 		}
 	}
+}
+
+const heldLookEvery = 2 * time.Second
+
+func (a *App) tickHeldTasks(now time.Time) {
+	for id, s := range a.sessions.each() {
+		due, ok := a.heldTaskDue(id, s)
+		if !ok || now.Before(due) {
+			continue
+		}
+		s.heldLook = now.Add(heldLookEvery)
+		if s.shown() {
+			ag, _ := a.State.AgentForPane(id)
+			a.apply(now, core.AgentHoldsTask{AgentID: ag.ID})
+		}
+	}
+}
+
+func (a *App) heldTaskDue(id core.ID, s *session) (time.Time, bool) {
+	ag, ok := a.State.AgentForPane(id)
+	if !ok || s.exited || s.run == nil && s.term == nil || ag.Ready || ag.Exited || ag.Asleep || ag.StartAsks != "" || ag.StartedAt.IsZero() || !ag.HasTask() || a.State.TaskHeld(&ag) {
+		return time.Time{}, false
+	}
+	due := ag.HeldFrom().Add(core.SilentAfter)
+	if s.heldLook.After(due) {
+		due = s.heldLook
+	}
+	return due, true
+}
+
+func (a *App) heldTaskWake() (at time.Time, ok bool) {
+	for id, s := range a.sessions.each() {
+		if due, waits := a.heldTaskDue(id, s); waits && (!ok || due.Before(at)) {
+			at, ok = due, true
+		}
+	}
+	return at, ok
 }
 
 func (a *App) startAskWake() (time.Time, bool) {
@@ -210,4 +245,39 @@ func newServers(now, was []mcp.Server) []mcp.Server {
 		}
 	}
 	return out
+}
+
+func (a *App) tickMissedTasks(now time.Time) {
+	for _, ag := range a.State.Agents {
+		if due, ok := missedTaskDue(ag); ok && !now.Before(due) {
+			a.apply(now, core.AgentMissedTask{AgentID: ag.ID})
+		}
+	}
+}
+
+func missedTaskDue(ag core.Agent) (time.Time, bool) {
+	if !ag.Ready || ag.Exited || ag.Asleep || ag.Status == core.Working || ag.Status == core.Blocked {
+		return time.Time{}, false
+	}
+	for i := range ag.Outbox {
+		if it := &ag.Outbox[i]; it.WaitsForWord() {
+			from := it.Typed
+			for _, later := range []time.Time{it.Reported, ag.ResultAt} {
+				if later.After(from) {
+					from = later
+				}
+			}
+			return from.Add(promptConfirmWait), true
+		}
+	}
+	return time.Time{}, false
+}
+
+func (a *App) missedTaskWake() (at time.Time, ok bool) {
+	for i := range a.State.Agents {
+		if due, waits := missedTaskDue(a.State.Agents[i]); waits && (!ok || due.Before(at)) {
+			at, ok = due, true
+		}
+	}
+	return at, ok
 }

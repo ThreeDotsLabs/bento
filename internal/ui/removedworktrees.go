@@ -2,12 +2,14 @@ package ui
 
 import (
 	"cmp"
+	"slices"
+	"strings"
+	"time"
 
 	"gioui.org/layout"
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -33,21 +35,24 @@ func (s *removedSettings) row(id core.ID) *removedRowBtns {
 	return s.rows[id]
 }
 
-const removedNameRunes = 28
-
 const removedEmpty = "No removed worktrees. Deleted worktrees stay in trash for 7 days."
 
 type removedRow struct {
-	ID                       core.ID
-	Name, Line, Under        string
-	Waits                    bool
-	Closed                   bool
-	RestoreLabel, RestoreWhy string
-	Restore                  func()
-	DeleteNow                func()
-	DeleteWhy                string
-	ShowLabel                string
-	Show                     func()
+	ID                                 core.ID
+	Name, Sub, Where, Size, Left, Says string
+	Path                               string
+	Bytes                              int64
+	Until                              time.Time
+	Soon                               bool
+	Stuck                              bool
+	Waits                              bool
+	Closed                             bool
+	RestoreLabel, RestoreWhy           string
+	Restore                            func()
+	DeleteNow                          func()
+	DeleteWhy                          string
+	ShowLabel                          string
+	Show                               func()
 }
 
 func (u *UI) OpenRemovedWorktrees() {
@@ -67,37 +72,50 @@ func (u *UI) removedRows() []removedRow {
 func (u *UI) removedRowOf(r core.RemovedRow) removedRow {
 	id := r.Worktree.ID
 	place := u.state.PlaceName(r.Worktree.RemEnv)
-	row := removedRow{ID: id, Name: codeview.TruncateRunes(r.Worktree.DisplayName(), removedNameRunes), Waits: r.Waits(), Closed: r.Closed, RestoreLabel: "Restore"}
-	parts := []string{r.Space, place}
+	row := removedRow{ID: id, Name: r.Worktree.DisplayName(), Where: place, Waits: r.Waits(), Closed: r.Closed, RestoreLabel: "Restore"}
 	if row.Waits {
-		parts = append(parts, u.state.RemovedSizeWords(r.RemovedWorktree))
+		row.Size = u.state.RemovedSizeWords(r.RemovedWorktree)
+		if strings.HasPrefix(row.Size, "size unknown") {
+			row.Size = "Unknown"
+		}
+		if r.SizeOf == r.LeftIn() {
+			row.Bytes = r.Size
+		}
 	}
-	if r.Undeleted != "" {
-		parts = append(parts, r.Undeleted)
-	} else if until, ok := r.WaitsUntil(); ok {
-		parts = append(parts, core.DaysLeftWords(until, u.now))
-	} else {
-		parts = append(parts, "while its balloon shows")
+	until, dated := r.WaitsUntil()
+	switch {
+	case r.Undeleted != "":
+		row.Left, row.Says, row.Stuck = "Not deleted", uiview.Sentence(r.Undeleted), true
+	case dated:
+		row.Left, row.Until = goesWords(until, u.now), until
+		row.Soon = until.Sub(u.now) <= 24*time.Hour
+	default:
+		row.Left = "With its balloon"
 	}
-	row.Line = joinDots(parts...)
 	when := uiview.Ago(u.now, r.At)
 	if when == "" {
 		when = "just now"
 	}
-	row.Under = "removed " + core.RemovedByWords(r.By) + ", " + when + " · "
+	closed := ""
+	if r.Closed {
+		closed = " (closed)"
+	}
+	row.Sub = r.Space + closed + ", removed " + core.RemovedByWords(r.By) + " " + when
 	switch {
 	case r.Missing:
-		row.Under += core.MissingWords(r.Worktree.DisplayName(), place, cmp.Or(r.Head.Branch, r.Worktree.Branch))
+		row.Says = core.MissingWords(r.Worktree.DisplayName(), place, cmp.Or(r.Head.Branch, r.Worktree.Branch))
 	case row.Waits:
-		row.Under += u.trashShown(r.RemovedWorktree)
+		row.Path = u.trashShown(r.RemovedWorktree)
 	default:
-		row.Under += "made again from " + cmp.Or(r.Worktree.Branch, r.Worktree.DisplayName())
+		row.Path = "Made again from " + cmp.Or(r.Worktree.Branch, r.Worktree.DisplayName())
 	}
 	row.Restore = func() { u.sink.Push(core.UndoRemove{ID: id}) }
 	if r.FromBento {
 		left := u.state.RemEnvLeftName(r.Worktree)
-		row.Line = joinDots(r.Space, left, core.DaysLeftWords(r.At.Add(core.RemovedFor), u.now))
-		row.Under = "removed from Bento " + core.RemovedByWords(r.By) + ", " + when + " · " + core.FromBentoStays(r.Worktree.Branch, left)
+		row.Where, row.Path = left, ""
+		row.Left = goesWords(r.At.Add(core.RemovedFor), u.now)
+		row.Sub = r.Space + closed + ", removed from bento " + core.RemovedByWords(r.By) + " " + when
+		row.Says = uiview.Sentence(core.FromBentoStays(r.Worktree.Branch, left))
 		if r.Closed {
 			row.RestoreWhy = "Its space is closed: open " + uiview.TildeUI(u.Home(), r.SpacePath) + " as a space again, and it comes back with it."
 		}
@@ -109,7 +127,7 @@ func (u *UI) removedRowOf(r core.RemovedRow) removedRow {
 		way := n.Actions[0]
 		row.RestoreLabel = way.Label
 		row.Restore = func() { u.sink.Push(way.Cmd) }
-		row.Under = "removed " + core.RemovedByWords(r.By) + ", " + when + " · a plain folder: git no longer has its registration · " + u.trashShown(r.RemovedWorktree)
+		row.Says = "A plain folder: git no longer has its registration."
 	case r.Closed && r.Reopens:
 		space := r.SpaceID
 		row.Restore = func() {
@@ -143,8 +161,35 @@ func (u *UI) removedRowOf(r core.RemovedRow) removedRow {
 		if row.RestoreWhy == "" {
 			row.RestoreWhy = why
 		}
+		row.Says = cmp.Or(row.Says, why)
 	}
 	return row
+}
+
+func (u *UI) RemovedLead() (string, kit.Colour) {
+	n, bytes, all := 0, int64(0), true
+	for _, r := range u.state.Removed {
+		if !r.Gone || !(core.RemovedRow{RemovedWorktree: r}).Waits() {
+			continue
+		}
+		n++
+		if r.SizeOf == r.LeftIn() && r.LeftIn() != "" {
+			bytes += r.Size
+		} else {
+			all = false
+		}
+	}
+	if n == 0 {
+		return "", theme.TextDim
+	}
+	words := plural(n, "worktree", "worktrees")
+	if bytes > 0 {
+		words += ", " + core.KeptSizeWords(bytes)
+		if !all {
+			words += " at least"
+		}
+	}
+	return words + ". bento deletes each 7 days after it was removed.", theme.TextDim
 }
 
 func (u *UI) trashShown(r core.RemovedWorktree) string {
@@ -266,55 +311,70 @@ func (u *UI) removedWorktreesRows(b *settingsview.PageRows, rows []removedRow) {
 		}
 	}
 	if len(waiting) > 0 {
+		slices.SortStableFunc(waiting, func(a, b removedRow) int { return a.Until.Compare(b.Until) })
 		b.Group("removed-waiting", "Waiting in bento's trash", nil)
-		for _, r := range waiting {
-			b.Row(u.removedLookRow(r), "Kept in trash for 7 days. Restore brings it back with its tabs, or delete it now.")
-		}
+		b.Table(removedCols, u.removedTable(waiting), "Kept in trash for 7 days. Restore brings it back with its tabs, or delete it now.")
 	}
 	if len(branch) > 0 {
 		b.Group("removed-branch", "Come back from their branch", nil)
-		for _, r := range branch {
-			b.Row(u.removedLookRow(r), "Files are gone; Restore recreates it from its branch with its tabs.")
-		}
+		b.Table(removedCols, u.removedTable(branch), "Files are gone; Restore recreates it from its branch with its tabs.")
 	}
 }
 
-func (u *UI) removedLookRow(r removedRow) settingsview.LookRow {
+func goesWords(until, now time.Time) string {
+	days, more := strings.CutSuffix(core.DaysLeftWords(until, now), " left")
+	if !more {
+		return uiview.UpperFirst(days)
+	}
+	return "In " + days
+}
+
+var removedCols = []settingsview.Col{{Head: "Worktree", Flex: 1}, {Head: "Where", W: 92, Dim: true}, {Head: "Size", W: 64, End: true}, {Head: "Deleted", W: 116}, {W: 204, End: true}}
+
+func (u *UI) removedTable(rows []removedRow) []settingsview.TableRow {
+	out := make([]settingsview.TableRow, 0, len(rows))
+	for _, r := range rows {
+		sid := string(r.ID)
+		row := settingsview.TableRow{ID: "removed:" + sid, Cells: []string{r.Name, r.Where, r.Size, r.Left}, Sub: r.Sub, Line: r.Says,
+			CellW: map[int]layout.Widget{4: u.removedButtons(r)}, Inks: map[int]kit.Colour{}}
+		if r.Path != "" {
+			row.Tips = map[int]string{0: r.Path}
+		}
+		if r.Closed {
+			row.Inks[0] = theme.TextDim
+		}
+		switch {
+		case r.Stuck:
+			row.Inks[3] = settingsview.StateBad()
+		case r.Soon:
+			row.Inks[3] = settingsview.StateWaits()
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+func (u *UI) removedButtons(r removedRow) layout.Widget {
 	btn := u.removedSet.row(r.ID)
 	sid := string(r.ID)
-	control := func(gtx layout.Context) layout.Dimensions {
-		children := []layout.FlexChild{
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				ink := theme.Text
-				if r.Closed {
-					ink = theme.TextDim
-				}
-				l := u.Label(theme.FontUI, theme.TextSize, ink, r.Line)
-				l.MaxLines = 2
-				return kit.LabelledBox("removed-line:"+sid, l.Layout)(gtx)
-			}),
-			kit.Hspace(8),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if r.RestoreWhy != "" {
-					return u.DisabledRowButton(gtx, "btn:removed-restore:"+sid, r.RestoreLabel, r.RestoreWhy)
-				}
-				return u.RowButton(gtx, &btn.restore, "btn:removed-restore:"+sid, r.RestoreLabel)
-			}),
+	var show, del layout.Widget
+	if r.Show != nil {
+		show = func(gtx layout.Context) layout.Dimensions {
+			return u.RowButton(gtx, &btn.show, "btn:removed-show:"+sid, r.ShowLabel)
 		}
-		if r.Show != nil {
-			children = append(children, kit.Hspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.RowButton(gtx, &btn.show, "btn:removed-show:"+sid, r.ShowLabel)
-			}))
-		}
-		if r.DeleteNow != nil {
-			children = append(children, kit.Hspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if r.DeleteWhy != "" {
-					return u.DisabledRowButton(gtx, "btn:removed-delete-now:"+sid, "Delete Now…", r.DeleteWhy)
-				}
-				return u.RowDangerButton(gtx, &btn.del, "btn:removed-delete-now:"+sid, "Delete Now…")
-			}))
-		}
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 	}
-	return settingsview.LookRow{ID: "removed:" + sid, Label: r.Name, Named: "Removed worktree " + r.Name, Control: control, Line: r.Under}
+	if r.DeleteNow != nil {
+		del = func(gtx layout.Context) layout.Dimensions {
+			if r.DeleteWhy != "" {
+				return u.DisabledRowButton(gtx, "btn:removed-delete-now:"+sid, "Delete Now…", r.DeleteWhy)
+			}
+			return u.RowRemoveButton(gtx, &btn.del, "btn:removed-delete-now:"+sid, "Delete Now…")
+		}
+	}
+	return settingsview.Actions(func(gtx layout.Context) layout.Dimensions {
+		if r.RestoreWhy != "" {
+			return u.DisabledRowButton(gtx, "btn:removed-restore:"+sid, r.RestoreLabel, r.RestoreWhy)
+		}
+		return u.RowButton(gtx, &btn.restore, "btn:removed-restore:"+sid, r.RestoreLabel)
+	}, show, del)
 }

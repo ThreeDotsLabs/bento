@@ -1,6 +1,6 @@
 package uiview
 
-import "strings"
+import "github.com/ThreeDotsLabs/bento/internal/core"
 
 func Plural3(n int, one, many string) string {
 	if n == 1 {
@@ -10,8 +10,5 @@ func Plural3(n int, one, many string) string {
 }
 
 func PossessiveOf(name string) string {
-	if strings.HasSuffix(name, "s") {
-		return name + "'"
-	}
-	return name + "'s"
+	return core.Possessive(name)
 }

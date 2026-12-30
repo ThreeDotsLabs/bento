@@ -72,7 +72,7 @@ func (u *SettingsView) repoHeading(title, read string, addAll *widget.Clickable,
 		return layout.Inset{Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUIBold, theme.TextSizeNote, theme.TextDim, title)
+					l := u.Label(theme.FontUIBold, theme.TextSize, theme.Text, title)
 					l.MaxLines = 2
 					return l.Layout(gtx)
 				}),
@@ -143,20 +143,13 @@ func (u *SettingsView) repoNotesLine(gtx layout.Context, p *SpacePage, found []r
 	if open {
 		words, link = "Named only in notes: "+strings.Join(names, ", "), "Hide"
 	}
-	p.Add(8, u.Area("repo-check:notes", func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, words)
-				l.MaxLines = 2
-				return l.Layout(gtx)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.QuietLink(gtx, toggle, "btn:repo-notes", link)
-				})
-			}),
+	p.InGroup(u.Area("repo-check:notes", inGroupRow(func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, u.NoteColour(words+".", theme.TextDim)),
+			kit.Hspace(12),
+			layout.Rigid(u.smallButton(toggle, "btn:repo-notes", link)),
 		)
-	}))
+	})))
 }
 
 func (u *SettingsView) repoAgentOf(p *SpacePage) core.AgentKind {
@@ -277,64 +270,44 @@ func (u *SettingsView) repoToolRow(gtx layout.Context, p *SpacePage, x repocheck
 	if failed != "" && !busy {
 		greys = append(greys, "Couldn't add it: "+failed)
 	}
-	return u.Area("repo-finding:"+id, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 8, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(uiview.LabelWidth), gtx.Dp(uiview.LabelWidth)
-							return layout.Inset{Top: 2, Right: 12}.Layout(gtx, u.Area("repo-finding-tool:"+id, func(gtx layout.Context) layout.Dimensions {
-								l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, x.Tool)
-								l.MaxLines = 1
-								return l.Layout(gtx)
-							}))
-						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							says := func(gtx layout.Context) layout.Dimensions {
-								l := u.Label(theme.FontUI, theme.TextSize, theme.Text, x.Says)
-								l.MaxLines = 0
-								return l.Layout(gtx)
-							}
-							children := []layout.FlexChild{
-								layout.Rigid(u.Area("repo-finding-text:"+id, func(gtx layout.Context) layout.Dimensions {
-									if x.Full == "" {
-										return says(gtx)
-									}
-									return u.winTip(gtx, "repo-finding-full:"+id, x.Full, says)
-								})),
-							}
-							for i, g := range greys {
-								children = append(children, kit.Vspace(3), layout.Rigid(u.Area("repo-finding-help:"+id+":"+strconv.Itoa(i), u.NoteColour(g, theme.TextDim))))
-							}
-							return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Left: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								if busy {
-									return u.UnderLoad(gtx, "repo-adding-wait:"+id, u.repoAddLoad(x), layout.Inset{Left: 6}, u.Area("repo-adding:"+id, func(gtx layout.Context) layout.Dimensions {
-										return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-											layout.Rigid(u.Loader(theme.TextDim, uiview.LoaderSmall)),
-											kit.Hspace(6),
-											layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Freezing…").Layout),
-										)
-									}))
-								}
-								return u.SmallButton(gtx, fix, "btn:repo-fix:"+id, x.Fix.Label, false)
-							})
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if uiview.IsProposedSpace(p.Sp.ID) {
-								return layout.Dimensions{}
-							}
-							return layout.Inset{Left: 10, Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return u.QuietLink(gtx, dismiss, "btn:repo-dismiss:"+id, "Not Now")
-							})
-						}),
-					)
-				})
-			}),
-			layout.Rigid(kit.Hline(theme.Border)),
-		)
-	})(gtx)
+	body := func(gtx layout.Context) layout.Dimensions {
+		says := u.saidWhole(x.Says, theme.Text)
+		children := []layout.FlexChild{
+			layout.Rigid(u.Area("repo-finding-text:"+id, func(gtx layout.Context) layout.Dimensions {
+				if x.Full == "" {
+					return says(gtx)
+				}
+				return u.winTip(gtx, "repo-finding-full:"+id, x.Full, says)
+			})),
+		}
+		for i, g := range greys {
+			children = append(children, kit.Vspace(3), layout.Rigid(u.Area("repo-finding-help:"+id+":"+strconv.Itoa(i), u.NoteColour(g, theme.TextDim))))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	}
+	var buttons []layout.Widget
+	if !uiview.IsProposedSpace(p.Sp.ID) {
+		buttons = append(buttons, u.smallButton(dismiss, "btn:repo-dismiss:"+id, "Not Now"))
+	}
+	if busy {
+		buttons = append(buttons, func(gtx layout.Context) layout.Dimensions {
+			return u.UnderLoad(gtx, "repo-adding-wait:"+id, u.repoAddLoad(x), layout.Inset{Left: 6}, u.Area("repo-adding:"+id, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(u.Loader(theme.TextDim, uiview.LoaderSmall)),
+					kit.Hspace(6),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Freezing…").Layout),
+				)
+			}))
+		})
+	} else {
+		buttons = append(buttons, u.smallButton(fix, "btn:repo-fix:"+id, repoAddLabel(x)))
+	}
+	return u.Area("repo-finding:"+id, u.repoRow("repo-finding-tool:"+id, x.Tool, body, buttons...))(gtx)
+}
+
+func repoAddLabel(x repocheck.Finding) string {
+	if x.Fix.Label == "Add "+x.Tool {
+		return "Add"
+	}
+	return x.Fix.Label
 }

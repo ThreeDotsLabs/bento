@@ -6,17 +6,23 @@ import (
 )
 
 type Set struct {
-	Verb  string
-	Thing string
-	State string
-	Space string
+	Verb       string
+	Thing      string
+	State      string
+	Space      string
+	Everywhere bool
 }
 
 const (
-	SetShow   = "show"
-	SetRemove = "remove"
-	SetClose  = "close"
-	SetResume = "resume"
+	SetShow      = "show"
+	SetRemove    = "remove"
+	SetClose     = "close"
+	SetResume    = "resume"
+	SetRestart   = "restart"
+	SetSleep     = "sleep"
+	SetWake      = "wake"
+	SetInterrupt = "interrupt"
+	SetStop      = "stop"
 )
 
 const (
@@ -38,6 +44,7 @@ const (
 	StateDone        = "done"
 	StateIdle        = "idle"
 	StateInterrupted = "interrupted"
+	StateAsleep      = "asleep"
 	StateShell       = "shell"
 	StateExited      = "exited"
 )
@@ -45,8 +52,9 @@ const (
 var setVerbs = map[string]string{
 	"show": SetShow, "list": SetShow, "find": SetShow, "which": SetShow, "what": SetShow, "display": SetShow, "see": SetShow, "pokaż": SetShow, "pokaz": SetShow, "które": SetShow, "ktore": SetShow,
 	"delete": SetRemove, "remove": SetRemove, "rm": SetRemove, "prune": SetRemove, "clean": SetRemove, "cleanup": SetRemove, "drop": SetRemove, "trash": SetRemove, "usuń": SetRemove, "usun": SetRemove, "wyczyść": SetRemove, "wyczysc": SetRemove,
-	"close": SetClose, "kill": SetClose, "stop": SetClose, "end": SetClose, "quit": SetClose, "zamknij": SetClose,
-	"resume": SetResume, "continue": SetResume, "restart": SetResume, "wznów": SetResume, "wznow": SetResume,
+	"close": SetClose, "kill": SetClose, "quit": SetClose, "zamknij": SetClose,
+	"stop": SetStop, "end": SetStop,
+	"resume": SetResume, "continue": SetResume, "wznów": SetResume, "wznow": SetResume,
 }
 
 var setThings = map[string]struct {
@@ -90,6 +98,9 @@ var setFiller = map[string]bool{
 }
 
 func ReadSet(sentence string) (Set, bool) {
+	if s, ok := readAgentSet(sentence); ok {
+		return s, true
+	}
 	words := strings.FieldsFunc(strings.ToLower(sentence), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '.'
 	})
@@ -173,6 +184,9 @@ func ReadSet(sentence string) (Set, bool) {
 	}
 	if s.Verb == "" {
 		s.Verb = SetShow
+	}
+	if s.Verb == SetStop && s.Thing != SetAgents {
+		s.Verb = SetClose
 	}
 	switch {
 	case s.Thing == SetWorktrees && s.Verb == SetClose:

@@ -56,6 +56,8 @@ func (p Place) ForwardsFrom(sandbox SandboxType, pane Pane) bool {
 
 func (p Place) TypedClaudeShellInSandbox(sandboxOn bool) bool { return p.remote() || sandboxOn }
 
+func (p Place) HasMacSandbox() bool { return !p.remote() }
+
 func (p Place) LangServersInSandbox() bool { return p.remote() }
 
 func (p Place) KeepsConversationsOnThisMac() bool { return !p.remote() }
@@ -94,6 +96,8 @@ func (p Place) StartIsItsServers() bool { return p.remote() }
 func (p Place) ServerKeepsItsPrograms() bool { return p.remote() }
 
 func (p Place) HoldsOpencodesOwnSignIn() bool { return !p.remote() }
+
+func (p Place) RunsOnThisMacsCodexSignIn() bool { return !p.remote() }
 
 func (p Place) CopiesOpencodesKeys() bool { return !p.remote() }
 

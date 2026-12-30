@@ -130,6 +130,7 @@ func init() {
 		core.KindTakeBack:           {sections: takeBackSections, look: (*UI).takeBackLook},
 		core.KindFolderRead:         {sections: folderReadSections},
 		core.KindCommit:             {sections: commitStepSections, step: (*UI).ShipCommitBody},
+		core.KindNewBranch:          {sections: newBranchStepSections, step: (*UI).ShipNewBranchBody},
 		core.KindPull:               {sections: pullStepSections, step: (*UI).ShipPullBody},
 		core.KindPush:               {sections: pushStepSections, step: (*UI).ShipPushBody},
 		core.KindOpenPR:             {sections: prStepSections, step: (*UI).ShipPRBody},
@@ -245,9 +246,16 @@ func (u *UI) rowAgent(it core.ApprovalItem) (core.Agent, core.Pane, bool) {
 
 func (u *UI) agentIn(ag core.Agent) string {
 	if wt, ok := u.state.Worktree(ag.WorktreeID); ok {
-		return ag.Name + " in " + wt.DisplayName()
+		return ag.Name + " in " + u.placeIn(wt)
 	}
 	return ag.Name
+}
+
+func (u *UI) placeIn(wt core.Worktree) string {
+	if sp, ok := u.state.SpaceOfWorktree(wt.ID); ok {
+		return sp.Name + " / " + wt.DisplayName()
+	}
+	return wt.DisplayName()
 }
 
 func (u *UI) agentNowLine(ag core.Agent, stops string) uiview.MergeLine {
@@ -331,10 +339,14 @@ func promptElsewhereLines(u *UI, x *uiview.RowView) []uiview.MergeLine {
 
 func (u *UI) LandsWords(ag core.Agent) string {
 	behind := ""
-	if n := len(ag.Outbox); n > 0 {
+	if n := u.OutboxSays(ag, u.Now()).Waits; n > 0 {
 		behind = " · after the " + kit.Plural(n, "message", "messages") + " in its outbox"
 	}
 	switch {
+	case !uiview.TakesPrompts(u.Pulls(), ag.PaneID):
+		return "never: " + core.TakesNoPromptWords(ag.Name)
+	case ag.Refused != nil:
+		return "once you send it: its last turn was refused, so it is kept in its outbox"
 	case !ag.Ready:
 		return "once " + ag.Name + " has started and reported in" + behind
 	case ag.Held():
@@ -347,6 +359,16 @@ func (u *UI) LandsWords(ag core.Agent) string {
 		return "when its turn ends" + behind
 	}
 	return "at once: it is at its prompt" + behind
+}
+
+func (u *UI) landsShort(ag core.Agent) string {
+	if len(ag.Outbox) == 0 && ag.Ready && !ag.Held() && !ag.Unsent && !ag.OutboxHeld {
+		if ag.Status == core.Working {
+			return "works: typed when its turn ends"
+		}
+		return "at its prompt"
+	}
+	return "typed " + u.LandsWords(ag)
 }
 
 var restartSections = []rowSection{
@@ -467,23 +489,35 @@ var killSections = []rowSection{
 		if !ok {
 			return nil
 		}
-		return []uiview.MergeLine{u.agentGoes(ag, "its tab closes and its process stops")}
+		return []uiview.MergeLine{u.agentGoes(ag, u.paneWaiting(ag.PaneID), u.killCloses(ag), "its "+u.killCloses(ag)+" closes and its process stops")}
 	}},
 }
 
-func (u *UI) agentGoes(ag core.Agent, what string) uiview.MergeLine {
+func (u *UI) killCloses(ag core.Agent) string {
+	if _, _, tab, _ := u.state.PanePlace(ag.PaneID); tab != nil && len(tab.Panes) > 1 {
+		return "pane"
+	}
+	return "tab"
+}
+
+func (u *UI) agentGoes(ag core.Agent, waiting []core.OutboxItem, closes, what string) uiview.MergeLine {
 	var parts []string
 	if c, ok := u.state.CardOf(ag.PaneID); ok && c.Open() {
 		parts = append(parts, "its card ("+kit.LowerFirst(u.CardTitle(c))+") is withdrawn")
 	}
-	if n := len(ag.Outbox); n > 0 {
-		one, many := core.OutboxNoun(ag.Outbox)
-		parts = append(parts, "the "+kit.Plural(n, one, many)+" in its outbox "+map[bool]string{true: "is", false: "are"}[n == 1]+" never typed")
-	}
+	parts = append(parts, core.TabCloseSays(waiting, "the "+closes)...)
 	if len(parts) == 0 {
 		return uiview.FactLine("goes", "Goes", what+": no card of its waits, its outbox is empty")
 	}
 	return uiview.WarnLine("goes", "Goes", what+"; "+uiview.AndWords(parts))
+}
+
+func (u *UI) paneWaiting(id core.ID) []core.OutboxItem {
+	_, _, p, ok := u.state.Pane(id)
+	if !ok {
+		return nil
+	}
+	return u.state.WaitingAt([]core.Pane{p})
 }
 
 var closeTabSections = []rowSection{
@@ -509,7 +543,7 @@ var closeTabSections = []rowSection{
 		}
 		if ag, has := u.state.AgentForPane(tab.Active().ID); has {
 			back += ", its conversation resumed"
-			return []uiview.MergeLine{uiview.FactLine("back", "Back", back), u.agentGoes(ag, "its process lives on for the grace period")}
+			return []uiview.MergeLine{uiview.FactLine("back", "Back", back), u.agentGoes(ag, u.state.WaitingAt(tab.Panes), "tab", "its process lives on for the grace period")}
 		}
 		return []uiview.MergeLine{uiview.FactLine("back", "Back", back+" in its folder")}
 	}},
@@ -614,6 +648,17 @@ var removeSections = []rowSection{
 		}
 		return []uiview.MergeLine{uiview.FactLine("agents", "Tabs", tabs+" and "+agentsStop(all))}
 	}},
+	{name: "waiting", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine {
+		wt, ok := u.rowWorktree(x.It)
+		if !ok {
+			return nil
+		}
+		says := core.WaitingGoesSays(u.state.WaitingIn(wt), "the worktree")
+		if says == "" {
+			return nil
+		}
+		return []uiview.MergeLine{uiview.WarnLine("waiting", "Waiting", says)}
+	}},
 	{name: "pr", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine {
 		wt, ok := u.rowWorktree(x.It)
 		if !ok || u.pulls == nil {
@@ -635,7 +680,7 @@ func agentsStop(names []string) string {
 	if len(names) == 1 {
 		return names[0] + " stops"
 	}
-	return kit.Plural(len(names), "agent", "agents") + " stop: " + strings.Join(names, ", ")
+	return kit.Plural(len(names), "agent", "agents") + " stop: " + strings.Join(capped(names, 5), ", ")
 }
 
 var moveChangesSections = []rowSection{

@@ -29,6 +29,9 @@ func (a *App) backLine(req core.NewWorktree) string {
 	if words {
 		what = "Your words and picks are"
 	}
+	if req.InFolder {
+		return " " + what + " kept: " + core.EditAndRetryLabel + " brings them back."
+	}
 	line := " " + what + " back in " + a.State.KeyOf(core.KeyNewWorktree)
 	if sp, ok := a.State.Space(req.SpaceID); ok && sp.Name != "" {
 		line += " in " + sp.Name
@@ -51,7 +54,7 @@ func (a *App) runFailure(now time.Time, run *createRun, res worktree.CreateResul
 			f.Why = lowerFirst(s.Name)
 		}
 	}
-	output := run.output.String()
+	output, why := run.output.String(), run.failedWhy
 	run.mu.Unlock()
 	if f.Why == "" {
 		f.Why = "could not create the worktree " + run.branch
@@ -59,7 +62,7 @@ func (a *App) runFailure(now time.Time, run *createRun, res worktree.CreateResul
 	if run.remEnv == "" {
 		f.Said = said.GitSaid(res.Output, res.Err)
 	} else {
-		f.Said = cmp.Or(said.Why(output), said.Of(res.Err))
+		f.Said = cmp.Or(why, said.Why(output), said.Of(res.Err))
 	}
 	return f
 }
@@ -67,7 +70,11 @@ func (a *App) runFailure(now time.Time, run *createRun, res worktree.CreateResul
 func (a *App) startNotMade(now time.Time, req core.NewWorktree, sentence string, f core.StartFailure, retry bool) {
 	sp, _ := a.State.Space(req.SpaceID)
 	branch := strings.TrimSpace(req.Branch)
-	n := core.Notice{Kind: core.CreateKind, SpaceID: req.SpaceID, Branch: branch, Title: "Could not create " + cmp.Or(branch, "the worktree"),
+	title := "Could not create " + cmp.Or(branch, "the worktree")
+	if req.InFolder {
+		title = "Could not start the task in " + sp.Name
+	}
+	n := core.Notice{Kind: core.CreateKind, SpaceID: req.SpaceID, Branch: branch, Title: title,
 		Body: sentence + " Nothing was created." + a.backLine(req), SpacePath: sp.Path,
 		Actions: []core.NoticeAction{{Label: core.EditAndRetryLabel, Cmd: core.EditNewWorktree{SpaceID: req.SpaceID, Branch: branch}}}}
 	if retry {

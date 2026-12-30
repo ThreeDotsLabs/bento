@@ -10,10 +10,15 @@ import (
 	"gioui.org/f32"
 	"gioui.org/io/event"
 	"gioui.org/layout"
+	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
+
+type SheetPad struct {
+	Open, FootLine int
+}
 
 type Kit struct {
 	markOver                          bool
@@ -23,9 +28,11 @@ type Kit struct {
 	ringRow                           map[*layout.List]int
 	ringAt                            int
 	ringSeen                          map[*layout.List]*ringSeen
+	listFade                          map[*layout.List]unit.Dp
 	pageEdges                         map[*layout.List]*pageEdge
 	edgeRested                        bool
 	Quiet                             bool
+	SheetPad                          SheetPad
 	Th                                *theme.Theme
 	spaceNames                        spaceNames
 	Strokes                           Strokes
@@ -72,6 +79,12 @@ type Kit struct {
 	WinSize                           image.Point
 	PointerAt                         f32.Point
 	TipProbe                          TipProbe
+	hovered                           []*Tooltip
+	tipsBack                          bool
+	tipsBackKnown                     bool
+	tipsBackAt                        f32.Point
+	box                               pointerBox
+	TipsOff                           []image.Rectangle
 	scopes, DrawnScopes               []string
 	tabOrder                          []event.Tag
 	rung                              []event.Tag
@@ -90,6 +103,10 @@ type Kit struct {
 	stopsBuf                          []event.Tag
 	scopeMarkTags, regionMarkTags     map[string][2]event.Tag
 	notChosen, DrawnNotChosen         []event.Tag
+	tabTyped, drawnTabTyped           []event.Tag
+	follow, drawnFollow               tabFollow
+	came                              map[string]*keyboardCame
+	comesLater                        event.Tag
 	keyRows                           int
 	grouped, drawnGrouped             []event.Tag
 	greyedMembers, drawnGreyedMembers []event.Tag

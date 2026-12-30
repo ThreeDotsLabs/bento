@@ -4,11 +4,12 @@ import (
 	"math"
 	"time"
 
-	"gioui.org/f32"
 	"gioui.org/layout"
 	"gioui.org/widget"
+
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 )
 
 var PerfRanges = []struct {
@@ -47,8 +48,8 @@ type PerfView struct {
 
 	List     widget.List
 	Hover    time.Time
+	hands    []*kit.Pointed
 	Hovering bool
-	HoverPos f32.Point
 	HoverIn  int
 	tags     []*int
 	Plots    []*chartPlot
@@ -109,6 +110,13 @@ func (v *PerfView) Tag(n int) *int {
 		v.tags = append(v.tags, new(int))
 	}
 	return v.tags[n]
+}
+
+func (v *PerfView) Hand(n int) *kit.Pointed {
+	for len(v.hands) <= n {
+		v.hands = append(v.hands, &kit.Pointed{})
+	}
+	return v.hands[n]
 }
 
 func (v *PerfView) Chart(n int) *chartPlot {

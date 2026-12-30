@@ -33,6 +33,7 @@ func (a *App) restartShell(ev core.ShellRestartRequested) {
 	}
 	delete(a.sbx.starting, id)
 	delete(a.remEnvsState().shellStopped, id)
+	a.looksAgain(id)
 }
 
 func (a *App) tellShellFront(now time.Time, id core.ID, s *session, argv []string) {

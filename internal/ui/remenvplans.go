@@ -26,7 +26,7 @@ func (m remEnvPlanButtons) of(id core.ID) *widget.Clickable {
 }
 
 func (u *UI) pagePlanRows(gtx layout.Context, b *settingsview.PageRows, h core.RemEnv) {
-	b.Group("remenv-grants", remEnvKeysGroup(h), nil)
+	b.Group("remenv-grants", remEnvKeysGroup, nil)
 	b.Note(RemEnvPlansLine(h))
 	s := u.remEnvTab(h.ID)
 	if s.plans == nil {
@@ -58,21 +58,18 @@ func (u *UI) pagePlanRows(gtx layout.Context, b *settingsview.PageRows, h core.R
 				u.sink.Push(core.SignInPlan{Account: acc.ID, Place: place, Asker: core.AskedInSettings})
 			}
 		}
-		words := l.Email + l.Words
-		if l.After != "" {
-			words += " " + l.After
-		}
 		id := "remenv-page:plan:" + string(acc.ID)
-		control := u.words(id+"-words", words)
+		t := settingsview.Thing{ID: id, Tile: u.IconMark("user-circle"), Name: acc.Name, Line: l.Sub}
+		t.State, t.StateUnder, t.Ink = l.State()
 		if l.Button != "" {
-			label, off, primary := l.Button, cmp.Or(l.Off, u.remEnvSet.away), l.Primary
-			control = besides(control, func(gtx layout.Context) layout.Dimensions {
+			label, off := l.Button, cmp.Or(l.Off, u.remEnvSet.away)
+			t.Actions = func(gtx layout.Context) layout.Dimensions {
 				if off != "" {
-					return u.DisabledButton(gtx, "btn:remenv-plan:"+string(acc.ID), label, off)
+					return u.DisabledRowButton(gtx, "btn:remenv-plan:"+string(acc.ID), label, off)
 				}
-				return u.SmallButton(gtx, c, "btn:remenv-plan:"+string(acc.ID), label, primary)
-			})
+				return u.RowButton(gtx, c, "btn:remenv-plan:"+string(acc.ID), label)
+			}
 		}
-		b.Row(settingsview.LookRow{ID: id, Label: acc.Name, Control: control, Line: l.Sub}, acc.Name+"'s Claude plan, signed in on "+h.Name+" itself.")
+		b.Thing(t, "", acc.Name+"'s Claude plan, signed in on "+h.Name+" itself.")
 	}
 }

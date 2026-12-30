@@ -715,7 +715,7 @@ func landFact(l landRead) string {
 	if l.merges {
 		how = "bento merges " + them + " into " + l.branch + " first"
 	}
-	head := l.main + " has " + plural(l.lacks, "commit", "commits") + " " + l.branch + " lacks: " + how
+	head := l.main + " has " + plural(l.lacks, "commit", "commits") + " not in " + l.branch + ": " + how
 	switch {
 	case l.check == nil:
 		return head + " · the commits the steps above make can't be checked before: a conflict stops it with nothing changed"
@@ -826,7 +826,7 @@ func (a *App) rewriteRow(ctx context.Context, seen gitToolSeen, args gitToolArgs
 		row.Editable = []string{core.GitParamMessage}
 	case core.RewriteUndo:
 		row.Title, row.Verb = "Undo the commit "+short, "Undo Commit"
-		row.Detail = "its files are changes again, its message the draft's"
+		row.Detail = "its files are uncommitted again; its message goes to the Commit window's draft if that is empty"
 	}
 	row.Detail += " · in " + wtName
 	return row, nil
@@ -1255,7 +1255,7 @@ func updateOutcome(wt core.Worktree, end updateEnd) rowResult {
 
 func (a *App) executeRewrite(now time.Time, wt core.Worktree, it core.ApprovalItem, done rowDone) {
 	dir, head := expandHome(a.Files, wt.Path), it.Param(core.GitParamHead)
-	moved := stepError{err: errors.New("the branch moved since the card was staged: stage it again on the branch as it is now"), noRetry: true,
+	moved := stepError{err: errors.New("the branch moved since the card was made: nothing was rewritten"), noRetry: true,
 		retryWhy: "the rewrite is of the commits the card read", stageAgain: "rewrite_commits, read on the branch as it is now"}
 	switch it.Param(core.GitParamAction) {
 	case core.RewriteUndo:
@@ -1273,7 +1273,7 @@ func (a *App) executeRewrite(now time.Time, wt core.Worktree, it core.ApprovalIt
 						done.onErr(gitRowFailed("Could not undo the commit", err))
 						return
 					}
-					done(rowResult{Note: "the commit is back in the changes, its message the draft's"})
+					done(rowResult{Note: "the commit's files are uncommitted again; its message is the draft's if the draft was empty"})
 				})
 			})
 		})
@@ -1438,10 +1438,12 @@ func stillAsStaged(it core.ApprovalItem, d forge.Detail) error {
 		return nil
 	}
 	if was, ok := it.Params["title_was"]; ok && was != d.PR.Title {
-		return fmt.Errorf("%s's title changed on "+site+" since this was staged (now %q): stage the edit again", pr, d.PR.Title)
+		return stepError{err: fmt.Errorf("%s's title changed on "+site+" since the card was made (now %q): nothing was edited", pr, d.PR.Title), noRetry: true,
+			retryWhy: "the edit would undo that change", stageAgain: "the edit, read from what " + site + " has now"}
 	}
 	if was, ok := it.Params["base_was"]; ok && was != d.PR.BaseRef {
-		return fmt.Errorf("%s's base changed on "+site+" since this was staged (now %s): stage the edit again", pr, d.PR.BaseRef)
+		return stepError{err: fmt.Errorf("%s's base changed on "+site+" since the card was made (now %s): nothing was edited", pr, d.PR.BaseRef), noRetry: true,
+			retryWhy: "the edit would undo that change", stageAgain: "the edit, read from what " + site + " has now"}
 	}
 	return nil
 }

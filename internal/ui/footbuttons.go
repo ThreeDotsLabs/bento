@@ -39,7 +39,12 @@ func (u *UI) CardFootButtons(card core.ApprovalCard, w *shipview.CardWidgets, ba
 	discard := uiview.FootButton{Name: "reject", Label: "Discard", Why: held, Click: &w.Reject, Do: func() {
 		u.sink.Push(core.RejectCard{CardID: card.ID, At: now})
 	}}
-	approveWhy := uiview.UpperFirst(cmp.Or(shipview.BlockerWords(card), u.GitHubRefusesWhy(card)))
+	approveWhy := uiview.UpperFirst(cmp.Or(shipview.BlockerWords(card), u.GitHubRefusesWhy(card), u.ShipSignInWaits(card)))
+	if !behind && !noting {
+		if b, ok := u.ShipSignInButton(card); ok {
+			out = append(out, b)
+		}
+	}
 	if behind {
 		approveWhy = held
 	} else if card.HasFeedbackRow() && !u.feedbackSignedIn() {
@@ -90,6 +95,17 @@ func (u *UI) ShipFootButtons(c *shipview.ShipCtx, why string) []uiview.FootButto
 	if c.Batch > 0 {
 		out = append(out, uiview.FootButton{Name: "approve", Label: "Approve As It Is", Why: why, Approves: true, Click: &c.St.AsIs})
 	}
+	if card.CannotNow() {
+		wt := card.ShipFor()
+		if page := ssoPage(card); page != "" && u.pulls != nil {
+			out = append(out, uiview.FootButton{Name: "sso", Label: ssoLabel, Click: &c.St.SSO, Do: func() { u.pulls.OpenURL(page) }})
+		}
+		if !u.state.ShipDrafting(wt) {
+			out = append(out, uiview.FootButton{Name: "look-again", Label: "Retry", Click: &c.St.LookAgain, Do: func() {
+				u.sink.Push(core.ShipWorktree{WorktreeID: wt})
+			}})
+		}
+	}
 	out = append(out, uiview.FootButton{Name: "reject", Label: "Discard", Why: held, Click: &c.St.Reject, Do: func() {
 		u.sink.Push(core.RejectCard{CardID: card.ID, At: c.Now})
 	}})
@@ -133,4 +149,15 @@ func (u *UI) reviseFromAsk(card core.ApprovalCard) {
 	u.sink.Push(core.SetCardLarge{CardID: card.ID, Large: true})
 	u.cardNoteComposer(card)
 	u.WakeAt(u.now)
+}
+
+const ssoLabel = "Authorise on GitHub ↗"
+
+func ssoPage(card core.ApprovalCard) string {
+	for _, it := range card.Items {
+		if it.CannotNow && it.Way == core.StopWaySSO {
+			return it.SSOPage()
+		}
+	}
+	return ""
 }

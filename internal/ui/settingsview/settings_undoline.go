@@ -123,12 +123,13 @@ func (u *SettingsView) spaceStepWords(sp core.Space, before, now *spacesettings.
 	if len(moved) == 0 {
 		return "", ""
 	}
-	whom := "for only you"
-	if team {
-		whom = "for the team"
-	}
 	v := moved[0]
 	old, _ := before.Value(v.Key)
+	whom := "for only you"
+	mine := v.Source == spacesettings.You || old.Source == spacesettings.You && v.Source != spacesettings.Team
+	if team && !mine {
+		whom = "for the team"
+	}
 	keys := make([]string, len(moved))
 	for i, m := range moved {
 		keys[i] = m.Key
@@ -162,7 +163,7 @@ func (u *SettingsView) spaceValueWords(r spacesettings.Row, text string) string 
 }
 
 func valueWords(s string) string {
-	s = strings.TrimSpace(s)
+	s = spacesettings.PlainWords(strings.TrimSpace(s))
 	if s == "" {
 		return "default"
 	}

@@ -265,6 +265,108 @@ func (t *tagger) readFrom(w World, sentence string, least int) (intent string, t
 	if len(toks) < least {
 		return "none", toks, nil
 	}
+	if intent, tagged, ok := t.readBeforeTask(w, toks); ok {
+		return intent, toks, tagged
+	}
+	intent, tagged = t.readWords(w, toks)
+	return intent, toks, tagged
+}
+
+const leadTag = "LEAD"
+
+func taskLead(toks []string) (lead, task int) {
+	is := func(i int, words ...string) bool {
+		return i < len(toks) && slices.Contains(words, strings.ToLower(toks[i]))
+	}
+	for i := 1; i < len(toks); i++ {
+		at, with := i, is(i, "with", "w/")
+		if with {
+			at++
+			if is(at, "the") {
+				at++
+			}
+		}
+		if !is(at, "prompt", "task") {
+			continue
+		}
+		switch colon := is(at+1, ":"); {
+		case with && !colon:
+			return i, at + 1
+		case with, colon && !is(i-1, "the", "a", "this"):
+			return i, at + 2
+		}
+	}
+	return 0, 0
+}
+
+func saysTask(sentence string) bool {
+	lead, _ := taskLead(wordRe.FindAllString(strings.TrimSpace(sentence), -1))
+	return lead > 0
+}
+
+func (t *tagger) readBeforeTask(w World, toks []string) (intent string, tagged []string, ok bool) {
+	lead, task := taskLead(toks)
+	head := toks[:lead]
+	for len(head) > 0 && (head[len(head)-1] == "," || head[len(head)-1] == ";") {
+		head = head[:len(head)-1]
+	}
+	if len(head) == 0 {
+		return "", nil, false
+	}
+	intent, tagged = t.readWords(w, head)
+	single := t.single
+	last := 0
+	if intent == Several {
+		for i, tag := range tagged {
+			if tag == "SEP" {
+				last = i + 1
+			}
+		}
+	}
+	asked, words, tags := intent, head[last:], slices.Clone(tagged[last:])
+	if last > 0 {
+		if len(words) == 0 {
+			return "", nil, false
+		}
+		asked, tags = t.readWords(w, words)
+	}
+	if asked == Several {
+		asked = t.single
+	}
+	if asked != NewAgent && asked != NewWorktree {
+		return "", nil, false
+	}
+	stretches(asked, words, tags)
+	if slices.Contains(tags, "PROMPT") || taskBegan(asked, words, tags) {
+		return "", nil, false
+	}
+	for i := len(head); i < len(toks); i++ {
+		if i < task {
+			tagged = append(tagged, leadTag)
+		} else {
+			tagged = append(tagged, "PROMPT")
+		}
+	}
+	t.single = single
+	return intent, tagged, true
+}
+
+func taskBegan(intent string, toks, tagged []string) bool {
+	for i, tok := range toks {
+		switch strings.ToLower(tok) {
+		case "that", "which", "who":
+			return true
+		case "to":
+			toSpace := intent == NewWorktree && i+1 < len(toks) && tagged[i+1] == "SPACE" && !slices.Contains(tagged[:i], "SPACE")
+			if !toSpace {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (t *tagger) readWords(w World, toks []string) (intent string, tagged []string) {
 	var spaces, wts []string
 	for _, s := range w.Spaces {
 		spaces = append(spaces, s.Name)
@@ -315,7 +417,7 @@ func (t *tagger) readFrom(w World, sentence string, least int) (intent string, t
 	}
 	toRunEdges(tagged, rs, "SPACE")
 	toRunEdges(tagged, rw, "WT", "BASE")
-	return intent, toks, tagged
+	return intent, tagged
 }
 
 func (t *tagger) predictPart(w World, sentence string, least int, inner bool) Call {
@@ -334,21 +436,25 @@ func (t *tagger) predictPart(w World, sentence string, least int, inner bool) Ca
 	}
 	if intent == "several" {
 		onlyPunct, allCommands := true, true
-		var cur []string
+		text := typed(sentence)
+		cur := [2]int{-1, -1}
 		check := func() {
-			if len(cur) == 0 {
+			if cur[0] < 0 {
 				return
 			}
-			part := strings.Join(cur, " ")
+			part := text(cur[0], cur[1])
 			c := t.predictPart(w, part, 1, true)
 			if _, problem := resolve(w, sentence, c); c.Action == "none" || problem != "" {
 				allCommands = false
 			}
-			cur = nil
+			cur = [2]int{-1, -1}
 		}
 		for i, tok := range toks {
 			if tagged[i] != "SEP" {
-				cur = append(cur, tok)
+				if cur[0] < 0 {
+					cur[0] = i
+				}
+				cur[1] = i
 				continue
 			}
 			if tok != "," && tok != ";" {
@@ -395,7 +501,30 @@ func (t *tagger) predictPart(w World, sentence string, least int, inner bool) Ca
 		c.Worktree = strings.Join(name, "-")
 	}
 	c.Prompt = gluePunct.ReplaceAllString(strings.Join(parts["PROMPT"], " "), "$1")
+	first, last := slices.Index(tagged, "PROMPT"), len(tagged)-1
+	for last >= 0 && tagged[last] != "PROMPT" {
+		last--
+	}
+	if last >= 0 && last-first+1 == len(parts["PROMPT"]) {
+		c.Prompt = typed(sentence)(first, last)
+	}
 	return c
+}
+
+func typed(sentence string) func(first, last int) string {
+	sentence = strings.TrimSpace(sentence)
+	at := wordRe.FindAllStringIndex(sentence, -1)
+	return func(first, last int) string { return sentence[at[first][0]:at[last][1]] }
+}
+
+func withoutTask(sentence, task string) string {
+	if task == "" {
+		return sentence
+	}
+	if i := strings.LastIndex(sentence, task); i >= 0 {
+		return sentence[:i] + " " + sentence[i+len(task):]
+	}
+	return sentence
 }
 
 func oneTask(toks, tagged []string) {
@@ -439,11 +568,17 @@ func stretches(intent string, toks, tagged []string) {
 		taskAfterColon(toks, tagged)
 	case NewWorktree:
 		oneNewName(toks, tagged)
+		if slices.Contains(tagged, "WT") {
+			taskAfterColon(toks, tagged)
+		}
 	}
 	oneTask(toks, tagged)
 }
 
 func taskAfterColon(toks, tagged []string) {
+	if slices.Contains(tagged, leadTag) {
+		return
+	}
 	placed, asked := false, false
 	for i, tok := range toks {
 		if tok == ":" && placed && asked && i+1 < len(toks) {
@@ -477,6 +612,24 @@ func init() {
 
 var newNameLead = map[string]bool{"named": true, "called": true, "branch": true, "as": true, "into": true, "nazwany": true, "nazwie": true, "jako": true}
 
+var pastName = map[string]bool{":": true, ",": true, "in": true, "inside": true, "within": true, "from": true, "off": true, "on": true, "based": true, "with": true, "to": true, "for": true, "and": true, "w": true, "z": true, "na": true}
+
+func nameAfterWorktree(toks, tagged []string) (first, last int) {
+	for i := 0; i+1 < len(toks); i++ {
+		if strings.ToLower(toks[i]) != "worktree" {
+			continue
+		}
+		end := i + 1
+		for end < len(toks) && unnamed(tagged[end]) && !nameEdges[strings.ToLower(toks[end])] {
+			end++
+		}
+		if n := end - i - 1; n >= 1 && n <= 3 && (end == len(toks) || pastName[strings.ToLower(toks[end])]) {
+			return i + 1, end - 1
+		}
+	}
+	return -1, -1
+}
+
 func unnamed(tag string) bool { return tag == "O" || tag == "BASE" || tag == "PROMPT" }
 
 func oneNewName(toks, tagged []string) {
@@ -496,6 +649,9 @@ func oneNewName(toks, tagged []string) {
 				first, last = i+1, i+1
 				break
 			}
+		}
+		if first < 0 {
+			first, last = nameAfterWorktree(toks, tagged)
 		}
 		if first < 0 {
 			return
@@ -557,24 +713,27 @@ type Part struct {
 	Call    Call   `json:"call"`
 	Problem string `json:"problem,omitempty"`
 	InNew   bool   `json:"inNew,omitempty"`
+	from    int
 }
 
 func (t *tagger) several(w World, sentence string) []Part {
 	_, toks, tagged := t.readFrom(w, sentence, 2)
+	text, at := typed(sentence), wordRe.FindAllStringIndex(strings.TrimSpace(sentence), -1)
+	off := len(sentence) - len(strings.TrimLeft(sentence, " \t\n"))
 	var texts []string
-	var cur []string
-	for i, tok := range toks {
-		if tagged != nil && tagged[i] == "SEP" {
-			if len(cur) > 0 {
-				texts = append(texts, strings.Join(cur, " "))
-				cur = nil
+	var froms []int
+	first := -1
+	for i := 0; i <= len(toks); i++ {
+		if i < len(toks) && (tagged == nil || tagged[i] != "SEP") {
+			if first < 0 {
+				first = i
 			}
 			continue
 		}
-		cur = append(cur, tok)
-	}
-	if len(cur) > 0 {
-		texts = append(texts, strings.Join(cur, " "))
+		if first >= 0 {
+			texts, froms = append(texts, text(first, i-1)), append(froms, off+at[first][0])
+			first = -1
+		}
 	}
 	raw := make([]Call, len(texts))
 	placed := make([]bool, len(texts))
@@ -585,10 +744,10 @@ func (t *tagger) several(w World, sentence string) []Part {
 	out := make([]Part, len(texts))
 	for i, q := range texts {
 		c := raw[i]
-		creates := (c.Action == "new_agent" || c.Action == "new_shell") && !placed[i] && !hereRe.MatchString(q)
+		creates := (c.Action == "new_agent" || c.Action == "new_shell") && !placed[i] && !hereRe.MatchString(withoutTask(q, c.Prompt))
 		if creates && i > 0 && raw[i-1].Action == "new_worktree" {
 			res, problem := resolve(w, sentence, c)
-			out[i] = Part{Q: q, Call: res, Problem: problem, InNew: true}
+			out[i] = Part{Q: q, Call: res, Problem: problem, InNew: true, from: froms[i]}
 			continue
 		}
 		if creates {
@@ -609,7 +768,7 @@ func (t *tagger) several(w World, sentence string) []Part {
 			}
 		}
 		res, problem := resolve(w, sentence, c)
-		out[i] = Part{Q: q, Call: res, Problem: problem}
+		out[i] = Part{Q: q, Call: res, Problem: problem, from: froms[i]}
 	}
 	return out
 }

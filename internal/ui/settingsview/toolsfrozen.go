@@ -62,7 +62,7 @@ func (u *SettingsView) frozenSection(gtx layout.Context, p *SpacePage) {
 		return
 	}
 	uncommitted := !p.D.IsDraft() && u.teamUncommitted(p.Sp)
-	p.HeadingWith("image-frozen", "Frozen in space.yml", func(gtx layout.Context) layout.Dimensions {
+	links := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if !uncommitted {
@@ -76,18 +76,24 @@ func (u *SettingsView) frozenSection(gtx layout.Context, p *SpacePage) {
 				return u.moreLink(gtx, open, "btn:frozen-open-editor", "Open space.yml")
 			}),
 		)
-	})
+	}
 	if len(sb.Frozen) == 0 && (sb.FrozenPackages == nil || len(sb.FrozenPackages.Packages) == 0) {
-		p.InGroup(inGroupRow(u.Area("frozen-none", u.NoteColour("Nothing yet: what you add with Add a tool is frozen here.", theme.TextDim))), "frozen.*")
+		u.foldRow(gtx, p, "image-frozen", "Frozen files", "None yet: what you add with Add a tool is frozen here.", theme.TextDim, links, "frozen.*")
 		return
 	}
 	fr := u.frozenToolRows(gtx, p.Sp.ID, sb)
-	w.tools.frozenOpen = open
-	if w.tools.frozenTop[0] == nil {
-		w.tools.frozenTop = [2]layout.Widget{frozenPad(u.frozenTitle), frozenPad(u.frozenHead)}
+	sum, ink := fr.head, theme.TextDim
+	if n := fr.weak(); n > 0 {
+		sum, ink = kit.Plural(n, "of them is", "of them are")+" checked by less than its author's proof. "+sum, uiview.SbAmber()
 	}
-	p.InGroup(w.tools.frozenTop[0], "frozen.*")
-	p.InGroup(w.tools.frozenTop[1])
+	if !u.foldRow(gtx, p, "image-frozen", "Frozen files", sum, ink, links, "frozen.*") {
+		return
+	}
+	w.tools.frozenOpen = open
+	if w.tools.frozenTop == nil {
+		w.tools.frozenTop = frozenPad(u.frozenHead)
+	}
+	p.InGroup(w.tools.frozenTop)
 	for _, r := range fr.rows {
 		p.InGroup(r.w)
 	}
@@ -102,13 +108,14 @@ func frozenPad(w layout.Widget) layout.Widget {
 	}
 }
 
-func (u *SettingsView) frozenTitle(gtx layout.Context) layout.Dimensions {
-	st := &u.Settings.Win.Sp.tools
-	return layout.Inset{Top: 8, Bottom: 2}.Layout(gtx, u.Area("frozen-head-line", func(gtx layout.Context) layout.Dimensions {
-		l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, st.frozen.head)
-		l.MaxLines = 1
-		return l.Layout(gtx)
-	}))
+func (fr *frozenRows) weak() int {
+	n := 0
+	for _, r := range fr.rows {
+		if slices.ContainsFunc(r.badges, func(b badge) bool { return !b.good }) {
+			n++
+		}
+	}
+	return n
 }
 
 func (u *SettingsView) frozenToolRows(gtx layout.Context, spaceID core.ID, sb core.Sandbox) *frozenRows {
@@ -118,7 +125,7 @@ func (u *SettingsView) frozenToolRows(gtx layout.Context, spaceID core.ID, sb co
 	if fr.space != spaceID || fr.frozen != mapID(sb.Frozen) || fr.toolchains != mapID(sb.Toolchains) || fr.added != added || fr.rows == nil {
 		*fr = frozenRows{space: spaceID, frozen: mapID(sb.Frozen), toolchains: mapID(sb.Toolchains), added: added, rows: []*frozenRow{}}
 		things, files := frozenSummary(sb)
-		fr.head = thingsWord(things) + " · " + filesWord(files) + " · every start checks each file against its hash"
+		fr.head = uiview.UpperFirst(thingsWord(things)) + ", " + filesWord(files) + ". Every start checks each file against its hash."
 		for _, name := range frozenNames(sb) {
 			ft := sb.Frozen[name]
 			var sr SourceRead
@@ -237,11 +244,11 @@ func agreeWords(sr SourceRead, p tools.Platform) string {
 	}
 	var parts []string
 	for _, a := range s.Hash.Agrees {
-		mark := "✓"
+		says := "Matches "
 		if !a.Matches {
-			mark = "✗"
+			says = "Doesn't match "
 		}
-		parts = append(parts, a.Who+" "+mark)
+		parts = append(parts, says+a.Who)
 	}
 	return strings.Join(parts, " · ")
 }
@@ -564,8 +571,8 @@ func (u *SettingsView) frozenHead(gtx layout.Context) layout.Dimensions {
 	head := func(s string) layout.Widget {
 		return u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, s).Layout
 	}
-	return layout.Inset{Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return frozenCells(gtx, &[5]layout.Widget{head("Name"), head("Version"), head("Files · sha256"), head("Checked by"), head("")})
+	return layout.Inset{Top: 8, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return frozenCells(gtx, &[5]layout.Widget{head("Name"), head("Version"), head("Files, sha256"), head("Checked by"), head("")})
 	})
 }
 
@@ -614,15 +621,11 @@ func (c *hashChip) faceBody(u *SettingsView, gtx layout.Context) layout.Dimensio
 		pl, pt := gtx.Dp(6), gtx.Dp(2)
 		x := pl
 		var h, base int
-		for i, part := range [3]struct {
-			text string
-			mono bool
-			ink  kit.Colour
-		}{{c.platform, true, theme.TextDim}, {c.short, true, theme.Text}, {"✓", false, uiview.SbGreen()}} {
-			face := theme.FontMono
-			if !part.mono {
-				face = theme.FontUI
-			}
+		for i, part := range [3]layout.Widget{
+			u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, c.platform).Layout,
+			u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, c.short).Layout,
+			u.StepMarkOn(theme.TextSizeSmall, kit.StepDone),
+		} {
 			switch i {
 			case 1:
 				x += gtx.Dp(6)
@@ -630,7 +633,7 @@ func (c *hashChip) faceBody(u *SettingsView, gtx layout.Context) layout.Dimensio
 				x += gtx.Dp(4)
 			}
 			trans := op.Offset(image.Pt(x, pt)).Push(gtx.Ops)
-			d := u.Label(face, theme.TextSizeSmall, part.ink, part.text).Layout(in)
+			d := part(in)
 			trans.Pop()
 			x += d.Size.X
 			h, base = max(h, d.Size.Y), max(base, d.Baseline)
@@ -658,7 +661,8 @@ func (c *hashChip) tipView(u *SettingsView, gtx layout.Context) layout.Dimension
 		layout.Rigid(u.NoteColour(agrees, theme.TextDim)),
 		kit.Vspace(6),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.Link(gtx, c.copy, c.copyID, "Copy")
+			gtx.Constraints.Min.X = 0
+			return u.SmallButton(gtx, c.copy, c.copyID, "Copy", false)
 		}),
 	)
 }

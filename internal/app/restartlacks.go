@@ -26,7 +26,7 @@ func (a *App) restartLacks(ag core.Agent) []string {
 		a.RefreshMCPSpacePlan(sp.ID)
 	}
 	var out []string
-	for _, l := range restart.Restartable(restart.Diff(had, restart.Now(a.State, sp, wt, p, had, read))) {
+	for _, l := range restart.Meant(restart.Restartable(restart.Diff(had, restart.Now(a.State, sp, wt, p, had, read))), p.Bento != a.AppVersion) {
 		w := l.Words()
 		if l.Key == restart.KeyAccount {
 			if acc, ok := a.State.Account(core.ID(l.Now)); ok {

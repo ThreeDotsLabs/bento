@@ -201,7 +201,7 @@ func (u *ShipView) TeamCommitOnCard(gtx layout.Context, card core.ApprovalCard, 
 	body = append(body, kit.Vspace(6), layout.Rigid(u.Area(x.SecID("message", ""), func(gtx layout.Context) layout.Dimensions {
 		ed, editable := u.FieldOf(card, it, r, core.ParamMessage, true)
 		parts := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.shipFieldIn(gtx, id+":message", ed, editable, true, 96, uiview.AreaConcierge)
+			return u.shipFieldIn(gtx, id+":message", ed, editable, kit.FieldWords, 96, uiview.AreaConcierge)
 		})}
 		if yours && card.Open() {
 			parts = append(parts, kit.Vspace(3), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -268,9 +268,9 @@ func (u *ShipView) diffStat(gtx layout.Context, what string, added, removed int)
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, what).Layout),
 		kit.Hspace(6),
-		layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.PROpen, "+"+Thousands(added)).Layout),
+		layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.PROpen, "+"+Thousands(added)).Layout),
 		kit.Hspace(4),
-		layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Danger, "−"+Thousands(removed)).Layout),
+		layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.Danger, "−"+Thousands(removed)).Layout),
 	)
 }
 
@@ -475,7 +475,7 @@ func (u *ShipView) commitPageDiff(gtx layout.Context, card core.ApprovalCard, it
 					}),
 					kit.Vspace(6),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.shipField(gtx, "proposal-commit:message", pv.CommitMsg, card.Open(), true, 110)
+						return u.messageField(gtx, "proposal-commit:message", pv.CommitMsg, card.Open(), 110)
 					}),
 				}
 				if yours {
@@ -532,7 +532,7 @@ func (u *ShipView) LookTeamCommit(gtx layout.Context, card core.ApprovalCard, it
 			w.Own.Value = it.Param(core.ParamYours) == "true"
 		}
 	}
-	r.Look = asksheet.Row{ID: string(it.ID), Kind: "Commit", Value: uiview.FirstLineOf(it.CommitMessage()), Mono: true, Faint: it.Off,
+	r.Look = asksheet.Row{ID: string(it.ID), Kind: "Commit", Value: uiview.FirstLineOf(it.CommitMessage()), Faint: it.Off,
 		Aside: "1 file ›", AsideClick: &w.Review, Sub: teamCommitLine(it), Facts: r.Look.Facts[:0]}
 	row := &r.Look
 	if cw.LookTicks {
@@ -547,12 +547,12 @@ func (u *ShipView) LookTeamCommit(gtx layout.Context, card core.ApprovalCard, it
 	if card.Open() {
 		value := row.Value
 		row.Field = func(gtx layout.Context) layout.Dimensions {
-			return u.ClickToEdit(gtx, card, it, r, core.ParamMessage, id+":message", true, func(gtx layout.Context) layout.Dimensions {
+			return u.ClickToEdit(gtx, card, it, r, core.ParamMessage, id+":message", kit.FieldWords, func(gtx layout.Context) layout.Dimensions {
 				ink := theme.Text
 				if it.Off {
 					ink = theme.TextFaint
 				}
-				l := u.Label(theme.FontMono, theme.TextSizeMono, ink, value)
+				l := u.Label(theme.FontUI, theme.TextSize, ink, value)
 				l.MaxLines = 0
 				return u.Area(id+":value", l.Layout)(gtx)
 			})

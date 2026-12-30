@@ -9,8 +9,6 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -33,6 +31,9 @@ type SignIns interface {
 	SignInCode(code string)
 	OwnSignIns(id core.ID) []core.ProviderConnection
 	SignInProblem(id core.ID) string
+	SignInUnread(id core.ID) string
+	SignInLooked(id core.ID) bool
+	ReadsSignIns() bool
 }
 
 func (u *UI) SetSignIns(s SignIns) { u.signIns = s }
@@ -51,19 +52,32 @@ func (u *UI) SignInProblem(id core.ID) string {
 	return u.signIns.SignInProblem(id)
 }
 
-const SignInRefusedWhy = "Sign in first: the agent would be refused."
+func (u *UI) SignInUnread(id core.ID) string {
+	if u.signIns == nil {
+		return ""
+	}
+	return u.signIns.SignInUnread(id)
+}
+
+func (u *UI) SignInLooked(id core.ID) bool {
+	return u.signIns == nil || u.signIns.SignInLooked(id)
+}
+
+func (u *UI) ReadsSignIns() bool { return u.signIns != nil && u.signIns.ReadsSignIns() }
+
+const SignInRefusedWhy = core.SignInFirst
 
 type signInSheetState struct {
-	tag                         bool
-	copyLink, cancel, open, alt widget.Clickable
-	copied                      widget.Clickable
-	fold, link                  widget.Clickable
-	folded                      bool
-	code                        widget.Editor
-	shown                       core.ID
-	live                        bool
-	primary                     string
-	since                       time.Time
+	tag                 bool
+	left, cancel, start widget.Clickable
+	code                widget.Editor
+	frame               asksheet.Sheet
+	parts               signInPartsState
+	shown               core.ID
+	from                event.Tag
+	live                bool
+	primary             string
+	since               time.Time
 }
 
 func (u *UI) SignInSheetOf() (core.SignInView, bool) {
@@ -107,6 +121,16 @@ func signInCommand(program string) string {
 	return "claude"
 }
 
+func signInPage(program string) string {
+	switch program {
+	case "Codex":
+		return "auth.openai.com"
+	case opencodeProgram:
+		return "the provider's page"
+	}
+	return "claude.ai"
+}
+
 const opencodeProgram = "OpenCode"
 
 type signInMark int
@@ -124,6 +148,7 @@ type signInButton struct {
 	Primary   bool
 	Off       string
 	Left      bool
+	Quiet     bool
 	Do        func()
 }
 
@@ -147,14 +172,11 @@ func (u *UI) SignInBodyOf(v core.SignInView) SignInBody {
 		}
 	}
 	acc, prog, cmd := v.Account.Name, v.Program, signInCommand(v.Program)
-	page := "claude.ai"
-	switch prog {
-	case "Codex":
-		page = "auth.openai.com"
-	case opencodeProgram:
-		page = "the provider's page"
+	page := signInPage(prog)
+	cancel := signInButton{ID: "btn:sign-in-cancel", Label: "Cancel", Chord: keymap.Spell("Esc"), Do: do(SignIns.CancelSignInSheet)}
+	if u.signInTermLive() {
+		cancel.Chord = ""
 	}
-	cancel := signInButton{ID: "btn:sign-in-cancel", Label: "Cancel", Do: do(SignIns.CancelSignInSheet)}
 	retry := signInButton{ID: "btn:sign-in-retry", Label: "Try Again", Chord: keymap.Spell("⌘↩"), Primary: true, Do: do(SignIns.RetrySignIn)}
 	startLeft := signInButton{ID: "btn:sign-in-start-again", Label: "Start Again", Left: true, Do: do(SignIns.RetrySignIn)}
 	startPrimary := signInButton{ID: "btn:sign-in-start-again", Label: "Start Again", Chord: keymap.Spell("⌘↩"), Primary: true, Do: do(SignIns.RetrySignIn)}
@@ -172,7 +194,7 @@ func (u *UI) SignInBodyOf(v core.SignInView) SignInBody {
 	var b SignInBody
 	switch v.State {
 	case core.SignInWaiting:
-		b = u.signInWaitingBody(v, acc, prog, cmd, page, cancel, startLeft)
+		b = u.signInWaitingBody(v, acc, cmd, page, cancel, startLeft)
 	case core.SignInDone:
 		done := signInButton{ID: "btn:sign-in-done", Label: "Done", Chord: keymap.Spell("⌘↩"), Primary: true, Do: do(SignIns.CloseSignInSheet)}
 		b = SignInBody{Title: signedInAs(v), Mark: markOK, Line: signInWorksLine(v), Buttons: []signInButton{done}}
@@ -190,20 +212,20 @@ func (u *UI) SignInBodyOf(v core.SignInView) SignInBody {
 	return b
 }
 
-func (u *UI) signInWaitingBody(v core.SignInView, acc, prog, cmd, page string, cancel, start signInButton) SignInBody {
+func (u *UI) signInWaitingBody(v core.SignInView, acc, cmd, page string, cancel, start signInButton) SignInBody {
 	b := SignInBody{Mark: markWait, Screen: true, Live: v.Running, Buttons: []signInButton{start, cancel}}
 	switch v.Phase {
 	case core.PhaseStarting:
-		b.Title, b.Line = "Starting "+cmd+"…", "bento runs "+cmd+"'s own login; "+cmd+" opens your browser itself."
-		b.Buttons[0].Off = cmd + " is starting"
+		b.Title, b.Line = "Starting "+cmd+"…", "bento runs "+cmd+"'s own login, which opens your browser itself."
+		b.Buttons[0].Off = cmd + " is starting."
 	case core.PhasePasted:
-		b.Title, b.Line, b.Live = "Checking the code…", "You pasted it into "+cmd+"'s screen; "+cmd+" is asking "+page+".", false
+		b.Title, b.Line, b.Live = "Checking the code…", cmd+" is asking "+page+".", false
 	case core.PhaseBadCode:
 		b.Mark, b.Title, b.ClaudeLine = markBad, cmd+" didn't take the code", v.ClaudeLine
 		b.Line = "Copy the full code from " + page + " and paste it again."
 	case core.PhaseStopping:
-		b.Title, b.Line, b.Live, b.Grey = "Stopping the old "+cmd+" login…", cmd+" login listens on port 1455, so the old one ends before the new one starts. Its browser tab stops working.", false, true
-		b.Buttons[0].Off = "the old " + cmd + " login is stopping"
+		b.Title, b.Line, b.Live, b.Grey = "Stopping the old "+cmd+" login…", "Both use port 1455, so the old one ends first. Its browser tab stops working.", false, true
+		b.Buttons[0].Off = "The old " + cmd + " login is stopping."
 	default:
 		b.Title = "Waiting for your sign-in in the browser"
 		b.Line = cmd + " opened " + page + " in your browser: finish there. Browser didn't open? Use " + cmd + "'s link below."
@@ -218,6 +240,7 @@ func signInStoppedBody(v core.SignInView, acc, cmd string) SignInBody {
 	b := SignInBody{Mark: markBad, Screen: true, Grey: true}
 	switch v.Ending {
 	case core.EndedPlain:
+		b.Screen, b.Fold = false, true
 		b.Title = "This login ended at " + core.ClockOf(v.EndedAt) + ": its codes don't work any more."
 		b.Line = "Start Again for a new link."
 	case core.EndedAnthropic:
@@ -277,7 +300,10 @@ func installCommand(program string) string {
 	return f.InstallLine
 }
 
-const signInSheetWidth unit.Dp = asksheet.MaxWidth
+const (
+	signInSheetWidth         = confirmSheetWidth
+	signInTermWidth  unit.Dp = asksheet.MaxWidth
+)
 
 const signInFlashFor = 600 * time.Millisecond
 
@@ -286,9 +312,9 @@ func (u *UI) layoutSignInSheet(gtx layout.Context) {
 	v, ok := u.SignInSheetOf()
 	if !ok {
 		if st.shown != "" {
-			st.shown, st.folded = "", false
+			st.shown, st.parts.turned = "", false
 			st.code.SetText("")
-			u.askRefocus()
+			u.keysBackTo(gtx, &st.from)
 		}
 		return
 	}
@@ -296,57 +322,51 @@ func (u *UI) layoutSignInSheet(gtx layout.Context) {
 	defer func() { kit.Defer(gtx, over.Stop()) }()
 	body := u.SignInBodyOf(v)
 	focus := st.shown != v.Account.ID || st.live != body.Live
+	if st.shown == "" {
+		st.from = u.FocusedTag(gtx)
+	}
 	st.shown, st.live = v.Account.ID, body.Live
 	if id := signInPrimaryID(body); focus || id != st.primary {
 		st.primary, st.since = id, gtx.Now
 	}
 	u.signInSheetKeys(gtx, v, body)
-	win := gtx.Constraints.Max
-	paint.FillShape(gtx.Ops, theme.Overlay, clip.Rect{Max: win}.Op())
-	u.Area("sheet:sign-in:scrim", func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: win} })(gtx)
-	w := min(gtx.Dp(signInSheetWidth), win.X-gtx.Dp(32))
-	top := gtx.Dp(asksheet.SheetTop)
-	defer op.Offset(image.Pt((win.X-w)/2, top)).Push(gtx.Ops).Pop()
-	gtx.Constraints = layout.Constraints{Min: image.Pt(w, 0), Max: image.Pt(w, max(win.Y-top-gtx.Dp(20), gtx.Dp(160)))}
-	content := kit.Labelled("sheet:sign-in", func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &st.tag)
-		u.NoTabStop(&st.tag)
-		if focus {
-			if body.Term && body.Live {
-				u.Term.Refocus = core.SignInTermID
-			} else if body.Live {
-				gtx.Execute(key.FocusCmd{Tag: &st.code})
-			} else {
-				gtx.Execute(key.FocusCmd{Tag: &st.tag})
-			}
+	u.NoTabStop(&st.tag)
+	if focus {
+		switch {
+		case body.Term && body.Live:
+			u.Term.Refocus = core.SignInTermID
+		case body.Live:
+			gtx.Execute(key.FocusCmd{Tag: &st.code})
+		default:
+			gtx.Execute(key.FocusCmd{Tag: &st.tag})
 		}
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(u.signInHeadView(v)),
-			kit.Vspace(10),
-			layout.Rigid(u.signInStateBox(v, body)),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if body.Term {
-					return layout.Inset{Top: 10}.Layout(gtx, u.signInTermView(body))
-				}
-				if !body.Screen && !body.Fold {
-					return layout.Dimensions{}
-				}
-				return layout.Inset{Top: 10}.Layout(gtx, u.signInScreenView(v, body))
-			}),
-			kit.Vspace(14),
-			layout.Rigid(kit.Hline(theme.BorderLight)),
-			kit.Vspace(10),
-			layout.Rigid(u.signInFoot(body)),
-		)
-	})
+	}
+	a := asksheet.Ask{ID: "sign-in", Body: u.signInBodyView(v, body), Answers: u.signInFoot(body)}
+	var points [][2]string
+	a.Title, a.Fact, points = SignInHead(v.Program)
+	if v.Terminal {
+		a.Title, a.Fact = ownSignInHead(v)
+		points = nil
+	}
+	a.Words = u.signInHeadWords(a.Fact, points)
+	if v.State == core.SignInDone && !v.Terminal {
+		a.Fact, a.Words = "", nil
+	}
+	width := signInSheetWidth
+	if v.Terminal {
+		width = signInTermWidth
+	}
+	asksheet.Scrim(&u.Kit, gtx, "sheet:sign-in")
+	b := asksheet.Box{ID: "sheet:sign-in", Width: width, Place: asksheet.Hung, Tag: &st.tag}
+	win := gtx.Constraints.Max
 	dims := u.TabScoped(gtx, "sheet:sign-in", func(gtx layout.Context) layout.Dimensions {
-		return asksheet.Frame(&u.Kit, gtx, content)
+		return u.layoutBox(gtx, b, &st.frame, &a)
 	})
 	if !v.FlashAt.IsZero() && u.now.Before(v.FlashAt.Add(signInFlashFor)) {
 		r := min(gtx.Dp(theme.RadiusWindow), min(dims.Size.X, dims.Size.Y)/2)
+		at := op.Offset(b.At(gtx, win, dims.Size)).Push(gtx.Ops)
 		u.Strokes.Band(gtx, image.Rectangle{Max: dims.Size}, r, max(1, gtx.Dp(kit.RingWidth)), theme.Accent)
+		at.Pop()
 		u.WakeAt(v.FlashAt.Add(signInFlashFor))
 	}
 }
@@ -400,244 +420,275 @@ func (u *UI) signInEscape() bool {
 	return true
 }
 
-func (u *UI) signInHeadView(v core.SignInView) layout.Widget {
-	title, lead, points := SignInHead(v.Program)
-	if v.Terminal {
-		title, lead, points = ownSignInHead(v)
-	}
-	return func(gtx layout.Context) layout.Dimensions {
-		children := []layout.FlexChild{
-			layout.Rigid(u.Area("sign-in:title", u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, title).Layout)),
-			kit.Vspace(4),
-			layout.Rigid(u.signInPara("sign-in:lead", lead, theme.TextDim, theme.TextSizeNote)),
-			kit.Vspace(4),
-		}
-		for i, p := range points {
-			bold, rest := p[0], p[1]
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X = gtx.Dp(16)
-						return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "•").Layout(gtx)
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-							layout.Rigid(u.Area("sign-in:point-"+uiview.Itoa(i+1), u.Label(theme.FontUIBold, theme.TextSizeNote, theme.Text, bold).Layout)),
-							layout.Rigid(u.signInPara("sign-in:point-"+uiview.Itoa(i+1)+"-line", rest, theme.Text, theme.TextSizeNote)),
-						)
-					}),
-				)
-			}), kit.Vspace(3))
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-	}
-}
-
 func (u *UI) signInPara(id, s string, ink kit.Colour, size unit.Sp) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		l := u.Label(theme.FontUI, size, ink, s)
-		l.MaxLines, l.LineHeightScale = 0, 1.35
+		l.MaxLines, l.LineHeightScale = 0, theme.Leading
 		return u.Area(id, l.Layout)(gtx)
 	}
 }
 
-func (u *UI) signInStateBox(v core.SignInView, b SignInBody) layout.Widget {
+func (u *UI) signInHeadWords(lead string, points [][2]string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		if b.Title == "" {
-			return layout.Dimensions{}
-		}
-		return layout.Background{}.Layout(gtx,
-			func(gtx layout.Context) layout.Dimensions {
-				kit.GroupFace(gtx, gtx.Constraints.Min)
-				return layout.Dimensions{Size: gtx.Constraints.Min}
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return layout.UniformInset(12).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.X = gtx.Dp(26)
-							switch b.Mark {
-							case markOK:
-								return u.Area("sign-in:mark-ok", u.Label(theme.FontUIBold, theme.TextSize, uiview.SbGreen(), "✓").Layout)(gtx)
-							case markBad:
-								return u.Area("sign-in:mark-bad", u.Label(theme.FontUI, theme.TextSize, theme.Danger, "●").Layout)(gtx)
-							case markWarn:
-								return u.Area("sign-in:mark-warn", u.Label(theme.FontUI, theme.TextSize, theme.Caution, "●").Layout)(gtx)
-							}
-							return u.Spinner(theme.Accent)(gtx)
-						}),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									l := u.Label(theme.FontUIBold, theme.TextSize, theme.Text, b.Title)
-									l.MaxLines = 0
-									return u.Area("sign-in:state", l.Layout)(gtx)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if b.Line == "" {
-										return layout.Dimensions{}
-									}
-									return layout.Inset{Top: 2}.Layout(gtx, u.signInPara("sign-in:line", b.Line, theme.TextDim, theme.TextSizeNote))
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if b.Command == "" {
-										return layout.Dimensions{}
-									}
-									return layout.Inset{Top: 6}.Layout(gtx, u.Area("sign-in:command", u.Label(theme.FontMono, theme.TextSizeNote, theme.Text, b.Command).Layout))
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if b.ClaudeLine == "" {
-										return layout.Dimensions{}
-									}
-									l := u.Label(theme.FontMono, theme.TextSizeNote, theme.Text, b.ClaudeLine)
-									l.MaxLines = 0
-									return layout.Inset{Top: 6}.Layout(gtx, u.Area("sign-in:claude-line", l.Layout))
-								}),
-							)
-						}),
-					)
-				})
-			})
-	}
-}
-
-func (u *UI) signInScreenView(v core.SignInView, b SignInBody) layout.Widget {
-	st := &u.signInSheet
-	st.code.SingleLine, st.code.Submit = true, true
-	return func(gtx layout.Context) layout.Dimensions {
-		if st.fold.Clicked(gtx) {
-			st.folded = !st.folded
-		}
-		if st.link.Clicked(gtx) && u.signIns != nil {
-			u.signIns.OpenSignInLink()
-		}
-		shown := b.Screen || st.folded
-		children := []layout.FlexChild{}
-		if !b.Screen {
-			label := "▸ Show " + v.Program + "'s screen"
-			if st.folded {
-				label = "▾ Hide " + v.Program + "'s screen"
-			}
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return st.fold.Layout(gtx, kit.Labelled("btn:sign-in-screen", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, label).Layout))
-			}), kit.Vspace(6))
-		}
-		if shown {
-			children = append(children, layout.Rigid(u.signInScreenBox(v, b)))
+		children := []layout.FlexChild{layout.Rigid(u.Area("sign-in:lead", u.wrapText(theme.FontUI, theme.TextSize, theme.TextDim, lead)))}
+		for i, p := range points {
+			id := "sign-in:point-" + uiview.Itoa(i+1)
+			children = append(children, kit.Vspace(8),
+				layout.Rigid(u.Area(id, u.wrapText(theme.FontUIMedium, theme.TextSizeNote, theme.Text, p[0]))),
+				layout.Rigid(u.signInPara(id+"-line", p[1], theme.TextDim, theme.TextSizeNote)))
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	}
 }
 
-func (u *UI) signInScreenBox(v core.SignInView, b SignInBody) layout.Widget {
+func (u *UI) signInBodyView(v core.SignInView, b SignInBody) layout.Widget {
 	st := &u.signInSheet
+	st.code.SingleLine, st.code.Submit = true, true
 	return func(gtx layout.Context) layout.Dimensions {
+		u.signInCodeSubmitted(gtx)
 		screen := ""
 		if u.signIns != nil {
 			screen = said.Tail(u.signIns.SignInScreen(), 12)
 		}
-		ink := theme.Text
-		if b.Grey {
-			ink = theme.TextDim
+		p := signInParts{ids: ownSignInIDs, cmd: signInCommand(v.Program), screen: screen, link: v.Link, state: &st.parts, code: &st.code,
+			openLink: func() {
+				if u.signIns != nil {
+					u.signIns.OpenSignInLink()
+				}
+			}}
+		children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.signInGroup(gtx, p, b) })}
+		if b.Term {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				top := unit.Dp(12)
+				if b.Title == "" {
+					top = 0
+				}
+				return layout.Inset{Top: top}.Layout(gtx, u.signInTermView(b))
+			}))
 		}
-		return layout.Background{}.Layout(gtx,
-			func(gtx layout.Context) layout.Dimensions {
-				kit.GroupFace(gtx, gtx.Constraints.Min)
-				return layout.Dimensions{Size: gtx.Constraints.Min}
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					rows := []layout.FlexChild{}
-					lines := strings.Split(screen, "\n")
-					for i, line := range lines {
-						line := line
-						link := v.Link != "" && line != "" && linkPart(v.Link, line)
-						rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if link && !b.Grey {
-								l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.Accent, line)
-								l.MaxLines = 0
-								return st.link.Layout(gtx, kit.Labelled("sign-in:link", l.Layout))
-							}
-							l := u.Label(theme.FontMono, theme.TextSizeSmall, ink, line)
-							l.MaxLines, l.LineHeightScale = 0, 1.4
-							if i == 0 {
-								return u.Area("sign-in:screen", l.Layout)(gtx)
-							}
-							return l.Layout(gtx)
-						}))
-					}
-					if b.Live {
-						rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							u.signInCodeSubmitted(gtx)
-							return u.fieldEditor("sign-in:type", &st.code, "type or paste here, then "+keymap.KeyWord(key.NameReturn), theme.TextSizeSmall)(gtx)
-						}))
-					}
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
-				})
-			})
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	}
 }
 
-func linkPart(link, line string) bool {
-	t := strings.TrimSpace(line)
-	if t == "" {
-		return false
+type signInParts struct {
+	ids          signInIDs
+	cmd          string
+	screen, link string
+	state        *signInPartsState
+	code         *widget.Editor
+	openLink     func()
+}
+
+type signInIDs struct {
+	state, line, screen, link, code, fold string
+}
+
+var ownSignInIDs = signInIDs{state: "sign-in:state", line: "sign-in:line", screen: "sign-in:screen", link: "sign-in:link", code: "sign-in:type",
+	fold: "btn:sign-in-screen"}
+
+type signInPartsState struct {
+	fold, link widget.Clickable
+	turned     bool
+}
+
+func (u *UI) signInGroup(gtx layout.Context, p signInParts, b SignInBody) layout.Dimensions {
+	st := p.state
+	if st.fold.Clicked(gtx) {
+		st.turned = !st.turned
 	}
-	if i := strings.Index(t, "http"); i >= 0 {
-		return strings.HasPrefix(link, strings.TrimSpace(t[i:])) || strings.HasPrefix(strings.TrimSpace(t[i:]), link)
+	if st.link.Clicked(gtx) && p.link != "" {
+		p.openLink()
 	}
-	return len(t) > 8 && strings.Contains(link, t)
+	var parts []layout.Widget
+	grouped := func(w layout.Widget) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			return asksheet.RowGroups(gtx, 1, false, nil, func(gtx layout.Context, _ int) layout.Dimensions { return w(gtx) })
+		}
+	}
+	switch {
+	case b.Title == "":
+	case b.Mark == markWait:
+		parts = append(parts, grouped(func(gtx layout.Context) layout.Dimensions { return u.signInWaits(gtx, p, b) }))
+	default:
+		kind := map[signInMark]kit.NoticeKind{markOK: kit.NoticeDone, markBad: kit.NoticeBad, markWarn: kit.NoticeWaits}[b.Mark]
+		n := kit.Notice{ID: p.ids.state + ":notice", TitleID: p.ids.state, TextID: p.ids.line, Kind: kind, Title: b.Title, Text: b.Line,
+			Raw: uiview.JoinNonEmpty("\n", b.ClaudeLine, b.Command)}
+		parts = append(parts, func(gtx layout.Context) layout.Dimensions { return u.NoticeView(gtx, n) })
+	}
+	types := b.Live && !b.Term
+	shown := types
+	if (b.Screen || b.Fold) && !b.Term && p.screen != "" {
+		shown = b.Screen != st.turned || b.Screen && b.Live
+		words := "Show " + p.cmd + "'s own output"
+		if shown {
+			words = "Hide " + p.cmd + "'s own output"
+		}
+		if !b.Screen || !b.Live {
+			parts = append(parts, grouped(func(gtx layout.Context) layout.Dimensions {
+				return asksheet.FoldRow(u.MenusOf(), gtx, &st.fold, p.ids.fold, words, "", shown)
+			}))
+		}
+	}
+	if shown {
+		parts = append(parts, func(gtx layout.Context) layout.Dimensions { return u.signInTerminal(gtx, p, b.Grey, types) })
+	}
+	children := make([]layout.FlexChild, 0, 2*len(parts))
+	for i, w := range parts {
+		if i > 0 {
+			children = append(children, kit.Vspace(12))
+		}
+		children = append(children, layout.Rigid(w))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+func (u *UI) signInWaits(gtx layout.Context, p signInParts, b SignInBody) layout.Dimensions {
+	return layout.Inset{Top: 10, Bottom: 10, Left: asksheet.RowPadX(), Right: asksheet.RowPadX()}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = gtx.Dp(18)
+				return u.Spinner(theme.Accent)(gtx)
+			}),
+			kit.Hspace(12),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(u.Area(p.ids.state, u.wrapText(theme.FontUIMedium, theme.TextSize, theme.Text, b.Title))),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if b.Line == "" {
+							return layout.Dimensions{}
+						}
+						return u.signInPara(p.ids.line, b.Line, theme.TextDim, theme.TextSizeNote)(gtx)
+					}),
+				)
+			}),
+		)
+	})
+}
+
+func (u *UI) signInTerminal(gtx layout.Context, p signInParts, ended, types bool) layout.Dimensions {
+	ink := theme.Text
+	if ended {
+		ink = theme.TextDim
+	}
+	var lines []string
+	if p.screen != "" {
+		lines = strings.Split(p.screen, "\n")
+	}
+	block := func(lines []string, ink kit.Colour) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			l := u.TermLabel(strings.Join(lines, "\n"))
+			l.Color = ink
+			return l.Layout(gtx)
+		}
+	}
+	var rows []layout.FlexChild
+	if len(lines) > 0 {
+		if cmd, ok := strings.CutPrefix(lines[0], "$ "); ok {
+			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.TermPrompt(gtx, p.ids.screen+":cmd", cmd) }))
+			lines = lines[1:]
+		}
+	}
+	from, to := 0, 0
+	if p.link != "" && !ended {
+		from, to = linkLines(lines, p.link)
+	}
+	if to == 0 {
+		from = len(lines)
+	}
+	if from > 0 {
+		rows = append(rows, layout.Rigid(block(lines[:from], ink)))
+	}
+	if to > from {
+		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.RingedLine(gtx, &p.state.link, func(gtx layout.Context) layout.Dimensions {
+				return p.state.link.Layout(gtx, kit.Labelled(p.ids.link, block(lines[from:to], theme.Accent)))
+			})
+		}))
+	}
+	if to > 0 && to < len(lines) {
+		rows = append(rows, layout.Rigid(block(lines[to:], ink)))
+	}
+	if types {
+		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.signInTyped(gtx, p) }))
+	}
+	return u.TermBlock(gtx, kit.Term{ID: p.ids.screen, Lines: func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+	}})
+}
+
+func (u *UI) signInTyped(gtx layout.Context, p signInParts) layout.Dimensions {
+	return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		m := op.Record(gtx.Ops)
+		dims := u.fieldEditor(p.ids.code, p.code, " type or paste here, then "+keymap.KeyWord(key.NameReturn), theme.TextSizeNote, kit.FieldCode)(gtx)
+		call := m.Stop()
+		if gtx.Focused(p.code) {
+			at := p.code.CaretCoords()
+			h := gtx.Dp(15)
+			cursor := theme.Accent
+			cursor.A = 0x90
+			kit.FillRectAt(gtx, image.Rect(int(at.X), (dims.Size.Y-h)/2, int(at.X)+gtx.Dp(7), (dims.Size.Y+h)/2), cursor)
+		}
+		call.Add(gtx.Ops)
+		return dims
+	})
+}
+
+func linkLines(lines []string, link string) (from, to int) {
+	for i, line := range lines {
+		at := strings.Index(line, "http")
+		if at < 0 {
+			continue
+		}
+		part := strings.TrimSpace(line[at:])
+		if !strings.HasPrefix(link, part) && !strings.HasPrefix(part, link) {
+			continue
+		}
+		to = i + 1
+		for got := len(part); to < len(lines) && got < len(link); to++ {
+			t := strings.TrimSpace(lines[to])
+			if t == "" || strings.Contains(t, " ") {
+				break
+			}
+			got += len(t)
+		}
+		return i, to
+	}
+	return 0, 0
 }
 
 func (u *UI) signInFoot(b SignInBody) layout.Widget {
 	st := &u.signInSheet
-	clicks := map[string]*widget.Clickable{}
-	pick := func(btn signInButton) *widget.Clickable {
+	return u.signInButtons(u.FootRoom("sign-in"), b.Buttons, func(btn signInButton) *widget.Clickable {
 		switch {
 		case btn.Left:
-			return &st.copyLink
-		case btn.Primary:
-			return &st.open
+			return &st.left
 		case btn.ID == "btn:sign-in-cancel":
 			return &st.cancel
 		}
-		return &st.alt
-	}
+		return &st.start
+	})
+}
+
+func (u *UI) signInButtons(words layout.Widget, buttons []signInButton, pick func(signInButton) *widget.Clickable) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		for _, btn := range b.Buttons {
+		var left layout.Widget
+		var right []layout.Widget
+		for _, btn := range buttons {
 			c := pick(btn)
-			clicks[btn.ID] = c
 			if c.Clicked(gtx) && btn.Off == "" && btn.Do != nil {
 				btn.Do()
 			}
-		}
-		button := func(btn signInButton) layout.Widget {
-			return func(gtx layout.Context) layout.Dimensions {
-				if btn.Off != "" {
-					return u.DisabledButton(gtx, btn.ID, btn.Label, btn.Off)
-				}
-				kind := kit.ButtonPlain
-				if btn.Primary {
-					kind = kit.ButtonPrimary
-				}
-				return u.ButtonWith(gtx, clicks[btn.ID], btn.ID, kind, kit.ButtonRegular, chordContent(u, btn.Label, btn.Chord, kind))
+			face := asksheet.Button{Click: c, ID: btn.ID, Label: btn.Label, Chord: btn.Chord, Off: btn.Off}
+			if btn.Primary && !btn.Quiet {
+				face.Kind = kit.ButtonPrimary
 			}
-		}
-		children := []layout.FlexChild{}
-		for _, btn := range b.Buttons {
 			if btn.Left {
-				children = append(children, layout.Rigid(button(btn)))
+				left = u.boxAnswer(face)
+				continue
 			}
+			right = append(right, u.boxAnswer(face))
 		}
-		children = append(children, layout.Flexed(1, u.FootRoom("sign-in")))
-		for _, btn := range b.Buttons {
-			if !btn.Left {
-				children = append(children, kit.Hspace(8), layout.Rigid(button(btn)))
-			}
-		}
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+		return asksheet.FootRow(gtx, left, words, right...)
 	}
 }
 

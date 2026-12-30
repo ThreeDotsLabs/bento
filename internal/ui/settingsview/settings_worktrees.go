@@ -6,14 +6,12 @@ import (
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
-	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/osdirs"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
-	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
@@ -121,7 +119,7 @@ func (u *SettingsView) worktreesRows(b *PageRows) {
 		if s.behind != core.BehindAbove {
 			return track(gtx)
 		}
-		return controls(track, u.unitAfter(u.sizedEditor("settings:fresh-above", &s.above, "", 52, true), "commits"))(gtx)
+		return controls(track, u.unitAfter(u.sizedEditor("settings:fresh-above", &s.above, "", 52, kit.FieldNumber), "commits"))(gtx)
 	}
 	b.Row(u.macRow("worktrees.behind", LookRow{ID: "settings:fresh-behind:above", Label: "Show how far behind", Control: behind, Line: "Always shown in the hover card.", Problem: st.bad["settings:fresh-above"]}),
 		"The Spaces tree counts how many commits behind the default branch (origin's copy) a worktree is, or compares against the base picked in branch review.")
@@ -132,24 +130,25 @@ func (u *SettingsView) worktreesRows(b *PageRows) {
 	sw("worktrees.fetch_main", "settings:fresh-fetch", &s.fetch, "Fetch the default branch in the background", "Every 10 minutes while focused; fetches the default branch only, with no tags or password prompts.",
 		"Off: the counts are as old as your last fetch; the row's menu still has Fetch origin/main.")
 
-	b.Group("merge-agent", appsettings.GroupFixConflictsPushed, nil)
-	b.Row(u.macRow("worktrees.merge_prompt", LookRow{ID: "settings:merge-agent-prompt", Label: "Prompt",
+	b.GroupWithLead("fix-conflicts", "Fix Conflicts with claude…", "What the agent is asked. {ref} stands for the target ref (origin/main), {branch} for the worktree's branch.", nil)
+	b.Place("merge-agent")
+	b.Row(u.macRow("worktrees.merge_prompt", LookRow{ID: "settings:merge-agent-prompt", Label: "A branch on origin", Named: appsettings.FixConflictsPushed,
 		Control: func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(520))
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return u.textAreaField("settings:merge-agent-prompt", "", &s.mergePrompt, core.DefaultMergeAgentPrompt)(gtx)
 		},
-		Line: "{ref} is the target ref (origin/main); {branch} is the worktree's branch."}),
+		Line: "It merges, so what you pushed stays as it is."}),
 		"Prompt sent to claude by Fix Conflicts with claude… after fetching when the branch is already on origin (merges without rewriting pushed commits). Shown before starting; sent as one message with "+keymap.KeyWord(key.NameReturn)+" at the end. Empty uses the default.")
 
-	b.Group("rebase-agent", appsettings.GroupFixConflictsNotPushed, nil)
-	b.Row(u.macRow("worktrees.rebase_prompt", LookRow{ID: "settings:rebase-agent-prompt", Label: "Prompt",
+	b.Place("rebase-agent")
+	b.Row(u.macRow("worktrees.rebase_prompt", LookRow{ID: "settings:rebase-agent-prompt", Label: "A branch never pushed", Named: appsettings.FixConflictsNotPushed,
 		Control: func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(520))
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return u.textAreaField("settings:rebase-agent-prompt", "", &s.rebasePrompt, core.DefaultRebaseAgentPrompt)(gtx)
 		},
-		Line: "{ref} is the target ref (origin/main); {branch} is the checkout's branch."}),
+		Line: "It rebases."}),
 		"Prompt sent to claude by Fix Conflicts with claude… after fetching when commits haven't been pushed yet (rebases onto the target branch). Shown before starting; sent as one message with "+keymap.KeyWord(key.NameReturn)+" at the end. Empty uses the default.")
 
 	b.Group("dirty", "Uncommitted changes", nil)
@@ -173,7 +172,7 @@ func (u *SettingsView) worktreesRows(b *PageRows) {
 		Control: func(gtx layout.Context) layout.Dimensions {
 			return u.rowButton(gtx, &st.removedOpen, "btn:removed-worktrees", RemovedWorktreesLabel)
 		},
-		Line: "Removed worktree files stay in bento's trash for 7 days, where you can Restore or Delete Now…."},
+		Line: "Each waits 7 days in bento's trash."},
 		"Removed Worktrees: every removed worktree that can still come back, in every space and place, with its size and days left.")
 
 	b.Group("push", "Push", nil)
@@ -200,19 +199,4 @@ func silencedCount(s *core.State) int {
 		}
 	}
 	return n
-}
-
-func (u *SettingsView) numberField(id string, ed *widget.Editor, width int) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(unit.Dp(width)), gtx.Dp(unit.Dp(width))
-		return u.InputBox(gtx, u.fieldBorder(gtx, id, ed), func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			es := u.Editor(ed, "")
-			es.Font = theme.FontMono
-			es.TextSize = theme.TextSizeSmall
-			es.Color = theme.Text
-			es.SelectionColor = theme.TextSelection
-			return u.Area(id, es.Layout)(gtx)
-		})
-	}
 }

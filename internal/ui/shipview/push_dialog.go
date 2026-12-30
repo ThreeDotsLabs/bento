@@ -12,6 +12,8 @@ import (
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -117,15 +119,15 @@ func pushReadWords(st pushState, now time.Time) string {
 }
 
 type pushBehind struct {
-	text, note      string
-	clean, checking bool
-	conflicts       bool
-	dirty           string
+	title, text string
+	checking    bool
+	conflicts   bool
+	dirty       string
 }
 
 func pushBehindOf(st pushState, upstream string) pushBehind {
 	n := len(st.out.Commits)
-	head := fmt.Sprintf("%s has %s you don't have.", upstream, kit.Plural(st.out.Behind, "commit", "commits"))
+	b := pushBehind{title: fmt.Sprintf("%s has %s you don't have", upstream, kit.Plural(st.out.Behind, "commit", "commits"))}
 	yours, goes, them := fmt.Sprintf("your %d", n), "go", "them"
 	if n == 1 {
 		yours, goes = "yours", "goes"
@@ -133,20 +135,21 @@ func pushBehindOf(st pushState, upstream string) pushBehind {
 	if st.out.Behind == 1 {
 		them = "it"
 	}
-	plain := head + " A plain push would be rejected."
 	c := st.check
 	switch {
 	case c != nil && c.Verdict == core.PullConflicts:
-		return pushBehind{conflicts: true, text: head + " Putting " + yours + " on top stops on conflicts in " + core.SomeFiles(c.Files) + "."}
+		b.conflicts, b.text = true, "Putting "+yours+" on top stops on conflicts in "+core.SomeFiles(c.Files)+"."
 	case len(st.dirty) > 0:
-		why := "Uncommitted changes in " + core.SomeFiles(st.dirty) + ": git won't put commits on top over them"
-		return pushBehind{dirty: why, text: head + " " + why + ". Commit them or put them aside first."}
+		b.dirty = "Uncommitted changes in " + core.SomeFiles(st.dirty) + ": git won't put commits on top over them"
+		b.text = b.dirty + ". Commit them or put them aside first."
 	case c != nil && c.Verdict == core.PullClean:
-		return pushBehind{clean: true, text: head + " " + strings.ToUpper(yours[:1]) + yours[1:] + " " + goes + " on top of " + them + " with no conflicts."}
+		b.text = uiview.UpperFirst(yours) + " " + goes + " on top of " + them + " with no conflicts."
 	case c != nil && (c.Verdict == core.PullUnchecked || c.Verdict == core.PullFailed):
-		return pushBehind{text: plain, note: core.UncheckedWords(c)}
+		b.text = "A plain push would be rejected. " + core.UncheckedWords(c) + "."
+	default:
+		b.checking, b.text = true, "A plain push would be rejected. Checking whether "+yours+" "+goes+" on top…"
 	}
-	return pushBehind{text: plain, note: "checking…", checking: true}
+	return b
 }
 
 func (u *ShipView) PushBody(gtx layout.Context) layout.Dimensions {
@@ -189,112 +192,116 @@ func (u *ShipView) PushBody(gtx layout.Context) layout.Dimensions {
 	if u.pushRowClicks(gtx, wt, st) {
 		return layout.Dimensions{}
 	}
-	upstream := st.out.Upstream
-	target := func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-			layout.Rigid(kit.LabelledBox("push:branch", u.Label(theme.FontMono, theme.TextSize, theme.Text, wt.Branch).Layout)),
-			kit.Hspace(theme.PadSmall),
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextFaint, "→").Layout),
-			kit.Hspace(theme.PadSmall),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if !st.loaded {
-					return u.Label(theme.FontMono, theme.TextSize, theme.TextDim, wt.PushTo().String()).Layout(gtx)
-				}
-				if upstream == "" {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-						layout.Rigid(kit.LabelledBox("push:upstream", u.Label(theme.FontMono, theme.TextSize, theme.Text, wt.PushTo().String()).Layout)),
-						kit.Hspace(theme.PadSmall),
-						layout.Rigid(kit.LabelledBox("push:new-branch", u.Label(theme.FontUI, theme.TextSizeSmall, theme.CheckPending, "· new branch").Layout)),
-					)
-				}
-				return kit.LabelledBox("push:upstream", u.Label(theme.FontMono, theme.TextSize, theme.Text, upstream).Layout)(gtx)
-			}),
-		)
+	if !st.loaded {
+		return u.pushReading(gtx, st)
 	}
-	hint := u.pushHint(gtx, wt, st)
-	children := []layout.FlexChild{
-		layout.Rigid(target),
-		kit.Vspace(4),
+	switch {
+	case st.err != "":
+		return kit.LabelledBox("push:error", u.NoteColour(st.err, theme.Danger))(gtx)
+	case len(st.out.Commits) == 0:
+		return kit.LabelledBox("push:up-to-date", u.NoteColour("Everything is already on "+upstreamOr(st.out.Upstream, wt)+".", theme.TextDim))(gtx)
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Max.Y = max(0, gtx.Constraints.Max.Y-gtx.Dp(28))
+			return u.pushList(gtx, wt, st)
+		}),
+		kit.Vspace(10),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.LinkSized(gtx, &p.review, "push:review", "Review as one diff", theme.TextSizeNote)
+		}),
+	)
+}
+
+func (u *ShipView) pushReading(gtx layout.Context, st pushState) layout.Dimensions {
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = gtx.Dp(60)
+			return u.LoadingHint(gtx, pushReadWords(st, gtx.Now), kit.Load{})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !st.waits || st.wait.Total <= 0 {
+				return layout.Dimensions{}
+			}
+			return layout.Center.Layout(gtx, kit.LabelledBox("push:bring-bar", func(gtx layout.Context) layout.Dimensions {
+				return kit.ProgressBar(gtx, float32(st.wait.Done)/float32(st.wait.Total), 260)
+			}))
+		}),
+	)
+}
+
+func (u *ShipView) PushTitle() string {
+	st := u.pushStateOf(u.ShipDialogTarget())
+	if n := len(st.out.Commits); st.loaded && n > 0 {
+		return "Push " + kit.Plural(n, "commit", "commits")
+	}
+	return "Push commits"
+}
+
+func (u *ShipView) PushTarget(gtx layout.Context) layout.Dimensions {
+	wt, ok := u.WorktreeByID(u.ShipDialogTarget())
+	if !ok {
+		return layout.Dimensions{}
+	}
+	st := u.pushStateOf(wt.ID)
+	name := func(id, text string) layout.FlexChild {
+		return layout.Rigid(kit.LabelledBox(id, u.Label(theme.FontMono, theme.TextSizeMono, theme.TextDim, text).Layout))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			children := []layout.FlexChild{
+				name("push:branch", wt.Branch), kit.Hspace(6),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextFaint, "→").Layout), kit.Hspace(6),
+				name("push:upstream", upstreamOr(st.out.Upstream, wt)),
+			}
+			if st.loaded && st.err == "" && st.out.Upstream == "" {
+				children = append(children, kit.Hspace(theme.Pad), layout.Rigid(kit.LabelledBox("push:new-branch", u.Label(theme.FontUI, theme.TextSizeNote, theme.CheckPending, "a new branch there").Layout)))
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, children...)
+		}),
+		kit.Vspace(3),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-				layout.Rigid(kit.LabelledBox("push:hint", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, hint).Layout)),
+				layout.Rigid(kit.LabelledBox("push:hint", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, u.pushHint(gtx, wt, st)).Layout)),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if !st.checking {
 						return layout.Dimensions{}
 					}
-					sep := " · "
-					if hint == "" {
-						sep = ""
-					}
 					return u.Area("push:checking", func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, sep).Layout),
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							kit.Hspace(theme.PadSmall),
 							layout.Rigid(u.Loader(theme.StatusColor(core.Working), uiview.LoaderSmall)),
 							kit.Hspace(4),
-							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.StatusColor(core.Working), "checking origin…").Layout),
+							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.StatusColor(core.Working), "Checking "+wt.PushTo().Remote+"…").Layout),
 						)
 					})(gtx)
 				}),
 			)
 		}),
-		kit.Vspace(10),
+	)
+}
+
+func (u *ShipView) PushVerdict() *kit.Notice {
+	wt, ok := u.WorktreeByID(u.ShipDialogTarget())
+	if !ok {
+		return nil
 	}
+	st := u.pushStateOf(wt.ID)
 	switch {
-	case !st.loaded:
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = gtx.Dp(60)
-			return u.LoadingHint(gtx, pushReadWords(st, gtx.Now), kit.Load{})
-		}))
-		if st.waits && st.wait.Total > 0 {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Center.Layout(gtx, kit.LabelledBox("push:bring-bar", func(gtx layout.Context) layout.Dimensions {
-					return kit.ProgressBar(gtx, float32(st.wait.Done)/float32(st.wait.Total), 260)
-				}))
-			}))
-		}
-	case st.err != "":
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSize, theme.Danger, st.err)
-			l.MaxLines = 0
-			return kit.LabelledBox("push:error", l.Layout)(gtx)
-		}))
-	case len(st.out.Commits) == 0:
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = gtx.Dp(60)
-			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.DotSized(gtx, core.Done, false, theme.Dot)
-					}),
-					kit.Hspace(theme.PadSmall),
-					layout.Rigid(kit.LabelledBox("push:up-to-date", u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "Everything is already on "+upstreamOr(upstream, wt)+".").Layout)),
-				)
-			})
-		}))
-	default:
-		children = append(children,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.pushList(gtx, wt, st) }),
-			kit.Vspace(10),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Link(gtx, &p.review, "push:review", "Review as one diff")
-					}),
-					kit.Hspace(theme.Pad),
-					layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Click a commit to expand its files · double-click a file to view its diff").Layout),
-				)
-			}),
-		)
-		if st.out.Behind > 0 && !st.out.Stopped.Stops() {
-			children = append(children, kit.Vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.pushBehindBox(gtx, st, upstream) }))
-		}
+	case !st.loaded || st.err != "":
+		return nil
+	case st.out.Stopped.Stops():
+		title, text, _ := strings.Cut(st.out.Stopped.Refusal(wt.Branch), ": ")
+		return &kit.Notice{ID: "push:stopped", Kind: kit.NoticeBad, Title: uiview.UpperFirst(title), Text: uiview.UpperFirst(strings.TrimSuffix(text, ".")) + "."}
+	case st.out.Behind == 0 || len(st.out.Commits) == 0:
+		return nil
 	}
-	if st.loaded && st.err == "" && st.out.Stopped.Stops() {
-		children = append(children, kit.Vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.pushWarnBox(gtx, "push:stopped", st.out.Stopped.Refusal(wt.Branch))
-		}))
+	b := pushBehindOf(st, upstreamOr(st.out.Upstream, wt))
+	n := &kit.Notice{ID: "push:behind", Kind: kit.NoticeWaits, Title: b.title, Text: b.text}
+	if b.conflicts || b.dirty != "" {
+		n.Kind = kit.NoticeBad
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	return n
 }
 
 func remoteOf(upstream string) string {
@@ -310,29 +317,28 @@ func upstreamOr(upstream string, wt core.Worktree) string {
 }
 
 func (u *ShipView) pushHint(gtx layout.Context, wt core.Worktree, st pushState) string {
-	if !st.loaded {
-		return "Reading the commits…"
-	}
-	if st.err != "" {
-		return "Could not read what would go out."
-	}
-	parts := []string{}
-	if st.out.Upstream == "" {
-		parts = append(parts, "No upstream branch yet; pushing will set it.")
-	}
-	n := len(st.out.Commits)
 	switch {
+	case !st.loaded:
+		return "Reading the commits…"
+	case st.err != "":
+		return "bento couldn't read what would go out."
+	}
+	var says []string
+	switch n := len(st.out.Commits); {
 	case n > 0 && st.out.Uncounted:
-		parts = append(parts, kit.Plural(n, "commit", "commits")+" · counting files and lines…")
+		says = append(says, "Counting files and lines…")
 	case n > 0:
-		parts = append(parts, kit.Plural(n, "commit", "commits")+" · "+kit.Plural(st.out.Files(), "file", "files")+" · +"+Thousands(st.out.Added())+" −"+Thousands(st.out.Deleted()))
+		says = append(says, kit.Plural(st.out.Files(), "file", "files")+", +"+Thousands(st.out.Added())+" −"+Thousands(st.out.Deleted())+".")
+	}
+	if st.out.Upstream == "" {
+		says = append(says, "The push makes it the upstream.")
 	}
 	if u.Push != nil && !st.checking {
 		if at := u.Push.OutgoingFetchedAt(wt.ID); !at.IsZero() {
-			parts = append(parts, wt.PushTo().Remote+" checked "+uiview.Ago(gtx.Now, at))
+			says = append(says, wt.PushTo().Remote+" checked "+uiview.Ago(gtx.Now, at)+".")
 		}
 	}
-	return strings.Join(parts, " · ")
+	return strings.Join(says, " ")
 }
 
 func (u *ShipView) pushRowClicks(gtx layout.Context, wt core.Worktree, st pushState) bool {
@@ -347,9 +353,7 @@ func (u *ShipView) pushRowClicks(gtx layout.Context, wt core.Worktree, st pushSt
 		files, _ := u.Push.CommitFiles(wt.ID, c.OID)
 		for _, f := range files {
 			id := "file:" + c.OID + ":" + f.Path
-			row := p.row(id)
-			row.Clicked(gtx)
-			if _, pressed := u.PressedNow(gtx, row); pressed && u.PressCount(gtx, "push:"+id) == 2 {
+			if p.row(id).Clicked(gtx) {
 				u.openBranchReviewAt(wt.ID, st.out.Upstream, core.CommitScope{From: c.OID + "^", To: c.OID, Count: 1}, f.Path)
 				return true
 			}
@@ -392,24 +396,50 @@ func (u *ShipView) pushList(gtx layout.Context, wt core.Worktree, st pushState) 
 		}
 	}
 	p.list.Axis = layout.Vertical
-	const rowH = 26
-	return u.Surface(gtx, 6, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, gtx.Dp(unit.Dp(rowH*min(len(items), 12))))
-		gtx.Constraints.Min = gtx.Constraints.Max
-		return kit.LayoutList(gtx, &p.list.List, len(items), func(gtx layout.Context, k int) layout.Dimensions {
-			it := items[k]
-			switch {
-			case it.reading:
-				return layout.Inset{Left: 36, Top: 4, Bottom: 4}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Reading the files…").Layout)
-			case it.isFile:
-				return u.pushFileRow(gtx, it.commit, it.file)
-			}
-			return u.pushCommitRow(gtx, it.commit, st.out.Uncounted)
+	h := 0
+	for _, it := range items {
+		if it.isFile || it.reading {
+			h += gtx.Dp(pushFileRowH)
+			continue
+		}
+		h += gtx.Dp(pushCommitRowH)
+	}
+	authors := pushAuthors(st.out.Commits)
+	pad := gtx.Dp(4)
+	return asksheet.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+		size := image.Pt(gtx.Constraints.Max.X, min(gtx.Constraints.Max.Y, h+2*pad, gtx.Dp(12*pushCommitRowH)))
+		return layout.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints = layout.Exact(image.Pt(size.X, max(0, size.Y-2*pad)))
+			return u.OverlayList(gtx, &p.list, len(items), func(gtx layout.Context, k int) layout.Dimensions {
+				it := items[k]
+				switch {
+				case it.reading:
+					return layout.Inset{Left: pushFileIn, Top: 4, Bottom: 4}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Reading the files…").Layout)
+				case it.isFile:
+					return u.pushFileRow(gtx, it.commit, it.file)
+				}
+				return u.pushCommitRow(gtx, it.commit, st.out.Uncounted, authors)
+			})
 		})
 	})
 }
 
-func (u *ShipView) pushCommitRow(gtx layout.Context, c gitdiff.OutCommit, uncounted bool) layout.Dimensions {
+const (
+	pushCommitRowH unit.Dp = 32
+	pushFileRowH   unit.Dp = 24
+	pushFileIn     unit.Dp = 36
+)
+
+func pushAuthors(cs []gitdiff.OutCommit) bool {
+	for _, c := range cs {
+		if c.Author != cs[0].Author {
+			return true
+		}
+	}
+	return false
+}
+
+func (u *ShipView) pushCommitRow(gtx layout.Context, c gitdiff.OutCommit, uncounted, authors bool) layout.Dimensions {
 	p := u.ShipPushDialog()
 	ic := u.Icons().Collapsed
 	if p.Open[c.OID] {
@@ -419,40 +449,46 @@ func (u *ShipView) pushCommitRow(gtx layout.Context, c gitdiff.OutCommit, uncoun
 	if uncounted {
 		files = ""
 	}
-	return u.ClickRow(gtx, p.row("commit:"+c.OID), "push:commit:"+c.Short, false, 26, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: theme.Pad, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+	cell := func(w unit.Dp, text string) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(w), gtx.Dp(w)
+			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, text)
+			l.MaxLines = 1
+			return l.Layout(gtx)
+		})
+	}
+	return u.ClickRow(gtx, p.row("commit:"+c.OID), "push:commit:"+c.Short, false, pushCommitRowH, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: asksheet.RowPadX() - 4, Right: asksheet.RowPadX() - 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			children := []layout.FlexChild{
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return uiview.SmallIcon(gtx, ic, theme.IconChevron) }),
-				kit.Hspace(theme.PadSmall),
+				kit.Hspace(6),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.X = gtx.Dp(58)
-					return u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, c.Short).Layout(gtx)
+					gtx.Constraints.Min.X = gtx.Dp(62)
+					return u.Label(theme.FontMono, theme.TextSizeNote, theme.TextDim, c.Short).Layout(gtx)
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					l := u.Label(theme.FontUI, theme.TextSize, theme.Text, c.Subject)
 					l.MaxLines = 1
 					return l.Layout(gtx)
 				}),
-				kit.Hspace(theme.Pad),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, files).Layout),
-				kit.Hspace(theme.Pad),
+				kit.Hspace(16),
+			}
+			if authors {
+				children = append(children, cell(96, c.Author), kit.Hspace(12))
+			}
+			children = append(children,
+				cell(48, uiview.Since(gtx.Now, c.When)),
+				kit.Hspace(12),
+				cell(48, files),
+				kit.Hspace(12),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if uncounted {
 						return layout.Dimensions{Size: image.Pt(gtx.Dp(pushCountsWidth), 0)}
 					}
 					return u.pushCounts(gtx, c.Added, c.Deleted)
 				}),
-				kit.Hspace(theme.Pad),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.X = gtx.Dp(28)
-					return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, initials(c.Author)).Layout(gtx)
-				}),
-				kit.Hspace(theme.PadSmall),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.X = gtx.Dp(44)
-					return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, uiview.Since(gtx.Now, c.When)).Layout(gtx)
-				}),
 			)
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 		})
 	})
 }
@@ -468,23 +504,22 @@ func (u *ShipView) pushFileRow(gtx layout.Context, c gitdiff.OutCommit, f gitdif
 		colour = theme.Danger
 	}
 	dir, base := path.Split(f.Path)
-	return u.ClickRow(gtx, p.row(id), "push:file:"+c.Short+":"+f.Path, false, 22, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: theme.Pad + 26, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return u.ClickRow(gtx, p.row(id), "push:file:"+c.Short+":"+f.Path, false, pushFileRowH, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: pushFileIn - 4, Right: asksheet.RowPadX() - 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X = gtx.Dp(16)
-					return u.Label(theme.FontMono, theme.TextSizeSmall, colour, kind).Layout(gtx)
+					return u.Label(theme.FontMono, theme.TextSizeNote, colour, kind).Layout(gtx)
 				}),
-				layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, base).Layout),
+				layout.Rigid(u.Label(theme.FontMono, theme.TextSizeNote, theme.Text, base).Layout),
 				kit.Hspace(theme.PadSmall),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, dir)
+					l := u.Label(theme.FontMono, theme.TextSizeNote, theme.TextDim, dir)
 					l.MaxLines = 1
 					return l.Layout(gtx)
 				}),
 				kit.Hspace(theme.Pad),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.pushCounts(gtx, f.Added, f.Deleted) }),
-				kit.Hspace(unit.Dp(80)),
 			)
 		})
 	})
@@ -499,66 +534,10 @@ func (u *ShipView) pushCounts(gtx layout.Context, added, deleted int) layout.Dim
 			return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "binary").Layout(gtx)
 		}
 		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-			layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.StatusColor(core.Done), "+"+Thousands(added)).Layout),
+			layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeNote, theme.StatusColor(core.Done), "+"+Thousands(added)).Layout),
 			kit.Hspace(theme.PadSmall),
-			layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Danger, "−"+Thousands(deleted)).Layout),
+			layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeNote, theme.Danger, "−"+Thousands(deleted)).Layout),
 		)
-	})
-}
-
-func (u *ShipView) pushBehindBox(gtx layout.Context, st pushState, upstream string) layout.Dimensions {
-	b := pushBehindOf(st, upstream)
-	mark := func(gtx layout.Context) layout.Dimensions { return u.WarningTriangle(gtx, gtx.Dp(14)) }
-	if b.clean {
-		mark = func(gtx layout.Context) layout.Dimensions {
-			return kit.LabelledBox("push:behind:clean", func(gtx layout.Context) layout.Dimensions {
-				return kit.SmallIconColour(gtx, u.Icons().Tick, 14, theme.StatusColor(core.Done))
-			})(gtx)
-		}
-	}
-	var note layout.Widget
-	if b.note != "" {
-		note = func(gtx layout.Context) layout.Dimensions {
-			return u.Area("push:check", func(gtx layout.Context) layout.Dimensions {
-				ink := theme.TextDim
-				children := []layout.FlexChild{}
-				if b.checking {
-					ink = theme.StatusColor(core.Working)
-					children = append(children, layout.Rigid(u.Loader(ink, uiview.LoaderSmall)), kit.Hspace(4))
-				}
-				children = append(children, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, ink, b.note).Layout))
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
-			})(gtx)
-		}
-	}
-	return u.pushBox(gtx, "push:behind", b.text, mark, note)
-}
-
-func (u *ShipView) pushWarnBox(gtx layout.Context, id, text string) layout.Dimensions {
-	return u.pushBox(gtx, id, text, func(gtx layout.Context) layout.Dimensions { return u.WarningTriangle(gtx, gtx.Dp(14)) }, nil)
-}
-
-func (u *ShipView) pushBox(gtx layout.Context, id, text string, mark, note layout.Widget) layout.Dimensions {
-	return u.Surface(gtx, 4, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(mark),
-				kit.Hspace(theme.PadSmall),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, text)
-					l.MaxLines = 0
-					if note == nil {
-						return kit.LabelledBox(id, l.Layout)(gtx)
-					}
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(kit.LabelledBox(id, l.Layout)),
-						kit.Vspace(2),
-						layout.Rigid(note),
-					)
-				}),
-			)
-		})
 	})
 }
 
@@ -581,23 +560,11 @@ func (u *ShipView) AskForcePush(c core.AskForcePush, also ...core.Command) {
 		u.OpenConfirm(spec)
 		return
 	}
-	row := uiview.ConfirmRow{Id: "leaves", Kind: "Leaves " + remote, Lost: true}
-	for i, oc := range c.Commits {
-		if i == uiview.ConfirmRowsMax {
-			row.Lines = append(row.Lines, fmt.Sprintf("and %d more", n-i))
-			row.LineIds = append(row.LineIds, "more")
-			break
-		}
-		what := oc.Short + " " + oc.Subject
-		for _, s := range []string{oc.Author, uiview.Since(u.Now(), oc.When)} {
-			if s != "" {
-				what += " · " + s
-			}
-		}
-		row.Lines = append(row.Lines, what)
-		row.LineIds = append(row.LineIds, oc.Short)
+	spec.Cols = []asksheet.Col{{Head: "Leaves " + remote}, {Head: "By", W: 96}, {Head: "Made", W: 56}}
+	for _, oc := range c.Commits {
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "leaves:" + oc.Short, Name: oc.Subject, What: oc.Short, Prose: true,
+			Cells: []asksheet.Cell{{Text: oc.Author, Dim: true}, {Text: uiview.Since(u.Now(), oc.When), Dim: true}}})
 	}
-	spec.Rows = []uiview.ConfirmRow{row}
 	u.OpenConfirm(spec)
 }
 
@@ -624,7 +591,7 @@ func (u *ShipView) pushPrimary(wt core.Worktree, st pushState) pushPrimary {
 	case !pushReady(st):
 		return pushPrimary{label: "Push", why: pushNotReadyWhy(st, wt.Branch)}
 	case st.out.Behind > 0:
-		p := pushPrimary{label: "Pull, then push", behind: true, b: pushBehindOf(st, upstreamOr(st.out.Upstream, wt))}
+		p := pushPrimary{label: "Pull, Then Push", behind: true, b: pushBehindOf(st, upstreamOr(st.out.Upstream, wt))}
 		switch {
 		case p.b.conflicts:
 			word, _ := u.SpaceAgent(u.SpaceOfWorktree(wt.ID))
@@ -634,55 +601,30 @@ func (u *ShipView) pushPrimary(wt core.Worktree, st pushState) pushPrimary {
 		}
 		return p
 	case st.out.Upstream == "":
-		return pushPrimary{label: "Push new branch"}
+		return pushPrimary{label: "Push New Branch"}
 	}
-	return pushPrimary{label: fmt.Sprintf("Push %s", kit.Plural(len(st.out.Commits), "commit", "commits"))}
+	return pushPrimary{label: "Push " + kit.Plural(len(st.out.Commits), "Commit", "Commits")}
 }
 
 func (u *ShipView) PushDialogButtons(gtx layout.Context) layout.Dimensions {
 	p := u.ShipPushDialog()
-	okBtn, cancelBtn := u.ShipDialogOK(), u.ShipDialogCancel()
 	wt, _ := u.WorktreeByID(u.ShipDialogTarget())
-	st := u.pushStateOf(wt.ID)
-	primary := u.pushPrimary(wt, st)
-	label, behind, ready := primary.label, primary.behind, pushReady(st)
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(1, u.FootRoom("push")),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.Button(gtx, cancelBtn, "btn:cancel", "Cancel", false)
-		}),
-		kit.Hspace(8),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !behind {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.Button(gtx, &p.force, "btn:force", forcePushLabel, false)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !primary.b.conflicts {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.Button(gtx, &p.Pull, "btn:pull", "Pull, then push", false)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !ready || behind || !u.pushOffersPR(wt) {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.Button(gtx, &p.CreatePR, "btn:push-create-pr", "Push and Create PR…", false)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if primary.why != "" {
-				return u.DisabledButton(gtx, "btn:ok", label, primary.why)
-			}
-			return u.Button(gtx, okBtn, "btn:ok", label, true)
-		}),
-	)
+	primary := u.pushPrimary(wt, u.pushStateOf(wt.ID))
+	button := func(b asksheet.Button) layout.Widget { return asksheet.FootButton(u.MenusOf(), b) }
+	var left, beside layout.Widget
+	if primary.behind {
+		left = button(asksheet.Button{Click: &p.force, ID: "btn:force", Label: forcePushLabel})
+	}
+	switch {
+	case primary.b.conflicts:
+		beside = button(asksheet.Button{Click: &p.Pull, ID: "btn:pull", Label: "Pull, Then Push"})
+	case !primary.behind && pushReady(u.pushStateOf(wt.ID)) && u.pushOffersPR(wt):
+		beside = button(asksheet.Button{Click: &p.CreatePR, ID: "btn:push-create-pr", Label: "Push and Create PR…"})
+	}
+	return asksheet.FootRow(gtx, left, u.FootRoom("push"),
+		button(asksheet.Button{Click: u.ShipDialogCancel(), ID: "btn:cancel", Label: "Cancel", Chord: keymap.Spell("Esc")}),
+		beside,
+		button(asksheet.Button{Click: u.ShipDialogOK(), ID: "btn:ok", Label: primary.label, Chord: keymap.Spell("↩"), Kind: kit.ButtonPrimary, Off: primary.why}))
 }
 
 func pushReady(st pushState) bool {

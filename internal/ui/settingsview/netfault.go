@@ -154,10 +154,8 @@ func (u *SettingsView) netFaultOnCard(pane core.Pane, f core.NetFault, retry *wi
 	if _, known := f.FixWords(); known {
 		out = append(out, kit.Vspace(10), in(u.netFix("start-fix-how:"+id, f, "Try Again")))
 	} else if f.Said != "" {
-		out = append(out, kit.Vspace(4), in(func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, f.Said)
-			l.MaxLines, l.Truncator = didntStartSaidLines, "…"
-			return u.Tipped(gtx, "tooltip:start-error:"+id, f.Said, kit.LabelledBox("start-error-said:"+id, l.Layout))
+		out = append(out, kit.Vspace(8), in(func(gtx layout.Context) layout.Dimensions {
+			return u.Tipped(gtx, "tooltip:start-error:"+id, f.Said, u.SaidTerm("start-error-said:"+id, f.Said, didntStartSaidLines))
 		}))
 	}
 	out = append(out, kit.Vspace(12), in(func(gtx layout.Context) layout.Dimensions {

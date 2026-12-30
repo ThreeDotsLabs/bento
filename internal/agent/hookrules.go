@@ -21,6 +21,7 @@ type Kept struct {
 	Tools      string            `json:"tools,omitempty"`
 	MCPAliases map[string]string `json:"mcpAliases,omitempty"`
 	Server     string            `json:"server,omitempty"`
+	StartedIn  *core.StartedIn   `json:"startedIn,omitempty"`
 }
 
 type HookSample struct {

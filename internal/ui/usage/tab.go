@@ -1,8 +1,8 @@
 package usage
 
 import (
-	"image"
 	"image/color"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,9 +34,9 @@ type tabView struct {
 	ranges   [3]widget.Clickable
 	weekBtns []widget.Clickable
 	tiles    []widget.Clickable
-	refresh  widget.Clickable
 	while    widget.Clickable
-	alerts   widget.Clickable
+	more     widget.Clickable
+	moreMenu menus.Menu
 	copyPath widget.Clickable
 	rows     []widget.Clickable
 	menus    []menus.Menu
@@ -48,9 +48,9 @@ const tabNarrow unit.Dp = 760
 type tabElem int
 
 const (
-	elemBar tabElem = iota
-	elemTiles
+	elemHead tabElem = iota
 	elemMissing
+	elemTiles
 	elemAccount
 	elemWindows
 	elemChartHead
@@ -82,12 +82,12 @@ func (t *Tab) LayoutTab(gtx layout.Context) layout.Dimensions {
 	t.tabClicks(gtx, m)
 	m = t.Model(now)
 	v.list.Axis = layout.Vertical
-	n := int(elemRow) + len(m.Tree)
+	n := int(elemRow) + len(m.Tree) + 1
 	kit.Fill(gtx, theme.Bg)
 	gtx = kit.OnPane(gtx)
-	return layout.Inset{Left: 20, Right: 20, Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		v.read.Laid(gtx, n)
-		return t.MaterialList(gtx, &v.list, n, func(gtx layout.Context, i int) layout.Dimensions {
+	v.read.Laid(gtx, n)
+	return t.MaterialList(gtx, &v.list, n, func(gtx layout.Context, i int) layout.Dimensions {
+		return layout.Inset{Left: kit.TabEdge, Right: kit.TabEdge}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return t.tabElem(gtx, m, i, now)
 		})
 	})
@@ -114,14 +114,8 @@ func (t *Tab) tabClicks(gtx layout.Context, m *tabModel) {
 			v.weeks[v.picked] = m.Weeks[i].Key
 		}
 	}
-	if v.refresh.Clicked(gtx) {
-		t.PushCmd(core.RefreshUsage{})
-	}
 	if v.while.Clicked(gtx) {
 		t.OpenWhileSheet()
-	}
-	if v.alerts.Clicked(gtx) {
-		t.OpenSettingsOn(uiview.PageUsage, "")
 	}
 	if v.copyPath.Clicked(gtx) {
 		t.CopyText(gtx, m.Missing.Path)
@@ -145,69 +139,61 @@ func (t *Tab) tabClicks(gtx layout.Context, m *tabModel) {
 }
 
 func (t *Tab) tabElem(gtx layout.Context, m *tabModel, i int, now time.Time) layout.Dimensions {
-	if i >= int(elemRow) {
-		return t.treeRow(gtx, m, i-int(elemRow))
+	if row := i - int(elemRow); row >= len(m.Tree) {
+		return t.foot(gtx, m)
+	} else if row >= 0 {
+		return t.treeRow(gtx, m, row)
 	}
 	picked := m.Picked >= 0 && !m.Accounts[m.Picked].PerToken
 	switch tabElem(i) {
-	case elemBar:
-		return t.tabBar(gtx, m, now)
-	case elemTiles:
-		return layout.Inset{Top: 12, Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return t.tiles(gtx, m) }),
-				kit.Vspace(6),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, core.LimitsFoot())
-					l.MaxLines = 0
-					return t.Area("usage:foot", l.Layout)(gtx)
-				}),
-			)
+	case elemHead:
+		return layout.Inset{Top: kit.TabTop, Bottom: kit.TabHeadGap}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return t.TabHeadView(gtx, kit.TabHead{ID: "usage", Title: "Usage", Lead: m.Lead, LeadInk: inkOf(m.LeadInk), Actions: t.headButtons(m)})
 		})
 	case elemMissing:
 		if !m.MissingOK {
 			return layout.Dimensions{}
 		}
 		return layout.Inset{Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return t.missingBar(gtx, m, now) })
+	case elemTiles:
+		switch len(m.Accounts) {
+		case 0:
+			return t.Area("usage:no-accounts", t.Label(theme.FontUI, theme.TextSize, theme.TextDim, "No usage data yet; updates as agents respond.").Layout)(gtx)
+		case 1:
+			return layout.Dimensions{}
+		}
+		return layout.Inset{Bottom: 18}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return t.tiles(gtx, m) })
 	case elemAccount:
 		if !picked {
-			return t.perTokenNote(gtx, m)
+			return layout.Dimensions{}
 		}
 		a := m.Accounts[m.Picked]
-		sub := a.Plan
-		if m.Ran > 0 {
-			sub += " · " + kit.Plural(m.Ran, "agent", "agents") + " ran on it " + rangeWords(m.key.rng)
-		}
-		return t.section(gtx, "usage:account-head", a.Name, sub)
+		return t.section(gtx, "usage:account-head", a.Name, accountSays(m, a))
 	case elemWindows:
 		if !picked {
 			return layout.Dimensions{}
 		}
-		return layout.Inset{Top: 6, Bottom: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return t.windows(gtx, m) })
+		return layout.Inset{Top: kit.TabSectionFoot, Bottom: kit.TabSectionGap}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return t.windows(gtx, m) })
 	case elemChartHead:
-		if !picked {
+		if m.Picked < 0 {
 			return layout.Dimensions{}
 		}
-		head, sub := rangeNames[m.key.rng], "part of the "+m.WeekWords+" used so far, by space, and where it is heading"
-		if m.key.rng != RangeThisWeek {
-			sub = "part of the " + m.WeekWords + " used, by space"
-		}
-		return t.chartHead(gtx, m, head, sub)
+		return t.chartHead(gtx, m, now)
 	case elemChart:
 		if !picked {
-			return layout.Dimensions{}
+			return t.perTokenNote(gtx, m)
 		}
 		if noChart(m) {
 			return t.noRecordBox(gtx)
 		}
-		return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return t.chart(gtx, m) })
+		return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return t.chart(gtx, m) })
 	case elemLegend:
 		if !picked || noChart(m) {
 			return layout.Dimensions{}
 		}
-		return layout.Inset{Top: 6, Bottom: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return t.legend(gtx, m) })
+		return layout.Inset{Top: 6, Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return t.legend(gtx, m) })
 	case elemTreeHead:
-		if !picked {
+		if !picked || len(m.Tree) == 0 {
 			return layout.Dimensions{}
 		}
 		return t.treeHead(gtx, m)
@@ -215,9 +201,31 @@ func (t *Tab) tabElem(gtx layout.Context, m *tabModel, i int, now time.Time) lay
 		if !picked || len(m.Tree) > 0 {
 			return layout.Dimensions{}
 		}
-		return layout.Inset{Top: 10, Bottom: 10}.Layout(gtx, t.Area("usage:tree-empty", t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "No agent ran on it "+rangeWords(m.key.rng)+".").Layout))
+		return layout.Inset{Bottom: 10}.Layout(gtx, t.Area("usage:tree-empty", t.Label(theme.FontUI, theme.TextSize, theme.TextDim, "No agent ran on it "+rangeWords(m.key.rng)+".").Layout))
 	}
 	return layout.Dimensions{}
+}
+
+func accountSays(m *tabModel, a tileModel) string {
+	var parts []string
+	if len(m.Accounts) == 1 {
+		parts = append(parts, a.Plan)
+	}
+	if m.Ran > 0 {
+		parts = append(parts, kit.Plural(m.Ran, "agent", "agents")+" ran on it "+rangeWords(m.key.rng))
+	}
+	if len(m.Accounts) == 1 && a.Age != "" {
+		parts = append(parts, a.Age)
+	}
+	return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), ", ")
+}
+
+func (t *Tab) foot(gtx layout.Context, m *tabModel) layout.Dimensions {
+	words := upperFirst(strings.TrimPrefix(core.LimitsFoot(), "Usage · "))
+	if len(m.Tree) > 0 {
+		words += " Who used it is " + sharesSplit + "."
+	}
+	return layout.Inset{Top: 12, Bottom: kit.TabFoot}.Layout(gtx, t.Area("usage:foot", t.NoteColour(words, theme.TextDim)))
 }
 
 func noChart(m *tabModel) bool {
@@ -250,84 +258,44 @@ func inkOf(i ink) color.NRGBA {
 }
 
 func (t *Tab) section(gtx layout.Context, id, head, sub string) layout.Dimensions {
-	return layout.Inset{Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-			layout.Rigid(t.Area(id, t.Label(theme.FontUIBold, theme.TextSize, theme.Text, head).Layout)),
-			kit.Hspace(10),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, sub)
-				l.MaxLines = 1
-				return l.Layout(gtx)
-			}),
-		)
-	})
-}
-
-func (t *Tab) tabBar(gtx layout.Context, m *tabModel, now time.Time) layout.Dimensions {
-	note := ""
-	if !m.PastFrom.IsZero() {
-		note = "Last week and 4 weeks: from " + m.PastFrom.In(now.Location()).Format("Mon 2 Jan")
-	}
-	narrow := gtx.Constraints.Max.X < gtx.Dp(tabNarrow)
-	noteW := func(gtx layout.Context) layout.Dimensions {
-		if note == "" {
-			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
-		}
-		l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, note)
-		l.MaxLines = 1
-		return layout.Inset{Right: 16}.Layout(gtx, t.Area("usage:range-note", l.Layout))
-	}
-	codex := false
-	for _, a := range m.Accounts {
-		codex = codex || a.Codex
-	}
-	right := t.barButtons(m.NoWeek, codex)
-	if narrow {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return t.rangeControl(gtx, m) }),
-					kit.Hspace(12),
-					layout.Flexed(1, noteW),
-				)
-			}),
-			kit.Vspace(8),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, right...)
-			}),
-		)
-	}
-	children := []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return t.rangeControl(gtx, m) }),
-		kit.Hspace(12),
-		layout.Flexed(1, noteW),
-	}
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, append(children, right...)...)
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+		layout.Rigid(t.Area(id, t.Label(theme.FontUIBold, theme.TextSize, theme.Text, head).Layout)),
+		kit.Hspace(10),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			if sub == "" {
+				return layout.Dimensions{}
+			}
+			l := t.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, sub)
+			l.MaxLines = 1
+			return t.Area(id+":sub", l.Layout)(gtx)
+		}),
+	)
 }
 
 const noWeekWhy = "Your accounts are billed per token: " + core.BudgetWhyPerToken + "."
 
-func (t *Tab) barButtons(noWeek, codex bool) []layout.FlexChild {
+func (t *Tab) headButtons(m *tabModel) layout.Widget {
 	v := &t.view
-	return []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !codex {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return t.ButtonWith(gtx, &v.refresh, "btn:usage-refresh", kit.ButtonPlain, kit.ButtonSmall, t.ButtonLabel(kit.ButtonSmall, "Refresh Codex"))
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if noWeek {
-				return t.offButton(gtx, "btn:usage-budget-while", "Budget for a While…", noWeekWhy)
-			}
-			return t.ButtonWith(gtx, &v.while, "btn:usage-budget-while", kit.ButtonPlain, kit.ButtonSmall, t.ButtonLabel(kit.ButtonSmall, "Budget for a While…"))
-		}),
-		kit.Hspace(6),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return t.ButtonWith(gtx, &v.alerts, "btn:usage-alerts", kit.ButtonPlain, kit.ButtonSmall, t.ButtonLabel(kit.ButtonSmall, "Alerts and Budgets…"))
-		}),
+	codex := slices.ContainsFunc(m.Accounts, func(a tileModel) bool { return a.Codex })
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if m.NoWeek {
+					return t.offButton(gtx, "btn:usage-budget-while", "Budget for a While…", noWeekWhy)
+				}
+				return t.ButtonWith(gtx, &v.while, "btn:usage-budget-while", kit.ButtonPlain, kit.ButtonRegular, t.ButtonLabel(kit.ButtonRegular, "Budget for a While…"))
+			}),
+			kit.Hspace(8),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return v.moreMenu.MoreButton(t.TabMenus(), gtx, &v.more, "btn:usage-more", kit.ButtonRegular, func() []menus.MenuItem {
+					items := []menus.MenuItem{{Id: "usage-alerts", Label: "Alerts and Budgets…", Action: func() { t.OpenSettingsOn(uiview.PageUsage, "") }}}
+					if codex {
+						items = append(items, menus.MenuItem{Id: "usage-refresh", Label: "Refresh Codex", Action: func() { t.PushCmd(core.RefreshUsage{}) }})
+					}
+					return items
+				})
+			}),
+		)
 	}
 }
 
@@ -337,29 +305,35 @@ func (t *Tab) offButton(gtx layout.Context, id, label, why string) layout.Dimens
 			kit.PlainFace(gtx, gtx.Constraints.Min, false, false)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		}, func(gtx layout.Context) layout.Dimensions {
-			return kit.ButtonInset(kit.ButtonSmall).Layout(gtx, t.Label(theme.FontUIMedium, kit.ButtonText(kit.ButtonSmall), theme.TextFaint, label).Layout)
+			return kit.ButtonInset(kit.ButtonRegular).Layout(gtx, t.ButtonLabel(kit.ButtonRegular, label)(theme.TextFaint))
 		})
 	})
 	return t.Tipped(gtx, "tooltip:"+id, why, func(gtx layout.Context) layout.Dimensions { return t.GreyedStop(gtx, id, face) })
 }
 
-func (t *Tab) chartHead(gtx layout.Context, m *tabModel, head, sub string) layout.Dimensions {
-	if len(m.Weeks) < 2 {
-		return t.section(gtx, "usage:chart-head", head, sub)
+func (t *Tab) chartHead(gtx layout.Context, m *tabModel, now time.Time) layout.Dimensions {
+	of := "it"
+	if !m.Accounts[m.Picked].PerToken {
+		of = weekName(m.Week)
 	}
-	return layout.Inset{Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(t.Area("usage:chart-head", t.Label(theme.FontUIBold, theme.TextSize, theme.Text, head).Layout)),
-			kit.Hspace(10),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return t.weekControl(gtx, m) }),
-			kit.Hspace(10),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, sub)
-				l.MaxLines = 1
-				return l.Layout(gtx)
-			}),
-		)
-	})
+	head := layout.Rigid(t.Area("usage:chart-head", t.Label(theme.FontUIBold, theme.TextSize, theme.Text, "Who used "+of).Layout))
+	left := []layout.FlexChild{head}
+	if len(m.Weeks) >= 2 {
+		left = append(left, kit.Hspace(12), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return t.weekControl(gtx, m) }))
+	}
+	if !m.PastFrom.IsZero() {
+		left = append(left, kit.Hspace(12), layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			l := t.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Past weeks show from "+m.PastFrom.In(now.Location()).Format("Mon 2 Jan")+".")
+			l.MaxLines = 1
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: 12}.Layout(gtx, t.Area("usage:range-note", l.Layout))
+			})
+		}))
+	} else {
+		left = append(left, layout.Flexed(1, layout.Spacer{}.Layout))
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, append(left, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return t.rangeControl(gtx, m) }))...)
 }
 
 func (t *Tab) weekControl(gtx layout.Context, m *tabModel) layout.Dimensions {
@@ -448,9 +422,6 @@ func (t *Tab) tiles(gtx layout.Context, m *tabModel) layout.Dimensions {
 	for len(v.tiles) < len(m.Accounts) {
 		v.tiles = append(v.tiles, widget.Clickable{})
 	}
-	if len(m.Accounts) == 0 {
-		return t.Area("usage:no-accounts", t.Label(theme.FontUI, theme.TextSize, theme.TextDim, "No usage data yet; updates as agents respond.").Layout)(gtx)
-	}
 	perRow := 4
 	if gtx.Constraints.Max.X < gtx.Dp(tabNarrow) {
 		perRow = 2
@@ -488,182 +459,182 @@ func (t *Tab) tile(gtx layout.Context, m *tabModel, i int) layout.Dimensions {
 	if on {
 		id += ":picked"
 	}
-	return v.tiles[i].Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
-		return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			size := gtx.Constraints.Min
-			kit.GroupFace(gtx, size)
-			r := min(gtx.Dp(theme.RadiusGroup), size.Y/2)
-			switch {
-			case on:
-				t.Strokes.Band(gtx, image.Rectangle{Max: size}, r, max(1, gtx.Dp(kit.RingWidth)), theme.Accent)
-			case v.tiles[i].Hovered():
-				veil := theme.Text
-				veil.A = 0x0e
-				kit.FillRoundRect(gtx, size, veil, r)
-			}
-			return layout.Dimensions{Size: size}
-		}, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			ownLine := false
-			return layout.Inset{Left: 14, Right: 14, Top: 10, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-							layout.Rigid(t.Label(theme.FontUIBold, theme.TextSizeSmall, theme.Text, a.Name).Layout),
-							kit.Hspace(6),
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, a.Plan)
-								l.MaxLines = 1
-								return l.Layout(gtx)
-							}),
-						)
-					}),
-					kit.Vspace(6),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-							layout.Rigid(t.Label(theme.FontUIBold, theme.TextSizeDisplay, theme.Text, a.Big).Layout),
-							kit.Hspace(6),
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								text := a.Unit
-								if a.Outside != "" {
-									whole := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, a.Unit+" "+a.Outside)
-									ownLine = !t.fitsWhole(gtx, whole)
-									if !ownLine {
-										text = whole.Text
-									}
-								}
-								l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text)
-								l.MaxLines = 1
-								return l.Layout(gtx)
-							}),
-						)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if !ownLine {
-							return layout.Dimensions{}
-						}
-						l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, strings.TrimPrefix(a.Outside, "· "))
-						l.MaxLines = 1
-						return l.Layout(gtx)
-					}),
-					kit.Vspace(4),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := t.Label(theme.FontUI, theme.TextSizeSmall, inkOf(a.FootInk), a.Foot)
-						l.MaxLines = 1
-						return t.Area("usage-tile-foot:"+string(a.ID), l.Layout)(gtx)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if a.Age == "" {
-							return layout.Dimensions{}
-						}
-						l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, a.Age)
-						l.MaxLines = 1
-						return layout.Inset{Top: 2}.Layout(gtx, t.Area("usage-tile-age:"+string(a.ID), l.Layout))
-					}),
-				)
-			})
-		})
-	}))
-}
-
-func (t *Tab) windows(gtx layout.Context, m *tabModel) layout.Dimensions {
-	rows := make([]layout.FlexChild, 0, len(m.Windows)*2)
-	narrow := gtx.Constraints.Max.X < gtx.Dp(tabNarrow)
-	for i, w := range m.Windows {
-		if i > 0 {
-			rows = append(rows, kit.Vspace(6))
+	line := func(id string, size unit.Sp, ink color.NRGBA, words string) layout.Widget {
+		l := t.Label(theme.FontUI, size, ink, words)
+		l.MaxLines = 1
+		if id == "" {
+			return l.Layout
 		}
-		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			c := theme.Accent
-			if w.Percent >= 100 {
-				c = theme.Danger
-			}
-			name := func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Dp(140)
-				return t.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, w.Name).Layout(gtx)
-			}
-			bar := func(gtx layout.Context) layout.Dimensions {
-				return UsageBar(gtx, 160, w.Percent, c)
-			}
-			pc := func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Dp(44)
-				return t.Tipped(gtx, "tooltip:usage-window-percent:"+w.Name, w.Name+": "+core.UsedPercent(w.Percent)+" used", func(gtx layout.Context) layout.Dimensions {
-					return t.Area("usage-window-percent:"+w.Name, func(gtx layout.Context) layout.Dimensions {
-						if w.ResetSince {
-							return layout.Dimensions{Size: gtx.Constraints.Min}
-						}
-						return layout.E.Layout(gtx, t.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.Text, core.UsedPercent(w.Percent)).Layout)
-					})(gtx)
-				})
-			}
-			reset := func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Dp(130)
-				return t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, w.Reset).Layout(gtx)
-			}
-			forecast := func(gtx layout.Context) layout.Dimensions {
-				l := t.Label(theme.FontUI, theme.TextSizeSmall, inkOf(w.Ink), w.Forecast)
-				l.MaxLines = 2
-				return t.Area("usage-window-forecast:"+w.Name, l.Layout)(gtx)
-			}
-			if narrow {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, layout.Rigid(name), layout.Rigid(bar), layout.Rigid(pc), kit.Hspace(12), layout.Rigid(reset))
-					}),
-					kit.Vspace(2),
-					layout.Rigid(forecast),
-				)
-			}
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(name), layout.Rigid(bar), layout.Rigid(pc), kit.Hspace(16), layout.Rigid(reset), kit.Hspace(8), layout.Flexed(1, forecast))
-		}))
+		return t.Area(id, l.Layout)
 	}
-	return t.Area("usage:windows", func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
-	})(gtx)
-}
-
-func (t *Tab) missingBar(gtx layout.Context, m *tabModel, now time.Time) layout.Dimensions {
-	v := &t.view
-	amber := theme.StatusColor(core.Working)
-	return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	face := func(gtx layout.Context) layout.Dimensions {
 		size := gtx.Constraints.Min
-		kit.NoticeFace(gtx, size, amber)
+		fill := kit.GroupFillOn(gtx)
+		switch {
+		case on:
+			fill = theme.SelectedInactive
+		case v.tiles[i].Hovered():
+			fill = kit.PaneRowOver(false)
+		}
+		kit.FillRoundRect(gtx, size, fill, min(gtx.Dp(theme.RadiusGroup), size.Y/2))
 		return layout.Dimensions{Size: size}
-	}, func(gtx layout.Context) layout.Dimensions {
+	}
+	unit := a.Unit
+	if a.Outside != "" {
+		unit += ", " + a.Outside
+	}
+	words := func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		return layout.Inset{Left: 12, Right: 12, Top: 9, Bottom: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		return layout.Inset{Left: 14, Right: 14, Top: 10, Bottom: 11}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					name := t.Label(theme.FontUIMedium, theme.TextSize, theme.Text, a.Name)
+					name.MaxLines = 1
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+						layout.Rigid(name.Layout),
+						kit.Hspace(8),
+						layout.Flexed(1, line("", theme.TextSizeNote, theme.TextDim, a.Plan)),
+					)
+				}),
+				kit.Vspace(5),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+						layout.Rigid(t.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, a.Big).Layout),
+						kit.Hspace(6),
+						layout.Flexed(1, line("", theme.TextSizeNote, theme.TextDim, unit)),
+					)
+				}),
+				kit.Vspace(3),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+						layout.Flexed(1, line("usage-tile-foot:"+string(a.ID), theme.TextSizeNote, inkOf(a.FootInk), a.Foot)),
+						kit.Hspace(8),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							head := "bento can't read its record of usage since " + core.UsageClock(m.Missing.Since, now)
-							if m.MissingWhy != "" {
-								head += ": " + m.MissingWhy
+							if a.Age == "" {
+								return layout.Dimensions{}
 							}
-							l := t.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.Text, head+".")
-							l.MaxLines = 0
-							return t.Area("usage:record-missing", l.Layout)(gtx)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Budgets and rules still track current usage, but past weeks and the forecast are unavailable.")
-							l.MaxLines = 0
-							return l.Layout(gtx)
-						}),
-						kit.Vspace(2),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							l := t.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, m.Missing.Path)
-							l.MaxLines = 1
-							return t.Area("usage:record-path", l.Layout)(gtx)
+							return line("usage-tile-age:"+string(a.ID), theme.TextSizeNote, theme.TextDim, a.Age)(gtx)
 						}),
 					)
 				}),
-				kit.Hspace(12),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return t.ButtonWith(gtx, &v.copyPath, "btn:usage-copy-record-path", kit.ButtonPlain, kit.ButtonSmall, t.ButtonLabel(kit.ButtonSmall, "Copy Path"))
-				}),
 			)
 		})
+	}
+	return v.tiles[i].Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
+		return layout.Background{}.Layout(gtx, face, words)
+	}))
+}
+
+const (
+	limitNameCol  unit.Dp = 150
+	limitPartCol  unit.Dp = 48
+	limitResetCol unit.Dp = 128
+)
+
+func (t *Tab) windows(gtx layout.Context, m *tabModel) layout.Dimensions {
+	return t.Area("usage:windows", func(gtx layout.Context) layout.Dimensions {
+		return kit.Group(gtx, func(gtx layout.Context) layout.Dimensions {
+			rows := make([]layout.FlexChild, 0, len(m.Windows)*2)
+			for i, w := range m.Windows {
+				if i > 0 {
+					rows = append(rows, layout.Rigid(paneHair))
+				}
+				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return t.window(gtx, w) }))
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+		})
+	})(gtx)
+}
+
+func paneHair(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: 16, Right: 16}.Layout(gtx, kit.Hline(kit.PaneRowHair()))
+}
+
+func (t *Tab) window(gtx layout.Context, w windowModel) layout.Dimensions {
+	fill := theme.Accent
+	switch {
+	case w.Percent >= 100:
+		fill = theme.Danger
+	case w.Ink == inkAmber:
+		fill = inkOf(inkAmber)
+	}
+	fixed := func(width unit.Dp, w layout.Widget) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			px := gtx.Dp(width)
+			gtx.Constraints.Min.X, gtx.Constraints.Max.X = px, px
+			d := w(gtx)
+			d.Size.X = px
+			return d
+		})
+	}
+	one := func(ink color.NRGBA, words string) layout.Widget {
+		l := t.Label(theme.FontUI, theme.TextSize, ink, words)
+		l.MaxLines = 1
+		return l.Layout
+	}
+	bar := func(gtx layout.Context) layout.Dimensions {
+		return UsageBar(gtx, unit.Dp(float32(gtx.Constraints.Max.X)/gtx.Metric.PxPerDp), w.Percent, fill)
+	}
+	percent := func(gtx layout.Context) layout.Dimensions {
+		return t.Tipped(gtx, "tooltip:usage-window-percent:"+w.Name, w.Name+": "+core.UsedPercent(w.Percent)+" used", func(gtx layout.Context) layout.Dimensions {
+			return t.Area("usage-window-percent:"+w.Name, func(gtx layout.Context) layout.Dimensions {
+				if w.ResetSince {
+					return layout.Dimensions{Size: gtx.Constraints.Min}
+				}
+				return layout.E.Layout(gtx, t.Label(theme.FontUIMedium, theme.TextSize, theme.Text, core.UsedPercent(w.Percent)).Layout)
+			})(gtx)
+		})
+	}
+	forecast := func(gtx layout.Context) layout.Dimensions {
+		if w.Forecast == "" {
+			return layout.Dimensions{}
+		}
+		likely, sure, _ := strings.Cut(w.Forecast, ", ")
+		first := t.Label(theme.FontUI, theme.TextSize, inkOf(w.Ink), likely)
+		first.MaxLines = 2
+		return t.Area("usage-window-forecast:"+w.Name, func(gtx layout.Context) layout.Dimensions {
+			if sure == "" {
+				return first.Layout(gtx)
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(first.Layout), kit.Vspace(1), layout.Rigid(t.NoteColour(upperFirst(sure), theme.TextDim)))
+		})(gtx)
+	}
+	narrow := gtx.Constraints.Max.X < gtx.Dp(tabNarrow)
+	return layout.Inset{Left: 16, Right: 16, Top: 9, Bottom: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		row := []layout.FlexChild{
+			fixed(limitNameCol, one(theme.Text, w.Name)),
+			layout.Flexed(1, bar),
+			fixed(limitPartCol, percent),
+			kit.Hspace(16),
+			fixed(limitResetCol, one(theme.TextDim, w.Reset)),
+		}
+		if !narrow {
+			row = append(row, fixed(unit.Dp(float32(gtx.Constraints.Max.X)/gtx.Metric.PxPerDp*0.36), forecast))
+		}
+		line := func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, row...)
+		}
+		if !narrow || w.Forecast == "" {
+			return line(gtx)
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(line), kit.Vspace(3), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: limitNameCol}.Layout(gtx, forecast)
+		}))
+	})
+}
+
+func (t *Tab) missingBar(gtx layout.Context, m *tabModel, now time.Time) layout.Dimensions {
+	head := "bento can't read its record of usage since " + core.UsageClock(m.Missing.Since, now)
+	if m.MissingWhy != "" {
+		head += ": " + m.MissingWhy
+	}
+	return t.NoticeView(gtx, kit.Notice{
+		ID: "usage:record-missing", Kind: kit.NoticeBad, Title: head + ".",
+		Text: "Budgets and rules still track current usage, but past weeks and the forecast are unavailable.",
+		Path: m.Missing.Path,
+		Actions: func(gtx layout.Context) layout.Dimensions {
+			return t.ButtonWith(gtx, &t.view.copyPath, "btn:usage-copy-record-path", kit.ButtonPlain, kit.ButtonRegular, t.ButtonLabel(kit.ButtonRegular, "Copy Path"))
+		},
 	})
 }
 
@@ -673,12 +644,7 @@ func (t *Tab) noRecordBox(gtx layout.Context) layout.Dimensions {
 
 func (t *Tab) emptyBox(gtx layout.Context, id, head, body string) layout.Dimensions {
 	return layout.Inset{Top: 6, Bottom: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			size := gtx.Constraints.Min
-			kit.GroupFace(gtx, size)
-			return layout.Dimensions{Size: size}
-		}, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return kit.Group(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.UniformInset(24).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -688,8 +654,8 @@ func (t *Tab) emptyBox(gtx layout.Context, id, head, body string) layout.Dimensi
 					}),
 					kit.Vspace(4),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, body)
-						l.MaxLines = 0
+						l := t.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, body)
+						l.MaxLines, l.LineHeightScale = 0, theme.Leading
 						l.Alignment = text.Middle
 						return l.Layout(gtx)
 					}),

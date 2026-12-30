@@ -164,8 +164,8 @@ func init() {
 			icon: func(_ *kit.IconSet, gtx layout.Context, c color.NRGBA) layout.Dimensions {
 				return kit.ConciergeMark(gtx, gtx.Constraints.Max.X, c)
 			},
-			badge:        func(u *UI, gtx layout.Context) layout.Widget { return u.ConciergeWaiting(gtx) },
-			badgeTip:     (*UI).ConciergeWaitingTip,
+			badge:        func(u *UI, gtx layout.Context) layout.Widget { return u.conciergeBadge(gtx) },
+			badgeTip:     (*UI).conciergeBadgeTip,
 			toggle:       (*UI).ToggleConcierge,
 			body:         func(u *UI) layout.Widget { return u.ConciergeBody },
 			available:    func(u *UI) bool { return u.ConciergeSrc != nil },
@@ -204,6 +204,9 @@ var windowsNotCounted = map[uiview.ToolWindowID]string{
 
 func (u *UI) stripGlyph(id uiview.ToolWindowID) uiview.StripGlyph {
 	spec := &toolWindows[id]
+	if id == uiview.TwConcierge {
+		return u.conciergeGlyph
+	}
 	if id != uiview.TwPulls || spec.icon == nil {
 		return spec.icon
 	}
@@ -493,10 +496,14 @@ func (u *UI) toolWindowMenu(id uiview.ToolWindowID) []menus.MenuItem {
 			to = append(to, menus.Separator())
 		}
 		for _, k := range group {
-			to = append(to, menus.MenuItem{
+			it := menus.MenuItem{
 				Id: "move-to:" + dockKeys[k], Label: dockTitles[k], Radio: true, Ticked: u.docks.place[id] == k,
 				Action: func() { u.moveToolWindow(id, k, uiview.TwNone) },
-			})
+			}
+			if it.Ticked {
+				it.Disabled, it.Hint = true, u.windowTitle(id)+" is there already"
+			}
+			to = append(to, it)
 		}
 	}
 	resizeKey := u.resizeHint(id)

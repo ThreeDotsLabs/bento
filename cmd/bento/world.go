@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	gioapp "gioui.org/app"
 	"gioui.org/io/system"
@@ -153,6 +154,9 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 	if exe, err := os.Executable(); err == nil {
 		wd.ChannelBinary = exe
 		wd.SelfBinary = exe
+		if runtime.GOOS == "darwin" {
+			wd.DirWritable = dirWritable
+		}
 	}
 	if dir := macFiles.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
 		wd.ClaudeConfig = filepath.Join(dir, ".claude.json")

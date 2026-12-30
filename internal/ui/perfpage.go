@@ -116,7 +116,7 @@ func (u *UI) perfAxis(gtx layout.Context, span time.Duration) layout.Dimensions 
 			if i == len(labels)-1 {
 				align = layout.E
 			}
-			return align.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, l).Layout)
+			return align.Layout(gtx, u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, l).Layout)
 		}))
 	}
 	return layout.Inset{Left: perfAxisWidth}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -141,10 +141,8 @@ func (u *UI) perfHoverCard(gtx layout.Context, v *settingsview.PerfView, samples
 	if v.Hovering {
 		return layout.Dimensions{}
 	}
-	when := "now"
-	line := fmt.Sprintf("%s · drawing %s · emulation %s · other %s · GC %s · busiest thread %s · %d goroutines · frame p95 %s",
-		when, perfPercent(s.CPU.Draw), perfPercent(s.CPU.Emulation), perfPercent(s.CPU.Other), perfPercent(s.CPU.GC),
-		perfPercent(s.Busiest.CPU), s.Goroutines, perfMillis(s.FrameP95))
+	line := fmt.Sprintf("Now: drawing %s, emulation %s, other %s, GC %s.",
+		perfPercent(s.CPU.Draw), perfPercent(s.CPU.Emulation), perfPercent(s.CPU.Other), perfPercent(s.CPU.GC))
 	return u.Area("perf:hover", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, line).Layout)(gtx)
 }
 
@@ -168,7 +166,7 @@ func (u *UI) perfTerminals(gtx layout.Context, v *settingsview.PerfView, samples
 	order := perfTerminalOrder(samples)
 	span, end := v.Window(gtx.Now)
 	cpu := perfChart{
-		id: "term-cpu", title: "CPU", value: "% of one core · 100% = one core busy",
+		id: "term-cpu", title: "CPU", value: "% of one core: 100% is one core busy",
 		stacked: true, format: perfPercent, minTop: 50, height: 78,
 		series: perfTerminalSeries(order, func(t perf.TerminalSample) float64 { return t.CPU }),
 	}
@@ -197,27 +195,24 @@ func (u *UI) perfEngineRow(gtx layout.Context, e perf.EngineSample) layout.Dimen
 	if !e.Known {
 		return layout.Dimensions{}
 	}
-	parts := []string{e.Name + "'s VM on the Mac"}
+	words := core.Possessive(e.Name) + " VM on the Mac: its process wasn't found on this Mac."
 	if e.Mem > 0 {
-		parts = append(parts, perfPercent(e.CPU)+" CPU", perfBytes(e.Mem))
-		parts = append(parts, "bento's containers "+perfPercent(e.Bento),
-			"everything else "+perfPercent(max(e.CPU-e.Bento, 0)))
-	} else {
-		parts = append(parts, "its process wasn't found on this Mac")
+		words = fmt.Sprintf("%s VM on the Mac takes %s CPU and %s: bento's containers %s, everything else %s.",
+			core.Possessive(e.Name), perfPercent(e.CPU), perfBytes(e.Mem), perfPercent(e.Bento), perfPercent(max(e.CPU-e.Bento, 0)))
 	}
 	colour := theme.TextDim
 	switch {
 	case e.Silent > 0:
-		parts = append(parts, PerfSilentWords(e.Silent))
+		words += " It " + PerfSilentWords(e.Silent) + "."
 		colour = theme.Batch
 	case e.Latency > 0:
-		parts = append(parts, "answers in "+perfMillis(e.Latency))
+		words += " It answers in " + perfMillis(e.Latency) + "."
 		if e.Latency > 100*time.Millisecond {
 			colour = theme.Batch
 		}
 	}
 	return layout.Inset{Bottom: 10}.Layout(gtx, u.Area("perf:engine",
-		u.Label(theme.FontUI, theme.TextSizeSmall, colour, strings.Join(parts, " · ")).Layout))
+		u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, colour, words).Layout))
 }
 
 func PerfSilentWords(d time.Duration) string {
@@ -332,6 +327,8 @@ func (u *UI) perfTableHead(gtx layout.Context) layout.Dimensions {
 		cell("In bento", perfColumns.emu, true),
 		cell("Output", perfColumns.out, true),
 		cell("Buffer ≈", perfColumns.buf, true),
+		kit.Hspace(16),
+		layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "Sandbox").Layout),
 	)
 }
 
@@ -350,7 +347,7 @@ func (u *UI) perfTerminalRow(gtx layout.Context, v *settingsview.PerfView, t per
 	cell := func(text string, w unit.Dp, c color.NRGBA) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(w), gtx.Dp(w)
-			return layout.E.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, c, text).Layout)
+			return layout.E.Layout(gtx, u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, c, text).Layout)
 		})
 	}
 	bufColour := theme.Text
@@ -366,12 +363,12 @@ func (u *UI) perfTerminalRow(gtx layout.Context, v *settingsview.PerfView, t per
 				memColour = theme.Batch
 			}
 		}
-		notes = "sandbox"
+		notes = "yes"
 		if t.Throttled >= 0.2 {
-			notes += fmt.Sprintf(" · CPU limit %.0f%%", t.Throttled*100)
+			notes += fmt.Sprintf(", CPU limit %.0f%%", t.Throttled*100)
 		}
 		if t.NetIn+t.NetOut >= 1<<10 {
-			notes += " · net " + perfRate(t.NetIn+t.NetOut)
+			notes += ", net " + perfRate(t.NetIn+t.NetOut)
 		}
 	}
 	click := v.Row(t.ID)
@@ -390,7 +387,7 @@ func (u *UI) perfTerminalRow(gtx layout.Context, v *settingsview.PerfView, t per
 						return layout.Dimensions{Size: image.Pt(sz, sz)}
 					}),
 					kit.Hspace(6),
-					layout.Rigid(u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, name).Layout),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, name).Layout),
 				)
 			}),
 			cell(perfPercent(t.CPU), perfColumns.cpu, theme.Text),
@@ -399,8 +396,8 @@ func (u *UI) perfTerminalRow(gtx layout.Context, v *settingsview.PerfView, t per
 			cell(perfPercent(t.EmuCPU), perfColumns.emu, theme.TextDim),
 			cell(perfRate(t.Output), perfColumns.out, theme.TextDim),
 			cell(perfBytes(t.Buffer), perfColumns.buf, bufColour),
-			kit.Hspace(12),
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, notes).Layout),
+			kit.Hspace(16),
+			layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, notes).Layout),
 		)
 	})
 }
@@ -417,16 +414,16 @@ func (u *UI) perfProcessTree(gtx layout.Context, id string) layout.Dimensions {
 	children := make([]layout.FlexChild, 0, len(tree))
 	for _, p := range tree {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			name := p.Name
-			if name == "" {
-				name = "(gone)"
+			pid := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, fmt.Sprintf("%s  %d", p.Name, p.Pid))
+			name := pid.Layout
+			if p.Name == "" {
+				name = kit.OneLine(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "(gone)"), pid)
 			}
 			return layout.Inset{Left: 24}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(perfColumns.name-24), gtx.Dp(perfColumns.name-24)
-						return layout.W.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim,
-							fmt.Sprintf("%s  %d", name, p.Pid)).Layout)
+						return layout.W.Layout(gtx, name)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(perfColumns.cpu), gtx.Dp(perfColumns.cpu)
@@ -434,11 +431,11 @@ func (u *UI) perfProcessTree(gtx layout.Context, id string) layout.Dimensions {
 						if p.CPUTime > 0 || p.CPU == 0 && p.Memory > 0 && sandboxedTree(tree) {
 							cpu = perfCPUTime(p.CPUTime)
 						}
-						return layout.E.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, cpu).Layout)
+						return layout.E.Layout(gtx, u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, cpu).Layout)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(perfColumns.mem), gtx.Dp(perfColumns.mem)
-						return layout.E.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, perfBytes(p.Memory)).Layout)
+						return layout.E.Layout(gtx, u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, perfBytes(p.Memory)).Layout)
 					}),
 				)
 			})
@@ -493,7 +490,7 @@ func (u *UI) perfRecords(gtx layout.Context, v *settingsview.PerfView, store *pe
 				}
 				return layout.Inset{Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, o.At.Format("15:04:05")).Layout),
+						layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, o.At.Format("15:04:05")).Layout),
 						kit.Hspace(10),
 						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, "killed").Layout),
 						kit.Hspace(10),
@@ -554,9 +551,9 @@ func (u *UI) perfFreezeRow(gtx layout.Context, v *settingsview.PerfView, f perf.
 	}
 	head := u.ClickRow(gtx, click, "perf:"+id, v.Expanded[id], theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, when).Layout),
+			layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, when).Layout),
 			kit.Hspace(10),
-			layout.Rigid(u.Label(theme.FontMonoBold, theme.TextSizeSmall, theme.Danger, perfSeconds(f.Length)).Layout),
+			layout.Rigid(u.Label(theme.Digits(theme.FontUIBold), theme.TextSizeSmall, theme.Danger, perfSeconds(f.Length)).Layout),
 			kit.Hspace(10),
 			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, f.Verdict).Layout),
 			kit.Hspace(10),
@@ -615,9 +612,9 @@ func (u *UI) perfFreezeRow(gtx layout.Context, v *settingsview.PerfView, f perf.
 func (u *UI) perfPeggedRow(gtx layout.Context, p perf.Pegged) layout.Dimensions {
 	return layout.Inset{Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, p.Start.Format("15:04:05")).Layout),
+			layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, p.Start.Format("15:04:05")).Layout),
 			kit.Hspace(10),
-			layout.Rigid(u.Label(theme.FontMonoBold, theme.TextSizeSmall, theme.Batch, perfSeconds(p.Duration())).Layout),
+			layout.Rigid(u.Label(theme.Digits(theme.FontUIBold), theme.TextSizeSmall, theme.Batch, perfSeconds(p.Duration())).Layout),
 			kit.Hspace(10),
 			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, p.Thread).Layout),
 			kit.Hspace(10),

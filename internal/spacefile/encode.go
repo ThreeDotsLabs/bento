@@ -91,6 +91,9 @@ func sandboxValues(sb core.Sandbox) map[string]*yaml.Node {
 	if sb.AllowSudo {
 		out["allow-sudo"] = yes()
 	}
+	if sb.Edits != core.EditsAsk {
+		out["edits-and-commands"] = str(word(editsWords, sb.Edits))
+	}
 	if sb.Git != core.GitReadOnly {
 		out["git"] = str(word(gitWords, sb.Git))
 	}

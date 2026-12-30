@@ -100,8 +100,33 @@ func (v *DiffPane) editable(u *CodeView) bool {
 
 func (v *DiffPane) sourceEditable(u *CodeView) bool {
 	own := v == u.DiffRef() || v.src.Ship != nil && v.src.Ship.Editable
-	return own && u.EditorSrc() != nil && v.ownChanges() && v.scope.All() &&
-		!u.State().Settings.ChangesStaged
+	if !own || u.EditorSrc() == nil || !v.scope.All() {
+		return false
+	}
+	return v.ownChanges() && !u.State().Settings.ChangesStaged || v.branchOnDisk()
+}
+
+func (v *DiffPane) branchOnDisk() bool { return v.Branch && v.Listed.OnDisk() }
+
+func (v *DiffPane) goneFromDisk() bool {
+	st := v.ed().St
+	return v.branchOnDisk() && v.scope.All() && st != nil && st.missing
+}
+
+type forkTextReader interface {
+	BranchForkText(worktreeID core.ID, path string) (text string, missing, ok bool)
+}
+
+func (e *diffEdit) oldText(u *CodeView) (string, bool) {
+	if v := e.owner; v != nil && v.Branch && v.Listed == core.BranchAll {
+		r, ok := u.Branches().(forkTextReader)
+		if !ok {
+			return "", false
+		}
+		text, missing, ok := r.BranchForkText(e.St.Wt, e.St.Path)
+		return text, ok && !missing
+	}
+	return u.EditorSrc().HeadText(e.St.Wt, e.St.Path)
 }
 
 func (v *DiffPane) editSession(u *CodeView, gtx layout.Context, wt core.ID, sel string, on bool) {
@@ -309,7 +334,7 @@ func (e *diffEdit) current(u *CodeView, git gitdiff.FileDiff, gitLoaded bool) (g
 	if st == nil || st.Buf == nil || st.missing {
 		return git, gitLoaded
 	}
-	head, ok := u.EditorSrc().HeadText(st.Wt, st.Path)
+	head, ok := e.oldText(u)
 	if !ok {
 		if !gitLoaded || !newFileDiff(git) {
 			return git, gitLoaded
@@ -331,7 +356,9 @@ func (e *diffEdit) current(u *CodeView, git gitdiff.FileDiff, gitLoaded bool) (g
 			e.gitKey, e.gitVer, e.gitOK = key, ver, ok && slices.Equal(side, e.lines)
 		}
 		if e.gitOK {
-			e.followTicks(u, git)
+			if v := e.owner; v == nil || !v.Branch || v.Listed != core.BranchAll {
+				e.followTicks(u, git)
+			}
 			return git, true
 		}
 	}
@@ -387,7 +414,7 @@ func (v *DiffPane) editPress(u *CodeView, gtx layout.Context, i int, l *gitdiff.
 	}
 	st.lastInput = gtx.Now
 	e.placed = true
-	gtx.Execute(key.FocusCmd{Tag: &st.Tag})
+	u.FocusPressed(gtx, &st.Tag)
 	u.SetFocusArea(uiview.AreaPane)
 }
 
@@ -419,6 +446,7 @@ func (v *DiffPane) editInput(u *CodeView, gtx layout.Context, wt core.Worktree) 
 		return
 	}
 	tag := &st.Tag
+	u.TabTypes(tag)
 	v.imeFrame(u, gtx)
 	e.code.pageLines = max(v.readH/max(v.CellH, 1)-1, 1)
 	if st.wantPaste {

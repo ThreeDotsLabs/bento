@@ -150,6 +150,7 @@ func carryHold(agent core.ID, who string, move core.RestartSandbox) core.QuitHol
 		Sentence: possessive(who) + " conversation is being copied " + to,
 		Of:       "the copy of " + possessive(who) + " conversation",
 		NowLine:  "the copy can be missing: " + possessive(who) + " tab then says so and offers New Conversation; " + stays,
+		Cut:      "Can lose the copy",
 		Tier:     core.TierQuiet,
 	}
 }

@@ -26,6 +26,7 @@ type balloonBtn struct {
 	id, word string
 	danger   bool
 	whole    bool
+	inWords  bool
 	menu     *menus.Menu
 	rows     int
 	press    func()
@@ -135,7 +136,7 @@ func (u *UI) balloonKeyWords(btns []balloonBtn) (keys []string, dotsFrom int) {
 	}
 	for i, b := range btns {
 		switch {
-		case b.menu != nil, b.whole:
+		case b.menu != nil, b.whole, b.inWords:
 		case b.danger:
 			if red == 1 {
 				keys[i] = u.Hint(keymap.TerminalRerun)
@@ -217,7 +218,7 @@ func (bk *balloonKeys) askJustLeft(pane core.ID, now time.Time, frame uint64) bo
 
 func (u *UI) goToBalloon(gtx layout.Context) {
 	bk := &u.balloonKeys
-	if u.OverviewOpen() || u.Modal() != "" {
+	if u.Modal() != "" {
 		return
 	}
 	pane, _ := u.keyboardPane()
@@ -227,10 +228,13 @@ func (u *UI) goToBalloon(gtx layout.Context) {
 		}
 		return
 	}
-	if bk.askJustLeft(pane, gtx.Now, u.frameN) {
+	if bk.askJustLeft(pane, gtx.Now, u.frameN) || u.turnBarTakesKeys(gtx, pane) {
 		return
 	}
 	if len(bk.stops) == 0 {
+		if pane == core.CallerConcierge && u.SuggestionsTakeKeys(gtx) {
+			return
+		}
 		u.OpenHistory()
 		u.notifs.selected = 0
 		return
@@ -452,7 +456,7 @@ func (u *UI) balloonKey(gtx layout.Context, km keymap.Keymap, e key.Event) {
 			press(s.btns[at])
 		}
 	case e.Name == key.NameEscape:
-		if u.isKeysIntro(s.id) && s.dismiss != nil && !e.Repeat {
+		if u.suggestionEscCloses(s.id) && s.dismiss != nil && !e.Repeat {
 			s.dismiss()
 		}
 		u.balloonGiveBack(gtx)

@@ -1,10 +1,10 @@
 # App settings
 
-> Look up a row of Settings by its key, with what it takes, its default and when a change reaches your agents. An agent uses the same key to propose a change.
+> Look up any Bento setting by key, including its allowed values, default, and when changes take effect. Agents use the same keys to propose changes.
 
 Page: https://bento.threedots.tech/docs/reference/settings/
 
-Bento keeps these settings for you on this computer, in `~/.config/bento/state.json`. Change them in Settings (`Cmd+,`, or `Ctrl+,` on Linux). The settings of one space are in [space.yml](/docs/reference/space-yml/).
+Bento stores these settings locally in `~/.config/bento/state.json`. You can change them in Settings (`Cmd+,` on macOS, `Ctrl+,` on Linux). Per-space settings are documented in [space.yml](/docs/reference/space-yml/).
 
 ## General {#general}
 
@@ -327,7 +327,7 @@ Seconds the Overview card remains visible after sending a prompt.
 ### `overview.working_pause` {#overview.working_pause}
 
 * one of 11, default `4`
-* Settings › Agents › **…while the agent works**
+* Settings › Agents › **After a send to a working agent**
 
 Seconds the Overview card stays after sending to a working agent.
 
@@ -346,6 +346,62 @@ Claude queues prompts sent while it works.
 * `5`. In the app: 5 s
 
 - Reaches: At once
+
+### `computer.keep_awake` {#computer.keep_awake}
+
+* on or off, default off
+* Settings › Agents › This Mac › **Keep this Mac awake while agents work**
+
+The display can still turn off and lock. Quitting Bento ends it.
+
+Holds off the computer's idle sleep while an agent that runs on it works or left a command running, on power. Agents on a remote environment never count.
+
+* Reaches: At once
+* Always asks you before an agent's change
+
+### `computer.awake_on_battery` {#computer.awake_on_battery}
+
+* on or off, default off
+* Settings › Agents › This Mac › **On battery too**
+
+Until the battery is down to 20%.
+
+Only while computer.keep_awake is on. It covers the closed lid too.
+
+* Reaches: At once
+* Always asks you before an agent's change
+
+### `computer.awake_lid_closed` {#computer.awake_lid_closed}
+
+* on or off, default on
+* Settings › Agents › This Mac › **Also with the lid closed**
+
+Only while computer.keep_awake is on: on power, and on battery where computer.awake_on_battery is on.
+
+* Reaches: At once
+* Always asks you before an agent's change
+
+### `computer.awake_while_waiting` {#computer.awake_while_waiting}
+
+* on or off, default off
+* Settings › Agents › This Mac › **Also while an agent waits for you**
+
+Only while computer.keep_awake is on. Off, an agent that waits for a permission, a question or a card doesn't keep the computer awake; a command it left running does.
+
+* Reaches: At once
+* Always asks you before an agent's change
+
+### `computer.keep_display_on` {#computer.keep_display_on}
+
+* on or off, default off
+* Settings › Agents › This Mac › **Keep the display on too**
+
+For when a locked screen stops an agent, like a password manager that locks its SSH agent. The screen won't lock by itself then.
+
+Only while computer.keep_awake is on.
+
+* Reaches: At once
+* Always asks you before an agent's change
 
 ## Notifications {#notifications}
 
@@ -510,13 +566,13 @@ Key is keymap.shortcuts.\<action_id> (e.g. keymap.shortcuts.space.new). Value: c
 
 ### `terminal.font` {#terminal.font}
 
-* one of 2, default `JetBrains Mono`
+* one of 2, default `Source Code Pro`
 * Settings › Terminal › **Font**
 
-Terminal typeface; empty for the default (JetBrains Mono).
+Terminal typeface; empty for the default (Source Code Pro).
 
-* `JetBrains Mono`
 * `Source Code Pro`
+* `JetBrains Mono`
 
 - Reaches: At once
 
@@ -547,12 +603,12 @@ Terminal font weight preset; empty for the default (Regular).
 * one of 7, default `0`
 * Settings › Terminal › **Thickness**
 
-Font stroke thickness in 0.1 steps; 0 matches Ghostty.
+Each step makes the strokes a tenth heavier or lighter. 0 is the default.
 
 * `-3`. In the app: −3
 * `-2`. In the app: −2
 * `-1`. In the app: −1
-* `0`. In the app: Ghostty
+* `0`
 * `1`. In the app: +1
 * `2`. In the app: +2
 * `3`. In the app: +3
@@ -728,12 +784,13 @@ Shown in the status bar for the file and selection.
 
 ### `markdown.opens_in` {#markdown.opens_in}
 
-* one of 3, default `rendered`
+* one of 4, default `rendered`
 * Settings › Editor › **Opens in**
 
-Default layout for Markdown files: rendered, split, or source.
+Default layout for Markdown files: rendered (read-only), live (edited as rendered), split, or source.
 
 * `rendered`
+* `live`
 * `split`
 * `source`
 
@@ -1677,7 +1734,7 @@ Every 10 minutes while focused; one branch, no tags, never prompts for passwords
 ### `worktrees.merge_prompt` {#worktrees.merge_prompt}
 
 * text
-* Settings › Worktrees › Fix Conflicts: a branch on origin › **Prompt**
+* Settings › Worktrees › **Fix Conflicts' prompt, a branch on origin**
 
 Prompt for Fix Conflicts when the branch is already on origin (merges).
 
@@ -1691,7 +1748,7 @@ Default: `Merge {ref} into {branch} ({ref} was just fetched; do not fetch again)
 ### `worktrees.rebase_prompt` {#worktrees.rebase_prompt}
 
 * text
-* Settings › Worktrees › Fix Conflicts: a branch never pushed › **Prompt**
+* Settings › Worktrees › **Fix Conflicts' prompt, a branch never pushed**
 
 Prompt for Fix Conflicts when the branch was never pushed (rebases).
 
@@ -1883,7 +1940,7 @@ Default sandbox for new spaces.
 ### `sandboxing.usual_network` {#sandboxing.usual_network}
 
 * one of 5, default `ask`
-* Settings › Sandboxing › **My usual network choice**
+* Settings › Sandboxing › **Usual network**
 
 Preselected network when adding a sandbox to a new space; Each kind's preset: the kind's own, Internet and your Mac's ports in the Mac sandbox, Internet in Docker and a Private VM.
 
@@ -1895,6 +1952,21 @@ Preselected network when adding a sandbox to a new space; Each kind's preset: th
 
 - Reaches: New spaces only: a space keeps its own
 - Applies to every space
+
+## Concierge {#concierge}
+
+What the Concierge and agents may do on their own is on the same page of Settings. No key names it: you set it there by hand.
+
+### `concierge.suggestions` {#concierge.suggestions}
+
+* on or off, default on
+* Settings › Concierge › **Suggestions**
+
+One at a time from the Concierge, when you pause, and never the same one twice. Each project you add, the first task in the background and the first look at the Overview get one at once. Off turns off key tips, the keys intro, the star ask and pull request suggestions too. All but the intro have a switch of their own, in Keymap, GitHub and Pull Requests.
+
+Everything bento brings up by itself: the Concierge's suggestions (its bubble beside its button), key tips, the keys intro, the star question and the pull request suggestion's balloon. Off turns off the switches of those that have their own (keymap.key_tips, github.star_ask, pull_requests.suggest), so one can be turned on again alone; on turns on again what off had turned off.
+
+* Reaches: At once
 
 ## GitHub {#github}
 
@@ -1993,7 +2065,7 @@ Only read while mcp.through is agent. list_mcp_servers names the servers that si
 * on or off, default on
 * Settings › Search › **Read a typed sentence as a command**
 
-Uses a local model in bento to interpret Search queries as commands; nothing leaves this Mac.
+Reads Search queries as commands with a local model in bento. The text isn't sent anywhere; a pull request or issue number is looked up on the space's code host.
 
 * Reaches: At once
 
@@ -2152,7 +2224,7 @@ Turns the meter red and alerts at this percentage.
 ### `usage.alerts` {#usage.alerts}
 
 * on or off, default on
-* Settings › Usage › **When a threshold is crossed, and when a limit is reached**
+* Settings › Usage › **Alert when a limit fills up**
 
 Alert when crossing Warn or Alert thresholds, or reaching a limit.
 
@@ -2161,7 +2233,7 @@ Alert when crossing Warn or Alert thresholds, or reaching a limit.
 ### `usage.pace` {#usage.pace}
 
 * on or off, default on
-* Settings › Usage › **When a window will likely be full before it resets**
+* Settings › Usage › **Alert when it will run out early**
 
 Alert when a window will likely fill before it resets: a week by its forecast, the 5-hour session by its current pace.
 
@@ -2170,7 +2242,7 @@ Alert when a window will likely fill before it resets: a week by its forecast, t
 ### `usage.reset` {#usage.reset}
 
 * on or off, default on
-* Settings › Usage › **When a window resets after a warning**
+* Settings › Usage › **Alert when it resets**
 
 Alert when a window resets after a warning.
 

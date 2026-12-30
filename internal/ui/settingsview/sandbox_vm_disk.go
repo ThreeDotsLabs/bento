@@ -44,7 +44,7 @@ func (u *SettingsView) diskMeter(id string, used, size int64, width unit.Dp) lay
 					return layout.Dimensions{Size: image.Pt(w, h)}
 				}),
 				kit.Hspace(8),
-				layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, map[bool]color.NRGBA{true: col, false: theme.TextDim}[col != theme.Accent], fillText(used, size)).Layout),
+				layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, map[bool]color.NRGBA{true: col, false: theme.TextDim}[col != theme.Accent], fillText(used, size)).Layout),
 			)
 		})(gtx)
 	}
@@ -120,7 +120,7 @@ func (u *SettingsView) vmDiskFix(gtx layout.Context, f *uiview.DiskFix, sp core.
 						gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(120), gtx.Dp(120)
 						return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, name).Layout(gtx)
 					}),
-					layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, text).Layout),
+					layout.Rigid(u.Label(theme.Digits(theme.FontUI), theme.TextSizeSmall, theme.TextDim, text).Layout),
 				)
 			})
 		}
@@ -142,7 +142,7 @@ func (u *SettingsView) vmDiskFix(gtx layout.Context, f *uiview.DiskFix, sp core.
 			kit.Hspace(8),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(56), gtx.Dp(56)
-				return u.Field("field:vm-grow", "", &f.Size, "", busy != "")(gtx)
+				return u.FieldFor("field:vm-grow", "", &f.Size, "", kit.FieldNumber)(gtx)
 			}),
 			kit.Hspace(4),
 			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "GB").Layout),
@@ -222,7 +222,7 @@ func (u *SettingsView) cleanupConfirm(id string, d sandbox.VMDisk, read bool, ok
 						gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(260), gtx.Dp(260)
 						return u.Label(theme.FontUI, size, theme.TextDim, what).Layout(gtx)
 					}),
-					layout.Rigid(u.Label(theme.FontMono, size, theme.Text, gb(n)).Layout),
+					layout.Rigid(u.Label(theme.Digits(theme.FontUI), size, theme.Text, gb(n)).Layout),
 				)
 			}), kit.Vspace(3))
 		}

@@ -18,14 +18,15 @@ import (
 )
 
 const (
-	idFile         = "id"
-	firstFile      = "first"
-	onboardingFile = "onboarding"
-	demoFile       = "demo"
-	dailyFile      = "daily"
-	pendingFile    = "pending"
-	queueDir       = "queue"
-	recordDir      = "reports"
+	idFile               = "id"
+	firstFile            = "first"
+	onboardingFile       = "onboarding"
+	demoFile             = "demo"
+	timesPullRequestFile = "times-first-pull-request"
+	dailyFile            = "daily"
+	pendingFile          = "pending"
+	queueDir             = "queue"
+	recordDir            = "reports"
 )
 
 const keepFor = 7 * 24 * time.Hour
@@ -72,12 +73,13 @@ func (s store) removeAll() error {
 }
 
 type keptState struct {
-	id       []byte
-	first    time.Time
-	firstNow bool
-	ever     *reportpb.Onboarding
-	demo     time.Duration
-	recent   []Made
+	id               []byte
+	first            time.Time
+	firstNow         bool
+	ever             *reportpb.Onboarding
+	demo             time.Duration
+	timesPullRequest bool
+	recent           []Made
 }
 
 func (s store) kept(now time.Time) (keptState, error) {
@@ -94,6 +96,9 @@ func (s store) kept(now time.Time) (keptState, error) {
 		return k, err
 	}
 	if k.demo, err = s.demoTime(); err != nil {
+		return k, err
+	}
+	if _, k.timesPullRequest, err = s.read(timesPullRequestFile); err != nil {
 		return k, err
 	}
 	k.recent, err = s.recorded(recentKept)

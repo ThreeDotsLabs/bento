@@ -52,15 +52,14 @@ func (c presetChange) resettable(team bool) bool {
 }
 
 func presetChangesLine(sb core.Sandbox, cs []presetChange) string {
-	name := uiview.PresetName(sb.Type)
 	if len(cs) == 0 {
-		return name + " as bento sets it up: nothing changed"
+		return "Nothing changed from bento's " + uiview.PresetName(sb.Type) + "."
 	}
 	var a []string
 	for _, c := range cs {
 		a = append(a, c.Label)
 	}
-	return name + " · " + kit.Plural(len(cs), "change", "changes") + ": " + strings.Join(a, ", ")
+	return kit.Plural(len(cs), "change", "changes") + ": " + joinAnd(a) + "."
 }
 
 func (u *SettingsView) presetChangesSection(gtx layout.Context, p *SpacePage, cs []presetChange) {
@@ -105,6 +104,7 @@ func (u *SettingsView) presetChangeRow(gtx layout.Context, p *SpacePage, c prese
 		u.resetPresetChanges(p, []presetChange{c}, "Reset "+c.Label+": back to "+preset+"'s "+c.Before)
 	}
 	row := LookRow{ID: "preset-change:" + id, Label: c.Label,
+		Caution: id == spacesettings.EditsKey && sandbox.EditsAllowed(p.D.Sandbox().Sb),
 		Control: func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 2}.Layout(gtx, u.Area("preset-change-value:"+id, func(gtx layout.Context) layout.Dimensions {
 				l := u.Label(theme.FontUI, theme.TextSize, theme.Text, c.After)

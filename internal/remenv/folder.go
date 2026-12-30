@@ -7,8 +7,8 @@ import (
 )
 
 const (
-	FolderTitle = "Keep source code in"
-	FolderTry   = "bento tries a sandbox there first, in a scratch folder · nothing stays"
+	FolderTitle = "Source code"
+	FolderTry   = "bento tries a sandbox there first, in a scratch folder. Nothing of it stays."
 )
 
 type FolderLook struct {

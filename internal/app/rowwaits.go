@@ -92,7 +92,7 @@ func (a *App) rowLineOf(card core.ApprovalCard, it core.ApprovalItem) (rowLine, 
 	}
 	switch it.Kind {
 	case core.KindMergePR, core.KindMergeOn:
-		if it.Kind == core.KindMergeOn && core.MergeWhen(it.Param("when")) == core.MergeLeave {
+		if it.LeavesOpen() {
 			return rowLine{}, false
 		}
 		if it.Param("auto_merge") == "off" {

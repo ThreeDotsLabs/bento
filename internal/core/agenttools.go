@@ -13,6 +13,25 @@ type SetSpaceAgentTools struct {
 
 func (SetSpaceAgentTools) isCommand() {}
 
+func (s *State) AgentsGetTools(sb Sandbox) bool {
+	return s.Settings.Concierge.Agents != AgentsNone && sb.Tools != ToolsOff
+}
+
+func (s *State) NoToolsWhy(pane ID) (brief, why string) {
+	sp, _, p, ok := s.Pane(pane)
+	switch {
+	case !ok:
+		return "", ""
+	case p.ManagedMCP:
+		return "your organisation manages MCP", "your organisation manages MCP on this Mac"
+	case s.Settings.Concierge.Agents == AgentsNone:
+		return "its tools are off in Settings › Concierge", AgentTabsCanPlace + " is " + AgentsNone.Label()
+	case !s.AgentsGetTools(sp.Sandbox):
+		return "its tools are off in " + sp.Name + "'s Space Settings", "Agents use bento's MCP is Off in " + sp.Name + "'s Space Settings"
+	}
+	return "", ""
+}
+
 func (s *State) AgentToolsOff(pane ID) bool {
 	sp, _, _, ok := s.Pane(pane)
 	return ok && sp.AgentToolsOff

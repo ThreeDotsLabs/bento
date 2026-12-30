@@ -3,6 +3,7 @@ package app
 import (
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 )
 
@@ -19,6 +20,10 @@ func (s *session) outBytes() (uint64, bool) {
 		return out, true
 	}
 	return 0, false
+}
+
+func (a *App) stillTurn(ag *core.Agent) time.Duration {
+	return agent.StillAfter(a.State.PaneAgentKind(ag.PaneID))
 }
 
 func (a *App) tickStill(now time.Time) {
@@ -53,7 +58,7 @@ func (a *App) tickStill(now time.Time) {
 		if s.stillOutAt.IsZero() {
 			s.stillOutAt = s.started
 		}
-		since := a.State.StillSince(ag, s.stillOutAt, now)
+		since := a.State.StillSince(ag, s.stillOutAt, now, a.stillTurn(ag))
 		if since.Equal(ag.StillSince) {
 			continue
 		}
@@ -78,7 +83,7 @@ func (a *App) stillWakeAt() (t time.Time, ok bool) {
 		if out.IsZero() {
 			out = s.started
 		}
-		due := a.State.StillDue(ag, out)
+		due := a.State.StillDue(ag, out, a.stillTurn(ag))
 		if due.IsZero() {
 			continue
 		}

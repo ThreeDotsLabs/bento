@@ -79,9 +79,40 @@ func (u *SettingsView) smallButton(c *widget.Clickable, id, label string) layout
 }
 
 func (u *SettingsView) rowButton(gtx layout.Context, c *widget.Clickable, id, label string) layout.Dimensions {
-	return u.ButtonWith(gtx, c, id, kit.ButtonPlain, kit.ButtonSmall, func(ink color.NRGBA) layout.Widget {
-		return rowButtonWord(u.rowButtonLabel(label, ink))
+	return u.ButtonWith(gtx, c, id, kit.ButtonPlain, kit.ButtonRegular, func(ink color.NRGBA) layout.Widget {
+		return onRowLine(u.ButtonLabel(kit.ButtonRegular, label)(ink))
 	})
+}
+
+func onLine(w layout.Widget) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		m := op.Record(gtx.Ops)
+		dims := w(gtx)
+		call := m.Stop()
+		over := dims.Size.Y - gtx.Dp(LookLine)
+		if over <= 0 {
+			call.Add(gtx.Ops)
+			return dims
+		}
+		defer op.Offset(image.Pt(0, -over/2)).Push(gtx.Ops).Pop()
+		call.Add(gtx.Ops)
+		dims.Size.Y -= over
+		return dims
+	}
+}
+
+func onRowLine(word layout.Widget) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		in := kit.ButtonInset(kit.ButtonRegular)
+		m := op.Record(gtx.Ops)
+		dims := word(gtx)
+		call := m.Stop()
+		over := max(gtx.Dp(LookLine)-gtx.Dp(in.Top)-gtx.Dp(in.Bottom)-dims.Size.Y, 0)
+		defer op.Offset(image.Pt(0, over)).Push(gtx.Ops).Pop()
+		call.Add(gtx.Ops)
+		dims.Size.Y += over
+		return dims
+	}
 }
 
 func (u *SettingsView) rowButtonLabel(label string, ink color.NRGBA) layout.Widget {
@@ -91,7 +122,7 @@ func (u *SettingsView) rowButtonLabel(label string, ink color.NRGBA) layout.Widg
 func (u *SettingsView) disabledRowButton(gtx layout.Context, id, label string) layout.Dimensions {
 	return u.Area(id+":disabled", func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx, u.DisabledButtonFace, func(gtx layout.Context) layout.Dimensions {
-			return kit.ButtonInset(kit.ButtonSmall).Layout(gtx, rowButtonWord(u.rowButtonLabel(label, theme.TextFaint)))
+			return kit.ButtonInset(kit.ButtonRegular).Layout(gtx, onRowLine(u.ButtonLabel(kit.ButtonRegular, label)(theme.TextFaint)))
 		})
 	})(gtx)
 }
@@ -102,12 +133,16 @@ func rowButtonWord(word layout.Widget) layout.Widget {
 	}
 }
 
-func (u *SettingsView) sizedEditor(id string, ed *widget.Editor, placeholder string, width unit.Dp, mono bool) layout.Widget {
+func (u *SettingsView) sizedEditor(id string, ed *widget.Editor, placeholder string, width unit.Dp, holds kit.FieldText) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		w := min(gtx.Constraints.Max.X, gtx.Dp(width))
 		gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-		return u.lookEditor(gtx, id, ed, placeholder, mono)
+		return u.lookEditor(gtx, id, ed, placeholder, holds)
 	}
+}
+
+func (u *SettingsView) SizedEditor(id string, ed *widget.Editor, placeholder string, width unit.Dp, holds kit.FieldText) layout.Widget {
+	return u.sizedEditor(id, ed, placeholder, width, holds)
 }
 
 func (u *SettingsView) unitAfter(w layout.Widget, words string) layout.Widget {
@@ -167,9 +202,9 @@ func (u *SettingsView) sharedEditor(id, problemID string, ed *widget.Editor, wid
 						gtx.Constraints.Min.X = gtx.Constraints.Max.X
 						gtx.Constraints.Min.Y = 0
 						es := u.Editor(ed, "")
-						es.Font, es.TextSize = theme.FontMono, theme.TextSizeMono
+						es.TextSize = theme.TextSize
 						es.Color, es.HintColor, es.SelectionColor = theme.Text, theme.TextFaint, theme.TextSelection
-						return u.Area(id, es.Layout)(gtx)
+						return u.Area(id, u.FieldEditor(es, kit.FieldNumber))(gtx)
 					})
 				})
 			},
@@ -185,6 +220,19 @@ func (u *SettingsView) RowButton(gtx layout.Context, c *widget.Clickable, id, la
 	return u.rowButton(gtx, c, id, label)
 }
 
+func (u *SettingsView) RowPrimaryButton(gtx layout.Context, c *widget.Clickable, id, label string) layout.Dimensions {
+	return u.ButtonWith(gtx, c, id, kit.ButtonPrimary, kit.ButtonRegular, func(ink color.NRGBA) layout.Widget {
+		return onRowLine(u.ButtonLabel(kit.ButtonRegular, label)(ink))
+	})
+}
+
+func (u *SettingsView) RowRemoveButton(gtx layout.Context, c *widget.Clickable, id, label string) layout.Dimensions {
+	u.AddDangerID(id)
+	return u.ButtonWith(gtx, c, id, kit.ButtonPlain, kit.ButtonRegular, func(color.NRGBA) layout.Widget {
+		return onRowLine(u.ButtonLabel(kit.ButtonRegular, label)(kit.NoticeBadInk()))
+	})
+}
+
 func (u *SettingsView) RowDangerButton(gtx layout.Context, c *widget.Clickable, id, label string) layout.Dimensions {
 	u.AddDangerID(id)
 	return u.ButtonWith(gtx, c, id, kit.ButtonDanger, kit.ButtonSmall, func(ink color.NRGBA) layout.Widget {
@@ -193,7 +241,7 @@ func (u *SettingsView) RowDangerButton(gtx layout.Context, c *widget.Clickable, 
 }
 
 func (u *SettingsView) DisabledRowButton(gtx layout.Context, id, label, why string) layout.Dimensions {
-	return u.TextTip(gtx, id+":why", why, func(gtx layout.Context) layout.Dimensions {
+	return u.winTip(gtx, id+":why", why, func(gtx layout.Context) layout.Dimensions {
 		return u.GreyedStop(gtx, id, func(gtx layout.Context) layout.Dimensions { return u.disabledRowButton(gtx, id, label) })
 	})
 }
